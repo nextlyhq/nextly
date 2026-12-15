@@ -46,15 +46,11 @@ import { passwordClearUnconfirmed } from "../errors/areas/commands";
 import { withAdapter, type CLIDatabaseAdapter } from "../utils/adapter";
 import { loadConfig } from "../utils/config-loader";
 
+// The words only, never the registration: see `command-words`.
 import {
   CLEAR_PLAINTEXT_PASSWORDS_COMMAND,
   CONFIRM_DEFAULT_HASHER,
-} from "./clear-plaintext-passwords.command";
-
-export {
-  CLEAR_PLAINTEXT_PASSWORDS_COMMAND,
-  registerClearPlaintextPasswordsCommand,
-} from "./clear-plaintext-passwords.command";
+} from "./command-words";
 
 /**
  * The warning every count carries: the configured hasher's values are never

@@ -29,6 +29,20 @@ export interface SettingsDialogState {
   onOpenChange: (open: boolean) => void;
   /** The control focus returns to when the dialog closes: the rail's item. */
   returnFocus: () => HTMLElement | null;
+  /**
+   * What opened it last: the rail's Settings item (`"rail"`), or the host's
+   * own `openSettingsRequest` (`"request"`). A host whose requests open a
+   * different part of its settings than the item does draws that part.
+   * Kept while the dialog closes, so it closes as what it was.
+   */
+  openedBy: "rail" | "request";
+  /**
+   * The person's own editor preferences, drawn by the shell (today the
+   * single-letter shortcuts switch), for the host to place in its Settings.
+   * They apply at once and are this person's in this browser, not the
+   * site's, so a host draws them apart from settings it saves for the site.
+   */
+  editorPreferences?: React.ReactNode;
 }
 
 export interface BuilderShellProps {

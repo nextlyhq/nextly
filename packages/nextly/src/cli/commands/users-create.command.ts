@@ -17,7 +17,7 @@ import { withDryRun } from "../dry-run";
 import { DATABASE_LINE, declareFirstLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 
-import { ADMIN_PASSWORD_ENV } from "./create-admin.command";
+import { ADMIN_PASSWORD_ENV } from "./command-words";
 
 /** What both spellings say of the password, for their help. */
 const PASSWORD_HELP = `password from ${ADMIN_PASSWORD_ENV} or a prompt; without one, a one-time sign-in link is printed`;

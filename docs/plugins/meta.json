@@ -2,6 +2,7 @@
   "title": "Plugins",
   "pages": [
     "index",
+    "adding",
     "author-guide",
     "auth",
     "signed-in-people",

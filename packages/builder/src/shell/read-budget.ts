@@ -59,12 +59,13 @@ export function readBudgetStanding(
 }
 
 /**
- * Whether the top bar shows the meter: only once the page nears its limit,
- * since a page far from it has nothing to warn of, and never while counting.
- * A count that could not be made is shown too (the meter says so), because a
- * hidden failure could hide a page over its limit.
+ * Whether the meter is shown, in the top bar and in Page settings alike:
+ * only once the page is within 20% of its limit, since a page far from it
+ * has nothing to warn of, and never while counting. A count that could not
+ * be made is shown too (the meter says so), because a hidden failure could
+ * hide a page over its limit.
  */
-export function shownInTopBar(standing: ReadBudgetStanding): boolean {
+export function meterShown(standing: ReadBudgetStanding): boolean {
   return standing === "near" || standing === "over";
 }
 

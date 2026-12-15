@@ -1,0 +1,23 @@
+---
+title: OPERATION_KEPT_FOR_PERSON
+description: "The operation is one a person must do themselves, such as approving in a workflow, and was asked for with an agent pass or an API key, so it was refused before anything was changed."
+---
+
+## Cause
+
+The operation is one a person must do themselves, such as approving in a workflow, and was asked for with an agent pass or an API key, so it was refused before anything was changed.
+
+Some acts are kept for a person: approving or requesting changes in a workflow, publishing without review, making preview links, accepting a translation suggestion and marks in a document's history. Through a site's command door they run only for a person's own sign-in. An agent pass is refused them whatever the person it acts for may do, at every AI access level, and so is an API key, as the REST API refuses a key each of them.
+
+## Fix
+
+- Ask the person to do it themselves, in the admin or from their own terminal with no agent running.
+
+## Example
+
+```text
+✗ Only a person signed in with their own sign-in can run `nextly media orphans`, never an agent or an API key, whatever the person behind it may do. Nothing was changed.
+  Why:  Some acts are kept for a person: approving or requesting changes in a workflow, publishing without review, making preview links, accepting a translation suggestion and marks in a document's history.
+  Next: Ask the person to do it themselves, in the admin or from their own terminal with no agent running.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-kept-for-person  (OPERATION_KEPT_FOR_PERSON)
+```

@@ -76,6 +76,16 @@ export function purposesFor(
   );
 }
 
+/**
+ * The name an agent pass goes by: the agent's own, as the command line gave
+ * it when the pass was made, or "an agent" when it gave none. A pass stores
+ * only what it was given, so an unknown agent stays unknown in its row, and
+ * every place that names the agent reads the name here.
+ */
+export function agentNameOf(agentName: string | null): string {
+  return agentName ?? "an agent";
+}
+
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;

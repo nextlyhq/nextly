@@ -1,0 +1,24 @@
+---
+title: SITE_PRODUCTION_TAKEN
+description: "`nextly sites add --env production` was given while this project already saves a production site, so nothing was saved."
+---
+
+## Cause
+
+`nextly sites add --env production` was given while this project already saves a production site, so nothing was saved.
+
+A project has one production site. The sites themselves can't see each other, but the project's `nextly.sites.json` sees every site it saves, so it refuses a second site saved as `production` and names the first. The file was left as it was.
+
+## Fix
+
+- Save the new site as the environment you expect it to be in, such as `--env staging`.
+- Or, if the new site replaces the saved production site, run `nextly sites remove <name>` for the old one first, then add the new one.
+
+## Example
+
+```text
+✗ This project already saves "live" (https://example.com) as its production site. "shop" was not saved.
+  Why:  A project has one production, and nextly.sites.json is the one place that sees every site it saves.
+  Next: Save "shop" as staging or local, or run `nextly sites remove live` first if "shop" replaces it.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-production-taken  (SITE_PRODUCTION_TAKEN)
+```

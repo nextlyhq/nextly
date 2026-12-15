@@ -23,6 +23,48 @@
     "dist",
     "README.md"
   ],
+  "nextly": {
+    "format": 1,
+    "core": ">=0.0.2-alpha.21",
+    "databases": [
+      "postgresql",
+      "mysql",
+      "sqlite"
+    ],
+    "plugin": {
+      "export": "formBuilderPlugin"
+    },
+    "access": {
+      "outbound": [
+        "www.google.com",
+        "challenges.cloudflare.com"
+      ]
+    },
+    "collections": [
+      "forms",
+      "form-submissions",
+      "form-submission-sends",
+      "form-uploads",
+      "form-files",
+      "form-submission-resends"
+    ],
+    "singles": [
+      "form-visitor-words"
+    ],
+    "sendsEmail": {
+      "reason": "your forms send email"
+    },
+    "admin": {
+      "pages": [
+        {
+          "path": "visitor-words",
+          "place": "standalone"
+        }
+      ],
+      "icon": "FileText",
+      "tint": "green"
+    }
+  },
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",

@@ -248,8 +248,12 @@ export const COLOUR_SELECTION_WORDS = {
     `Moved ${String(count)} ${count === 1 ? "color" : "colors"} to ${group}.`,
   undo: "Undo",
   removeHeading: (count: number): string => `Remove ${String(count)} colors?`,
+  // With nothing to remove the button is disabled and says what it does:
+  // "Remove colors", never "Remove 0 colors".
   removeGo: (count: number): string =>
-    `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
+    count === 0
+      ? "Remove colors"
+      : `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
   builtInStays: (name: string): string => `${name} is built in, so it stays.`,
   pageStays: (name: string): string =>
     `${name} is used on this page, so it stays.`,
@@ -318,9 +322,69 @@ export const SIDE_LINK_WORDS = {
 } as const;
 
 /**
+ * Padding and Margin in Style › Spacing: two linked rows, top and bottom
+ * then the sides, split into four with "Set each side". Each row picks one
+ * of the site's named steps or a custom number.
+ */
+export const SPACING_ROW_WORDS = {
+  topAndBottom: "Top & bottom",
+  sides: "Sides",
+  top: "Top",
+  right: "Right",
+  bottom: "Bottom",
+  left: "Left",
+  setEachSide: "Set each side",
+  linkSides: "Link sides",
+  none: "None",
+  // A Section's own steps, sized by the site's section spacing.
+  compact: "Compact",
+  normal: "Normal",
+  roomy: "Roomy",
+  custom: "Custom…",
+  // What "Custom…" is for, beside it in the list.
+  typeANumber: "type a number",
+  // A value written as CSS that no step, variable or number names.
+  cssValue: "CSS value",
+  // Two sides of one row that hold different values.
+  mixed: "Mixed",
+  // The dot inside a row's picker, for a value set where it is edited.
+  setHere: "Set on this block",
+  // The reset beside a row's picker.
+  backToDefault: "Back to the site's default",
+  // The value in force where nothing else names a source: CSS's own none.
+  siteDefault: "site default",
+  // A Section's own stored step, in force on another device or state.
+  thisBlock: "this block",
+} as const;
+
+/** A row holding a number of its own: "Custom · 24 px". */
+export function customSpacing(value: string): string {
+  return `Custom · ${value}`;
+}
+
+/** A row's value in force, greyed, with where it comes from. */
+export function spacingInForce(name: string, source: string): string {
+  return `${name} · ${source}`;
+}
+
+/**
+ * Said under the rows for a step that grows with the screen, at the size
+ * the canvas shows it now.
+ */
+export function spacingGrows(
+  name: string,
+  small: string,
+  large: string,
+  now: string
+): string {
+  return `${name} grows with the screen: ${small} px on phones to ${large} px on desktop. Now ${now} px.`;
+}
+
+/**
  * How a size is set in Design: "Fixed", one number and its unit, or
- * "Fluid", two sizes the size grows between across the site's screen sizes,
- * and the Text tab's box for those screen sizes. A fluid value no editor
+ * "Fluid", two sizes the size grows between across the site's fluid range,
+ * and the Text tab's box for that range. Not "screen sizes": those are the
+ * widths styles change at, a different setting. A fluid value no editor
  * made is named for what it is, never shown as its code.
  */
 export const FLUID_WORDS = {
@@ -331,12 +395,12 @@ export const FLUID_WORDS = {
   onLarge: "On large screens",
   custom: "Custom fluid size",
   changeRange: "Change range",
-  screenSizes: "Screen sizes for fluid text",
+  range: "Fluid text range",
   startsAt: "Starts growing at",
   stopsAt: "Stops growing at",
   aboutPhone: "About a phone",
   aboutLaptop: "About a laptop",
-  spacingToo: "Fluid spacing uses the same screen sizes.",
+  spacingToo: "Fluid spacing uses the same range.",
   typeTwo: "Type two sizes in px.",
   rangeRefused: "Starts growing at must be the smaller width, both in px.",
 } as const;
@@ -421,7 +485,10 @@ export const PASTE_COLOR_WORDS = {
   updates: (name: string): string => `Updates ${name}`,
   linesRead: (n: number): string => `${String(n)} line${plural(n)} read`,
   nameFor: (value: string): string => `Name for ${value}`,
-  add: (n: number): string => `Add ${String(n)} color${plural(n)}`,
+  // With nothing to add the button is disabled and says what it does:
+  // "Add colors", never "Add 0 colors".
+  add: (n: number): string =>
+    n === 0 ? "Add colors" : `Add ${String(n)} color${plural(n)}`,
   summary: (adds: number, updates: number, skipped: number): string =>
     [
       `${String(adds)} new`,
@@ -552,6 +619,29 @@ export const NO_ICON_WORDS = {
 export const LIST_ITEM_WORDS = {
   empty: "Empty item",
   movedTo: (position: number): string => `Moved to position ${position}`,
+} as const;
+
+/**
+ * A block's short text held to its declared limit (a button's words, a form
+ * field's label): how many characters are left once it nears the limit, why
+ * it is refused past it, and the advice for a button's words too long for
+ * one line. In the words the page title fields use for the same count, so
+ * the admin counts one way everywhere.
+ */
+export const TEXT_LIMIT_WORDS = {
+  /** The count under a field, once it nears its limit or passes it. */
+  left: (left: number): string => {
+    const count = Math.abs(left);
+    const noun = count === 1 ? "character" : "characters";
+    return left >= 0
+      ? `${count.toLocaleString("en-US")} ${noun} left`
+      : `${count.toLocaleString("en-US")} ${noun} over the limit`;
+  },
+  /** Why a text over its limit is refused: on the field, and by the save. */
+  tooLong: (label: string, max: number): string =>
+    `${label} must be ${max.toLocaleString("en-US")} characters or less.`,
+  shorterAction:
+    "Consider a shorter action label. Put extra details beside the button.",
 } as const;
 
 /**

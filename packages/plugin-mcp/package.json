@@ -18,6 +18,22 @@
     "dist",
     "README.md"
   ],
+  "nextly": {
+    "format": 1,
+    "core": ">=0.0.2-alpha.65",
+    "databases": [
+      "postgresql",
+      "mysql",
+      "sqlite"
+    ],
+    "plugin": {
+      "export": "mcpPlugin",
+      "call": true
+    },
+    "admin": {
+      "tint": "teal"
+    }
+  },
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",

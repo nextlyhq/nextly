@@ -32,6 +32,7 @@ import type { CommittedWriteReconciler } from "../class-usage-hook";
 import { COMPONENT_RETIRED_SLUG } from "../collections/component-retired-exposures";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { declaredSingleSlugs, isOrphanedSingle } from "../declared-singles";
+import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import type { CompositionSetup } from "../fields/blocks-composition";
 import { readSiteFieldGroups } from "../host-rewrite/field-groups";
 import type { RewriteInstall } from "../host-rewrite/service";
@@ -343,6 +344,11 @@ export function rewriteInstallFor(
         ctx.config.localization?.locales.map(locale => locale.code) ?? [],
       defaultLocale: () => ctx.config.localization?.defaultLocale,
       layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
+      // Where the site's default header and footer are named, so a delete
+      // stops before converting anything while the site uses the component.
+      settings:
+        ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
+        PAGE_BUILDER_SETTINGS_SLUG,
       // A document whose field groups hold no blocks field is no host: its
       // field groups' values are stored apart, where no copy can be.
       fieldGroups: siteFieldGroups(ctx, nextly),

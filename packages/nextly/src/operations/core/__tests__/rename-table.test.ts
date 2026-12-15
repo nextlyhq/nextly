@@ -37,6 +37,18 @@ const RENAME_TABLE: readonly {
     becomes: `telemetry ${verb}`,
     operation: `telemetry.${verb}`,
   })),
+  // New with the operation list: each is its own name, with no older one to answer to.
+  ...["list", "get", "cancel", "resume"].map(verb => ({
+    today: `jobs ${verb}`,
+    becomes: `jobs ${verb}`,
+    operation: `jobs.${verb}`,
+  })),
+  // New with the list, so its name today is the name it keeps.
+  {
+    today: "plugins search",
+    becomes: "plugins search",
+    operation: "plugins.search",
+  },
 ];
 
 /** The command `words` names under `program`, by name only, never by an alias. */

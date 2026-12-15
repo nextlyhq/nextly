@@ -224,7 +224,7 @@ describe("the Variables studio's saves", () => {
     render(
       <TokensStudio
         merged={{ tokens: [brand] } as never}
-        supplied={undefined}
+        code={undefined}
         pending={false}
       >
         <VariablesTab />
@@ -278,7 +278,7 @@ describe("the Variables studio's write made at once, for an import", () => {
     render(
       <TokensStudio
         merged={{ tokens: [brand, space] } as never}
-        supplied={undefined}
+        code={undefined}
         pending={false}
       >
         <VariablesTab />
@@ -315,7 +315,7 @@ describe("the Variables studio's write made at once, for an import", () => {
     render(
       <TokensStudio
         merged={{ tokens: [brand, space] } as never}
-        supplied={undefined}
+        code={undefined}
         pending={false}
       >
         <VariablesTab />
@@ -338,7 +338,7 @@ describe("the Variables studio's write made at once, for an import", () => {
     render(
       <TokensStudio
         merged={{ tokens: [brand] } as never}
-        supplied={undefined}
+        code={undefined}
         pending={false}
       >
         <VariablesTab />
@@ -442,7 +442,7 @@ describe("a save stored over someone else's change", () => {
     render(
       <TokensStudio
         merged={{ tokens: [brand] } as never}
-        supplied={undefined}
+        code={undefined}
         pending={false}
       >
         <VariablesTab />

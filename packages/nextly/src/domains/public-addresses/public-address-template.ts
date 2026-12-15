@@ -24,6 +24,8 @@
 import { isReservedPath } from "../../runtime/routing/reserved-paths";
 import { previewUrlFromTemplate } from "../collections/services/preview-url-resolver";
 
+import { addressSegment } from "./address-spelling";
+
 /** The two kinds of type a page can belong to. */
 export type PublicAddressKind = "collection" | "single";
 
@@ -46,7 +48,7 @@ const ALWAYS_NAMEABLE = new Set(["id"]);
  */
 function spelledAsSent(segment: string): boolean {
   try {
-    return encodeURIComponent(decodeURIComponent(segment)) === segment;
+    return addressSegment(decodeURIComponent(segment)) === segment;
   } catch {
     return false;
   }
@@ -301,7 +303,7 @@ function spelledPart(part: string): string | OwnAddress {
       problem: `${OWN_ADDRESS_SHAPE}, with no empty, "." or ".." part.`,
     };
   }
-  return encodeURIComponent(plain);
+  return addressSegment(plain);
 }
 
 /**

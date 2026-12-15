@@ -82,21 +82,19 @@ describe("choosing a device", () => {
     mount();
     expect(
       screen.getByRole("radio", {
-        name: "Desktop · 1280px · styles for 992px and wider",
+        name: "Desktop · 992px and wider",
       })
     ).toBeDefined();
   });
 
-  it("says each device's name, width and range in its accessible name and tooltip", async () => {
+  it("describes each device in its accessible name and tooltip as every surface does: its name and the widths it styles", async () => {
     // A breakpoint at 991 reads 991 in both: the width an author styles at is
     // the width the control says, not a rounded one.
     mount();
     const tablet = screen.getByRole("radio", {
-      name: "Tablet · 991px · styles for 991px and narrower",
+      name: "Tablet · up to 991px",
     });
-    expect(await tooltipOf(tablet)).toBe(
-      "Tablet · 991px · styles for 991px and narrower"
-    );
+    expect(await tooltipOf(tablet)).toBe("Tablet · up to 991px");
     // A real tooltip, not the browser's slow one on top of it.
     expect(tablet.hasAttribute("title")).toBe(false);
   });
@@ -265,7 +263,7 @@ describe("a stored set the compiler has to reconcile", () => {
     expect(options()).toHaveLength(2);
     expect(
       screen.getByRole("radio", {
-        name: "Beta · 991px · styles for 991px and narrower",
+        name: "Beta · up to 991px",
       })
     ).toBeDefined();
   });
@@ -282,7 +280,7 @@ describe("a stored set the compiler has to reconcile", () => {
     });
     expect(
       screen.getByRole("radio", {
-        name: "Tablet · 991px · styles for 991px and narrower",
+        name: "Tablet · up to 991px",
       })
     ).toBeDefined();
     expect(screen.queryByRole("radio", { name: /Draft/ })).toBeNull();
@@ -316,8 +314,11 @@ function openMore(): HTMLElement[] {
   return screen.getAllByRole("menuitemradio");
 }
 
+/** Each element's accessible name: its label, else its text. */
 const names = (elements: HTMLElement[]): string[] =>
-  elements.map(element => element.getAttribute("aria-label") ?? "");
+  elements.map(
+    element => element.getAttribute("aria-label") ?? element.textContent ?? ""
+  );
 
 describe("the open device menu and the rest of the editor", () => {
   it("leaves the editor around it in the accessibility tree", () => {
@@ -343,8 +344,8 @@ describe("how many devices are buttons", () => {
   it("shows two buttons and no menu for two breakpoints", () => {
     mount({ breakpoints: devicesFor(2) });
     expect(names(options())).toEqual([
-      "Desktop · 1280px · styles for 1200px and wider",
-      "Laptop · 1199px · styles for 1199px and narrower",
+      "Desktop · 1200px and wider",
+      "Laptop · up to 1199px",
     ]);
     expect(moreDevices()).toBeNull();
   });
@@ -358,12 +359,12 @@ describe("how many devices are buttons", () => {
   it("puts the fourth breakpoint in a menu, the base and the two widest staying buttons", () => {
     mount({ breakpoints: devicesFor(4) });
     expect(names(options())).toEqual([
-      "Desktop · 1280px · styles for 1200px and wider",
-      "Laptop · 1199px · styles for 1199px and narrower",
-      "Tablet · 991px · styles for 991px and narrower",
+      "Desktop · 1200px and wider",
+      "Laptop · up to 1199px",
+      "Tablet · up to 991px",
     ]);
     expect(openMore().map(item => item.textContent)).toEqual([
-      "Phone L · 767px",
+      "Phone L · up to 767px",
     ]);
   });
 
@@ -371,18 +372,18 @@ describe("how many devices are buttons", () => {
     mount({ breakpoints: devicesFor(7) });
     expect(options()).toHaveLength(3);
     expect(openMore().map(item => item.textContent)).toEqual([
-      "Phone L · 767px",
-      "Phone · 575px",
-      "Phone S · 375px",
-      "Watch · 280px",
+      "Phone L · up to 767px",
+      "Phone · up to 575px",
+      "Phone S · up to 375px",
+      "Watch · up to 280px",
     ]);
   });
 
   it("names each device in the menu as its button would be named", () => {
     mount({ breakpoints: devicesFor(5) });
     expect(names(openMore())).toEqual([
-      "Phone L · 767px · styles for 767px and narrower",
-      "Phone · 575px · styles for 575px and narrower",
+      "Phone L · up to 767px",
+      "Phone · up to 575px",
     ]);
   });
 
@@ -398,7 +399,9 @@ describe("how many devices are buttons", () => {
 describe("a device chosen from the menu", () => {
   it("emits the breakpoint's id", () => {
     const { onSelect } = mount({ breakpoints: devicesFor(7) });
-    const phone = openMore().find(item => item.textContent === "Phone · 575px");
+    const phone = openMore().find(
+      item => item.textContent === "Phone · up to 575px"
+    );
     if (phone === undefined) throw new Error("no Phone item");
     fireEvent.click(phone);
     expect(onSelect).toHaveBeenCalledWith("phone");
@@ -408,7 +411,7 @@ describe("a device chosen from the menu", () => {
     mount({ breakpoints: devicesFor(7), selected: "phone" });
     const trigger = moreDevices();
     expect(trigger?.getAttribute("aria-label")).toBe(
-      "More devices, styling Phone · 575px · styles for 575px and narrower"
+      "More devices, styling Phone · up to 575px"
     );
     expect(trigger?.getAttribute("data-styling")).toBe("");
     expect(activeWidth()?.textContent).toBe("575px");
@@ -418,9 +421,9 @@ describe("a device chosen from the menu", () => {
     mount({ breakpoints: devicesFor(7), selected: "phone" });
     expect(checked()).toEqual([]);
     expect(names(options())).toEqual([
-      "Desktop · 1280px · styles for 1200px and wider",
-      "Laptop · 1199px · styles for 1199px and narrower",
-      "Tablet · 991px · styles for 991px and narrower",
+      "Desktop · 1200px and wider",
+      "Laptop · up to 1199px",
+      "Tablet · up to 991px",
     ]);
   });
 
@@ -436,7 +439,9 @@ describe("a device chosen from the menu", () => {
     const marked = openMore().filter(
       item => item.getAttribute("aria-checked") === "true"
     );
-    expect(marked.map(item => item.textContent)).toEqual(["Phone S · 375px"]);
+    expect(marked.map(item => item.textContent)).toEqual([
+      "Phone S · up to 375px",
+    ]);
   });
 
   it("names the menu's button plainly while a button is the one styled", () => {
@@ -472,13 +477,11 @@ describe("arrow keys with a menu of devices", () => {
 });
 
 describe("the menu's button while a device in it is styled", () => {
-  it("says the device, its width and its range in its tooltip", async () => {
+  it("describes the device in its tooltip as every surface does", async () => {
     mount({ breakpoints: devicesFor(7), selected: "phone" });
     const trigger = moreDevices();
     if (trigger === null) throw new Error("no More devices button");
-    expect(await tooltipOf(trigger)).toBe(
-      "Phone · 575px · styles for 575px and narrower"
-    );
+    expect(await tooltipOf(trigger)).toBe("Phone · up to 575px");
   });
 });
 

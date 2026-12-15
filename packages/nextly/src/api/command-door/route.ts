@@ -25,7 +25,8 @@
  *    failed-authentication wait.
  * 6. The credential's and the person's calls: 429 with `Retry-After`.
  * 7. Only then the door's own paths: `POST /command`, and
- *    `GET /command/caller`, which names who the token acts for (`./caller`);
+ *    `GET /command/caller`, which names who the token acts for and the
+ *    site's environment, held state and schema version (`./caller`);
  *    any other path under it is 404 and any other verb 405, so an
  *    unauthenticated caller learns nothing of the door's shape. A body
  *    declared larger than the door's limit is 413 before it is read.
@@ -46,7 +47,6 @@ import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { acceptedOwnOrigin, validateOrigin } from "../../auth/csrf/validate";
 import { requireApiKeyAuth } from "../../auth/middleware";
 import { getService } from "../../di";
-import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import { aiTurnedOff } from "../../domains/ai/ai-switch";
 import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import {
@@ -73,7 +73,11 @@ import {
   type CommandDoorAuthenticators,
   type CommandDoorCaller,
 } from "./authenticate";
-import { callerAnswer, isCallerPath } from "./caller";
+import {
+  callerAnswer,
+  isCallerPath,
+  type CommandDoorSiteStateDeps,
+} from "./caller";
 import {
   COMMAND_DOOR_LIMITS,
   DISCOVERY_PATH,
@@ -83,7 +87,12 @@ import {
   PROTOCOL_VERSION_HEADER,
   protocolVersionRefusal,
 } from "./discovery/protocol";
-import { runAtCommandDoor, type CommandDoorRunDeps } from "./run";
+import {
+  runAtCommandDoor,
+  type CommandDoorAccess,
+  type CommandDoorRunDeps,
+} from "./run";
+import type { CommandDoorSiteReads } from "./site-state";
 
 /** An authentication that found no caller. */
 type RefusedAuthentication = Extract<CommandDoorAuthentication, { ok: false }>;
@@ -94,7 +103,8 @@ const DOOR_METHOD = "POST";
 /** What the door reads, counts and runs through, from the running site. */
 export interface CommandDoorDeps
   extends CommandDoorAuthenticators,
-    CommandDoorRunDeps {
+    CommandDoorRunDeps,
+    CommandDoorSiteStateDeps {
   meta: Pick<MetaService, "getEntry">;
   limits: CommandDoorLimits;
   /** Whether the site's configuration allows phone sign-in, for the discovery document. */
@@ -161,21 +171,21 @@ function finished(req: Request, response: Response): Response {
 /**
  * Refuse a call before anyone is asked who they are: while AI access is Off
  * (check 1), and from another site's browser (check 2). Answers the level
- * in force, which the call's run is held to: read once per call, so a
- * change applies to the next call.
+ * in force and whether the AI lock holds it, which the call's run is held
+ * to: read once per call, so a change applies to the next call.
  */
 async function refuseWhileShut(
   req: Request,
   meta: CommandDoorDeps["meta"]
-): Promise<AIAccessLevel> {
-  const { level } = await effectiveAIAccessLevel(meta);
+): Promise<CommandDoorAccess> {
+  const { level, lockedBy } = await effectiveAIAccessLevel(meta);
   if (level === "off") throw shut("command-door-ai-access-off");
   if (fromAnotherSite(req)) {
     throw NextlyError.originRefused({
       logContext: { reason: "command-door-browser-request" },
     });
   }
-  return level;
+  return { level, locked: lockedBy !== null };
 }
 
 /**
@@ -248,13 +258,13 @@ async function admittedCaller(
 /**
  * The door's answer to an admitted caller: its one path and verb (check 6),
  * then the operation the call names, run as the caller at the AI access
- * `level` read for this call (check 7).
+ * level and lock read for this call (check 7).
  */
 function answerAdmitted(
   req: Request,
   params: readonly string[],
   caller: CommandDoorCaller,
-  level: AIAccessLevel,
+  access: CommandDoorAccess,
   deps: CommandDoorDeps
 ): Promise<Response> {
   if (isCallerPath(params) && req.method === "GET") {
@@ -278,7 +288,7 @@ function answerAdmitted(
       logContext: { reason: "command-door-request-too-large" },
     });
   }
-  return runAtCommandDoor(req, caller, level, deps);
+  return runAtCommandDoor(req, caller, access, deps);
 }
 
 /**
@@ -339,17 +349,33 @@ export function createCommandDoor(
     async (req: Request, params: readonly string[]): Promise<Response> => {
       if (aiTurnedOff()) throw shut("command-door-ai-locked");
       const site = await deps();
-      const level = await refuseWhileShut(req, site.meta);
+      const access = await refuseWhileShut(req, site.meta);
       if (asksForDiscovery(req, params)) return discoveryAnswer(req, site);
       const unserved = protocolVersionRefusal(
         req.headers.get(PROTOCOL_VERSION_HEADER)
       );
       if (unserved) throw unserved;
       const caller = await admittedCaller(req, site);
-      return answerAdmitted(req, params, caller, level, site);
+      return answerAdmitted(req, params, caller, access, site);
     }
   );
   return async (req, params) => finished(req, await handled(req, params));
+}
+
+/**
+ * The running site's reads for the caller answer (`./site-state`), loaded
+ * only when a caller asks who they are: the environment service and the held
+ * gate reach much of the start. A load that fails is a read that fails, which
+ * the answer leaves out.
+ */
+function lazySiteReads(): CommandDoorSiteReads {
+  const reads = async () => (await import("./site-state")).commandDoorSiteReads;
+  return {
+    environment: async () => (await reads()).environment(),
+    held: async () => (await reads()).held(),
+    schemaVersion: async () => (await reads()).schemaVersion(),
+    warn: (message, context) => getService("logger").warn(message, context),
+  };
 }
 
 /**
@@ -376,6 +402,10 @@ async function liveDeps(): Promise<CommandDoorDeps> {
     operations: async () => (await import("./site-actor")).siteOperationList(),
     actorFor: async caller =>
       (await import("./site-actor")).siteActorFor(adapter)(caller),
+    siteState: lazySiteReads(),
+    // The run record the jobs runner and the command line share, so a run started here is the
+    // one `nextly jobs` follows.
+    runs: () => getService("dataRuns"),
   };
 }
 

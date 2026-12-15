@@ -22,10 +22,12 @@ It ships as a plugin, `@nextlyhq/plugin-page-builder`.
 - **Icons.** The Icon block draws one icon from the built-in [Lucide](https://lucide.dev)
   set as inline SVG, rendered on the server, so a published page ships no script for it.
   Its **Icon** control (Content tab) opens a search-first picker that offers the icons you
-  used last first. It is sized by its font size and drawn in its text colour (Style tab).
-  Leave **Screen reader label** empty for a decorative icon, which screen readers skip;
-  fill it in for an icon that says something on its own. A linked icon is named by its
-  label, or by the icon's name when there is none. The page stores the icon's id
+  used last first. It is sized by its font size and drawn in its text colour: under the
+  icon, **Style › Size** takes you to its size. **Decorative** (on for a new icon) hides it
+  from screen readers; turn it off for an icon that says something on its own and give it
+  a **Screen reader label** for what it means. A linked icon is never decorative: name it
+  for where the link goes, or it is named by the icon's name. An icon saved before
+  **Decorative** existed reads as it did: decorative with an empty label, named with one. The page stores the icon's id
   (`lucide:star`); an id the set no longer draws renders nothing, and the editor says so.
 - **Accordions.** A new accordion starts with three questions, "Question 1" to
   "Question 3", each with a Text answer to write over. While the accordion or one of its
@@ -605,7 +607,8 @@ export const Homepage = defineSingle({
 A page's address is its slug, and it may sit beneath another page's: type
 `docs/getting-started/install` in the slug and the page is served at
 `/docs/getting-started/install`. Each part is normalised as a one-part address
-is (`Getting Started` becomes `getting-started`), and one leading or trailing `/`
+is (`Getting Started` becomes `getting-started`, `ہمارے بارے میں` becomes
+`ہمارے-بارے-میں`; see [Entry addresses](/docs/configuration/collections#entry-addresses)), and one leading or trailing `/`
 is dropped. An address with an empty part (`docs//install`), a `.` or `..` part, a
 part with no letters or numbers left, a reserved path (`admin`, `api/...`,
 `_next/...`, one part or several) or more than 255 characters is refused when the page is saved, with
@@ -701,7 +704,9 @@ build: against a database without the plugin's tables, the build stops and names
 command.
 
 A page is served as `createBlocksPage` serves it. An entry is drawn with its
-collection's published template, reading the entry as a visitor would, and takes
+collection's published template (the alternate it picked, while that is published, else
+the default; see [Alternate templates](/docs/page-builder/compose-through-the-api#alternate-templates)),
+reading the entry as a visitor would, and takes
 its title, description and image from the template's SEO settings. A path nobody
 holds is not found, and so is an entry with neither a published template nor a
 published own design (below).
@@ -725,17 +730,19 @@ kept, so a miss there is answered by `notFound()` and the handler is not called.
 An entry with its own design ([An entry's own design](/docs/page-builder/compose-through-the-api#an-entrys-own-design))
 is drawn with that design instead, and takes its SEO settings from it, once the design
 is published. Until then, and after it is removed, the entry keeps its collection's
-template. A draft own design is never drawn by this route, in preview mode too:
+template. Nothing offers an entry a new own design: an entry that should look different
+picks an alternate template instead. A draft own design is never drawn by this route, in preview mode too:
 preview it in the editor. Publishing, unpublishing or
 removing an own design refreshes the entry's cached page, as a change to the template
-does. The design is read with the template in one query, through
+does. The design is read with the templates in one query, after the entry's pick, through
 `pageBuilderContent()`'s `templates.readFor`; a provider written by hand without it
-draws every entry with its collection's template.
+draws every entry with its collection's default template. A host that renames the
+plugin's collections passes `templatePicksCollection` beside `templatesCollection`.
 
 #### An entry's list split into pages
 
-Where the design drawing an entry (its published own design, else its collection's
-published template) splits a Collection list into pages, the entry holds that list's
+Where the design drawing an entry (its published own design, else the published alternate
+template it picked, else its collection's published default) splits a Collection list into pages, the entry holds that list's
 later pages beside its address, as a page does: `/blog/hello/page/2`,
 `/blog/hello/page/3` and on, as one claim, and the route serves each by drawing the
 entry with that page of the list. `/blog/hello/page/1` redirects to `/blog/hello`,
@@ -747,7 +754,9 @@ its list shows one page, linking to no later page, until the page frees the addr
 then pages without the entry being saved. An entry left waiting for its own address,
 because another document holds it, waits for its later pages as well, and is given both
 together once that document frees the address. Turning Split into pages off, unpublishing the paged design, or
-removing it frees the later pages and keeps the entry's address. Later pages are not
+removing it frees the later pages and keeps the entry's address. Picking another template, or
+publishing, unpublishing or deleting an alternate, settles the later pages of the entries
+that picked it the same way. Later pages are not
 pre-rendered by `createPublicContentPage`; each renders on its first request.
 
 An entry keeps its address while its own design is published, even when its

@@ -5,7 +5,8 @@
  * and pressing it adds the variable as the last row of that group, keeps the
  * search, and opens the new row's editor beside it with its name focused. A
  * new row a search would hide stays shown, marked "New", until its editor
- * closes.
+ * closes. A colour's add rows open the Add color form instead, which adds
+ * nothing until it is confirmed.
  */
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
@@ -207,60 +208,57 @@ describe("adding a shadow", () => {
 });
 
 describe("pressing an add row", () => {
-  it("adds the colour as the last row of its group and opens it with the name focused", async () => {
+  // A colour's add opens the Add color form, which adds nothing until it is
+  // confirmed (colour-add.test.tsx); every other kind is added at once, as
+  // these show with spacing.
+  it("adds the spacing as the last row of its group and opens it with the name focused", async () => {
     render(<Host />);
     fireEvent.click(
-      within(group("colours")).getByRole("button", {
-        name: "Add color to Colors",
-      })
+      within(group("spacing")).getByRole("button", { name: "Add spacing" })
     );
     const editor = await screen.findByRole("dialog", {
-      name: "Edit New colour",
+      name: "Edit New spacing",
     });
     const names = [
-      ...group("colours").querySelectorAll(".nx-vars__row .nx-vars__name"),
+      ...group("spacing").querySelectorAll(".nx-vars__row .nx-vars__name"),
     ].map(name => name.textContent);
-    expect(names).toEqual(["Brand", "Text", "New colour"]);
+    expect(names.at(-1)).toBe("New spacing");
     const name = within(editor).getByLabelText("Name");
     await waitFor(() => expect(document.activeElement).toBe(name));
   });
 
   it("keeps the search, and shows the new row marked New while it does not match", async () => {
-    render(<Host initialSearch="brand" />);
+    render(<Host initialSearch="space 4" />);
     fireEvent.click(
-      within(group("colours")).getByRole("button", {
-        name: "Add color to Colors",
-      })
+      within(group("spacing")).getByRole("button", { name: "Add spacing" })
     );
-    await screen.findByRole("dialog", { name: "Edit New colour" });
-    const rows = [...group("colours").querySelectorAll("li")];
+    await screen.findByRole("dialog", { name: "Edit New spacing" });
+    const rows = [...group("spacing").querySelectorAll("li")];
     expect(
       rows.map(row => row.querySelector(".nx-vars__name")?.textContent)
-    ).toEqual(["Brand", "New colour"]);
+    ).toEqual(["Space 4", "New spacing"]);
     const added = rows[1];
     expect(added?.querySelector(".nx-vars__new")?.textContent).toBe("New");
     expect(rows[0]?.querySelector(".nx-vars__new")).toBeNull();
   });
 
   it("lets the new row go once its editor closes, where the search does not match it", async () => {
-    render(<Host initialSearch="brand" />);
+    render(<Host initialSearch="space 4" />);
     fireEvent.click(
-      within(group("colours")).getByRole("button", {
-        name: "Add color to Colors",
-      })
+      within(group("spacing")).getByRole("button", { name: "Add spacing" })
     );
     const editor = await screen.findByRole("dialog", {
-      name: "Edit New colour",
+      name: "Edit New spacing",
     });
     fireEvent.keyDown(within(editor).getByLabelText("Name"), {
       key: "Escape",
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(
-      [...group("colours").querySelectorAll(".nx-vars__name")].map(
+      [...group("spacing").querySelectorAll(".nx-vars__name")].map(
         name => name.textContent
       )
-    ).toEqual(["Brand"]);
+    ).toEqual(["Space 4"]);
   });
 
   it("hands focus back to the add row it came from when a search hides the new row, from a menu too", async () => {
@@ -285,46 +283,56 @@ describe("pressing an add row", () => {
   });
 
   it("hands focus back to a one-kind add row the same way", async () => {
-    render(<Host initialSearch="brand" />);
-    const addColour = (): HTMLElement =>
-      within(group("colours")).getByRole("button", {
-        name: "Add color to Colors",
-      });
-    fireEvent.click(addColour());
+    render(<Host initialSearch="space 4" />);
+    const addSpacing = (): HTMLElement =>
+      within(group("spacing")).getByRole("button", { name: "Add spacing" });
+    fireEvent.click(addSpacing());
     const editor = await screen.findByRole("dialog", {
-      name: "Edit New colour",
+      name: "Edit New spacing",
     });
     fireEvent.keyDown(within(editor).getByLabelText("Name"), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(addColour()));
+    await waitFor(() => expect(document.activeElement).toBe(addSpacing()));
   });
 
   it("marks nothing New where the new row matches the search", async () => {
-    // "e" matches "Text", so the colours are listed, and "New colour" too.
-    render(<Host initialSearch="e" />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Add color to Colors" })
-    );
-    await screen.findByRole("dialog", { name: "Edit New colour" });
+    // "spac" matches "Space 4", so the spacing is listed, and "New spacing"
+    // too.
+    render(<Host initialSearch="spac" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add spacing" }));
+    await screen.findByRole("dialog", { name: "Edit New spacing" });
     expect(document.querySelector(".nx-vars__new")).toBeNull();
   });
 
   it("hides a group the search empties, its add rows with it, while another group still adds", async () => {
-    render(<Host initialSearch="brand" groups={["colours", "spacing"]} />);
-    // Spacing matches nothing, so its list and add row are gone with it;
-    // the colour group's add still adds where it is.
-    expect(document.querySelector('[data-group="spacing"]')).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Add color to Colors" })
-    );
+    render(<Host initialSearch="space 4" groups={["colours", "spacing"]} />);
+    // The colours match nothing, so their list and add rows are gone with
+    // them; the spacing group's add still adds where it is.
+    expect(document.querySelector('[data-group="colours"]')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add spacing" }));
     expect(
-      await screen.findByRole("dialog", { name: "Edit New colour" })
+      await screen.findByRole("dialog", { name: "Edit New spacing" })
     ).toBeDefined();
+  });
+
+  it("adds no colour from a group's own Add color until its form says so", async () => {
+    render(<Host />);
+    fireEvent.click(
+      within(group("colours")).getByRole("button", {
+        name: "Add color to Colors",
+      })
+    );
+    await screen.findByRole("dialog", { name: "Add a color" });
+    expect(
+      [
+        ...group("colours").querySelectorAll(".nx-vars__row .nx-vars__name"),
+      ].map(name => name.textContent)
+    ).toEqual(["Brand", "Text"]);
   });
 });
 
 describe("the Colours tab's pinned Add color", () => {
-  /** Two named groups, so the Group menu has a choice. */
+  /** Two named groups: a colour with none of its own is listed in Text. */
   const GROUPED: SiteTokenSet = {
     tokens: [
       {
@@ -377,25 +385,26 @@ describe("the Colours tab's pinned Add color", () => {
     return screen.findByRole("dialog", { name: "Add a color" });
   };
 
-  it("opens the add editor: Name, Group, Light, the dark-mode switch, contrast, Cancel and Add color", async () => {
+  it("opens the add editor: Name, Color with its contrast badge, Cancel and Add color, with no Group menu or dark-mode switch", async () => {
     render(<Spied onChange={vi.fn()} />);
     const editor = await openAdd();
     // Focus starts on the name, so a keyboard author types it at once.
     await waitFor(() =>
       expect(document.activeElement).toBe(within(editor).getByLabelText("Name"))
     );
+    expect(within(editor).getByLabelText("Color")).toBeDefined();
+    expect(within(editor).queryByRole("combobox")).toBeNull();
+    expect(within(editor).queryByText("Group")).toBeNull();
+    expect(within(editor).queryByRole("switch")).toBeNull();
     expect(
-      within(editor).getByRole("combobox", { name: /^Group, / })
-    ).toBeDefined();
-    expect(within(editor).getByLabelText("Light")).toBeDefined();
-    const dark = within(editor).getByRole("switch", {
-      name: "Different color in dark mode",
-    });
-    expect(dark.getAttribute("aria-checked")).toBe("false");
+      within(editor).queryByText("Different color in dark mode")
+    ).toBeNull();
     expect(within(editor).queryByLabelText("Dark")).toBeNull();
+    // The contrast is one badge; the table is a colour's own editor's.
     expect(
-      within(editor).getByRole("table", { name: "Contrast" })
-    ).toBeDefined();
+      within(editor).getAllByRole("button", { name: /^Contrast/ })
+    ).toHaveLength(1);
+    expect(within(editor).queryByRole("table")).toBeNull();
     expect(
       within(editor).getByRole("button", { name: "Cancel" })
     ).toBeDefined();
@@ -404,19 +413,13 @@ describe("the Colours tab's pinned Add color", () => {
     ).toBeDefined();
   });
 
-  it("writes nothing until Add color, then the colour as one change, named, in its group", async () => {
+  it("writes nothing until Add color, then the colour as one change, named, in no group of its own", async () => {
     const onChange = vi.fn();
     render(<Spied onChange={onChange} />);
     const editor = await openAdd();
     fireEvent.change(within(editor).getByLabelText("Name"), {
       target: { value: "Accent" },
     });
-    fireEvent.click(
-      within(editor).getByRole("switch", {
-        name: "Different color in dark mode",
-      })
-    );
-    expect(within(editor).getByLabelText("Dark")).toBeDefined();
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
     // One write, so one undo takes it back.
@@ -424,11 +427,13 @@ describe("the Colours tab's pinned Add color", () => {
     const saved = onChange.mock.calls[0]?.[0] as SiteTokenSet;
     const added = saved.tokens.find(token => token.label === "Accent");
     expect(added?.name).toBe("color.accent");
-    expect(added?.values.dark).toBe(added?.values.light);
-    // The group the menu started on: the first open one.
+    expect(added?.values.dark).toBeUndefined();
+    // No group is known here, so none is written: the panel lists it with
+    // the colours no group names, "Colors", not in the last group.
+    expect(added?.group).toBeUndefined();
     expect(
-      colourGroups(saved).find(group => group.name === "Brand")?.identities
-    ).toContain("color.accent");
+      colourGroups(saved).find(group => group.name === "Colors")?.identities
+    ).toEqual(["color.accent"]);
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Add a color" })).toBeNull()
     );
@@ -457,26 +462,28 @@ describe("the Colours tab's pinned Add color", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("puts focus on the new colour's row once added", async () => {
+  it("shows the new colour selected once added: its editor open beside its row", async () => {
     render(<Spied onChange={vi.fn()} />);
     const editor = await openAdd();
     fireEvent.change(within(editor).getByLabelText("Name"), {
       target: { value: "Accent" },
     });
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
+    const own = await screen.findByRole("dialog", { name: "Edit Accent" });
+    expect(
+      document
+        .querySelector('[data-variable-key="color.accent"]')
+        ?.hasAttribute("data-open")
+    ).toBe(true);
     await waitFor(() =>
-      expect(
-        document.activeElement
-          ?.closest("[data-variable-key]")
-          ?.getAttribute("data-variable-key")
-      ).toBe("color.accent")
+      expect(own.contains(document.activeElement)).toBe(true)
     );
     expect(
       document.querySelector(".nx-colours-foot [role='status']")?.textContent
-    ).toBe("Accent added to Brand");
+    ).toBe("Accent added to Colors");
   });
 
-  it("keeps focus on Add color, and says so, where a search hides the new colour", async () => {
+  it("keeps the new colour shown, marked New and selected, where a search would hide it", async () => {
     function Searched(): React.JSX.Element {
       const latest = React.useRef(GROUPED);
       const [set, setSet] = React.useState(GROUPED);
@@ -499,21 +506,23 @@ describe("the Colours tab's pinned Add color", () => {
       target: { value: "Red" },
     });
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "Add color" })
-      )
-    );
+    // Added where the author is, it is not lost: drawn, its editor open.
+    await screen.findByRole("dialog", { name: "Edit Red" });
+    const row = document.querySelector('[data-variable-key="color.red"]');
+    expect(row?.hasAttribute("data-open")).toBe(true);
+    expect(
+      row?.closest("li")?.querySelector(".nx-vars__new")?.textContent
+    ).toBe("New");
     expect(
       document.querySelector(".nx-colours-foot [role='status']")?.textContent
-    ).toBe("Red added to Brand");
+    ).toBe("Red added to Colors");
   });
 
-  it("says a light value that isn't a colour on the Light field, and clears it once changed", async () => {
+  it("says a value that isn't a colour on the Color field, and clears it once changed", async () => {
     const onChange = vi.fn();
     render(<Spied onChange={onChange} />);
     const editor = await openAdd();
-    const light = within(editor).getByLabelText("Light");
+    const light = within(editor).getByLabelText("Color");
     fireEvent.change(light, { target: { value: "12px" } });
     fireEvent.blur(light);
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
@@ -524,13 +533,13 @@ describe("the Colours tab's pinned Add color", () => {
       within(editor).getByLabelText("Name").getAttribute("aria-invalid")
     ).toBeNull();
     expect(
-      within(editor).getByLabelText("Light").getAttribute("aria-describedby") ??
+      within(editor).getByLabelText("Color").getAttribute("aria-describedby") ??
         ""
     ).toContain(said.id);
-    fireEvent.change(within(editor).getByLabelText("Light"), {
+    fireEvent.change(within(editor).getByLabelText("Color"), {
       target: { value: "#ff0000" },
     });
-    fireEvent.blur(within(editor).getByLabelText("Light"));
+    fireEvent.blur(within(editor).getByLabelText("Color"));
     expect(within(editor).queryByRole("status")).toBeNull();
   });
 
@@ -540,7 +549,7 @@ describe("the Colours tab's pinned Add color", () => {
     const editor = await openAdd();
     // Typed, still in the field: drawn as the preview, not yet committed,
     // as a colour picked in the open picker is.
-    fireEvent.change(within(editor).getByLabelText("Light"), {
+    fireEvent.change(within(editor).getByLabelText("Color"), {
       target: { value: "#ff0000" },
     });
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
@@ -551,40 +560,58 @@ describe("the Colours tab's pinned Add color", () => {
     expect(added?.values.light).toBe("#ff0000");
   });
 
-  it("starts the dark value from the light value shown, though not yet committed", async () => {
-    const onChange = vi.fn();
-    render(<Spied onChange={onChange} />);
-    const editor = await openAdd();
-    fireEvent.change(within(editor).getByLabelText("Light"), {
-      target: { value: "#ff0000" },
-    });
-    fireEvent.click(
-      within(editor).getByRole("switch", {
-        name: "Different color in dark mode",
-      })
-    );
-    fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
-    const saved = onChange.mock.calls[0]?.[0] as SiteTokenSet;
-    const added = saved.tokens.find(
-      token => !GROUPED.tokens.some(each => each.name === token.name)
-    );
-    expect(added?.values).toEqual({ light: "#ff0000", dark: "#ff0000" });
-  });
-
-  it("previews the colour shown, in its swatch and its contrast, before it is committed", async () => {
+  it("measures the colour shown, in its contrast, before it is committed", async () => {
     render(<Spied onChange={vi.fn()} />);
     const editor = await openAdd();
-    const cellsNow = () =>
-      within(within(editor).getByRole("table", { name: "Contrast" }))
-        .getAllByRole("cell")
-        .map(cell => cell.textContent);
-    const before = cellsNow();
-    fireEvent.change(within(editor).getByLabelText("Light"), {
-      target: { value: "#ffff00" },
+    const badgeNow = () =>
+      within(editor).getByRole("button", { name: /^Contrast/ }).textContent;
+    // Starting dark: readable as text on the white Background.
+    expect(badgeNow()).toContain("AA ✓");
+    fireEvent.change(within(editor).getByLabelText("Color"), {
+      target: { value: "#9ca3af" },
     });
-    const swatch = editor.querySelector<HTMLElement>(".nx-colour-add__swatch");
-    expect(swatch?.style.getPropertyValue("--nx-swatch")).toBe("#ffff00");
-    expect(cellsNow()).not.toEqual(before);
+    // Mid grey: low on the white Background, and the dark Text on it is
+    // large text only; the badge follows the colour typed, not committed.
+    expect(badgeNow()).not.toContain("AA ✓");
+  });
+
+  it('says "AA ✓" for a colour readable in light mode against the default Background and Text, which have dark values', async () => {
+    // The site's default Background and Text, light and dark.
+    const DEFAULTS = {
+      tokens: [
+        {
+          name: "color.text",
+          kind: "color",
+          group: "Text and surfaces",
+          values: { light: "#111827", dark: "#f9fafb" },
+        },
+        {
+          name: "color.background",
+          kind: "color",
+          group: "Text and surfaces",
+          values: { light: "#ffffff", dark: "#0b0f19" },
+        },
+      ],
+    } as SiteTokenSet;
+    render(<Host tokens={DEFAULTS} groups={["colours"]} />);
+    const editor = await openAdd();
+    fireEvent.change(within(editor).getByLabelText("Color"), {
+      target: { value: "#1D4ED8" },
+    });
+    // The new colour has a light value only, so it is judged in light
+    // mode: about 6.7:1 on the white Background.
+    expect(
+      within(editor).getByRole("button", { name: /^Contrast/ }).textContent
+    ).toContain("AA ✓");
+  });
+
+  it("labels the form's Color plainly, with no light-mode icon", async () => {
+    render(<Spied onChange={vi.fn()} />);
+    const editor = await openAdd();
+    const label = within(editor).getByText("Color", { selector: "label" });
+    expect(label.textContent).toBe("Color");
+    expect(label.querySelector("[data-mode-icon]")).toBeNull();
+    expect(editor.querySelector("[data-mode-icon]")).toBeNull();
   });
 
   it("says the group a first colour lands in, though the site has none named", async () => {
@@ -620,7 +647,7 @@ describe("the Colours tab's pinned Add color", () => {
   it("keeps a refused colour's reason while another field changes", async () => {
     render(<Spied onChange={vi.fn()} />);
     const editor = await openAdd();
-    const light = within(editor).getByLabelText("Light");
+    const light = within(editor).getByLabelText("Color");
     fireEvent.change(light, { target: { value: "12px" } });
     fireEvent.blur(light);
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
@@ -696,14 +723,14 @@ describe("the Colours tab's pinned Add color", () => {
     const onChange = vi.fn();
     render(<Spied onChange={onChange} />);
     const editor = await openAdd();
-    const light = within(editor).getByLabelText("Light");
+    const light = within(editor).getByLabelText("Color");
     fireEvent.change(light, { target: { value: "red;color:blue" } });
     fireEvent.blur(light);
     fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
     expect(onChange).not.toHaveBeenCalled();
     const said = within(editor).getByRole("status");
     expect(
-      within(editor).getByLabelText("Light").getAttribute("aria-describedby") ??
+      within(editor).getByLabelText("Color").getAttribute("aria-describedby") ??
         ""
     ).toContain(said.id);
   });

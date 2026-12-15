@@ -1,7 +1,7 @@
 /**
  * The header and footer on the canvas, selected as a whole: from the canvas
  * or from Layers, the sidebar says what it is, where it comes from, how many
- * pages show it and how to change it; Delete removes nothing and says why;
+ * pages show it, and offers another one for this page; Delete removes nothing and says why;
  * its marks are drawn inside it, never over the page; the pointer crossing
  * its edge switches the outline once. On the Homepage, a Single, the site
  * default is drawn, and its card and Delete send a different header to the
@@ -288,9 +288,10 @@ test("selects the header from the canvas, and the sidebar says where it comes fr
   await expect(
     shown.getByRole("button", { name: "Edit header" })
   ).toBeVisible();
-  await expect(shown).toContainText(
-    "To use a different header on this page, change it in Page settings."
-  );
+  // Beside Edit, the page's own choice of header, offered from the header.
+  await expect(
+    shown.getByRole("button", { name: "Use another header on this page" })
+  ).toBeVisible();
   // The heading's settings are gone.
   await expect(
     page.getByRole("complementary").getByRole("tab", { name: "Content" })
@@ -298,11 +299,6 @@ test("selects the header from the canvas, and the sidebar says where it comes fr
   // No block's toolbar: nothing of the page is selected to move,
   // duplicate, delete or wrap.
   await expect(page.getByRole("toolbar", { name: /block/i })).toHaveCount(0);
-
-  // Page settings, as a link, opens them.
-  await shown.getByRole("button", { name: "Page settings" }).click();
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-  await page.keyboard.press("Escape");
 
   // A block chosen again takes the sidebar back.
   await clickBlock(page, FIRST);
@@ -339,9 +335,9 @@ test("selects the header and the footer from their rows in Layers", async ({
   await expect(
     footer.getByRole("button", { name: "Edit footer" })
   ).toBeVisible();
-  await expect(footer).toContainText(
-    "To use a different footer on this page, change it in Page settings."
-  );
+  await expect(
+    footer.getByRole("button", { name: "Use another footer on this page" })
+  ).toBeVisible();
 });
 
 test("by keyboard: one Tab stop, Enter selects, Delete removes nothing and says why, Escape clears", async ({
@@ -537,8 +533,9 @@ test.describe("for an author who may not edit components", () => {
     await expect(
       shown.getByRole("button", { name: "Edit header" })
     ).toHaveCount(0);
+    // The page is theirs to change: another header for it is offered.
     await expect(
-      shown.getByRole("button", { name: "Page settings" })
+      shown.getByRole("button", { name: "Use another header on this page" })
     ).toBeVisible();
     await authorPage.close();
   });

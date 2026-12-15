@@ -28,6 +28,113 @@
     "dist",
     "README.md"
   ],
+  "nextly": {
+    "format": 1,
+    "core": ">=0.0.2-alpha.89",
+    "databases": [
+      "postgresql",
+      "mysql",
+      "sqlite"
+    ],
+    "plugin": {
+      "export": "seoPlugin",
+      "call": true
+    },
+    "plugins": {
+      "worksWith": {
+        "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.89"
+      }
+    },
+    "access": {
+      "outbound": [
+        "api.indexnow.org",
+        "oauth2.googleapis.com",
+        "www.googleapis.com",
+        "searchconsole.googleapis.com"
+      ],
+      "secrets": [
+        "indexNowKey",
+        "searchConsole.refreshToken",
+        "searchConsolePending.state",
+        "searchConsolePending.verifier"
+      ]
+    },
+    "tables": [
+      "not_found",
+      "addresses",
+      "notes",
+      "content_dates",
+      "code_addresses"
+    ],
+    "collections": [
+      "nx_seo_addresses",
+      "nx_seo_redirects",
+      "nx_seo_not_found",
+      "nx_seo_problems",
+      "nx_seo_code_pages",
+      "nx_seo_route_values"
+    ],
+    "singles": [
+      "seo-settings"
+    ],
+    "extends": [
+      {
+        "every": [
+          "collection",
+          "single"
+        ]
+      }
+    ],
+    "steps": {
+      "install": true,
+      "uninstall": true
+    },
+    "admin": {
+      "pages": [
+        {
+          "path": "overview",
+          "place": "standalone"
+        },
+        {
+          "path": "pages",
+          "place": "standalone"
+        },
+        {
+          "path": "pages/import",
+          "place": "standalone"
+        },
+        {
+          "path": "pages/inspect",
+          "place": "standalone"
+        },
+        {
+          "path": "problems",
+          "place": "standalone"
+        },
+        {
+          "path": "redirects",
+          "place": "standalone"
+        },
+        {
+          "path": "settings",
+          "place": "standalone"
+        },
+        {
+          "path": "bulk",
+          "place": "standalone"
+        },
+        {
+          "path": "received",
+          "place": "standalone"
+        }
+      ],
+      "main": "overview",
+      "settings": "settings",
+      "setup": "overview",
+      "icon": "Search",
+      "tint": "blue"
+    }
+  },
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
@@ -91,7 +198,7 @@
     "nextly": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-hook-form": "^7.66.0",
+    "react-hook-form": "^7.93.0",
     "sharp": "^0.35.6",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",

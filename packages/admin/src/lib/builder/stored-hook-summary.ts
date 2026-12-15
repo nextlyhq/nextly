@@ -1,10 +1,12 @@
-import { z } from "zod";
-
 import {
   getPrebuiltHook,
   type PrebuiltHookConfig,
 } from "@admin/components/features/schema-builder/HooksEditor/utils/prebuiltHooks";
-import { getObjectShape } from "@admin/components/features/schema-builder/HooksEditor/utils/zodIntrospection";
+import {
+  getDescription,
+  getObjectShape,
+} from "@admin/components/features/schema-builder/HooksEditor/utils/zodIntrospection";
+import { z } from "@admin/lib/forms/form-zod";
 
 /**
  * A collection's stored hook, described for reading: what it does to writes,
@@ -32,12 +34,15 @@ const NOT_SET_VALUE = "Not set";
  * as an array of anything, so an entry may be null or the wrong shape; such an
  * entry is shown as unreadable rather than read as a hook. `hookType` stays a
  * string: a phase this admin does not name is still a stored fact to show.
+ * Written with `zod/mini`, as every admin schema is, so no route ships zod's
+ * chained API; exported for the test that holds it to the chained schema it
+ * replaced.
  */
-const storedHookEntry = z.object({
+export const storedHookEntry = z.object({
   hookId: z.string(),
   hookType: z.string(),
   enabled: z.boolean(),
-  config: z.record(z.string(), z.unknown()).optional(),
+  config: z.optional(z.record(z.string(), z.unknown())),
   order: z.number(),
 });
 type StoredHookEntry = z.infer<typeof storedHookEntry>;
@@ -185,7 +190,7 @@ function unusableSettings(
   return Object.entries(getObjectShape(schema))
     .filter(
       ([key, field]) =>
-        config[key] === undefined || !field.safeParse(config[key]).success
+        config[key] === undefined || !z.safeParse(field, config[key]).success
     )
     .map(([key]) => key);
 }
@@ -202,7 +207,7 @@ function declaredSettings(
   const shape = getObjectShape(schema);
   const declared = Object.entries(shape).map(([key, field]) => ({
     key,
-    label: field.description || key,
+    label: getDescription(field) || key,
     value: settingValue(config[key]),
   }));
   return [

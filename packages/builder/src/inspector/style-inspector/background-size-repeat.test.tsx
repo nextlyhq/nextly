@@ -140,10 +140,13 @@ function readout(): string | null | undefined {
 
 /** The choice pressed, if any. */
 function pressed(): string[] {
-  return within(sizes())
-    .getAllByRole("radio")
-    .filter(radio => radio.getAttribute("aria-checked") === "true")
-    .map(radio => radio.textContent ?? "");
+  return (
+    within(sizes())
+      .getAllByRole("radio")
+      .filter(radio => radio.getAttribute("aria-checked") === "true")
+      // Each choice is an icon, named by its words.
+      .map(radio => radio.getAttribute("aria-label") ?? "")
+  );
 }
 
 /** The Section's stored background on every device. */

@@ -664,6 +664,18 @@ describe("a long name in a Layers row", () => {
     );
   });
 
+  it("keeps an author's words in their own writing direction inside the row's name", () => {
+    renderCopies("Category chip", [copy("a", "ہمارے بارے میں")]);
+    const label = labelOf("a");
+    // The name takes its direction from its own first letters, and the
+    // copy's words are set apart, so Urdu reads right to left after an
+    // English title without reordering the punctuation around it.
+    expect(label.getAttribute("dir")).toBe("auto");
+    const words = label.querySelector(".nx-layer-row__label-end [dir]");
+    expect(words?.getAttribute("dir")).toBe("auto");
+    expect(words?.textContent).toBe("ہمارے بارے میں");
+  });
+
   it("cuts a short copy's name at its text too", () => {
     renderCopies("Category chip", [copy("a", "Wheels")]);
     const label = labelOf("a");

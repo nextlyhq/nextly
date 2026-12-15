@@ -11,12 +11,15 @@
  * route's dry run). A prefix the engine refuses is refused here, as the
  * engine words it, before anything is sent.
  *
- * Where the site's code sets a prefix, the section shows it and says that a
- * prefix saved here replaces it.
+ * Where the site's code sets a prefix and one saved here is in use, the
+ * section says "Changed here" with the code's prefix and "Use the code
+ * value"; where the code locks it, the field is read-only and says "Set by
+ * your developer".
  *
  * @module admin/editor/site-settings/site-css-prefix-setting
  */
 import { resolveTokenPrefix } from "@nextlyhq/blocks-engine";
+import { CodeValueMark } from "@nextlyhq/builder/shell";
 import { writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
@@ -92,14 +95,15 @@ function shadowsNote(uses: number, complete: boolean): string | null {
 }
 
 /**
- * What the section says of a prefix the site's code sets: that a prefix
- * saved here replaces it, or, where the engine refuses it, why the pages are
- * written under another, in the engine's own words.
+ * What the section says of a prefix the site's code sets that the engine
+ * refuses: why the pages are written under another, in the engine's own
+ * words. Nothing for one it takes: the field shows it, and one changed here
+ * is marked "Changed here" beside the code's.
  */
-function codeNote(code: string): string {
+function codeRefusalNote(code: string): string | undefined {
   const { refusal } = resolveTokenPrefix(code);
   return refusal === undefined
-    ? `Your site's code sets ${code}. A prefix saved here replaces it.`
+    ? undefined
     : `Your site's code sets ${code}, which can't be used: ${refusal}`;
 }
 
@@ -130,6 +134,8 @@ export function SiteCssPrefixSetting({
   // The typed prefix, or null while the field shows the current one.
   const [draft, setDraft] = useState<string | null>(null);
   const [step, setStep] = useState<Step>({ kind: "idle" });
+  // A prefix the site's code locks is shown, never changed here.
+  const locked = prefix.locked === true;
   const value = draft ?? prefix.current;
   const changed = value !== prefix.current;
   // The engine's own verdict, so what is refused here is exactly what the
@@ -141,10 +147,9 @@ export function SiteCssPrefixSetting({
     step.kind === "confirming";
 
   // First the dry run, so the question can say what the change leaves behind.
-  const ask = (): void => {
-    if (!changed || refusal !== undefined || busy) return;
+  const askFor = (next: string): void => {
     setStep({ kind: "counting" });
-    sendPrefix<SiteCssPrefixDryRun>({ prefix: value, dryRun: true }).then(
+    sendPrefix<SiteCssPrefixDryRun>({ prefix: next, dryRun: true }).then(
       counted =>
         setStep({
           kind: "confirming",
@@ -157,6 +162,25 @@ export function SiteCssPrefixSetting({
           message: messageOf(reason, "The prefix could not be checked."),
         })
     );
+  };
+
+  const ask = (): void => {
+    // A locked prefix's field is read-only, so it is never changed.
+    if (!changed || refusal !== undefined || busy) return;
+    askFor(value);
+  };
+
+  // "Use the code value": the code's prefix, asked about and confirmed as
+  // any change is, since the site's own CSS may name the current one. The
+  // route stores nothing for it, and the code's prefix applies again.
+  const useCode = (): void => {
+    // Offered only while nothing is in flight (the mark waits on `busy`).
+    if (prefix.code === undefined) return;
+    // The prefix the site uses without a saved one: the code's, or where the
+    // engine refuses the code's, the one it writes under instead.
+    const code = resolveTokenPrefix(prefix.code).prefix;
+    setDraft(code);
+    askFor(code);
   };
 
   const confirm = (): void => {
@@ -197,10 +221,12 @@ export function SiteCssPrefixSetting({
             autoCorrect="off"
             autoComplete="off"
             disabled={step.kind === "saving"}
+            readOnly={locked}
             aria-invalid={refusal !== undefined}
-            aria-describedby={
-              refusal === undefined ? noteId : `${refusalId} ${noteId}`
-            }
+            aria-describedby={describedBy(refusal, locked, {
+              refusalId,
+              noteId,
+            })}
             onKeyDown={event => {
               // Enter asks, as the button does. The Site tab already keeps
               // Enter in a field from submitting the page.
@@ -215,25 +241,18 @@ export function SiteCssPrefixSetting({
               }
             }}
           />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!changed || refusal !== undefined || busy}
-            onClick={ask}
-          >
-            {step.kind === "counting" ? (
-              <Loader2
-                className="nx-pb-setting__icon nx-pb-setting__icon--working"
-                aria-hidden="true"
-              />
-            ) : null}
-            Change prefix
-          </Button>
+          {locked ? null : (
+            <ChangePrefixButton
+              counting={step.kind === "counting"}
+              disabled={!changed || refusal !== undefined || busy}
+              onClick={ask}
+            />
+          )}
           {changed && !busy ? (
+            // Outline at the main button's size, as every Cancel beside one.
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
               onClick={() => {
                 setDraft(null);
@@ -249,12 +268,8 @@ export function SiteCssPrefixSetting({
             {refusal}
           </p>
         )}
-        <p id={noteId} className="nx-pb-setting__note">
-          {ownCssNote(prefix.current)}
-        </p>
-        {prefix.code === undefined ? null : (
-          <p className="nx-pb-setting__note">{codeNote(prefix.code)}</p>
-        )}
+        <OwnCssNote id={noteId} current={prefix.current} locked={locked} />
+        <PrefixFromCode prefix={prefix} busy={busy} onUseCode={useCode} />
         <StepWords step={step} />
       </div>
       <AlertDialog
@@ -289,6 +304,103 @@ export function SiteCssPrefixSetting({
         </AlertDialogContent>
       </AlertDialog>
     </section>
+  );
+}
+
+/**
+ * What a change asks of the site's own CSS, or nothing where the code locks
+ * the prefix: it can't be changed here, so nothing is asked.
+ */
+function OwnCssNote({
+  id,
+  current,
+  locked,
+}: {
+  id: string;
+  current: string;
+  locked: boolean;
+}): JSX.Element | null {
+  if (locked) return null;
+  return (
+    <p id={id} className="nx-pb-setting__note">
+      {ownCssNote(current)}
+    </p>
+  );
+}
+
+/** The field's description: the refusal first, then the note, as drawn. */
+function describedBy(
+  refusal: string | undefined,
+  locked: boolean,
+  ids: { refusalId: string; noteId: string }
+): string | undefined {
+  const parts = [
+    ...(refusal === undefined ? [] : [ids.refusalId]),
+    ...(locked ? [] : [ids.noteId]),
+  ];
+  return parts.length === 0 ? undefined : parts.join(" ");
+}
+
+/** "Change prefix", working while the dry run counts. */
+function ChangePrefixButton({
+  counting,
+  disabled,
+  onClick,
+}: {
+  counting: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}): JSX.Element {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {counting ? (
+        <Loader2
+          className="nx-pb-setting__icon nx-pb-setting__icon--working"
+          aria-hidden="true"
+        />
+      ) : null}
+      Change prefix
+    </Button>
+  );
+}
+
+/**
+ * What the section says of the prefix the site's code sets, if it sets one:
+ * the mark ("Changed here" or "Set by your developer"), and why the engine
+ * refuses the code's own where it does.
+ */
+function PrefixFromCode({
+  prefix,
+  busy,
+  onUseCode,
+}: {
+  prefix: SiteCssPrefixRead;
+  busy: boolean;
+  onUseCode: () => void;
+}): JSX.Element | null {
+  if (prefix.code === undefined) return null;
+  const refused = codeRefusalNote(prefix.code);
+  return (
+    <>
+      <CodeValueMark
+        state={{
+          changed: prefix.changed === true,
+          locked: prefix.locked === true,
+        }}
+        codeValue={prefix.code}
+        disabled={busy}
+        onUseCode={onUseCode}
+      />
+      {refused === undefined ? null : (
+        <p className="nx-pb-setting__note">{refused}</p>
+      )}
+    </>
   );
 }
 

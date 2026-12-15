@@ -22,7 +22,7 @@ import {
 import { breakpointRemovalJob } from "../breakpoint-removal/job";
 import { BREAKPOINT_REMOVAL_SERVICE } from "../breakpoint-removal/service";
 import { PAGES_CONTENT_FIELD, PAGES_SLUG } from "../collections/pages";
-import { TEMPLATES_SLUG } from "../collections/templates";
+import { TEMPLATE_PICKS_SLUG, TEMPLATES_SLUG } from "../collections/templates";
 import { componentDeleteJob } from "../component-delete/sweep";
 import {
   COMPOSITION_SERVICE,
@@ -160,6 +160,8 @@ export function pluginServices(
         },
         templatesCollection:
           ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG,
+        templatePicksCollection:
+          ctx.self.collections[TEMPLATE_PICKS_SLUG] ?? TEMPLATE_PICKS_SLUG,
         // Loaded when first asked: the renderer's Next-coupled entry is
         // needed only once a page is asked about.
         derive: async args => {
