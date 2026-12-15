@@ -41,8 +41,12 @@ import {
 } from "../../../plugins/declaration/format";
 import type { PluginPackageDeclarationReading } from "../../../plugins/declaration/read";
 
-/** The env file a plugin's variables are added to on the person's machine. */
-const PLUGIN_ENV_FILE = ".env.local";
+import {
+  EXAMPLE_ENV_FILE,
+  SECRET_DEPLOY_NOTE,
+  type PlannedEnvVar,
+} from "./env-vars";
+import type { PlannedFile } from "./project-files";
 
 /** The line every plan ends with. */
 const PLAN_CLOSING_LINE = "--plan shows this plan and changes nothing.";
@@ -74,20 +78,40 @@ const CONFIG = z.object({
 
 const ENV_VAR = z.object({
   name: z.string(),
+  /** The local env file it is added to, or the one that gives it a value. */
   file: z.string(),
+  /** The example env file it is added to as well, or null where it is not added. */
+  example: z.string().nullable(),
   description: z.string(),
   required: z.boolean(),
   secret: z.boolean(),
-  /** Every variable is added without a value, for the person to fill in. */
-  toFillIn: z.literal(true),
+  /**
+   * `add`: added without a value, never overwriting a line; `set`: `.env` or
+   * `.env.local` gives it a value already, which is left as it is;
+   * `by-hand`: an env file can't be written, as `reason` says, so the person
+   * adds it.
+   */
+  change: z.enum(["add", "set", "by-hand"]),
+  reason: z.string().nullable(),
+  /** Whether the person fills in its value: every variable that has none yet. */
+  toFillIn: z.boolean(),
 });
 
 const FILE = z.object({
   path: z.string(),
-  /** `add`: copied from the package, never over a file of yours; `wrap`: an existing file wrapped. */
-  change: z.enum(["add", "wrap"]),
+  /**
+   * `add`: copied from the package; `kept`: a file of yours is there, left as
+   * it is, and `byHand` says what to add to it; `wrap`: an existing file's
+   * export wrapped in `wrapper`; `wrapped`: wrapped already; `by-hand`: it
+   * can't be added or wrapped safely, as `reason` says, and `byHand` gives
+   * the lines; `conflict`: a file of yours that stops the plugin working, as
+   * `reason` says, named and never deleted.
+   */
+  change: z.enum(["add", "kept", "wrap", "wrapped", "by-hand", "conflict"]),
   from: z.string().nullable(),
   wrapper: z.string().nullable(),
+  byHand: z.array(z.string()),
+  reason: z.string().nullable(),
 });
 
 const SCHEMA = z.object({
@@ -114,13 +138,14 @@ const BY_NEXTLY = z.object({
 });
 
 /**
- * What this release's apply does itself: none of the three yet, so the plan
- * marks each as the person's to do, in its text and in this flag.
+ * What this release's apply does itself: the project files and the env vars,
+ * not yet the backup, which the plan marks as the person's to take, in its
+ * text and in this flag.
  */
 const BY_NEXTLY_TODAY: z.infer<typeof BY_NEXTLY> = {
   backup: false,
-  files: false,
-  env: false,
+  files: true,
+  env: true,
 };
 
 const BUILD = z.object({
@@ -133,14 +158,16 @@ const BUILD = z.object({
 
 /**
  * The steps of the apply, in the order it takes them: the install, the
- * declaration checked against the installed plugin, the config, the build
- * step, the types, the config loaded with the plugin in it, the database, and
- * the health check.
+ * declaration checked against the installed plugin, the config, the env vars,
+ * the project files, the build step, the types, the config loaded with the
+ * plugin in it, the database, and the health check.
  */
 export const PLUGIN_ADD_APPLY_STEPS = [
   "install",
   "declaration",
   "config",
+  "env",
+  "files",
   "build",
   "types",
   "load",
@@ -164,7 +191,8 @@ const APPLIED_STEP = z.object({
 
 const HEALTH_ITEM = z.object({
   check: z.string(),
-  outcome: z.enum(["passed", "failed", "left-to-build", "not-run"]),
+  /** `warned`: passed, with something the person should know, such as a file of theirs that stops the plugin working. */
+  outcome: z.enum(["passed", "warned", "failed", "left-to-build", "not-run"]),
   detail: z.string().nullable(),
 });
 
@@ -283,7 +311,7 @@ const DATABASE_NAMES: Readonly<Record<PluginDatabaseKind, string>> = {
 };
 
 /** `"a"`, `"a and b"`, `"a, b and c"`. */
-function allOf(values: readonly string[]): string {
+export function allOf(values: readonly string[]): string {
   if (values.length <= 1) return values.join("");
   return `${values.slice(0, -1).join(", ")} and ${values[values.length - 1]}`;
 }
@@ -389,6 +417,10 @@ export interface PluginAddPlanInput {
   /** The plugin's companion packages, each at the version that would be installed. */
   companions: readonly PluginAddPlan["packages"][number][];
   config: PluginAddPlanConfig;
+  /** Each env var the declaration names, as the project's env files stand now. */
+  env: readonly PlannedEnvVar[];
+  /** Each project file the declaration names, as the project stands now. */
+  files: readonly PlannedFile[];
   build: PluginAddPlanBuild;
   alreadyAdded: string | undefined;
   newerVersion: string | undefined;
@@ -429,39 +461,13 @@ function fitOf(input: PluginAddPlanInput): PluginAddPlan["fit"] {
   };
 }
 
-/** The env section: each variable the plugin reads, to fill in, in the local env file. */
-function envOf(
-  declaration: PluginPackageDeclaration | undefined
-): PluginAddPlan["env"] {
-  return (declaration?.env ?? []).map(variable => ({
-    name: variable.name,
-    file: PLUGIN_ENV_FILE,
-    description: variable.description,
-    required: variable.required,
-    secret: variable.secret,
-    toFillIn: true as const,
+/** The env section: each variable the plugin reads, and what adding it does with it. */
+function envOf(planned: readonly PlannedEnvVar[]): PluginAddPlan["env"] {
+  return planned.map(variable => ({
+    ...variable,
+    example: variable.change === "add" ? EXAMPLE_ENV_FILE : null,
+    toFillIn: variable.change !== "set",
   }));
-}
-
-/** The files section: each file copied from the package, or an existing one wrapped. */
-function filesOf(
-  declaration: PluginPackageDeclaration | undefined
-): PluginAddPlan["files"] {
-  return (declaration?.files ?? []).map(file =>
-    "from" in file
-      ? {
-          path: file.to,
-          change: "add" as const,
-          from: file.from,
-          wrapper: null,
-        }
-      : {
-          path: file.to,
-          change: "wrap" as const,
-          from: null,
-          wrapper: file.wrapper.export,
-        }
-  );
 }
 
 /** What the plugin adds and runs, read from its declaration: none of it for a package without one. */
@@ -469,11 +475,9 @@ function declaredOf(
   declaration: PluginPackageDeclaration | undefined
 ): Pick<
   PluginAddPlan,
-  "env" | "files" | "schema" | "steps" | "commands" | "agentTools" | "access"
+  "schema" | "steps" | "commands" | "agentTools" | "access"
 > {
   return {
-    env: envOf(declaration),
-    files: filesOf(declaration),
     schema: schemaOf(declaration),
     steps: {
       install: declaration?.steps?.install ?? false,
@@ -522,12 +526,37 @@ export function pluginAddPlan(
       ...input.companions,
     ],
     config: input.config,
+    env: envOf(input.env),
+    files: input.files.map(file => ({ ...file, byHand: [...file.byHand] })),
     ...declaredOf(declaration),
     build: input.build,
     byNextly: { ...BY_NEXTLY_TODAY },
     notes: [...input.notes],
     applyCommand: input.applyCommand ?? null,
   };
+}
+
+/**
+ * What the person does next about the env vars and the project files, once
+ * the plan is applied: each variable to fill in, a secret with where to set
+ * it for a deploy, and what to add by hand to each file left to them.
+ */
+export function envAndFileNextSteps(plan: PluginAddPlan): string[] {
+  return [
+    ...plan.env
+      .filter(variable => variable.toFillIn)
+      .map(variable => {
+        const what =
+          variable.change === "by-hand"
+            ? `Add ${variable.name}= to ${variable.file} and fill it in`
+            : `Fill in ${variable.name} in ${variable.file}`;
+        const deploy = variable.secret
+          ? ` (secret: ${SECRET_DEPLOY_NOTE})`
+          : "";
+        return `${what}: ${variable.description}${deploy}`;
+      }),
+    ...plan.files.flatMap(file => file.byHand),
+  ];
 }
 
 /** The width of a plan line's label, so the values line up as a column. */
@@ -615,38 +644,73 @@ function configLines(config: PluginAddPlanConfig): string[] {
   }
 }
 
-/** What a line the person does themselves ends with, until the apply does it. */
-const YOURSELF = "add it yourself for now";
-
-/** An env var's line: added by Nextly, or the person's to add until it is. */
-function envLine(
-  variable: PluginAddPlan["env"][number],
-  byNextly: boolean
-): string {
-  const fill = `${variable.secret ? "secret, " : ""}to fill in`;
-  return byNextly
-    ? planLine("+", variable.file, `${variable.name}=  (${fill})`)
-    : planLine("!", variable.file, `${variable.name}=  (${fill}; ${YOURSELF})`);
+/**
+ * An env var's line: added with no value, kept where it has one, or the
+ * person's to add; a secret says where to set it for a deploy.
+ */
+function envLine(variable: PluginAddPlan["env"][number]): string {
+  if (variable.change === "set") {
+    return planLine(
+      " ",
+      variable.file,
+      `${variable.name} has a value; left as it is`
+    );
+  }
+  const notes = [
+    `${variable.secret ? "secret, " : ""}to fill in`,
+    ...(variable.example === null ? [] : [`also in ${variable.example}`]),
+    ...(variable.secret ? [SECRET_DEPLOY_NOTE] : []),
+    ...(variable.change === "by-hand"
+      ? [`${variable.reason ?? "it can't be written"}, so add it yourself`]
+      : []),
+  ];
+  return planLine(
+    variable.change === "add" ? "+" : "!",
+    variable.file,
+    `${variable.name}=  (${notes.join("; ")})`
+  );
 }
 
-/** A project file's line: added or wrapped by Nextly, or the person's to do until it is. */
-function fileLine(
-  file: PluginAddPlan["files"][number],
-  byNextly: boolean
-): string {
-  if (file.change === "add") {
-    return byNextly
-      ? planLine("+", "file", `${file.path} (from the package)`)
-      : planLine("!", "file", `${file.path} from the package (${YOURSELF})`);
-  }
+/** A project file's lines: added, wrapped or kept, or what the person does by hand. */
+function fileLines(file: PluginAddPlan["files"][number]): string[] {
   const wrapper = file.wrapper ?? "";
-  return byNextly
-    ? planLine("~", "file", `${file.path} wrapped in ${wrapper}`)
-    : planLine(
-        "!",
-        "file",
-        `${file.path}: wrap its export in ${wrapper} (do it yourself for now)`
-      );
+  const byHand = file.byHand.map(line => `      ${line}`);
+  switch (file.change) {
+    case "add":
+      return [planLine("+", "file", `${file.path} (from the package)`)];
+    case "wrap":
+      return [planLine("~", "file", `${file.path} wrapped in ${wrapper}`)];
+    case "wrapped":
+      return [
+        planLine(" ", "file", `${file.path} is wrapped in ${wrapper} already`),
+      ];
+    case "kept":
+      return [
+        planLine(
+          "!",
+          "file",
+          `${file.reason ?? `${file.path} is yours`}; by hand:`
+        ),
+        ...byHand,
+      ];
+    case "by-hand":
+      return [
+        planLine(
+          "!",
+          "file",
+          `${file.reason ?? `${file.path} can't be changed safely`}; add by hand:`
+        ),
+        ...byHand,
+      ];
+    case "conflict":
+      return [
+        planLine(
+          "!",
+          "file",
+          `${file.path} is yours and stops the plugin working: ${file.reason ?? ""}. It is kept, never deleted.`
+        ),
+      ];
+  }
 }
 
 /**
@@ -738,8 +802,8 @@ export function pluginAddPlanText(plan: PluginAddPlan): string[] {
     "Plan",
     ...packages,
     ...configLines(plan.config),
-    ...plan.env.map(variable => envLine(variable, plan.byNextly.env)),
-    ...plan.files.map(file => fileLine(file, plan.byNextly.files)),
+    ...plan.env.map(envLine),
+    ...plan.files.flatMap(fileLines),
     ...schemaLines(plan.schema, plan.byNextly.backup),
     ...(plan.steps.install
       ? [planLine("+", "database", "runs its install step")]
@@ -767,6 +831,8 @@ const STEP_LABELS: Readonly<Record<PluginAddApplyStep, string>> = {
   install: "install",
   declaration: "declaration",
   config: "config",
+  env: "env",
+  files: "files",
   build: "build",
   types: "types",
   load: "load",
@@ -853,10 +919,16 @@ export function pluginAddResultText(applied: PluginAddApplied): string[] {
     applied.differences.length === 0
       ? []
       : ["Differs from the plan", ...applied.differences.map(d => `  ${d}`)];
+  // What the health check passed with a warning, such as a file of the
+  // person's own that stops the plugin working, under the step that found it.
+  const warned = applied.health
+    .filter(each => each.outcome === "warned")
+    .map(each => `      ! ${each.detail ?? each.check}`);
   if (applied.status === "done") {
     return [
       "Applied",
       ...steps,
+      ...warned,
       ...differences,
       "Done.",
       ...(applied.next.length === 0

@@ -1116,6 +1116,9 @@ export default defineConfig({ plugins: [made.plugin] });
         ["install", "done"],
         ["declaration", "done"],
         ["config", "done"],
+        // A plugin that reads no env vars and adds no files skips both steps.
+        ["env", "skipped"],
+        ["files", "skipped"],
         ["build", "done"],
         ["types", "done"],
         ["load", "done"],

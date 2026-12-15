@@ -47,6 +47,9 @@ import {
   type SecurityRow,
 } from "./security-rows-fixture";
 
+/** An origin to read a path-only invite link against: the site has no address set. */
+const SITE = "http://site.invalid";
+
 let handle: TestNextly | undefined;
 afterEach(async () => {
   await handle?.destroy();
@@ -470,9 +473,10 @@ describe.each(getConfiguredTestDialects())(
         email: "taker@example.com",
         name: "Taker",
       });
-      const token = new URL(String(invited.invite?.link)).searchParams.get(
-        "token"
-      );
+      const token = new URL(
+        String(invited.invite?.link),
+        SITE
+      ).searchParams.get("token");
       await services.auth.acceptInvite(String(token), PASSWORD);
       const id = String(invited.id);
       expect(

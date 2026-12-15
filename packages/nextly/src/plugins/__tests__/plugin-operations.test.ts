@@ -221,7 +221,7 @@ describe("the list refuses to start, naming the plugin", () => {
       ]),
     ]);
     expect(problems).toEqual([
-      `Operation "pages.export" ${OWN}: its permission "read-users" is not one the plugin declares (it declares create-pages, read-pages, update-pages, delete-pages, publish-pages, unpublish-pages); declare it in the plugin's permissions, or name one of its own collections'`,
+      `Operation "pages.export" ${OWN}: its permission "read-users" is not one the plugin declares (it declares create-pages, read-pages, update-pages, delete-pages, publish-pages, unpublish-pages, restore-pages, empty-pages); declare it in the plugin's permissions, or name one of its own collections'`,
     ]);
   });
 

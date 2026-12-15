@@ -23,6 +23,7 @@ import {
   narrowScope,
   scopeGrants,
   scopeHoldsSuperAdmin,
+  scopeKeyId,
 } from "./authenticated-scope";
 import {
   SESSION_CUTOFF_SECONDS,
@@ -197,6 +198,44 @@ describe("a key's super-admin authority on its scope", () => {
     expect(scopeHoldsSuperAdmin(apiKeyScope(grants))).toBe(false);
     expect(scopeHoldsSuperAdmin(apiKeyScopeFrom({ grants }))).toBe(false);
     expect(scopeHoldsSuperAdmin(undefined)).toBe(false);
+  });
+});
+
+describe("the key a scope came from", () => {
+  const grants = [{ slug: "read-posts", action: "read", resource: "posts" }];
+  /** A caller as key authentication resolves one, rows or slugs alone. */
+  const authenticated = [
+    { grants, roles: [], keyHoldsSuperAdmin: false, apiKeyId: "key-1" },
+    {
+      permissions: ["read-posts"],
+      keyHoldsSuperAdmin: true,
+      apiKeyId: "key-1",
+    },
+  ];
+
+  it("is the id of the key authentication made it from, with or without rows, whatever its authority", () => {
+    for (const caller of authenticated) {
+      expect(scopeKeyId(apiKeyScopeFrom(caller))).toBe("key-1");
+    }
+    // POPULATION CONTROL: each scope answers with its own key.
+    expect(
+      scopeKeyId(apiKeyScopeFrom({ ...authenticated[0], apiKeyId: "key-2" }))
+    ).toBe("key-2");
+  });
+
+  it("is unknown for a scope built by hand, copied, narrowed, or made from a caller naming no key", () => {
+    const made = apiKeyScopeFrom(authenticated[0]);
+    expect(scopeKeyId({ ...made })).toBeUndefined();
+    expect(scopeKeyId(narrowScope(made, () => true))).toBeUndefined();
+    expect(scopeKeyId(apiKeyScope(grants))).toBeUndefined();
+    expect(
+      scopeKeyId({ actorType: "apiKey", permissions: ["read-posts"] })
+    ).toBeUndefined();
+    expect(scopeKeyId(apiKeyScopeFrom({ grants }))).toBeUndefined();
+    expect(
+      scopeKeyId(apiKeyScopeFrom({ grants, apiKeyId: "" }))
+    ).toBeUndefined();
+    expect(scopeKeyId(undefined)).toBeUndefined();
   });
 });
 
