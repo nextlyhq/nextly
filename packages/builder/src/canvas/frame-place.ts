@@ -17,11 +17,13 @@
  * where it exists it chooses by document order alone, not by the selection,
  * and knows nothing of the scale the frame is painted at.
  *
- * 1. The selected block, if any of it is in view.
- * 2. Else, a page scrolled to its top stays at its top.
- * 3. Else, the first block in page order whose top is in view. Page order
- *    reaches a section's own blocks before the section after it, so this is
- *    the deepest block starting in view.
+ 1. A page scrolled to its top stays at its top, with the selected block
+ *    brought back into view if the new width pushed it out.
+ * 2. Else, the selected block, if its top is in view. Only its top: a long
+ *    selected section read from its middle is held by what starts in view,
+ *    not by a top far above it that the new width has moved.
+ * 3. Else, the first block in page order whose top is in view: a section
+ *    that starts in view itself, else the first of its blocks that does.
  * 4. Else, the innermost block crossing the top of the view: one block taller
  *    than the view.
  *
@@ -67,7 +69,11 @@ interface Held {
  * or a page at its top, which stays there.
  */
 type FramePlace =
-  | { readonly kind: "top" }
+  | {
+      readonly kind: "top";
+      /** The selected block in view, kept in view at the new width. */
+      readonly selected: Element | null;
+    }
   | {
       readonly kind: "blocks";
       readonly held: readonly Held[];
@@ -86,8 +92,8 @@ function drawn(box: DOMRect): boolean {
 }
 
 /**
- * The selected block, where any of it is in view: the primary one where
- * several are selected, else the first in view.
+ * The selected block, where its top is in view: the primary one where
+ * several are selected, else the first whose top is in view.
  */
 function selectedInView(
   root: HTMLElement,
@@ -101,7 +107,7 @@ function selectedInView(
   );
   for (const element of marked) {
     const box = element.getBoundingClientRect();
-    if (drawn(box) && box.bottom > 0 && box.top < view) return { element, box };
+    if (drawn(box) && box.top >= 0 && box.top < view) return { element, box };
   }
   return null;
 }
@@ -141,8 +147,8 @@ function readFramePlace(root: HTMLElement, scale: number): FramePlace | null {
   const page = root.ownerDocument;
   const view = page.documentElement.clientHeight;
   const selected = selectedInView(root, view);
-  if (selected === null && scrollerOf(page).scrollTop <= 0) {
-    return { kind: "top" };
+  if (scrollerOf(page).scrollTop <= 0) {
+    return { kind: "top", selected: selected?.element ?? null };
   }
   const held = blocksInView(root, view, scale, selected?.element);
   if (selected !== null) {
@@ -180,7 +186,10 @@ function restoreFramePlace(
   place: FramePlace,
   scale: number
 ): Held | null {
-  if (place.kind === "top") return null;
+  if (place.kind === "top") {
+    if (place.selected?.isConnected === true) keepInView(place.selected);
+    return null;
+  }
   const page = root.ownerDocument;
   const scroller = scrollerOf(page);
   for (const [index, held] of place.held.entries()) {
@@ -197,11 +206,15 @@ function restoreFramePlace(
   return null;
 }
 
-/** Bring a block back into the frame's view where it has left it. */
+/**
+ * Bring a selected block back into the frame's view where its top has left
+ * it, moving no further than it must (`nearest`), at once.
+ */
 function keepInView(element: Element): void {
   const view = element.ownerDocument.documentElement.clientHeight;
   const box = element.getBoundingClientRect();
-  if (box.bottom > 0 && box.top < view) return;
+  if (box.top >= 0 && box.top < view) return;
+  if (typeof element.scrollIntoView !== "function") return;
   element.scrollIntoView({ block: "nearest", behavior: "instant" });
 }
 
@@ -218,6 +231,13 @@ export interface FramePlaceKeeperProps {
    * each frame then, and the place is not read per step.
    */
   readonly held: React.RefObject<boolean>;
+  /**
+   * Counted at each drag's end. The width a drag settles on arrives in the
+   * same render as the count, and is not a change to keep the place across:
+   * the author watched the page follow the drag, and holding the place now
+   * would jump it back.
+   */
+  readonly settled: number;
 }
 
 /**
@@ -235,8 +255,9 @@ export class FramePlaceKeeper extends React.Component<FramePlaceKeeperProps> {
   override getSnapshotBeforeUpdate(
     previous: FramePlaceKeeperProps
   ): FramePlace | null {
-    const { root, width, held } = this.props;
+    const { root, width, held, settled } = this.props;
     if (previous.width === width || held.current || root === null) return null;
+    if (previous.settled !== settled) return null;
     if (root !== previous.root) return null;
     this.cancelPending();
     return readFramePlace(root, previous.scale);

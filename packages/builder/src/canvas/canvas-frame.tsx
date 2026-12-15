@@ -469,6 +469,7 @@ function FramedCanvas({
         width={width}
         scale={scale}
         held={resizing}
+        settled={settled}
       />
     </div>
   );

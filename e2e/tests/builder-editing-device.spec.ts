@@ -255,15 +255,19 @@ test.describe("the zoom", () => {
     await openEditorWith(page, NODES, TEXT_ID);
     const trigger = zoomTrigger(page);
 
-    // Fitting goes on fitting, at the new width's own percentage.
-    await expect(trigger).toHaveText(/^Fit · \d+%$/);
+    // Fitting goes on fitting, at the new width's own percentage: Tablet's
+    // 1024px fits the same room at a larger scale than Desktop's 1280px.
+    const fitPercent = async (): Promise<number> =>
+      Number((await trigger.textContent())?.match(/^Fit · (\d+)%$/)?.[1]);
+    await expect.poll(fitPercent).toBeGreaterThan(0);
+    const desktop = await fitPercent();
     await devices(page)
       .getByRole("radio", { name: /^Tablet/ })
       .click();
     await expect(
       devices(page).getByRole("radio", { name: /^Tablet/ })
     ).toBeChecked();
-    await expect(trigger).toHaveText(/^Fit · \d+%$/);
+    await expect.poll(fitPercent).toBeGreaterThan(desktop);
 
     await trigger.click();
     await page.getByRole("menuitemradio", { name: "150%" }).click();

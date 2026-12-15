@@ -15,7 +15,7 @@
  * @module frame-place.test
  */
 import { NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -61,17 +61,50 @@ const NARROWER_IS_TALLER: Layout = {
   height: width => (width >= 1280 ? 100 : 150),
 };
 
-function Page({ selected }: { selected?: number }): React.JSX.Element {
+/** Which blocks are selected, by index: "primary" or "" for the others. */
+type Marks = Readonly<Record<number, string>>;
+
+function Page({ marks = {} }: { marks?: Marks }): React.JSX.Element {
   return (
     <div className="nx-canvas">
       {Array.from({ length: BLOCKS }, (_, index) => (
         <section
           key={index}
           {...{ [NODE_ID_ATTRIBUTE]: `b${String(index)}` }}
-          {...(index === selected ? { [SELECTED_ATTRIBUTE]: "primary" } : {})}
+          {...(marks[index] === undefined
+            ? {}
+            : { [SELECTED_ATTRIBUTE]: marks[index] })}
         />
       ))}
     </div>
+  );
+}
+
+/** A frame whose preview width's handles are dragged, as the host holds it. */
+function DraggedFrame({
+  zoom,
+  marks,
+}: {
+  zoom: CanvasZoom;
+  marks: Marks;
+}): React.JSX.Element {
+  const [override, setOverride] = React.useState<number | null>(null);
+  return (
+    <CanvasFrame
+      width={override ?? 1280}
+      zoom={zoom}
+      title="Home"
+      source={TEST_SOURCE}
+      previewWidth={{
+        breakpoints: undefined,
+        edited: "base",
+        deviceWidth: 1280,
+        override,
+        onChange: setOverride,
+      }}
+    >
+      <Page marks={marks} />
+    </CanvasFrame>
   );
 }
 
@@ -85,22 +118,35 @@ function framedPage({
   scroll,
   selected,
   zoom = { kind: "fixed", scale: 1 },
+  dragged = false,
 }: {
   layout?: Layout;
   scroll: number;
-  selected?: number;
+  /** One selected block, or several with the primary named. */
+  selected?: number | Marks;
   zoom?: CanvasZoom;
+  /** Drawn with the preview width's handles, as the host gives them. */
+  dragged?: boolean;
 }) {
-  const view = (width: number, nextZoom: CanvasZoom) => (
-    <CanvasFrame
-      width={width}
-      zoom={nextZoom}
-      title="Home"
-      source={TEST_SOURCE}
-    >
-      <Page {...(selected === undefined ? {} : { selected })} />
-    </CanvasFrame>
-  );
+  const marks: Marks =
+    selected === undefined
+      ? {}
+      : typeof selected === "number"
+        ? { [selected]: "primary" }
+        : selected;
+  const view = (width: number, nextZoom: CanvasZoom) =>
+    dragged ? (
+      <DraggedFrame zoom={nextZoom} marks={marks} />
+    ) : (
+      <CanvasFrame
+        width={width}
+        zoom={nextZoom}
+        title="Home"
+        source={TEST_SOURCE}
+      >
+        <Page marks={marks} />
+      </CanvasFrame>
+    );
   const { container, rerender } = render(view(1280, zoom));
   const frame = container.querySelector("iframe");
   const doc = frame?.contentDocument;
@@ -119,9 +165,12 @@ function framedPage({
       top = Math.max(0, value);
     },
   });
+  // How each scroll was asked for: an instant one, never the site's smooth.
+  const behaviours: Array<ScrollBehavior | undefined> = [];
   Object.defineProperty(scroller, "scrollTo", {
     configurable: true,
-    value: ({ top: to }: ScrollToOptions) => {
+    value: ({ top: to, behavior }: ScrollToOptions) => {
+      behaviours.push(behavior);
       top = Math.max(0, to ?? top);
     },
   });
@@ -153,6 +202,16 @@ function framedPage({
         return DOMRect.fromRect({ x: 0, y, width: shown ? width : 0, height });
       },
     });
+    // `nearest`, as a browser does: moved only as far as it must be.
+    Object.defineProperty(element, "scrollIntoView", {
+      configurable: true,
+      value: ({ behavior }: ScrollIntoViewOptions = {}) => {
+        behaviours.push(behavior);
+        const box = element.getBoundingClientRect();
+        if (box.top < 0) top += box.top;
+        else if (box.bottom > VIEW) top += box.bottom - VIEW;
+      },
+    });
   });
 
   return {
@@ -169,6 +228,33 @@ function framedPage({
             });
           })
       ),
+    /**
+     * Drag the right width handle by `travel` and let go, as an author does.
+     * Answers with the width the frame settled on.
+     */
+    drag(travel: number): number {
+      const proto = window.Element.prototype as unknown as Record<
+        string,
+        unknown
+      >;
+      proto.setPointerCapture = function setPointerCapture(): void {};
+      proto.releasePointerCapture = function releasePointerCapture(): void {};
+      const right = container.querySelector<HTMLElement>(
+        '[role="slider"][data-side="right"]'
+      );
+      if (right === null) throw new Error("no handle");
+      act(() => {
+        fireEvent.pointerDown(right, { button: 0, pointerId: 1, clientX: 0 });
+      });
+      act(() => {
+        fireEvent.pointerMove(right, { pointerId: 1, clientX: travel });
+      });
+      act(() => {
+        fireEvent.pointerUp(right, { pointerId: 1, clientX: travel });
+      });
+      return laidOutAt();
+    },
+    behaviours,
     scroll: () => top,
     /** The author's own scroll. */
     scrollBy: (by: number) => {
@@ -293,6 +379,77 @@ describe("the part of the page in view, across a change of width", () => {
 
     // Their scroll stands: b5 is where the growth and their scroll put it.
     expect(page.blockTop(5)).toBe(80);
+  });
+
+  it("scrolls at once, never with the site's own smooth scrolling", () => {
+    const page = framedPage({ scroll: 450 });
+
+    page.switchTo(1024);
+
+    expect(page.behaviours.length).toBeGreaterThan(0);
+    expect(new Set(page.behaviours)).toEqual(new Set(["instant"]));
+  });
+
+  it("holds the primary block where several are selected", () => {
+    // b5 comes first on the page, but b7 is the one the author last chose.
+    const page = framedPage({ scroll: 450, selected: { 5: "", 7: "primary" } });
+    expect(page.blockTop(7)).toBe(250);
+
+    page.switchTo(1024);
+
+    expect(page.blockTop(7)).toBe(250);
+  });
+
+  it("holds the first block starting in view when the selected one only crosses the top", () => {
+    // b4 is selected, its top 50px above the view. A long selected section
+    // read from its middle would be held by a top far off screen, where the
+    // new width has moved everything inside it; the first block starting in
+    // view says where the author is reading.
+    const page = framedPage({ scroll: 450, selected: 4 });
+    expect(page.blockTop(4)).toBe(-50);
+
+    page.switchTo(1024);
+
+    expect(page.blockTop(5)).toBe(50);
+  });
+
+  it("leaves a page at its top at its top with a block selected in view", () => {
+    const page = framedPage({
+      scroll: 0,
+      selected: 2,
+      layout: {
+        ...NARROWER_IS_TALLER,
+        above: width => (width >= 1280 ? 60 : 90),
+      },
+    });
+
+    page.switchTo(1024);
+
+    expect(page.scroll()).toBe(0);
+    // The control: holding b2 would have scrolled by its move.
+    expect(page.blockTop(2)).toBe(390);
+  });
+
+  it("brings the selected block back into view from a page's top, where the new width pushes it out", () => {
+    // b7's top is 760 at 1280, inside an 800px view; at 1024 it is 1140.
+    const page = framedPage({ scroll: 0, selected: 7 });
+
+    page.switchTo(1024);
+
+    expect(page.blockTop(7) + 150).toBe(VIEW);
+  });
+
+  it("does not hold the place when a drag of the width handles lets go", () => {
+    // The drag moves the page under a still scroll, frame by frame; snapping
+    // back to the place at the end would jump the page the author was
+    // watching follow their pointer.
+    const page = framedPage({ scroll: 450, dragged: true });
+
+    const settled = page.drag(-140);
+
+    // The control: the drag did settle on another width.
+    expect(settled).not.toBe(1280);
+    expect(page.scroll()).toBe(450);
   });
 
   it("moves nothing when only the zoom changes", () => {
