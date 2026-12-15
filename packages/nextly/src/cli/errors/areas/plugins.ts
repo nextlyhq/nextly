@@ -409,26 +409,6 @@ export const PLUGIN_CODES = defineCodes({
     cause:
       "A step of `nextly plugins add` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile.",
   },
-  PLUGIN_NOT_ADDED: {
-    cause:
-      "`nextly plugins update` named a plugin this project has not added: its package is not in package.json and node_modules.",
-  },
-  PLUGIN_UPDATE_TARGET_UNCLEAR: {
-    cause:
-      "`nextly plugins update` was given both a plugin name and `--all`, or neither.",
-  },
-  PLUGIN_UPDATE_NEEDS_APPROVAL: {
-    cause:
-      "`nextly plugins update` was run with no one at a terminal to approve the plan, or with `--json`, and without `--yes`, so it changed nothing.",
-  },
-  PLUGIN_UPDATE_NEW_ACCESS: {
-    cause:
-      "`nextly plugins update` found that the newer version asks for access the approved record does not hold, and no one at a terminal approved it, so it changed nothing.",
-  },
-  PLUGIN_UPDATE_FAILED: {
-    cause:
-      "A step of `nextly plugins update` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile, back at the version the site had.",
-  },
   PLUGIN_DECLARATION_INVALID: {
     cause:
       "The `nextly.plugin` declaration in a package's package.json cannot be read, or names an export that makes no plugin.",

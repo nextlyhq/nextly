@@ -1,14 +1,38 @@
 /**
- * The refusals and failures of `nextly plugins update`, apart from the add's
- * in `plugins.ts`, whose codes list theirs: a plugin not added, a name and
- * `--all` together or neither, an approval nobody gave, access the approved
- * record does not hold, and a step that failed and was put back.
+ * The refusals and failures of `nextly plugins update`, beside the add's in
+ * `plugins.ts`: a plugin not added, a name and `--all` together or neither,
+ * an approval nobody gave, access the approved record does not hold, and a
+ * step that failed and was put back.
  *
  * @module cli/errors/areas/plugins-update
  */
 import { CliError } from "../cli-error";
+import { defineCodes } from "../define";
 
 import { closed } from "./plugins";
+
+export const PLUGIN_UPDATE_CODES = defineCodes({
+  PLUGIN_NOT_ADDED: {
+    cause:
+      "`nextly plugins update` named a plugin this project has not added: its package is not in package.json and node_modules.",
+  },
+  PLUGIN_UPDATE_TARGET_UNCLEAR: {
+    cause:
+      "`nextly plugins update` was given both a plugin name and `--all`, or neither.",
+  },
+  PLUGIN_UPDATE_NEEDS_APPROVAL: {
+    cause:
+      "`nextly plugins update` was run with no one at a terminal to approve the plan, or with `--json`, and without `--yes`, so it changed nothing.",
+  },
+  PLUGIN_UPDATE_NEW_ACCESS: {
+    cause:
+      "`nextly plugins update` found that the newer version asks for access the approved record does not hold, and no one at a terminal approved it, so it changed nothing.",
+  },
+  PLUGIN_UPDATE_FAILED: {
+    cause:
+      "A step of `nextly plugins update` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile, back at the version the site had.",
+  },
+});
 
 /** `nextly plugins update` named a plugin the project has not added. */
 export function pluginNotAdded(name: string): CliError {
