@@ -138,6 +138,7 @@ import {
 } from "./entry-address";
 import type { EntryDetailsTarget } from "./entry-details-read";
 import { entryFieldsLayout } from "./entry-fields-layout";
+import { useEntryViewHistory } from "./entry-view-history";
 import { fieldsBesidePanel, type EntryFieldsOptions } from "./EntryFieldsPanel";
 import { EntryFormActions } from "./EntryFormActions";
 import { EntryFormContent } from "./EntryFormContent";
@@ -838,6 +839,17 @@ export function EntryForm({
   // offered and a submit is held, though the page is not read-only.
   const mayEdit = accessAllowsEdits && !removedFromCode;
   const previewHeld = !accessAllowsEdits;
+  // The entry's history as a document view places it, with its restore.
+  const viewHistory = useEntryViewHistory({
+    mode,
+    collection,
+    fields: getCollectionFields(collection),
+    entryId: savedEntryId,
+    editingLocale: editingLocale ?? null,
+    mayEdit,
+    writesRefused: removedFromCode,
+    expectOwnChange,
+  });
   // What changing the entry needs is held with it: a recovery point and a
   // version's restore, for a reader, for a removed collection and while a
   // language switch's answer is on its way.
@@ -1875,6 +1887,9 @@ above). */}
                                   {fieldColumn(omitted)}
                                 </TitlePillProvider>
                               ),
+                              // And no bar of the editor's, so the view
+                              // places History in its own.
+                              history: viewHistory,
                             }}
                             target={{ collectionSlug, entryId: savedEntryId }}
                             form={form}
