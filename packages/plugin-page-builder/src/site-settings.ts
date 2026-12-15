@@ -1469,7 +1469,12 @@ export async function readSiteSettings(
     layouts,
     ...(read === undefined
       ? {}
-      : { removals: read.removals, undoable: read.undoable }),
+      : {
+          removals: read.removals,
+          // Putting removed sizes back changes them: not offered where the
+          // site's code locks them.
+          undoable: fromCode.locked ? null : read.undoable,
+        }),
   };
 }
 

@@ -183,10 +183,13 @@ function sectionOfSetting(key: SiteSettingKey): "breakpoints" | "tokens" {
 function storedSetting(key: SiteSettingKey, section: unknown): unknown {
   const held = readStoredJson(section);
   if (key === "breakpoints") {
+    // Read through the section's own check, so a malformed set is left to
+    // the field's validation to refuse, never misread here.
+    const set = checkStoredBreakpoints(held).value;
     return siteSetting(
       key,
       undefined,
-      isPlainRecord(held) ? { breakpoints: held as never } : undefined
+      set === undefined || set === null ? undefined : { breakpoints: set }
     ).stored;
   }
   return isPlainRecord(held) ? held[key] : undefined;

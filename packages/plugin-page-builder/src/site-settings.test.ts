@@ -20,6 +20,7 @@ import {
   type SiteSettingsDirectApi,
   type SiteSettingsRouteContext,
 } from "./site-settings";
+import { codeSiteStyle } from "./site-style";
 import {
   BREAKPOINTS_OUTSIDE_SETTINGS,
   refuseBreakpointsOutsideSettings,
@@ -501,6 +502,32 @@ describe("what the Site tab reads", () => {
       },
     ]);
     expect(holdingAsked()).toBe(1);
+  });
+
+  it("offers no undo of a removal where the site's code locks the screen sizes", async () => {
+    const undoable = {
+      run: run("0190a000-0000-7000-8000-000000000007", ["mobile"], false),
+      removedAt: new Date("2026-12-01T00:00:00Z"),
+      until: new Date("2026-12-31T00:00:00Z"),
+    };
+    const readWith = async (locked: boolean) => {
+      const { removal } = removals([]);
+      const service = removal.cascade?.service();
+      Object.assign(service ?? {}, { undoable: async () => undoable });
+      const defaults = codeSiteStyle({
+        breakpoints: locked ? { value: SET, locked: true } : SET,
+      });
+      return readSiteSettings(
+        route({ caller: holding("manage-page-builder-site").caller }),
+        siteData("main").nextly,
+        defaults,
+        { ...removal, defaults }
+      );
+    };
+    expect((await readWith(false)).undoable).toMatchObject({
+      runId: "0190a000-0000-7000-8000-000000000007",
+    });
+    expect((await readWith(true)).undoable).toBeNull();
   });
 
   it("asks nothing about removals for a caller who may not manage the site", async () => {

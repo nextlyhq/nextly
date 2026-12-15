@@ -34,6 +34,10 @@ and whether your code locks it.
   **Use the code value**, which removes the change. From then on your code decides again.
   Saving the same value your code has stores nothing, so it never hides a later code
   change.
+- **Fluid text, once sizes are made fluid in the editor:** those sizes were made across
+  the range in use when they were saved, so the site keeps that range for them. After you
+  change the range in code, the Design panel shows **Changed here** beside the fluid text
+  range, and **Use the code value** remakes the sizes across your new range.
 - **Locked in code:** the site always uses your code's value. The admin shows it
   read-only, marked **Set by your developer**, and every write of another value is
   refused, through Settings, the Design panel, the API and your own server code alike.

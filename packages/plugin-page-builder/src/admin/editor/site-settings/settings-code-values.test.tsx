@@ -178,6 +178,21 @@ describe("the CSS variable prefix", () => {
     );
   });
 
+  it("goes back to the prefix the site would use where the code's own is refused", async () => {
+    read = readWith({
+      prefix: { current: "--acme-", code: "--nx-", stored: "--acme-", changed: true },
+    });
+    draw("code");
+    await userEvent.click(screen.getByText("For developers"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Use the code value" })
+    );
+    // --nx- is the admin's own: the pages are written under --site- instead.
+    expect(writePluginRoute).toHaveBeenCalledWith(
+      expect.objectContaining({ body: { prefix: "--site-", dryRun: true } })
+    );
+  });
+
   it("locked by the code is read-only, with no change offered", async () => {
     read = readWith({
       prefix: { current: "--brand-", code: "--brand-", locked: true },

@@ -105,6 +105,18 @@ describe("a write of a setting the site's code locks", () => {
     ).toBeUndefined();
   });
 
+  it("leaves a malformed set to the field's own check, rather than failing on it", async () => {
+    for (const breakpoints of [{ viewport: [] }, { viewport: "x" }, "x"]) {
+      const error = await refusal({
+        data: { breakpoints },
+        originalData: {},
+        context: { ...SITE_SETTINGS_WRITE_CONTEXT },
+      });
+      // Not a crash and not the lock: the shape check refuses it later.
+      expect(error).toBeUndefined();
+    }
+  });
+
   it("leaves a setting the code does not lock to the admin", async () => {
     const error = await refusal({
       data: { tokens: { tokens: [], fluidRange: { min: 400, max: 1200 } } },

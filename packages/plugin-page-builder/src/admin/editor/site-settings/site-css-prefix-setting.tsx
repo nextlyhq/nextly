@@ -173,8 +173,10 @@ export function SiteCssPrefixSetting({
   // any change is, since the site's own CSS may name the current one. The
   // route stores nothing for it, and the code's prefix applies again.
   const useCode = (): void => {
-    const code = prefix.code;
-    if (code === undefined || busy) return;
+    if (prefix.code === undefined || busy) return;
+    // The prefix the site uses without a saved one: the code's, or where the
+    // engine refuses the code's, the one it writes under instead.
+    const code = resolveTokenPrefix(prefix.code).prefix;
     setDraft(code);
     askFor(code);
   };

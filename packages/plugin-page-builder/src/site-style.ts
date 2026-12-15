@@ -157,7 +157,10 @@ export type SiteTokenOptions = Omit<
  * `defaults` take it: a {@link SiteStyleData}, where each shared setting
  * may be written `{ value, locked: true }` to lock it.
  */
-export type SiteStyleOptions = Omit<SiteStyleData, "tokens" | "breakpoints"> & {
+export type SiteStyleOptions = Omit<
+  SiteStyleData,
+  "tokens" | "breakpoints" | "locked"
+> & {
   tokens?: SiteTokenOptions;
   /** The site's screen sizes, on both axes. Lockable. */
   breakpoints?: Lockable<BreakpointSet>;
@@ -201,7 +204,10 @@ export function codeSiteStyle(
         isLocked(tokens.fluidRange) ||
         isLocked(tokens.darkMode)));
   if (!wrapped) return options as SiteStyleData;
-  const locked = new Set<SiteSettingKey>(options.locked ?? []);
+  // A code tier read before keeps the locks it lists.
+  const locked = new Set<SiteSettingKey>(
+    (options as Pick<SiteStyleData, "locked">).locked ?? []
+  );
   const take = <T>(
     key: SiteSettingKey,
     value: Lockable<T> | undefined
@@ -210,7 +216,12 @@ export function codeSiteStyle(
     if (value.locked) locked.add(key);
     return value.value as T;
   };
-  const { tokens: _tokens, breakpoints, locked: _locked, ...rest } = options;
+  const {
+    tokens: _tokens,
+    breakpoints,
+    locked: _locked,
+    ...rest
+  } = options as SiteStyleOptions & Pick<SiteStyleData, "locked">;
   const breakpointSet = take("breakpoints", breakpoints);
   let codeTokens: SiteTokenSet | undefined;
   if (tokens !== undefined) {
@@ -441,13 +452,18 @@ export function resolveSiteStyle(
  * stored as an override on the next save.
  */
 export function configuredClassesAt(
-  defaults: Pick<SiteStyleData, "classes" | "tokens"> | undefined,
+  defaults: Pick<SiteStyleData, "classes" | "tokens" | "locked"> | undefined,
   tokens: Pick<SiteTokenSet, "fluidRange"> | undefined
 ): readonly NamedClass[] | undefined {
   const classes = defaults?.classes;
   if (classes === undefined) return undefined;
   const from = siteFluidRange(defaults?.tokens, undefined);
-  const to = siteFluidRange(tokens, defaults?.tokens);
+  // The code's own range where it locks it, whatever a stored tier holds.
+  const to = siteFluidRange(
+    tokens,
+    defaults?.tokens,
+    codeLocks(defaults, "fluidRange")
+  );
   if (from === undefined || to === undefined) return classes;
   if (from.min === to.min && from.max === to.max) return classes;
   return classesAcrossFluidRange(classes, from, to);
