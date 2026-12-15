@@ -16,7 +16,13 @@
  * 3. The CLI on the person's own machine runs everything without asking, as
  *    the local owner, whoever is typing, whatever the AI access setting; it
  *    may only ever reach a database on that machine, so asked about any
- *    other target it refuses.
+ *    other target it refuses. A database's address can look local and still
+ *    be production's, reached through a tunnel, a proxy or a forwarded port,
+ *    so the stamp the database itself carries is asked too: on a database
+ *    stamped `production`, or whose stamp couldn't be read, a `critical`
+ *    run or one that removes data for good is refused unless this one run
+ *    was given leave (`productionDatabase`, the command line's
+ *    `--production-database`). A database with no stamp runs as before.
  * 4. With AI access Off, or held at Off by the AI lock, the site's command
  *    door and the AI apps' door are shut to every caller, ordinary API keys
  *    and command-line sign-ins included.
@@ -48,6 +54,7 @@
 import type { NEXTLY_ERROR_STATUS } from "../../../errors/error-codes";
 import type {
   Door,
+  OperationRaise,
   OperationEffects,
   RiskLevel,
 } from "../../../operations/definition";
@@ -116,6 +123,14 @@ export type PolicyCaller = (typeof POLICY_CALLERS)[number];
  */
 export type PolicyEnvironment = SiteEnvironment | "unknown";
 
+/**
+ * A database's own stamp as the policy reads it: an environment, none
+ * (null), or `unreadable` where it couldn't be read.
+ *
+ * @experimental
+ */
+export type PolicyDatabaseStamp = SiteEnvironment | "unreadable" | null;
+
 /** The doors whose callers the AI access setting reaches. */
 const AI_ACCESS_DOORS: ReadonlySet<Door> = new Set(["site", "chat"]);
 
@@ -164,6 +179,22 @@ export interface PolicyInput {
   readonly aiAccess: AIAccessLevel;
   /** Whether the AI lock (`NEXTLY_AI=off`, or the config's `ai: "off"`) is on. */
   readonly locked: boolean;
+  /**
+   * The environment the database itself is stamped with, read from the
+   * database (never from its address); null where it carries no stamp, and
+   * `unreadable` where the read failed or found a stamp this release can't
+   * read, which may be production's. Asked on the person's own machine,
+   * where an address can look local and still reach production. Left out,
+   * it counts as no stamp.
+   */
+  readonly databaseStamp?: PolicyDatabaseStamp;
+  /**
+   * Whether this one run was given leave to run on a database stamped
+   * `production`, by the person who started it (the command line's
+   * `--production-database`). Never read from configuration, so no file or
+   * setting can give it for every run.
+   */
+  readonly productionDatabase?: boolean;
 }
 
 /**
@@ -178,6 +209,9 @@ export interface PolicyInput {
  *   none can be taken;
  * - `NOT_A_LOCAL_DATABASE`: the CLI on the person's machine was asked about
  *   a target that isn't on that machine;
+ * - `PRODUCTION_DATABASE_REFUSED`: the CLI on the person's machine was asked
+ *   for a critical run, or one that removes data for good, on a database
+ *   stamped `production`, without this run's leave;
  * - `CALLER_NOT_ON_DOOR`: the caller doesn't come through that door;
  * - `UNKNOWN_CALLER`: the caller is none the policy knows.
  *
@@ -190,6 +224,7 @@ export type PolicyRefusalCode = Extract<
 
 /** The codes the policy refuses with, the one list its refusal type is drawn from. */
 const REFUSAL_CODES = [
+  "PRODUCTION_DATABASE_REFUSED",
   "RUN_REFUSED_AI_ACCESS_OFF",
   "AI_ACCESS_LEVEL_EXCEEDED",
   "SAFETY_COPY_NOT_AVAILABLE",
@@ -292,6 +327,9 @@ interface Settled {
   /** The AI access level in force: Off under the lock. */
   readonly setting: AIAccessLevel;
   readonly locked: boolean;
+  /** The database's own stamp, null for none, or `unreadable`. */
+  readonly databaseStamp: PolicyDatabaseStamp;
+  readonly productionDatabase: boolean;
 }
 
 /** One rule: its answer for the question, or null to leave it to the next. */
@@ -342,7 +380,20 @@ function settle(input: PolicyInput): Settled | null {
       : "critical",
     setting: input.locked ? "off" : aiAccess,
     locked: input.locked,
+    databaseStamp: stampOf(input.databaseStamp),
+    productionDatabase: input.productionDatabase === true,
   };
+}
+
+/**
+ * The database's stamp as the rules read it: none where none was given, and
+ * production for a value that names no environment and isn't `unreadable`,
+ * which can only come from a caller outside the types (fail closed).
+ */
+function stampOf(stamp: unknown): PolicyDatabaseStamp {
+  if (stamp === undefined || stamp === null) return null;
+  if (stamp === "unreadable") return "unreadable";
+  return isOneOf(SITE_ENVIRONMENTS, stamp) ? stamp : "production";
 }
 
 /**
@@ -361,16 +412,115 @@ const callerOnDoor: Rule = ({ caller, door }) => {
 
 /**
  * The command line on the person's machine runs everything there, and
- * nothing anywhere else.
+ * nothing anywhere else; on a database stamped production, a critical run
+ * or one that removes data for good needs this run's leave first.
  */
-const localMachine: Rule = ({ caller, environment }) => {
-  if (caller !== "local-cli") return null;
-  if (environment === "local") return { kind: "run" };
-  return refuse(
-    "NOT_A_LOCAL_DATABASE",
-    "The command line runs without asking only against a database on this machine; this target isn't one, so nothing was changed."
-  );
+const localMachine: Rule = question => {
+  if (question.caller !== "local-cli") return null;
+  if (question.environment !== "local") {
+    return refuse(
+      "NOT_A_LOCAL_DATABASE",
+      "The command line runs without asking only against a database on this machine; this target isn't one, so nothing was changed."
+    );
+  }
+  return productionStamp(question) ?? { kind: "run" };
 };
+
+/**
+ * Whether a run of `operation` could ever be refused for its database's
+ * production stamp (or a stamp that couldn't be read), asked of its
+ * declaration alone, before any run: it runs on this machine's door, and it
+ * is `critical`, can be raised to `critical`, or declares that it removes or
+ * overwrites data.
+ *
+ * A superset of the run-time answer: a run is refused only where its level
+ * (the declared one, raised by its rules) is `critical`, or it removes data
+ * for good, which its plan may only say of an operation whose effects
+ * declare `destroys` (the run path refuses any other plan that says so,
+ * `operations/run/plan`). So a command this answers false for is never
+ * refused this way, and a command offering the leave
+ * (`--production-database`) asks this one question, never a copy of it.
+ *
+ * @experimental
+ */
+export function mayRefuseForProductionStamp(operation: {
+  readonly doors?: readonly Door[];
+  readonly level?: RiskLevel;
+  readonly raise?: readonly Pick<OperationRaise<unknown>, "level">[];
+  readonly effects?: Pick<OperationEffects, "destroys">;
+}): boolean {
+  if (operation.doors?.includes("local") !== true) return false;
+  return (
+    operation.level === "critical" ||
+    (operation.raise ?? []).some(rule => rule.level === "critical") ||
+    operation.effects?.destroys === true
+  );
+}
+
+/**
+ * Whether a database's stamp asks for this run's leave: it is stamped
+ * production, or its stamp couldn't be read, and no leave was given. The one
+ * test of the stamp, which the run-time rule and the start's question share.
+ */
+function stampAsksLeave(
+  stamp: PolicyDatabaseStamp,
+  productionDatabase: boolean
+): boolean {
+  return (
+    (stamp === "production" || stamp === "unreadable") && !productionDatabase
+  );
+}
+
+/**
+ * Whether a run of `operation` on this machine, on a database with this
+ * stamp and this run's leave, may be refused for the stamp, asked before
+ * the run is planned: before the site starts, so a start that would write
+ * (a schema sync, a workflow follow-up) can start plan-only instead, and a
+ * refusal leaves the database as it found it. A superset of the run-time
+ * answer, as {@link mayRefuseForProductionStamp} is.
+ *
+ * @experimental
+ */
+export function mayRefuseOnThisMachine(question: {
+  readonly databaseStamp?: PolicyDatabaseStamp;
+  readonly productionDatabase?: boolean;
+  readonly operation: Parameters<typeof mayRefuseForProductionStamp>[0];
+}): boolean {
+  return (
+    stampAsksLeave(
+      stampOf(question.databaseStamp),
+      question.productionDatabase === true
+    ) && mayRefuseForProductionStamp(question.operation)
+  );
+}
+
+/**
+ * A database stamped production, reached as if it were on this machine (an
+ * SSH tunnel, a cloud SQL proxy or a forwarded port at 127.0.0.1), or one
+ * whose stamp couldn't be read and so may be production's: a critical run,
+ * or one that removes data for good, is refused without this run's leave.
+ * Reads and ordinary writes go ahead.
+ */
+function productionStamp({
+  databaseStamp,
+  productionDatabase,
+  level,
+  plan,
+  operation,
+}: Settled): PolicyAnswer | null {
+  if (!stampAsksLeave(databaseStamp, productionDatabase)) return null;
+  const unread = databaseStamp === "unreadable";
+  if (level !== "critical" && !removesForGood(plan, operation.effects)) {
+    return null;
+  }
+  const what = level === "critical" ? "is critical" : "removes data for good";
+  return refuse(
+    "PRODUCTION_DATABASE_REFUSED",
+    unread
+      ? `This database's environment stamp couldn't be read, so it may be production's though its address is on this machine, and this run ${what}, so nothing was changed. If you mean to run it anyway, run the same command again with --production-database.`
+      : `This database is stamped production, though its address is on this machine, and this run ${what}, so nothing was changed. If you mean to run it on production's database, run the same command again with --production-database.`
+  );
+}
 
 /** AI access Off, or the lock, shuts the site's doors to every caller. */
 const aiAccessOff: Rule = ({ caller, door, setting, locked }) => {
@@ -469,6 +619,17 @@ function needsSafetyCopy(
 ): boolean {
   const items = plan?.items ?? null;
   if (items !== null && items > BULK_NUMBER) return true;
+  return removesForGood(plan, effects);
+}
+
+/**
+ * Whether a run removes data for good: as its plan says, or, where the plan
+ * doesn't say, whether its effects remove or overwrite data.
+ */
+function removesForGood(
+  plan: PolicyPlan | null,
+  effects: OperationEffects
+): boolean {
   return plan?.removesForGood ?? effects.destroys;
 }
 

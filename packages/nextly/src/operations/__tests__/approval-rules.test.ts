@@ -19,6 +19,7 @@ import { CliError } from "../../cli/errors/cli-error";
 import { RISK_LEVELS, type Door, type RiskLevel } from "../definition";
 import {
   LOCAL_AND_DEPLOY_APPROVALS,
+  localAndDeployApprovals,
   type ApprovalQuestion,
 } from "../run/approval";
 import { DEPLOY_DOOR_OPERATIONS } from "../start-up-checks";
@@ -188,5 +189,81 @@ describe("the approval rules for this machine and a deploy", () => {
     expect(error?.what).toContain("change run");
     expect(error?.what).toContain("saved site");
     expect(error?.what).toContain("Nothing was changed.");
+  });
+});
+
+describe("the approval rules for this machine, on a database with a stamp", () => {
+  const destroys = {
+    destroys: true,
+    idempotent: false,
+    outside: false,
+    spendsAi: false,
+  };
+  const codeFor = async (
+    stamp: "local" | "production" | "unreadable" | null,
+    q: ApprovalQuestion,
+    productionDatabase = false
+  ) => {
+    const answer = await localAndDeployApprovals({
+      stamp,
+      productionDatabase,
+    }).decide(q);
+    if (answer.kind === "run") return "run";
+    if (answer.kind === "refuse") return answer.error.code;
+    return "hold";
+  };
+
+  it("refuse a critical run and a data-losing one on a production stamp, naming it", async () => {
+    expect(await codeFor("production", question("local", "critical"))).toBe(
+      "PRODUCTION_DATABASE_REFUSED"
+    );
+    expect(
+      await codeFor(
+        "production",
+        question("local", "change", { effects: destroys, plan: { items: 1 } })
+      )
+    ).toBe("PRODUCTION_DATABASE_REFUSED");
+    const answer = await localAndDeployApprovals({
+      stamp: "production",
+      productionDatabase: false,
+    }).decide(question("local", "critical"));
+    expect(answer.kind === "refuse" ? answer.error.what : "").toContain(
+      "--production-database"
+    );
+  });
+
+  it("run reads and ordinary writes on a production stamp, and everything with the run's leave", async () => {
+    for (const level of ["read", "draft", "change"] as const) {
+      expect(await codeFor("production", question("local", level)), level).toBe(
+        "run"
+      );
+    }
+    expect(
+      await codeFor("production", question("local", "critical"), true)
+    ).toBe("run");
+  });
+
+  it("refuse a critical run on a stamp that couldn't be read, and run it with the leave", async () => {
+    expect(await codeFor("unreadable", question("local", "critical"))).toBe(
+      "PRODUCTION_DATABASE_REFUSED"
+    );
+    expect(await codeFor("unreadable", question("local", "change"))).toBe(
+      "run"
+    );
+    expect(
+      await codeFor("unreadable", question("local", "critical"), true)
+    ).toBe("run");
+  });
+
+  it("run everything on a local stamp and on none, as before", async () => {
+    for (const stamp of ["local", null] as const) {
+      expect(await codeFor(stamp, question("local", "critical"))).toBe("run");
+      expect(
+        await codeFor(
+          stamp,
+          question("local", "change", { effects: destroys, plan: { items: 1 } })
+        )
+      ).toBe("run");
+    }
   });
 });

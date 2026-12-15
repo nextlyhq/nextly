@@ -105,6 +105,20 @@ export const OPERATION_CODES = defineCodes({
       },
     ],
   },
+  PRODUCTION_DATABASE_REFUSED: {
+    cause:
+      "This machine's command line was asked for a critical or data-losing run on a database stamped production, or whose stamp couldn't be read, without that run's leave, so nothing was changed.",
+    from: [
+      {
+        code: "PRODUCTION_DATABASE_REFUSED",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "A database's address can look local and still be production's, reached through an SSH tunnel, a cloud SQL proxy or a forwarded port. The stamp the database carries says what it is, wherever it is reached from, so a run that can't be undone there asks for this run's leave first.",
+          next: "Or point DATABASE_URL at a development copy of the database, where every run goes ahead without asking.",
+        }),
+      },
+    ],
+  },
   UNKNOWN_CALLER: {
     cause:
       "The approval rules were asked about a caller of a kind they don't know, so the run was refused before anything was changed.",
@@ -323,6 +337,25 @@ export function operationStoppedAtChangedTarget(
     what: `\`${commandLine(command)}\` stopped at a write whose target had changed since its plan was made. Writes it made before that one, and any it had under way beside it, were kept.`,
     why: "The service that owns the data checks, inside its own transaction, that what a write changes is still as the plan read it; someone changed it after the plan.",
     next: `Read the fresh plan where one is returned, or ask for one with \`${commandLine(command)} --dry-run\`, then check what the run already changed before asking for it again.`,
+  });
+}
+
+/**
+ * `command` was given `--production-database` and sent to the saved site `site`'s command door.
+ * The flag is leave to run on a database stamped production reached on this machine; through a
+ * site's door the site's own rules decide, so it would do nothing there. A safety override that
+ * silently did nothing would mislead whoever typed it, so it is refused, under `INPUT_REFUSED`
+ * like any other input a command refuses, before anything is sent.
+ */
+export function productionDatabaseOnSite(
+  command: readonly string[],
+  site: string
+): CliError {
+  return new CliError("INPUT_REFUSED", {
+    what: `\`${commandLine(command)}\` was given --production-database and sent to the saved site "${site}", and that flag acts only on a database reached on this machine. Nothing was sent.`,
+    why: "--production-database is leave to run a critical or data-losing command on a database stamped production that this machine reaches directly. Through a site's command door, the site's own rules decide what runs, so the flag would change nothing there.",
+    next: `Run it on the site without --production-database, or run it on this machine, without --site, against the database it names.`,
+    context: { site },
   });
 }
 
