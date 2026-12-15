@@ -907,6 +907,38 @@ describe("a string column widened", () => {
           developmentStarted
         )
       ).toEqual([column("dc_components", "slug")]);
+      // In the other order the value loss is found first and stays the one named.
+      expect(
+        read(
+          "mysql",
+          [
+            "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(10) COLLATE utf8mb4_0900_bin",
+            "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(10) COLLATE utf8mb4_0900_bin NOT NULL",
+          ],
+          developmentStarted
+        )
+      ).toEqual([column("dc_components", "slug")]);
+      // One statement that makes the column NOT NULL and also converts its values, by another
+      // character set or by a collation that is not binary, is the column's deletion.
+      for (const statement of [
+        "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(255) COLLATE latin1_bin NOT NULL",
+        "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL",
+        "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL",
+        "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(255) CHARACTER SET latin1 NOT NULL",
+      ]) {
+        expect(
+          read("mysql", [statement], developmentStarted),
+          statement
+        ).toEqual([column("dc_components", "slug")]);
+      }
+      // A widening keeps every value, so making it NOT NULL as well puts only the NULLs at stake.
+      expect(
+        read(
+          "mysql",
+          ["ALTER TABLE `dc_components` MODIFY COLUMN `slug` text NOT NULL"],
+          developmentStarted
+        )
+      ).toEqual([madeNotNull("dc_components", "slug")]);
       // A change that also converts the values is still the column's deletion.
       expect(
         read(
