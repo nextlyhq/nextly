@@ -105,6 +105,20 @@ export const OPERATION_CODES = defineCodes({
       },
     ],
   },
+  PRODUCTION_DATABASE_REFUSED: {
+    cause:
+      "The command line on this machine was asked for a critical run, or one that removes data for good, on a database stamped production, without that run's own leave, so nothing was changed.",
+    from: [
+      {
+        code: "PRODUCTION_DATABASE_REFUSED",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "A database's address can look local and still be production's, reached through an SSH tunnel, a cloud SQL proxy or a forwarded port. The stamp the database carries says what it is, wherever it is reached from, so a run that can't be undone there asks for this run's leave first.",
+          next: "Or point DATABASE_URL at a development copy of the database, where every run goes ahead without asking.",
+        }),
+      },
+    ],
+  },
   UNKNOWN_CALLER: {
     cause:
       "The approval rules were asked about a caller of a kind they don't know, so the run was refused before anything was changed.",

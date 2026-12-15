@@ -25,7 +25,11 @@
  * - the default program builds its commands from core's list;
  * - once connected, a run names the environment its database is stamped with, on a line of its
  *   own and in the document, with `HELD` and `held: true` where the run's settings disagree with
- *   the stamp, as a site started with them would be held.
+ *   the stamp, as a site started with them would be held;
+ * - a database stamped production, reached at a local address (127.0.0.1 for a server), refuses
+ *   a critical run and one that removes data, exit 2, naming the stamp and the leave, their code
+ *   never called; reads and ordinary writes still run; `--production-database` runs the critical
+ *   one; a database stamped local, or with no stamp, runs it as before.
  *
  * Core's list is empty, so the operations are the run path's fixtures, handed to the program
  * through its one test option and, for the last case, put in core's list.
@@ -69,6 +73,7 @@ import {
 import { reviewWorkflow } from "../../domains/workflows/preset";
 import { takeWorkflowStep } from "../../domains/workflows/steps";
 import type { Workflow } from "../../domains/workflows/types";
+import { writeOperation } from "../../operations/__tests__/fixtures";
 import { spiesOf } from "../../operations/__tests__/run-fixtures";
 import type { OperationDefinition } from "../../operations/definition";
 import {
@@ -333,6 +338,40 @@ async function nextly(
   };
 }
 
+/**
+ * Stamps the commands' database `environment`, or takes its stamp away (`null`), whatever the
+ * set-up's boot wrote: the site's record written directly, under the stamp store's own key,
+ * since the store itself never changes a stamp that is there.
+ */
+async function stampAs(
+  dialect: TestDialect,
+  environment: SiteEnvironment | null
+): Promise<void> {
+  const adapter = await ownConnection(dialect);
+  try {
+    await new MetaService(adapter, consoleLogger).upsert("site.stamp", {
+      v: 1,
+      stamp:
+        environment === null
+          ? null
+          : {
+              environment,
+              environmentSource: "config",
+              siteId: null,
+              stampedAt: "2026-12-01T00:00:00.000Z",
+              stampedBy: "start",
+              hostProject: null,
+              storageFingerprint: null,
+              databaseFingerprint: null,
+              adoptedFrom: null,
+            },
+      developmentMark: null,
+    });
+  } finally {
+    await adapter.disconnect();
+  }
+}
+
 /** A connection of the test's own to the commands' database. */
 async function ownConnection(dialect: TestDialect): Promise<DrizzleAdapter> {
   return (await createAdapter({
@@ -592,6 +631,85 @@ describe.each(getConfiguredTestDialects())(
         environment: stamped,
         held: true,
       });
+    });
+
+    it("refuses a critical or data-losing run on a database stamped production at a local address, without the run's leave", async () => {
+      const { postId } = await install(dialect);
+      await choose("ada");
+      // A server's database reached at 127.0.0.1, as a tunnel or a proxy reaches production's.
+      if (dialect !== "sqlite") {
+        vi.stubEnv(
+          "DATABASE_URL",
+          (process.env.DATABASE_URL ?? "").replace("@localhost:", "@127.0.0.1:")
+        );
+        _resetEnvCache();
+        expect(process.env.DATABASE_URL).toContain("@127.0.0.1:");
+      }
+      const purge = writeOperation({
+        id: `${FIXTURE_POSTS}.purge`,
+        command: [FIXTURE_POSTS, "purge"],
+        summary: "Purge the posts",
+        level: "critical",
+        permission: { kind: "permission", name: `delete-${FIXTURE_POSTS}` },
+        run: vi.fn(() => Promise.resolve({ id: "purged" })),
+      });
+      const wipe = writeOperation({
+        id: `${FIXTURE_POSTS}.wipe`,
+        command: [FIXTURE_POSTS, "wipe"],
+        summary: "Wipe a post",
+        level: "change",
+        effects: {
+          destroys: true,
+          idempotent: true,
+          outside: false,
+          spendsAi: false,
+        },
+        permission: { kind: "permission", name: `delete-${FIXTURE_POSTS}` },
+        run: vi.fn(() => Promise.resolve({ id: "wiped" })),
+      });
+      const withRisky = [...operations, purge, wipe];
+      const run = (args: string[]) => nextly([...args, "--json"], withRisky);
+
+      await stampAs(dialect, "production");
+      for (const words of [
+        [FIXTURE_POSTS, "purge", "--id", postId],
+        [FIXTURE_POSTS, "wipe", "--id", postId],
+      ]) {
+        const refused = await run(words);
+        expect(refused.code, refused.out).toBe(2);
+        expect(refused.document?.errors).toMatchObject([
+          { code: "PRODUCTION_DATABASE_REFUSED" },
+        ]);
+        expect(refused.out).toContain("This database is stamped production");
+        expect(refused.out).toContain("--production-database");
+      }
+      expect(purge.run).not.toHaveBeenCalled();
+      expect(wipe.run).not.toHaveBeenCalled();
+
+      // A read and an ordinary write still run on it.
+      const listed = await run([FIXTURE_POSTS, "list"]);
+      expect(listed.code, listed.out).toBe(0);
+      const featured = await run([FIXTURE_POSTS, "feature", "--id", postId]);
+      expect(featured.code, featured.out).toBe(0);
+
+      // This one run's leave runs the critical one.
+      const leave = await run([
+        FIXTURE_POSTS,
+        "purge",
+        "--id",
+        postId,
+        "--production-database",
+      ]);
+      expect(leave.code, leave.out).toBe(0);
+      expect(purge.run).toHaveBeenCalledTimes(1);
+
+      // Stamped local, or carrying no stamp, it runs as before.
+      for (const stamp of ["local", null] as const) {
+        await stampAs(dialect, stamp);
+        const ran = await run([FIXTURE_POSTS, "purge", "--id", postId]);
+        expect(ran.code, `${String(stamp)}: ${ran.out}`).toBe(0);
+      }
+      expect(purge.run).toHaveBeenCalledTimes(3);
     });
 
     it("answers a dry run with the plan, writing nothing from its first connection to its last", async () => {

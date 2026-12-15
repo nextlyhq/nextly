@@ -130,7 +130,10 @@ import {
 import { mayWrite } from "../start-up-checks";
 
 import { SITE_ACTIVITY_LOG } from "./activity";
-import { LOCAL_AND_DEPLOY_APPROVALS } from "./approval";
+import {
+  LOCAL_AND_DEPLOY_APPROVALS,
+  localAndDeployApprovals,
+} from "./approval";
 import { localCaller } from "./local-door";
 import { LOCAL_SITE } from "./local-site";
 import { RUN_EXIT_CODES, type OperationRunOutcome } from "./request";
@@ -575,7 +578,14 @@ async function siteOutcome(
         operations: operations.operations,
       };
       const outcome = await operations.run(request, {
-        approval: LOCAL_AND_DEPLOY_APPROVALS,
+        // The approval rules weigh the stamp read from the database itself,
+        // and this one run's leave to run on production's database.
+        approval: localAndDeployApprovals({
+          stamp: here.environment,
+          productionDatabase:
+            command.opts<{ productionDatabase?: boolean }>()
+              .productionDatabase === true,
+        }),
         site: LOCAL_SITE,
         activity: SITE_ACTIVITY_LOG,
         runs,

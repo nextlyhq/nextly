@@ -331,5 +331,6 @@
   "SAFETY_COPY_NOT_AVAILABLE": "The run would change more than 25 items at once, or remove data for good, on a site not on this machine, and needs a safety copy first that this version can't take, so nothing was changed.",
   "CALLER_NOT_ON_DOOR": "The approval rules were asked about a caller through a door it never comes through, so the run was refused before anything was changed.",
   "NOT_A_LOCAL_DATABASE": "The command line was asked to run without asking against a database that is not on this machine, so the run was refused before anything was changed.",
-  "UNKNOWN_CALLER": "The approval rules were asked about a caller of a kind they don't know, so the run was refused before anything was changed."
+  "UNKNOWN_CALLER": "The approval rules were asked about a caller of a kind they don't know, so the run was refused before anything was changed.",
+  "PRODUCTION_DATABASE_REFUSED": "The command line on this machine was asked for a critical run, or one that removes data for good, on a database stamped production, without that run's own leave, so nothing was changed."
 }

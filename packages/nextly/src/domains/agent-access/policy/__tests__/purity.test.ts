@@ -154,6 +154,8 @@ describe("the policy's purity", () => {
       "plan.removesForGood",
       "caller",
       "door",
+      "databaseStamp",
+      "productionDatabase",
       "environment",
       "aiAccess",
       "locked",
