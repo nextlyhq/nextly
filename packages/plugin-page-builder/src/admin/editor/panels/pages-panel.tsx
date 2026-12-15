@@ -94,6 +94,7 @@ import {
   CollectionTemplatesGroup,
   TEMPLATES_GROUP,
 } from "./collection-templates-group";
+import { newPageOf, PagesEmpty } from "./pages-empty";
 
 /** How long typing must pause before the list is searched. */
 const SEARCH_DEBOUNCE_MS = 150;
@@ -338,6 +339,7 @@ function PagesPanel({
         liveStatus={liveStatus}
         home={home}
         actions={{ ...act, remove: setDeleting, setHome: setHoming }}
+        onNewPage={newPageOf(list.newPageCollection, newPage.open)}
       />
       <CollectionTemplatesGroup folds={folds} />
       {newPage.dialog}
@@ -786,10 +788,10 @@ function PageGroups({
       group.total > 0 || group.items.length > 0 || (group.primary && !searching)
   );
   if (shown.length === 0 && list.state === "ready") {
-    return (
-      <p className="nx-pb-pages__empty">
-        {searching ? `No pages match "${query.trim()}".` : "No pages yet."}
-      </p>
+    return searching ? (
+      <p className="nx-pb-pages__empty">{`No pages match "${query.trim()}".`}</p>
+    ) : (
+      <PagesEmpty onNewPage={rowProps.onNewPage} />
     );
   }
   return (
@@ -828,6 +830,7 @@ function PageGroup({
   liveStatus,
   home,
   actions,
+  onNewPage,
 }: {
   group: PagesGroup;
   open: boolean;
@@ -838,6 +841,8 @@ function PageGroup({
   liveStatus: LiveStatus;
   home: HomeFacts;
   actions: RowActions;
+  /** New page, for the empty Pages group's button; absent, no button. */
+  onNewPage: (() => void) | undefined;
 }): React.JSX.Element {
   const items = group.primary ? homeFirst(group.items, home) : group.items;
   const noun = lowerLabel(group.label);
@@ -857,7 +862,7 @@ function PageGroup({
       {open ? (
         <>
           {group.primary && items.length === 0 && group.next === undefined ? (
-            <p className="nx-pb-pages__empty">No pages yet.</p>
+            <PagesEmpty onNewPage={onNewPage} />
           ) : null}
           {items.length === 0 ? null : (
             <ul className="nx-pb-pages__list">

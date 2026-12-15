@@ -1060,6 +1060,8 @@ export function editorPanelRenderer({
   pictureSession,
   onAddedFromAdd,
   manageFonts,
+  requestPanel,
+  openInsertPanel,
 }: Pick<
   EditorMount,
   | "editor"
@@ -1133,6 +1135,9 @@ export function editorPanelRenderer({
   > &
   Partial<
     Pick<EditorPanels, "designReveal" | "onDesignRevealed" | "onAddedFromAdd">
+  > &
+  Partial<
+    Pick<EditorPanels, "requestPanel" | "openInsertPanel">
   >): React.ComponentProps<typeof BuilderShell>["renderPanel"] {
   return (panel, view) => {
     /*
@@ -1149,6 +1154,15 @@ export function editorPanelRenderer({
       components: componentLibrary.definitions,
       regions: canvasRegions,
       limits: documentLimits,
+    };
+    // What an empty panel's button needs for its first step: the block
+    // verbs, which act on the selection as the menus do, and Layers, where a
+    // block is chosen first.
+    const firstStep = {
+      ...(layerVerbs === undefined ? {} : { verbs: layerVerbs }),
+      ...(requestPanel === undefined
+        ? {}
+        : { openLayers: () => requestPanel("layers") }),
     };
     const panels: Partial<Record<LeftPanel, () => React.ReactNode>> = {
       add: () => (
@@ -1181,6 +1195,7 @@ export function editorPanelRenderer({
             ? {}
             : { onOpenComponents: openComponentsOn })}
           onSummoned={onAddSummoned}
+          firstStep={firstStep}
           pictures={{
             siteStyle: canvasSiteStyle,
             mode: previewMode?.mode,
@@ -1224,6 +1239,7 @@ export function editorPanelRenderer({
             ? {}
             : { onEditComponent: componentView.onEditComponent })}
           mayCreate={componentVerbs.mayCreate}
+          firstStep={firstStep}
           // Rename where the author may change a component (the host offers
           // Edit only then), Duplicate where they may make one.
           mayRename={componentView.onEditComponent !== undefined}
@@ -1280,6 +1296,10 @@ export function editorPanelRenderer({
           // A row chosen there scrolls its block into view here.
           canvasRoot={canvasElement}
           {...(layerVerbs === undefined ? {} : { verbs: layerVerbs })}
+          // An empty page's first step: Add, opened as the rail would.
+          {...(openInsertPanel === undefined
+            ? {}
+            : { onAddBlock: () => openInsertPanel() })}
         />
       ),
       // Read when the panel is drawn, as every other entry reads its inputs,

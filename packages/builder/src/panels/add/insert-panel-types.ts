@@ -16,6 +16,7 @@ import * as React from "react";
 
 import type { InsertDragEntry } from "../../canvas/canvas-drag";
 import type { EditorState } from "../../store/editor-state";
+import type { FirstStepHost } from "../panel-help";
 
 import type {
   InsertEntry,
@@ -100,6 +101,12 @@ export interface InsertPanelProps {
    * Add would have put it; absent while the switch is as it was.
    */
   onOpenComponents?: (query: string, place?: ComponentsOpenPlace) => void;
+  /**
+   * What the empty Sections tab's button needs: the block verbs, so it can
+   * save the selection as a section, and a way to open Layers to choose
+   * blocks while none that may be saved are selected. Without it, no button.
+   */
+  firstStep?: FirstStepHost;
   /**
    * The lookup the CANVAS resolves instances against, keyed by definition id.
    *

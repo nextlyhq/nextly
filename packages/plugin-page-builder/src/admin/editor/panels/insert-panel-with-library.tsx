@@ -64,6 +64,8 @@ export function InsertPanelWithLibrary({
   onOpenComponents?: React.ComponentProps<
     typeof InsertPanel
   >["onOpenComponents"];
+  /** The empty Sections tab's first step: the block verbs, and Open Layers. */
+  firstStep?: React.ComponentProps<typeof InsertPanel>["firstStep"];
   /** A canvas press still to answer, and where to say it was answered. */
   summoned: React.ComponentProps<typeof InsertPanel>["summoned"];
   onSummoned: React.ComponentProps<typeof InsertPanel>["onSummoned"];

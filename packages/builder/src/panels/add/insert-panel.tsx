@@ -87,6 +87,10 @@ import { usePreviewedCollection } from "../../canvas/previewed-entry";
 import { EMPTY_SELECTION } from "../../canvas/selection";
 import { EDITOR_WORDS } from "../../glossary/editor-words";
 import {
+  PANEL_EMPTY_WORDS,
+  PANEL_HELP_WORDS,
+} from "../../glossary/panel-help-words";
+import {
   ADD_COMPONENTS_LINE_WORDS,
   componentsMatch,
   REUSE_FAMILY_WORDS,
@@ -94,6 +98,7 @@ import {
 } from "../../glossary/words";
 import { commitOnEnter } from "../../inspector/commit-on-enter";
 import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
+import { firstStepOf, PanelEmpty, PanelHead } from "../panel-help";
 
 import { componentRows } from "./component-rows";
 import {
@@ -202,6 +207,7 @@ export function InsertPanel({
   summoned,
   onSummoned,
   summonedTab,
+  firstStep,
   // What it offers, and where: the sources the offers are judged from.
   ...offerInputs
 }: InsertPanelProps): React.JSX.Element {
@@ -344,7 +350,14 @@ export function InsertPanel({
     return byEntry;
   }, [catalog, idPrefix]);
 
-  const header = <h2 className="nx-insert-panel__title">{EDITOR_WORDS.add}</h2>;
+  // The panel's name, and its ⓘ: how a block is added, for whoever asks.
+  const header = (
+    <PanelHead
+      className="nx-insert-panel__title"
+      title={EDITOR_WORDS.add}
+      help={PANEL_HELP_WORDS.add}
+    />
+  );
   const firstPlace = rest;
   if (firstPlace === undefined) {
     // Only an explicit place can leave no place: the container an `inside`
@@ -427,7 +440,14 @@ export function InsertPanel({
           setPicked(null);
         }}
       >
-        <CommandEmpty>{emptyStateText(tab, query)}</CommandEmpty>
+        <CommandEmpty>
+          <ListEmpty
+            tab={tab}
+            query={query}
+            library={library}
+            firstStep={firstStep}
+          />
+        </CommandEmpty>
         {groups.map(group => (
           <CommandGroup
             key={group.category}
@@ -982,6 +1002,52 @@ function chosenPlaceOf(
   if (switchable === undefined || choice === undefined) return undefined;
   const { selectedId } = switchable;
   return choice === "inside" ? { inside: selectedId } : { after: selectedId };
+}
+
+/**
+ * What the list says when it shows nothing: the empty Sections tab teaches how
+ * a section is made, with a button that does the first step; otherwise the
+ * plain words.
+ */
+function ListEmpty({
+  tab,
+  query,
+  library,
+  firstStep,
+}: {
+  tab: PanelTab;
+  query: string;
+  library: InsertPanelProps["library"];
+  firstStep: InsertPanelProps["firstStep"];
+}): React.ReactNode {
+  if (!teachesSections(tab, query, library)) return emptyStateText(tab, query);
+  return (
+    <PanelEmpty
+      kind="sections"
+      title={PANEL_EMPTY_WORDS.sections.title}
+      line={PANEL_EMPTY_WORDS.sections.line}
+      action={firstStepOf(firstStep, "save-as-pattern")}
+    />
+  );
+}
+
+/**
+ * Whether the empty list is the Sections tab with no saved section yet, which
+ * teaches how one is made: not while a search narrows it, not while the
+ * sections are still being read, and not when they could not be, which the
+ * notice above says instead.
+ */
+function teachesSections(
+  tab: PanelTab,
+  query: string,
+  library: InsertPanelProps["library"]
+): boolean {
+  return (
+    tab === "sections" &&
+    query.trim() === "" &&
+    library?.patterns !== "unavailable" &&
+    library?.patternsReading !== true
+  );
 }
 
 /** What the list says when it shows nothing: the tab is empty, or the query matched nothing. */
