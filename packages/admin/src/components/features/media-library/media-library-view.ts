@@ -9,6 +9,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import {
+  hasDrawnAnAnswer,
   preferencesAnsweredOnDevice,
   preferencesFromStartup,
   useChangeMyPreferences,
@@ -101,7 +102,9 @@ export function outlinedMediaView(): MediaViewMode | undefined {
  * preferences (`useMyPreferences`), so it follows them to any device.
  *
  * It is the view this page draws of their preferences: the server's answer,
- * or a choice made here, drawn at once and sent behind it. In the render made
+ * or a choice made here, drawn at once and sent behind it. Preferences the page
+ * drew ahead of any answer (another preference changed before the first read
+ * answered) do not count: their view was never the server's. In the render made
  * as the session is confirmed, that answer is read from the startup request,
  * which carried it with the session (`preferencesFromStartup`), so Media
  * draws the person's view from its first render. Where the startup request did
@@ -141,8 +144,16 @@ export function useMediaViewMode(): [
     { view: MediaViewMode; session: number } | undefined
   >(undefined);
   const drawn = held?.session === session ? held.view : undefined;
+  // The page's preferences count only once they hold an answer of the
+  // server's for this person: a change of another preference made before the
+  // first read answered draws its preferences on the device's copy or the
+  // defaults, whose view the server never confirmed.
+  // Read whatever it holds, so its arrival draws Media again: the query draws
+  // again only for what a render read.
+  const data = preferences.data;
+  const confirmed = hasDrawnAnAnswer(queryClient) ? data?.mediaView : undefined;
   const known: MediaViewMode | undefined =
-    preferences.data?.mediaView ??
+    confirmed ??
     preferencesFromStartup(queryClient)?.mediaView ??
     (preferences.isError ? (viewKeptOnDevice() ?? "grid") : undefined);
   const view = drawn ?? known;

@@ -10,6 +10,7 @@
  * drawn" covers the loading render too, not only what is on screen at the
  * end.
  */
+import type { QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import type React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +24,7 @@ import {
   MY_PREFERENCES_KEY,
   MY_PREFERENCES_PATH,
   type MyPreferences,
+  noteAnswerDrawn,
 } from "@admin/hooks/queries/useMyPreferences";
 import { authSessionKey } from "@admin/hooks/queries/useAuthSession";
 import {
@@ -32,6 +34,7 @@ import {
 } from "@admin/lib/api/startup-request";
 import {
   confirmLabels,
+  deviceMemorySession,
   forgetPerson,
   resetDeviceMemoryForTests,
 } from "@admin/lib/device-memory/device-memory";
@@ -178,6 +181,15 @@ async function itemsShown() {
   );
 }
 
+/**
+ * `preferences` drawn as the server's answer for the person confirmed now, as
+ * the page's read, or a change's answer, draws it.
+ */
+function serverAnswered(queryClient: QueryClient, preferences: MyPreferences) {
+  queryClient.setQueryData(MY_PREFERENCES_KEY, preferences);
+  noteAnswerDrawn(queryClient, deviceMemorySession());
+}
+
 /** A promise and the means to settle it from the test. */
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -291,7 +303,7 @@ describe("the view Media opens in", () => {
     // A visit after the first read, or a move from another screen: the
     // answer is in before Media is.
     const queryClient = createTestQueryClient();
-    queryClient.setQueryData(MY_PREFERENCES_KEY, answer("list"));
+    serverAnswered(queryClient, answer("list"));
     renderMedia(queryClient);
 
     // Synchronously, before anything is awaited.
@@ -412,7 +424,7 @@ describe("once Media has drawn a view", () => {
     // The server's answer to a change of another preference (a fold, say),
     // carrying the list the person chose on another device meanwhile.
     act(() => {
-      queryClient.setQueryData(MY_PREFERENCES_KEY, answer("list"));
+      serverAnswered(queryClient, answer("list"));
     });
     // Past the query cache's own notice of the change, which comes on a later
     // task, so a redraw it would cause has happened.
@@ -441,7 +453,7 @@ describe("another person confirmed while Media stays open", () => {
         schemaVersion: "1",
         permissionVersion: "p1",
       });
-      queryClient.setQueryData(MY_PREFERENCES_KEY, answer("grid"));
+      serverAnswered(queryClient, answer("grid"));
     });
     await act(() => new Promise(resolve => setTimeout(resolve, 50)));
 
@@ -450,6 +462,34 @@ describe("another person confirmed while Media stays open", () => {
       "true"
     );
     expect(document.querySelector("tr[data-row-id]")).toBeNull();
+  });
+});
+
+describe("preferences drawn ahead of the server's first answer", () => {
+  it("are not taken for the person's view: Media waits for the server's", async () => {
+    // The page's first read is on its way, and another preference (the
+    // editors' panel) was changed meanwhile: the page draws its preferences
+    // on the defaults, whose grid the server never confirmed.
+    const read = deferred<MyPreferences>();
+    prefs.get.mockReturnValue(read.promise);
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(MY_PREFERENCES_KEY, {
+      ...DEFAULT_PREFERENCES,
+      editorPanel: "folded",
+    });
+    renderMedia(queryClient);
+
+    expect(document.querySelector("[data-media-view-pending]")).not.toBeNull();
+    expect(drawn.grid).toBe(0);
+
+    // The change's answer: every preference as the server keeps them.
+    act(() => {
+      serverAnswered(queryClient, { ...answer("list"), editorPanel: "folded" });
+    });
+    await itemsShown();
+
+    expect(drawn.list).toBeGreaterThan(0);
+    expect(drawn.grid).toBe(0);
   });
 });
 
