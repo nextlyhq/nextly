@@ -194,6 +194,67 @@ interface PickerGroup {
   choices: PickerChoice[];
 }
 
+/** A loaded version as a picker offers it. */
+function versionPickerChoices(
+  versions: readonly VersionMeta[]
+): PickerChoice[] {
+  return versions.flatMap(v =>
+    v.versionNo === null
+      ? []
+      : [{ value: String(v.versionNo), label: versionChoice(v) }]
+  );
+}
+
+/**
+ * "Compare"'s choices: the baselines, then the versions, the one the address
+ * names first where the loaded ones lack it, so the control says what is
+ * compared.
+ */
+function olderPickerGroups(
+  baselines: readonly PickerChoice[],
+  from: ComparisonFrom | undefined,
+  versions: readonly VersionMeta[],
+  nameOf: (versionNo: number) => string
+): PickerGroup[] {
+  const unlisted =
+    typeof from === "number" && !versions.some(v => v.versionNo === from)
+      ? [{ value: String(from), label: nameOf(from) }]
+      : [];
+  return [
+    {
+      key: "baselines",
+      choices: baselines.map(({ value, label }) => ({ value, label })),
+    },
+    {
+      key: "versions",
+      heading: "Versions",
+      choices: [...unlisted, ...versionPickerChoices(versions)],
+    },
+  ];
+}
+
+/**
+ * "with"'s choices: the versions, a version a link names beyond the loaded
+ * pages offered as itself, so the control says what is shown.
+ */
+function newerPickerGroups(
+  value: string,
+  meta: VersionMeta | undefined,
+  versions: readonly VersionMeta[],
+  nameOf: (versionNo: number) => string
+): PickerGroup[] {
+  const unlisted =
+    value !== "" && meta === undefined
+      ? [{ value, label: nameOf(Number(value)) }]
+      : [];
+  return [
+    {
+      key: "versions",
+      choices: [...unlisted, ...versionPickerChoices(versions)],
+    },
+  ];
+}
+
 /**
  * One of the page's two version choices, as the admin's own select: a list
  * that opens from a labelled control, the choice shown in it. Past ten
@@ -1066,29 +1127,12 @@ export function VersionComparePage({
                 value={olderValue}
                 versionCount={olderChoices.length}
                 onChange={chooseFrom}
-                groups={[
-                  {
-                    key: "baselines",
-                    choices: compareWith.map(option => ({
-                      value: option.value,
-                      label: option.label,
-                    })),
-                  },
-                  {
-                    key: "versions",
-                    heading: "Versions",
-                    choices: [
-                      ...(typeof from === "number" &&
-                      !olderChoices.some(v => v.versionNo === from)
-                        ? [{ value: String(from), label: nameOf(from) }]
-                        : []),
-                      ...olderChoices.map(v => ({
-                        value: String(v.versionNo),
-                        label: versionChoice(v),
-                      })),
-                    ],
-                  },
-                ]}
+                groups={olderPickerGroups(
+                  compareWith,
+                  from,
+                  olderChoices,
+                  nameOf
+                )}
               />
             </div>
             <Button
@@ -1117,33 +1161,12 @@ export function VersionComparePage({
                 versionCount={versions.length}
                 disabled={versions.length === 0}
                 onChange={next => chooseTo(Number(next))}
-                groups={[
-                  {
-                    key: "versions",
-                    choices: [
-                      // A version a link names beyond the loaded pages is
-                      // offered as itself, so the control says what is shown.
-                      ...(newerValue !== "" && newerMeta === undefined
-                        ? [
-                            {
-                              value: newerValue,
-                              label: nameOf(Number(newerValue)),
-                            },
-                          ]
-                        : []),
-                      ...versions.flatMap(v =>
-                        v.versionNo === null
-                          ? []
-                          : [
-                              {
-                                value: String(v.versionNo),
-                                label: versionChoice(v),
-                              },
-                            ]
-                      ),
-                    ],
-                  },
-                ]}
+                groups={newerPickerGroups(
+                  newerValue,
+                  newerMeta,
+                  versions,
+                  nameOf
+                )}
               />
             </div>
             {entityLocalized && locales.length > 1 ? (
