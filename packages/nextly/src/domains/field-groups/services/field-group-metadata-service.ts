@@ -1305,9 +1305,8 @@ export class FieldGroupMetadataService {
    * migration is recorded failed. Nothing is corrupted, but a field group exists that nothing can
    * query, and the request that made it reported a success shape.
    *
-   * Here rather than in a transport for the same reason the ownership check is: the mounted route
-   * bounded its slug and the other two transports did not, which is this service's founding defect
-   * reappearing one level up.
+   * Here rather than in a transport for the same reason the ownership check is: a bound kept by one
+   * transport is one the others can miss.
    */
   private async assertIdentifiersFit(
     input: CreateFieldGroupInput,

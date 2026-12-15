@@ -9,8 +9,8 @@
  * and a save that sends the host back as it is, changing something else, edits no field group.
  *
  * Asked on every road a request saves a host's fields by: the Schema Builder's creates, updates,
- * previews and applies, and the schema REST routes. Server code (a service, a plugin's services,
- * the Direct API) is trusted as the access gate trusts it, and is not asked.
+ * previews and applies, and the schema REST routes. Server code (a service, a plugin's services)
+ * is trusted as the access gate trusts it, and is not asked.
  *
  * @module domains/field-groups/field-group-fields-read-only
  */

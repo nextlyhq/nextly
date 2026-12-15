@@ -115,11 +115,8 @@ for (const dialect of getConfiguredTestDialects()) {
     // 🔴 WHAT THIS FILE DOES NOT ESTABLISH: the LOCALIZED case. A group whose translatable columns
     // live in the `_locales` companion is a separate chance for the planner to disagree with the
     // creator — the companion's columns are rendered by a different path (`fieldToLocalizedColumnSpec`
-    // + `ddlType`) than the main table's. It is absent here because creating a
-    // translated group is gated on app-level localization config the
-    // harness does not declare; a fixture that created the row without moving the columns would
-    // never reach the mechanism, and would pass while proving nothing. Stated rather than faked,
-    // and the expectation map covers the companion so the check itself is wired for it.
+    // + `ddlType`) than the main table's. No case here creates one. Stated rather than left to be
+    // assumed, and the expectation map covers the companion so the check itself is wired for it.
   });
 }
 
