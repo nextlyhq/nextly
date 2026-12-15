@@ -90,6 +90,10 @@ describe("the word styles in Design › Text", () => {
   it("lists each style by name, with its size relative to the text and its color", () => {
     draw([ACCENT, SMALL]);
     expect(screen.getByRole("heading", { name: /Word styles/ })).toBeTruthy();
+    // What a word style is sits behind the section's ⓘ, as Design's do.
+    expect(
+      screen.getByRole("button", { name: "About Word styles" })
+    ).toBeTruthy();
     expect(rows()).toEqual([
       "Accent112% of the text, Brand",
       "Small print78% of the text",

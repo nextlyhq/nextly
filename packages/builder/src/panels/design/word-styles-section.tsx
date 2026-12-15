@@ -39,6 +39,7 @@ import {
   WORD_STYLE_DESIGN_WORDS as WORDS,
   wordStyleSummary,
 } from "../../glossary/word-style-words";
+import { PanelEmpty, PanelInfo } from "../panel-help";
 
 import { AddPopover } from "./add-popover";
 import { RowMenuFrame } from "./block-style-row-menu";
@@ -109,12 +110,14 @@ export function WordStylesSection({
           count={list.length}
           fold={fold}
         />
+        {/* What a word style is, one click away, as Design's sections say. */}
+        <PanelInfo help={{ about: WORDS.about, info: WORDS.help }} />
       </div>
       {fold?.folded === true ? null : (
         <>
-          <p className="nx-vars__note">{WORDS.help}</p>
+          {/* None yet: "+ Add word style", right under it, makes the first. */}
           {list.length === 0 ? (
-            <p className="nx-vars__empty">{WORDS.empty}</p>
+            <PanelEmpty kind="word-styles" title={WORDS.empty} />
           ) : (
             <ul className="nx-vars__list">
               {list.map((style, index) => (
