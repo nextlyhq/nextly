@@ -77,6 +77,55 @@ const tenanted = defineCollection({
   fields: [text({ name: "title" })],
 });
 
+/** Read by every caller but one at a `blocked.test` address or named Mallory. */
+const ADDRESSED = "wfc_addressed";
+const addressed = defineCollection({
+  slug: ADDRESSED,
+  ...drafts,
+  workflow: editorial,
+  hooks: {
+    beforeRead: [
+      refusing(
+        user =>
+          String(user.email ?? "").endsWith("@blocked.test") ||
+          user.name === "Mallory"
+      ),
+    ],
+  },
+  fields: [text({ name: "title" })],
+});
+
+/** Read by every caller; its read hook keeps each user it is handed, so two calls compare. */
+const ROLED = "wfc_roled";
+const handed: unknown[] = [];
+const roled = defineCollection({
+  slug: ROLED,
+  ...drafts,
+  workflow: editorial,
+  hooks: {
+    beforeRead: [
+      ({ user, data }: { user?: unknown; data?: unknown }) => {
+        if (user !== undefined && user !== null) {
+          handed.push(JSON.parse(JSON.stringify(user)));
+        }
+        return data;
+      },
+    ],
+  },
+  fields: [text({ name: "title" })],
+});
+
+/** Each distinct user `wfc_roled`'s read hook is handed while `call` runs, refused or not. */
+async function handedDuring(call: () => Promise<unknown>): Promise<unknown[]> {
+  handed.length = 0;
+  await answerOf(async () => {
+    await call();
+    return true;
+  });
+  const distinct = new Map(handed.map(user => [JSON.stringify(user), user]));
+  return [...distinct.values()];
+}
+
 type Answer = "admitted" | "refused";
 type CallUser = { id: string } & Record<string, unknown>;
 
@@ -236,6 +285,21 @@ const CALLERS: { name: string; slug: string; user: CallUser }[] = [
     slug: TENANTED,
     user: { id: READER, tenant: "rival" },
   },
+  {
+    name: "a caller at an open address",
+    slug: ADDRESSED,
+    user: { id: READER, email: "reader@open.test", name: "Reader" },
+  },
+  {
+    name: "a caller at a blocked address",
+    slug: ADDRESSED,
+    user: { id: READER, email: "reader@blocked.test", name: "Reader" },
+  },
+  {
+    name: "a caller named Mallory",
+    slug: ADDRESSED,
+    user: { id: READER, email: "reader@open.test", name: "Mallory" },
+  },
 ];
 
 /** What `nextly.find` must answer each caller, so a case cannot pass on a probe that broke. */
@@ -244,6 +308,9 @@ const EXPECTED: Record<string, Answer> = {
   "a suspended caller": "refused",
   "a caller whose tenant claim is admitted": "admitted",
   "a caller whose tenant claim is not": "refused",
+  "a caller at an open address": "admitted",
+  "a caller at a blocked address": "refused",
+  "a caller named Mallory": "refused",
 };
 
 describe.each(getConfiguredTestDialects())(
@@ -253,13 +320,17 @@ describe.each(getConfiguredTestDialects())(
 
     beforeAll(async () => {
       t = await bootSteps(dialect, undefined, {
-        collections: [planned, tenanted],
+        collections: [planned, tenanted, addressed, roled],
       });
       await person(t, READER, [
         ["read", PLANNED],
         ["update", PLANNED],
         ["read", TENANTED],
         ["update", TENANTED],
+        ["read", ADDRESSED],
+        ["update", ADDRESSED],
+        ["read", ROLED],
+        ["update", ROLED],
       ]);
     }, 120_000);
 
@@ -325,6 +396,83 @@ describe.each(getConfiguredTestDialects())(
         expect(await OPERATIONS.reviewState(t, PLANNED, suspended)).toBe(
           "refused"
         );
+      });
+    });
+
+    describe("the user a read hook is handed", () => {
+      /** A key scope holding `actions` on `wfc_roled`, naming its own role list. */
+      const roledKey = (actions: readonly string[]) =>
+        apiKeyScope(
+          actions.map(action => ({
+            slug: permissionSlug(action, ROLED),
+            action,
+            resource: ROLED,
+          })),
+          ["named-by-the-key"]
+        );
+
+      /** The read `nextly.find` makes of document `id` for `caller`, and the workflow call's. */
+      const reads = (caller: Caller, id: string) => ({
+        find: () =>
+          t.nextly.find({
+            collection: ROLED as never,
+            where: { id: { equals: id } },
+            status: "all",
+            ...callArgs(caller),
+          } as never),
+        reviewState: () =>
+          t.nextly.workflows.reviewState({
+            ...callArgs(caller),
+            document: { collection: ROLED, id },
+          } as never),
+      });
+
+      it("carries the roles a call names, as nextly.find hands them", async () => {
+        // Beside the reader's own role, one the stored roles do not hold: a user read back from
+        // storage would carry the first alone.
+        const caller: Caller = {
+          user: {
+            id: READER,
+            roles: [`holds-${READER}`, "named-by-the-call"],
+          },
+        };
+        const id = await entry(t, ROLED);
+        const call = reads(caller, id);
+
+        const byFind = await handedDuring(call.find);
+        const byWorkflow = await handedDuring(call.reviewState);
+
+        expect(byFind).toEqual([caller.user]);
+        expect(byWorkflow).toEqual(byFind);
+      });
+
+      it("carries a key call's user, its roles and not the key's, as nextly.find hands them", async () => {
+        const caller: Caller = {
+          user: { id: READER, roles: [`holds-${READER}`] },
+          scope: roledKey(["read", "update"]),
+        };
+        const id = await entry(t, ROLED);
+        const call = reads(caller, id);
+
+        const byFind = await handedDuring(call.find);
+        const byWorkflow = await handedDuring(call.reviewState);
+
+        expect(byFind).toEqual([caller.user]);
+        expect(byWorkflow).toEqual(byFind);
+      });
+
+      it("still refuses a key what its own scope cannot read, though its owner's roles could", async () => {
+        const owner: Caller = {
+          user: { id: READER, roles: [`holds-${READER}`] },
+        };
+        const key: Caller = { ...owner, scope: roledKey(["update"]) };
+        const id = await entry(t, ROLED);
+
+        expect(await findAnswer(t, ROLED, id, owner)).toBe("admitted");
+        expect(await findAnswer(t, ROLED, id, key)).toBe("refused");
+        expect(await OPERATIONS.reviewState(t, ROLED, owner)).toBe("admitted");
+        expect(await OPERATIONS.reviewState(t, ROLED, key)).toBe("refused");
+        expect(await OPERATIONS.takeStep(t, ROLED, key)).toBe("refused");
       });
     });
   }
