@@ -23,7 +23,10 @@ import {
   type NulledColumn,
   tablesLeftDropped,
 } from "../file-deletions";
-import { guardedIndexDrop } from "../../pipeline/sql-templates/mysql-live-restate";
+import {
+  guardedIndexDrop,
+  mysqlLiveStatements,
+} from "../../pipeline/sql-templates/mysql-live-restate";
 import { offlineDeletionFacts } from "../offline-deletion-facts";
 
 /** What the fake database answers, every name lower-case. */
@@ -183,6 +186,13 @@ const column = (on: string, name: string): Deletion => ({
   kind: "column",
   table: on,
   column: name,
+});
+/** A change that keeps every value of a nullable column but makes it NOT NULL. */
+const madeNotNull = (on: string, name: string): Deletion => ({
+  kind: "column",
+  table: on,
+  column: name,
+  madeNotNull: true,
 });
 const rows = (name: string): Deletion => ({ kind: "rows", table: name });
 const unnamed = (description: string): Deletion => ({
@@ -661,7 +671,7 @@ describe("a string column widened", () => {
         ],
         posts
       )
-    ).toEqual([column("posts", "title"), column("posts", "a")]);
+    ).toEqual([madeNotNull("posts", "title"), madeNotNull("posts", "a")]);
     // The same restatement of a column already NOT NULL tightens nothing.
     expect(
       read(
@@ -837,7 +847,108 @@ describe("a string column widened", () => {
           ],
           live
         )
-      ).toEqual([column("posts", "code"), column("posts", "title")]);
+      ).toEqual([madeNotNull("posts", "code"), column("posts", "title")]);
+    });
+
+    // A Page Builder slug an earlier release made NOT NULL under the default
+    // collation, that this release makes exact and nullable, where a
+    // development start has already applied the schema: the column the file
+    // meets is nullable and exact, and may hold NULLs.
+    const developmentStarted = {
+      columns: { dc_components: { slug: "varchar(255)" } },
+      notNull: { dc_components: [] },
+      collations: { dc_components: { slug: "utf8mb4_0900_bin" } },
+    };
+    const madeNullable = mysqlLiveStatements({
+      type: "change_column_nullable",
+      tableName: "dc_components",
+      columnName: "slug",
+      fromNullable: false,
+      toNullable: true,
+    });
+
+    it("names nothing for a restatement of the same column that moves only its collation and keeps it nullable", () => {
+      expect(madeNullable).toBeDefined();
+      const file = [
+        "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin NULL",
+        ...(madeNullable ?? []),
+      ];
+      expect(read("mysql", file, developmentStarted)).toEqual([]);
+      // And against the column as the earlier release left it, NOT NULL under the default.
+      expect(
+        read("mysql", file, {
+          columns: { dc_components: { slug: "varchar(255)" } },
+          notNull: { dc_components: ["slug"] },
+          collations: { dc_components: { slug: "utf8mb4_0900_ai_ci" } },
+        })
+      ).toEqual([]);
+    });
+
+    it("names a NOT NULL restated over a nullable column as its NULLs at stake, not as the column deleted", () => {
+      // What an earlier release wrote: the collation step restated NOT NULL before the
+      // column was made nullable again. Over a column that may hold NULLs, that NOT NULL is
+      // refused in strict mode and writes '' otherwise, so it still needs consent.
+      const file = [
+        "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL",
+        ...(madeNullable ?? []),
+      ];
+      expect(read("mysql", file, developmentStarted)).toEqual([
+        madeNotNull("dc_components", "slug"),
+      ]);
+      // A later change that cuts values is named as the column's deletion, not hidden behind
+      // the earlier NOT NULL on the same column.
+      expect(
+        read(
+          "mysql",
+          [
+            "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL",
+            "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(10) COLLATE utf8mb4_0900_bin NOT NULL",
+          ],
+          developmentStarted
+        )
+      ).toEqual([column("dc_components", "slug")]);
+      // In the other order the value loss is found first and stays the one named.
+      expect(
+        read(
+          "mysql",
+          [
+            "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(10) COLLATE utf8mb4_0900_bin",
+            "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(10) COLLATE utf8mb4_0900_bin NOT NULL",
+          ],
+          developmentStarted
+        )
+      ).toEqual([column("dc_components", "slug")]);
+      // One statement that makes the column NOT NULL and also converts its values, by another
+      // character set or by a collation that is not binary, is the column's deletion.
+      for (const statement of [
+        "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(255) COLLATE latin1_bin NOT NULL",
+        "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL",
+        "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL",
+        "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(255) CHARACTER SET latin1 NOT NULL",
+      ]) {
+        expect(
+          read("mysql", [statement], developmentStarted),
+          statement
+        ).toEqual([column("dc_components", "slug")]);
+      }
+      // A widening keeps every value, so making it NOT NULL as well puts only the NULLs at stake.
+      expect(
+        read(
+          "mysql",
+          ["ALTER TABLE `dc_components` MODIFY COLUMN `slug` text NOT NULL"],
+          developmentStarted
+        )
+      ).toEqual([madeNotNull("dc_components", "slug")]);
+      // A change that also converts the values is still the column's deletion.
+      expect(
+        read(
+          "mysql",
+          [
+            "ALTER TABLE `dc_components` MODIFY COLUMN `slug` varchar(40) COLLATE utf8mb4_0900_bin NOT NULL",
+          ],
+          developmentStarted
+        )
+      ).toEqual([column("dc_components", "slug")]);
     });
 
     it("still names a move that changes the character set, either way", () => {
