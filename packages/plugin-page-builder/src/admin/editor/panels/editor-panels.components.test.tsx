@@ -240,6 +240,24 @@ describe("Add's line for a search matching components", () => {
     act(() => result.current.onComponentsSearchTaken());
     expect(result.current.componentsSearch).toBeUndefined();
   });
+
+  it("places in Components where Add's switch chose, while that block stays selected", () => {
+    const { result, rerender } = renderHook(
+      ({ selected }) => usePanelRequests(selected),
+      { initialProps: { selected: "hero" as string | null } }
+    );
+    act(() => result.current.openComponentsOn("promo", { after: "hero" }));
+    expect(result.current.insertAfter).toBe("hero");
+    expect(result.current.insertInside).toBeUndefined();
+
+    act(() => result.current.openComponentsOn("promo", { inside: "hero" }));
+    expect(result.current.insertInside).toBe("hero");
+
+    // Another block selected: the choice was about Hero, and ends.
+    rerender({ selected: "other" });
+    expect(result.current.insertInside).toBeUndefined();
+    expect(result.current.insertAfter).toBeUndefined();
+  });
 });
 
 describe("the Sections tab's count", () => {

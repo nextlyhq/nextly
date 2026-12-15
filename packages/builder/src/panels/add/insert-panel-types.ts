@@ -39,6 +39,14 @@ import type {
  */
 export type LibraryTierState = "ready" | "cut" | "stale" | "unavailable";
 
+/**
+ * The place the Add panel's switch chose, handed on to Components: inside
+ * the selected block, or right after it.
+ */
+export type ComponentsOpenPlace =
+  | { readonly inside: string }
+  | { readonly after: string };
+
 export interface InsertPanelProps {
   /**
    * The editor whose document this inserts into.
@@ -86,8 +94,12 @@ export interface InsertPanelProps {
    * Opens the Components panel on a search: the link on the line a search
    * here shows when it matches components. Absent, the line says how many
    * match and offers no link.
+   *
+   * `place` is where the author flipped the Inside / After switch to, around
+   * the selected block, so a component placed from Components lands where
+   * Add would have put it; absent while the switch is as it was.
    */
-  onOpenComponents?: (query: string) => void;
+  onOpenComponents?: (query: string, place?: ComponentsOpenPlace) => void;
   /**
    * The lookup the CANVAS resolves instances against, keyed by definition id.
    *

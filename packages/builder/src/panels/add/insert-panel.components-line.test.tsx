@@ -237,7 +237,7 @@ describe("a search in Add that matches components", () => {
       document.querySelector('[cmdk-item][data-kind="component"]')
     ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open Components" }));
-    expect(onOpenComponents).toHaveBeenCalledWith("header");
+    expect(onOpenComponents).toHaveBeenCalledWith("header", undefined);
   });
 
   it("says one component in the singular", () => {
@@ -289,7 +289,7 @@ describe("a search in Add that matches components", () => {
     link.focus();
     fireEvent.keyDown(link, { key: "Enter" });
 
-    expect(onOpenComponents).toHaveBeenCalledWith("head");
+    expect(onOpenComponents).toHaveBeenCalledWith("head", undefined);
     expect(ed.apply).not.toHaveBeenCalled();
   });
 
@@ -309,7 +309,7 @@ describe("a search in Add that matches components", () => {
     );
     fireEvent.change(search(), { target: { value: "promo" } });
     fireEvent.keyDown(search(), { key: "Enter" });
-    expect(onOpenComponents).toHaveBeenCalledWith("promo");
+    expect(onOpenComponents).toHaveBeenCalledWith("promo", undefined);
     expect(ed.apply).not.toHaveBeenCalled();
   });
 
@@ -343,5 +343,105 @@ describe("a search in Add that matches components", () => {
     );
     fireEvent.change(search(), { target: { value: "header" } });
     expect(componentsLine()).toBe("2 components match");
+  });
+});
+
+describe("the place the Add panel's switch chose", () => {
+  /** A page of one Section, Hero, holding a heading, with Hero selected. */
+  function heroSelected(): EditorState {
+    registerBlocks(
+      [
+        {
+          ...base,
+          name: "acme/section",
+          editor: { label: "Section", category: "layout" },
+          slots: { children: {} },
+        },
+        { ...base, name: "acme/text", editor: { label: "Text" } },
+      ] as never,
+      { source: "acme" }
+    );
+    const page = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: "hero",
+          type: "acme/section",
+          version: 1,
+          props: {},
+          name: "Hero",
+          slots: {
+            children: [{ id: "t", type: "acme/text", version: 1, props: {} }],
+          },
+        },
+      ],
+    } as BlockDocument;
+    return {
+      ...editor(),
+      document: page,
+      selectedId: "hero",
+      selection: { ids: ["hero"], primary: "hero" },
+    } as unknown as EditorState;
+  }
+
+  function flipTo(name: string | RegExp): void {
+    const group = screen.getByRole("group", {
+      name: "Where the next block goes",
+    });
+    fireEvent.click(within(group).getByRole("button", { name }));
+  }
+
+  it("goes with the search to Components, so a component lands where Add would have put it", () => {
+    const onOpenComponents = vi.fn();
+    render(
+      <InsertPanel
+        editor={heroSelected()}
+        components={COMPONENTS}
+        componentDefinitions={LOOKUP}
+        onOpenComponents={onOpenComponents}
+      />
+    );
+    flipTo("After it");
+    fireEvent.change(search(), { target: { value: "promo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open Components" }));
+    expect(onOpenComponents).toHaveBeenCalledWith("promo", { after: "hero" });
+
+    flipTo(/^Inside/);
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(onOpenComponents).toHaveBeenLastCalledWith("promo", {
+      inside: "hero",
+    });
+  });
+
+  it("hands no place when the switch was left as it was", () => {
+    const onOpenComponents = vi.fn();
+    render(
+      <InsertPanel
+        editor={heroSelected()}
+        components={COMPONENTS}
+        componentDefinitions={LOOKUP}
+        onOpenComponents={onOpenComponents}
+      />
+    );
+    fireEvent.change(search(), { target: { value: "promo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open Components" }));
+    expect(onOpenComponents).toHaveBeenCalledWith("promo", undefined);
+  });
+
+  it("does not open Components on the Enter an input method composes with", () => {
+    const onOpenComponents = vi.fn();
+    render(
+      <InsertPanel
+        editor={editor()}
+        components={COMPONENTS}
+        componentDefinitions={LOOKUP}
+        onOpenComponents={onOpenComponents}
+      />
+    );
+    fireEvent.change(search(), { target: { value: "promo" } });
+    fireEvent.keyDown(search(), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(search(), { key: "Enter", keyCode: 229 });
+    expect(onOpenComponents).not.toHaveBeenCalled();
   });
 });

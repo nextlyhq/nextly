@@ -369,9 +369,14 @@ type PanelRequests = {
   onDesignRevealed: (count: number) => void;
   /**
    * Opens Components on a search: Add's "Open Components", beside the line
-   * saying how many components the search in Add matches.
+   * saying how many components the search in Add matches. With the place
+   * Add's Inside / After switch chose, which Components then places at,
+   * as a "+" chooses one.
    */
-  openComponentsOn: (query: string) => void;
+  openComponentsOn: (
+    query: string,
+    place?: { readonly inside: string } | { readonly after: string }
+  ) => void;
   /**
    * The search Components is to open on, until it has: set by
    * `openComponentsOn`, so Components opened later from the rail starts
@@ -503,7 +508,8 @@ function heldPlaces(
  * search it is to open on held until Components says it has it.
  */
 function useComponentsSearch(
-  requestPanel: RequestPanel
+  requestPanel: RequestPanel,
+  setPlaceRequest: (place: InsertPlaceRequest) => void
 ): Pick<
   PanelRequests,
   "openComponentsOn" | "componentsSearch" | "onComponentsSearchTaken"
@@ -511,12 +517,14 @@ function useComponentsSearch(
   const [componentsSearch, setComponentsSearch] = useState<string | undefined>(
     undefined
   );
-  const openComponentsOn = useCallback(
-    (query: string): void => {
+  const openComponentsOn = useCallback<PanelRequests["openComponentsOn"]>(
+    (query, place) => {
       setComponentsSearch(query);
+      // Held while the block it is about stays selected, as a "+"'s is.
+      if (place !== undefined) setPlaceRequest(place);
       requestPanel("components");
     },
-    [requestPanel]
+    [requestPanel, setPlaceRequest]
   );
   const onComponentsSearchTaken = useCallback(
     () => setComponentsSearch(undefined),
@@ -556,7 +564,7 @@ export function usePanelRequests(selectedId: string | null): PanelRequests {
   const [answeredPress, setAnsweredPress] = useState(0);
   const [pressTab, setPressTab] = useState<AddTab | undefined>(undefined);
   const reveals = useDesignReveals(requestPanel);
-  const componentsSearch = useComponentsSearch(requestPanel);
+  const componentsSearch = useComponentsSearch(requestPanel, setPlaceRequest);
   const openInsertPanel = useCallback(
     (place?: InsertPlaceRequest, tab?: AddTab): void => {
       setPlaceRequest(place);

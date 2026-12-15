@@ -91,6 +91,7 @@ import {
   REUSE_FAMILY_WORDS,
   VERB_WORDS,
 } from "../../glossary/words";
+import { commitOnEnter } from "../../inspector/commit-on-enter";
 import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
 
 import { componentRows } from "./component-rows";
@@ -120,7 +121,10 @@ import {
   useAltAdds,
   type TilePick,
 } from "./insert-panel-tiles";
-import type { InsertPanelProps } from "./insert-panel-types";
+import type {
+  ComponentsOpenPlace,
+  InsertPanelProps,
+} from "./insert-panel-types";
 import { recordInsert, useInsertUsage } from "./insert-usage";
 import {
   categoryHeading,
@@ -272,6 +276,12 @@ export function InsertPanel({
   const oneGroup =
     paletteGroups(tabEntries, categoryOrder, blockOrder).length === 1;
   const sectionCount = sectionCountOf(offerInputs.patterns, library, catalog);
+  // Components opened from here, on the place the switch chose.
+  const openComponents = componentsOpener(
+    offerInputs.onOpenComponents,
+    switchable,
+    choice
+  );
 
   /*
    * One opaque TOKEN per catalog entry, standing in for it everywhere the DOM
@@ -366,7 +376,10 @@ export function InsertPanel({
       onKeyDown={paletteKeys(
         setMoved,
         alt.onPaletteKeyDown,
-        componentsOnEnter(groups.length, offerInputs, catalog, query)
+        componentsOnEnter(groups.length, offerInputs.components, catalog, {
+          query,
+          openComponents,
+        })
       )}
     >
       <PanelSearch
@@ -393,7 +406,7 @@ export function InsertPanel({
         components={offerInputs.components}
         catalog={catalog}
         query={query}
-        onOpenComponents={offerInputs.onOpenComponents}
+        onOpenComponents={openComponents}
       />
       <CommandList
         className="nx-insert-panel__list"
@@ -861,7 +874,7 @@ function ComponentsMatchLine({
   components: InsertPanelProps["components"];
   catalog: readonly InsertEntry[];
   query: string;
-  onOpenComponents: InsertPanelProps["onOpenComponents"];
+  onOpenComponents: ((query: string) => void) | undefined;
 }): React.JSX.Element {
   const count = componentMatches(components, catalog, query);
   const onOpen =
@@ -929,16 +942,41 @@ function componentMatches(
  */
 function componentsOnEnter(
   tiles: number,
-  {
-    components,
-    onOpenComponents,
-  }: Pick<InsertPanelProps, "components" | "onOpenComponents">,
+  components: InsertPanelProps["components"],
   catalog: readonly InsertEntry[],
-  query: string
+  {
+    query,
+    openComponents,
+  }: { query: string; openComponents: ((query: string) => void) | undefined }
 ): (() => void) | undefined {
-  if (tiles > 0 || onOpenComponents === undefined) return undefined;
+  if (tiles > 0 || openComponents === undefined) return undefined;
   if (componentMatches(components, catalog, query) === 0) return undefined;
-  return () => onOpenComponents(query.trim());
+  return () => openComponents(query.trim());
+}
+
+/**
+ * Opens Components on a search, with the place the author flipped the
+ * Inside / After switch to: the switch lives in this panel, and Components,
+ * opened in its place, would otherwise place at the selection's default.
+ */
+function componentsOpener(
+  onOpenComponents: InsertPanelProps["onOpenComponents"],
+  switchable: PlaceSwitchFacts | undefined,
+  choice: PlaceChoice | undefined
+): ((query: string) => void) | undefined {
+  if (onOpenComponents === undefined) return undefined;
+  const place = chosenPlaceOf(switchable, choice);
+  return query => onOpenComponents(query, place);
+}
+
+/** The place the switch chose around the selected block, if it was flipped. */
+function chosenPlaceOf(
+  switchable: PlaceSwitchFacts | undefined,
+  choice: PlaceChoice | undefined
+): ComponentsOpenPlace | undefined {
+  if (switchable === undefined || choice === undefined) return undefined;
+  const { selectedId } = switchable;
+  return choice === "inside" ? { inside: selectedId } : { after: selectedId };
 }
 
 /** What the list says when it shows nothing: the tab is empty, or the query matched nothing. */
@@ -1059,9 +1097,8 @@ function paletteKeys(
   return event => {
     if (movesTheHighlight(event)) setMoved("keyboard");
     noteAlt(event);
-    if (event.key === "Enter" && openComponents !== undefined) {
-      event.preventDefault();
-      openComponents();
-    }
+    // Not on the Enter an input method composes with: that one confirms
+    // the characters being typed.
+    if (openComponents !== undefined) commitOnEnter(event, openComponents);
   };
 }
