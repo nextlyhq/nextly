@@ -53,8 +53,10 @@ import {
   TabsTrigger,
 } from "@nextlyhq/ui";
 import {
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type JSX,
@@ -699,6 +701,12 @@ function useFocusShownField(
 /**
  * The Code tab's body: the page's own code and CSS, held as the title is
  * while the page takes no edits.
+ *
+ * Its boxes hold their text from when they were drawn, and the tab stays
+ * drawn in Details across switches. So a change to the page's code or CSS
+ * made elsewhere (Undo in the bar) draws the boxes afresh with it, while a
+ * change the boxes made themselves (Keep) leaves them, and their words, as
+ * they are.
  */
 function PageCodeTabBody({
   pageCode,
@@ -708,14 +716,68 @@ function PageCodeTabBody({
   pageCss: SettingsPlace["pageCss"];
 }): JSX.Element {
   const writable = useDocumentField("title")?.writable !== false;
+  const { generation, code, css } = useRedrawnOnOutsideChange(
+    pageCode,
+    pageCss
+  );
   return (
     <PageCodeTab
+      key={generation}
       value={pageCode.value}
-      set={pageCode.set}
-      css={pageCss}
+      set={code}
+      css={css}
       writable={writable}
     />
   );
+}
+
+/**
+ * A count that moves when the page's code or CSS changes other than through
+ * the writes this hands back, for keying the boxes that show them.
+ */
+export function useRedrawnOnOutsideChange(
+  pageCode: SettingsPlace["pageCode"],
+  pageCss: SettingsPlace["pageCss"]
+): {
+  generation: number;
+  code: SettingsPlace["pageCode"]["set"];
+  css: SettingsPlace["pageCss"];
+} {
+  const own = useRef(false);
+  const seen = useRef({ code: pageCode.value, css: pageCss.value });
+  const [generation, setGeneration] = useState(0);
+  const now = { code: pageCode.value, css: pageCss.value };
+  if (now.code !== seen.current.code || now.css !== seen.current.css) {
+    seen.current = now;
+    if (own.current) own.current = false;
+    else setGeneration(count => count + 1);
+  }
+  const { set: setCode } = pageCode;
+  const { set: setCss } = pageCss;
+  const code = useCallback(
+    (next: Parameters<typeof setCode>[0]) => {
+      own.current = true;
+      const made = setCode(next);
+      // A refused write changes nothing, so nothing of it is awaited.
+      if (!made) own.current = false;
+      return made;
+    },
+    [setCode]
+  );
+  const css = useMemo(
+    () => ({
+      value: pageCss.value,
+      set: (next: string | null) => {
+        own.current = true;
+        const made = setCss(next);
+        // A refused write changes nothing, so nothing of it is awaited.
+        if (!made) own.current = false;
+        return made;
+      },
+    }),
+    [pageCss.value, setCss]
+  );
+  return { generation, code, css };
 }
 
 /**
