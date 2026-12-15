@@ -135,6 +135,34 @@ describe("the Settings screen's tabs", () => {
     expect(screen.getByText("General's choices")).toBeTruthy();
   });
 
+  it("marks as selected only the tab that is open, by click and by arrow key alike", async () => {
+    render(<Tabs />);
+    // The selected underline is the trigger's `data-state="active"` style,
+    // so the tab that is open carries it and aria-selected, and no other.
+    const selected = (): string[] =>
+      within(screen.getByRole("tablist"))
+        .getAllByRole("tab")
+        .filter(
+          tab =>
+            tab.getAttribute("aria-selected") === "true" &&
+            tab.getAttribute("data-state") === "active"
+        )
+        .map(tab => tab.textContent ?? "");
+    const inactive = (): number =>
+      within(screen.getByRole("tablist"))
+        .getAllByRole("tab")
+        .filter(tab => tab.getAttribute("data-state") === "inactive").length;
+    expect(selected()).toEqual(["General"]);
+    await userEvent.click(screen.getByRole("tab", { name: "Screen sizes" }));
+    expect(selected()).toEqual(["Screen sizes"]);
+    expect(inactive()).toBe(2);
+    expect(screen.getByRole("tabpanel", { name: "Screen sizes" })).toBeTruthy();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(selected()).toEqual(["Code"]);
+    expect(inactive()).toBe(2);
+    expect(screen.getByRole("tabpanel", { name: "Code" })).toBeTruthy();
+  });
+
   it("keeps the screen sizes on their own tab, saved with the editor's own Save", async () => {
     render(<Tabs />);
     expect(
