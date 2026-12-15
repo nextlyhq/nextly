@@ -22,10 +22,12 @@ It ships as a plugin, `@nextlyhq/plugin-page-builder`.
 - **Icons.** The Icon block draws one icon from the built-in [Lucide](https://lucide.dev)
   set as inline SVG, rendered on the server, so a published page ships no script for it.
   Its **Icon** control (Content tab) opens a search-first picker that offers the icons you
-  used last first. It is sized by its font size and drawn in its text colour (Style tab).
-  Leave **Screen reader label** empty for a decorative icon, which screen readers skip;
-  fill it in for an icon that says something on its own. A linked icon is named by its
-  label, or by the icon's name when there is none. The page stores the icon's id
+  used last first. It is sized by its font size and drawn in its text colour: under the
+  icon, **Style › Size** takes you to its size. **Decorative** (on for a new icon) hides it
+  from screen readers; turn it off for an icon that says something on its own and give it
+  a **Screen reader label** for what it means. A linked icon is never decorative: name it
+  for where the link goes, or it is named by the icon's name. An icon saved before
+  **Decorative** existed reads as it did: decorative with an empty label, named with one. The page stores the icon's id
   (`lucide:star`); an id the set no longer draws renders nothing, and the editor says so.
 - **Accordions.** A new accordion starts with three questions, "Question 1" to
   "Question 3", each with a Text answer to write over. While the accordion or one of its

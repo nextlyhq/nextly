@@ -6,8 +6,18 @@
  * then writes it back without the lock, loses whatever another command saved in between. The
  * interleaving is made certain here rather than left to timing: the first change is held open,
  * after it has read the list, until the second has started.
+ *
+ * A change keeps every key the command line does not know, so a field a newer command line wrote
+ * survives a change made with this one: a writer that builds each entry from the fields it knows
+ * would drop it.
  */
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -109,6 +119,51 @@ describe("changes to a project's saved sites", () => {
     );
     await change(sites => [...sites, site("staging")]);
     expect(await readSavedSites(project)).toHaveLength(2);
+  });
+});
+
+describe("what a change keeps", () => {
+  it("keeps a key it does not know, in an entry and beside the sites, and an env it can't read", async () => {
+    const path = join(project, "nextly.sites.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        note: "kept",
+        sites: {
+          live: {
+            url: "https://live.example.com",
+            issuer: "https://live.example.com",
+            env: "preview",
+            region: "eu",
+          },
+        },
+      })
+    );
+    expect(await readSavedSites(project)).toEqual([
+      // An env that is not an environment is read as none.
+      {
+        name: "live",
+        url: "https://live.example.com",
+        issuer: "https://live.example.com",
+      },
+    ]);
+    await change(sites => [...sites, { ...site("staging"), env: "staging" }]);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+      note: "kept",
+      sites: {
+        live: {
+          url: "https://live.example.com",
+          issuer: "https://live.example.com",
+          env: "preview",
+          region: "eu",
+        },
+        staging: {
+          url: "https://staging.example.com",
+          issuer: "https://staging.example.com",
+          env: "staging",
+        },
+      },
+    });
   });
 });
 
