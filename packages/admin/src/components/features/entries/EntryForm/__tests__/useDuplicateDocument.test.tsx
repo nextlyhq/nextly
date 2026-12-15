@@ -4,7 +4,7 @@
  * its copy as a draft (the server clears the slug and marks the title), and
  * opens the copy where a click on it opens it. A refused copy says why.
  */
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { can, duplicate, navigate, toast } = vi.hoisted(() => ({
@@ -52,33 +52,43 @@ describe("useDuplicateDocument", () => {
     ).toEqual({});
   });
 
-  it("asks the server for a draft copy and opens it where it opens", async () => {
+  it("asks the server for a draft copy, opens it where it opens, and answers with it", async () => {
     const { result } = renderHook(() => useDuplicateDocument(PAGES, "p1"));
-    act(() => result.current.onDuplicate?.());
-    await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith("/admin/opened/pages/copy-1")
-    );
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await result.current.onDuplicate?.();
+    });
+    expect(navigate).toHaveBeenCalledWith("/admin/opened/pages/copy-1");
     expect(duplicate).toHaveBeenCalledWith("pages", "p1", { status: "draft" });
+    expect(outcome).toEqual({ ok: true, item: { id: "copy-1" } });
   });
 
   it("sends no status for a collection without a lifecycle", async () => {
     const { result } = renderHook(() =>
       useDuplicateDocument({ name: "notes" }, "n1")
     );
-    act(() => result.current.onDuplicate?.());
-    await waitFor(() => expect(duplicate).toHaveBeenCalled());
+    await act(async () => {
+      await result.current.onDuplicate?.();
+    });
     expect(duplicate).toHaveBeenCalledWith("notes", "n1", undefined);
   });
 
-  it("says why a refused copy wasn't made, and opens nothing", async () => {
+  it("says why a refused copy wasn't made, opens nothing, and answers that it failed", async () => {
     duplicate.mockRejectedValue(new Error("You can't create pages."));
     const { result } = renderHook(() => useDuplicateDocument(PAGES, "p1"));
-    act(() => result.current.onDuplicate?.());
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith("Couldn't duplicate", {
-        description: "You can't create pages.",
-      })
-    );
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await result.current.onDuplicate?.();
+    });
+    expect(toast.error).toHaveBeenCalledWith("Couldn't duplicate", {
+      description: "You can't create pages.",
+    });
     expect(navigate).not.toHaveBeenCalled();
+    expect(outcome).toEqual({
+      ok: false,
+      reason: "failed",
+      message: "You can't create pages.",
+      reported: true,
+    });
   });
 });

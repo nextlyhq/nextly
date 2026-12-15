@@ -123,4 +123,15 @@ describe("useDocumentMenuActions", () => {
     expect(ids(menu?.danger)).toContain("unpublish");
     can.mockImplementation(() => true);
   });
+
+  it("answers Duplicate with what the copy came to, a refused one as failed", async () => {
+    const refused = {
+      ok: false as const,
+      reason: "failed" as const,
+      message: "You can't create pages.",
+      reported: true as const,
+    };
+    const { all } = both({ onDuplicate: () => Promise.resolve(refused) });
+    await expect(all?.run("duplicate")).resolves.toEqual(refused);
+  });
 });

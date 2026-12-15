@@ -22,10 +22,15 @@ import { navigateTo } from "@admin/lib/navigation";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import { entryApi } from "@admin/services/entryApi";
 
+import type { DocumentActionOutcome } from "./useDocumentActionBindings";
+
 /** What the editor's actions are handed for Duplicate. */
 export interface DuplicateDocument {
-  /** Makes the copy and opens it; absent where Duplicate is not offered. */
-  onDuplicate?: () => void;
+  /**
+   * Makes the copy and opens it, answering with what it came to; absent
+   * where Duplicate is not offered.
+   */
+  onDuplicate?: () => Promise<DocumentActionOutcome>;
 }
 
 export function useDuplicateDocument(
@@ -39,30 +44,30 @@ export function useDuplicateDocument(
   // The route's gate: a duplicate is a create.
   const mayCreate = useCan(`create-${collectionSlug}`);
   const addressOf = useDocumentAddress();
-  const duplicate = useCallback(() => {
-    void (async () => {
-      try {
-        // A copy starts as a draft, whatever its source is: it goes live
-        // only when someone publishes it.
-        const copy = await entryApi.duplicate(
-          collectionSlug,
-          entryId,
-          hasStatus ? { status: "draft" } : undefined
-        );
-        toast.success("Duplicated");
-        navigateTo(
-          addressOf({
-            kind: "collection",
-            slug: collectionSlug,
-            id: String(copy.id),
-          })
-        );
-      } catch (error) {
-        toast.error("Couldn't duplicate", {
-          description: getErrorMessage(error),
-        });
-      }
-    })();
+  const duplicate = useCallback(async (): Promise<DocumentActionOutcome> => {
+    try {
+      // A copy starts as a draft, whatever its source is: it goes live
+      // only when someone publishes it.
+      const copy = await entryApi.duplicate(
+        collectionSlug,
+        entryId,
+        hasStatus ? { status: "draft" } : undefined
+      );
+      toast.success("Duplicated");
+      navigateTo(
+        addressOf({
+          kind: "collection",
+          slug: collectionSlug,
+          id: String(copy.id),
+        })
+      );
+      return { ok: true, item: { id: String(copy.id) } };
+    } catch (error) {
+      const message = getErrorMessage(error);
+      toast.error("Couldn't duplicate", { description: message });
+      // Said already, in the toast.
+      return { ok: false, reason: "failed", message, reported: true };
+    }
   }, [addressOf, collectionSlug, entryId, hasStatus]);
   if (entryId === "" || !mayCreate) return {};
   return { onDuplicate: duplicate };

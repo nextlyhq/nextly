@@ -27,7 +27,9 @@ vi.mock("@admin/hooks/queries/useDiscardWorkingDraft", () => ({
   useDiscardWorkingDraft: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
+import { EntryFormContextProvider } from "../EntryFormContext";
 import {
+  recordPublishRules,
   useDocumentPublishHolds,
   type DocumentPublishHold,
 } from "../publish-holds";
@@ -133,6 +135,82 @@ describe("useDocumentPublishHolds", () => {
     }
     render(<NotesForm />);
     await waitFor(() => expect(holds).toBeNull());
+  });
+
+  it("names a field inside a group or a row by each step's declared label", () => {
+    // What the rules refuse, by path: a group's field, and a field in a
+    // repeater's second row.
+    const refusing = {
+      safeParse: () => ({
+        success: false,
+        error: {
+          issues: [
+            { path: ["seo", "title"], message: "Required." },
+            { path: ["links", 1, "url"], message: "Required." },
+          ],
+        },
+      }),
+    };
+    const fields = [
+      {
+        name: "seo",
+        type: "group",
+        label: "SEO",
+        fields: [{ name: "title", type: "text", label: "Search headline" }],
+      },
+      {
+        name: "links",
+        type: "repeater",
+        label: "Links",
+        fields: [{ name: "url", type: "text", label: "Address" }],
+      },
+    ] as never;
+    function Named(): ReactElement {
+      const form = useForm();
+      recordPublishRules(form.control, refusing, { status: true });
+      return (
+        <FormProvider {...form}>
+          <EntryFormContextProvider collectionSlug="guides" fields={fields}>
+            <Holds />
+          </EntryFormContextProvider>
+        </FormProvider>
+      );
+    }
+    render(<Named />);
+    expect(holds?.map(hold => hold.label)).toEqual([
+      "SEO → Search headline",
+      "Links → Item 2 → Address",
+    ]);
+  });
+
+  it("forgets the rules once the collection stops publishing", () => {
+    /** Rules that refuse an empty summary, whatever the form holds. */
+    const refusing = {
+      safeParse: () => ({
+        success: false,
+        error: { issues: [{ path: ["summary"], message: "Required." }] },
+      }),
+    };
+    function Recorded({ publishes }: { publishes: boolean[] }): ReactElement {
+      const form = useForm();
+      // Recorded as the editor does on each render, its collection read in
+      // turn as it came.
+      for (const status of publishes) {
+        recordPublishRules(form.control, refusing, { status });
+      }
+      return (
+        <FormProvider {...form}>
+          <Holds />
+        </FormProvider>
+      );
+    }
+    // CONTROL: the rules recorded, the hold listed.
+    const kept = render(<Recorded publishes={[true]} />);
+    expect(holds?.map(hold => hold.path)).toEqual(["summary"]);
+    kept.unmount();
+    // Read again as no longer publishing: nothing is said to hold it.
+    render(<Recorded publishes={[true, false]} />);
+    expect(holds).toBeNull();
   });
 
   it("is not known outside a form", () => {

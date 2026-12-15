@@ -68,6 +68,9 @@ export function recordPublishRules(
   collection: { status?: boolean | undefined }
 ): void {
   if (collection.status === true) PUBLISH_RULES.set(control, rules);
+  // A collection that stopped publishing (its schema read again) keeps no
+  // rules from before, so nothing is said to hold publishing any more.
+  else PUBLISH_RULES.delete(control);
 }
 
 /** One field publishing would refuse now. */
@@ -140,18 +143,32 @@ function refusedFields(
   return out;
 }
 
+/** A declared field, as far as naming one by its path needs. */
+interface NamedField {
+  name?: string;
+  label?: string;
+  fields?: readonly NamedField[];
+}
+
 /**
- * A field's name as its form shows it: the declared label of the top-level
- * field it is in, then where in it, as a refused save names the rest.
+ * A field's name as its form shows it: each step of its path by its declared
+ * label, through groups and rows ("SEO → Search headline", "Links → Item 2 →
+ * Address"), and a step no declaration names by its key, as a refused save
+ * names it.
  */
 function labelAt(
   path: string,
-  fields: readonly { name?: string; label?: string }[] | undefined
+  fields: readonly NamedField[] | undefined
 ): string {
-  const [first = "", ...rest] = path.split(".");
-  const field = fields?.find(candidate => candidate.name === first);
-  const head = field === undefined ? formatFieldPath(first) : fieldLabel(field);
-  return rest.length === 0
-    ? head
-    : `${head} → ${formatFieldPath(rest.join("."))}`;
+  let level = fields;
+  return path
+    .split(".")
+    .map(step => {
+      // A row's position names no field, and keeps the level it is in.
+      if (/^\d+$/.test(step)) return formatFieldPath(step);
+      const field = level?.find(candidate => candidate.name === step);
+      level = field?.fields;
+      return field === undefined ? formatFieldPath(step) : fieldLabel(field);
+    })
+    .join(" → ");
 }
