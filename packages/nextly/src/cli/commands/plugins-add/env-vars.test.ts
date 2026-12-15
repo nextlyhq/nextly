@@ -137,6 +137,26 @@ describe("adding a plugin's env vars", () => {
     );
   });
 
+  it.each([[".env.production"], [".env.development.local"], [".env.test"]])(
+    "keeps a variable %s gives a value, adding no empty line that would shadow it",
+    async file => {
+      const cwd = project({
+        ".env.local": "",
+        [file]: `MODE_SET=${OWN_VALUE}\n`,
+      });
+      const planned = await plannedEnvVars(cwd, [variable("MODE_SET")]);
+      expect(planned[0]).toMatchObject({ change: "set", file });
+      const result = await addEnvVars(cwd, "@acme/x", [variable("MODE_SET")]);
+      expect(result).toEqual({
+        added: [],
+        kept: ["MODE_SET"],
+        files: [],
+        left: null,
+      });
+      expect(read(cwd, ".env.local")).toBe("");
+    }
+  );
+
   it("does not write a name a file holds already without a value", async () => {
     const cwd = project({ ".env": "B_EMPTY=\n", ".env.example": "B_EMPTY=\n" });
     const result = await addEnvVars(cwd, "@acme/x", [variable("B_EMPTY")]);

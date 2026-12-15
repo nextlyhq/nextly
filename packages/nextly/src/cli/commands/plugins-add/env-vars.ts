@@ -6,9 +6,11 @@
  * local file, and `.env.example`, which a project commits to say what it
  * needs. A project that has a `.env.local` gets the new names there instead
  * of in `.env`, since a person who keeps one keeps their own values in it.
- * A variable counts as set when `.env` or `.env.local` gives it a value; one
- * that is set is left as it is, and so is a line that names it already with
- * no value.
+ * A variable counts as set when any env file Next.js reads gives it a value,
+ * in any mode: `.env`, `.env.local`, `.env.<mode>` or `.env.<mode>.local`.
+ * One that is set is left as it is, and is not added anywhere: an empty line
+ * in `.env.local` would shadow a value `.env.production` gives it in a
+ * build. A line that names a variable already with no value is left too.
  *
  * Nextly knows no value for any variable: each name goes in empty, with its
  * description in a comment above it, for the person to fill in. A secret's
@@ -23,6 +25,7 @@ import { join } from "node:path";
 import { parse } from "dotenv";
 
 import type { PluginPackageDeclaration } from "../../../plugins/declaration/format";
+import { CLI_MODES } from "../../environment";
 
 import { outsideProject } from "./project-files";
 
@@ -34,8 +37,15 @@ export type DeclaredEnvVar = NonNullable<
 /** The env file a project commits to say what it needs. */
 export const EXAMPLE_ENV_FILE = ".env.example";
 
-/** The files whose values count as set, the one a project keeps its own values in last. */
-const VALUE_FILES = [".env", ".env.local"] as const;
+/**
+ * The files whose values count as set: every file Next.js reads, in any of
+ * the modes the CLI and the app run in, the local ones first.
+ */
+const VALUE_FILES = [
+  ".env.local",
+  ".env",
+  ...CLI_MODES.flatMap(mode => [`.env.${mode}.local`, `.env.${mode}`]),
+];
 
 /** Where a secret is set for a deploy, as its comment and the plan say it. */
 export const SECRET_DEPLOY_NOTE =
@@ -70,14 +80,14 @@ async function localEnvFile(cwd: string): Promise<".env.local" | ".env"> {
     : ".env.local";
 }
 
-/** Each name `.env` or `.env.local` gives a value, with the file that gives it. */
+/** Each name an env file gives a value, with the first file that gives it. */
 async function setNames(cwd: string): Promise<Map<string, string>> {
   const set = new Map<string, string>();
   for (const file of VALUE_FILES) {
     const text = await textOf(cwd, file);
     if (text === undefined) continue;
     for (const [name, value] of Object.entries(parse(text))) {
-      if (value.trim() !== "") set.set(name, file);
+      if (value.trim() !== "" && !set.has(name)) set.set(name, file);
     }
   }
   return set;

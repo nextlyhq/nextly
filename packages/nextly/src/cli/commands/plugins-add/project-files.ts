@@ -19,7 +19,7 @@
  */
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { z } from "zod";
 
@@ -82,44 +82,61 @@ const within = (root: string, path: string): boolean =>
   path === root || path.startsWith(root + sep);
 
 /**
- * Whether writing `file` in the project would write outside it: the path
- * itself, or the real place of what is there now, links followed, or of the
- * nearest folder above it that is there. A link that leads nowhere counts as
- * outside, since where it would lead can't be shown to be inside.
+ * Where writing `file` in the project would really write, links followed, as
+ * a path from the project's real folder; null where that is outside it. The
+ * real place of what is there now is taken, or of the nearest folder above it
+ * that is there, with the rest of the path under it. A link that leads
+ * nowhere counts as outside, since where it would lead can't be shown.
  */
+async function realDestination(
+  cwd: string,
+  file: string
+): Promise<string | null> {
+  const project = resolve(cwd);
+  const path = resolve(project, file);
+  if (!within(project, path)) return null;
+  const root = await realpath(project);
+  for (let at = path; within(project, at); at = dirname(at)) {
+    if (!(await exists(at))) continue;
+    let real: string;
+    try {
+      real = await realpath(at);
+    } catch (error) {
+      if (isMissing(error)) return null;
+      throw error;
+    }
+    const destination = join(real, path.slice(at.length));
+    return within(root, destination) ? relative(root, destination) : null;
+  }
+  return relative(project, path);
+}
+
+/** Whether writing `file` in the project would write outside it, links followed. */
 export async function outsideProject(
   cwd: string,
   file: string
 ): Promise<boolean> {
-  const project = resolve(cwd);
-  const path = resolve(project, file);
-  if (!within(project, path)) return true;
-  const root = await realpath(project);
-  for (let at = path; within(project, at); at = dirname(at)) {
-    if (!(await exists(at))) continue;
-    try {
-      return !within(root, await realpath(at));
-    } catch (error) {
-      if (isMissing(error)) return true;
-      throw error;
-    }
-  }
-  return false;
+  return (await realDestination(cwd, file)) === null;
 }
 
 /** The folders a plugin's file never goes into: they are not the project's own files. */
 const NOT_THE_PROJECTS = new Set([".git", "node_modules"]);
 
-/** Why Nextly won't write `file`, or null where it may. */
+/**
+ * Why Nextly won't write `file`, or null where it may: outside the project,
+ * or inside `.git` or `node_modules`, as named or where a link leads.
+ */
 async function whyNotWritten(
   cwd: string,
   file: string
 ): Promise<string | null> {
-  if (file.split("/").some(part => NOT_THE_PROJECTS.has(part))) {
-    return `${file} is inside .git or node_modules, which Nextly never writes to`;
+  const destination = await realDestination(cwd, file);
+  if (destination === null) {
+    return `${file} leads outside the project, through a link, and Nextly never writes outside it`;
   }
-  return (await outsideProject(cwd, file))
-    ? `${file} leads outside the project, through a link, and Nextly never writes outside it`
+  const parts = [...file.split("/"), ...destination.split(sep)];
+  return parts.some(part => NOT_THE_PROJECTS.has(part))
+    ? `${file} is inside .git or node_modules, as named or through a link, which Nextly never writes to`
     : null;
 }
 
@@ -392,6 +409,18 @@ export async function addProjectFiles(
   input: AddProjectFilesInput
 ): Promise<ProjectFilesAdded> {
   const { cwd } = input;
+  // The record is written too: one that leads out of the project, or into
+  // .git or node_modules, is refused before any file is written.
+  const recordBlocked = await whyNotWritten(
+    cwd,
+    relative(resolve(cwd), input.recordFile)
+  );
+  if (recordBlocked !== null) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message: `${PLUGIN_RECORD_FILE} can't be written: ${recordBlocked}.`,
+    });
+  }
   const result: ProjectFilesAdded = { added: [], wrapped: [], left: [] };
   const recorded: { path: string; sha256: string }[] = [];
   for (const file of input.declaration.files ?? []) {

@@ -315,6 +315,46 @@ describe("nothing is written outside the project", () => {
     }
   );
 
+  it.skipIf(process.platform === "win32")(
+    "never writes into .git through a link that leads there",
+    async () => {
+      const cwd = folder({ ".git/HEAD": "ref: refs/heads/main\n" });
+      symlinkSync(join(cwd, ".git"), join(cwd, "assets"), "dir");
+      const result = await addProjectFiles(
+        input(cwd, packageDir(), {
+          declaration: {
+            files: [
+              { from: "templates/route.ts", to: "assets/hooks/post-checkout" },
+            ],
+          },
+        })
+      );
+      expect(result.added).toEqual([]);
+      expect(result.left[0]).toMatchObject({
+        change: "by-hand",
+        reason: expect.stringContaining("inside .git or node_modules"),
+      });
+      expect(existsSync(join(cwd, ".git/hooks"))).toBe(false);
+    }
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "refuses a record that is a link out of the project, before any file is written",
+    async () => {
+      const outside = folder();
+      const cwd = folder();
+      symlinkSync(
+        join(outside, "record.json"),
+        join(cwd, "nextly.plugins.json")
+      );
+      await expect(addProjectFiles(input(cwd, packageDir()))).rejects.toThrow(
+        /nextly\.plugins\.json can't be written: .*leads outside the project/
+      );
+      expect(existsSync(join(outside, "record.json"))).toBe(false);
+      expect(existsSync(join(cwd, "app"))).toBe(false);
+    }
+  );
+
   it("never writes into .git or node_modules", async () => {
     const cwd = folder();
     const result = await addProjectFiles(
