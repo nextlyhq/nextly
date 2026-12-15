@@ -25,8 +25,8 @@ import {
 import { BuilderPopoverContent } from "../popups/builder-popover";
 import type { SharedBlockVerbs } from "../shell/keyboard-actions-options";
 
-/** The ⓘ beside a panel's title, and what it opens. */
-function PanelInfo({ help }: { help: PanelHelp }): React.JSX.Element {
+/** The ⓘ beside a panel's title, or a section's heading, and what it opens. */
+export function PanelInfo({ help }: { help: PanelHelp }): React.JSX.Element {
   return (
     <Popover>
       <PopoverTrigger asChild>

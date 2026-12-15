@@ -1062,6 +1062,7 @@ export function editorPanelRenderer({
   manageFonts,
   requestPanel,
   openInsertPanel,
+  mayCreatePattern,
 }: Pick<
   EditorMount,
   | "editor"
@@ -1069,6 +1070,7 @@ export function editorPanelRenderer({
   | "componentLibrary"
   | "componentVerbs"
   | "documentLimits"
+  | "mayCreatePattern"
 > & {
   /** The look edited on its own, which the Design panel's Block looks choose. */
   lookEditing?: LookEditingState;
@@ -1196,6 +1198,7 @@ export function editorPanelRenderer({
             : { onOpenComponents: openComponentsOn })}
           onSummoned={onAddSummoned}
           firstStep={firstStep}
+          mayCreatePattern={mayCreatePattern}
           pictures={{
             siteStyle: canvasSiteStyle,
             mode: previewMode?.mode,

@@ -398,7 +398,8 @@ export function ComponentsPanel({
       title={
         <>
           {EDITOR_WORDS.components}
-          {/* The line under it says the family, so the heading's name stays. */}
+          {/* Each row says the family to a screen reader, so the heading's
+              name stays. */}
           <span aria-hidden="true" className="flex">
             <ReuseMark family="linked" />
           </span>

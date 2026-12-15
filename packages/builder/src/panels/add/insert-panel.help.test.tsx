@@ -110,6 +110,7 @@ describe("the Add panel's help", () => {
       <InsertPanel
         editor={editor()}
         patterns={[]}
+        mayCreatePattern
         firstStep={{ verbs: verbs(true, run), openLayers }}
       />
     );
@@ -132,6 +133,7 @@ describe("the Add panel's help", () => {
       <InsertPanel
         editor={editor()}
         patterns={[]}
+        mayCreatePattern
         firstStep={{ verbs: verbs(false, run), openLayers }}
       />
     );
@@ -148,6 +150,7 @@ describe("the Add panel's help", () => {
       <InsertPanel
         editor={editor()}
         patterns={[]}
+        mayCreatePattern
         firstStep={{ openLayers: vi.fn() }}
       />
     );
@@ -156,11 +159,28 @@ describe("the Add panel's help", () => {
       target: { value: "pricing" },
     });
 
-    // At least once: the panel may draw these words in more than one place.
+    // Plain words, which the list says from its status line, outside the
+    // listbox, where a screen reader hears them.
     expect(
-      screen.getAllByText('No sections match "pricing".').length
-    ).toBeGreaterThan(0);
+      document.querySelector('[data-slot="command-empty-status"]')?.textContent
+    ).toBe('No sections match "pricing".');
     expect(screen.queryByText("No sections yet.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Layers" })).toBeNull();
+  });
+
+  it("does not teach an author who may not save sections how to", () => {
+    registerText();
+    render(
+      <InsertPanel
+        editor={editor()}
+        patterns={[]}
+        firstStep={{ verbs: verbs(false, vi.fn()), openLayers: vi.fn() }}
+      />
+    );
+    openSections();
+
+    expect(screen.getByText("No sections yet.")).toBeTruthy();
+    expect(screen.queryByText(/Save as section/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Open Layers" })).toBeNull();
   });
 });

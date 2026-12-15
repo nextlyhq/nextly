@@ -108,6 +108,12 @@ export interface InsertPanelProps {
    */
   firstStep?: FirstStepHost;
   /**
+   * Whether this author may save sections, so the empty Sections tab says
+   * how and offers its button. Absent or false, it says only that there are
+   * none: a step the author could not take is not taught.
+   */
+  mayCreatePattern?: boolean;
+  /**
    * The lookup the CANVAS resolves instances against, keyed by definition id.
    *
    * A definition may itself hold instances of other components, at its root

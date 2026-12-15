@@ -40,6 +40,7 @@ export const PANEL_HELP_WORDS: {
   readonly add: PanelHelp;
   readonly layers: PanelHelp;
   readonly components: PanelHelp & { readonly line: string };
+  readonly variants: PanelHelp;
 } = {
   add: {
     about: aboutOf(EDITOR_WORDS.add),
@@ -53,6 +54,11 @@ export const PANEL_HELP_WORDS: {
     about: aboutOf(EDITOR_WORDS.components),
     line: REUSE_FAMILY_WORDS.componentsLine,
     info: "A component is a group of blocks made once and placed on many pages. A change to it reaches every page that places it.",
+  },
+  // A component's Variants, in the right panel while the component is edited.
+  variants: {
+    about: aboutOf("Variants"),
+    info: "A variant is a named set of property values, like “Featured” or “Compact”, that each use of the component can choose.",
   },
 };
 

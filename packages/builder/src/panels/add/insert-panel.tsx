@@ -440,12 +440,7 @@ export function InsertPanel({
         }}
       >
         <CommandEmpty>
-          <ListEmpty
-            tab={tab}
-            query={query}
-            library={library}
-            firstStep={offerInputs.firstStep}
-          />
+          {listEmpty(tab, query, library, offerInputs)}
         </CommandEmpty>
         {groups.map(group => (
           <CommandGroup
@@ -1004,28 +999,31 @@ function chosenPlaceOf(
 }
 
 /**
- * What the list says when it shows nothing: the empty Sections tab teaches how
- * a section is made, with a button that does the first step; otherwise the
- * plain words.
+ * What the list says when it shows nothing: the empty Sections tab says there
+ * are none, and to an author who may save one, how, with a button that does
+ * the first step; otherwise the plain words.
+ *
+ * Plain words are returned as a string, not wrapped in an element, so the
+ * list hides them from the listbox and says them from its status line.
  */
-function ListEmpty({
-  tab,
-  query,
-  library,
-  firstStep,
-}: {
-  tab: PanelTab;
-  query: string;
-  library: InsertPanelProps["library"];
-  firstStep: InsertPanelProps["firstStep"];
-}): React.ReactNode {
+function listEmpty(
+  tab: PanelTab,
+  query: string,
+  library: InsertPanelProps["library"],
+  teach: Pick<InsertPanelProps, "firstStep" | "mayCreatePattern">
+): React.ReactNode {
   if (!teachesSections(tab, query, library)) return emptyStateText(tab, query);
+  const words = PANEL_EMPTY_WORDS.sections;
   return (
     <PanelEmpty
       kind="sections"
-      title={PANEL_EMPTY_WORDS.sections.title}
-      line={PANEL_EMPTY_WORDS.sections.line}
-      action={firstStepOf(firstStep, "save-as-pattern")}
+      title={words.title}
+      {...(teach.mayCreatePattern === true
+        ? {
+            line: words.line,
+            action: firstStepOf(teach.firstStep, "save-as-pattern"),
+          }
+        : {})}
     />
   );
 }
