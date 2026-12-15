@@ -459,16 +459,18 @@ async function translationOverviewOf(
 }
 
 /**
- * Whether each language of the document keeps its own Draft/Published status, by its collection's
- * or Single's setting as registered: one read of the registry row. A document whose entity is no
- * longer registered keeps none.
+ * Whether the document keeps a Draft/Published status, and whether each of its languages keeps its
+ * own, by its collection's or Single's settings as registered: one read of the registry row. A
+ * document whose entity is no longer registered keeps neither.
  */
-async function publishesEachLanguage(
+async function lifecycleOf(
   document: SourceDocument
-): Promise<boolean> {
-  return publishesPerLanguage(
-    await registeredEntity(translatedDocument(document))
-  );
+): Promise<{ keepsStatus: boolean; perLanguage: boolean }> {
+  const entity = await registeredEntity(translatedDocument(document));
+  return {
+    keepsStatus: entity?.status === true,
+    perLanguage: publishesPerLanguage(entity),
+  };
 }
 
 /** The codes of the languages the site has now. */
@@ -793,9 +795,9 @@ async function translatorsBehind(
     return null;
   }
   const overview = await translationOverviewOf(told.document, told.locales[0]);
-  const perLanguage = await publishesEachLanguage(told.document);
+  const lifecycle = await lifecycleOf(told.document);
   const published = told.locales.filter(locale =>
-    languagePublished(locale, { ...overview, perLanguage })
+    languagePublished(locale, { ...overview, ...lifecycle })
   );
   const behind = translatorsByLanguage(new Set(published), records);
   if (behind.size === 0) return null;

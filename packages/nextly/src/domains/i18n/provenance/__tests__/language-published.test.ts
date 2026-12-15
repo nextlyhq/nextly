@@ -8,17 +8,21 @@ import { describe, expect, it } from "vitest";
 import { languagePublished, type PublishedState } from "../language-published";
 
 /**
- * A document of these languages' states and main-row status, whose languages keep their own status
- * where any is given one (as an entity that publishes per language reads), unless said otherwise.
+ * A document of these languages' states and main-row status. Unless said otherwise, it keeps a
+ * Draft/Published status where its main row has one, and its languages keep their own where any
+ * is given one, as an entity with those settings reads.
  */
 const documentOf = (
   status: unknown,
   languages: Record<string, { status?: unknown }>,
-  perLanguage = Object.values(languages).some(state => "status" in state)
+  settings: { perLanguage?: boolean; keepsStatus?: boolean } = {}
 ): PublishedState => ({
   status,
   languages: new Map(Object.entries(languages)),
-  perLanguage,
+  perLanguage:
+    settings.perLanguage ??
+    Object.values(languages).some(state => "status" in state),
+  keepsStatus: settings.keepsStatus ?? status !== undefined,
 });
 
 describe("whether a language is live for readers", () => {
@@ -42,7 +46,7 @@ describe("whether a language is live for readers", () => {
     const document = documentOf(
       "published",
       { en: { status: null }, fr: { status: null } },
-      true
+      { perLanguage: true }
     );
     expect(languagePublished("fr", document)).toBe(false);
   });
@@ -69,6 +73,15 @@ describe("whether a language is live for readers", () => {
       true
     );
     expect(languagePublished("fr", documentOf("draft", languages))).toBe(false);
+  });
+
+  it("is live where the document keeps no Draft/Published status, though a field of its own is named status", () => {
+    const document = documentOf(
+      "closed",
+      { en: {}, fr: {} },
+      { keepsStatus: false, perLanguage: false }
+    );
+    expect(languagePublished("fr", document)).toBe(true);
   });
 
   it("is live where the document keeps no status at all, each save its publish", () => {

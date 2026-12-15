@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A translator is told that their language is out of date only once the change is one readers can see. A language counts as live only while the document's main entry is published: a translation marked published stays hidden behind a draft document, so saving it no longer tells anyone until the document is published again. Where each language keeps its own Draft/Published status, a language with no status yet is not counted as published.
+A translator is told that their language is out of date only once the change is one readers can see. A language counts as live only while the document's main entry is published: a translation marked published stays hidden behind a draft document, so saving it no longer tells anyone until the document is published again. Where each language keeps its own Draft/Published status, a language with no status yet is not counted as published. A collection or Single without Draft/Published tells its translators on every save, even where it has a field of its own named `status`.
