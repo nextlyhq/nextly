@@ -230,11 +230,14 @@ export const test = visible.extend<{
     },
     { auto: true },
   ],
-  // A Design edit waits for Publish. After each test of a file holding the
-  // site style's lock, whatever it left waiting is published, so the next
-  // file meets the site's design as the edits left it and no page's Publish
-  // stops to offer another spec's design changes. Only those files: they are
-  // the ones that change the design, and they hold its lock while they do.
+  // A Design edit waits for Publish. A file opts in by holding the site
+  // style's lock (`test.describe.configure({ lock: [LOCK.siteStyle] })`): the
+  // files that change the design hold it while they do, and only theirs are
+  // published, so the next file meets the site's design as the edits left it
+  // and no later page's Publish stops to offer another file's changes. It
+  // runs only once a test has finished (after `use()`), never during one, so
+  // a test still sees every draft it makes waiting, as the design-changes
+  // spec asserts, and anything it means to publish it publishes itself.
   designChangesPublished: [
     async ({ baseURL, storageState, playwright }, use, testInfo) => {
       await use();
