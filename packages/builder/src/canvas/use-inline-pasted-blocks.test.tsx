@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+/**
+ * A paste of headings, lists or a quote into a Text being typed on the
+ * canvas: the Text becomes a Rich text holding them, with the words typed
+ * around them, as ONE undo step, and opens again for typing with the caret
+ * where the paste left it. A paste a Text can hold as words (one paragraph,
+ * or more paragraphs, which become its lines) is restricted to them as
+ * before, and so is any paste into a Text that cannot be turned.
+ *
+ * The shared editor is a fake that hands back what the paste made, as in the
+ * Text's own canvas tests; the editor state applies ops for real, so what is
+ * asserted is what the page becomes.
+ *
+ * @module use-inline-pasted-blocks.test
+ */
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  applyOp,
+  clearBlocks,
+  findNode,
+  registerBlocks,
+  type BlockDocument,
+  type BuilderOp,
+} from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+
+import type { EditorState } from "../store/editor-state";
+
+import { formatBar } from "./format-bar-state";
+import { useInlineEditing } from "./use-inline-editing";
+
+afterEach(() => {
+  clearBlocks();
+  document.body.innerHTML = "";
+  formatBar.close(formatBar.get().target?.element ?? document.body);
+});
+
+const words = (text: string) => ({ type: "text", text, format: 0 });
+const block = (type: string, text: string, more: object = {}) => ({
+  type,
+  ...more,
+  children: [words(text)],
+});
+const passage = (...blocks: unknown[]) => ({
+  root: { type: "root", children: blocks },
+});
+
+/** What a paste of a heading and a list into "Hello |" leaves in the editor. */
+const PASTED = passage(
+  block("paragraph", "Hello "),
+  block("heading", "Privacy policy", { tag: "h2" }),
+  {
+    type: "list",
+    listType: "bullet",
+    children: [block("listitem", "First point")],
+  },
+  block("paragraph", "")
+);
+
+/** The page drawn as the renderer marks it: a Text, or a Rich text. */
+function draw(document_: BlockDocument): void {
+  const node = document_.nodes[0];
+  document.body.innerHTML =
+    node?.type === "core/rich-text"
+      ? `<div data-nx-node="t"><div data-nx-prop="content"><p>Hello</p></div></div>`
+      : `<div data-nx-node="t"><p data-nx-prop="text">Hello</p></div>`;
+}
+
+/** An editor state that applies what it is handed, and draws the page. */
+function liveEditor(start: BlockDocument) {
+  const applied: BuilderOp[] = [];
+  const editor = {
+    document: start,
+    selectedId: "t",
+    lockRefusalFor: () => undefined,
+    apply: vi.fn((op: BuilderOp) => {
+      applied.push(op);
+      editor.document = applyOp(editor.document, op).document;
+      draw(editor.document);
+      return editor.document;
+    }),
+  };
+  return { editor: editor as unknown as EditorState, applied };
+}
+
+/** One attachment of the fake shared editor, and what it was handed. */
+interface Attached {
+  readonly value: unknown;
+  readonly options: {
+    readonly paragraph?: { readonly takeBlocks?: (value: unknown) => boolean };
+  };
+  readonly session: { focus: ReturnType<typeof vi.fn>; read: () => unknown };
+}
+
+/** A Text on the canvas holding "Hello", opened for typing. */
+async function openText() {
+  registerBlocks(coreBlocks as never, { source: "core" });
+  const stored = {
+    formatVersion: 1,
+    kind: "page",
+    nodes: [
+      {
+        id: "t",
+        type: "core/text",
+        version: 2,
+        props: { text: passage(block("paragraph", "Hello")) },
+      },
+    ],
+  } as BlockDocument;
+  const { editor, applied } = liveEditor(stored);
+  draw(stored);
+  const attached: Attached[] = [];
+  let typed: unknown = passage(block("paragraph", "Hello"));
+  const attach = vi.fn(
+    (_element: HTMLElement, value: unknown, options: Attached["options"]) => {
+      const session = {
+        focus: vi.fn(),
+        read: vi.fn(() => (attached.length === 1 ? typed : value)),
+        detach: vi.fn(),
+        hold: vi.fn(),
+        format: vi.fn(),
+        link: vi.fn(),
+        selection: vi.fn(() => undefined),
+      };
+      attached.push({ value, options: options ?? {}, session });
+      return { status: "attached" as const, session };
+    }
+  );
+  const load = vi.fn(() => Promise.resolve({ attach }));
+  const hook = renderHook(() => useInlineEditing(editor, load as never));
+  await act(async () => {
+    hook.result.current.onDoubleClick({
+      target: document.querySelector("[data-nx-prop]"),
+    });
+  });
+  const paste = async (value: unknown): Promise<boolean | undefined> => {
+    typed = value;
+    let taken: boolean | undefined;
+    await act(async () => {
+      taken = attached[0]?.options.paragraph?.takeBlocks?.(value);
+      await Promise.resolve();
+    });
+    // The page draws the new block, and the passage opens again.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    return taken;
+  };
+  return { editor, applied, attached, paste };
+}
+
+describe("a paste of headings or lists into a Text", () => {
+  it("turns the Text into a Rich text holding them, as one undo step", async () => {
+    const { editor, applied, paste } = await openText();
+
+    const taken = await paste(PASTED);
+
+    expect(taken).toBe(true);
+    const node = findNode(editor.document.nodes, "t");
+    expect(node?.type).toBe("core/rich-text");
+    expect(node?.props.content).toEqual(PASTED);
+    // One op: the turn, holding the words typed and the paste together.
+    expect(applied.map(op => op.kind)).toEqual(["turnInto"]);
+  });
+
+  it("opens the Rich text again for typing", async () => {
+    const { attached, paste } = await openText();
+
+    await paste(PASTED);
+
+    expect(attached).toHaveLength(2);
+    // A whole passage now: not held to one paragraph.
+    expect(attached[1]?.options.paragraph).toBeUndefined();
+    expect(attached[1]?.value).toEqual(PASTED);
+    expect(attached[1]?.session.focus).toHaveBeenCalled();
+  });
+
+  it("leaves a paste of paragraphs alone, for the Text to keep as lines", async () => {
+    const { editor, applied, paste } = await openText();
+
+    const taken = await paste(
+      passage(block("paragraph", "Hello "), block("paragraph", "World"))
+    );
+
+    expect(taken).toBe(false);
+    expect(findNode(editor.document.nodes, "t")?.type).toBe("core/text");
+    expect(applied).toEqual([]);
+  });
+
+  it("leaves the paste to be restricted where the Text cannot become a Rich text", async () => {
+    const { editor, applied, attached } = await openText();
+    // A site whose blocks have no Rich text: "Turn into" offers none.
+    clearBlocks();
+    registerBlocks(
+      (coreBlocks as readonly { name: string }[]).filter(
+        definition => definition.name !== "core/rich-text"
+      ) as never,
+      { source: "core" }
+    );
+
+    let taken: boolean | undefined;
+    await act(async () => {
+      taken = attached[0]?.options.paragraph?.takeBlocks?.(PASTED);
+      await Promise.resolve();
+    });
+
+    expect(taken).toBe(false);
+    expect(findNode(editor.document.nodes, "t")?.type).toBe("core/text");
+    expect(applied).toEqual([]);
+  });
+});

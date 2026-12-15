@@ -25,7 +25,7 @@
 
 import { getBlock, findNode } from "@nextlyhq/blocks-engine";
 import { INSTANCE_ATTRIBUTE } from "@nextlyhq/blocks-react";
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 
 import type { EditorState } from "../store/editor-state";
 
@@ -49,8 +49,11 @@ import {
   type InlineRichTextFinished,
 } from "./use-inline-rich-text";
 import {
+  editableElementsBeside,
   editableFrom,
   useInlineText,
+  type CrossingDirection,
+  type InlineEdgeCrossing,
   type InlineTextEditing,
 } from "./use-inline-text";
 
@@ -148,8 +151,18 @@ export function useInlineEditing(
    * lost to a capped write on blur still goes unreported. Stated so a host
    * does not read silence there as "nothing happened".
    */
-  const plain = useInlineText(editor, onFinished);
-  const rich = useInlineRichText(editor, loadRichText, onFinished);
+  /*
+   * An arrow key at the start or end of what is being typed takes the caret
+   * on to the text before or after it (`crossFrom`, below). Asked through a
+   * ref, since it is made from the two surfaces it is handed to.
+   */
+  const crossing = useRef<InlineEdgeCrossing | null>(null);
+  const onEdge = useCallback<InlineEdgeCrossing>(
+    (element, toward) => crossing.current?.(element, toward) ?? false,
+    []
+  );
+  const plain = useInlineText(editor, onFinished, onEdge);
+  const rich = useInlineRichText(editor, loadRichText, onFinished, onEdge);
 
   /** The kind the block declared for this value, or `null` if it declared none. */
   const kindOf = useCallback(
@@ -215,6 +228,39 @@ export function useInlineEditing(
     },
     [editor, kindOf, openOn]
   );
+
+  /*
+   * Take the caret from `element`'s text on to the nearest text after it
+   * (`next`), at its start, or before it, at its end: the edit finished as
+   * leaving it finishes it, that block selected, and its text opened as a
+   * double-click opens it. Text a component holds, and a value its block
+   * no longer offers for typing, are passed over. A finish that is refused
+   * keeps the caret where it is, with the words.
+   */
+  crossing.current = (element: HTMLElement, toward: CrossingDirection) => {
+    for (const other of editableElementsBeside(element, toward)) {
+      const found = markedAt(other);
+      if (found === null || found.inComponent) continue;
+      const kind = kindOf(found.nodeId, found.prop);
+      if (kind === null) continue;
+      plain.commit();
+      if (rich.commit().status === "refused") return true;
+      editor.select(found.nodeId);
+      const caret = toward === "next" ? "start" : "end";
+      if (!editedAsRichText(kind)) {
+        return plain.begin(found.nodeId, found.prop, caret);
+      }
+      return rich.begin(
+        found.nodeId,
+        found.prop,
+        found.element,
+        undefined,
+        undefined,
+        caret === "start" ? 0 : Number.POSITIVE_INFINITY
+      );
+    }
+    return false;
+  };
 
   const commit = useCallback((): InlineEditOutcome => {
     // Both are asked, and at most one is open. Asking only the one believed to
