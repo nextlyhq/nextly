@@ -119,7 +119,7 @@ const COMPUTED = {
  * cannot answer it: `all` covers the probed property along with every other,
  * and no subtraction expresses "all except this one".
  */
-function transitionsToKeep(block: Element, property: string): string {
+export function transitionsToKeep(block: Element, property: string): string {
   /* c8 ignore next -- jsdom animates nothing, so it publishes no timelines */
   if (typeof block.getAnimations !== "function") return "none";
   const running = block
@@ -149,6 +149,36 @@ function settle(
   const styles = view.getComputedStyle(block);
   // Read into nothing on purpose: the READ is the effect being asked for.
   if (styles[computed] === undefined) return;
+}
+
+/**
+ * Put an element's whole `style` attribute back exactly as it was read, or
+ * take it away where there was none.
+ */
+export function restoreStyle(block: Element, had: string | null): void {
+  if (had !== null) {
+    block.setAttribute("style", had);
+    return;
+  }
+  block.removeAttribute("style");
+  /*
+   * Removed TWICE, with a read between, and only the read makes the second
+   * one work.
+   *
+   * Measured in Chromium: an element that had no `style` attribute is left
+   * carrying `style=""` after one removal, because the declaration this probe
+   * dirtied is re-serialised back into the attribute. Calling
+   * `removeAttribute` twice in a row does not help — nothing between them
+   * forces that pending write to happen — while asking whether the attribute
+   * is there does, so the removal after it clears the attribute for real.
+   *
+   * It matters because the canvas watches this subtree: an empty `style`
+   * attribute is invisible to rendering and perfectly visible to a
+   * `MutationObserver`, which is the difference between a probe and an edit
+   * nobody made. jsdom removes the attribute on the first call, so no test in
+   * this package can tell the two apart; only a browser can.
+   */
+  if (block.hasAttribute("style")) block.removeAttribute("style");
 }
 
 /** How far the border edge on `side` moved away from the block's middle. */
@@ -213,31 +243,7 @@ export function spacingRespondsOutward(
   const keep = transitionsToKeep(block, property);
 
   /** The element's own inline style, exactly as it was found. */
-  const release = (): void => {
-    if (had !== null) {
-      block.setAttribute("style", had);
-      return;
-    }
-    block.removeAttribute("style");
-    /*
-     * Removed TWICE, with a read between, and only the read makes the second
-     * one work.
-     *
-     * Measured in Chromium: an element that had no `style` attribute is left
-     * carrying `style=""` after one removal, because the declaration this probe
-     * dirtied is re-serialised back into the attribute. Calling
-     * `removeAttribute` twice in a row does not help — nothing between them
-     * forces that pending write to happen — while asking whether the attribute
-     * is there does, so the removal after it clears the attribute for real.
-     *
-     * It matters because the canvas watches this subtree: an empty `style`
-     * attribute is invisible to rendering and perfectly visible to a
-     * `MutationObserver`, which is the difference between a probe and an edit
-     * nobody made. jsdom removes the attribute on the first call, so no test in
-     * this package can tell the two apart; only a browser can.
-     */
-    if (block.hasAttribute("style")) block.removeAttribute("style");
-  };
+  const release = (): void => restoreStyle(block, had);
 
   /*
    * Read through `geometry-dom`, which is the one module allowed to take a

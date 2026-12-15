@@ -76,6 +76,7 @@ import { FieldRow } from "../field-row";
 import { SegmentChoices } from "../segment-choices";
 
 import { alignGridKey } from "./align-grid-key";
+import { GapOverridesLine } from "./gap-overrides";
 import { IconChoices } from "./icon-choice-field";
 import { spreadIcon } from "./style-alignment-icons";
 import {
@@ -1418,6 +1419,15 @@ function GapFields({
             provenanceOf={provenanceOf}
           />
         ))}
+        {/* Only where the gap shown is the container's default, which is the
+            one blocks in plain block flow are spaced by: a gap set on a
+            container whose blocks are not laid out flex or grid reaches none
+            of them, whatever their margins. And only a block's: a shared
+            style has no blocks inside it. */}
+        <GapOverridesLine
+          surroundings={surroundings}
+          asked={target.kind === "block" && !spaced}
+        />
         {apartOffered && !apart ? (
           <button
             type="button"
