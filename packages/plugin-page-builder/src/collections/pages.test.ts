@@ -301,12 +301,11 @@ describe("a page's title is text, judged by the one title rule", () => {
     }
   });
 
-  it("refuses 201 characters, and a title of spaces or zero-width characters, on title", () => {
+  it("refuses 201 characters, and a title of zero-width characters, on title, on a draft too", () => {
     const judge = titleHook();
     const cases = [
       ["t".repeat(201), "Title must be 200 characters or less."],
       ["\u{1F680}".repeat(201), "Title must be 200 characters or less."],
-      ["   ", "Give the page a title."],
       ["​⁠﻿", "Give the page a title."],
     ] as const;
     for (const [title, message] of cases) {
@@ -323,6 +322,68 @@ describe("a page's title is text, judged by the one title rule", () => {
           errors: [expect.objectContaining({ path: "title", message })],
         });
       }
+    }
+  });
+
+  it("lets a draft be untitled, and refuses a blank title only where the page is left published", () => {
+    const judge = titleHook();
+    const needed = {
+      errors: [
+        expect.objectContaining({
+          path: "title",
+          message: "Give the page a title.",
+        }),
+      ],
+    };
+    for (const title of ["", "   "]) {
+      // A draft: made, or saved, untitled.
+      expect(
+        refusalOf(() => judge({ operation: "create", data: { title } }))
+      ).toBe(undefined);
+      expect(
+        refusalOf(() =>
+          judge({
+            operation: "update",
+            data: { title },
+            originalData: { title: "About", status: "draft" },
+          })
+        )
+      ).toBe(undefined);
+      // Published as it is made, published by the save, or a published
+      // page saved untitled: refused on title.
+      expect(
+        refusalOf(() =>
+          judge({ operation: "create", data: { title, status: "published" } })
+        )
+      ).toEqual(needed);
+      expect(
+        refusalOf(() =>
+          judge({
+            operation: "update",
+            data: { title, status: "published" },
+            originalData: { title: "About", status: "draft" },
+          })
+        )
+      ).toEqual(needed);
+      expect(
+        refusalOf(() =>
+          judge({
+            operation: "update",
+            data: { title },
+            originalData: { title: "About", status: "published" },
+          })
+        )
+      ).toEqual(needed);
+      // An untitled draft published without sending its title.
+      expect(
+        refusalOf(() =>
+          judge({
+            operation: "update",
+            data: { status: "published" },
+            originalData: { title, status: "draft" },
+          })
+        )
+      ).toEqual(needed);
     }
   });
 
