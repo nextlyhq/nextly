@@ -76,6 +76,27 @@ describe.each(LOCK_DIALECTS)("inReadSnapshot on %s", dialect => {
     expect(await count(reader, `${T}_rows`)).toBe(1);
   });
 
+  it("a read that may fail, failing, leaves the same snapshot readable", async () => {
+    const counts = await inReadSnapshot(reader, async reads => {
+      const first = await count(reads, `${T}_rows`);
+      await writer.executeQuery(`INSERT INTO ${T}_rows (id) VALUES (1)`);
+      const failed = await reads
+        .queryThatMayFail(
+          sql`SELECT * FROM ${sql.identifier(`${T}_never_made`)}`
+        )
+        .then(
+          () => false,
+          () => true
+        );
+      const second = await count(reads, `${T}_rows`);
+      return { first, failed, second };
+    });
+
+    expect(counts).toEqual({ first: 0, failed: true, second: 0 });
+    // The control: the row was committed, so a new snapshot would have seen it.
+    expect(await count(reader, `${T}_rows`)).toBe(1);
+  });
+
   it.skipIf(dialect === "sqlite")(
     "is repeatable read and read only, and a write in it is refused",
     async () => {

@@ -34,6 +34,13 @@ import type { SQL } from "drizzle-orm";
  */
 export interface SnapshotReads {
   queryStatement<R = Record<string, unknown>>(statement: SQL): Promise<R[]>;
+  /**
+   * `queryStatement`, for a statement its caller catches the failure of and reads on from, such as
+   * one on a table that may not exist yet. PostgreSQL refuses every statement after a failed one in
+   * the same transaction (25P02), so there it runs in a savepoint, undone if it fails. SQLite and
+   * MySQL undo a failed statement alone.
+   */
+  queryThatMayFail<R = Record<string, unknown>>(statement: SQL): Promise<R[]>;
   getDrizzle<D = unknown>(): D;
   tableExists(name: string): Promise<boolean>;
 }
@@ -59,11 +66,35 @@ function readsOn(
 ): SnapshotReads {
   return {
     queryStatement: <R>(statement: SQL) => tx.queryStatement<R>(statement),
+    queryThatMayFail: <R>(statement: SQL) =>
+      adapter.getCapabilities().dialect === "postgresql"
+        ? inSavepoint(tx, () => tx.queryStatement<R>(statement))
+        : tx.queryStatement<R>(statement),
     getDrizzle: <D>() => tx.getDrizzle<D>(),
     // The catalogue asked on the transaction's connection: asked of the pool, it would be another
     // connection's answer, and on a pool of one it would wait for the connection this holds.
     tableExists: name => adapter.tableExistsThrough(tx, name),
   };
+}
+
+/** The savepoint a statement that may fail runs in; one at a time, so one name serves. */
+const MAY_FAIL_SAVEPOINT = "nextly_read_that_may_fail";
+
+/** Runs `read` in a savepoint of `tx`, undone where it fails, so the transaction can be read on. */
+async function inSavepoint<T>(
+  tx: TransactionContext,
+  read: () => Promise<T>
+): Promise<T> {
+  await tx.savepoint?.(MAY_FAIL_SAVEPOINT);
+  let result: T;
+  try {
+    result = await read();
+  } catch (error) {
+    await tx.rollbackToSavepoint?.(MAY_FAIL_SAVEPOINT);
+    throw error;
+  }
+  await tx.releaseSavepoint?.(MAY_FAIL_SAVEPOINT);
+  return result;
 }
 
 /**
@@ -81,6 +112,8 @@ function inSqliteReadTransaction<T>(
     try {
       result = await read({
         queryStatement: <R>(statement: SQL) =>
+          adapter.queryStatement<R>(statement),
+        queryThatMayFail: <R>(statement: SQL) =>
           adapter.queryStatement<R>(statement),
         getDrizzle: <D>() => adapter.getDrizzle<D>(),
         tableExists: name => adapter.tableExists(name),

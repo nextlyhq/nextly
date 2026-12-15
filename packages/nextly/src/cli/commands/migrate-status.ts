@@ -354,7 +354,13 @@ async function readInOneSnapshot(args: {
   const fieldGroup = await observeFieldGroupLock(database);
   return inReadSnapshot(database, async reads => {
     const heldAtStart = runInProgress(
-      await readSchemaLockState(database, { reads, fieldGroup }),
+      await readSchemaLockState(database, {
+        // A lock table that is missing or unreadable is caught there, and the ledger read after it.
+        reads: {
+          queryStatement: statement => reads.queryThatMayFail(statement),
+        },
+        fieldGroup,
+      }),
       options,
       logger,
       args.told

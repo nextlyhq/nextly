@@ -166,9 +166,12 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
 
   /**
    * `nextly migrate:status --check` against this database: its core, or, with `"command"`, the
-   * whole command, whose action ends an error the core throws as the CLI does.
+   * whole command, whose action ends an error the core throws as the CLI does, or, with
+   * `"listing"`, the core without `--check`.
    */
-  async function check(how: "core" | "command" = "core"): Promise<Checked> {
+  async function check(
+    how: "core" | "command" | "listing" = "core"
+  ): Promise<Checked> {
     const said: string[] = [];
     const capture = (message: unknown) => {
       said.push(String(message));
@@ -202,7 +205,10 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
         } as unknown as Parameters<typeof migrateStatusAction>[1];
         await migrateStatusAction({ check: true }, command);
       } else {
-        await runMigrateStatus({ check: true, cwd: migrationsDir }, context);
+        await runMigrateStatus(
+          { check: how !== "listing", cwd: migrationsDir },
+          context
+        );
       }
       return {
         code: Number(process.exitCode ?? 0),
@@ -296,6 +302,42 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
     expect(checked.code).toBe(2);
     expect(checked.said).toContain("20261127_000002_second");
     expect(checked.said).toContain("not applied here");
+  });
+
+  // A lock table is made by the first run that takes its lock, so one may not exist yet. Its failed
+  // read must leave the ledger readable: PostgreSQL refuses every statement after a failed one in
+  // the same transaction (25P02), unless the failed one is undone on its own.
+  it("no lock table made yet: the ledger is judged all the same, and listed without --check", async () => {
+    writeMigration("20261127_000001_first.sql", `${P}_first`);
+    await migrate();
+    await world.reset(adapter);
+
+    const inStep = await checkChangingNothing();
+    const listed = await check("listing");
+    writeMigration("20261127_000002_second.sql", `${P}_second`);
+    const behind = await checkChangingNothing();
+
+    expect(inStep.code, inStep.said).toBe(0);
+    expect(listed.code, listed.said).toBe(0);
+    expect(behind.code, behind.said).toBe(2);
+    expect(behind.said).toContain("20261127_000002_second");
+  });
+
+  it("a lock table that cannot be read: exit 1 with --check; without it, a warning and the listing", async () => {
+    writeMigration("20261127_000001_first.sql", `${P}_first`);
+    await migrate();
+    // A read that fails for another reason than a missing table, as one with no right to it does.
+    await adapter.executeQuery(
+      "ALTER TABLE nextly_schema_lock RENAME COLUMN owner TO owner_was"
+    );
+
+    const checked = await check();
+    const listed = await check("listing");
+
+    expect(checked.code, checked.said).toBe(1);
+    expect(checked.said).toContain("the schema lock could not be read");
+    expect(listed.code, listed.said).toBe(0);
+    expect(listed.said).toContain("the schema lock could not be read");
   });
 
   it("an applied migration that failed: exit 2, naming it", async () => {
