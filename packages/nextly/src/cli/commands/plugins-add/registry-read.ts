@@ -7,7 +7,8 @@
  *
  * The registry is the one the package manager would install the package
  * from, read from the same settings: `npm_config_*` in the environment, then
- * the project's `.npmrc`, then the person's own `~/.npmrc`, with a scope's
+ * the project's `.npmrc`, then its workspace root's, then the person's own
+ * `~/.npmrc`, with a scope's
  * own registry (`@acme:registry=...`) before the default one, and the
  * registry's credentials (`//host/:_authToken`, `:_auth`, or `:username` with
  * `:_password`) sent to that registry alone. The person's file is the one
@@ -17,12 +18,14 @@
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import rcompare from "semver/functions/rcompare.js";
 import valid from "semver/functions/valid.js";
 import maxSatisfying from "semver/ranges/max-satisfying.js";
 import validRange from "semver/ranges/valid.js";
+
+import { detectPackageManager } from "../upgrade-packages/package-manager";
 
 import type { PackageManifest } from "./installed-package";
 
@@ -182,9 +185,15 @@ function registrySettings(from: RegistrySettingsFrom): Record<string, string> {
   // NPM_CONFIG_USERCONFIG or npm_config_userconfig) names another, as npm reads it.
   const userFile =
     fromEnvironment.userconfig ?? join(from.home ?? homedir(), ".npmrc");
+  const project = resolve(from.cwd ?? process.cwd());
+  // A package inside a workspace installs from the workspace's root, whose
+  // `.npmrc` the package manager reads too, the package's own over it. The
+  // root is the one the upgrade finds, by its one walk up to the repository.
+  const root = resolve(detectPackageManager(project).root);
   return {
     ...npmrcSettings(userFile, env),
-    ...npmrcSettings(join(from.cwd ?? process.cwd(), ".npmrc"), env),
+    ...(root === project ? {} : npmrcSettings(join(root, ".npmrc"), env)),
+    ...npmrcSettings(join(project, ".npmrc"), env),
     ...fromEnvironment,
   };
 }

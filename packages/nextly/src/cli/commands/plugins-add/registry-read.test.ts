@@ -3,7 +3,7 @@
  * which address is asked, how each answer is read, and which version would be
  * installed. The registry is a stand-in fetch; nothing reaches the network.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -157,6 +157,61 @@ describe("pluginRegistry", () => {
       ]);
       expect(headers[0] === `Basic ${PAIR}`).toBe(true);
       expect(headers[1] === undefined).toBe(true);
+    });
+  });
+
+  describe("a package inside a workspace", () => {
+    /** A repository with a pnpm workspace at its root, `rootRc` its .npmrc, and a package in it. */
+    function workspace(rootRc: string, packageRc?: string): string {
+      const root = mkdtempSync(join(tmpdir(), "nextly-workspace-"));
+      folders.push(root);
+      mkdirSync(join(root, ".git"));
+      writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+      writeFileSync(join(root, ".npmrc"), rootRc);
+      const site = join(root, "apps", "site");
+      mkdirSync(site, { recursive: true });
+      writeFileSync(join(site, "package.json"), '{ "name": "site" }\n');
+      if (packageRc !== undefined)
+        writeFileSync(join(site, ".npmrc"), packageRc);
+      return site;
+    }
+
+    it("reads the workspace root's .npmrc: its registry and its scoped token", async () => {
+      const site = workspace(
+        [
+          "registry=https://workspace.example/",
+          "@acme:registry=https://npm.acme.example/",
+          "//npm.acme.example/:_authToken=fixture-token",
+        ].join("\n")
+      );
+      const npm = answering(404);
+      const registry = pluginRegistry({
+        env: {},
+        cwd: site,
+        home: join(tmpdir(), "nextly-no-npmrc"),
+        fetch: npm.fetch,
+      });
+      expect(registry.addressOf("x")).toBe("https://workspace.example/");
+      await registry.read("@acme/p");
+      expect(npm.asked).toEqual(["https://npm.acme.example/@acme%2fp"]);
+      // Compared, never printed: a failure shows true or false, not the value.
+      expect(npm.headers[0]?.authorization === "Bearer fixture-token").toBe(
+        true
+      );
+    });
+
+    it("puts the package's own .npmrc over the workspace root's", () => {
+      const site = workspace(
+        "registry=https://workspace.example/\n",
+        "registry=https://package.example/\n"
+      );
+      const registry = pluginRegistry({
+        env: {},
+        cwd: site,
+        home: join(tmpdir(), "nextly-no-npmrc"),
+        fetch: answering(404).fetch,
+      });
+      expect(registry.addressOf("x")).toBe("https://package.example/");
     });
   });
 
