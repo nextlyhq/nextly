@@ -188,10 +188,10 @@ describe("a control's tooltip says what it writes", () => {
     openTab("Style");
     openSection("layout");
     const modes = screen.getByRole("radiogroup", { name: "Arrange" });
-    // The choice's words first, then what it writes.
+    // The choice's name first, then what it does, then what it writes.
     expect(
       await hintOn(within(modes).getByRole("radio", { name: "Grid" }))
-    ).toBe("Blocks in columns and rows.display: grid");
+    ).toBe("GridBlocks in columns and rows.display: grid");
   });
 });
 
@@ -217,7 +217,7 @@ describe("Inside its parent's hints", () => {
     const width = screen.getByRole("radiogroup", { name: "Width" });
     expect(
       await hintOn(within(width).getByRole("radio", { name: "Fit" }))
-    ).toBe("As wide as its content.width: fit-content");
+    ).toBe("FitAs wide as its content.width: fit-content");
   });
 });
 

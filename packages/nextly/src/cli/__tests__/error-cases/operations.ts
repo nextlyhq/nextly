@@ -8,6 +8,10 @@
  */
 import {
   approvalsNotAvailable,
+  backgroundRunCancelled,
+  backgroundRunFailed,
+  backgroundRunNotFound,
+  backgroundRunStopped,
   operationDoorNotAvailable,
   operationDoorRefused,
   operationLiveDatabaseRefused,
@@ -18,7 +22,10 @@ import {
   operationStoppedAtChangedTarget,
 } from "../../errors/areas/operations";
 
-import { doorLevelRefusal } from "../../../domains/command-door/door-level";
+import {
+  doorLevelRefusal,
+  personOnlyRefusal,
+} from "../../../domains/command-door/door-level";
 
 import type { ErrorCases } from "./types";
 
@@ -33,6 +40,12 @@ export const OPERATION_CASES = {
     doorLevelRefusal("agent-pass", "read-only", {
       command: ["media", "orphans"],
       level: "change",
+    }),
+  // As the command door's approval rules refuse an agent pass an act kept for a person.
+  OPERATION_KEPT_FOR_PERSON: () =>
+    personOnlyRefusal("agent-pass", {
+      command: ["media", "orphans"],
+      personOnly: true,
     }),
   OPERATION_NOT_TRUSTED: () =>
     operationNotTrusted(["media", "orphans"], "maintenance"),
@@ -53,4 +66,18 @@ export const OPERATION_CASES = {
       "/srv/projects/shop",
       "/srv/projects/blog"
     ),
+  BACKGROUND_RUN_NOT_FOUND: () =>
+    backgroundRunNotFound(
+      ["jobs", "get"],
+      "0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10"
+    ),
+  BACKGROUND_RUN_FAILED: () =>
+    backgroundRunFailed(
+      "0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10",
+      "The storage bucket refused the upload."
+    ),
+  BACKGROUND_RUN_CANCELLED: () =>
+    backgroundRunCancelled("0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10"),
+  BACKGROUND_RUN_STOPPED: () =>
+    backgroundRunStopped("0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10", "paused"),
 } satisfies ErrorCases;

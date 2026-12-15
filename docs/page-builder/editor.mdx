@@ -446,6 +446,23 @@ chosen as you select other blocks. A block without it opens on its first tab, an
 next block that has it opens on yours again. If the editor opens with a state such as
 Hover already chosen, it opens on Style.
 
+Every setting is drawn in one of three rows, alike in every block:
+
+- **Label beside the field**, for short settings: a choice, a switch, a number, a word.
+  In **Content** and **Advanced** the labels share one column, so the fields start at
+  one edge, and a long label takes a second line rather than being cut.
+- **Label above the field**, for values that need the width: long text, links (a
+  Form's **Send to**, an Embed's **Link**), images, lists, code and conditions.
+- **Side by side**, for values that belong together, each labelled above its field:
+  a Style's **Min width** and **Max width**, and a position's **Top**, **Right**,
+  **Bottom** and **Left**.
+
+A field's help line sits under it, a dropdown's and a row of choices' too (a Heading's
+**Level**: "Use Heading 1 once per page."). Every row keeps a slot at its end for its
+reset or its **Connect to a field** button, so the fields in a group end at one edge
+whether or not they can be connected. A row keeps its layout at every width you drag the
+panel to.
+
 ### Editing a field
 
 The canvas follows what you type in the **Content** and **Style** fields, letter by
@@ -564,6 +581,14 @@ shows the CSS or HTML it sets: `min-height: 120px`, `<section>`, `id`. The toolt
 while your pointer is over it, and Escape closes it. If you'd rather always see them,
 turn on **Show CSS names** in the **⋯** menu: each control then prints its CSS property
 names in small type under its label. The editor remembers the choice in this browser.
+
+In the Style tab, the small choices are icons that fill their row, each as wide as the
+next: **Arrange**, **Width** and **Height**, **Overflow**, a border's **Style** and
+**Border radius** (**All** or **Corners**), a background's **Size**, **Text decoration**,
+**Letter case** and **Text align**. Each row keeps its name beside the icons. Point at an
+icon, or move to it with the keyboard, and its tooltip names it first ("Fill"), then says
+what it does and the CSS it writes; a screen reader reads the same name. The rarer values,
+such as a border's **Groove**, are in the **⋯** list at the row's end.
 
 **Find a setting**, under the tabs, finds a setting by its name, the CSS it writes or
 another common word for it: "colour" or "color", "z-index", "corners" for the corner

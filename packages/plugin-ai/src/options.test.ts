@@ -135,18 +135,22 @@ describe("ai(...)'s options", () => {
     expect(resolved.providers[0]?.baseURL).toBe("http://gpu-box.lan:11434/v1");
   });
 
-  it.each(["NEXTLY_SECRET", "NEXTLY_SECRET_PREVIOUS", "DATABASE_URL"])(
-    "refuses an apiKeyEnv naming the site's own secret %s",
-    variable => {
-      expect(
-        reasonOf(() =>
-          resolveOptions({
-            providers: [{ kind: "openai", apiKeyEnv: variable }],
-          })
-        )
-      ).toBe("ai-options-invalid");
-    }
-  );
+  it.each([
+    "NEXTLY_SECRET",
+    "NEXTLY_SECRET_PREVIOUS",
+    "DATABASE_URL",
+    "DATABASE_URL_UNPOOLED",
+    "POSTGRES_URL",
+    "POSTGRES_URL_NON_POOLING",
+  ])("refuses an apiKeyEnv naming the site's own secret %s", variable => {
+    expect(
+      reasonOf(() =>
+        resolveOptions({
+          providers: [{ kind: "openai", apiKeyEnv: variable }],
+        })
+      )
+    ).toBe("ai-options-invalid");
+  });
 
   it.each([
     "cn-north-1",

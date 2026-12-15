@@ -421,7 +421,12 @@ function creationOptions(
   options: CliOptions
 ): Pick<
   CreateNextlyOptions,
-  "planAnswers" | "projectType" | "database" | "skills"
+  | "planAnswers"
+  | "projectType"
+  | "database"
+  | "skills"
+  | "features"
+  | "languages"
 > {
   const asksNothing = Boolean(options.yes) || !run.interactive;
   const source = asksNothing ? filledAnswers(run.plan) : run.answers;
@@ -433,6 +438,9 @@ function creationOptions(
       source.start === undefined ? undefined : projectTypeFor(source.start),
     database: source.db && databaseTypeFor(source.db),
     skills: source.agents === undefined ? undefined : source.agents.length > 0,
+    // Added as the project is created; a guided run sets them from its plan.
+    features: source.features,
+    languages: source.languages,
   };
 }
 

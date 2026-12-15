@@ -35,9 +35,9 @@ export function planLines(plan: SetupPlan): string[] {
 /**
  * What a real run of this release makes differently from the plan, said so
  * nothing is changed without a word. There is no Website start yet, so a
- * Website plan is made as a Blank project; features, other languages, image
- * storage, and a git repository or permission rules asked for by flag, are
- * not set up at creation yet; the skills go to every coding tool, and a
+ * Website plan is made as a Blank project with its features added; other
+ * languages, image storage, and a git repository or permission rules asked
+ * for by flag, are not set up at creation yet; the skills go to every coding tool, and a
  * Plugin gets none. A default the plan only fills in is not named: nothing
  * was asked for.
  */
@@ -47,7 +47,7 @@ export function notYetCreated(plan: SetupPlan, given: PlanAnswers): Problem[] {
     gaps.push(
       problem(
         "website-start-later",
-        "The Website start comes in a later release, and becomes what --yes makes then; for now this makes a Blank project."
+        "The Website start comes in a later release, and becomes what --yes makes then; for now this makes a Blank project, with the features chosen added."
       )
     );
   }
@@ -85,14 +85,13 @@ export function notYetCreated(plan: SetupPlan, given: PlanAnswers): Problem[] {
   return gaps;
 }
 
-/** A site's answers this release doesn't set up: its features, languages and images. */
+/**
+ * A site's answers this release doesn't set up: its languages and images. Its
+ * features are added once the project is installed.
+ */
 function siteAnswersLeft(plan: SetupPlan): string[] {
   if (plan.start === "plugin") return [];
   const left: string[] = [];
-  // A Website's own features are named by its own line.
-  if (plan.start !== "website" && plan.features.length > 0) {
-    left.push(`features ${plan.features.join(", ")}`);
-  }
   if (plan.languages.length > 1) {
     left.push(`languages ${plan.languages.slice(1).join(", ")}`);
   }
