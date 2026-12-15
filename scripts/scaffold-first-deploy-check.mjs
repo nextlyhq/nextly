@@ -168,16 +168,19 @@ export function entryFor(collection, made, ownCollections = []) {
   return ruled === null ? null : { ...data, ...ruled };
 }
 
-/** One value as stored and read back, so a date string and a Date compare by instant. */
+/**
+ * One value as stored and read back, so a date string and a Date compare by instant and a
+ * related entry read as an object compares by its id.
+ */
 function comparable(value) {
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) return JSON.stringify(value.toISOString());
   if (
     typeof value === "string" &&
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value)
   )
-    return new Date(value).toISOString();
+    return JSON.stringify(new Date(value).toISOString());
   if (value !== null && typeof value === "object" && "id" in value)
-    return value.id;
+    return JSON.stringify(value.id);
   return JSON.stringify(value);
 }
 
@@ -404,9 +407,11 @@ async function runChecks(projectDir, { withPlugins }) {
       if (summary[key] !== 0) pluginProblems.push(`${name}: ${summary[key]} ${key} modules`);
   }
 
-  // The production boot. Development files are not read: NODE_ENV is production, as at start.
-  process.env.NODE_ENV = "production";
+  // The production boot, in the environment `next start` gives it. Set after the files are
+  // read: `@next/env` puts the environment back as it found it before each read, and a
+  // development boot warns of a plugin not installed where a production boot refuses it.
   Object.assign(process.env, environmentOf(projectDir, "production"));
+  process.env.NODE_ENV = "production";
   const previous = process.cwd();
   process.chdir(projectDir);
   let runtime;

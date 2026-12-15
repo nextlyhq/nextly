@@ -1,0 +1,165 @@
+/**
+ * The parts of the first-deploy check that decide without a project: what the check writes to
+ * each collection, the order it writes them in, how a read-back is compared, and what it asks
+ * of a search index. The checks against a real project run in the Scaffold build workflow.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  entryFor,
+  readBackDifferences,
+  searchIndexProblems,
+  valueForField,
+  writeOrder,
+} from "./scaffold-first-deploy-check.mjs";
+
+describe("the value written to a field", () => {
+  it("takes the field's own type, a select its first option", () => {
+    expect(valueForField({ type: "number" }, "t")).toBe(1);
+    expect(valueForField({ type: "checkbox" }, "t")).toBe(true);
+    expect(valueForField({ type: "email" }, "A b")).toBe("a-b@example.com");
+    expect(
+      valueForField({ type: "select", options: [{ value: "draft" }, { value: "live" }] }, "t")
+    ).toBe("draft");
+    expect(
+      valueForField({ type: "select", hasMany: true, options: ["one", "two"] }, "t")
+    ).toEqual(["one"]);
+  });
+
+  it("writes nothing for a type whose value no literal stands for", () => {
+    for (const type of ["group", "repeater", "blocks", "upload"])
+      expect(valueForField({ type }, "t")).toBeUndefined();
+  });
+});
+
+describe("the entry written to a collection", () => {
+  it("fills the required fields and names the entry written for each relationship", () => {
+    const collection = {
+      slug: "posts",
+      fields: [
+        { name: "title", type: "text", required: true },
+        { name: "summary", type: "text" },
+        { name: "author", type: "relationship", relationTo: "authors" },
+      ],
+    };
+    expect(entryFor(collection, { authors: "a1" })).toEqual({
+      title: "first-deploy-posts-title",
+      author: "a1",
+    });
+  });
+
+  it("applies a plugin's rule over the derived values", () => {
+    const submissions = {
+      slug: "form-submissions",
+      fields: [
+        { name: "form", type: "relationship", relationTo: "forms" },
+        { name: "data", type: "json", required: true },
+      ],
+    };
+    expect(entryFor(submissions, { forms: "f1" })).toEqual({
+      form: "f1",
+      data: { name: "first deploy" },
+    });
+  });
+
+  it("writes no template where the project has no collection of its own to draw", () => {
+    const templates = {
+      slug: "templates",
+      fields: [{ name: "title", type: "text", required: true }],
+    };
+    expect(entryFor(templates, {}, [])).toBeNull();
+    expect(
+      entryFor(templates, {}, [{ slug: "posts", fields: [{ name: "slug", type: "text" }] }])
+    ).toMatchObject({ collection: "posts" });
+  });
+});
+
+describe("the order collections are written in", () => {
+  it("writes a relationship's target before the collection that points at it", () => {
+    const order = writeOrder([
+      { slug: "submissions", fields: [{ type: "relationship", relationTo: "forms" }] },
+      { slug: "forms", fields: [] },
+    ]).map(c => c.slug);
+    expect(order).toEqual(["forms", "submissions"]);
+  });
+
+  it("still writes every collection of a cycle", () => {
+    const order = writeOrder([
+      { slug: "a", fields: [{ type: "relationship", relationTo: "b" }] },
+      { slug: "b", fields: [{ type: "relationship", relationTo: "a" }] },
+    ]).map(c => c.slug);
+    expect(order.sort()).toEqual(["a", "b"]);
+  });
+});
+
+describe("a read-back", () => {
+  it("is clean when every field reads back as written", () => {
+    expect(
+      readBackDifferences(
+        { title: "x", at: "2026-01-02T03:04:05.000Z", data: { b: 1, a: [2] }, form: "f1" },
+        { title: "x", at: new Date("2026-01-02T03:04:05Z"), data: { a: [2], b: 1 }, form: { id: "f1" } }
+      )
+    ).toEqual([]);
+  });
+
+  it("names a field that reads back different, or not at all", () => {
+    expect(readBackDifferences({ title: "x", n: 1 }, { title: "y" })).toEqual([
+      'title: wrote "x", read "y"',
+      "n: wrote 1, read undefined",
+    ]);
+  });
+});
+
+describe("the search index", () => {
+  let dir;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "first-deploy-search-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  function project({ build, status, pagefind }) {
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { build } }));
+    mkdirSync(join(dir, "scripts"), { recursive: true });
+    writeFileSync(join(dir, "scripts/build-search-index.mjs"), "");
+    mkdirSync(join(dir, "public"), { recursive: true });
+    if (status) writeFileSync(join(dir, "public/search-status.json"), JSON.stringify({ state: status }));
+    if (pagefind) {
+      mkdirSync(join(dir, "public/pagefind"), { recursive: true });
+      writeFileSync(join(dir, "public/pagefind/pagefind.js"), "");
+    }
+  }
+  const last = "next build && node scripts/build-search-index.mjs";
+
+  it("is not asked of a project that ships no builder", () => {
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { build: "next build" } }));
+    expect(searchIndexProblems(dir)).toBeNull();
+  });
+
+  it("passes a built index, and an empty one, written by the last step", () => {
+    project({ build: last, status: "built", pagefind: true });
+    expect(searchIndexProblems(dir)).toEqual([]);
+    rmSync(join(dir, "public/pagefind"), { recursive: true });
+    writeFileSync(join(dir, "public/search-status.json"), JSON.stringify({ state: "empty" }));
+    expect(searchIndexProblems(dir)).toEqual([]);
+  });
+
+  it("fails a builder that is not the build's last step", () => {
+    project({ build: "node scripts/build-search-index.mjs && next build", status: "built", pagefind: true });
+    expect(searchIndexProblems(dir)).toEqual([
+      `the build script's last step is "next build", not scripts/build-search-index.mjs`,
+    ]);
+  });
+
+  it("fails a build that wrote no status, or an index it says it built and did not", () => {
+    project({ build: last });
+    expect(searchIndexProblems(dir)).toEqual(["public/search-status.json was not written"]);
+    writeFileSync(join(dir, "public/search-status.json"), JSON.stringify({ state: "built" }));
+    expect(searchIndexProblems(dir)).toEqual([
+      "the index says built, and public/pagefind has no pagefind.js",
+    ]);
+  });
+});
