@@ -362,22 +362,31 @@ function propKinds(
   const schemas = definitions.get(node.type)?.props ?? {};
   for (const prop of new Set([...Object.keys(old), ...Object.keys(next)])) {
     if (same(old[prop], next[prop])) continue;
-    if (node.type === COMPONENT_INSTANCE_TYPE) {
-      // Which component is placed is the structure; what it shows is words.
-      kinds.add(prop === "componentId" ? "structure" : "content");
-      continue;
-    }
-    const schema = schemas[prop];
-    // A prop its block does not declare is a change nothing here recognises.
-    if (schema === undefined) everyKind(kinds);
-    else {
-      kinds.add(
-        schema.group === "style" && schema.role !== "content"
-          ? "layout"
-          : "content"
-      );
-    }
+    const kind = propKind(node, prop, schemas);
+    if (kind === undefined) everyKind(kinds);
+    else kinds.add(kind);
   }
+}
+
+/**
+ * What changing one prop is: which component is placed is structure, what it
+ * shows is words; a block's Style-tab prop is layout and any other it
+ * declares is words. A prop its block does not declare is a change nothing
+ * here recognises (`undefined`).
+ */
+function propKind(
+  node: BlockNode,
+  prop: string,
+  schemas: NonNullable<PlacedBlockDefinition["props"]>
+): PageEditKind | undefined {
+  if (node.type === COMPONENT_INSTANCE_TYPE) {
+    return prop === "componentId" ? "structure" : "content";
+  }
+  const schema = schemas[prop];
+  if (schema === undefined) return undefined;
+  return schema.group === "style" && schema.role !== "content"
+    ? "layout"
+    : "content";
 }
 
 /**

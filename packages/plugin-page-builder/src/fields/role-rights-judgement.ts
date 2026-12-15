@@ -225,7 +225,27 @@ export async function roleRightIssues(
       },
     ];
   }
-  // Each switch asked once, however many forms need it.
+  const missing = await fewestMissing(caller, perForm);
+  return missing.length === 0
+    ? []
+    : [
+        {
+          path: args.path,
+          code: ROLE_RIGHT_REFUSED,
+          message: roleRightRefusal(label, missing),
+        },
+      ];
+}
+
+/**
+ * The switches the caller lacks for the change to the form it is allowed
+ * most of: none where it holds every switch the change to some form needs,
+ * as it may publish over either. Each switch is asked once.
+ */
+async function fewestMissing(
+  caller: { can(action: string, resource: string): Promise<boolean> },
+  perForm: readonly (readonly RoleRightName[])[]
+): Promise<RoleRightName[]> {
   const held = new Map<RoleRightName, boolean>();
   const holds = async (right: RoleRightName) => {
     const known = held.get(right);
@@ -235,9 +255,6 @@ export async function roleRightIssues(
     held.set(right, answer);
     return answer;
   };
-  // The write is allowed where the caller holds every switch the change to
-  // one form needs, as they may publish over either; refused naming the
-  // fewest switches missing.
   let missing: RoleRightName[] | undefined;
   for (const needed of perForm) {
     const lacking: RoleRightName[] = [];
@@ -247,13 +264,5 @@ export async function roleRightIssues(
       missing = lacking;
     }
   }
-  return missing === undefined || missing.length === 0
-    ? []
-    : [
-        {
-          path: args.path,
-          code: ROLE_RIGHT_REFUSED,
-          message: roleRightRefusal(label, missing),
-        },
-      ];
+  return missing ?? [];
 }
