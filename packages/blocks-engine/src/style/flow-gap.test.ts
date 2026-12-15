@@ -246,6 +246,10 @@ describe("a block's own gap in block flow", () => {
       ["calc(8px + 1rem) 16px", "calc(8px + 1rem)"],
       ["8px var(--site-space-stack)", "8px"],
       ["normal 16px", "0"],
+      // CSS-wide keywords as `gap` reads them: its initial value is `normal`.
+      ["initial", "0"],
+      ["unset", "0"],
+      ["revert", "0"],
     ];
     for (const [gap, margin] of cases) {
       const out = css([holding("stack", at("base", { gap }))]);
@@ -253,6 +257,11 @@ describe("a block's own gap in block flow", () => {
         `${childrenOf("stack")} { ${FLOW_GAP_PROPERTY}: ${margin} }`,
       ]);
     }
+  });
+
+  it("writes nothing in flow for inherit, whose parent gap a flow margin cannot read", () => {
+    const out = css([holding("stack", at("base", { gap: "inherit" }))]);
+    expect(out).not.toContain(FLOW_GAP_PROPERTY);
   });
 
   it("writes nothing in flow for a value gap refuses, as it lays out nothing", () => {

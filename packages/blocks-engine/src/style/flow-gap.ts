@@ -54,7 +54,7 @@ import { childGapForms } from "./child-gap";
 import type { BreakpointContext } from "./compile-page-breakpoints";
 import { displayAt, spacesWithGap } from "./compile-page-nodes";
 import { asciiLower } from "./css-identifier";
-import { parseValue } from "./css-value-syntax";
+import { isCssWideKeyword, parseValue } from "./css-value-syntax";
 import { compileStyleValues, type Declaration } from "./declarations";
 import { CHILD_GAP_CLASS } from "./node-class";
 import { flowChildren, type PartRoute } from "./part-routing";
@@ -113,8 +113,11 @@ function rowOf(gap: unknown): unknown {
  *   one gap, so a row gap left from a Grid stays unused in flow, as the
  *   catalog says (`applies`).
  * - What CSS `gap` makes of it, in flow: `normal` is no space, as it is on a
- *   flex or grid container; a row and a column space by the row; a value
- *   `gap` refuses (a negative length) spaces nothing, as it lays out nothing.
+ *   flex or grid container, and so is a CSS-wide keyword that resets `gap` to
+ *   it (`initial`, `unset`, `revert`); `inherit` reads a parent's gap a margin
+ *   cannot, so the type's gap stays; a row and a column space by the row; a
+ *   value `gap` refuses (a negative length) spaces nothing, as it lays out
+ *   nothing.
  */
 function flowGapAt(values: unknown, tokenPrefix: string): string | undefined {
   if (!isPlainRecord(values) || !Object.hasOwn(values, "gap")) {
@@ -126,8 +129,14 @@ function flowGapAt(values: unknown, tokenPrefix: string): string | undefined {
   if (spaced.declarations.length === 0) return undefined;
   // The row first, then what it means: `normal 16px` is no row space.
   const row = rowOf(values.gap);
-  if (typeof row === "string" && asciiLower(row.trim()) === "normal") {
-    return "0";
+  if (typeof row === "string") {
+    const keyword = asciiLower(row.trim());
+    // `inherit` is the parent's gap, which a margin on this container's
+    // blocks cannot read, so the type's gap stays.
+    if (keyword === "inherit") return undefined;
+    // `normal`, and every other CSS-wide keyword, which resolves to `gap`'s
+    // initial value, `normal`: no space between rows.
+    if (keyword === "normal" || isCssWideKeyword(keyword)) return "0";
   }
   return compileStyleValues(
     childGapForms(row).flow,
