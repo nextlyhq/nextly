@@ -608,12 +608,16 @@ export { useRevealField, type FieldReveal } from "@nextlyhq/admin/kit/document";
  * among them, and its fields) where the view places it; keep it drawn,
  * hidden, while the surface shows, so the form keeps its place. `tabs` are
  * the view's own place's tabs (`usePlaceTabs`), drawn after the form's in the
- * same row.
+ * same row; `unsaved` is the view's own field as it holds it, not yet in the
+ * form, which a tab in the body reads through `useDocumentViewUnsaved()` in
+ * place of the form's value (a preview worked out from the content).
  */
 export {
   DocumentDetailsBody,
   useDocumentDetails,
+  useDocumentViewUnsaved,
   type DocumentDetails,
+  type DocumentViewUnsaved,
 } from "@nextlyhq/admin/kit/document";
 
 /**

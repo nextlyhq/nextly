@@ -211,16 +211,46 @@ export function useDocumentDetails(options?: {
  */
 export function DocumentDetailsBody({
   tabs,
+  unsaved,
 }: {
   tabs?: readonly PlaceTabEntry[];
+  /**
+   * The view's own field as the view holds it, not yet in the form: read by
+   * the body's tabs in place of the form's value (`useDocumentViewUnsaved`),
+   * never written to the form.
+   */
+  unsaved?: DocumentViewUnsaved;
 }): ReactNode {
   const body = useContext(DocumentDetailsBodyContext);
   return (
     <DocumentPlaceExtraTabs.Provider value={tabs}>
-      {/* Where "Show me" looks for the field it focuses. */}
-      <div {...{ [DETAILS_BODY_ATTRIBUTE]: "" }}>{body}</div>
+      <DocumentViewUnsavedContext.Provider value={unsaved ?? null}>
+        {/* Where "Show me" looks for the field it focuses. */}
+        <div {...{ [DETAILS_BODY_ATTRIBUTE]: "" }}>{body}</div>
+      </DocumentViewUnsavedContext.Provider>
     </DocumentPlaceExtraTabs.Provider>
   );
+}
+
+/** A document view's own field as the view holds it, at its form path. */
+export interface DocumentViewUnsaved {
+  readonly path: string;
+  readonly value: unknown;
+}
+
+/** The view's unsaved field, for the form body it shows. */
+const DocumentViewUnsavedContext = createContext<DocumentViewUnsaved | null>(
+  null
+);
+
+/**
+ * Inside the form body a document view shows, the view's own field as the
+ * view holds it and the form does not yet: a tab working something out from
+ * the document (a preview from its content) reads it in place of the form's
+ * value. Null elsewhere, and where the view hands none.
+ */
+export function useDocumentViewUnsaved(): DocumentViewUnsaved | null {
+  return useContext(DocumentViewUnsavedContext);
 }
 
 /**

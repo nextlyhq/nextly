@@ -45,9 +45,22 @@ export function PageDetails({
   // The page's own code, last, for someone who may change the site's
   // settings, as Page settings had it.
   const code = usePageCodeTab(fieldName, place);
+  // The blocks as the canvas holds them, for a tab that works something out
+  // from them (the SEO tab's preview), without writing them to the form.
+  const design = place?.tabProps.design;
+  const unsaved = useMemo(
+    () =>
+      design === undefined || fieldName === ""
+        ? undefined
+        : { path: fieldName, value: design },
+    [design, fieldName]
+  );
   return (
     <div className="nx-pb-page-details" data-testid="page-details">
-      <DocumentDetailsBody tabs={code === null ? tabs : [...tabs, code]} />
+      <DocumentDetailsBody
+        tabs={code === null ? tabs : [...tabs, code]}
+        {...(unsaved === undefined ? {} : { unsaved })}
+      />
     </div>
   );
 }

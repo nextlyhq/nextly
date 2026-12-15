@@ -106,7 +106,9 @@ export {
 export {
   DocumentDetailsBody,
   useDocumentDetails,
+  useDocumentViewUnsaved,
   type DocumentDetails,
+  type DocumentViewUnsaved,
 } from "../components/features/entries/EntryForm/DocumentViewBody";
 
 /**

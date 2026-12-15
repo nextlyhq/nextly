@@ -19,8 +19,16 @@ const sdk = vi.hoisted(() => ({
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useDocumentDetails: () => sdk.details,
   usePlaceTabs: () => sdk.tabs,
-  DocumentDetailsBody: ({ tabs }: { tabs: { id: string }[] }) => (
-    <p data-testid="body">{tabs.map(tab => tab.id).join(",")}</p>
+  DocumentDetailsBody: ({
+    tabs,
+    unsaved,
+  }: {
+    tabs: { id: string }[];
+    unsaved?: { path: string; value: unknown };
+  }) => (
+    <p data-testid="body" data-unsaved={JSON.stringify(unsaved ?? null)}>
+      {tabs.map(tab => tab.id).join(",")}
+    </p>
   ),
 }));
 vi.mock("../page-settings/settings-dialog", () => ({
@@ -140,5 +148,18 @@ describe("a page's Details in the editor", () => {
     render(<PageDetails place={null} fieldName="layout" />);
 
     expect(screen.getByTestId("body").textContent).toBe("acme.campaign,code");
+  });
+
+  it("hands Details the blocks as the canvas holds them, for its tabs to read", () => {
+    const design = { formatVersion: 1, kind: "page", nodes: [{ id: "a" }] };
+    render(
+      <PageDetails
+        place={{ tabProps: { design } } as never}
+        fieldName="layout"
+      />
+    );
+    expect(
+      JSON.parse(screen.getByTestId("body").dataset.unsaved ?? "null")
+    ).toEqual({ path: "layout", value: design });
   });
 });
