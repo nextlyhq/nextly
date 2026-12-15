@@ -63,6 +63,28 @@ export const GAP_WORDS = {
   gapBetweenColumns: "Gap between columns",
 } as const;
 
+/** How many blocks the gap's override line names before counting the rest. */
+const OVERRIDES_NAMED = 3;
+
+/**
+ * Said beside a container's gap where blocks inside it have a margin of their
+ * own, which wins over the gap, so the gap does not reach them: "Heading has
+ * its own margin, which overrides this gap." Three blocks are named, then the
+ * rest are counted.
+ */
+export function ownMarginOverridesGap(names: readonly string[]): string {
+  const named = names.slice(0, OVERRIDES_NAMED);
+  const rest = names.length - named.length;
+  const listed = rest > 0 ? [...named, `${String(rest)} more`] : named;
+  const who =
+    listed.length === 1
+      ? (listed[0] ?? "")
+      : `${listed.slice(0, -1).join(", ")} and ${listed.at(-1) ?? ""}`;
+  return names.length === 1
+    ? `${who} has its own margin, which overrides this gap.`
+    : `${who} have their own margins, which override this gap.`;
+}
+
 /** A block's size, set in one place. */
 export const SIZE_WORDS = {
   width: "Width",
