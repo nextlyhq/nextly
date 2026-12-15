@@ -217,6 +217,16 @@ function reportOf(...items: Record<string, unknown>[]): void {
   };
 }
 
+/** One page with two missing fields: a heading's text, then a card's title. */
+function twoRowsOn(documentId: string): Record<string, unknown> {
+  const item = rowItem({ kind: "collection", slug: "pages", documentId });
+  const [row] = item.rows as Array<Record<string, unknown>>;
+  return {
+    ...item,
+    rows: [row, { ...row, nodeId: "n2", prop: "title", propLabel: "Title" }],
+  };
+}
+
 /** The table row of the document titled `title`. */
 const tableRow = (title: string): HTMLElement =>
   screen.getByText(title).closest("tr") as HTMLElement;
@@ -351,6 +361,90 @@ describe("each row of the Missing fields page", () => {
     expect(tableRow("About us").textContent).toContain("In the fr version");
     expect(row.queryByRole("link", { name: /^Pick another field/ })).toBeNull();
     expect(row.queryByRole("button", { name: /^Disconnect/ })).toBeNull();
+  });
+
+  it("shows that nothing is missing once its last row is disconnected", async () => {
+    reportOf(rowItem({ kind: "collection", slug: "pages", documentId: "p1" }));
+    render(<BindingsToFixPage />);
+    fireEvent.click(screen.getByRole("button", { name: /^Disconnect/ }));
+    // Not an empty table: the whole report was on screen, and nothing is left.
+    expect(await screen.findByText("All fields connected")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("hands focus to the next row once a row goes, and to the heading after the last", async () => {
+    reportOf(twoRowsOn("p1"));
+    render(<BindingsToFixPage />);
+    const [first] = screen.getAllByRole("button", { name: /^Disconnect/ });
+    first!.focus();
+    fireEvent.click(first!);
+    // The next row's first action: its way into the editor.
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toMatch(
+        /^Open .* in the editor$/
+      )
+    );
+    expect(screen.getAllByRole("button", { name: /^Disconnect/ })).toHaveLength(
+      1
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Disconnect/ }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: "Missing fields" })
+      )
+    );
+  });
+
+  it("disconnects one row of a page at a time, so the second write never meets the first", async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    answerWrite = body =>
+      body.dryRun === true
+        ? new Promise(resolve => {
+            finish = () =>
+              resolve({
+                message: "",
+                item: { refusals: [], fingerprint: "fp-1" },
+              });
+          })
+        : { message: "", item: { refusals: [], fingerprint: "fp-2" } };
+    reportOf(twoRowsOn("p1"));
+    render(<BindingsToFixPage />);
+    const [first, second] = screen.getAllByRole("button", {
+      name: /^Disconnect/,
+    });
+    fireEvent.click(first!);
+    // While the first is written, the same page's other row waits.
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect((second as HTMLButtonElement).disabled).toBe(true);
+    finish(undefined);
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: /^Disconnect/,
+          }) as HTMLButtonElement
+        ).disabled
+      ).toBe(false)
+    );
+  });
+
+  it("keeps a row's refusal when the report drops a row listed before it", async () => {
+    answerWrite = body =>
+      (body.action as { nodeId?: string }).nodeId === "n2"
+        ? {
+            message: "",
+            item: { refusals: ["This page is locked."], fingerprint: "fp-1" },
+          }
+        : { message: "", item: { refusals: [], fingerprint: "fp-1" } };
+    reportOf(twoRowsOn("p1"));
+    const view = render(<BindingsToFixPage />);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Disconnect/ })[1]!);
+    expect(await screen.findByText("This page is locked.")).toBeTruthy();
+    // The report read again, without the first row: the second's words stay.
+    const [, kept] = twoRowsOn("p1").rows as unknown[];
+    reportOf({ ...twoRowsOn("p1"), rows: [kept] });
+    view.rerender(<BindingsToFixPage />);
+    expect(screen.getByText("This page is locked.")).toBeTruthy();
   });
 
   it("offers no Pick for a setting the block no longer has, and still Disconnect", () => {

@@ -766,7 +766,10 @@ function ChipWithMenu({
               ref={chipRef}
               {...chip}
               menu
-              data-setting-item={canChange ? FIELD_PICKER_ITEM : undefined}
+              // Marked only where an ask can open it, as its listener above.
+              data-setting-item={
+                canChange && !chip.disabled ? FIELD_PICKER_ITEM : undefined
+              }
             />
           </DropdownMenuTrigger>
         </PopoverAnchor>

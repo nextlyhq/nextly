@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The admin's read of the "Bindings to fix" report, and where each document
+ * The admin's read of the "Missing fields" report, and where each document
  * and binding opens in the editor.
  *
  * @module admin/bindings-report/client

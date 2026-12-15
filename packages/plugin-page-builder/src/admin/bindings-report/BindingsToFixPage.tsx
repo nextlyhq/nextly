@@ -24,7 +24,7 @@ import { CONNECT_WORDS } from "@nextlyhq/builder";
 import { Button, navigateTo } from "@nextlyhq/plugin-sdk/admin";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
 import { AlertTriangle, ArrowRight } from "lucide-react";
-import { useEffect, useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 
 import type {
   BindingsToFixItem,
@@ -64,13 +64,47 @@ const PLACE_LABEL: Readonly<Record<string, string>> = {
   singles: "Single",
 };
 
-/** A row's key, the same wherever the page names it. */
-function rowKeyOf(
-  item: BindingsToFixItem,
-  row: BindingsToFixRow,
-  index: number
-): string {
-  return `${item.documentKey}:${row.blocksField ?? ""}:${row.locale ?? ""}:${row.nodeId}:${row.prop}:${String(index)}`;
+/**
+ * A row's key, by the binding it lists rather than its place in the list, so
+ * a row the report drops leaves the others' state (a refusal said under one)
+ * where it was.
+ */
+function rowKeyOf(item: BindingsToFixItem, row: BindingsToFixRow): string {
+  return `${item.documentKey}:${row.blocksField ?? ""}:${row.locale ?? ""}:${row.nodeId}:${row.prop}`;
+}
+
+/** One row of the table, with its key. */
+interface KeyedRow {
+  readonly item: BindingsToFixItem;
+  readonly row: BindingsToFixRow;
+  readonly key: string;
+}
+
+/**
+ * Each row of `items` with its key, counted on where two rows list the same
+ * binding (as a repeated read could), so no key is drawn twice.
+ */
+function keyedRows(items: readonly BindingsToFixItem[]): KeyedRow[] {
+  const seen = new Map<string, number>();
+  return items.flatMap(item =>
+    item.rows.map(row => {
+      const base = rowKeyOf(item, row);
+      const count = seen.get(base) ?? 0;
+      seen.set(base, count + 1);
+      return {
+        item,
+        row,
+        key: count === 0 ? base : `${base}#${String(count)}`,
+      };
+    })
+  );
+}
+
+/** The first action of a row, where focus goes once the row beside it goes. */
+function firstActionOf(row: Element | null | undefined): HTMLElement | null {
+  return (
+    row?.querySelector<HTMLElement>("a[href], button:not([disabled])") ?? null
+  );
 }
 
 /** A refused write's own words, or a plain fallback. */
@@ -90,30 +124,53 @@ type DisconnectState =
 function BindingRow({
   item,
   row,
+  held,
+  onWorking,
   onDisconnected,
 }: {
   item: BindingsToFixItem;
   row: BindingsToFixRow;
-  /** Called once the row's connection is removed. */
-  onDisconnected: () => void;
+  /** Another row of the same document is being disconnected. */
+  held: boolean;
+  /** Told when this row's Disconnect starts and ends. */
+  onWorking: (working: boolean) => void;
+  /**
+   * Called once the row's connection is removed, with where focus goes:
+   * the next row's first action, else the one before, else nowhere here.
+   */
+  onDisconnected: (focusNext: HTMLElement | null) => void;
 }): JSX.Element {
   const href = editorAddressOf(item, row);
   const pickHref = pickAddressOf(item, row);
   const request = disconnectRequestOf(item, row);
   const [state, setState] = useState<DisconnectState>({ kind: "idle" });
+  const own = useRef<HTMLTableRowElement>(null);
   const disconnect = (): void => {
     if (request === undefined) return;
     setState({ kind: "working" });
+    onWorking(true);
+    const refused = (reason: string): void => {
+      onWorking(false);
+      setState({ kind: "refused", reason });
+    };
     disconnectRow(request).then(
       refusal => {
-        if (refusal === undefined) onDisconnected();
-        else setState({ kind: "refused", reason: refusal });
+        if (refusal !== undefined) {
+          refused(refusal);
+          return;
+        }
+        onWorking(false);
+        const element = own.current;
+        onDisconnected(
+          firstActionOf(element?.nextElementSibling) ??
+            firstActionOf(element?.previousElementSibling)
+        );
       },
-      (error: unknown) => setState({ kind: "refused", reason: reasonOf(error) })
+      (error: unknown) => refused(reasonOf(error))
     );
   };
   return (
-    <tr className="border-b border-border last:border-b-0">
+    <tr ref={own} className="border-b border-border last:border-b-0">
       <td className="px-4 py-3.5 align-top">
         <div className="font-medium text-foreground">{item.title}</div>
         <span className="mt-1.5 inline-block rounded-md border border-border px-2 py-px text-xs text-muted-foreground">
@@ -181,7 +238,9 @@ function BindingRow({
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={state.kind === "working"}
+                // One write to a page at a time: the next row's dry run
+                // reads the page the first one wrote.
+                disabled={state.kind === "working" || held}
                 aria-label={`${CONNECT_WORDS.disconnect} ${whereBound(row)} on ${item.title}`}
                 onClick={disconnect}
               >
@@ -205,15 +264,22 @@ function BindingRow({
 
 /** The table of the bindings in one place, or every place. */
 function BindingsTable({
-  items,
-  gone,
+  rows,
   onDisconnected,
 }: {
-  items: readonly BindingsToFixItem[];
-  /** The rows disconnected here, left out until the report drops them. */
-  gone: ReadonlySet<string>;
-  onDisconnected: (key: string) => void;
+  /** The rows shown: those of the report not disconnected here. */
+  rows: readonly KeyedRow[];
+  onDisconnected: (key: string, focusNext: HTMLElement | null) => void;
 }): JSX.Element {
+  // The documents a row is being disconnected on, whose other rows wait.
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  const working = (document: string, on: boolean): void =>
+    setBusy(current => {
+      const next = new Set(current);
+      if (on) next.add(document);
+      else next.delete(document);
+      return next;
+    });
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-card">
       <table className="w-full border-collapse text-sm">
@@ -237,20 +303,28 @@ function BindingsTable({
           </tr>
         </thead>
         <tbody>
-          {items.flatMap(item =>
-            item.rows.flatMap((row, index) => {
-              const key = rowKeyOf(item, row, index);
-              return gone.has(key)
-                ? []
-                : [
-                    <BindingRow
-                      key={key}
-                      item={item}
-                      row={row}
-                      onDisconnected={() => onDisconnected(key)}
-                    />,
-                  ];
-            })
+          {rows.length === 0 ? (
+            // Every row here was disconnected; the report's next check
+            // brings the rest of the list, or says nothing is left.
+            <tr>
+              <td
+                colSpan={5}
+                className="px-4 py-8 text-center text-sm text-muted-foreground"
+              >
+                Nothing left to fix on this list.
+              </td>
+            </tr>
+          ) : (
+            rows.map(({ item, row, key }) => (
+              <BindingRow
+                key={key}
+                item={item}
+                row={row}
+                held={busy.has(item.documentKey)}
+                onWorking={on => working(item.documentKey, on)}
+                onDisconnected={next => onDisconnected(key, next)}
+              />
+            ))
           )}
         </tbody>
       </table>
@@ -347,7 +421,7 @@ function ReportBody({
   onPlace: (place: string) => void;
   onPage: (page: number) => void;
   gone: ReadonlySet<string>;
-  onDisconnected: (key: string) => void;
+  onDisconnected: (key: string, focusNext: HTMLElement | null) => void;
 }): JSX.Element {
   const meta = report.data?.meta;
   if (report.pending && report.data === undefined) {
@@ -374,6 +448,19 @@ function ReportBody({
     ) : (
       <NotCheckedYet checking={meta.checking} />
     );
+  }
+  const shown = keyedRows(report.data?.items ?? []).filter(
+    each => !gone.has(each.key)
+  );
+  // The whole report was on screen and every row of it is disconnected:
+  // nothing is left, as a finished check would say.
+  if (
+    shown.length === 0 &&
+    gone.size > 0 &&
+    place === "all" &&
+    meta.totalPages <= 1
+  ) {
+    return <AllFit />;
   }
   const places = PLACES.filter(entry => (meta.byPlace[entry.value] ?? 0) > 0);
   return (
@@ -409,11 +496,7 @@ function ReportBody({
           >
             {value === place ? (
               <>
-                <BindingsTable
-                  items={report.data?.items ?? []}
-                  gone={gone}
-                  onDisconnected={onDisconnected}
-                />
+                <BindingsTable rows={shown} onDisconnected={onDisconnected} />
                 {meta.totalPages > 1 ? (
                   <Pager
                     page={page}
@@ -439,6 +522,16 @@ export function BindingsToFixPage(): JSX.Element {
   // itself and says it was done.
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
   const [disconnected, setDisconnected] = useState(false);
+  // Where focus goes once a disconnected row is gone: the next row's first
+  // action, else the heading, never the page's body.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusAfter = useRef<HTMLElement | null | undefined>(undefined);
+  useEffect(() => {
+    const next = focusAfter.current;
+    if (next === undefined) return;
+    focusAfter.current = undefined;
+    (next !== null && next.isConnected ? next : heading.current)?.focus();
+  }, [gone]);
   const report = useBindingsToFix({
     ...(place === "all" ? {} : { place }),
     page,
@@ -464,7 +557,12 @@ export function BindingsToFixPage(): JSX.Element {
       <PageBuilderBreadcrumb page="Missing fields" />
       <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">
+          <h1
+            ref={heading}
+            // Reached by focus only, once the last row it was in goes.
+            tabIndex={-1}
+            className="text-xl font-semibold tracking-tight outline-none"
+          >
             Missing fields
           </h1>
           {/* One sentence: what visitors see instead is each row's own
@@ -499,7 +597,8 @@ export function BindingsToFixPage(): JSX.Element {
         }}
         onPage={setPage}
         gone={gone}
-        onDisconnected={key => {
+        onDisconnected={(key, next) => {
+          focusAfter.current = next;
           setGone(current => new Set(current).add(key));
           setDisconnected(true);
           report.refetch();
