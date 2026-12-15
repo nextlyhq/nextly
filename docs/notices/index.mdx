@@ -75,6 +75,7 @@ Each switch starts at the kind's default and saves at once, for that person only
 | Webhook disabled                                               | on         | always, at once            |
 | Plugin event abandoned                                         | on         | off; at most hourly if on  |
 | Scheduled work isn't running (critical)                        | on         | off; at once if on         |
+| Translations out of date                                       | on         | on, daily summary          |
 | Email isn't sending (critical)                                 | always     | can't email this one       |
 | API key expiring, Someone took over your edit, Invite accepted | on         | can't email this one       |
 
@@ -366,6 +367,34 @@ account has been deleted.
 Neither can be emailed yet: your notification settings say "can't email this one" for both.
 Saving, publishing or deleting something yourself shows a toast, as before, and never adds anything
 to your Inbox.
+
+### Who is told a translation is out of date
+
+When a change to a document leaves one of its translations out of date, the people who wrote that
+translation get a For you item, “About us” needs Urdu updated after the English change, linked to
+the document in that language. "The people who wrote it" means each person whose text in that
+language the change left behind, and only while they may still edit the document in that language.
+Text written by an import, an API key or before this release tells nobody, so a language nobody has
+written yet tells nobody. The translations list still shows "out of date" to everyone.
+
+- Only a change that goes live counts: publishing, or saving a document that has no draft and
+  published states. Saving a draft, including one of a document never published, tells nobody,
+  and neither does **Keep current**. The person who made the change is not told of it, nor is
+  the owner of the API key it was made with.
+- One item per person, document and language. A later change of the text you translated replaces
+  it: back at the top, unread. Saving it again unchanged changes nothing, and a change to text
+  someone else translated leaves your item as it was.
+- When the language has nothing out of date any more, because its text was updated or kept with
+  **Keep current**, the item is marked read for everyone who has it.
+- Publishing several languages at once (**Publish all languages**, or a save to every language)
+  gives you one item per language you translated, naming the first changed language in the order
+  of your site's languages, the default first.
+- The document is named as you may read it when you open your Inbox: by its title in the language
+  that changed if you may read that, otherwise by its title in your language. If you may no longer
+  read it in your language, the item names nothing, and once the document is deleted the item says
+  so.
+
+Its email goes as a daily summary.
 
 ### Done
 
