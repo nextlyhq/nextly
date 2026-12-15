@@ -207,7 +207,6 @@ export function InsertPanel({
   summoned,
   onSummoned,
   summonedTab,
-  firstStep,
   // What it offers, and where: the sources the offers are judged from.
   ...offerInputs
 }: InsertPanelProps): React.JSX.Element {
@@ -445,7 +444,7 @@ export function InsertPanel({
             tab={tab}
             query={query}
             library={library}
-            firstStep={firstStep}
+            firstStep={offerInputs.firstStep}
           />
         </CommandEmpty>
         {groups.map(group => (

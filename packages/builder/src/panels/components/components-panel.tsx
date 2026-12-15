@@ -359,7 +359,6 @@ export function ComponentsPanel({
   onInsert,
   onEditComponent,
   mayCreate = false,
-  firstStep,
   ...given
 }: ComponentsPanelProps): React.JSX.Element {
   const { catalog, rest, announcement, offers, blockSource, insert } =
@@ -465,7 +464,7 @@ export function ComponentsPanel({
           <EmptyComponents
             withheld={withheld}
             mayCreate={mayCreate}
-            firstStep={firstStep}
+            firstStep={given.firstStep}
           />
         }
       >
