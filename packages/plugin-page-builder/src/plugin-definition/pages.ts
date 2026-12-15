@@ -567,18 +567,39 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       ? `The collection "${collection}" is localized, and a localized collection's entries cannot be served under a template address yet.`
       : null;
   };
+  // The stored template addresses, or null where the database lacks a
+  // column of the templates collection that a newer release added. A start
+  // must not stop on that: a development start adds the column only once
+  // every plugin's `onReady` has run, so a start stopped here never reaches
+  // that step, and every start after it stops the same way. The addresses
+  // declared in code are still checked; the comparison with the stored ones
+  // and the passes wait for the next start.
+  const storedAddressesUnlessBehind = async (
+    storedAtStart: () => Promise<ReadonlyMap<string, string>>
+  ): Promise<ReadonlyMap<string, string> | null> => {
+    try {
+      return await storedAtStart();
+    } catch (error) {
+      const behind = notMigratedIn(error);
+      if (behind === null) throw error;
+      ctx.logger.warn(
+        `[page-builder] the template addresses set in the admin were not checked at this start, because the database is behind the code: ${behind.message} In development, \`nextly db:sync\` adds what is missing, and a development start adds it itself once this start finishes; in production, \`nextly migrate\` does. The addresses given in code were checked; pages and entries keep the addresses they hold, and the stored ones are checked at the next start.`
+      );
+      return null;
+    }
+  };
   const checkTemplateAddresses = async (
     storedAtStart: () => Promise<ReadonlyMap<string, string>>
-  ) => {
+  ): Promise<boolean> => {
     const own = new Set(Object.values(ctx.self.collections));
     const problems: string[] = [];
     // An address declared in code is compared with every other
     // collection's stored one: two collections may not share one. A
     // collection promoted into code taking over its own stored address
     // is no clash.
-    const stored = await storedAtStart();
+    const stored = await storedAddressesUnlessBehind(storedAtStart);
     for (const [collection, address] of declaredPaths) {
-      for (const [other, held] of stored) {
+      for (const [other, held] of stored ?? []) {
         if (held === address && other !== collection) {
           problems.push(
             `"${collection}" is given the address "${address}" in code, which the collection "${other}" is already served at, set on its template in the admin. Each collection needs an address of its own: change one of them.`
@@ -595,6 +616,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
         `[page-builder] templates.addresses cannot be used: ${problems.join(" ")}`
       );
     }
+    return stored !== null;
   };
   // Where the start-up passes record that the store is settled.
   const startMarks = startMarkStore(ctx.db, ctx.dialect);
@@ -767,13 +789,15 @@ export async function startAddressClaims(
   // refuses to start, naming it: checked once every plugin's
   // collections are registered.
   const addressStart = state.beginAddressStart?.() ?? null;
-  await addressStart?.check();
+  // False where the database lacks a newer column of the templates the
+  // passes read: they wait for the next start, as the check said.
+  const passesMayRun = (await addressStart?.check()) ?? false;
   // Existing pages' addresses, claimed in the background, then the
   // entries' under their collections' addresses, pages first, unless
   // nothing they follow from changed since the last start that settled
   // them (see `runAddressStartup`): the passes never throw, and a boot
   // is not held for them.
-  if (addressStart !== null) {
+  if (addressStart !== null && passesMayRun) {
     // Not awaited, so the boot is not held; the address listing joins it
     // instead (see the content address service), which is also how a
     // test waits for it.
@@ -847,4 +871,21 @@ export function routesForPages(
     // that collection's forms and no other.
     pageCollection: pageCollectionRoute(),
   };
+}
+
+/**
+ * The "not migrated" error in `error` or its causes, or null. Read
+ * structurally (`NextlyError.isCode`), as an error crossing a package
+ * boundary is another module's instance.
+ */
+function notMigratedIn(error: unknown): NextlyError | null {
+  let current: unknown = error;
+  for (let depth = 0; depth < 8 && current !== undefined; depth += 1) {
+    if (NextlyError.isCode(current, "ENTITY_NOT_MIGRATED")) return current;
+    current =
+      current instanceof Error
+        ? (current as Error & { cause?: unknown }).cause
+        : undefined;
+  }
+  return null;
 }

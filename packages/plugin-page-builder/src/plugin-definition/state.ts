@@ -66,7 +66,13 @@ import { fontCatalogueParts, type PageBuilderOptions } from "./options";
  * the passes it leaves running.
  */
 export interface AddressStart {
-  readonly check: () => Promise<void>;
+  /**
+   * Refuses the start over an address the code gives that cannot be served.
+   * Answers whether the passes may run: false where the stored template
+   * addresses could not be read because the database lacks a newer column
+   * (said in the log), since the passes read the same rows.
+   */
+  readonly check: () => Promise<boolean>;
   readonly passes: () => Promise<void>;
 }
 
