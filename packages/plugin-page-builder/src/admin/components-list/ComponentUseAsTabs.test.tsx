@@ -146,6 +146,20 @@ describe("the Components list's tabs", () => {
     );
   });
 
+  it("leads back to the unfiltered list from a tab, dropping only the where", async () => {
+    const user = userEvent.setup();
+    at(
+      `?sort=title&where=${encodeURIComponent(JSON.stringify(componentTabWhere("headers")))}`
+    );
+    renderTabs();
+    await user.click(await screen.findByRole("link", { name: "All, 7" }));
+    // The SDK's navigation moves on a changed query alone, so the list
+    // reads the address without its filter.
+    expect(navigateTo).toHaveBeenLastCalledWith(
+      "/admin/collections/components?sort=title"
+    );
+  });
+
   it("draws the tabs without numbers while the counts can't be read", async () => {
     fetchMock.mockImplementation(
       async () => new Response("{}", { status: 500 })

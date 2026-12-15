@@ -144,8 +144,9 @@ test.describe("a site that draws its header and footer in code", () => {
     // The Pages panel: nothing about headers and footers, as on every site
     // (headers and footers are listed in Components).
     await railButton(page, "Pages").click();
+    // The control: the panel is drawn, its Pages group heading with it.
     await expect(
-      page.getByRole("region", { name: "Pages", exact: true })
+      page.getByRole("button", { name: /^Pages, \d+$/ })
     ).toBeVisible();
     await expect
       .soft(page.getByRole("region", { name: "Header & footer" }))

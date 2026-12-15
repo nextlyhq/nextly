@@ -128,6 +128,14 @@ test("lists headers, footers and the rest under All, Headers, Footers and Other,
     await expect(row(page, listed)).toBeVisible();
     for (const title of left) await expect(row(page, title)).toHaveCount(0);
   }
+
+  // All again: the filter leaves the address, and every one is listed.
+  await openTab(page, "All");
+  await expect(page).not.toHaveURL(/[?&]where=/);
+  await page.getByPlaceholder("Search Components...").fill(STAMP);
+  for (const title of [HEADER, FOOTER, ANYWHERE]) {
+    await expect(row(page, title)).toBeVisible();
+  }
 });
 
 test("marks the site's default header Site default on the Headers tab", async ({
