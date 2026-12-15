@@ -35,6 +35,7 @@ import {
   VisitorUnreadableProvider,
 } from "@nextlyhq/builder/shell";
 import { useDocumentIdentity } from "@nextlyhq/plugin-sdk/admin";
+import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { useEffect, useMemo, useState, type JSX } from "react";
 import {
   useFormState,
@@ -785,10 +786,12 @@ function EditorBody<TFieldValues extends FieldValues>({
   // sizes among them.
   const goTo = useGoToPlaces(view, siteAsk);
   // "Manage fonts…", from Design and the inspector alike: the site's
-  // Settings on Fonts.
+  // Settings on Fonts for those its Fonts tab is shown to, and the
+  // read-only Fonts screen over Design for those who may only read it.
+  const mayChangeDesign = useCan("update-site-style");
   const manageFonts = useMemo(
-    () => manageFontsOf(panels.requestPanel, siteAsk),
-    [panels.requestPanel, siteAsk]
+    () => manageFontsOf(panels.requestPanel, siteAsk, mayChangeDesign),
+    [panels.requestPanel, siteAsk, mayChangeDesign]
   );
   // The stored entry this field's document is, which Save as section and
   // Turn into component name, so the CSS it holds is no change to either.
