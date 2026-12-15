@@ -30,6 +30,7 @@ import {
   FormOutline,
   GenericOutline,
   HistoryOutline,
+  ENTRY_LIST_HEAD_ACTIONS,
   ListOutline,
   MediaOutline,
 } from "./outlines";
@@ -135,7 +136,12 @@ export function ScreenOutlineFor({
     case "dashboard":
       return <DashboardOutline />;
     case "list":
-      return <ListOutline list={addressParts(pathname)[1]} />;
+      return (
+        <ListOutline
+          list={addressParts(pathname)[1]}
+          actions={ENTRY_LIST_HEAD_ACTIONS}
+        />
+      );
     case "entry-editor":
     case "entry-creator":
     case "single-editor":

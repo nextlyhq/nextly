@@ -26,7 +26,10 @@ import type { JSX } from "react";
 
 import { Code, Plus } from "@admin/components/icons";
 import { Breadcrumbs } from "@admin/components/shared";
-import { ListOutline } from "@admin/components/shared/loading-frame/outlines";
+import {
+  ENTRY_LIST_HEAD_ACTIONS,
+  ListOutline,
+} from "@admin/components/shared/loading-frame/outlines";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { TargetSlot } from "@admin/components/shared/target-slot";
 import { usePlaceContributions } from "@admin/components/shared/target-slot/usePlaceContributions";
@@ -43,12 +46,14 @@ import {
 } from "@admin/hooks/queries";
 import { useCollection } from "@admin/hooks/queries/useCollections";
 import { useCan } from "@admin/hooks/useCan";
+import { useCollectionTrailRoot } from "@admin/hooks/useCollectionTrailRoot";
 import { useDefaultLanguageAsksTranslationStatus } from "@admin/hooks/useCanRequest";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
 import { useEntryListShortcuts } from "@admin/hooks/useKeyboardShortcuts";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import { useSearchParams } from "@admin/hooks/useSearchParams";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import { labelInSentence } from "@admin/lib/collection-label";
 import type { ListResponse } from "@admin/lib/api/response-types";
 import { revsFor } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
@@ -161,6 +166,13 @@ function toTablePaginationState(
 // ============================================================================
 // Component
 // ============================================================================
+
+/**
+ * The Columns menu's name for the header's API button, which the reader turns
+ * on there and which is remembered with their columns. Not a column name any
+ * field can take: fields are named in letters, digits and underscores.
+ */
+const API_BUTTON_OPTION = "api-button";
 
 /** The list's order until the person or their link chooses one: newest entries first. */
 const DEFAULT_SORT = "-createdAt";
@@ -608,11 +620,30 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
    * the underlying hook directly, which left the entry list with its own
    * spelling of a question the shared one already answers.
    */
-  const columnsControl = useListColumns<Record<string, unknown>>({
+  //
+  // The API button is offered there too, off until the reader turns it on:
+  // the address of a collection's API is a developer's, not an author's, and
+  // a reader who wants it keeps it, remembered with their columns.
+  const listColumns = useListColumns<Record<string, unknown>>({
     storageKey: collectionSlug,
-    columns: availableColumns.map(name => ({ name, header: name })),
+    columns: [...availableColumns, API_BUTTON_OPTION].map(name => ({
+      name,
+      header: name,
+    })),
     defaultVisible: defaultVisibleColumns,
   });
+  const columnsControl = useMemo(
+    () => ({
+      ...listColumns,
+      options: [{ name: API_BUTTON_OPTION, label: "API button" }],
+    }),
+    [listColumns]
+  );
+  const showsApiButton = listColumns.isColumnVisible(API_BUTTON_OPTION);
+
+  // Where the list's trail starts: the plugin whose own menu entry holds the
+  // collection, else the dashboard.
+  const trailRoot = useCollectionTrailRoot(collectionSlug);
 
   // ---------------------------------------------------------------------------
   // Query Presets
@@ -936,7 +967,13 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
   // The list's outline while the collection loads: the same outline the frame
   // drew for this address, so nothing changes until the list itself arrives.
   if (collectionLoading) {
-    return <ListOutline framed={false} list={collectionSlug} />;
+    return (
+      <ListOutline
+        framed={false}
+        list={collectionSlug}
+        actions={ENTRY_LIST_HEAD_ACTIONS}
+      />
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -978,7 +1015,14 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
       <div className="mb-6 empty:hidden">
         <Breadcrumbs
           items={[
-            { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
+            trailRoot === undefined
+              ? { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true }
+              : {
+                  label: trailRoot.label,
+                  ...(trailRoot.href === undefined
+                    ? {}
+                    : { href: trailRoot.href }),
+                },
             { label: labels.plural },
           ]}
         />
@@ -1021,26 +1065,37 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
                 }
                 actions={
                   <div className="flex items-center gap-2 w-full sm:w-auto">
-                    <Button
-                      variant="outline"
-                      onClick={handleApiPlaygroundClick}
-                      className="flex-1 sm:flex-initial hover-unified"
-                    >
-                      <Code className="h-4 w-4" />
-                      API
-                    </Button>
-                    {/* Machine-created collections (disableCreate) never offer "New" —
-                        a hand-typed entry there would be fiction, not data — and nor
-                        does a collection the caller may not create in. */}
-                    {createAllowed && (
+                    {showsApiButton && (
                       <Button
-                        onClick={handleCreateClick}
+                        variant="outline"
+                        onClick={handleApiPlaygroundClick}
                         className="flex-1 sm:flex-initial hover-unified"
                       >
-                        <Plus className="h-4 w-4" />
-                        New {labels.singular}
+                        <Code className="h-4 w-4" />
+                        API
                       </Button>
                     )}
+                    {/* The actions beside the title, where a plugin's block may
+                        stand beside the New button or take its place. */}
+                    <TargetSlot
+                      place="collection.list.actions"
+                      context={placeContext}
+                      builtIns={{
+                        // Machine-created collections (disableCreate) never
+                        // offer "New" (a hand-typed entry there would be
+                        // fiction, not data), and nor does a collection the
+                        // caller may not create in.
+                        create: createAllowed ? (
+                          <Button
+                            onClick={handleCreateClick}
+                            className="flex-1 sm:flex-initial hover-unified"
+                          >
+                            <Plus className="h-4 w-4" />
+                            New {labelInSentence(labels.singular)}
+                          </Button>
+                        ) : null,
+                      }}
+                    />
                   </div>
                 }
               />

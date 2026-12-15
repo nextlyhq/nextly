@@ -2,7 +2,8 @@
 
 /**
  * The trail an open document puts in the admin's top bar: Content, then its
- * collection's list or Singles, then the document.
+ * collection's list or Singles, then the document. A collection a plugin
+ * lists in its own menu entry starts at that entry instead, as its list does.
  *
  * Built here, by the editor, rather than by the top bar from the route: the
  * editor is what knows the collection's labels and the title as it is typed,
@@ -19,6 +20,9 @@ import {
   type HeaderTrailValue,
 } from "@admin/components/layout/header/HeaderTrail";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
+import { useCollectionTrailRoot } from "@admin/hooks/useCollectionTrailRoot";
+import { labelInSentence } from "@admin/lib/collection-label";
+import type { TrailRoot } from "@admin/lib/navigation/collection-trail-root";
 
 import { UNTITLED } from "../entry-title";
 
@@ -49,7 +53,10 @@ type DocumentTrailInput =
  * document yet; one with no readable title is "Untitled", as its title field
  * says.
  */
-function documentTrail(input: DocumentTrailInput): HeaderTrailValue {
+function documentTrail(
+  input: DocumentTrailInput,
+  root: TrailRoot | undefined
+): HeaderTrailValue {
   const title = readableTitleText(input.title);
   if (input.kind === "single") {
     return {
@@ -62,7 +69,12 @@ function documentTrail(input: DocumentTrailInput): HeaderTrailValue {
   }
   return {
     steps: [
-      { label: "Content", href: ROUTES.CONTENT },
+      root === undefined
+        ? { label: "Content", href: ROUTES.CONTENT }
+        : {
+            label: root.label,
+            ...(root.href === undefined ? {} : { href: root.href }),
+          },
       {
         label: input.pluralLabel,
         href: buildRoute(ROUTES.COLLECTION_ENTRIES, {
@@ -72,7 +84,7 @@ function documentTrail(input: DocumentTrailInput): HeaderTrailValue {
     ],
     current:
       input.mode === "create"
-        ? `New ${input.singularLabel}`
+        ? `New ${labelInSentence(input.singularLabel)}`
         : (title ?? UNTITLED),
   };
 }
@@ -101,6 +113,9 @@ export function DocumentTrail({
   ...input
 }: DocumentTrailProps): null {
   const title: unknown = useWatch({ control, name: titleName });
-  useHeaderTrail({ ...documentTrail({ ...input, title }), compact });
+  const root = useCollectionTrailRoot(
+    input.kind === "entry" ? input.collectionSlug : undefined
+  );
+  useHeaderTrail({ ...documentTrail({ ...input, title }, root), compact });
   return null;
 }

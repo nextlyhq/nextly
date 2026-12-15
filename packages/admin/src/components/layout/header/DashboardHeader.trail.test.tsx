@@ -18,8 +18,11 @@ import {
   type DocumentTrailProps,
 } from "@admin/components/features/entries/EntryForm/DocumentTrail";
 
+// The plugins the admin lists, set per case.
+const branding = vi.hoisted(() => ({ plugins: [] as unknown[] }));
+
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
-  useBranding: () => ({ plugins: [] }),
+  useBranding: () => ({ plugins: branding.plugins }),
   useBrandingStatus: () => ({
     isPending: false,
     isUnavailable: false,
@@ -28,7 +31,11 @@ vi.mock("@admin/context/providers/BrandingProvider", () => ({
 }));
 // Answered, so the controls beside the menu are settled and shown.
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
-  useCurrentUserPermissions: () => ({ isLoading: false }),
+  useCurrentUserPermissions: () => ({
+    isLoading: false,
+    capabilities: {},
+    hasPermission: () => true,
+  }),
 }));
 vi.mock("@admin/hooks/useDashboardUser", () => ({
   useDashboardUser: () => ({ user: null }),
@@ -138,10 +145,36 @@ describe("the top bar's trail", () => {
 
   it("calls a document being created New <singular>", () => {
     renderHeader(<Editor trail={{ ...ENTRY, mode: "create" }} title="" />);
-    expect(within(trail()).getByText("New Blog post")).toHaveAttribute(
+    expect(within(trail()).getByText("New blog post")).toHaveAttribute(
       "aria-current",
       "page"
     );
+  });
+
+  it("starts at the plugin whose own menu entry lists the collection, as its list does", () => {
+    branding.plugins = [
+      {
+        name: "@acme/builder",
+        placement: "standalone",
+        collections: ["posts"],
+        appearance: { label: "Site Builder" },
+        landing: "/admin/plugins/acme-builder/overview",
+      },
+    ];
+    try {
+      renderHeader(<Editor trail={ENTRY} title="Spring is here" />);
+      const links = within(trail()).getAllByRole("link");
+      expect(links.map(link => link.textContent)).toEqual([
+        "Site Builder",
+        "Blog posts",
+      ]);
+      expect(links[0]).toHaveAttribute(
+        "href",
+        "/admin/plugins/acme-builder/overview"
+      );
+    } finally {
+      branding.plugins = [];
+    }
   });
 
   it("calls a document with no title Untitled", () => {
