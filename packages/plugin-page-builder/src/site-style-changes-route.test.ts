@@ -358,3 +358,93 @@ describe("what a publish leaves live must still resolve", () => {
     expect(site.current().changes.pending).toEqual({});
   });
 });
+
+describe("what a publish leaves live must still resolve: text styles and long keys", () => {
+  const eyebrow = {
+    id: "eyebrow",
+    slug: "eyebrow",
+    label: "Eyebrow",
+    orderIndex: 0,
+    styles: { base: { fontWeight: 600 } },
+  };
+
+  it("refuses publishing a text style's removal while a live Default text row still follows it", async () => {
+    const live: DesignSections = {
+      tokens: { tokens: [], siteText: { h1: { textStyle: "eyebrow" } } },
+      fonts: null,
+      classes: [eyebrow],
+    };
+    // The row stops following it, then the style is removed: both wait.
+    const edited: DesignSections = {
+      tokens: { tokens: [], siteText: { h1: { fontSize: "48px" } } },
+      fonts: null,
+      classes: [],
+    };
+    const site = memoryStore({
+      sections: edited,
+      changes: draftedChanges(NO_DESIGN_CHANGES, {
+        before: live,
+        after: edited,
+        by: "ana",
+        at,
+      }),
+      rev: "1",
+    });
+    const onlyRemoval = sent(
+      designChangeList(edited, site.current().changes)
+    ).filter(change => change.key === "style:eyebrow");
+    await expect(
+      publishDesignChanges(
+        post({ changes: onlyRemoval }),
+        setupOf(site.store, "ana")
+      )
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    expect(site.writes).toHaveLength(0);
+    const both = sent(designChangeList(edited, site.current().changes));
+    await publishDesignChanges(
+      post({ changes: both }),
+      setupOf(site.store, "ana")
+    );
+    expect(site.current().changes.pending).toEqual({});
+  });
+
+  it("publishes a font face whose key holds a long character range", async () => {
+    const face = {
+      family: "Example",
+      weight: 400,
+      style: "normal",
+      unicodeRange: Array.from(
+        { length: 300 },
+        (_, at) => `U+${(0x4e00 + at).toString(16)}`
+      ).join(","),
+      src: [{ url: "/fonts/example.woff2", format: "woff2" }],
+    };
+    const before: DesignSections = {
+      tokens: { tokens: [] },
+      fonts: [],
+      classes: null,
+    };
+    const after: DesignSections = {
+      tokens: { tokens: [] },
+      fonts: [face],
+      classes: null,
+    };
+    const site = memoryStore({
+      sections: after,
+      changes: draftedChanges(NO_DESIGN_CHANGES, {
+        before,
+        after,
+        by: "ana",
+        at,
+      }),
+      rev: "1",
+    });
+    const listed = sent(designChangeList(after, site.current().changes));
+    expect(listed[0]?.key.length).toBeGreaterThan(300);
+    const response = await publishDesignChanges(
+      post({ changes: listed }),
+      setupOf(site.store, "ana")
+    );
+    expect(response.status).toBe(200);
+  });
+});

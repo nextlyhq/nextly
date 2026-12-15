@@ -36,6 +36,7 @@ import {
 import { z } from "nextly/zod";
 
 import { withVersionFrom } from "./document-version";
+import { SHARED_STYLE_IN_USE_CODE } from "./library-contract";
 import {
   invalidRequest,
   jsonBody,
@@ -61,8 +62,10 @@ import {
   type DesignSections,
   type StoredDesignChanges,
 } from "./site-style-drafts";
+import { configuredClassesOver } from "./site-style-record";
 import {
   DESIGN_CHANGES_WRITE_CONTEXT,
+  droppedSharedStyles,
   droppedVariables,
   readStoredSiteStyleVersioned,
   refuseDroppedSiteTextUses,
@@ -72,12 +75,18 @@ import {
   undefinedSharedStyleVariables,
   undefinedSharedStyleVariablesRefusal,
 } from "./site-style-storage";
+import { textStyleReasons } from "./site-text-uses";
 import { retryOnStale } from "./stale-retry";
 import { sameStoredValue } from "./stored-json";
 
+/** The longest design value key a request may name. */
+const DESIGN_VALUE_KEY_MAX = 8192;
+
 /** One listed change, by the mark the list showed (`DesignChangeMark`). */
 const Mark = z.strictObject({
-  key: z.string().min(3).max(300),
+  // A font face's key holds its whole character range, which the font
+  // pipeline accepts up to 4000 characters long.
+  key: z.string().min(3).max(DESIGN_VALUE_KEY_MAX),
   at: z.string().min(1).max(64),
   by: z.string().min(1).max(128).optional(),
 });
@@ -211,6 +220,45 @@ function refuseNewlyUnresolved(
     ),
     siteTokensOverCode(defaults, liveNext.tokens)
   );
+  refuseFollowedStylesDropped(defaults, liveNow, liveNext);
+}
+
+/**
+ * Refuse a publish that takes away a text style a live Default text row
+ * still follows: the row would fall back to its own values on every page.
+ * The same words the shared-style removal gives, naming each row.
+ */
+function refuseFollowedStylesDropped(
+  defaults: SiteStyleData | undefined,
+  liveNow: DesignSections,
+  liveNext: DesignSections
+): void {
+  const supplied = new Set(
+    configuredClassesOver(defaults, liveNext.tokens).map(entry => entry.id)
+  );
+  const dropped = droppedSharedStyles(
+    liveNow.classes,
+    liveNext.classes,
+    supplied
+  );
+  if (dropped.length === 0) return;
+  const named = designValues(liveNow);
+  const reasons = textStyleReasons(
+    dropped.map(id => ({
+      id,
+      name: designValueName(`style:${id}`, [named.get(`style:${id}`)]),
+    })),
+    siteTokensOverCode(defaults, liveNext.tokens)
+  );
+  if (reasons.length === 0) return;
+  throw NextlyError.validation({
+    errors: reasons.map(reason => ({
+      path: "classes",
+      code: SHARED_STYLE_IN_USE_CODE,
+      message: reason.message,
+    })),
+    logContext: { classIds: dropped },
+  });
 }
 
 /** Publish the listed changes, judged value by value against the Single now. */
