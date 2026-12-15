@@ -197,8 +197,10 @@ It uses the files a new Nextly project has:
 - the local file: `.env.local` if your project has one, otherwise `.env`;
 - `.env.example`, the file a project commits to say what it needs.
 
-A variable counts as set when `.env` or `.env.local` gives it a value. One that is set is left
-exactly as it is, and is not added to either file; the plan shows it as kept. A line that names a
+A variable counts as set when any env file Next.js reads gives it a value, in any mode: `.env`,
+`.env.local`, `.env.development`, `.env.production`, `.env.test`, or one of those with `.local`.
+One that is set is left exactly as it is, and is not added to either file, so an empty line can't
+shadow a value a mode's own file gives it; the plan shows it as kept, and where. A line that names a
 variable already, with or without a value, is never written again, and no other line of the file
 changes. The command only reads values to tell whether a variable has one, and never prints them.
 
@@ -231,7 +233,9 @@ the path it names in your project. It never overwrites a file:
 
 Nothing is written outside your project folder: a declaration naming a path that climbs out of it
 (`../x`) or an absolute one is refused, and a path that leads out through a link, or into `.git` or
-`node_modules`, is left for you to add by hand.
+`node_modules` (as named or through a link), is left for you to add by hand. So is an env file
+that is a link out of the project, and a `nextly.plugins.json` that is one stops the run before any
+file is written.
 
 ### The record of added files
 
