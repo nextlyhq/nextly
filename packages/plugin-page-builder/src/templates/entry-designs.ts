@@ -299,6 +299,40 @@ function alternateNamesCollection(): DesignShapeProblem {
   };
 }
 
+/**
+ * `data` for an update of the alternate `original` that names, as a version
+ * from before "Make it a template" does, the entry of its own collection the
+ * design once served: the same write with that entry left out and the
+ * alternate's collection kept, so restoring an earlier version of the design
+ * brings back its content and leaves the row the alternate it is now.
+ * Undefined for any other write, which the shape rules judge as it is: one
+ * naming another collection's entry is still refused.
+ */
+export function withAlternateKept(
+  original: Readonly<Record<string, unknown>> | null,
+  data: Readonly<Record<string, unknown>> | null
+): Record<string, unknown> | undefined {
+  if (original === null || data === null || !isAlternate(original)) {
+    return undefined;
+  }
+  const collection = original[TEMPLATE_ALTERNATE_OF_FIELD];
+  if (
+    !isEntryDesign(data) ||
+    data[TEMPLATE_ENTRY_COLLECTION_FIELD] !== collection ||
+    namesCollection(data)
+  ) {
+    return undefined;
+  }
+  const kept: Record<string, unknown> = { ...data };
+  for (const field of ENTRY_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(kept, field)) kept[field] = null;
+  }
+  if (Object.prototype.hasOwnProperty.call(kept, TEMPLATE_ALTERNATE_OF_FIELD)) {
+    kept[TEMPLATE_ALTERNATE_OF_FIELD] = collection;
+  }
+  return kept;
+}
+
 /** The refusal of a template write for `problem`. */
 export function designShapeRefusal(problem: DesignShapeProblem): NextlyError {
   return NextlyError.validation({

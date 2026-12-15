@@ -228,14 +228,23 @@ async function settlePickedEntries(
   ) {
     return;
   }
+  // One entry's designs are read by themselves; many (an alternate's
+  // pickers) are read together for the collection, so no read is made per
+  // entry.
+  const designs =
+    ids.length === 1
+      ? drawingDesigns(deps, tx, collection)
+      : drawingDesigns(
+          deps,
+          tx,
+          collection,
+          await deps.publishedDesigns(collection, tx),
+          await deps.publishedPicks(collection, tx)
+        );
   await settleDesigned(
     deps,
     tx,
-    {
-      collection,
-      address: serving.address,
-      designs: drawingDesigns(deps, tx, collection),
-    },
+    { collection, address: serving.address, designs },
     ids
   );
 }

@@ -41,6 +41,7 @@ import {
   isAlternate,
   isConverting,
   isEntryDesign,
+  withAlternateKept,
   withoutEmptyEntryFields,
 } from "./entry-designs";
 import type { TemplateRetargetVerdict } from "./template-actions-contract";
@@ -615,8 +616,13 @@ export function registerTemplateGuard(
   setup: TemplateGuardSetup
 ): void {
   ctx.hooks.on("beforeChange", setup.templatesCollection, async context => {
-    const hook = recordOf(context) ?? {};
-    const addressed = await guardAddress(setup, hook);
+    const asked = recordOf(context) ?? {};
+    // A restored version from before "Make it a template" keeps the row
+    // the alternate it is now.
+    const hook = keptAlternate(asked);
+    const restored =
+      hook === asked ? undefined : (recordOf(hook.data) ?? undefined);
+    const addressed = (await guardAddress(setup, hook)) ?? restored;
     // A cleared input names no entry, as a cleared address is none: stored
     // as none rather than as an empty value the unique index would hold.
     const data =
@@ -627,6 +633,20 @@ export function registerTemplateGuard(
     // none; undefined keeps the write's own.
     return data;
   });
+}
+
+/**
+ * The hook context with its data as `withAlternateKept` leaves an update of
+ * an alternate that restores a version from before it was made one, or as
+ * it came.
+ */
+function keptAlternate(hook: Record<string, unknown>): Record<string, unknown> {
+  if (hook.operation !== "update") return hook;
+  const kept = withAlternateKept(
+    recordOf(hook.originalData),
+    recordOf(hook.data)
+  );
+  return kept === undefined ? hook : { ...hook, data: kept };
 }
 
 /**

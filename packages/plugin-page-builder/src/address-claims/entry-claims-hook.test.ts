@@ -640,6 +640,8 @@ function designHarness(options: {
     eligible: true,
   };
   const ours = (asked: string) => asked === collection;
+  /** Each entry the claims read a pick of one at a time, in order. */
+  const pickReads: string[] = [];
   /** The published alternate entry `id` picked, as the claims read it. */
   const pickedDesign = (id: string) => {
     const picked = state.picks.get(id);
@@ -674,6 +676,7 @@ function designHarness(options: {
     },
     publishedPick: async (asked, id, tx) => {
       if (tx === undefined) throw new Error("pick read off the write");
+      pickReads.push(id);
       return ours(asked) ? pickedDesign(id) : null;
     },
     publishedPicks: async (asked, tx) => {
@@ -948,6 +951,7 @@ function designHarness(options: {
     repageTemplate,
     alternate,
     pick,
+    pickReads,
   };
 }
 
@@ -1016,6 +1020,25 @@ describe("an entry drawn with the alternate template it picked", () => {
 
     await h.alternate("a1", false, false);
     expect(h.held()).toContain("space /blog/hello posts:hello");
+  });
+
+  it("reads the designs and picks of an alternate's entries together, never one entry at a time", async () => {
+    const h = designHarness({ declared: true, templatePaged: false });
+    for (const id of ["one", "two", "three"]) await h.save(id);
+    await h.alternate("a1", false, true);
+    for (const id of ["one", "two", "three"]) await h.pick(id, "a1");
+    h.pickReads.length = 0;
+
+    await h.alternate("a1", true, true);
+
+    expect(h.held()).toEqual(
+      expect.arrayContaining([
+        "space /blog/one posts:one",
+        "space /blog/two posts:two",
+        "space /blog/three posts:three",
+      ])
+    );
+    expect(h.pickReads).toEqual([]);
   });
 
   it("keeps an entry's own published design over its pick", async () => {

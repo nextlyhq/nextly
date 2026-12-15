@@ -751,6 +751,71 @@ describe("an own design made a template", () => {
   });
 });
 
+describe("restoring an earlier version of a design made a template", () => {
+  it("keeps the row an alternate of its collection, not the own design the version was", async () => {
+    let guard: ((context: unknown) => unknown) | undefined;
+    registerTemplateGuard(
+      {
+        hooks: {
+          on: (_type, _collection, handler) => {
+            guard = handler;
+          },
+        },
+      },
+      setup({
+        holderOf: async () => ({ id: "t1", title: "Jobs" }),
+        templatesOf: async () => [{ id: "t1", title: "Jobs", isDefault: true }],
+      })
+    );
+    if (!guard) throw new Error("the guard was not registered");
+    const written = await guard({
+      operation: "update",
+      originalData: {
+        id: "d1",
+        title: "Jobs · Hello",
+        alternateOf: "posts",
+        entry: null,
+        entryCollection: null,
+        entryId: null,
+      },
+      // A version from before the conversion, restored whole.
+      data: {
+        title: "Jobs · Hello",
+        alternateOf: null,
+        entry: "posts/p1",
+        entryCollection: "posts",
+        entryId: "p1",
+        content: { kind: "template", nodes: [] },
+      },
+    });
+    expect(written).toMatchObject({
+      alternateOf: "posts",
+      entry: null,
+      entryCollection: null,
+      entryId: null,
+      content: { kind: "template", nodes: [] },
+    });
+  });
+
+  it("still refuses an alternate pointed at another collection's entry", async () => {
+    const refused = await refusalOf(() =>
+      guardWrite(
+        setup({ holderOf: async () => ({ id: "t1", title: "Jobs" }) }),
+        {
+          operation: "update",
+          originalData: { id: "d1", title: "x", alternateOf: "posts" },
+          data: {
+            entry: "events/e1",
+            entryCollection: "events",
+            entryId: "e1",
+          },
+        }
+      )
+    );
+    expect(refused.code).toBe("VALIDATION_ERROR");
+  });
+});
+
 describe("a collection's templates, as the guard reads them", () => {
   it("are read a page at a time, so a name past the first page is still seen", async () => {
     const rows = Array.from({ length: 700 }, (_, at) => ({
