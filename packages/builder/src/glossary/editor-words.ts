@@ -259,6 +259,8 @@ export const DESIGN_ADD_WORDS = {
   addedTo: (name: string, group: string): string => `${name} added to ${group}`,
   /** A value the form has none of yet. */
   noValue: "Type a value first.",
+  /** A field left showing a value that can't be used. */
+  markedValue: "Correct the marked value first.",
   noFont: "Choose a font first.",
   chooseFont: "Choose a font",
   groupNeedsName: "Type a name for the group first.",

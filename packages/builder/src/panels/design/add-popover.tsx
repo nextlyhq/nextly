@@ -30,7 +30,7 @@ import { Plus } from "lucide-react";
 import * as React from "react";
 import { flushSync } from "react-dom";
 
-import { isInput } from "../../canvas/dom-kind";
+import { isInput, isTextArea } from "../../canvas/dom-kind";
 import { DESIGN_ADD_WORDS as WORDS } from "../../glossary/editor-words";
 import { composingKey } from "../../inspector/commit-on-enter";
 
@@ -42,6 +42,33 @@ import {
 
 /** Finds what was just added once it is drawn, for focus to go to. */
 export type FindAdded = (page: Document) => HTMLElement | null | undefined;
+
+/**
+ * Whether a form's fields can be added as they stand on screen: none marked
+ * as refused, which would keep the value from before it, and none emptied.
+ * `refused` is a field with a reason to correct; `empty`, one marked for
+ * holding nothing.
+ */
+export function markedFields(
+  fields: HTMLElement | null
+): "refused" | "empty" | undefined {
+  if (fields === null) return undefined;
+  const marked = [...fields.querySelectorAll('[aria-invalid="true"]')];
+  if (
+    marked.some(
+      field =>
+        (isInput(field) || isTextArea(field)) && field.value.trim() === ""
+    )
+  ) {
+    return "empty";
+  }
+  return marked.length > 0 || saysWhy(fields) ? "refused" : undefined;
+}
+
+/** Whether the fields say themselves why one of them was refused. */
+export function saysWhy(fields: HTMLElement | null): boolean {
+  return fields !== null && fields.querySelector('[role="alert"]') !== null;
+}
 
 /** A variable's row, by what the panel keys it under. */
 export function rowOf(key: string): FindAdded {
@@ -325,7 +352,10 @@ export function AddForm({
     // A field still being typed in hands over its text as it is left.
     flushSync(() => {
       const active = form.current?.ownerDocument.activeElement;
-      if (isInput(active) && form.current?.contains(active) === true) {
+      if (
+        (isInput(active) || isTextArea(active)) &&
+        form.current?.contains(active) === true
+      ) {
         active.blur();
       }
     });
@@ -343,7 +373,10 @@ export function AddForm({
         // Not a button's Enter, nor one in a list the form opened, whose
         // keys reach here through the portal.
         const field = event.target;
-        if (!isInput(field) || form.current?.contains(field) !== true) return;
+        if (!isInput(field) && !isTextArea(field)) return;
+        if (form.current?.contains(field) !== true) return;
+        // In a longer text, Shift+Enter is a new line.
+        if (isTextArea(field) && event.shiftKey) return;
         event.preventDefault();
         // The field has committed its own Enter by now: drawn, then added.
         flushSync(() => undefined);

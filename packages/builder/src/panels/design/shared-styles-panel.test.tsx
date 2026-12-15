@@ -1747,7 +1747,7 @@ describe("Remove unused…", () => {
     );
   });
 
-  it("is withheld while some pages are still being counted, saying so in the route's words", async () => {
+  it("is withheld while some pages are still being counted, and says so", async () => {
     const { access } = accessOf({ whole: false });
     await panel({ access });
     const button = screen.getByRole("button", { name: "Remove unused…" });

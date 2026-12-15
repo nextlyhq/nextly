@@ -323,6 +323,105 @@ describe("+ Add text style", () => {
       await within(form).findByText(/already a text style named/)
     ).toBeDefined();
   });
+
+  /** Presses Add and lets the form answer. */
+  const add = async (form: HTMLElement): Promise<void> => {
+    await press(form, "Add text style");
+    await act(() => new Promise(resolve => setTimeout(resolve, 10)));
+  };
+  const typed = (form: HTMLElement, name: string): HTMLInputElement =>
+    within(form).getByRole("textbox", { name });
+  /** The base parts of the style stored last. */
+  const made = (library: readonly NamedClass[]) =>
+    library.at(-1)?.styles.base?.[BASE_BREAKPOINT];
+
+  it("asks for a name again once the one typed is cleared", async () => {
+    const { stored } = mount();
+    const before = stored().length;
+    const form = await open();
+    fill(form, "Name", "Display");
+    fill(form, "Name", "");
+    expect(typed(form, "Name").value).toBe("");
+    await add(form);
+    expect(stored()).toHaveLength(before);
+    expect(
+      screen.queryByRole("dialog", { name: "New text style" })
+    ).not.toBeNull();
+  });
+
+  it.each([
+    ["Size on Desktop", "abc", "Line height", "1.6"],
+    ["Line height", "abc", "Letter spacing", "0.1"],
+    ["Letter spacing", "abc", "Line height", "1.6"],
+  ])(
+    "adds nothing while %s shows %s it refused, whatever is changed after",
+    async (part, refused, other, value) => {
+      const { stored } = mount();
+      const before = stored().length;
+      const form = await open();
+      fill(form, part, refused);
+      await within(form).findByRole("alert");
+      fill(form, other, value);
+      fill(form, "Name", "Display");
+      await add(form);
+      expect(stored()).toHaveLength(before);
+      expect(typed(form, part).value).toBe(refused);
+      expect(typed(form, part).getAttribute("aria-invalid")).toBe("true");
+      expect(within(form).getByRole("alert")).toBeDefined();
+      // Emptied, the part is not set, so nothing is left to correct.
+      fill(form, part, "");
+      await add(form);
+      expect(stored()).toHaveLength(before + 1);
+    }
+  );
+
+  it("leaves out a part that was set and then emptied", async () => {
+    const { stored } = mount();
+    const form = await open();
+    fill(form, "Name", "Display");
+    for (const [part, value] of [
+      ["Size on Desktop", "40px"],
+      ["Line height", "1.6"],
+      ["Letter spacing", "0.1"],
+    ] as const) {
+      fill(form, part, value);
+      fill(form, part, "");
+      expect(typed(form, part).value).toBe("");
+    }
+    await add(form);
+    expect(made(stored())).toEqual({ fontFamily: { $token: "font.body" } });
+  });
+
+  it("adds nothing while a fluid size has an end that is no size", async () => {
+    const { stored } = mount();
+    const before = stored().length;
+    const form = await open();
+    fill(form, "Name", "Display");
+    fill(form, "Size on Desktop", "40px");
+    fireEvent.click(within(form).getByRole("radio", { name: "Fluid" }));
+    fill(form, "On small screens", "abc");
+    await add(form);
+    expect(stored()).toHaveLength(before);
+    expect(
+      within(form).getByText("Correct the marked value first.")
+    ).toBeDefined();
+    fill(form, "On small screens", "30");
+    await add(form);
+    expect(stored().at(-1)?.fluidSizes).toEqual({
+      [BASE_BREAKPOINT]: { small: 30, large: 40 },
+    });
+  });
+
+  it("offers no Change range, which would change the site before it is added", async () => {
+    mount();
+    const form = await open();
+    fill(form, "Size on Desktop", "40px");
+    fireEvent.click(within(form).getByRole("radio", { name: "Fluid" }));
+    expect(typed(form, "On small screens").value).toBe("40");
+    expect(
+      within(form).queryByRole("button", { name: "Change range" })
+    ).toBeNull();
+  });
 });
 
 describe("a row's keys and menu", () => {

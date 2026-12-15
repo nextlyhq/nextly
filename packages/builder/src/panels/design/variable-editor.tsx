@@ -1003,6 +1003,9 @@ export function ColourValue({
     setShown(null);
     setText(colour);
     setPicking(false);
+    // Said as shown first: a box emptied before it shows a colour again, even
+    // where the one picked is the colour already held, which writes nothing.
+    onPreview?.(colour);
     commit(colour);
     remember(colour);
   };

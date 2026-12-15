@@ -18,7 +18,13 @@ import * as React from "react";
 import { DESIGN_ADD_WORDS as WORDS } from "../../glossary/editor-words";
 import { InheritedValue } from "../../inspector/style-inspector/inherited-value";
 
-import { AddForm, rowOf, type AddFormHost } from "./add-popover";
+import {
+  AddForm,
+  markedFields,
+  rowOf,
+  saysWhy,
+  type AddFormHost,
+} from "./add-popover";
 import type { AddsHost } from "./adds-host";
 import type { NewVariable } from "./tokens-studio";
 import {
@@ -29,9 +35,13 @@ import {
 } from "./variable-add-draft";
 import { refusalAt, sizeHookOf, useValueWrites } from "./variable-editor";
 import { ShadowValue, ShadowVariables } from "./variable-shadow-value";
-import { SizeModes, valueFieldFor } from "./variable-value-controls";
+import {
+  SizeModes,
+  ValueBeingMade,
+  valueFieldFor,
+} from "./variable-value-controls";
 
-/** The kinds whose value is typed, so an emptied field holds none. */
+/** The kinds whose value is typed, so an empty field holds none. */
 const TYPED: ReadonlySet<NewVariable> = new Set<NewVariable>([
   "type size",
   "spacing",
@@ -43,22 +53,30 @@ const TYPED: ReadonlySet<NewVariable> = new Set<NewVariable>([
 ]);
 
 /**
- * Whether the value's fields are ready to add: every one filled, and none
- * marked as refused, which says why itself. A field keeps the value stored
- * before it was emptied, so the fields are asked rather than the draft.
+ * Whether the value's fields are ready to add: none refused and every one
+ * filled, or where the first empty one is. A field refused or emptied leaves
+ * the value held before it, so the fields on screen are asked rather than
+ * the draft.
  */
 function fieldsState(
   fields: HTMLElement | null,
   what: NewVariable
-): "ready" | "empty" | "refused" {
-  if (fields === null || !TYPED.has(what)) return "ready";
-  if (fields.querySelector('input[aria-invalid="true"]') !== null) {
-    return "refused";
-  }
-  const empty = [...fields.querySelectorAll("input")].some(
-    input => input.value.trim() === ""
-  );
-  return empty ? "empty" : "ready";
+): "ready" | "refused" | { readonly empty: "first" | "last" } {
+  const marked = markedFields(fields);
+  if (marked === "refused") return marked;
+  // A shadow's CSS is typed too; its layers' sizes are 0 where none is set,
+  // so of those only one emptied of its size counts, which is marked.
+  const typed = TYPED.has(what) ? "input, textarea" : "textarea";
+  const all = [
+    ...(fields?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      typed
+    ) ?? []),
+  ];
+  const empty = all.findIndex(field => field.value.trim() === "");
+  if (empty === -1 && marked === undefined) return "ready";
+  return {
+    empty: empty > 0 && empty === all.length - 1 ? "last" : "first",
+  };
 }
 
 export function VariableAddForm({
@@ -83,10 +101,17 @@ export function VariableAddForm({
   );
   const [name, setName] = React.useState("");
   const [issue, setIssue] = React.useState<DraftIssue | undefined>();
+  // Add was pressed over a field left showing a refused value whose reason
+  // has gone with a later change.
+  const [marked, setMarked] = React.useState(false);
+  // Which field was empty, where a kind has more than one.
+  const [emptyAt, setEmptyAt] = React.useState<"first" | "last">("first");
   const fields = React.useRef<HTMLDivElement>(null);
   // A field's reason goes once that field changes, and only then.
-  const clear = (field: DraftIssue["field"]): void =>
+  const clear = (field: DraftIssue["field"]): void => {
     setIssue(was => (was?.field === field ? undefined : was));
+    if (field === "value") setMarked(false);
+  };
   const onDraft = (tokens: SiteTokenSet): void => {
     setDraft(was => ({ ...was, tokens }));
     clear("value");
@@ -96,15 +121,21 @@ export function VariableAddForm({
     ...new Set([...writes.refusals.values()].map(refusal => refusal.message)),
     ...(writes.note === undefined ? [] : [writes.note]),
     ...(issue === undefined ? [] : [issue.issue]),
+    ...(marked ? [WORDS.markedValue] : []),
   ];
   const saidId = `${id}-said`;
 
   const add = (another: boolean): void => {
     const state = fieldsState(fields.current, what);
-    // Why it was refused is said already, under the fields.
-    if (writes.refusals.size > 0 || state === "refused") return;
+    // Why it was refused is most often said already, under the fields.
+    if (writes.refusals.size > 0) return;
+    if (state === "refused") {
+      setMarked(issue?.field !== "value" && !saysWhy(fields.current));
+      return;
+    }
+    if (state !== "ready") setEmptyAt(state.empty);
     const made =
-      state === "empty"
+      state !== "ready"
         ? { issue: WORDS.noValue, field: "value" as const }
         : addedVariable(adds.current(), draft, name, into);
     if ("issue" in made) {
@@ -158,13 +189,16 @@ export function VariableAddForm({
         // Typing again answers "Type a value first."
         onInput={() => clear("value")}
       >
-        <NewValue
-          draft={draft}
-          onDraft={onDraft}
-          writes={writes}
-          refusedBy={issue?.field === "value" ? saidId : undefined}
-          saidId={saidId}
-        />
+        <ValueBeingMade.Provider value={saidId}>
+          <NewValue
+            draft={draft}
+            onDraft={onDraft}
+            writes={writes}
+            refusedBy={issue?.field === "value" ? saidId : undefined}
+            emptyAt={emptyAt}
+            saidId={saidId}
+          />
+        </ValueBeingMade.Provider>
       </div>
     </AddForm>
   );
@@ -180,6 +214,7 @@ function NewValue({
   onDraft,
   writes,
   refusedBy,
+  emptyAt,
   saidId,
 }: {
   draft: AddDraft;
@@ -187,6 +222,8 @@ function NewValue({
   writes: ReturnType<typeof useValueWrites>;
   /** The reason's id, while the form says the value is missing. */
   refusedBy: string | undefined;
+  /** Which field that is of, where the kind has two. */
+  emptyAt: "first" | "last";
   saidId: string;
 }): React.JSX.Element {
   const { tokens, at, what } = draft;
@@ -220,11 +257,10 @@ function NewValue({
     return <Field {...props} />;
   };
   if (what === "type size") {
-    // With a size given, it is the line height that was emptied.
-    const unsized = tokens.tokens[at]?.values.light === "";
+    const unsized = emptyAt === "first";
     return (
       <>
-        {field(at, WORDS.size, refusedBy)}
+        {field(at, WORDS.size, unsized ? refusedBy : undefined)}
         {field(at + 1, WORDS.lineHeight, unsized ? undefined : refusedBy)}
       </>
     );

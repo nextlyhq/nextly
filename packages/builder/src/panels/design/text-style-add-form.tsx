@@ -14,10 +14,16 @@ import * as React from "react";
 
 import { DESIGN_ADD_WORDS as WORDS } from "../../glossary/editor-words";
 
-import { AddForm, type AddFormHost } from "./add-popover";
+import {
+  AddForm,
+  markedFields,
+  saysWhy,
+  type AddFormHost,
+} from "./add-popover";
 import { TextStyleEditor } from "./text-style-editor";
 import type { TextStyleDevice, TextStyleTier } from "./text-style-parts";
 import { NEW_TEXT_STYLE, type TextStyleDraft } from "./text-style-plans";
+import { ValueBeingMade } from "./variable-value-controls";
 
 /** A new style has no id yet, and nothing here asks for one. */
 const NO_ID = "";
@@ -58,7 +64,7 @@ export function TextStyleAddForm({
     draft: TextStyleDraft
   ) => Promise<{ refused: string } | { id: string }>;
 }): React.JSX.Element {
-  const id = React.useId();
+  const issueId = `${React.useId()}-issue`;
   const words = WORDS.forms["text style"];
   const [name, setName] = React.useState("");
   const [draft, setDraft] = React.useState<TextStyleDraft>(NEW_TEXT_STYLE);
@@ -71,7 +77,11 @@ export function TextStyleAddForm({
     // A part refused as the press left it says so a moment later, as its
     // editor answers every write; with one refused, nothing is added.
     await new Promise(resolve => window.setTimeout(resolve, 0));
-    if (parts.current?.querySelector('[role="alert"]') !== null) return;
+    if (parts.current === null) return;
+    if (markedFields(parts.current) !== undefined) {
+      if (!saysWhy(parts.current)) setIssue(WORDS.markedValue);
+      return;
+    }
     const answer = await onMake(name, draft);
     if ("refused" in answer) {
       setIssue(answer.refused);
@@ -99,59 +109,62 @@ export function TextStyleAddForm({
       title={words.title}
       add={words.add}
       host={host}
-      issue={{ id: `${id}-issue`, text: issue }}
+      issue={{ id: issueId, text: issue }}
       onAdd={add}
     >
       <div ref={parts} onInput={() => setIssue(undefined)}>
-        <TextStyleEditor
-          id={NO_ID}
-          name={name}
-          namePlaceholder={WORDS.example(words.example)}
-          styles={draft.styles}
-          tokens={tokens}
-          mode={mode}
-          devices={devices}
-          tiers={tiers}
-          heldBy={undefined}
-          onRename={next => {
-            setName(next);
-            return Promise.resolve(undefined);
-          }}
-          write={change => {
-            const answer = change(draft.styles);
-            if (answer.kind === "refused") {
-              return Promise.resolve(answer.reason);
-            }
-            if (answer.kind === "write") {
-              // Judged on what the form shows, and made over the latest, so
-              // two changes made at once are both kept.
-              setDraft(was => {
-                const next = change(was.styles);
-                return next.kind === "write"
-                  ? withStyles(was, next.styles)
-                  : was;
-              });
-            }
-            return Promise.resolve(undefined);
-          }}
-          fluidSizes={draft.fluidSizes}
-          onFluid={(device, sizes, value) => {
-            setDraft(was => ({
-              styles: {
-                ...was.styles,
-                base: {
-                  ...was.styles.base,
-                  [device]: { ...was.styles.base?.[device], fontSize: value },
+        <ValueBeingMade.Provider value={issueId}>
+          <TextStyleEditor
+            id={NO_ID}
+            making
+            name={name}
+            namePlaceholder={WORDS.example(words.example)}
+            styles={draft.styles}
+            tokens={tokens}
+            mode={mode}
+            devices={devices}
+            tiers={tiers}
+            heldBy={undefined}
+            onRename={next => {
+              setName(next);
+              return Promise.resolve(undefined);
+            }}
+            write={change => {
+              const answer = change(draft.styles);
+              if (answer.kind === "refused") {
+                return Promise.resolve(answer.reason);
+              }
+              if (answer.kind === "write") {
+                // Judged on what the form shows, and made over the latest, so
+                // two changes made at once are both kept.
+                setDraft(was => {
+                  const next = change(was.styles);
+                  return next.kind === "write"
+                    ? withStyles(was, next.styles)
+                    : was;
+                });
+              }
+              return Promise.resolve(undefined);
+            }}
+            fluidSizes={draft.fluidSizes}
+            onFluid={(device, sizes, value) => {
+              setDraft(was => ({
+                styles: {
+                  ...was.styles,
+                  base: {
+                    ...was.styles.base,
+                    [device]: { ...was.styles.base?.[device], fontSize: value },
+                  },
                 },
-              },
-              fluidSizes: {
-                ...was.fluidSizes,
-                [device]: { small: sizes.small, large: sizes.large },
-              },
-            }));
-            return Promise.resolve(undefined);
-          }}
-        />
+                fluidSizes: {
+                  ...was.fluidSizes,
+                  [device]: { small: sizes.small, large: sizes.large },
+                },
+              }));
+              return Promise.resolve(undefined);
+            }}
+          />
+        </ValueBeingMade.Provider>
       </div>
     </AddForm>
   );
