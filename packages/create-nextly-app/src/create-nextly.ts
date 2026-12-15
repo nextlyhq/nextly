@@ -1183,11 +1183,17 @@ export async function createNextly(
   const features =
     projectType === "plugin" ? [] : pluginFeatures(options.features);
   const featuresLeft: string[] = [];
+  let plugAndPlay = false;
   if (features.length > 0) {
     const databaseKnown =
       databaseType === "sqlite" ||
       (databaseUrl !== undefined && databaseUrl !== database.connectionUrl);
-    if (skipInstall || joinsWorkspace || !databaseKnown) {
+    // Yarn's Plug'n'Play installs leave no node_modules folder, and
+    // `nextly plugins add` finds an installed plugin there.
+    plugAndPlay =
+      projectInfo.packageManager === "yarn" &&
+      (await fs.pathExists(path.join(cwd, ".pnp.cjs")));
+    if (skipInstall || joinsWorkspace || !databaseKnown || plugAndPlay) {
       featuresLeft.push(
         ...features.map(feature =>
           featureCommand(feature, projectInfo.packageManager)
@@ -1301,7 +1307,9 @@ export async function createNextly(
       lines.push(
         skipInstall || joinsWorkspace
           ? "  Add the features you chose once the dependencies are installed:"
-          : `  Add the features you chose once ${pc.bold("DATABASE_URL")} is set:`
+          : plugAndPlay
+            ? `  Add the features you chose once Yarn installs into node_modules (${pc.bold("nodeLinker: node-modules")} in .yarnrc.yml, then ${pc.bold("yarn install")}); nextly plugins add can't read Plug'n'Play installs yet:`
+            : `  Add the features you chose once ${pc.bold("DATABASE_URL")} is set:`
       );
       for (const command of featuresLeft) lines.push(`  ${pc.bold(command)}`);
       lines.push("");

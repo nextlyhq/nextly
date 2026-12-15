@@ -17,6 +17,8 @@ const execa = vi.hoisted(() =>
   )
 );
 const said = vi.hoisted(() => ({ note: vi.fn(), cancel: vi.fn() }));
+// What the install leaves in the project, as the package manager would.
+const installLeaves = vi.hoisted(() => ({ files: [] as string[] }));
 
 vi.mock("execa", () => ({ execa }));
 vi.mock("@clack/prompts", () => ({
@@ -47,7 +49,15 @@ vi.mock("../utils/template", async importOriginal => ({
 }));
 vi.mock("../installers/dependencies", async importOriginal => ({
   ...(await importOriginal<typeof import("../installers/dependencies")>()),
-  installDependencies: vi.fn(async () => []),
+  installDependencies: vi.fn(async (project: string) => {
+    const { mkdir: made, writeFile: wrote } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    await made(project, { recursive: true });
+    for (const file of installLeaves.files) {
+      await wrote(join(project, file), "");
+    }
+    return [];
+  }),
 }));
 // Nothing is written, so detection answers as for the fresh app pnpm made.
 vi.mock("../utils/detect", async importOriginal => ({
@@ -70,6 +80,7 @@ let cwd: string;
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  installLeaves.files = [];
   // An exit would end the run silently; as a throw the case sees it.
   vi.spyOn(process, "exit").mockImplementation(code => {
     throw new Error(`process.exit(${String(code)})`);
@@ -79,6 +90,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   await rm(cwd, { recursive: true, force: true });
 });
 
@@ -116,6 +128,66 @@ describe("the features ticked at install", () => {
       .map(([, , options]) => (options as { cwd: string }).cwd);
     expect(where).toEqual(Array(3).fill(path.join(cwd, site)));
     expect(nextSteps()).not.toContain("Add the features you chose");
+  });
+
+  it("run with the project's own database settings, not a DATABASE_URL left in the shell", async () => {
+    vi.stubEnv("DATABASE_URL", "postgres://elsewhere/other");
+    vi.stubEnv("DATABASE_URL_UNPOOLED", "postgres://elsewhere/other-direct");
+    vi.stubEnv("DB_DIALECT", "postgresql");
+    vi.stubEnv("KEPT_FOR_THE_COMMAND", "yes");
+
+    await createNextly({
+      cwd,
+      projectType: "blank",
+      projectNameFromArg: site,
+      database: "sqlite",
+      defaults: true,
+      skills: false,
+      features: ["seo"],
+    });
+
+    const call = execa.mock.calls.find(([, args]) => args.includes("plugins"));
+    const options = call?.[2] as {
+      env: Record<string, string | undefined>;
+      extendEnv: boolean;
+    };
+    expect(options.extendEnv).toBe(false);
+    expect(options.env.DATABASE_URL).toBeUndefined();
+    expect(options.env.DATABASE_URL_UNPOOLED).toBeUndefined();
+    expect(options.env.DB_DIALECT).toBeUndefined();
+    // The rest of the environment, PATH with it, reaches the command.
+    expect(options.env.KEPT_FOR_THE_COMMAND).toBe("yes");
+    expect(options.env.PATH).toBe(process.env.PATH);
+  });
+
+  it("are named in the next steps, not run, in a Yarn Plug'n'Play project", async () => {
+    const { detectProject } = await import("../utils/detect");
+    vi.mocked(detectProject).mockResolvedValueOnce({
+      isNextJs: true,
+      isAppRouter: true,
+      hasTypescript: true,
+      packageManager: "yarn",
+      nextVersion: "16.0.0",
+      srcDir: true,
+      appDir: "src/app",
+    } as never);
+    installLeaves.files = [".pnp.cjs"];
+
+    await createNextly({
+      cwd,
+      projectType: "blank",
+      projectNameFromArg: site,
+      database: "sqlite",
+      defaults: true,
+      skills: false,
+      features: ["seo"],
+    });
+
+    expect(adds()).toEqual([]);
+    expect(nextSteps()).toContain("nodeLinker: node-modules");
+    expect(nextSteps()).toContain(
+      "yarn nextly plugins add @nextlyhq/plugin-seo"
+    );
   });
 
   it("stop the run at the first that fails, naming it and the command that adds it again", async () => {

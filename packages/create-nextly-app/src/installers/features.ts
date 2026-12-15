@@ -9,6 +9,9 @@
  *
  * @module installers/features
  */
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
 import { execa } from "execa";
 
 import type { Feature } from "../plan/values";
@@ -65,16 +68,62 @@ export class FeatureAddError extends Error {
   }
 }
 
-/** Runs a command in the project, the way the installer runs its other steps. */
+/** Runs a command in the project with exactly `env`, nothing inherited beside it. */
 export type RunCommand = (
   file: string,
   args: readonly string[],
-  cwd: string
+  cwd: string,
+  env: NodeJS.ProcessEnv
 ) => Promise<void>;
 
-const runInProject: RunCommand = async (file, args, cwd) => {
-  await execa(file, [...args], { cwd });
+const runInProject: RunCommand = async (file, args, cwd, env) => {
+  await execa(file, [...args], { cwd, env, extendEnv: false });
 };
+
+/**
+ * Every variable Nextly reads a database from: the app URL and its direct
+ * pair, for each name a host sets, and the dialect.
+ */
+const DATABASE_VARIABLES = [
+  "DATABASE_URL",
+  "DATABASE_URL_UNPOOLED",
+  "POSTGRES_URL",
+  "POSTGRES_URL_NON_POOLING",
+  "DB_DIALECT",
+];
+
+/** The names `.env` in `cwd` sets, or none where it has no `.env`. */
+async function envFileNames(cwd: string): Promise<string[]> {
+  const text = await readFile(path.join(cwd, ".env"), "utf-8").catch(
+    (error: { code?: string }) => {
+      if (error.code === "ENOENT") return "";
+      throw error;
+    }
+  );
+  return text
+    .split(/\r?\n/)
+    .map(
+      line => /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)?.[1]
+    )
+    .filter((name): name is string => name !== undefined);
+}
+
+/**
+ * The environment the project's own CLI runs in: this process's, without the
+ * database variables and without anything the project's `.env` sets. The CLI
+ * lets the process environment win over `.env`, so a `DATABASE_URL` left in
+ * the shell would otherwise send the plugin's tables to another database
+ * than the one the installer checked and wrote.
+ */
+export async function projectEnvironment(
+  cwd: string,
+  inherited: NodeJS.ProcessEnv = process.env
+): Promise<NodeJS.ProcessEnv> {
+  const owned = new Set([...DATABASE_VARIABLES, ...(await envFileNames(cwd))]);
+  return Object.fromEntries(
+    Object.entries(inherited).filter(([name]) => !owned.has(name))
+  );
+}
 
 /**
  * Adds each of `features`, in order, through the project's own CLI. Stops at
@@ -89,6 +138,7 @@ export async function addFeatures(
   onAdded: (added: FeatureAdded) => void,
   run: RunCommand = runInProject
 ): Promise<void> {
+  const env = await projectEnvironment(cwd);
   for (const feature of features) {
     const [file, ...prefix] = binaryRunner(packageManager).split(" ");
     const args = [
@@ -99,7 +149,7 @@ export async function addFeatures(
       FEATURE_PLUGINS[feature].pkg,
     ];
     try {
-      await run(file, args, cwd);
+      await run(file, args, cwd, env);
     } catch (error) {
       const reason =
         (error as { shortMessage?: string }).shortMessage ??
