@@ -54,7 +54,11 @@ import {
 import { rowStoredForms } from "./row-stored-forms";
 
 /** The field judged, with the write's top-level payload (a row's id among it). */
-type JudgedWrite = JudgedField & { readonly data?: Record<string, unknown> };
+type JudgedWrite = JudgedField & {
+  readonly data?: Record<string, unknown>;
+  /** Core's word that no entry write is behind the value. */
+  readonly notAnEntryWrite?: true;
+};
 
 /** The most library documents one write reads to vouch for its new blocks. */
 const MAX_LIBRARY_READ = 20;
@@ -118,6 +122,10 @@ async function libraryDocuments(
   if (store === undefined || ids.length === 0) return [];
   const read = ids.slice(0, MAX_LIBRARY_READ);
   const documents: LibraryForm[] = [];
+  // Both forms, deliberately: the editor draws a placed component with its
+  // working draft overlaid (`library-route`), so a component detached there
+  // leaves what the draft drew; and a section's either form is the library's
+  // own content, as the custom CSS check reads it.
   for (const form of ["published", "draft"] as const) {
     try {
       const found = await write.readStoredOf({
@@ -224,9 +232,11 @@ export async function roleRightIssues(
   stored: () => Promise<StoredForms>,
   deps: RoleRightsJudgeDeps
 ): Promise<PluginFieldIssue[]> {
-  // A value judged on its own, with no write behind it, changes no page.
-  if (args.write === undefined) return [];
-  const caller = args.write.caller;
+  // A value core says no entry write is behind (a default fill, a stored
+  // value judged again) changes no page. One with neither is a write core
+  // did not name, refused below as one naming no caller is.
+  if (args.write === undefined && args.notAnEntryWrite === true) return [];
+  const caller = args.write?.caller;
   // Trusted server code passes, as the write's own access lets it: core
   // names it `system` wherever the write is made with `overrideAccess`.
   if (caller?.kind === "system") return [];

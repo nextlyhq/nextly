@@ -19,7 +19,17 @@ import { effectiveCallerScope } from "../../auth/caller-scope";
 import { currentPrincipal } from "../../auth/principal-scope";
 import type { PluginFieldWriteCaller } from "../../plugins/contributions";
 
+import type { VisitorGrantsLoader } from "./field-level-registry";
 import type { IssueReader } from "./unreadable-field-issues";
+
+/**
+ * The reader a write is judged by, and where a visitor's Public grants are
+ * read: the asking service's own loader (`fieldRuleVisitor`), as its gates
+ * read them. Absent, the process's Public role.
+ */
+export type FieldWriteReader = IssueReader & {
+  readonly visitor?: VisitorGrantsLoader;
+};
 
 /** Which kind of caller the reader is. */
 function kindOf(reader: IssueReader): PluginFieldWriteCaller["kind"] {
@@ -37,7 +47,7 @@ function kindOf(reader: IssueReader): PluginFieldWriteCaller["kind"] {
 
 /** The caller the write `reader` describes is made as. */
 export function fieldWriteCaller(
-  reader: IssueReader,
+  reader: FieldWriteReader,
   /**
    * The write's transaction, where the validation runs inside one: `can` is
    * answered on it, so a validator asking it waits on no pooled connection
@@ -50,12 +60,13 @@ export function fieldWriteCaller(
     kind,
     async can(action: string, resource: string): Promise<boolean> {
       if (kind === "system") return true;
-      // Nobody signed in holds what the Public role grants, read as the
-      // collection and Single gates read it, on the write's transaction.
+      // Nobody signed in holds what the Public role grants, read where the
+      // service's own gates read it, on the write's transaction.
       if (kind === "visitor") {
-        const visitor = await actorForVisitor(
-          executor === undefined ? {} : { executor }
-        );
+        const visitor =
+          reader.visitor === undefined
+            ? await actorForVisitor(executor === undefined ? {} : { executor })
+            : await reader.visitor(executor);
         return holdsPermission(visitor, action, resource);
       }
       if (kind !== "user" && kind !== "apiKey") return false;

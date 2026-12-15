@@ -605,8 +605,10 @@ function withRoleRightsJudged(
 ): PluginFieldType {
   return judgedOnTop(
     type,
-    // No write behind the value: no page is changed, nothing to ask.
-    (_value, args) => args.write === undefined,
+    // Core says no entry write is behind the value: no page is changed,
+    // nothing to ask. A value with no write and no such word is judged, and
+    // refused.
+    (_value, args) => args.write === undefined && args.notAnEntryWrite === true,
     (value, args, label, stored) => {
       const setup = composition?.();
       return roleRightIssues(value, args, label, stored, {

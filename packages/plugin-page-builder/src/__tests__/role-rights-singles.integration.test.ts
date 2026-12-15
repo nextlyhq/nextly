@@ -297,5 +297,46 @@ describe.each(getConfiguredTestDialects())(
         );
       expect(restored).toBe("saved");
     });
+
+    /** A field rewrite of the Single's blocks as `who`: "saved", or the refusal. */
+    async function rewrite(
+      t: TestNextly,
+      who: string,
+      content: Record<string, unknown>
+    ): Promise<string> {
+      const read = (await t.nextly.findSingle({
+        slug: SLUG,
+        locale: "en",
+        overrideAccess: true,
+      } as never)) as unknown as { _rev: string };
+      return t.nextly
+        .rewriteField({
+          single: SLUG,
+          field: "content",
+          locale: "en",
+          expectedVersion: read._rev,
+          set: { value: content },
+          reason: "A test rewrite",
+          user: { id: who },
+          overrideAccess: false,
+        } as never)
+        .then(
+          () => "saved",
+          (error: unknown) => JSON.stringify(error)
+        );
+    }
+
+    it("refuses a field rewrite with a change the role may not make, and rewrites it for a role that may", async () => {
+      const t = await boot();
+      const without = await holding(t, ...EDIT_SINGLE, ...WITHOUT_STRUCTURE);
+      const kept = await stored(t);
+      expect(await rewrite(t, without, ADDED.content)).toContain(
+        ROLE_RIGHTS.structure.label
+      );
+      expect(await stored(t)).toBe(kept);
+      // CONTROL: a role holding every switch rewrites it.
+      const all = await holding(t, ...EDIT_SINGLE, ...ALL_RIGHTS);
+      expect(await rewrite(t, all, ADDED.content)).toBe("saved");
+    });
   }
 );

@@ -516,6 +516,44 @@ describe.each(getConfiguredTestDialects())(
       });
     }
 
+    it("judges an API key by its own scope, refusing what the key may not do though its owner may", async () => {
+      const t = await boot();
+      // The owner holds every switch; the key, all but building.
+      const owner = await holding(
+        t,
+        ...EDIT_PAGES,
+        ...ALL_RIGHTS.map(roleRightSlug)
+      );
+      const id = await made(t, page(text("t1")));
+      const kept = await stored(t, id);
+      const handler = t.getService<{
+        updateEntry: (
+          params: Record<string, unknown>,
+          data: Record<string, unknown>
+        ) => Promise<{ success: boolean }>;
+      }>("collectionsHandler");
+      const byKey = (permissions: string[]) =>
+        handler.updateEntry(
+          {
+            collectionName: "pages",
+            entryId: id,
+            userId: owner,
+            authenticatedScope: { actorType: "apiKey", permissions },
+          },
+          { content: page(text("t1"), text("t2", "")), _overwrite: true }
+        );
+      const narrow = await byKey([...EDIT_PAGES, ...allBut("structure")]);
+      expect(narrow.success).toBe(false);
+      expect(JSON.stringify(narrow)).toContain(ROLE_RIGHTS.structure.label);
+      expect(await stored(t, id)).toBe(kept);
+      // CONTROL: a key holding the switch too saves the same write.
+      const whole = await byKey([
+        ...EDIT_PAGES,
+        ...ALL_RIGHTS.map(roleRightSlug),
+      ]);
+      expect(whole.success).toBe(true);
+    });
+
     /** Save `content` as nobody signed in: "saved", or the refusal. */
     async function saveAsVisitor(
       t: TestNextly,
@@ -555,6 +593,39 @@ describe.each(getConfiguredTestDialects())(
         "saved"
       );
       expect(await stored(t, id)).toContain('"t2"');
+    });
+
+    it("refuses a write by nobody signed in through the REST route by the Public role's switches", async () => {
+      const t = await boot();
+      await grantPublic(t, [
+        "read-pages",
+        "update-pages",
+        roleRightSlug("content"),
+      ]);
+      const id = await made(t, page(text("t1")));
+      const kept = await stored(t, id);
+      const params = ["collections", "pages", "entries", id];
+      const patch = () =>
+        createDynamicHandlers().PATCH(
+          new Request(`${ORIGIN}/api/${params.join("/")}`, {
+            method: "PATCH",
+            headers: { origin: ORIGIN, "content-type": "application/json" },
+            body: JSON.stringify({
+              content: page(text("t1"), text("t2", "")),
+              _overwrite: true,
+            }),
+          }),
+          { params: Promise.resolve({ params }) }
+        );
+      const refused = await patch();
+      const body = await refused.text();
+      expect(refused.status, body).toBeGreaterThanOrEqual(400);
+      expect(body).toContain(ROLE_RIGHTS.structure.label);
+      expect(await stored(t, id)).toBe(kept);
+      // CONTROL: Public given the switch, the same write is saved.
+      await grantPublic(t, [roleRightSlug("structure")]);
+      const saved = await patch();
+      expect(saved.status, await saved.text()).toBe(200);
     });
   }
 );

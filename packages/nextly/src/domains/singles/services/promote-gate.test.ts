@@ -22,6 +22,16 @@ import {
 
 import { assertDraftsMayBePromoted, promoteCallerFor } from "./promote-gate";
 
+/** A promotion made by trusted code, which every check lets through. */
+const TRUSTED_WRITE: JudgedEntryWrite = {
+  kind: "single",
+  slug: "landing",
+  inTransaction: true,
+  caller: { kind: "system", can: () => Promise.resolve(true) },
+  readStored: async () => ({ kind: "absent" }),
+  readStoredOf: async () => new Map(),
+};
+
 afterEach(() => {
   clearFieldFunctions();
   clearFieldTypes();
@@ -48,6 +58,7 @@ describe("promoting a pending change", () => {
       {
         slug: "landing",
         entryId: "s1",
+        write: TRUSTED_WRITE,
         fields: fields as FieldConfig[],
         grants: async () => ({ permissions: [], roles: [] }),
         toLogical: doc => doc,
@@ -74,6 +85,7 @@ describe("promoting a pending change", () => {
         {
           slug: "landing",
           entryId: "s1",
+          write: TRUSTED_WRITE,
           fields: fields as FieldConfig[],
           grants: async () => ({ permissions: [], roles: [] }),
           toLogical: doc => doc,
@@ -105,6 +117,7 @@ describe("promoting a pending change", () => {
         {
           slug: "landing",
           entryId: "s1",
+          write: TRUSTED_WRITE,
           fields: fields as FieldConfig[],
           grants: async () => ({ permissions: [], roles: [] }),
           toLogical: doc => doc,
