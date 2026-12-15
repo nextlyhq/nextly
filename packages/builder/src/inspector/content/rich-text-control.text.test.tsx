@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TEXT_FORMAT } from "@nextlyhq/blocks-engine";
 
-import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+import { heading } from "@nextlyhq/blocks-react/blocks";
 
 import { contentControlFor } from "./content-controls";
 import type { ContentServices } from "./content-services";
@@ -148,8 +148,7 @@ describe("a Text's field in the panel", () => {
 });
 
 /** The heading's text field, as `core/heading` declares it. */
-const HEADING_TEXT = coreBlocks.find(each => each.name === "core/heading")
-  ?.props?.text;
+const HEADING_TEXT = heading.props?.text;
 
 describe("a heading's words in the panel", () => {
   it("are the rich-text field held to one paragraph, so formatted words show and keep their formatting", async () => {

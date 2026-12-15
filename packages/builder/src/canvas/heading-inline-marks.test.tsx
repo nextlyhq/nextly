@@ -22,7 +22,7 @@ import {
   type BlockDocument,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
-import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+import { coreBlocks, heading } from "@nextlyhq/blocks-react/blocks";
 
 import type { EditorState } from "../store/editor-state";
 
@@ -69,7 +69,7 @@ function documentWith(text: unknown): BlockDocument {
 describe("which editor a heading is handed to", () => {
   it("is the one-paragraph line a Text is edited as", () => {
     registerHeading();
-    const schema = coreBlocks.find(each => each.name === HEADING)?.props?.text;
+    const schema = heading.props?.text;
     expect(inlinePropKind(schema)).toBe("line");
   });
 
