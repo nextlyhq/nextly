@@ -651,6 +651,24 @@ describe("a page the person may only look at", () => {
     expect(shellReadOnly).toBe(true);
   });
 
+  it("opens again on a newer page read into the form, as another author saved it", () => {
+    render(<Host readOnly readOnlyBecause="access" />);
+    expect(seeded).toEqual([pageSaying(CONTENT_TEXT)]);
+
+    // The same page read again, as a new object: nothing is drawn again.
+    act(() =>
+      resetForm?.({
+        body: pageSaying(BODY_TEXT),
+        content: pageSaying(CONTENT_TEXT),
+      })
+    );
+    expect(seeded).toHaveLength(1);
+
+    // Someone else's save, read in: the view-only editor opens on it.
+    act(() => resetForm?.({ body: pageSaying(BODY_TEXT), content: EDITED }));
+    expect(seeded.at(-1)).toEqual(EDITED);
+  });
+
   it("draws the editor with its sides for someone who may edit", () => {
     // CONTROL: no lasting reason, no View only.
     render(<Host />);

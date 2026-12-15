@@ -21,6 +21,7 @@
  *
  * @module @nextlyhq/plugin-page-builder/admin/editor/PageBuilderView
  */
+import { sameStoredValue } from "@nextlyhq/blocks-engine";
 import {
   navigateTo,
   useDocumentIdentity,
@@ -69,6 +70,33 @@ type BoundProps = Pick<
 /** A read-only editor's hand-over to the form: nothing, as nothing changed. */
 const NO_COMMIT = (): void => {};
 
+/**
+ * How many times a view-only editor's field has been given a different page
+ * since it opened: another author's save, read into the form. The editor
+ * reads its page once, as it mounts, so it is keyed by this to open again on
+ * the page now stored. A page read again that is the same, stored value for
+ * value, counts nothing, so a re-read draws nothing again. Always 0 for an
+ * editor that edits, whose own commits change the field.
+ */
+function useReadVersion(
+  value: unknown,
+  readOnly: EditorReadOnly | undefined
+): number {
+  const [seen, setSeen] = useState({ value, version: 0 });
+  const differs = readOnly !== undefined && seen.value !== value;
+  const changed = differs && !sameStoredValue(seen.value, value);
+  useEffect(() => {
+    // Kept as the value now held either way, so it is compared once.
+    if (differs) {
+      setSeen(last => ({
+        value,
+        version: changed ? last.version + 1 : last.version,
+      }));
+    }
+  }, [differs, changed, value]);
+  return seen.version;
+}
+
 /** The editor, bound to the field the view opened for. */
 function BoundEditor({
   control,
@@ -83,6 +111,7 @@ function BoundEditor({
   readOnly,
 }: BoundProps) {
   const { field } = useController({ name, control });
+  const readVersion = useReadVersion(field.value, readOnly);
   // Inside a repeater's row, every hand-over to the form first asks where the
   // row is at that moment, by its id, and writes only if it is still where
   // the editor is bound: a row that moved or went in between would otherwise
@@ -116,7 +145,10 @@ function BoundEditor({
         // it opened with, and keying it by whether that value exists remounted it
         // on its own first commit into an empty field, losing its history. A
         // value replaced from outside — a restore — arrives with a fresh mount
-        // of the whole view, which the admin gives it.
+        // of the whole view, which the admin gives it. A view-only editor
+        // commits nothing, so every new page in the field is someone else's
+        // save read in: it opens again on it (`useReadVersion`).
+        key={readVersion}
         initialValue={field.value}
         // What an empty document has to be for this field, read from its own
         // declaration: a component store seeded as a page is refused on save.
