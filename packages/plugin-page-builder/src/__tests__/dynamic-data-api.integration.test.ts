@@ -182,6 +182,9 @@ describe.each(getConfiguredTestDialects())(
             // saves it, and a published value can differ from a pending one.
             versions: { drafts: true },
             access: { read: () => true },
+            // Two Page Builder fields, so the collection names the one its
+            // entries open on, or the boot refuses it.
+            admin: { mainField: "body" },
             fields: [
               text({ name: "title" }),
               text({ name: "slug", unique: true }),

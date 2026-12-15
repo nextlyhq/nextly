@@ -60,6 +60,11 @@ export const CUSTOM = "custom";
 /** What a row is given. */
 export interface SpacingRowProps {
   readonly id: string;
+  /**
+   * The id of the words saying why the group's last write was refused,
+   * while one was: "Custom…"'s number is marked invalid and described by it.
+   */
+  readonly refusedBy?: string | undefined;
   /** The row's name: "Top & bottom". */
   readonly label: string;
   /** The logical sides the row writes, "blockStart blockEnd". */
@@ -308,7 +313,8 @@ function CustomNumber(
           stored={props.custom}
           tokens={props.tokens}
           actionName={props.actionName}
-          describedBy={undefined}
+          // Invalid while what it wrote was refused, and described by why.
+          describedBy={props.refusedBy}
           offerVariables={false}
           onCommit={value => {
             outcome.current =

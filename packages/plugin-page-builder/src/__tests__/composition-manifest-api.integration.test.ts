@@ -117,6 +117,9 @@ function drawnCollection(slug: string, blocks: readonly string[]) {
     slug,
     status: true,
     access: { read: () => true },
+    // The first blocks field is the one its entries open on: a collection
+    // with several Page Builder fields names one, or the boot refuses it.
+    admin: { mainField: blocks[0] },
     fields: [
       text({ name: "title" }),
       text({ name: "slug", unique: true }),
