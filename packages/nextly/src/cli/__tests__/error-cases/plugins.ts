@@ -50,12 +50,14 @@ import {
   pluginHasInstallScript,
   pluginDeclarationDisagrees,
   pluginAddFailed,
+} from "../../errors/areas/plugins";
+import {
   pluginNotAdded,
   pluginUpdateFailed,
   pluginUpdateNeedsApproval,
   pluginUpdateNewAccess,
   updateTargetUnclear,
-} from "../../errors/areas/plugins";
+} from "../../errors/areas/plugins-update";
 import { CliError } from "../../errors/cli-error";
 
 import type { CliErrorCode } from "../../errors";
