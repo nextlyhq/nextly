@@ -101,9 +101,15 @@ describe("the gap of an Accordion question", () => {
  * A Box drawn as the canvas draws it, its display as given, holding three
  * blocks: the gap is a top margin on the second and third while the Box
  * wears the gap marker, and the third has a top margin of its own, which
- * outranks the gap whether the marker is there or not.
+ * outranks the gap whether the marker is there or not. `gap` is the Box's
+ * gap. With `transition`, the second block has one over its margin, so, as in
+ * a browser, its margin keeps reading what it was when the rule deciding it
+ * goes, unless the transition is held off.
  */
-function boxDrawn(boxDisplay: string) {
+function boxDrawn(
+  boxDisplay: string,
+  { gap = "16px", transition = false } = {}
+) {
   document.body.innerHTML = `
     <div ${NODE_ID_ATTRIBUTE}="box" class="${CHILD_GAP_CLASS}">
       <p ${NODE_ID_ATTRIBUTE}="a">A</p><p ${NODE_ID_ATTRIBUTE}="b">B</p><p ${NODE_ID_ATTRIBUTE}="c" data-own>C</p>
@@ -114,9 +120,16 @@ function boxDrawn(boxDisplay: string) {
   ) => {
     const style = real(element);
     if (element.getAttribute(NODE_ID_ATTRIBUTE) === "box") {
-      return { ...style, display: boxDisplay } as CSSStyleDeclaration;
+      return {
+        ...style,
+        display: boxDisplay,
+        rowGap: gap,
+      } as CSSStyleDeclaration;
     }
     if (element.tagName === "P") {
+      const moves =
+        transition && element.getAttribute(NODE_ID_ATTRIBUTE) === "b";
+      const held = (element as HTMLElement).style.transitionProperty !== "";
       const spaced =
         boxDisplay === "block" &&
         element.previousElementSibling !== null &&
@@ -126,7 +139,8 @@ function boxDrawn(boxDisplay: string) {
         ...style,
         display: "block",
         writingMode: "horizontal-tb",
-        marginTop: own ? "4px" : spaced ? "16px" : "0px",
+        marginTop: own ? "4px" : spaced || (moves && !held) ? gap : "0px",
+        transitionDuration: moves ? "0.2s" : "0s",
       } as CSSStyleDeclaration;
     }
     return style;
@@ -148,6 +162,22 @@ describe("whose space a block's top margin is", () => {
         .querySelector(`[${NODE_ID_ATTRIBUTE}="box"]`)
         ?.classList.contains(CHILD_GAP_CLASS)
     ).toBe(true);
+  });
+
+  it("is the gap for a block whose margin has a transition, which is left as it was", () => {
+    const [, second] = boxDrawn("block", { transition: true });
+    expect(gapReadingOf(second)).toEqual({ kind: "gap", ownerId: "box" });
+    expect(second.hasAttribute("style")).toBe(false);
+
+    second.setAttribute("style", "color: red");
+    expect(gapReadingOf(second)).toEqual({ kind: "gap", ownerId: "box" });
+    expect(second.getAttribute("style")).toBe("color: red");
+  });
+
+  it("is no one's where the gap is zero, which leaves nothing to override", () => {
+    const [, second, third] = boxDrawn("block", { gap: "0px" });
+    expect(gapReadingOf(second)).toEqual({ kind: "none" });
+    expect(gapReadingOf(third)).toEqual({ kind: "none" });
   });
 
   it("overrides nothing once the container lays its blocks out flex", () => {

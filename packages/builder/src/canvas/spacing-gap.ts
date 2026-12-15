@@ -38,6 +38,11 @@ import { NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
 import { layerLabel } from "../panels/layers/layers";
 
 import type { SpacingSide } from "./spacing-bands";
+import {
+  restoreStyle,
+  styleCapable,
+  transitionsToKeep,
+} from "./spacing-response";
 
 /** The physical side a block's `margin-block-start` lands on. */
 export function blockStartSide(writingMode: string): SpacingSide {
@@ -74,8 +79,8 @@ function spacesWithGap(display: string): boolean {
  * holding it:
  *
  * - `none`: no gap reaches it. It is the first block, its container spaces
- *   nothing, or the container lays its blocks out flex or grid, where the gap
- *   is `gap` and a margin is only ever the block's own.
+ *   nothing or by zero, or the container lays its blocks out flex or grid,
+ *   where the gap is `gap` and a margin is only ever the block's own.
  * - `gap`: the margin is the container's gap.
  * - `own`: the container spaces its blocks with the gap, but this block's own
  *   margin outranks it, so the gap does not reach this block.
@@ -94,7 +99,7 @@ const NO_GAP: GapReading = { kind: "none" };
  * alone: the marker its container's element wears and the probe described
  * above. The one reading behind both the canvas overlay's "Gap · from
  * Section" and the panel's line saying a block's own margin overrides the
- * gap, so the two cannot disagree.
+ * gap, so neither decides it for itself.
  */
 export function gapReadingOf(block: Element): GapReading {
   const view = block.ownerDocument.defaultView;
@@ -125,19 +130,72 @@ export function gapReadingOf(block: Element): GapReading {
   if (ownerId === null || ownerId === undefined) return NO_GAP;
   // A flex or grid holder spaces with `gap`, and its children's flow margin
   // is taken off; a margin there is the child's own.
-  if (spacesWithGap(view.getComputedStyle(holder).display)) return NO_GAP;
+  const held = view.getComputedStyle(holder);
+  if (spacesWithGap(held.display)) return NO_GAP;
+  if (gapDecidesMargin(view, block, holder)) return { kind: "gap", ownerId };
+  // Taking out a gap of zero moves no margin either, and there is no gap for
+  // the block's own to override. The compiler writes the container type's
+  // gap as `gap` on the container too, so its size is read there.
+  return held.rowGap === "0px" ? NO_GAP : { kind: "own", ownerId };
+}
 
+/**
+ * Whether the gap is the rule deciding a block's block-start margin: whether
+ * the margin changes while `holder` goes without the marker.
+ *
+ * A block's own transition is held off meanwhile. One over its margin starts
+ * from the margin it had, so the margin read without the gap would still be
+ * the gap's, and a spaced block would read as having a margin of its own.
+ */
+function gapDecidesMargin(
+  view: Window,
+  block: Element,
+  holder: Element
+): boolean {
   const style = view.getComputedStyle(block);
   const side = blockStartSide(style.writingMode);
-  const shown = marginOn(style, side);
-  holder.classList.remove(CHILD_GAP_CLASS);
-  let withoutGap: string;
+  const margin = () => marginOn(view.getComputedStyle(block), side);
+  return withTransitionHeld(block, style, `margin-${side}`, () => {
+    const shown = margin();
+    holder.classList.remove(CHILD_GAP_CLASS);
+    try {
+      return margin() !== shown;
+    } finally {
+      holder.classList.add(CHILD_GAP_CLASS);
+      // Settled on the margin it had before its transition is let back.
+      margin();
+    }
+  });
+}
+
+/**
+ * The answer of `read`, taken with the block's transition of `property` held
+ * off, and its `style` attribute then put back exactly as it was. A block
+ * with no transition is read as it is, and nothing is written to it.
+ */
+function withTransitionHeld<T>(
+  block: Element,
+  style: CSSStyleDeclaration,
+  property: string,
+  read: () => T
+): T {
+  // Read by name: a declaration missing it has no transition to hold.
+  const durations: unknown = style.transitionDuration;
+  const transitions =
+    typeof durations === "string" &&
+    durations.split(",").some(each => Number.parseFloat(each) > 0);
+  if (!transitions || !styleCapable(block)) return read();
+  const had = block.getAttribute("style");
+  block.style.setProperty(
+    "transition-property",
+    transitionsToKeep(block, property),
+    "important"
+  );
   try {
-    withoutGap = marginOn(view.getComputedStyle(block), side);
+    return read();
   } finally {
-    holder.classList.add(CHILD_GAP_CLASS);
+    restoreStyle(block, had);
   }
-  return { kind: withoutGap === shown ? "own" : "gap", ownerId };
 }
 
 /**

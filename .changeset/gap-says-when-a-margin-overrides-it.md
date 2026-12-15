@@ -29,4 +29,4 @@
 "@nextlyhq/plugin-ai": patch
 ---
 
-In the builder's Layout section, the gap now says when a block's own margin overrides it: where a container's blocks sit one under another, it names the blocks inside whose own margin wins over the gap ("Heading has its own margin, which overrides this gap."), the same space the canvas already labels.
+In the builder's Layout section, the gap now says when a block's own margin overrides it. Where a container's blocks sit one under another, spaced by the site's default gap, a line under the gap names the blocks inside whose own top margin wins over it: "Heading has its own margin, which overrides this gap."

@@ -4,7 +4,7 @@
  *
  * Read from the canvas as it is drawn, through the canvas's own reading of
  * whose space a block's margin is (`gapReadingOf`), the one behind its
- * "Gap · from Section" label, so the panel and the canvas cannot disagree.
+ * "Gap · from Section" label, so the two answer by one rule.
  *
  * @module gap-overrides
  */
@@ -23,11 +23,10 @@ import type { StyleFieldSurroundings } from "./style-field-surroundings";
 const NO_OVERRIDES: readonly string[] = [];
 
 /**
- * The blocks inside a container whose own margin overrides its gap, named as
- * the Layers panel names them, as the canvas draws them now. Each block is
- * asked through the canvas's own reading of whose space its margin is, the
- * one behind the canvas's "Gap · from Section" label, so the panel and the
- * canvas cannot disagree. Only in block flow does a gap reach a block as its
+ * The blocks inside a container whose own margin overrides its gap, as the
+ * canvas draws them now, each by the name its author gave it, else by what
+ * kind of block it is. Each is asked through the canvas's own reading of
+ * whose space its margin is. Only in block flow does a gap reach a block as its
  * margin; laid out flex or grid, a margin adds to the gap and overrides
  * nothing, and no block is named.
  */

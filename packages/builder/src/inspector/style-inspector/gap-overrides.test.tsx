@@ -78,12 +78,13 @@ function nodeOf(
   } as BlockNode;
 }
 
-/** A Box holding three named headings. */
-const PAGE: BlockDocument = {
+/** A Box holding three named headings, with the styles given of its own. */
+const pageOf = (styles?: BlockNode["styles"]): BlockDocument => ({
   formatVersion: DOCUMENT_FORMAT_VERSION,
   kind: "page",
   nodes: [
     nodeOf("box", "core/box", {
+      ...(styles === undefined ? {} : { styles }),
       slots: {
         children: [
           nodeOf("a", "core/heading", { name: "Title" }),
@@ -93,7 +94,7 @@ const PAGE: BlockDocument = {
       },
     }),
   ],
-};
+});
 
 /**
  * The canvas, drawn beside the panel: the Box laid out as given, wearing the
@@ -136,8 +137,8 @@ function drawCanvas(boxDisplay: string, own: readonly string[]): void {
 let editorRef: EditorState | null = null;
 const editor = (): EditorState => editorRef!;
 
-function Host(): React.JSX.Element {
-  const state = useEditorState({ initialDocument: PAGE });
+function Host({ page }: { page: BlockDocument }): React.JSX.Element {
+  const state = useEditorState({ initialDocument: page });
   editorRef = state;
   return (
     <InspectorPanel
@@ -149,8 +150,8 @@ function Host(): React.JSX.Element {
 }
 
 /** The Box selected, its Style tab open on Layout. */
-function mount(): void {
-  render(<Host />);
+function mount(page: BlockDocument = pageOf()): void {
+  render(<Host page={page} />);
   act(() => editor().select("box"));
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
   const header = document.querySelector<HTMLElement>(
@@ -186,7 +187,7 @@ describe("the gap, where a block's own margin overrides it", () => {
     expect(overridesLine()).toBe(
       "Note has its own margin, which overrides this gap."
     );
-    // Beside the gap: the next thing after its row.
+    // Beside the gap: under its row.
     const line = document.querySelector('[data-control="gap-overrides"]');
     expect(gapRow().compareDocumentPosition(line!)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
@@ -211,6 +212,31 @@ describe("the gap, where a block's own margin overrides it", () => {
   it("says nothing for the first block, which the gap never reaches", () => {
     drawCanvas("block", ["a"]);
     mount();
+    expect(overridesLine()).toBeNull();
+  });
+
+  it("says nothing where the container holds a gap of its own in block flow, which reaches no block", () => {
+    // As a Grid's gap is left once the Box is set back to Stack: the blocks
+    // are still spaced by the default gap, not by the one the field shows.
+    drawCanvas("block", ["c"]);
+    mount(
+      pageOf({
+        base: { [BASE_BREAKPOINT]: { display: "block", gap: "24px" } },
+      })
+    );
+    expect(gapRow()).toBeDefined();
+    expect(overridesLine()).toBeNull();
+  });
+
+  it("follows the page: the line goes once the block's margin does", () => {
+    const own = ["c"];
+    drawCanvas("block", own);
+    mount();
+    expect(overridesLine()).not.toBeNull();
+    own.length = 0;
+    act(() => {
+      editor().apply({ kind: "update", id: "c", patch: { cssId: "note" } });
+    });
     expect(overridesLine()).toBeNull();
   });
 

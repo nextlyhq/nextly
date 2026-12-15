@@ -1382,8 +1382,6 @@ function GapFields({
 }): React.JSX.Element | null {
   const target = React.useContext(StyleTargetContext);
   const tokenPrefix = React.useContext(TokenPrefixContext);
-  // Only a block's own gap: a shared style's has no blocks of its own.
-  const overrides = useGapOverrides(surroundings, target.kind === "block");
   const space = readSpace(reading.tiers, reading.editing);
   const setApart = space.rowGap !== undefined || space.columnGap !== undefined;
   const [apartAsked, setApartAsked] = React.useState(false);
@@ -1401,6 +1399,14 @@ function GapFields({
   // One reading for as long as what it reads is the same, so the fields
   // drawn with it keep theirs.
   const spaced = Object.keys(space).length > 0;
+  // Only where the gap shown is the container's default, which is the one
+  // blocks in plain block flow are spaced by: a gap set on a container whose
+  // blocks are not laid out flex or grid reaches none of them, whatever their
+  // margins. And only a block's: a shared style has no blocks inside it.
+  const overrides = useGapOverrides(
+    surroundings,
+    target.kind === "block" && !spaced
+  );
   const provenanceOf = React.useMemo(
     () =>
       withChildGap(surroundings.provenanceOf, blockType, tokenPrefix, spaced),
