@@ -664,16 +664,19 @@ const STATUS_TOKEN_PAIRS: Pairing[] = STATUS_TOKENS.flatMap((s): Pairing[] => [
   },
 ]);
 
-// The environment mark: the site's label and the address in the page's words
-// on the strip's tinted surface, the strip's edge against the page it rules
-// off, and HELD's words on its red. A held strip is the danger surface, whose
-// text pairs are held above. The environment's name in its own ink on its
-// strip is the agreed environment colours' own, which clear AA in light by
-// less than this table's margin (4.70:1 local, 4.73:1 staging), so it is held
-// to AA itself by the mark's own test (`EnvironmentMark.contrast.test.tsx` in
-// the admin) rather than here.
+// The environment mark: the environment's name in its own ink, and the site's
+// label and the address in the page's words, on the strip's tinted surface;
+// the strip's edge against the page it rules off; and HELD's words on its red.
+// A held strip is the danger surface, whose text pairs are held above. The
+// strip's hover is a ring, never a fill, so these hold hovered too.
 const ENVIRONMENT_MARK: Pairing[] = [
   ...(["local", "staging"] as const).flatMap((environment): Pairing[] => [
+    {
+      fg: `--nx-environment-${environment}`,
+      bg: `--nx-environment-${environment}-surface`,
+      kind: "text",
+      label: `${environment}'s name on its strip`,
+    },
     {
       fg: "--nx-foreground",
       bg: `--nx-environment-${environment}-surface`,

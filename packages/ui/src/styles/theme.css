@@ -252,17 +252,14 @@
   --color-info-solid: var(--nx-info-solid);
   --color-environment-local: var(--nx-environment-local);
   --color-environment-local-surface: var(--nx-environment-local-surface);
-  --color-environment-local-hover: var(--nx-environment-local-hover);
   --color-environment-local-border: var(--nx-environment-local-border);
   --color-environment-local-rule: var(--nx-environment-local-rule);
   --color-environment-staging: var(--nx-environment-staging);
   --color-environment-staging-surface: var(--nx-environment-staging-surface);
-  --color-environment-staging-hover: var(--nx-environment-staging-hover);
   --color-environment-staging-border: var(--nx-environment-staging-border);
   --color-environment-staging-rule: var(--nx-environment-staging-rule);
   --color-held-solid: var(--nx-held-solid);
   --color-held-foreground: var(--nx-held-foreground);
-  --color-held-hover: var(--nx-held-hover);
 
   /* The editor's highlight mark. A token rather than a literal because it
    * styles authored content, which an integrator restyles to their own site
@@ -920,21 +917,18 @@
   /* The environment mark's colours: local blue and staging amber, the agreed
    * environment cards' own, with the name in its colour in words beside it.
    * Each has its INK (the name, the dot, the strip's edge), a SURFACE (the
-   * strip and the tag, the ink mixed into the page), a HOVER for the strip's
-   * button, a BORDER for the tag and a RULE between the tag's name and its
-   * label. Production has no colour of its own: it is the calm "Live" label.
+   * strip and the tag, the ink mixed into the page), a BORDER for the tag and
+   * a RULE between the tag's name and its label; the strip button's hover is a
+   * ring in the ink itself. The light inks are the cards' blue (#3b6e9e) and amber (#9a5b00),
+   * darkened by the least step (0.003 and 0.001 in lightness, hue and chroma
+   * kept) that holds the name on its strip 0.25 clear of 4.5:1. Production has no colour of its own: it is the calm "Live" label.
    * Red is only ever held: HELD's tag is its SOLID with its FOREGROUND, and a
    * held strip uses the danger tokens. */
-  --nx-environment-local: oklch(0.5246 0.094 248.73);
+  --nx-environment-local: oklch(0.5216 0.094 248.73);
   --nx-environment-local-surface: color-mix(
     in srgb,
     var(--nx-environment-local) 8%,
     var(--nx-background)
-  );
-  --nx-environment-local-hover: color-mix(
-    in srgb,
-    var(--nx-environment-local) 10%,
-    transparent
   );
   --nx-environment-local-border: color-mix(
     in srgb,
@@ -946,16 +940,11 @@
     var(--nx-environment-local) 40%,
     transparent
   );
-  --nx-environment-staging: oklch(0.531 0.119 65.12);
+  --nx-environment-staging: oklch(0.53 0.119 65.12);
   --nx-environment-staging-surface: color-mix(
     in srgb,
     var(--nx-environment-staging) 8%,
     var(--nx-background)
-  );
-  --nx-environment-staging-hover: color-mix(
-    in srgb,
-    var(--nx-environment-staging) 10%,
-    transparent
   );
   --nx-environment-staging-border: color-mix(
     in srgb,
@@ -969,7 +958,6 @@
   );
   --nx-held-solid: oklch(0.5 0.19 27);
   --nx-held-foreground: oklch(1 0 0);
-  --nx-held-hover: color-mix(in srgb, var(--nx-danger-text) 10%, transparent);
 
   /* The highlighter mark in authored content. Kept a light yellow in both
    * modes on purpose: it stands for a marker pen drawn over the text, and the
@@ -1323,8 +1311,8 @@
 
   /* The environment mark's colours, dark: the agreed cards' light blue and
    * amber, mixed more strongly into the black page so the strip still reads
-   * as tinted; HELD's tag is a bright red with black words. The hover, border
-   * and rule mixes are declared once, above: the dark class sits on the same
+   * as tinted; HELD's tag is a bright red with black words. The border and
+   * rule mixes are declared once, above: the dark class sits on the same
    * element as the root's tokens, so they mix these dark inks. */
   --nx-environment-local: oklch(0.7533 0.0805 247.82);
   --nx-environment-local-surface: color-mix(

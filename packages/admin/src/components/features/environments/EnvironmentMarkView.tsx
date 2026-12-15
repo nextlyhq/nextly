@@ -51,25 +51,29 @@ const environmentDetails = retryableModule(() =>
   import("./EnvironmentDetails").then(m => m.EnvironmentDetailsPopover)
 );
 
-/** The strip's colours: its environment's, or the danger red while held. */
+/**
+ * The strip's colours: its environment's, or the danger red while held. Its
+ * button shows the pointer with a ring in the strip's own ink rather
+ * than a fill, so every word on the strip keeps its contrast hovered.
+ */
 const STRIP_COLOURS = {
   local: {
     strip: "border-environment-local bg-environment-local-surface",
     ink: "text-environment-local",
     dot: "bg-environment-local",
-    hover: "hover:bg-environment-local-hover",
+    hover: "hover:ring-1 hover:ring-environment-local hover:ring-inset",
   },
   staging: {
     strip: "border-environment-staging bg-environment-staging-surface",
     ink: "text-environment-staging",
     dot: "bg-environment-staging",
-    hover: "hover:bg-environment-staging-hover",
+    hover: "hover:ring-1 hover:ring-environment-staging hover:ring-inset",
   },
   held: {
     strip: "border-danger-solid bg-danger-surface",
     ink: "text-danger-text",
     dot: "bg-danger-text",
-    hover: "hover:bg-held-hover",
+    hover: "hover:ring-1 hover:ring-danger-solid hover:ring-inset",
   },
 } as const;
 

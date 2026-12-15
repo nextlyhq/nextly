@@ -7,7 +7,9 @@
  * - the environment's name, the site's label and the address on the strip
  *   reach AA for small text (4.5:1);
  * - HELD's words reach 4.5:1 on its red;
- * - the strip's edge reaches 3:1 against the page it rules off.
+ * - the strip's edge reaches 3:1 against the page it rules off;
+ * - hovered, the strip's button draws a ring and no fill, so the words keep
+ *   those ratios.
  *
  * jsdom computes no stylesheet, so a class that moves to another token, or a
  * token that moves, is judged again; the test keeps no colours of its own.
@@ -171,6 +173,16 @@ describe("the environment mark's contrast", () => {
             `${span.textContent} (${inkOf(span, strip)} on ${surfaceName})`
           ).toBeGreaterThanOrEqual(4.5);
         }
+
+        // Hovered, the strip's button draws a ring, never a fill: the words
+        // keep the ground measured above.
+        const button = strip.querySelector("button");
+        expect(button).not.toBeNull();
+        expect(
+          (button?.getAttribute("class") ?? "")
+            .split(/\s+/)
+            .filter(name => name.startsWith("hover:bg-"))
+        ).toEqual([]);
 
         const edge = token(strip, "border");
         expect(edge).not.toBeNull();
