@@ -33,7 +33,7 @@ export async function pickerOptions(name: PickerName): Promise<string[]> {
   const list = await openPicker(name);
   const options = list
     .getAllByRole("option")
-    .map(option => option.textContent ?? "");
+    .map((option: HTMLElement) => option.textContent ?? "");
   await userEvent.keyboard("{Escape}");
   return options;
 }
