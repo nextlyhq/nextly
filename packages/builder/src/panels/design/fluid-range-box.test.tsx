@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * The Text tab's "Screen sizes for fluid text": the two widths every fluid
+ * The Text tab's "Fluid text range": the two widths every fluid
  * size grows between, in words a reader knows ("About a phone"), a bar from
  * phone to laptop, the line that says spacing grows between them too, and
  * an example made from the site's own sizes.
@@ -106,10 +106,10 @@ const NONE_FLUID: SiteTokenSet = {
 };
 
 function box(): HTMLElement {
-  return screen.getByRole("region", { name: "Screen sizes for fluid text" });
+  return screen.getByRole("region", { name: "Fluid text range" });
 }
 
-describe("Screen sizes for fluid text", () => {
+describe("Fluid text range", () => {
   it("names the two widths in px, each with the screen it is about", () => {
     render(<Hosted tokens={FLUID_H1} groups={["type", "fonts"]} />);
     const here = box();
@@ -137,9 +137,7 @@ describe("Screen sizes for fluid text", () => {
 
   it("says fluid spacing grows between the same widths", () => {
     render(<Hosted tokens={FLUID_H1} groups={["type", "fonts"]} />);
-    expect(box().textContent).toContain(
-      "Fluid spacing uses the same screen sizes."
-    );
+    expect(box().textContent).toContain("Fluid spacing uses the same range.");
   });
 
   it("gives Heading 1 as its example while H1 is fluid", () => {
@@ -186,7 +184,7 @@ describe("Screen sizes for fluid text", () => {
   it("is not in the other tabs", () => {
     render(<Hosted tokens={FLUID_H1} groups={["spacing", "radius"]} />);
     expect(
-      screen.queryByRole("region", { name: "Screen sizes for fluid text" })
+      screen.queryByRole("region", { name: "Fluid text range" })
     ).toBeNull();
   });
 });

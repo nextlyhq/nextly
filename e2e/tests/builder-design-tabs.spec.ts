@@ -144,11 +144,7 @@ test("lists Text top to bottom at the panel's narrowest: fonts, text styles, def
     headOf("Default text").getByRole("link", { name: "How text works" })
   ).toBeVisible();
   // A first visit opens Fonts alone; the others say what they hold.
-  for (const name of [
-    "Text styles",
-    "Default text",
-    "Screen sizes for fluid text",
-  ]) {
+  for (const name of ["Text styles", "Default text", "Fluid text range"]) {
     await expect(
       panel.getByRole("button", { name: new RegExp(`^${name}, \\d+$`) })
     ).toHaveAttribute("aria-expanded", "false");

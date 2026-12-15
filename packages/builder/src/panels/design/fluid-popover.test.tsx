@@ -154,8 +154,8 @@ describe("the site's fluid range", () => {
   /** The Text tab's screen sizes. */
   function textTabRange(): HTMLElement {
     return within(
-      screen.getByRole("region", { name: "Screen sizes for fluid text" })
-    ).getByRole("group", { name: "Screen sizes for fluid text" });
+      screen.getByRole("region", { name: "Fluid text range" })
+    ).getByRole("group", { name: "Fluid text range" });
   }
 
   it("is set in the Text tab, and remakes the sizes made fluid", () => {
@@ -184,7 +184,7 @@ describe("the site's fluid range", () => {
       within(fluid).getByRole("button", { name: "Change range" })
     );
     const popup = await screen.findByRole("dialog", {
-      name: "Screen sizes for fluid text",
+      name: "Fluid text range",
     });
     // Its own popup, not a part of the editor.
     expect(fluid.contains(popup)).toBe(false);
