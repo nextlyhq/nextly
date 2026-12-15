@@ -2,9 +2,9 @@
 
 /**
  * The environment mark, on every page, for every signed-in person: the strip
- * across the top of the window on local, staging and any held site
- * (`place="strip"`, in the layout), and the calm "Live" label at the left of
- * the top bar on production (`place="bar"`). Read from the held route's
+ * across the top of the window on local, staging and any held site, with the
+ * held banner under it (`place="strip"`, in the layout), and the calm "Live"
+ * label at the left of the top bar on production (`place="bar"`). Read from the held route's
  * answer (`useHeldRoute`), the one the held banner reads too.
  *
  * Only the question is in the shell every page shares. The mark as drawn

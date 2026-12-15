@@ -11,7 +11,6 @@ import type React from "react";
 import { useState, useEffect, useLayoutEffect } from "react";
 
 import { EnvironmentMark } from "@admin/components/features/environments/EnvironmentMark";
-import { HeldBanner } from "@admin/components/features/environments/HeldBanner";
 import { Menu } from "@admin/components/icons";
 import { ErrorBoundary } from "@admin/components/shared/error-boundary";
 import { ThemeAwareLogo } from "@admin/components/shared/ThemeAwareLogo";
@@ -265,15 +264,12 @@ function DashboardChrome({
               every page this layout draws, the editor included. */}
             <SkipToContent />
             {/* The environment's strip, at the very top of the window on
-              local and staging and on any held site, on every page this
-              layout draws, the editor included. Asked only once the session
-              is confirmed: the answer is the signed-in person's. */}
+              local and staging and on any held site, and the held banner
+              under it, page-wide above the rail and the top bar, on every
+              page this layout draws, the editor included. One mount for both,
+              which read one answer; asked only once the session is confirmed,
+              as the answer is the signed-in person's. */}
             <EnvironmentMark place="strip" asked={sessionConfirmed} />
-            {/* The held banner, across the whole window above the rail and the
-              top bar, under the strip, on every page this layout draws, the
-              editor included. Asked only once the session is confirmed: it is
-              the signed-in person's. */}
-            <HeldBanner asked={sessionConfirmed} />
             {/* The phone header: the logo and the menu button, drawn only while
               a surface has taken the top bar away (a document view such as
               the builder). Otherwise the menu button is in the top bar, so a

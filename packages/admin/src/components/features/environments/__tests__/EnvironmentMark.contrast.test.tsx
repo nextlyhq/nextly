@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   compositeOver,
@@ -47,6 +47,12 @@ vi.mock("@admin/lib/api/fetcher", async () => {
 });
 
 import { EnvironmentMark } from "../EnvironmentMark";
+
+// The drawn mark is its own lazily loaded module: loaded once here, so the
+// first test's wait is for the answer, not for the module's first transform.
+beforeAll(async () => {
+  await import("../EnvironmentMarkView");
+});
 
 const here = dirname(fileURLToPath(import.meta.url));
 const themeCss = readFileSync(

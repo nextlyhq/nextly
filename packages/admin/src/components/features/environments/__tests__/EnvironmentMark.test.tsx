@@ -4,8 +4,9 @@
  * - local: a blue strip, "Local" in words; staging: an amber strip,
  *   "Staging" in words; neither draws the top bar's label;
  * - production: no strip, a calm "Live" label with no colour;
- * - held, in any environment: the strip is red with "HELD" in words, and on
- *   production the Live label says HELD too;
+ * - held, in any environment: the strip is red with "HELD" in words, the
+ *   held banner comes under it from the same mount, and on production the
+ *   Live label says HELD too;
  * - the config's label beside the name, the colour from the environment
  *   whatever `tone` the config set;
  * - a bad `NEXTLY_ENV`: "No environment", held;
@@ -15,7 +16,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fetched = vi.hoisted(() => ({ answer: undefined as unknown }));
 const reader = vi.hoisted(() => ({ known: true, maySettings: true }));
@@ -39,6 +40,12 @@ vi.mock("@admin/hooks/queries/useGeneralSettings", () => ({
 }));
 
 import { EnvironmentMark } from "../EnvironmentMark";
+
+// The drawn mark is its own lazily loaded module: loaded once here, so the
+// first test's wait is for the answer, not for the module's first transform.
+beforeAll(async () => {
+  await import("../EnvironmentMarkView");
+});
 
 /** The site's facts, as the held route answers them. */
 function site(
@@ -166,6 +173,27 @@ describe("the environment mark", () => {
     expect(colourClasses(strip()!)).toContain("bg-danger-surface");
     expect(colourClasses(strip()!)).not.toMatch(/environment-staging/);
     expect(barLabel()).toBeNull();
+    // The held banner comes with the strip, from the same mount, under it.
+    await waitFor(() =>
+      expect(document.querySelector("[data-held-banner]")).not.toBeNull()
+    );
+    expect(
+      strip()!.compareDocumentPosition(
+        document.querySelector("[data-held-banner]")!
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it("draws no held banner while the site is not held", async () => {
+    const client = drawMark(calm("staging"));
+    await waitFor(() => expect(strip()).not.toBeNull());
+    await waitFor(() =>
+      expect(client.getQueryState(["environment", "held"])?.status).toBe(
+        "success"
+      )
+    );
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(document.querySelector("[data-held-banner]")).toBeNull();
   });
 
   it("draws a held production site's strip red too, and HELD on its Live label", async () => {

@@ -38,6 +38,7 @@ import {
 } from "./environment-mark-model";
 import { markName } from "./environment-mark-words";
 import type { EnvironmentDetailsPopoverProps } from "./EnvironmentDetails";
+import { HeldBanner } from "./HeldBanner";
 import { HeldTag } from "./HeldTag";
 
 /** The mark, and the answer it was read from: its details read the rest. */
@@ -312,9 +313,9 @@ function EnvironmentBarLabelView({
 }
 
 /**
- * The mark in its place, from the held route's answer: the strip
- * (`place="strip"`) or the top bar's label (`place="bar"`); each draws
- * nothing where its place has no mark.
+ * The mark in its place, from the held route's answer: the strip and the
+ * held banner under it (`place="strip"`), or the top bar's label
+ * (`place="bar"`); each draws nothing where its place has nothing to show.
  */
 export function EnvironmentMarkView({
   place,
@@ -324,7 +325,14 @@ export function EnvironmentMarkView({
   answer: Record<string, unknown>;
 }): React.JSX.Element | null {
   return place === "strip" ? (
-    <EnvironmentStripView answer={answer} />
+    <>
+      <EnvironmentStripView answer={answer} />
+      {/* The held banner, under the strip: mounted here, with the strip, so
+          the shell every page shares holds one mount for both. It reads the
+          answer the strip asked for, and fetches its own code only once the
+          site is held. */}
+      <HeldBanner asked={false} />
+    </>
   ) : (
     <EnvironmentBarLabelView answer={answer} />
   );

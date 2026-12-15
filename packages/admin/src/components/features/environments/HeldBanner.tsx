@@ -10,8 +10,10 @@
  * colour. A person who may adopt is offered it in the banner's action place
  * (`action`), which adopting fills.
  *
- * Only the question is in the shell every page shares (`useHeldSite`). The
- * banner itself, its words and the reading of the answer
+ * Mounted under the environment's strip by the strip's own lazily loaded
+ * view (`EnvironmentMarkView`), so the shell every page shares holds one
+ * mount for the strip and the banner, and only the question (`useHeldSite`).
+ * The banner itself, its words and the reading of the answer
  * (`HeldBannerView.tsx`) are fetched once the server says the site is held,
  * since most sites never are. A fetch that fails is said in the console and
  * tried again the next time the answer is counted, each minute
