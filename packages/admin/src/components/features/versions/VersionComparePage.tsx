@@ -477,6 +477,111 @@ function takesBackField(
   return locale === defaultLocale || written.has(name);
 }
 
+/** A version's language, or none where there is no record: a shared version holds no language. */
+function localeOf(meta: VersionMeta | undefined): string | null {
+  return meta === undefined ? null : meta.locale;
+}
+
+/** The language a choice of newer version opens: the chosen version's own, or the page's where its record holds none — choosing one in another language moves the page to that language. */
+function chosenLocale(
+  chosen: VersionMeta | undefined,
+  locale: string | null
+): string | null {
+  return chosen === undefined ? locale : chosen.locale;
+}
+
+/** The older side the address names, or the one the page resolved where the address named none. */
+function addressedFrom(
+  from: ComparisonFrom | undefined,
+  shown: DrawnComparison | undefined
+): ComparisonFrom | undefined {
+  return from ?? shown?.from;
+}
+
+/** The newer side on screen, or the address's own where the page has drawn none. */
+function drawnTo(
+  shown: DrawnComparison | undefined,
+  to: number | undefined
+): number | undefined {
+  return shown?.to ?? to;
+}
+
+/** The older side's record, when the side names a version rather than a baseline. */
+function metaOfOlder(
+  older: ComparisonFrom | undefined,
+  metaOf: (versionNo: number) => VersionMeta | undefined
+): VersionMeta | undefined {
+  return typeof older === "number" ? metaOf(older) : undefined;
+}
+
+/** Whether the older version still pairs with the one chosen: it is not the chosen one itself, and it speaks the chosen one's language — the server refuses a pair across two. */
+function stillPairs(
+  older: number,
+  versionNo: number,
+  chosen: VersionMeta | undefined,
+  olderMeta: VersionMeta | undefined
+): boolean {
+  return (
+    older !== versionNo &&
+    olderMeta !== undefined &&
+    olderMeta.locale === localeOf(chosen)
+  );
+}
+
+/**
+ * The older side a choice of newer version keeps: a baseline always stays,
+ * and a version only while it still pairs with the one chosen. Otherwise the
+ * choice starts over at "the version before" the one chosen, in its own
+ * language.
+ */
+function keptFrom(
+  older: ComparisonFrom | undefined,
+  versionNo: number,
+  chosen: VersionMeta | undefined,
+  olderMeta: VersionMeta | undefined
+): ComparisonFrom {
+  if (older === undefined) return "previous";
+  if (typeof older === "string") return older;
+  return stillPairs(older, versionNo, chosen, olderMeta) ? older : "previous";
+}
+
+/** The older side a rewrite moves to: the one asked, or the address's own where the ask named none. */
+function askedFrom(
+  next: { from?: ComparisonFrom },
+  from: ComparisonFrom | undefined,
+  shown: DrawnComparison | undefined
+): ComparisonFrom | undefined {
+  return next.from ?? addressedFrom(from, shown);
+}
+
+/**
+ * The address's target a rewrite keeps: a baseline the server resolves stays
+ * so, whether the view or the baseline changes. Pinning the version the
+ * server chose would ask a different question: "the version you last looked
+ * at", asked about the version this page has just marked seen, has nothing
+ * earlier to compare with, so the comparison would vanish on a change of
+ * layout. A pair of versions, or "the version before", is drawn on the
+ * client from the version it ends at, so that one names the version on
+ * screen.
+ */
+function keptTo(
+  nextFrom: ComparisonFrom,
+  shown: DrawnComparison | undefined,
+  to: number | undefined
+): number | undefined {
+  return namesServerBaseline(nextFrom) ? to : drawnTo(shown, to);
+}
+
+/** Whether the choice would redraw the comparison on screen unchanged: the same newer side against the same older one. Compared as the values that decide the comparison, not as URL text — `navigateTo` skips a push only for an identical path, which a target carrying a query never is, so choosing what is already on screen would stack copies of one comparison for Back to walk through. */
+function sameComparison(
+  versionNo: number,
+  drawn: number | undefined,
+  nextFrom: ComparisonFrom,
+  older: ComparisonFrom | undefined
+): boolean {
+  return versionNo === drawn && nextFrom === older;
+}
+
 function ComparisonPane({
   scope,
   pair,
@@ -805,21 +910,13 @@ export function VersionComparePage({
   /** The same comparison, at another baseline or in another view. */
   const rewrite = useCallback(
     (next: { from?: ComparisonFrom; view?: "inline" | "side" }) => {
-      const nextFrom = next.from ?? from ?? shown?.from;
+      const nextFrom = askedFrom(next, from, shown);
       if (nextFrom === undefined) return;
-      // A baseline the server resolves keeps the address's own target, and
-      // one the address left to the server stays so, whether the view or the
-      // baseline changes. Pinning the version the server chose would ask a
-      // different question: "the version you last looked at", asked about the
-      // version this page has just marked seen, has nothing earlier to compare
-      // with, so the comparison would vanish on a change of layout. A pair of
-      // versions, or "the version before", is drawn on the client from the
-      // version it ends at, so that one names the version on screen.
-      const nextTo = namesServerBaseline(nextFrom) ? to : (shown?.to ?? to);
+      const nextTo = keptTo(nextFrom, shown, to);
       navigateTo(
         versionsHref(
           scope,
-          { from: nextFrom, ...(nextTo !== undefined ? { to: nextTo } : {}) },
+          { from: nextFrom, ...(nextTo === undefined ? {} : { to: nextTo }) },
           locale,
           next.view ?? view
         )
@@ -858,22 +955,12 @@ export function VersionComparePage({
       const chosen = metaOf(versionNo);
       // The older side as the Compare picker shows it: the address's, or the
       // one the page resolved where the address named none.
-      const older = from ?? shown?.from;
-      const olderMeta = typeof older === "number" ? metaOf(older) : undefined;
-      const nextFrom: ComparisonFrom =
-        typeof older === "string"
-          ? older
-          : typeof older === "number" &&
-              older !== versionNo &&
-              olderMeta !== undefined &&
-              olderMeta.locale === (chosen?.locale ?? null)
-            ? older
-            : "previous";
-      // Compared as the VALUES that decide the comparison, not as URL text:
-      // `navigateTo` skips a push only for an identical path, which a target
-      // carrying a query never is, so choosing what is already on screen
-      // would stack copies of one comparison for Back to walk through.
-      if (versionNo === (shown?.to ?? to) && nextFrom === older) return;
+      const older = addressedFrom(from, shown);
+      const olderMeta = metaOfOlder(older, metaOf);
+      const nextFrom = keptFrom(older, versionNo, chosen, olderMeta);
+      if (sameComparison(versionNo, drawnTo(shown, to), nextFrom, older)) {
+        return;
+      }
       // The language comes from the chosen version, so choosing one in
       // another language moves the page to that language.
       navigateTo(
@@ -882,7 +969,7 @@ export function VersionComparePage({
           { from: nextFrom, to: versionNo },
           // Its own record's language, none included: a shared version holds
           // no language, and the address's earlier one would no longer fit.
-          chosen !== undefined ? chosen.locale : locale,
+          chosenLocale(chosen, locale),
           view
         )
       );
