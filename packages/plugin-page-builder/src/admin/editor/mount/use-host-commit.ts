@@ -47,7 +47,7 @@ import {
 import { usePageLayoutAsk } from "../../page-layout";
 import { useBlocksDocuments, usePublishOffer } from "../../publish-offer";
 import { useRemovalHold } from "../../removal-hold-client";
-import { valueAtPath, withValueAtPath } from "../../snapshot-merge";
+import { withValueAtPath } from "../../snapshot-merge";
 
 import { RowCommitRefused } from "./row-commit";
 
@@ -423,9 +423,12 @@ function useHostPublishQuestions<TFieldValues extends FieldValues>(input: {
  * handed over with no unsaved work.
  *
  * Once handed over, the field holds that copy until the editor's work is
- * stored or taken back. Taken back (an undo to where the page was stored),
- * the field is given its stored value again, so it never keeps work the
- * author undid, and the document reads as unsaved only while it is.
+ * stored or taken back. Taken back (an undo to where the editor's history
+ * was last stored), the field gets back what it held before the first
+ * hand-over: work from before this editor opened, where there was some, or
+ * the stored page. So it never keeps work the author undid, and never loses
+ * work it held before. A store moves the save point itself, and leaves the
+ * field to the store.
  */
 function useHandOver<TFieldValues extends FieldValues>(
   state: {
@@ -442,14 +445,13 @@ function useHandOver<TFieldValues extends FieldValues>(
   useEffect(() => {
     handing.current = state;
   });
-  const handed = useRef(false);
-  const takeBack = useStoredValueWrite(field);
+  const before = useFieldBefore(field);
   const work = hasUnsavedWork(state.editor, state.inline, state.savedAt);
+  const { savedAt } = state;
   useEffect(() => {
-    if (work || !handed.current) return;
-    handed.current = false;
-    takeBack();
-  }, [work, takeBack]);
+    if (work) return;
+    before.takeBack(savedAt);
+  }, [work, savedAt, before]);
   return useCallback(() => {
     finishFieldEdit();
     const now = handing.current;
@@ -460,35 +462,61 @@ function useHandOver<TFieldValues extends FieldValues>(
       flushHeld
     );
     if (document === null) return;
+    const first = before.keep(now.savedAt);
     try {
       onCommit(document);
-      handed.current = true;
     } catch (error) {
       // The row this field sits in is gone or moved: nothing was written,
       // the work stays in the editor, and the author is told why, as a leave
       // tells them.
+      if (first) before.forget();
       if (!(error instanceof RowCommitRefused)) throw error;
       toast.error(error.message);
     }
-  }, [latestDocument, onCommit, flushHeld]);
+  }, [latestDocument, onCommit, flushHeld, before]);
 }
 
 /**
- * Put the field's stored value back in the form, as it was last loaded or
- * stored: what a hand-over the author then undid leaves behind.
+ * What the field held before the editor's first hand-over, kept with the
+ * save point it was handed at, and put back once the work is taken back to
+ * that same save point.
  */
-function useStoredValueWrite<TFieldValues extends FieldValues>({
+function useFieldBefore<TFieldValues extends FieldValues>({
   name,
   control,
 }: {
   name: Path<TFieldValues>;
   control: Control<TFieldValues>;
-}): () => void {
+}): {
+  /** Answers whether this is the first hand-over since the last take-back. */
+  keep: (savedAt: SavedAt) => boolean;
+  forget: () => void;
+  takeBack: (savedAt: SavedAt) => void;
+} {
   const { field } = useController({ name, control });
-  const { defaultValues } = useFormState({ control, name });
-  const stored = valueAtPath(defaultValues, name);
-  const { onChange } = field;
-  return useCallback(() => onChange(stored), [onChange, stored]);
+  const latest = useRef(field);
+  latest.current = field;
+  const held = useRef<{ value: unknown; savedAt: SavedAt } | null>(null);
+  return useMemo(
+    () => ({
+      keep: savedAt => {
+        if (held.current !== null) return false;
+        held.current = { value: latest.current.value, savedAt };
+        return true;
+      },
+      forget: () => {
+        held.current = null;
+      },
+      takeBack: savedAt => {
+        const was = held.current;
+        held.current = null;
+        if (was !== null && was.savedAt === savedAt) {
+          latest.current.onChange(was.value);
+        }
+      },
+    }),
+    []
+  );
 }
 
 export function useHostCommit<TFieldValues extends FieldValues>({
