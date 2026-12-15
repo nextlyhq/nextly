@@ -650,20 +650,17 @@ async function site(dialect: Dialect): Promise<Site> {
  * This process's environment with `env` over it, a variable `env` gives as
  * undefined taken out, as `runNextly` makes a run's.
  */
-function childEnv(
-  env: Record<string, string | undefined>
-): Record<string, string> {
-  const merged: Record<string, string | undefined> = {
+function childEnv(env: Record<string, string | undefined>): NodeJS.ProcessEnv {
+  const merged: NodeJS.ProcessEnv = {
     ...process.env,
     NEXTLY_TELEMETRY_DISABLED: "1",
     ...ENTRY_ENV,
-    ...env,
   };
-  return Object.fromEntries(
-    Object.entries(merged).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined
-    )
-  );
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) delete merged[name];
+    else merged[name] = value;
+  }
+  return merged;
 }
 
 /** Runs node with `args` in the site, with no terminal, and answers how it ended. */
