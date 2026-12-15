@@ -220,6 +220,9 @@ export type { ModeFile, ModesRead } from "../style/dtcg-modes";
 // Whether two tokens say the same thing: one answer for a stored override and
 // for an editor's Reset.
 export { sameJsonValue, sameSiteToken } from "../style/same-token";
+// What a value is for: one check for every reader of stored or imported values.
+export { isTokenPurpose } from "../style/token-purpose";
+export type { TokenPurpose } from "../style/token-purpose";
 // A colour written as a value rather than through a variable, which the
 // inspector marks as not adapted to dark mode.
 export { isRawColour } from "../style/raw-colour";

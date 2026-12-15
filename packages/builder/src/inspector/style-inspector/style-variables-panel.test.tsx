@@ -219,24 +219,27 @@ describe("a field whose property takes a variable", () => {
     }
   );
 
-  it("lists a gap's own spacing first, under Suggested, and the rest under More", () => {
-    mount({ layout: true }, { display: "flex" });
+  it("lists a gap's own spacing first, then any spacing, and adds the rest when asked", () => {
+    const editor = mount({ layout: true }, { display: "flex" });
     fireEvent.click(savedOf(fieldsOf("gap")));
-    const list = listOf();
-    const suggested = within(
-      within(list).getByRole("group", { name: "Suggested" })
-    )
-      .getAllByRole("option")
-      .map(option => option.textContent);
-    const more = within(within(list).getByRole("group", { name: "More" }))
-      .getAllByRole("option")
-      .map(option => option.textContent);
-    // The two built-in gaps (between blocks, between columns) suit a gap and
-    // are Suggested; a step named for neither follows under More.
-    expect(suggested).toHaveLength(2);
-    expect(more.filter(text => suggested.includes(text))).toEqual([]);
-    expect(more).toContain("Sm 8px");
-    expect(suggested).not.toContain("Sm 8px");
+    const texts = (): string[] =>
+      within(listOf())
+        .getAllByRole("option")
+        .map(option => option.textContent ?? "");
+    // The two built-in gaps (between blocks, between columns), then the
+    // values named for no use.
+    const first = texts();
+    expect(first[0]).toMatch(/^Default gap/);
+    expect(first[1]).toMatch(/^Gap between columns/);
+    expect(first).toContain("Sm 8px");
+    expect(first.some(text => text.startsWith("Card padding"))).toBe(false);
+    fireEvent.click(
+      screen.getByRole("option", { name: "Show all spacing values…" })
+    );
+    fireEvent.click(
+      within(listOf()).getByRole("option", { name: /^Card padding/ })
+    );
+    expect(written(editor)).toContain('"gap":{"$token":"space.card"}');
   });
 
   it("offers a line height's values from its ◇", () => {

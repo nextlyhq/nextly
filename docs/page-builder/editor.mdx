@@ -33,9 +33,9 @@ so the editor never guesses.
 The page's fields are its **Details** view, and the rest of what the form offers is in
 the top bar's **⋯** menu at its far end ([More actions](#more-actions), below), the same in
 both views. **Pin to dashboard** (or **Unpin from dashboard**) is the same pin as on the
-form, with its message and **Undo**; your pins show in the dashboard's Continue card. On a
-Single, the menu's first row, **Open in the content editor**, opens the Single's form, which
-holds its history. Unsaved changes go with you and nothing asks.
+form, with its message and **Undo**; your pins show in the dashboard's Continue card. A
+Single that opens in the page editor works the same way: its fields and side panel are its
+Details, and its saved versions are under **History** in the top bar.
 
 In the Pages list, a row's **⋯** menu offers **Edit details**, which opens the form.
 
@@ -162,7 +162,8 @@ fields is the form's side panel: the page's status, its schedule and review wher
 them, its ID and dates, and every section a plugin adds there. The page itself is one line
 among the fields, "Page content and layout · 12 sections", counting the blocks on the
 canvas as they are now; **Edit on page** goes back to it. A Single that opens in the
-builder has the same Details. The rest of
+builder has the same Details; its side panel's **History** link opens the editor's own
+History list. The rest of
 the bar stays where it is in both: the way back, the title and status, **Undo** and
 **Redo**, languages, **Search**, **Preview**, the checks, the save state, **Publish** and ⋯.
 In Details only the canvas's tools step aside: the devices, the zoom, the panel buttons
@@ -184,7 +185,8 @@ A component, a saved section and a collection template have no Details: their
 **History**, the clock button beside **Publish**, lists the page's saved versions in the
 right panel, in both views: who saved each one, when, whether it was a draft or
 published, and its name if it has one. It's offered once the page is saved, where the
-collection keeps versions and you may read them. Opening it is part of the editor's
+collection keeps versions and you may read them. A Single that opens in the page editor,
+such as a Homepage, offers the same History, with the same rules. Opening it is part of the editor's
 address (`?history=1`), so the browser's Back closes it.
 
 Choose a version to look at it. A strip under the bar says which version it is, and
@@ -208,7 +210,8 @@ draft first (**Save and restore**), so **Before restore** keeps them too, or to 
 (**Discard and restore**). After the restore the editor shows the restored draft, with a
 fresh **Undo**.
 
-Restoring needs permission to change the page, and a collection that keeps drafts.
+Restoring needs permission to change the page, and a collection or Single that keeps
+drafts.
 
 **Preview** shows this version of the page, where the admin offers a preview. With
 unsaved work, it saves a draft first (never publishing), so the preview shows what the
