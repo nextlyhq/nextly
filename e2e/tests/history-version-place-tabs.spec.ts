@@ -78,6 +78,12 @@ test.describe("place tabs on a past version in the editor", () => {
       /Content 1, 1 of \d+ fields? changed/
     );
 
+    // The pill itself is drawn, so the absence below is read where pills
+    // do show.
+    const contentPill = content.locator("[data-tab-badge]");
+    await expect(contentPill).toBeVisible();
+    await expect(contentPill).toContainText("1");
+
     // The fixture tab edits no field of the document, so it carries no
     // count: none is invented for it.
     await expect(fixture.locator("[data-tab-badge]")).toHaveCount(0);
