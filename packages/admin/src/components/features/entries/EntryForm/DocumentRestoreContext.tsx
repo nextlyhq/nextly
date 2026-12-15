@@ -98,19 +98,29 @@ export function useDocumentRestore(restore: DocumentRestoreHandler): void {
  * restored, and whenever the field's value changes, so editing the field
  * takes its mark away.
  *
+ * The document's title is never marked, wherever it is drawn (the title
+ * block, or a Single's own title drawn as a field): the restore's notice
+ * counts it among the fields put back.
+ *
  * Only a field drawn in the form the restore put values into is marked: not
  * one in another form under the same history, such as translation mode's
  * read-only source pane.
  *
  * @param name - the field's name in the document, top level
  */
+/** The field that holds a document's title, which is never marked. */
+const DOCUMENT_TITLE = "title";
+
 export function useRestoredFieldMark(name: string | undefined): string | null {
   const { editor, viewing } = useDocumentHistory();
   // Outside a form, nothing is restored into it.
   const form = useFormContext() as ReturnType<typeof useFormContext> | null;
   const own =
     form !== null && editor?.restore.ownsForm?.(form.control) !== false;
-  const restore = viewing === null && own ? editor?.restore : undefined;
+  const restore =
+    viewing === null && own && name !== DOCUMENT_TITLE
+      ? editor?.restore
+      : undefined;
   const subscribe = useCallback(
     (listener: () => void) => {
       if (!restore || name === undefined) return () => undefined;

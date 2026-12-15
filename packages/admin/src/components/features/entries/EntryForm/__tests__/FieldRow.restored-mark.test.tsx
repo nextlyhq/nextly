@@ -3,7 +3,8 @@
  * <version> · not saved", the version named by its name or else its time,
  * until the field is saved, its restore is undone, or it is edited. The mark
  * stays out of the field's accessible name, and a past version on screen in
- * place of the document carries none.
+ * place of the document carries none. The document's title is never marked;
+ * the restore's notice counts it.
  */
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -110,12 +111,12 @@ function renderForm(
   return { restore };
 }
 
-/** Restores the title and excerpt from the version named "Launch copy". */
+/** Restores the excerpt and body from the version named "Launch copy". */
 function restoreLaunchCopy(restore: EditorRestore) {
   let applied: { undo: () => void } | undefined;
   act(() => {
     applied = restore.apply(
-      { title: "Then", excerpt: "Then" },
+      { excerpt: "Then", body: "Then" },
       3,
       undefined,
       "“Launch copy”"
@@ -125,6 +126,27 @@ function restoreLaunchCopy(restore: EditorRestore) {
 }
 
 describe("a restored field's mark", () => {
+  it("never marks the document's title, drawn as a field as a Single draws a title that is not plain text", () => {
+    const { restore } = renderForm();
+
+    act(() => {
+      restore().apply(
+        { title: "Then", excerpt: "Then" },
+        3,
+        undefined,
+        "“Launch copy”"
+      );
+    });
+
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Then");
+    expect(document.querySelector('[data-restored-field="title"]')).toBeNull();
+    expect(
+      screen.getByText("Title", { selector: "label" }).parentElement
+    ).not.toHaveTextContent(/Restored from/);
+    // The field beside it is marked.
+    expect(screen.getAllByText(LAUNCH_COPY)).toHaveLength(1);
+  });
+
   it("is drawn only in the editor's own form, never in a read-only source pane", () => {
     const { restore } = renderForm(null, { sourcePane: true });
 
@@ -190,17 +212,19 @@ describe("a restored field's mark", () => {
 
     expect(screen.getAllByText(LAUNCH_COPY)).toHaveLength(2);
     // Beside the restored fields, not the one left as it was.
-    for (const name of ["title", "excerpt"]) {
+    for (const name of ["excerpt", "body"]) {
       const field = document.querySelector(`[data-restored-field="${name}"]`);
       expect(field).toHaveTextContent(LAUNCH_COPY);
     }
-    expect(document.querySelector('[data-restored-field="body"]')).toBeNull();
+    expect(document.querySelector('[data-restored-field="title"]')).toBeNull();
     // Right after the label, beside it: the label and the mark share a row.
-    const label = screen.getByText("Title", { selector: "label" });
-    expect(label.parentElement).toHaveTextContent(`Title${LAUNCH_COPY}`);
+    const label = screen.getByText("Excerpt", { selector: "label" });
+    expect(label.parentElement).toHaveTextContent(`Excerpt${LAUNCH_COPY}`);
     // Outside the label: the field is still called by its own name.
     expect(label).not.toHaveTextContent(/Restored/);
-    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Then");
+    expect(screen.getByRole("textbox", { name: "Excerpt" })).toHaveValue(
+      "Then"
+    );
   });
 
   it("names an unnamed version by its time", () => {
@@ -218,15 +242,15 @@ describe("a restored field's mark", () => {
         },
         rows: [
           {
-            name: "title",
-            label: "Title",
+            name: "excerpt",
+            label: "Excerpt",
             chosen: true,
             replacesUnsaved: false,
             shared: false,
             value: "Then",
           },
         ],
-        names: ["title"],
+        names: ["excerpt"],
         versionNo: 3,
         savedAt: at,
         notice: "caller",
@@ -255,18 +279,20 @@ describe("a restored field's mark", () => {
     act(() => applied.undo());
 
     expect(screen.queryByText(LAUNCH_COPY)).toBeNull();
-    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Now");
+    expect(screen.getByRole("textbox", { name: "Excerpt" })).toHaveValue("Now");
   });
 
   it("goes from a field once it is edited, and stays on the others", async () => {
     const { restore } = renderForm();
     restoreLaunchCopy(restore());
 
-    await userEvent.type(screen.getByRole("textbox", { name: "Title" }), "!");
+    await userEvent.type(screen.getByRole("textbox", { name: "Excerpt" }), "!");
 
-    expect(document.querySelector('[data-restored-field="title"]')).toBeNull();
     expect(
       document.querySelector('[data-restored-field="excerpt"]')
+    ).toBeNull();
+    expect(
+      document.querySelector('[data-restored-field="body"]')
     ).toHaveTextContent(LAUNCH_COPY);
   });
 
@@ -274,16 +300,21 @@ describe("a restored field's mark", () => {
     const { restore } = renderForm();
     restoreLaunchCopy(restore());
 
-    await userEvent.type(screen.getByRole("textbox", { name: "Title" }), "!!");
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Excerpt" }),
+      "!!"
+    );
 
     // Both characters landed, on top of what the restore put in.
-    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
+    expect(screen.getByRole("textbox", { name: "Excerpt" })).toHaveValue(
       "Then!!"
     );
     // The first one cleared the mark, and the field did not come back a
     // different element: focus never left it.
-    expect(screen.getByRole("textbox", { name: "Title" })).toHaveFocus();
-    expect(document.querySelector('[data-restored-field="title"]')).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Excerpt" })).toHaveFocus();
+    expect(
+      document.querySelector('[data-restored-field="excerpt"]')
+    ).toBeNull();
   });
 
   it("is not drawn while a past version is on screen in place of the document", () => {
