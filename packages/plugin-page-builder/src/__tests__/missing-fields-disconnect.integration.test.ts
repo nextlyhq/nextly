@@ -18,7 +18,11 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { findNode, type BlockNode } from "@nextlyhq/blocks-engine";
+import {
+  defineNamedQuery,
+  findNode,
+  type BlockNode,
+} from "@nextlyhq/blocks-engine";
 import type { PluginDefinition } from "@nextlyhq/plugin-sdk";
 import {
   createTestNextly,
@@ -40,14 +44,45 @@ import { pageBuilder } from "../plugin";
 import { call, holding, post } from "./transfer-harness";
 
 const ARTICLES = "mfd_articles";
+/** Entries visitors may read, as a list drawing a query's rows needs. */
+const NEWS = "mfd_news";
 const READER = [
   `read-${ARTICLES}`,
   `update-${ARTICLES}`,
+  `read-${NEWS}`,
   `read-${TEMPLATES_SLUG}`,
   `update-${TEMPLATES_SLUG}`,
   "read-pages",
   EDIT_PAGES_PERMISSION,
 ];
+
+/** The news, through a query the site names. */
+const latest = defineNamedQuery({
+  name: "mfd.latest",
+  label: "Latest news",
+  reads: { collections: [NEWS] },
+  rows: { collection: NEWS },
+  async run() {
+    return { rows: [] };
+  },
+});
+
+/** Rows of their own, declaring a title and no headline. */
+const deals = defineNamedQuery({
+  name: "mfd.deals",
+  label: "Deals",
+  reads: { collections: [ARTICLES] },
+  rows: {
+    key: "id",
+    fields: [
+      { name: "id", type: "text" },
+      { name: "title", type: "text" },
+    ],
+  },
+  async run() {
+    return { rows: [] };
+  },
+});
 
 /** A heading whose text is connected by `binding`. */
 const heading = (id: string, binding: Record<string, unknown>) => ({
@@ -115,7 +150,7 @@ describe.each(getConfiguredTestDialects())(
       pass: () => Promise<unknown>;
       id: string;
     }> {
-      const plugin = pageBuilder();
+      const plugin = pageBuilder({ namedQueries: [latest, deals] });
       const t = await createTestNextly({
         dialect,
         plugins: [plugin],
@@ -128,7 +163,14 @@ describe.each(getConfiguredTestDialects())(
               { name: "content", type: BLOCKS_TYPE } as never,
             ],
           }),
+          defineCollection({
+            slug: NEWS,
+            access: { read: () => true },
+            fields: [text({ name: "title" })],
+          }),
         ],
+        // The Public role, which a list's query is judged for.
+        seedPublic: true,
       });
       current = t;
       const pass = reportPass(plugin);
@@ -241,14 +283,14 @@ describe.each(getConfiguredTestDialects())(
       expect(after.items).toEqual([]);
     });
 
-    /** A page listing articles, each drawn by a heading reading `path`. */
-    const listReading = (path: string) =>
+    /** A page listing `source`'s rows, each drawn by a heading reading `path`. */
+    const listOver = (source: object) => (path: string) =>
       documentOf("page", [
         {
           id: "list",
           type: "core/collection-loop",
           version: 1,
-          props: { collection: ARTICLES, limit: 3 },
+          props: { ...source, limit: 3 },
           slots: {
             children: [
               heading("entry", {
@@ -272,7 +314,19 @@ describe.each(getConfiguredTestDialects())(
         what: "a list's item",
         collection: ARTICLES,
         data: { title: "Index" },
-        reading: listReading,
+        reading: listOver({ collection: ARTICLES }),
+      },
+      {
+        what: "the item of a list whose named query returns a collection's entries",
+        collection: ARTICLES,
+        data: { title: "Index" },
+        reading: listOver({ namedQuery: { name: "mfd.latest", params: {} } }),
+      },
+      {
+        what: "the item of a list whose named query declares its own rows",
+        collection: ARTICLES,
+        data: { title: "Index" },
+        reading: listOver({ namedQuery: { name: "mfd.deals", params: {} } }),
       },
       {
         what: "a collection template",
@@ -296,6 +350,18 @@ describe.each(getConfiguredTestDialects())(
         expect(item?.rows).toHaveLength(1);
         expect(item?.rows[0]).toMatchObject({ nodeId: "entry", prop: "text" });
         expect(item?.rows[0]).not.toHaveProperty("valueVaries");
+
+        // The editor's Disconnect plans the same, from its own document.
+        const plan = await post(cookie, ["unbind-plan"], {
+          page: { collection, id },
+          document: reading("headline"),
+          action: { kind: "unbind-prop", nodeId: "entry", prop: "text" },
+        });
+        expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+        expect(plan.body).toMatchObject({
+          kept: { set: { text: "Untitled" } },
+          answer: { kept: "fallback" },
+        });
 
         const written = await post(cookie, ["pages", "actions"], {
           page: { collection, id, field: "content" },

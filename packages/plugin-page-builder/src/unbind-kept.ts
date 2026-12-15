@@ -38,6 +38,7 @@ import {
   type BlockNode,
   type BlockRegistryReader,
   type BoundValue,
+  type NamedQuerySource,
   type PropSchema,
 } from "@nextlyhq/blocks-engine";
 import type { KeptProps, UnbindKeep } from "@nextlyhq/builder/ops";
@@ -329,6 +330,11 @@ export interface UnbindSource {
   readonly templateTarget?: string;
   /** The site's block registry, whose blocks the page is drawn with. */
   readonly blocks: BlockRegistryReader;
+  /**
+   * The site's named queries, whose declared rows a list's item bindings
+   * read; absent, a field gone from one can't be told.
+   */
+  readonly namedQueries?: NamedQuerySource;
 }
 
 /** Why the visitor's value can't be read here, and what to give instead. */
@@ -486,7 +492,13 @@ async function fieldIsGone(
     source.kind === "single"
       ? { single: source.collection }
       : { collection: source.templateTarget ?? source.collection },
-    { shapesOf: declaredFieldShapes, blocks: source.blocks }
+    {
+      shapesOf: declaredFieldShapes,
+      blocks: source.blocks,
+      ...(source.namedQueries === undefined
+        ? {}
+        : { namedQueries: source.namedQueries }),
+    }
   );
   return found.some(
     problem =>

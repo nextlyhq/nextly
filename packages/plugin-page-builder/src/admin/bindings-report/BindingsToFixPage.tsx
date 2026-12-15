@@ -46,6 +46,10 @@ import {
   pickAddressOf,
   useBindingsToFix,
 } from "./client";
+import {
+  useDisconnectedRows,
+  type DisconnectedRows,
+} from "./use-disconnected-rows";
 import { useFreshCounts } from "./use-fresh-counts";
 import { boundTo, visitorsSee, whatChanged, whereBound } from "./words";
 
@@ -271,7 +275,7 @@ function BindingsTable({
 }: {
   /** The rows shown: those of the report not disconnected here. */
   rows: readonly KeyedRow[];
-  onDisconnected: (key: string, focusNext: HTMLElement | null) => void;
+  onDisconnected: (row: KeyedRow, focusNext: HTMLElement | null) => void;
 }): JSX.Element {
   // The documents a row is being disconnected on, whose other rows wait.
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
@@ -317,14 +321,14 @@ function BindingsTable({
               </td>
             </tr>
           ) : (
-            rows.map(({ item, row, key }) => (
+            rows.map(each => (
               <BindingRow
-                key={key}
-                item={item}
-                row={row}
-                held={busy.has(item.documentKey)}
-                onWorking={on => working(item.documentKey, on)}
-                onDisconnected={next => onDisconnected(key, next)}
+                key={each.key}
+                item={each.item}
+                row={each.row}
+                held={busy.has(each.item.documentKey)}
+                onWorking={on => working(each.item.documentKey, on)}
+                onDisconnected={next => onDisconnected(each, next)}
               />
             ))
           )}
@@ -410,6 +414,7 @@ function NotCheckedYet({ checking }: { checking: boolean }): JSX.Element {
 /** The report's body: loading, an error, all fitting, or the table. */
 function ReportBody({
   report,
+  rows,
   place,
   page,
   onPlace,
@@ -418,12 +423,15 @@ function ReportBody({
   onDisconnected,
 }: {
   report: ReturnType<typeof useBindingsToFix>;
+  /** The report's rows, those disconnected here among them. */
+  rows: readonly KeyedRow[];
   place: string;
   page: number;
   onPlace: (place: string) => void;
   onPage: (page: number) => void;
-  gone: ReadonlySet<string>;
-  onDisconnected: (key: string, focusNext: HTMLElement | null) => void;
+  /** The rows disconnected here that the report has not settled yet. */
+  gone: DisconnectedRows;
+  onDisconnected: (row: KeyedRow, focusNext: HTMLElement | null) => void;
 }): JSX.Element {
   const meta = report.data?.meta;
   if (report.pending && report.data === undefined) {
@@ -451,9 +459,7 @@ function ReportBody({
       <NotCheckedYet checking={meta.checking} />
     );
   }
-  const shown = keyedRows(report.data?.items ?? []).filter(
-    each => !gone.has(each.key)
-  );
+  const shown = rows.filter(each => !gone.has(each.key));
   // The whole report was on screen, a finished check's, and every row of it
   // is disconnected: nothing is left. While a check runs, only the list is
   // known to be empty, which the table says.
@@ -521,11 +527,21 @@ function ReportBody({
 export function BindingsToFixPage(): JSX.Element {
   const [place, setPlace] = useState("all");
   const [page, setPage] = useState(1);
+  const [disconnected, setDisconnected] = useState(false);
+  const report = useBindingsToFix({
+    ...(place === "all" ? {} : { place }),
+    page,
+  });
+  const meta = report.data?.meta;
+  const rows = keyedRows(report.data?.items ?? []);
   // Rows disconnected here: a write marks its page for the report's job,
   // which drops the row shortly after, so until then the page leaves it out
   // itself and says it was done.
-  const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
-  const [disconnected, setDisconnected] = useState(false);
+  const { disconnected: gone, leaveOut } = useDisconnectedRows(
+    rows,
+    meta?.byPlace,
+    report.refetch
+  );
   // Where focus goes once a disconnected row is gone: the next row's first
   // action, else the heading, never the page's body.
   const heading = useRef<HTMLHeadingElement>(null);
@@ -536,11 +552,6 @@ export function BindingsToFixPage(): JSX.Element {
     focusAfter.current = undefined;
     (next !== null && next.isConnected ? next : heading.current)?.focus();
   }, [gone]);
-  const report = useBindingsToFix({
-    ...(place === "all" ? {} : { place }),
-    page,
-  });
-  const meta = report.data?.meta;
   const askedAfterDisconnect = useFreshCounts(meta?.bindings, report.refetch);
   // A place whose last binding a check cleared has no tab any more: back to
   // All, rather than an open tab that is not there.
@@ -594,6 +605,7 @@ export function BindingsToFixPage(): JSX.Element {
       </div>
       <ReportBody
         report={report}
+        rows={rows}
         place={place}
         page={page}
         onPlace={value => {
@@ -602,9 +614,9 @@ export function BindingsToFixPage(): JSX.Element {
         }}
         onPage={setPage}
         gone={gone}
-        onDisconnected={(key, next) => {
+        onDisconnected={(row, next) => {
           focusAfter.current = next;
-          setGone(current => new Set(current).add(key));
+          leaveOut(row);
           setDisconnected(true);
           askedAfterDisconnect();
         }}

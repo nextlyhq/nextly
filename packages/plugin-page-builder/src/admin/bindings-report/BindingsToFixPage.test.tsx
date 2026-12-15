@@ -8,6 +8,7 @@
  * @module admin/bindings-report/BindingsToFixPage.test
  */
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -677,5 +678,117 @@ describe("each row of the Missing fields page", () => {
     expect(asked).toBeGreaterThan(10);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(refetch).toHaveBeenCalledTimes(asked);
+  });
+
+  describe("a connection that comes back after its Disconnect", () => {
+    const about = (checkedAt = CHECKED) =>
+      rowItem({
+        kind: "collection",
+        slug: "pages",
+        documentId: "p1",
+        checkedAt,
+      });
+    const other = rowItem({
+      kind: "collection",
+      slug: "pages",
+      documentId: "p2",
+      title: "Contact",
+    });
+    /** Lets `ms` go by, and the page draw what that changed. */
+    const pass = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    /** The page with About us's row just disconnected, the report as it was. */
+    async function disconnected(...items: Record<string, unknown>[]) {
+      vi.useFakeTimers();
+      reportOf(...items);
+      const view = render(<BindingsToFixPage />);
+      fireEvent.click(
+        within(tableRow("About us")).getByRole("button", {
+          name: /^Disconnect/,
+        })
+      );
+      await pass(0);
+      expect(screen.queryByText("About us")).toBeNull();
+      return {
+        /** The report answering `items` next. */
+        next: (...items: Record<string, unknown>[]) => {
+          reportOf(...items);
+          view.rerender(<BindingsToFixPage />);
+        },
+        rerender: () => view.rerender(<BindingsToFixPage />),
+      };
+    }
+
+    it("is listed again once the report had let it go", async () => {
+      const report = await disconnected(about(), other);
+      // An answer from before the write: the row isn't brought back by it.
+      report.next(about(), other);
+      expect(screen.queryByText("About us")).toBeNull();
+      report.next(other);
+      expect(screen.queryByText("About us")).toBeNull();
+      report.next(about("2026-11-12T10:05:00Z"), other);
+      expect(screen.getByText("About us")).toBeTruthy();
+    });
+
+    it("is listed, not called all connected, when it is the only one", async () => {
+      const report = await disconnected(about());
+      report.next();
+      expect(screen.getByText("All fields connected")).toBeTruthy();
+      report.next(about("2026-11-12T10:05:00Z"));
+      expect(screen.getByText("About us")).toBeTruthy();
+      expect(screen.queryByText("All fields connected")).toBeNull();
+    });
+
+    it("is listed though it came back before the report had let it go", async () => {
+      const report = await disconnected(about(), other);
+      // Another check answered with the row: it may have read the page before
+      // the write, so the row isn't brought back for a moment.
+      report.next(about("2026-11-12T10:00:05Z"), other);
+      await pass(5_000);
+      report.rerender();
+      expect(screen.queryByText("About us")).toBeNull();
+      // Still listed long after: it is broken again.
+      await pass(30_000);
+      report.rerender();
+      expect(screen.getByText("About us")).toBeTruthy();
+    });
+
+    it("is asked about later, though the report had let it go and nothing else asks", async () => {
+      const report = await disconnected(about());
+      report.next();
+      expect(screen.getByText("All fields connected")).toBeTruthy();
+      // CONTROL: the report let the row go, so it isn't asked every two
+      // seconds any more.
+      const asked = refetch.mock.calls.length;
+      await pass(20_000);
+      expect(refetch).toHaveBeenCalledTimes(asked);
+      // The connection comes back meanwhile; the later check answers it.
+      refetch.mockImplementation(() =>
+        report.next(about("2026-11-12T10:00:25Z"))
+      );
+      await pass(10_000);
+      expect(refetch).toHaveBeenCalledTimes(asked + 1);
+      expect(screen.getByText("About us")).toBeTruthy();
+      expect(screen.queryByText("All fields connected")).toBeNull();
+      // Once more for one judged just after that, then no more.
+      await pass(30_000);
+      expect(refetch).toHaveBeenCalledTimes(asked + 2);
+      await pass(120_000);
+      expect(refetch).toHaveBeenCalledTimes(asked + 2);
+    });
+
+    it("isn't listed for an answer that only leaves it off this page of the list", async () => {
+      const report = await disconnected(about(), other);
+      // One of the two the report counts in its place: the row is on another
+      // page of a long list, so nothing says it was let go.
+      reportOf(other);
+      answer!.meta.byPlace = { pages: 2 };
+      answer!.meta.bindings = 2;
+      report.rerender();
+      report.next(about(), other);
+      expect(screen.queryByText("About us")).toBeNull();
+    });
   });
 });
