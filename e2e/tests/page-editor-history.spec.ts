@@ -135,8 +135,9 @@ test.describe("History in the page editor", () => {
     await expect(
       compare.getByRole("heading", { name: "What changed" })
     ).toBeVisible();
+    // Closed: out of sight, the editor on screen again under it.
     await page.keyboard.press("Escape");
-    await expect(compare).toHaveCount(0);
+    await expect(compare).toBeHidden();
 
     // Back to current draft: the page as it was left.
     await strip(page)
