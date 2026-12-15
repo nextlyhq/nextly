@@ -278,7 +278,7 @@ test.describe("Settings", () => {
         .getByLabel("Name", { exact: true })
         .last()
         .fill("Wide phone");
-      await dialog.getByLabel("Up to", { exact: true }).last().fill("700");
+      await dialog.getByLabel("up to", { exact: true }).last().fill("700");
       const saved = page.waitForResponse(
         response =>
           new URL(response.url()).pathname.endsWith("/site/breakpoints") &&
@@ -432,7 +432,7 @@ test.describe("Settings", () => {
       // measured it; read the buttons after that, not while it is drawing.
       await expect(
         devices(page).getByRole("radio", { checked: true })
-      ).toHaveAccessibleName(/^Desktop · \d+px · /);
+      ).toHaveAccessibleName(/^Desktop · \d+px and wider$/);
       const labels = await devices(page)
         .getByRole("radio")
         .evaluateAll(radios =>
@@ -448,7 +448,7 @@ test.describe("Settings", () => {
         .getByLabel("Name", { exact: true })
         .last()
         .fill("Small phone");
-      await dialog.getByLabel("Up to", { exact: true }).last().fill("400");
+      await dialog.getByLabel("up to", { exact: true }).last().fill("400");
       await saveBreakpoints(page, dialog);
       await closeSettings(page);
 
