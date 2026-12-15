@@ -631,6 +631,26 @@ export const COMPONENT_TAB_WORDS = {
 } as const;
 
 /**
+ * A component's ⋯ menu in the Components panel. Delete names how many pages
+ * use a component it can't delete, and opens where it is used instead:
+ * a component is deleted only while nothing uses it.
+ */
+export const COMPONENT_MENU_WORDS = {
+  edit: "Edit",
+  rename: "Rename",
+  duplicate: "Duplicate",
+  whereUsed: "Where it's used",
+  delete: "Delete",
+  /** The ⋯ button's name, for one component. */
+  more: (name: string) => `More actions for ${name}`,
+} as const;
+
+/** "2 pages", "1 page", "at least 500 pages". */
+export function pagesWords(count: number, complete: boolean): string {
+  return `${complete ? "" : "at least "}${count} ${count === 1 ? "page" : "pages"}`;
+}
+
+/**
  * The Add panel's line under a search that matches components, which Add no
  * longer lists: how many match, and the link that opens Components on that
  * search. "1 component matches", "2 components match".
