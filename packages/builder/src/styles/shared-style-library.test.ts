@@ -21,7 +21,7 @@ import {
   sharedStyleSearchText,
   sharedStyleSlug,
   sharedStylesOnly,
-  SHARED_STYLE_NOT_WHOLE_REMOVAL,
+  SHARED_STYLE_UNCOUNTABLE_REMOVAL,
   type SharedStyleReach,
 } from "./shared-style-library";
 import { contrastOf } from "./style-colour";
@@ -692,17 +692,41 @@ describe("removing one style", () => {
   const free = { locked: false, inCode: false };
   const clear = { count: 0, complete: true };
 
-  it("is offered only for an unused style once every page is counted", () => {
+  it("is offered for an unused style once every page is counted", () => {
     expect(sharedStyleRemoval(free, clear, reachOf({}), true)).toEqual({
       kind: "removable",
     });
   });
 
-  it("is refused in the route's words while pages are being counted", () => {
-    expect(sharedStyleRemoval(free, clear, reachOf({}, false), false)).toEqual({
-      kind: "refused",
-      reason: SHARED_STYLE_NOT_WHOLE_REMOVAL,
+  it("is offered as uncounted while pages are being counted, unless a use is known", () => {
+    const counting = reachOf({}, false);
+    expect(sharedStyleRemoval(free, clear, counting, false)).toEqual({
+      kind: "removable",
+      uncounted: true,
     });
+    // A use counted so far, a block on the open page, or that page not read
+    // in full: each keeps it, as once every page is counted.
+    const known = reachOf({ pages: 1 }, false);
+    expect(sharedStyleRemoval(free, clear, known, false).kind).toBe("refused");
+    for (const blocks of [
+      { count: 1, complete: true },
+      { count: 0, complete: false },
+    ]) {
+      expect(sharedStyleRemoval(free, blocks, counting, false).kind).toBe(
+        "refused"
+      );
+    }
+  });
+
+  it("is refused where no count can cover every page", () => {
+    expect(
+      sharedStyleRemoval(
+        free,
+        clear,
+        { ...reachOf({}, false), counting: false },
+        false
+      )
+    ).toEqual({ kind: "refused", reason: SHARED_STYLE_UNCOUNTABLE_REMOVAL });
   });
 
   it("counts a block on the open page as a use", () => {

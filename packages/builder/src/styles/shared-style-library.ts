@@ -868,14 +868,20 @@ export function sharedStyleReachChip(
 
 /**
  * Whether a style may be removed from its popover: only when it is stored
- * here, unlocked, every page has been counted, and nothing uses it, this open
- * page included (its unsaved blocks are not in the index yet).
+ * here, unlocked, and no use of it is known, this open page included (its
+ * unsaved blocks are not in the index yet).
+ *
+ * `uncounted` while the pages are still being counted: the removal is
+ * offered without calling the style unused, since the site counts the pages
+ * itself before it removes one, and keeps a style any of them uses. On a
+ * site with no scheduler that removal is what gets the pages counted. Where
+ * no count can cover every page, it is refused here.
  *
  * `quiet` when the popover already says why elsewhere (locked, set in code)
  * or while the usage is still being read.
  */
 export type SharedStyleRemoval =
-  | { readonly kind: "removable" }
+  | { readonly kind: "removable"; readonly uncounted?: true }
   | { readonly kind: "refused"; readonly reason: string }
   | { readonly kind: "quiet" };
 
@@ -908,8 +914,12 @@ export function sharedStyleRemoval(
 ): SharedStyleRemoval {
   if (row.inCode || row.locked) return { kind: "quiet" };
   if (reach === undefined || whole === undefined) return { kind: "quiet" };
-  if (!whole)
-    return { kind: "refused", reason: SHARED_STYLE_NOT_WHOLE_REMOVAL };
+  const used = heldByThisPage(blocks) || reach.documents > 0;
+  if (!whole && !used) {
+    return reach.counting === false
+      ? { kind: "refused", reason: SHARED_STYLE_UNCOUNTABLE_REMOVAL }
+      : { kind: "removable", uncounted: true };
+  }
   if (!isUnused(blocks, reach)) {
     return { kind: "refused", reason: SHARED_STYLE_IN_USE_REMOVAL };
   }
@@ -950,11 +960,18 @@ export function sharedStyleUse(
 }
 
 /**
- * The words the remove route refuses with while the index is not whole, so
- * the tab says the same before it is asked.
+ * Why Remove unused waits while pages are still being counted. One style can
+ * still be removed on its own ({@link sharedStyleRemoval}).
  */
 export const SHARED_STYLE_NOT_WHOLE_REMOVAL =
-  "Some pages haven't been counted yet, so no shared style can be removed.";
+  "Still checking. Until every page is counted, unused shared styles can't be removed together.";
+
+/**
+ * What a removal's confirmation says while pages are still being counted:
+ * never that the style is unused, since the site counts before it removes.
+ */
+export const SHARED_STYLE_UNCOUNTED_CONFIRM =
+  "Still checking where this style is used. If a page uses it, it won't be removed.";
 
 /**
  * Why Lock, Remove and Remove unused wait: a rename writes the whole list of
@@ -969,7 +986,7 @@ export const SHARED_STYLE_RENAME_PENDING =
  * it covers the minimums, the withheld rows and Remove unused waiting.
  */
 export const SHARED_STYLE_COUNTING_NOTE =
-  "Still checking. Until every page is counted, the numbers are minimums and no style can be called unused or removed.";
+  "Still checking. Until every page is counted, the numbers are minimums, and unused styles can't be listed or removed together.";
 
 /**
  * The note while counts are floors for good: content the index cannot reach

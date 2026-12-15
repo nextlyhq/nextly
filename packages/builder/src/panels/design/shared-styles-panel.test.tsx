@@ -639,7 +639,7 @@ describe("counts", () => {
     expect(nameOf(card)).toBe("Card, .nx-c-card, On at least 4 pages");
     expect(card.textContent).toContain("4+ pages");
     const note = screen.getByText(
-      "Still checking. Until every page is counted, the numbers are minimums and no style can be called unused or removed."
+      "Still checking. Until every page is counted, the numbers are minimums, and unused styles can't be listed or removed together."
     );
     // At the top of the list, where the counts first read as minimums, not
     // after every row.
@@ -701,7 +701,7 @@ describe("counts", () => {
     expect(reads).toBe(2);
     expect(
       screen.getByText(
-        "Still checking. Until every page is counted, the numbers are minimums and no style can be called unused or removed."
+        "Still checking. Until every page is counted, the numbers are minimums, and unused styles can't be listed or removed together."
       )
     ).toBeTruthy();
     expect(screen.getByRole("radio", { name: "Unused" })).toBeTruthy();
@@ -1236,7 +1236,7 @@ describe("the filters", () => {
       .getAllByText(/^Still checking\. /)
       .map(note => note.textContent);
     expect(notes).toEqual([
-      "Still checking. Until every page is counted, the numbers are minimums and no style can be called unused or removed.",
+      "Still checking. Until every page is counted, the numbers are minimums, and unused styles can't be listed or removed together.",
     ]);
     // Remove unused still says why it waits, by pointing at that note.
     const removeUnused = screen.getByRole("button", { name: "Remove unused…" });
@@ -1666,6 +1666,67 @@ describe("removing one style", () => {
     expect(screen.getByRole("button", { name: /^Old note/ })).toBeTruthy();
   });
 
+  it("is offered while pages are still being counted, without calling the style unused, and keeps the site's refusal on the row", async () => {
+    const refusal = "Nothing was removed. Old note is used on 1 document.";
+    const { access } = accessOf({
+      whole: false,
+      removeWithReason: async () => ({ reason: refusal, inUse: true }),
+    });
+    await panel({ access });
+    // Only one at a time: the unused ones together still wait.
+    expect(
+      screen
+        .getByRole("button", { name: "Remove unused…" })
+        .hasAttribute("disabled")
+    ).toBe(true);
+    const details = await open(/^Old note/, "Old note");
+    fireEvent.click(within(details).getByRole("button", { name: "Remove" }));
+    const confirm = within(details).getByRole("group", {
+      name: "Remove Old note",
+    });
+    expect(confirm.textContent).toContain(
+      "Still checking where this style is used. If a page uses it, it won't be removed."
+    );
+    expect(confirm.textContent).not.toContain("No page uses it");
+    await act(async () => {
+      fireEvent.click(
+        within(details).getByRole("button", { name: "Remove Old note" })
+      );
+    });
+    expect(access.removeWithReason).toHaveBeenCalledWith(["c-old"]);
+    expect(within(details).getByRole("alert").textContent).toBe(refusal);
+    expect(row(/^Old note/)).toBeTruthy();
+  });
+
+  it("is not offered while pages are counted for one a page is known to use", async () => {
+    const { access } = accessOf({
+      whole: false,
+      styles: { "c-card": reach({ pages: 1 }, false) },
+    });
+    await panel({ access });
+    const details = await open(/^Card, \.nx-c-card/, "Card");
+    expect(
+      within(details).queryByRole("button", { name: "Remove" })
+    ).toBeNull();
+    expect(
+      within(details).getByText(/^In use, so it can’t be removed/)
+    ).toBeTruthy();
+  });
+
+  it("is not offered where some pages can never be counted, and says why", async () => {
+    const { access } = accessOf({ whole: false, counting: false });
+    await panel({ access });
+    const details = await open(/^Old note/, "Old note");
+    expect(
+      within(details).queryByRole("button", { name: "Remove" })
+    ).toBeNull();
+    expect(
+      within(details).getByText(
+        "Some pages can't be counted, so no shared style can be removed."
+      )
+    ).toBeTruthy();
+  });
+
   it("offers no Remove for a style in use, and says why", async () => {
     const { access } = accessOf({ styles: { "c-card": reach({ pages: 1 }) } });
     await panel({ access });
@@ -1758,7 +1819,7 @@ describe("Remove unused…", () => {
       button.getAttribute("aria-describedby") ?? ""
     );
     expect(why?.textContent).toBe(
-      "Still checking. Until every page is counted, the numbers are minimums and no style can be called unused or removed."
+      "Still checking. Until every page is counted, the numbers are minimums, and unused styles can't be listed or removed together."
     );
   });
 
