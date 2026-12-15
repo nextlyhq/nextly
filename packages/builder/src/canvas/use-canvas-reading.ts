@@ -41,7 +41,7 @@ import {
 import { markedElementOf } from "../styles/style-subject";
 
 import { layoutParentOf } from "./geometry-dom";
-import { observeRenderedTree } from "./rendered-tree";
+import { observeCanvasResize, observeRenderedTree } from "./rendered-tree";
 
 /**
  * What the panel knows that can change the answer without moving an element.
@@ -362,14 +362,10 @@ function useObservedReading<T>(
      * the admin window changing without the canvas changing cannot alter what a
      * rule inside it matched.
      */
-    // From the canvas's own window: a canvas rendered in a frame is laid out
-    // by that frame, the realm its observer has to come from.
-    const Sizes = canvasRoot.ownerDocument.defaultView?.ResizeObserver;
-    const sizes = typeof Sizes === "function" ? new Sizes(read) : undefined;
-    sizes?.observe(canvasRoot);
+    const stopSizes = observeCanvasResize(canvasRoot, read);
     return () => {
       stopTree?.();
-      sizes?.disconnect();
+      stopSizes();
     };
     /*
      * Every dependency here is something that can RESTYLE the page without

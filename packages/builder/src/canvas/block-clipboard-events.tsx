@@ -82,6 +82,10 @@ export function blocksTakeClipboardEvent(
   const doc = element.ownerDocument;
   // A dialog over the editor owns the keyboard, Copy included.
   if (modalIsOpen(editorDocument)) return false;
+  // A press inside a popover is the popover's: a popover is no modal, so the
+  // check above lets the canvas and the panels copy and paste while one is
+  // open, and this keeps the popover's own controls out of it.
+  if (element.closest('[role="dialog"]') !== null) return false;
   // A field, or a block's text being edited: the text's own copy and paste.
   if (isTextEntry(element)) return false;
   // Text the author highlighted is what they meant to copy or cut; a paste
