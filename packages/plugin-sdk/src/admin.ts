@@ -630,6 +630,31 @@ export {
 } from "@nextlyhq/admin/kit/document";
 
 /**
+ * A document view's History (@experimental). `useDocumentViewHistory()`
+ * answers the document's version history for a view to place in its own
+ * layout, or `null` outside a document view the admin gives one to:
+ * `offered` (the document is saved, keeps versions and the person may read
+ * them), `open` and `setOpen(open)` (kept in the address, `?history=1`, so
+ * Back closes it), `version` (the version chosen in the list, with its
+ * stored `values` by field name once read, and who saved it when), and that
+ * version's actions: `compare()` (a wide comparison with the newest saved
+ * version, over the view), `restore()` (asks once, then restores the version
+ * as the working draft on the server, keeping the draft it replaces in
+ * History as "Before restore", publishing nothing; absent where the person
+ * may not or the content keeps no drafts) and `backToCurrent()`. After a
+ * restore the view is drawn afresh over the restored values, as after a
+ * recovery restore. `<DocumentHistoryPanel />` is the element the list is
+ * drawn in, where the view places it (its right panel); it draws nothing
+ * while History is closed.
+ */
+export {
+  DocumentHistoryPanel,
+  useDocumentViewHistory,
+  type DocumentViewHistory,
+  type DocumentViewPastVersion,
+} from "@nextlyhq/admin/kit/document";
+
+/**
  * Edit this site's rich text from your own surface (@experimental).
  *
  * Returns the node classes and theme the admin's own rich-text field uses, so a

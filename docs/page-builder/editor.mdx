@@ -147,6 +147,36 @@ which opens Details on the field.
 A component, a saved section and a collection template have no Details: their
 **Settings** stays a dialog.
 
+### History
+
+**History**, the clock button beside **Publish**, lists the page's saved versions in the
+right panel, in both views: who saved each one, when, whether it was a draft or
+published, and its name if it has one. It's offered once the page is saved, where the
+collection keeps versions and you may read them. Opening it is part of the editor's
+address (`?history=1`), so the browser's Back closes it.
+
+Choose a version to look at it. A strip under the bar says which version it is, and
+that you can't edit it. In **Page** its blocks are drawn read-only where the canvas was;
+in **Details** its fields are, read-only. The strip offers three things:
+
+| Action                    | What it does                                                                                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Compare with current**  | Opens a wide view of what changed between that version and the latest saved one, field by field, the page's content included. **Open as a page** gives it its own address. |
+| **Restore as draft**      | Makes that version the page's draft. See below.                                                                                                                    |
+| **Back to current draft** | Shows the page as you left it: your unsaved changes, the selected block, **Undo** and where the canvas was scrolled are all as they were.                          |
+
+**Restore as draft** asks first. The draft goes back to the version you chose, and
+History keeps your current draft first, as **Before restore**, so you can go back to it.
+Nothing is published: the live page stays as it is until you publish. The version's
+approvals and schedules don't come back with it: under a review workflow the restored
+draft goes through review again, and a release that would publish the page is held while
+the draft isn't approved. If you have unsaved changes, it asks whether to save them as a
+draft first (**Save and restore**), so **Before restore** keeps them too, or to drop them
+(**Discard and restore**). After the restore the editor shows the restored draft, with a
+fresh **Undo**.
+
+Restoring needs permission to change the page, and a collection that keeps drafts.
+
 **Preview** shows this version of the page, where the admin offers a preview. With
 unsaved work, it saves a draft first (never publishing), so the preview shows what the
 canvas shows; if the save fails, the preview doesn't open and the error says why. If you
