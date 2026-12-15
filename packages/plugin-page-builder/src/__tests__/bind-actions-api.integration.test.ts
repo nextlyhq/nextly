@@ -34,12 +34,15 @@ import { pageBuilder } from "../plugin";
 
 import { holding, person, PNG, post } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ARTICLES = "ba_articles";
 /** Who an article is by: a collection named by its `name`. */
 const WRITERS = "ba_writers";
 const AUTHOR = [
   "read-ba_articles",
   "update-ba_articles",
+  ...PAGE_EDITOR_PERMISSIONS,
   `read-${TEMPLATES_SLUG}`,
   `update-${TEMPLATES_SLUG}`,
 ];

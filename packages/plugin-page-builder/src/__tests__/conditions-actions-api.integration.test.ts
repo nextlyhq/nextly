@@ -32,8 +32,14 @@ import { pageBuilder } from "../plugin";
 
 import { created, holding, person, post } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ARTICLES = "ca_articles";
-const AUTHOR = ["read-ca_articles", "update-ca_articles"];
+const AUTHOR = [
+  "read-ca_articles",
+  "update-ca_articles",
+  ...PAGE_EDITOR_PERMISSIONS,
+];
 
 function heading(id: string, extra: Record<string, unknown> = {}): BlockNode {
   return {

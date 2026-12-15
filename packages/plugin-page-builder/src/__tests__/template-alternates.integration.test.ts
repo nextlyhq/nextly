@@ -42,11 +42,14 @@ import {
   sessionOf,
 } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** Someone who looks after templates and may edit posts. */
 const DESIGNER = [
   "read-templates",
   "create-templates",
   "update-templates",
+  ...PAGE_EDITOR_PERMISSIONS,
   "delete-templates",
   "publish-templates",
   "read-posts",

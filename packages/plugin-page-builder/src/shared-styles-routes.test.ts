@@ -143,6 +143,13 @@ describe("the shared-style permission", () => {
       "manage-page-builder-site",
       "lock-page-builder-shared-styles",
       "manage-template-routing",
+      // And the page editor's switches (`fields/role-rights`).
+      "edit-page-builder-content",
+      "edit-page-builder-structure",
+      "edit-page-builder-layout",
+      "use-page-builder-custom-values",
+      "edit-page-builder-design-system",
+      "edit-page-builder-code",
     ]);
   });
 
