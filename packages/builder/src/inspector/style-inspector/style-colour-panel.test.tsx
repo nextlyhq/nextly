@@ -1191,14 +1191,24 @@ describe("the readout's words", () => {
 });
 
 describe("the room a colour's notes take", () => {
-  it("is kept under a colour that has a contrast pair, with nothing to say yet", () => {
-    // Text color alone: no verdict yet, and its room is there all the same,
-    // so the verdict arriving with a background moves nothing below.
+  it("is none while a note says nothing, the notes still under the field", () => {
+    // Text color alone: no contrast verdict yet, and no room is kept for
+    // one. The notes stay mounted under the field (after it, so a verdict
+    // arriving moves only what is below the row).
     render_with({ base: { base: { color: "#000000" } } });
-    const notes = textColour()
+    const field = textColour();
+    const notes = field
       .closest(".nx-inspector__field")
-      ?.querySelector(".nx-style-inspector__colour-notes");
-    expect(notes?.getAttribute("data-reserve")).toBe("2");
+      ?.querySelector<HTMLElement>(".nx-style-inspector__colour-notes");
+    expect(notes).not.toBeNull();
+    expect(notes?.hasAttribute("data-reserve")).toBe(false);
+    expect(
+      notes?.querySelector(".nx-style-inspector__contrast")?.textContent
+    ).toBe("");
+    expect(
+      field.compareDocumentPosition(notes as Node) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 });
 
