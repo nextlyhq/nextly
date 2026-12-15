@@ -197,6 +197,7 @@ describe("the client's path", () => {
       ],
       order: "collection",
       locale: "fr",
+      collection: "posts",
     });
     // Round-tripped through the route's own parser, so the two spellings are
     // held together by behaviour rather than by a second copy of the names.
@@ -210,6 +211,7 @@ describe("the client's path", () => {
       ],
       order: "collection",
       locale: "fr",
+      collection: "posts",
     });
   });
 });
@@ -679,6 +681,11 @@ describe("the merged answer", () => {
       hasPrev: false,
       // The cursor for the next page, there because there is one.
       nextBefore: expect.any(String),
+      // Each collection's own count beside the total of both.
+      collections: [
+        { slug: "pages", label: "Page", total: 4, hasNext: true },
+        { slug: "landing", label: "Landing page", total: 2, hasNext: false },
+      ],
     });
   });
 
@@ -1679,3 +1686,272 @@ describe("one page's address", () => {
     ).toThrow();
   });
 });
+
+describe("each page collection's own count", () => {
+  /** `count` titled rows, "<prefix>01" onwards, so their order is their number. */
+  const many = (prefix: string, count: number) =>
+    Array.from({ length: count }, (_, at) =>
+      titled(`${prefix}${String(at + 1).padStart(2, "0")}`)
+    );
+
+  it("names each collection with its own total, in listing order, and whether it goes on", async () => {
+    const { reads } = readsOverTables({
+      posts: many("P", 5),
+      pages: many("G", 3),
+    });
+
+    const answer = await readPagesSearch(
+      request({ limit: PAGES_SEARCH_LIMIT_MAX, order: "collection" }),
+      reads
+    );
+
+    // Two groups counted apart, never one count of 8 for both.
+    expect(answer.meta.collections).toEqual([
+      { slug: "pages", label: "pages", total: 3, hasNext: false },
+      { slug: "posts", label: "posts", total: 5, hasNext: false },
+    ]);
+  });
+
+  it("counts a collection past the rows one answer holds, and says which go on", async () => {
+    const { reads } = readsOverTables({
+      pages: many("G", 25),
+      posts: many("P", 5),
+    });
+
+    const answer = await readPagesSearch(
+      request({ limit: PAGES_SEARCH_LIMIT_MAX, order: "collection" }),
+      reads
+    );
+
+    // Twenty pages fill the answer: Pages goes on, and Posts, none of whose
+    // rows it took, goes on too, each still counted whole.
+    expect(answer.items).toHaveLength(PAGES_SEARCH_LIMIT_MAX);
+    expect(answer.meta.collections).toEqual([
+      { slug: "pages", label: "pages", total: 25, hasNext: true },
+      { slug: "posts", label: "posts", total: 5, hasNext: true },
+    ]);
+  });
+
+  it("names a collection by its plural, where it has one", async () => {
+    const { reads } = readsOver(
+      [
+        record("pages", { label: "Page" }),
+        record("posts", {
+          label: "Post",
+          labels: { singular: "Post", plural: "Posts" },
+        }),
+      ],
+      async () => rows([])
+    );
+
+    const answer = await readPagesSearch(request(), reads);
+
+    expect(answer.meta.collections).toEqual([
+      { slug: "pages", label: "Page", total: 0, hasNext: false },
+      {
+        slug: "posts",
+        label: "Post",
+        pluralLabel: "Posts",
+        total: 0,
+        hasNext: false,
+      },
+    ]);
+  });
+
+  it("neither names nor counts a collection core refuses this caller", async () => {
+    // A role that may not read Posts: no Posts group, and no count of it.
+    const { reads } = readsOver(
+      [record("pages"), record("posts")],
+      async args => {
+        if (args.collection === "posts") throw NextlyError.forbidden();
+        return rows([{ id: "p1", title: "Home" }]);
+      }
+    );
+
+    const answer = await readPagesSearch(request(), reads);
+
+    expect(answer.meta.collections).toEqual([
+      { slug: "pages", label: "pages", total: 1, hasNext: false },
+    ]);
+    expect(answer.meta.total).toBe(1);
+  });
+
+  it("neither names nor counts a collection whose read failed", async () => {
+    const { reads } = readsOver(
+      [record("pages"), record("posts")],
+      async args => {
+        if (args.collection === "posts") throw new Error("table missing");
+        return rows([{ id: "p1", title: "Home" }]);
+      }
+    );
+
+    const answer = await readPagesSearch(request(), reads);
+
+    expect(answer.meta.collections?.map(entry => entry.slug)).toEqual([
+      "pages",
+    ]);
+  });
+
+  it("counts only the rows the caller may open, as the rows themselves are kept", async () => {
+    // Two of the three rows read come back without the Page Builder field
+    // core withheld from this caller: neither is listed, and neither counted.
+    const { reads } = readsOver([record("pages")], async () =>
+      withheldRows([
+        { id: "a", title: "Open", content: null },
+        { id: "b", title: "Shut" },
+        { id: "c", title: "Shut too" },
+      ])
+    );
+
+    const answer = await readPagesSearch(request(), reads);
+
+    expect(answer.items.map(item => item.id)).toEqual(["a"]);
+    expect(answer.meta.collections).toEqual([
+      { slug: "pages", label: "pages", total: 1, hasNext: false },
+    ]);
+  });
+
+  it("counts a search's matches in each collection, with the same filter as its rows", async () => {
+    const { reads, find } = readsOver(
+      [record("pages"), record("posts")],
+      async args => rows([{ id: `${args.collection}-1`, title: "About" }], 4)
+    );
+
+    const answer = await readPagesSearch(request({ search: "ab" }), reads);
+
+    // Each count is the total of the very read whose rows are listed, which
+    // carries the search.
+    for (const call of find.mock.calls) {
+      expect((call[0] as PagesFindArgs).where).toEqual({
+        title: { contains: "ab" },
+      });
+    }
+    expect(answer.meta.collections?.map(entry => entry.total)).toEqual([4, 4]);
+  });
+});
+
+describe("one page collection asked for on its own", () => {
+  it("reads the slug, trimmed, and refuses one that is empty or too long without echoing it", () => {
+    expect(
+      parsePagesSearchQuery(url({ collection: " posts " })).collection
+    ).toBe("posts");
+    for (const collection of ["", "   ", "x".repeat(201)]) {
+      const error = refusedQuery({ collection });
+      expect(error.code).toBe("VALIDATION_ERROR");
+      expect(JSON.stringify(error.publicData)).toContain('"collection');
+    }
+    expect(
+      JSON.stringify(refusedQuery({ collection: "x".repeat(201) }).publicData)
+    ).not.toContain("x".repeat(201));
+  });
+
+  it("reads only that collection, and names only it", async () => {
+    const { reads, find } = readsOverTables({
+      pages: many3("G"),
+      posts: many3("P"),
+    });
+
+    const answer = await readPagesSearch(
+      request({ order: "collection", collection: "posts" }),
+      reads
+    );
+
+    expect(readCollections(find)).toEqual(["posts"]);
+    expect(answer.items.map(item => item.title)).toEqual(["P1", "P2", "P3"]);
+    expect(answer.meta.collections).toEqual([
+      { slug: "posts", label: "posts", total: 3, hasNext: false },
+    ]);
+  });
+
+  it("goes on from where an answer across every collection left it", async () => {
+    const { reads, find } = readsOverTables({
+      pages: ["G1", "G2"].map(titled),
+      posts: ["P1", "P2", "P3"].map(titled),
+    });
+    // Across both, three rows: both pages and the first post.
+    const first = await readPagesSearch(
+      request({ limit: 3, order: "collection" }),
+      reads
+    );
+    expect(first.items.map(item => item.title)).toEqual(["G1", "G2", "P1"]);
+    find.mockClear();
+
+    const next = await readPagesSearch(
+      parsePagesSearchQuery(
+        `http://nextly.test${pagesSearchPath({
+          limit: 3,
+          order: "collection",
+          collection: "posts",
+          before: first.meta.nextBefore ?? "",
+        })}`
+      ),
+      reads
+    );
+
+    // Posts from its second row, and no other collection read.
+    expect(next.items.map(item => item.title)).toEqual(["P2", "P3"]);
+    expect(readCollections(find)).toEqual(["posts"]);
+    expect(next.meta.hasNext).toBe(false);
+  });
+
+  it("refuses a slug that names no page collection, reading nothing and echoing nothing", async () => {
+    const { reads, find } = readsOver(
+      [
+        record("pages"),
+        // A collection without a Page Builder field holds no pages.
+        record("categories", { fields: [{ name: "title", type: "text" }] }),
+        // Nor does the plugin's composition store, though it holds blocks.
+        record("components"),
+      ],
+      async () => rows([]),
+      ["components"]
+    );
+
+    for (const collection of ["nowhere", "categories", "components"]) {
+      const error = await readPagesSearch(request({ collection }), reads).catch(
+        (thrown: unknown) => thrown
+      );
+      expect(NextlyError.is(error)).toBe(true);
+      const refusal = error as NextlyError;
+      expect(refusal.code).toBe("VALIDATION_ERROR");
+      expect(JSON.stringify(refusal.publicData)).toContain('"collection"');
+      expect(JSON.stringify(refusal.publicData)).not.toContain(collection);
+    }
+    expect(find).not.toHaveBeenCalled();
+  });
+});
+
+describe("a search that names no collection, as every caller before", () => {
+  it("answers the same items and pagination as before, with each collection's count beside them", async () => {
+    const { reads } = readsOverTables({
+      landing: ["A1", "C1", "E1"].map(titled),
+      pages: ["B2", "D2"].map(titled),
+    });
+
+    const answer = await readPagesSearch(request({ limit: 2 }), reads);
+    const { collections, ...pagination } = answer.meta;
+
+    expect(answer.items.map(item => [item.collection, item.title])).toEqual([
+      ["landing", "A1"],
+      ["pages", "B2"],
+    ]);
+    expect(pagination).toEqual({
+      total: 5,
+      page: 1,
+      limit: 2,
+      totalPages: 3,
+      hasNext: true,
+      hasPrev: false,
+      nextBefore: expect.any(String) as string,
+    });
+    expect(collections).toEqual([
+      { slug: "pages", label: "pages", total: 2, hasNext: true },
+      { slug: "landing", label: "landing", total: 3, hasNext: true },
+    ]);
+  });
+});
+
+/** Three titled rows, "<prefix>1" to "<prefix>3". */
+function many3(prefix: string) {
+  return ["1", "2", "3"].map(n => titled(`${prefix}${n}`));
+}
