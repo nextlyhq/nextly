@@ -552,8 +552,8 @@ export const REUSE_FAMILY_WORDS = {
   // The hover card's line beside the mark.
   linkedLine: "Edit it once and every page updates.",
   copyLine: "Added as a copy. Change it freely; nothing else changes.",
-  // The Components panel's line under its heading, and the list's.
-  componentsLine: "Linked: change one, and every page that uses it changes.",
+  // The Components panel's one line under its heading; its ⓘ says more.
+  componentsLine: "Change one, every page follows.",
   // The overview's two groups.
   linkedGroup: "Change it once, and every page that uses it changes.",
   copiesGroup:
@@ -638,6 +638,8 @@ export const COMPONENT_MENU_WORDS = {
   rename: "Rename",
   duplicate: "Duplicate",
   whereUsed: "Where it's used",
+  /** Where it's used, for a component every page was counted for and none uses. */
+  notUsed: "Not used",
   delete: "Delete",
   /** The ⋯ button's name, for one component. */
   more: (name: string) => `More actions for ${name}`,

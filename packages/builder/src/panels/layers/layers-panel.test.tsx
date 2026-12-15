@@ -589,16 +589,55 @@ describe("LayersPanel", () => {
     expect(padding("Title") - padding("Hero")).toBe(LAYERS_DEPTH_PX);
   });
 
-  it("points an empty document at the panel that fills it", () => {
-    renderPanel({
-      formatVersion: 1,
-      kind: "page",
-      nodes: [],
-    } as BlockDocument);
+  it("teaches an empty page its first block, with a button that opens Add", () => {
+    register();
+    const onAddBlock = vi.fn();
+    function Empty(): React.JSX.Element {
+      const editor = useEditorState({
+        initialDocument: {
+          formatVersion: 1,
+          kind: "page",
+          nodes: [],
+        } as BlockDocument,
+      });
+      return <LayersPanel editor={editor} onAddBlock={onAddBlock} />;
+    }
+    render(<Empty />);
 
-    expect(screen.getByText(/no blocks yet/i).className).toContain(
-      "nx-layers-panel__note"
-    );
+    const empty = document.querySelector('[data-empty="layers"]');
+    expect(empty?.textContent).toContain("This page has no blocks yet.");
+    fireEvent.click(screen.getByRole("button", { name: "Add a block" }));
+    expect(onAddBlock).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the region edited in place when it has no blocks, and offers no button where the host gives none", () => {
+    register();
+    function Empty(): React.JSX.Element {
+      const editor = useEditorState({
+        initialDocument: {
+          formatVersion: 1,
+          kind: "page",
+          nodes: [],
+        } as BlockDocument,
+      });
+      return (
+        <LayersPanel editor={editor} editedRegion={{ label: "Site header" }} />
+      );
+    }
+    render(<Empty />);
+
+    expect(screen.getByText("Site header has no blocks yet.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add a block" })).toBeNull();
+  });
+
+  it("keeps its explanation behind the ⓘ beside its title, opened by a click", async () => {
+    renderPanel();
+
+    expect(screen.queryByText(/Every block on the page, in order/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "About Layers" }));
+    expect(
+      await screen.findByText(/Every block on the page, in order/)
+    ).toBeTruthy();
   });
 });
 
