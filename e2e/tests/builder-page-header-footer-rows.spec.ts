@@ -5,9 +5,9 @@
  * page" (or footer), which sets the same row. Saved, the choice is this
  * page's alone: another page keeps following the site.
  *
- * Seeded through the admin API: a header and a footer in a published set
- * made the site's default, a published Promo header marked "Use as:
- * Header", and two pages naming nothing. The site's previous default is put
+ * Seeded through the admin API: a header and a footer made the site's
+ * defaults, a published Promo header marked "Use as: Header", and pages
+ * naming nothing. The site's previous default header and footer are put
  * back afterwards.
  *
  * @module tests/builder-page-header-footer-rows.spec
@@ -22,6 +22,13 @@ import {
 import { canvasRoot, clearSelection, pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import {
+  component as sitePart,
+  partComponent,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "./support/site-parts";
 import { test } from "./support/test";
 
 test.describe.configure({
@@ -31,7 +38,6 @@ test.describe.configure({
 });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 const SITE_HEADER = `Site header ${STAMP}`;
 const SITE_FOOTER = `Site footer ${STAMP}`;
@@ -42,7 +48,7 @@ interface Seeded {
   readonly chooser: string;
   readonly other: string;
   readonly footerless: string;
-  readonly previousDefault: string | null;
+  readonly previousDefault: SiteParts;
 }
 
 let seeded: Seeded | undefined;
@@ -67,41 +73,18 @@ function heading(id: string, text: string) {
   return { id, type: "core/heading", version: 1, props: { text, level: "h2" } };
 }
 
-async function component(
+function component(
   api: APIRequestContext,
   title: string,
   text: string,
-  area?: "header" | "footer"
+  area: "header" | "footer"
 ): Promise<string> {
-  return idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title,
-        slug: title.toLowerCase().replaceAll(" ", "-"),
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          nodes: [heading("h", text)],
-        },
-        status: "published",
-        ...(area === undefined ? {} : { area }),
-      },
-    }),
-    `creating ${title}`
-  );
-}
-
-async function makeDefault(page: Page, id: string): Promise<void> {
-  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
-    token: string;
-  };
-  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
-    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data: {},
+  return partComponent(api, {
+    title,
+    slug: title.toLowerCase().replaceAll(" ", "-"),
+    area,
+    nodes: [heading("h", text)],
   });
-  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
-    true
-  );
 }
 
 async function pageNamed(
@@ -128,42 +111,39 @@ async function seed(page: Page): Promise<Seeded> {
   if (seeded !== undefined) return seeded;
   await gotoAdmin(page, "/");
   const api = page.request;
-  const choices = (await (
-    await api.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as { meta: { defaultLayout: string | null } };
-  const header = await component(api, `Main header ${STAMP}`, SITE_HEADER);
-  const footer = await component(api, `Main footer ${STAMP}`, SITE_FOOTER);
-  await component(api, PROMO, PROMO_TEXT, "header");
-  const set = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Rows ${STAMP}`,
-        slug: `rows-${STAMP}`,
-        areas: [
-          { area: "header", component: header },
-          { area: "footer", component: footer },
-        ],
-        status: "published",
-      },
-    }),
-    "creating the set"
+  const previousDefault = await readSiteParts(api);
+  const header = await component(
+    api,
+    `Main header ${STAMP}`,
+    SITE_HEADER,
+    "header"
   );
+  const footer = await component(
+    api,
+    `Main footer ${STAMP}`,
+    SITE_FOOTER,
+    "footer"
+  );
+  await component(api, PROMO, PROMO_TEXT, "header");
   seeded = {
     chooser: await pageNamed(api, "Chooses its header"),
     other: await pageNamed(api, "Follows the site"),
     footerless: await pageNamed(api, "Drops its footer"),
-    previousDefault: choices.meta.defaultLayout,
+    previousDefault,
   };
-  await makeDefault(page, set);
+  await setSiteParts(page, {
+    header: sitePart(header),
+    footer: sitePart(footer),
+  });
   return seeded;
 }
 
 test.afterAll(async ({ browser }) => {
-  if (seeded?.previousDefault == null) return;
+  if (seeded === undefined) return;
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    await makeDefault(page, seeded.previousDefault);
+    await setSiteParts(page, seeded.previousDefault);
   } finally {
     await page.close();
   }
