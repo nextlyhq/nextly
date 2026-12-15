@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../errors/nextly-error";
+import { getCoreVersion } from "../../plugins/core-version";
 import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
 import { createContext } from "../context";
 import { exitWithError } from "../errors";
@@ -369,7 +370,8 @@ describe("nextly plugins add", () => {
 
   /** The site the fit is checked against: the plugins the config registers, at 1.0.0. */
   const site = async (): Promise<PluginSiteFacts> => ({
-    nextlyVersion: "0.0.2-alpha.88",
+    // This release's own Nextly, which the catalogue's plugins are made for.
+    nextlyVersion: getCoreVersion(),
     database: "sqlite",
     plugins: Object.fromEntries(
       install.configured.map(name => [name, "1.0.0"])
