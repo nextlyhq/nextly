@@ -119,22 +119,23 @@ describe("validatePluginMenus", () => {
 
   it.each(
     (["item", "child", "page"] as const).flatMap(where =>
-      // What a config written in JavaScript can hold: a misspelled constant is
-      // `undefined`, and no type stops it.
-      [[], [undefined], ["read-x", null], [7], [""], [" "], [["read-x"]]].map(
-        list => ({ where, list, shown: JSON.stringify(list) })
-      )
+      // What a config written in JavaScript can hold, alone or in a list: a
+      // misspelled constant is `undefined`, and no type stops it.
+      [
+        ...["", " ", null, 7, 0, false, true, { anyOf: ["read-x"] }],
+        ...[[], [undefined], ["read-x", null], [7], [""], [" "], [["read-x"]]],
+      ].map(required => ({ where, required, shown: JSON.stringify(required) }))
     )
   )(
-    "refuses a permission list that names no permission or something else ($where, $shown)",
-    ({ where, list }) => {
+    "refuses a permission, or a list of them, that names none or something else ($where, $shown)",
+    ({ where, required }) => {
       // The controls: one slug, a list of them and none at all all start.
       for (const fine of ["read-x", ["read-x", "read-y"], undefined]) {
         expect(() => validatePluginMenus([asking(where, fine)])).not.toThrow();
       }
       let caught: unknown;
       try {
-        validatePluginMenus([asking(where, list as string[])]);
+        validatePluginMenus([asking(where, required as string[])]);
       } catch (error) {
         caught = error;
       }

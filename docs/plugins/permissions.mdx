@@ -136,10 +136,14 @@ contributes: {
 ```
 
 Give the item and its page the same list. On the page, show each part to the people it is
-for with `useCan`, and let each route ask its own one permission. An empty list, or one with
-anything but permission slugs in it, stops the app from starting: leave `requiredPermission`
-out for something every signed-in user may see. A route takes one permission, never a list. A
-widget takes one, or `{ anyOf: [...] }` or `{ allOf: [...] }`, never a bare list.
+for with `useCan`, and let each route ask its own one permission. A route takes one
+permission, never a list. A widget takes one, or `{ anyOf: [...] }` or `{ allOf: [...] }`,
+never a bare list.
+
+An empty list, or anything that isn't a permission slug, alone or in a list, stops the app
+from starting. For something every signed-in user may see, leave `requiredPermission` out.
+In a config written in JavaScript, a misspelled constant is `undefined`, which can't be told
+apart from leaving it out: the app starts, and every signed-in user sees the item or page.
 
 For finer-grained, in-component checks use `useCan` / `<Can>` from
 `@nextlyhq/plugin-sdk/client`:

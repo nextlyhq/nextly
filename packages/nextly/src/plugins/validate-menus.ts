@@ -3,8 +3,8 @@
  * fail-fast on:
  * - a collection-backed menu item naming a collection its plugin does not
  *   contribute;
- * - a menu item or page whose `requiredPermission` is a list that is empty or
- *   holds anything but permission slugs.
+ * - a menu item or page whose `requiredPermission` is neither a permission
+ *   slug nor a list of at least one.
  *
  * A `collection` that no contribution matches is not a cosmetic slip. The
  * serializer derives the item's destination and its read permission from that
@@ -15,10 +15,12 @@
  *
  * An empty list asks for any one of no permissions, which nobody holds, so the
  * admin shows the item or page to no one, a super-admin included. It is as
- * likely meant as "everyone may", and neither reading is safe to guess. An
- * entry that is no slug, as a misspelled constant's `undefined` is in a config
- * written in JavaScript, would reach the admin's check as no text at all and
- * stop its menu from drawing.
+ * likely meant as "everyone may", and neither reading is safe to guess. A
+ * config written in JavaScript can hold anything else too: an empty text or
+ * `null` reads as nothing required, so everyone would be let in, and a number,
+ * an object or a list's `undefined` entry would stop the admin's menu from
+ * drawing. A field set to `undefined` is the one slip not caught here: it can't
+ * be told apart from a field left out, which lets every signed-in user in.
  *
  * The check belongs at REGISTRATION for the same reason `validatePluginSlugs`
  * does. Both admin surfaces answer a bad slug with something that looks like a
@@ -39,19 +41,28 @@ function flatten(items: readonly PluginMenuItem[]): PluginMenuItem[] {
   return items.flatMap(item => [item, ...flatten(item.children ?? [])]);
 }
 
+function isSlug(value: unknown): boolean {
+  return typeof value === "string" && value.trim() !== "";
+}
+
 /**
- * Why a `requiredPermission` list cannot be asked, or undefined where it can.
- * Read as unknown values: a config written in JavaScript is held to no type.
+ * Why a `requiredPermission` cannot be asked, or undefined where it can, or
+ * where there is none. Read as an unknown value: a config written in
+ * JavaScript is held to no type.
  */
-function listProblem(required: readonly unknown[]): string | undefined {
+function permissionProblem(required: unknown): string | undefined {
+  if (required === undefined) return undefined;
+  if (!Array.isArray(required)) {
+    return isSlug(required) ? undefined : "not a permission slug";
+  }
   if (required.length === 0) return "an empty list, which nobody holds";
-  return required.every(slug => typeof slug === "string" && slug.trim() !== "")
+  return required.every(isSlug)
     ? undefined
     : "a list with an entry that is not a permission slug";
 }
 
-/** Refuses a menu item or page whose `requiredPermission` list can't be asked. */
-function refuseUnusablePermissionLists(plugin: PluginDefinition): void {
+/** Refuses a menu item or page whose `requiredPermission` can't be asked. */
+function refuseUnusablePermissions(plugin: PluginDefinition): void {
   const admin = plugin.contributes?.admin;
   const declared = [
     ...flatten(admin?.menu ?? []).map(item => ({
@@ -64,7 +75,7 @@ function refuseUnusablePermissionLists(plugin: PluginDefinition): void {
     })),
   ];
   for (const { what, required } of declared) {
-    const problem = Array.isArray(required) ? listProblem(required) : undefined;
+    const problem = permissionProblem(required);
     if (problem === undefined) continue;
     throw resolutionError(
       "admin-permission-list-invalid",
@@ -76,7 +87,7 @@ function refuseUnusablePermissionLists(plugin: PluginDefinition): void {
 
 export function validatePluginMenus(plugins: PluginDefinition[]): void {
   for (const plugin of plugins) {
-    refuseUnusablePermissionLists(plugin);
+    refuseUnusablePermissions(plugin);
     const menu = plugin.contributes?.admin?.menu;
     if (!menu || menu.length === 0) continue;
 

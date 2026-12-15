@@ -317,8 +317,9 @@ export interface PluginMenuItemFields {
   order?: number;
   /**
    * Hide the item unless the current user holds this permission, or any one
-   * of them where a list is given (client-gated, D36). An empty list stops
-   * the start: leave the field out for an item everyone may see.
+   * of them where a list is given (client-gated, D36). An empty list or an
+   * empty text stops the start: leave the field out for an item everyone may
+   * see.
    */
   requiredPermission?: PermissionSlug | readonly PermissionSlug[];
   /**
@@ -351,8 +352,8 @@ export interface PluginAdminPage {
   component: ComponentPath;
   /**
    * Required permission to view the page (route-level RBAC, D36): one, or a
-   * list of which any one opens it. An empty list stops the start: leave the
-   * field out for a page every signed-in user may open.
+   * list of which any one opens it. An empty list or an empty text stops the
+   * start: leave the field out for a page every signed-in user may open.
    */
   requiredPermission?: PermissionSlug | readonly PermissionSlug[];
   /**
