@@ -18,6 +18,7 @@ import { CODE_VALUE_WORDS, SCREEN_SIZE_WORDS } from "@nextlyhq/builder";
 import {
   BASE_DEVICE_LABEL,
   BreakpointManager,
+  ChangedHereTag,
   CodeValueMark,
 } from "@nextlyhq/builder/shell";
 import type { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
@@ -48,6 +49,7 @@ import {
   type ComponentProps,
   type JSX,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 
 import type { SiteSettingsRead } from "../../../library-contract";
@@ -578,19 +580,20 @@ function ScreenSizesTab({
 function changedHereTags(
   shown: BreakpointSet,
   fromCode: SiteSettingsRead["breakpointsFromCode"]
-): ReadonlyMap<string, string> {
+): ReadonlyMap<string, ReactNode> {
   const code = fromCode?.code;
   if (code === undefined || fromCode?.changed !== true) return new Map();
   const coded = new Map(
     [...code.viewport, ...code.container].map(def => [def.id, def])
   );
-  const tags = new Map<string, string>();
+  const tags = new Map<string, ReactNode>();
   for (const def of [...shown.viewport, ...shown.container]) {
     // The base size has no width of its own to change.
     if (def.maxWidth === undefined) continue;
     const was = coded.get(def.id);
     if (was === undefined || was.maxWidth !== def.maxWidth) {
-      tags.set(def.id, CODE_VALUE_WORDS.changedHere);
+      // The agreed design's tinted tag, as the mark under the list draws it.
+      tags.set(def.id, <ChangedHereTag />);
     }
   }
   return tags;

@@ -223,9 +223,10 @@ export function SiteCssPrefixSetting({
             disabled={step.kind === "saving"}
             readOnly={locked}
             aria-invalid={refusal !== undefined}
-            aria-describedby={
-              refusal === undefined ? noteId : `${refusalId} ${noteId}`
-            }
+            aria-describedby={describedBy(refusal, locked, {
+              refusalId,
+              noteId,
+            })}
             onKeyDown={event => {
               // Enter asks, as the button does. The Site tab already keeps
               // Enter in a field from submitting the page.
@@ -267,9 +268,7 @@ export function SiteCssPrefixSetting({
             {refusal}
           </p>
         )}
-        <p id={noteId} className="nx-pb-setting__note">
-          {ownCssNote(prefix.current)}
-        </p>
+        <OwnCssNote id={noteId} current={prefix.current} locked={locked} />
         <PrefixFromCode prefix={prefix} busy={busy} onUseCode={useCode} />
         <StepWords step={step} />
       </div>
@@ -306,6 +305,40 @@ export function SiteCssPrefixSetting({
       </AlertDialog>
     </section>
   );
+}
+
+/**
+ * What a change asks of the site's own CSS, or nothing where the code locks
+ * the prefix: it can't be changed here, so nothing is asked.
+ */
+function OwnCssNote({
+  id,
+  current,
+  locked,
+}: {
+  id: string;
+  current: string;
+  locked: boolean;
+}): JSX.Element | null {
+  if (locked) return null;
+  return (
+    <p id={id} className="nx-pb-setting__note">
+      {ownCssNote(current)}
+    </p>
+  );
+}
+
+/** The field's description: the refusal first, then the note, as drawn. */
+function describedBy(
+  refusal: string | undefined,
+  locked: boolean,
+  ids: { refusalId: string; noteId: string }
+): string | undefined {
+  const parts = [
+    ...(refusal === undefined ? [] : [ids.refusalId]),
+    ...(locked ? [] : [ids.noteId]),
+  ];
+  return parts.length === 0 ? undefined : parts.join(" ");
 }
 
 /** "Change prefix", working while the dry run counts. */

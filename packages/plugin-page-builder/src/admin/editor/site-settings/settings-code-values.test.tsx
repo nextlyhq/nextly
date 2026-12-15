@@ -116,7 +116,9 @@ describe("a screen size changed here over the code's", () => {
     draw("screenSizes");
     const tablet = screen.getByText("Tablet").closest("li");
     expect(tablet).not.toBeNull();
-    expect(within(tablet as HTMLElement).getByText("Changed here")).toBeTruthy();
+    const tag = within(tablet as HTMLElement).getByText("Changed here");
+    // The agreed design's tinted tag, not the list's quiet grey one.
+    expect(tag.className).toContain("text-primary");
     // Mobile is as the code says: no mark.
     const mobile = screen.getByText("Mobile").closest("li");
     expect(within(mobile as HTMLElement).queryByText("Changed here")).toBeNull();
@@ -203,5 +205,7 @@ describe("the CSS variable prefix", () => {
     const field = screen.getByLabelText("CSS variable prefix");
     expect((field as HTMLInputElement).readOnly).toBe(true);
     expect(screen.queryByRole("button", { name: "Change prefix" })).toBeNull();
+    // Nothing to change, so nothing is asked of the site's own CSS.
+    expect(screen.queryByText(/names must change too/)).toBeNull();
   });
 });
