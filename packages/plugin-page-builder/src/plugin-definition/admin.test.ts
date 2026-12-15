@@ -10,13 +10,13 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { REUSE_FAMILY_WORDS } from "@nextlyhq/builder";
+import { PAGE_PART_WORDS, REUSE_FAMILY_WORDS } from "@nextlyhq/builder";
 
 import { BUILDER_VIEW_PATH } from "../builder-view";
 import { BLOCKS_TYPE } from "../fields/blocksField";
 import { pageBuilder } from "../plugin";
 
-import { REUSE_COLUMN_LABEL } from "./admin";
+import { REUSE_COLUMN_LABEL, SITE_DEFAULT_MARK_LABEL } from "./admin";
 
 describe("the builder's document view", () => {
   const views = pageBuilder().contributes?.admin?.documentViews ?? [];
@@ -144,5 +144,53 @@ describe("the homepage on the Pages list", () => {
     expect(
       pageBuilder({ siteHomePage: "code" }).contributes?.admin?.views?.pages
     ).toBeUndefined();
+  });
+});
+
+describe("the Components list's tabs and Site default mark", () => {
+  const ofComponents = (plugin = pageBuilder()) =>
+    (plugin.contributes?.admin?.contributions ?? []).filter(
+      contribution =>
+        contribution.id ===
+          "nextlyhq-plugin-page-builder.component-use-as-tabs" ||
+        contribution.id === "nextlyhq-plugin-page-builder.site-default-mark"
+    );
+
+  it("adds the tabs above the Components list, and the mark beside each component's name", () => {
+    expect(ofComponents()).toEqual([
+      {
+        id: "nextlyhq-plugin-page-builder.component-use-as-tabs",
+        kind: "block",
+        place: "collection.list",
+        collections: ["components"],
+        component: "@nextlyhq/plugin-page-builder/admin#ComponentUseAsTabs",
+        after: "toolbar",
+      },
+      {
+        id: "nextlyhq-plugin-page-builder.site-default-mark",
+        kind: "column",
+        place: "collection.list",
+        collections: ["components"],
+        label: "Site default",
+        component: "@nextlyhq/plugin-page-builder/admin#SiteDefaultMark",
+        beside: "title",
+      },
+    ]);
+  });
+
+  it("says the glossary's word for the site's own header and footer", () => {
+    expect(SITE_DEFAULT_MARK_LABEL).toBe(PAGE_PART_WORDS.siteDefault);
+  });
+
+  it("adds both to a host's own component store, by its slug", () => {
+    // A host's rename of the plugin's own store is followed by core, which
+    // serves a contribution's collections under the plugin's renames.
+    for (const contribution of ofComponents(
+      pageBuilder({ componentReadiness: { collection: "site-blocks" } })
+    )) {
+      expect(
+        "collections" in contribution ? contribution.collections : undefined
+      ).toEqual(["site-blocks"]);
+    }
   });
 });
