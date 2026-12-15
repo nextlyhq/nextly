@@ -133,8 +133,8 @@ describe("restoreIntoEditor", () => {
 
   it("hands the notice back, with no toast, when the caller draws it", () => {
     const undo = vi.fn();
-    const { editor } = editorWith();
-    (editor.restore.apply as ReturnType<typeof vi.fn>).mockReturnValue({ undo });
+    const { editor, apply } = editorWith();
+    apply.mockReturnValue({ undo });
 
     const notice = restoreIntoEditor({
       editor,
