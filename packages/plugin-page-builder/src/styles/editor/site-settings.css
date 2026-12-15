@@ -80,6 +80,14 @@
   border-top: 1px solid var(--nx-builder-border);
 }
 
+/* The builder's own preferences for the person, under the site's tabs and
+   set apart from them by a rule, as "For developers" is. */
+.nx-pb-settings-preferences {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--nx-builder-border);
+}
+
 .nx-pb-settings-developers__summary {
   cursor: pointer;
   font-size: var(--text-sm);
@@ -313,4 +321,10 @@
   text-decoration-line: underline;
   text-underline-offset: 2px;
   color: var(--nx-builder-text);
+}
+
+/* Where the screen sizes come from, under their list: "Changed here", the
+   code's sizes and "Use the code value", or "Set by your developer". */
+.nx-pb-site-tab__from-code {
+  margin-top: 0.5rem;
 }

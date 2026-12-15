@@ -18,7 +18,7 @@ import type { BlockRegistryReader } from "@nextlyhq/blocks-engine";
 import { offeredSiteBlocks, siteCopyOf } from "@nextlyhq/blocks-react";
 
 import { withRegisteredLooks } from "./core-looks";
-import type { SiteStyleData } from "./site-style";
+import { codeSiteStyle, type SiteStyleData } from "./site-style";
 import {
   type loadSiteStyle as loadStoredSiteStyle,
   readStoredSiteStyle,
@@ -62,7 +62,7 @@ export async function loadSiteStyle(
       : await processSiteBlocks();
   return resolvedSiteStyleOf(
     stored,
-    withRegisteredLooks(args.defaults, blocks.all())
+    withRegisteredLooks(codeSiteStyle(args.defaults), blocks.all())
   );
 }
 

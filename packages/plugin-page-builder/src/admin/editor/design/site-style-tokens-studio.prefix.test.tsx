@@ -84,7 +84,7 @@ const accent = {
 
 function studio(merged: { prefix?: string; tokens: (typeof brand)[] }) {
   return (
-    <TokensStudio merged={merged} supplied={undefined} pending={false}>
+    <TokensStudio merged={merged} code={undefined} pending={false}>
       <VariablesTab />
     </TokensStudio>
   );

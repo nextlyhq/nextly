@@ -34,7 +34,12 @@ import type {
 } from "../site-fonts/options";
 import { siteFontRoutes } from "../site-fonts/routes";
 import type { SiteHeaderFooter } from "../site-header-footer";
-import { resolveSiteStyle, type SiteStyleData } from "../site-style";
+import {
+  codeSiteStyle,
+  resolveSiteStyle,
+  type SiteStyleData,
+  type SiteStyleOptions,
+} from "../site-style";
 import type { PageBuilderTemplateOptions } from "../templates/template-addresses";
 
 /**
@@ -426,8 +431,28 @@ export interface PageBuilderOptions {
    * `defaults`, for the same reason `remotePatterns` appears on more than one
    * surface: the route helper runs where this option cannot reach it. Define
    * the object once and hand it to both.
+   *
+   * The code gives starting values: an admin may change the screen sizes,
+   * the CSS variable prefix, the fluid text range and the dark mode switch in
+   * Settings and the Design panel, and the change is shown there ("Changed
+   * here", with "Use the code value" to remove it). A setting written as
+   * `{ value, locked: true }` is locked instead: the site always uses the
+   * code's value, the admin shows it read-only ("Set by your developer"), and
+   * every write of it is refused.
+   *
+   * ```ts
+   * pageBuilder({
+   *   siteStyle: {
+   *     tokens: { tokens: [], prefix: { value: "--brand-", locked: true } },
+   *     breakpoints: {
+   *       value: { viewport: [{ id: "tablet", label: "Tablet", maxWidth: 1024 }], container: [] },
+   *       locked: true,
+   *     },
+   *   },
+   * });
+   * ```
    */
-  siteStyle?: SiteStyleData;
+  siteStyle?: SiteStyleOptions;
 
   /**
    * Where this application serves its pages, as a path with `{field}`
@@ -574,11 +599,11 @@ export interface PageBuilderOptions {
 export function refreshCodeTier(
   configStyle: SiteStyleData,
   configClassIds: Set<string>,
-  siteStyle: SiteStyleData | undefined,
+  siteStyle: SiteStyleOptions | undefined,
   registered: readonly AnyBlockDefinition[]
 ): void {
   configStyle.classes = resolveSiteStyle(
-    withRegisteredLooks(siteStyle, registered)
+    withRegisteredLooks(codeSiteStyle(siteStyle), registered)
   ).classes;
   configClassIds.clear();
   for (const entry of configStyle.classes ?? []) configClassIds.add(entry.id);

@@ -32,6 +32,7 @@ import type { BaseAdapterConfig } from "@nextlyhq/adapter-drizzle/types";
 
 import { validatePostgresSchema } from "../domains/schema/services/postgres-schema";
 import { env, readPoolSettings } from "../lib/env";
+import { useServerCollation } from "../lib/system-columns";
 import {
   MISSING_DATABASE_URL_ADVICE,
   schemaDatabaseUrl,
@@ -282,6 +283,10 @@ export async function createAdapter(
     }
     throw sqliteDriverError(error, projectFixManager(process.cwd())) ?? error;
   }
+  // A MySQL server names the collation its slug columns compare exactly by
+  // (`slugCollationMysql`). Recorded once connected, so an adapter that
+  // failed to connect never replaces one whose server has answered.
+  if (type === "mysql") useServerCollation(adapter);
   return adapter;
 }
 

@@ -14,8 +14,18 @@
  * @module admin/editor/site-settings/settings-site
  */
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
-import { SCREEN_SIZE_WORDS } from "@nextlyhq/builder";
-import { BASE_DEVICE_LABEL, BreakpointManager } from "@nextlyhq/builder/shell";
+import {
+  CODE_VALUE_WORDS,
+  describeScreenSize,
+  SCREEN_SIZE_WORDS,
+  screenSizeUpTo,
+} from "@nextlyhq/builder";
+import {
+  BASE_DEVICE_LABEL,
+  BreakpointManager,
+  ChangedHereTag,
+  CodeValueMark,
+} from "@nextlyhq/builder/shell";
 import type { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
@@ -44,12 +54,14 @@ import {
   type ComponentProps,
   type JSX,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 
 import type { SiteSettingsRead } from "../../../library-contract";
 import { lazyPart } from "../../lazy-part";
 import { GeneralTab } from "../../settings/general-tab";
 import {
+  EDITOR_PREFERENCES_TITLE,
   FOR_DEVELOPERS,
   SETTINGS_INTRO,
   SETTINGS_NOT_YOURS,
@@ -108,6 +120,24 @@ export function keepEnterFromThePage(event: KeyboardEvent<HTMLElement>): void {
   if (event.target instanceof HTMLInputElement) event.preventDefault();
 }
 
+/**
+ * The builder's own preferences, apart from the site's settings and titled
+ * as the person's: they apply at once and are not saved for the site.
+ */
+function EditorPreferences({ children }: { children: ReactNode }): JSX.Element {
+  return (
+    <section
+      aria-labelledby="settings-preferences-title"
+      className="nx-pb-page-settings__section nx-pb-settings-preferences"
+    >
+      <h3 id="settings-preferences-title" className="nx-pb-setting__title">
+        {EDITOR_PREFERENCES_TITLE}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
 export interface SiteSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -118,6 +148,12 @@ export interface SiteSettingsDialogProps {
   initialTab?: SettingsTab;
   /** The control focus returns to when it closes, where one is named. */
   returnFocus?: () => HTMLElement | null;
+  /**
+   * The editor's own preferences for the person using it, which the builder
+   * draws (its single-letter shortcuts switch): shown under the site's tabs,
+   * on every tab and whatever the person may change of the site.
+   */
+  preferences?: ReactNode;
 }
 
 /**
@@ -131,6 +167,7 @@ export function SiteSettingsDialog({
   breakpoints,
   initialTab = "general",
   returnFocus,
+  preferences,
 }: SiteSettingsDialogProps): JSX.Element {
   const leave = useLeaveGuard(onOpenChange, open);
   return (
@@ -171,6 +208,9 @@ export function SiteSettingsDialog({
               guard={leave}
               onClose={() => leave.request({ kind: "close" })}
             />
+            {preferences === undefined ? null : (
+              <EditorPreferences>{preferences}</EditorPreferences>
+            )}
           </div>
         </DialogContent>
       </Dialog>
@@ -487,6 +527,11 @@ function ScreenSizesTab({
   useEffect(() => {
     onSavingBreakpoints(saving);
   }, [saving, onSavingBreakpoints]);
+  // Where the sizes come from when the site's code sets them: each size
+  // changed here is tagged, and a set the code locks is not edited here.
+  const fromCode = read.breakpointsFromCode;
+  const changedTags = changedHereTags(manager.value, fromCode);
+  const locked = fromCode?.locked === true;
   // Reloaded, the editor starts again from the stored set, with no draft.
   const steps = {
     ...removal,
@@ -504,10 +549,7 @@ function ScreenSizesTab({
         <h3 id="settings-breakpoints-title" className="nx-pb-setting__title">
           {SCREEN_SIZE_WORDS.screenSizes}
         </h3>
-        <p className="nx-pb-setting__note">
-          Widths your styles can change at. Each applies at that width and
-          below.
-        </p>
+        <p className="nx-pb-setting__note">{SCREEN_SIZE_WORDS.intro}</p>
         <BreakpointSteps
           removal={steps}
           undo={undo}
@@ -521,10 +563,14 @@ function ScreenSizesTab({
             key={removal.generation}
             {...manager}
             onSave={removal.save}
-            {...(removal.blocked === undefined
-              ? {}
-              : { blocked: removal.blocked })}
-            tags={undo.putBack}
+            {...(locked
+              ? { blocked: CODE_VALUE_WORDS.setByDeveloper }
+              : removal.blocked === undefined
+                ? {}
+                : { blocked: removal.blocked })}
+            // What an undo put back says so first; then each size changed
+            // here over the code's.
+            tags={new Map([...changedTags, ...undo.putBack])}
             editRequest={editRequest}
             onEditingChange={editing => {
               onEditingBreakpoints(editing);
@@ -533,10 +579,102 @@ function ScreenSizesTab({
             }}
             onSavingChange={setEditorSaving}
           />
+          <ScreenSizesFromCode
+            fromCode={fromCode}
+            // Said beside each size changed, where one is; a set that only
+            // lost a size the code has says it here.
+            showTag={changedTags.size === 0}
+            disabled={saving || manager.status !== "ready"}
+            save={removal.save}
+          />
         </div>
       </section>
     </div>
   );
+}
+
+/**
+ * Where the screen sizes come from, under their list, when the site's code
+ * sets them: "Changed here" with the code's sizes and "Use the code value",
+ * or "Set by your developer". "Use the code value" saves the code's set
+ * through the same steps as an edit, so removing a size the admin added asks
+ * first; the route stores nothing for it, and the code's set applies again.
+ * A refused save says why beside it, as the editor's own save does.
+ */
+function ScreenSizesFromCode({
+  fromCode,
+  showTag,
+  disabled,
+  save,
+}: {
+  fromCode: SiteSettingsRead["breakpointsFromCode"];
+  showTag: boolean;
+  disabled: boolean;
+  save: (next: BreakpointSet) => Promise<string | null | undefined>;
+}): JSX.Element | null {
+  const [refused, setRefused] = useState<string | null>(null);
+  const code = fromCode?.code;
+  if (fromCode === undefined || code === undefined) return null;
+  const backToCode = async (): Promise<void> => {
+    setRefused(null);
+    const answer = await save(code);
+    if (typeof answer === "string") setRefused(answer);
+  };
+  return (
+    <div className="nx-pb-site-tab__from-code">
+      <CodeValueMark
+        state={fromCode}
+        codeValue={screenSizesSaid(code)}
+        showTag={showTag}
+        disabled={disabled}
+        onUseCode={() => void backToCode()}
+      />
+      {refused === null ? null : (
+        <p role="alert" className="nx-pb-setting__refusal">
+          {refused}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Each screen size in `shown` the admin changed over the code's set (a size
+ * the code has at another width, or one the code does not have), tagged
+ * "Changed here", while a set changed here is in use.
+ */
+function changedHereTags(
+  shown: BreakpointSet,
+  fromCode: SiteSettingsRead["breakpointsFromCode"]
+): ReadonlyMap<string, ReactNode> {
+  const code = fromCode?.code;
+  if (code === undefined || fromCode?.changed !== true) return new Map();
+  const coded = new Map(
+    [...code.viewport, ...code.container].map(def => [def.id, def])
+  );
+  const tags = new Map<string, ReactNode>();
+  for (const def of [...shown.viewport, ...shown.container]) {
+    // The base size has no width of its own to change.
+    if (def.maxWidth === undefined) continue;
+    const was = coded.get(def.id);
+    if (was === undefined || was.maxWidth !== def.maxWidth) {
+      // The agreed design's tinted tag, as the mark under the list draws it.
+      tags.set(def.id, <ChangedHereTag />);
+    }
+  }
+  return tags;
+}
+
+/** The code's screen sizes in one line: "Tablet · up to 1024px, Mobile · up to 640px". */
+function screenSizesSaid(set: BreakpointSet): string {
+  // In the one wording every surface describes a screen size with.
+  return [...set.viewport, ...set.container]
+    .flatMap(def =>
+      def.maxWidth === undefined
+        ? []
+        : [describeScreenSize(def.label, screenSizeUpTo(def.maxWidth))]
+    )
+    .join(", ");
 }
 
 /**
