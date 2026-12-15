@@ -391,7 +391,6 @@ export function SiteFontsScreen({
   | "tokens"
   | "absence"
   | "onOpenTokens"
-  | "onOpenRole"
   | "onClose"
   | "labelledBy"
 > & {

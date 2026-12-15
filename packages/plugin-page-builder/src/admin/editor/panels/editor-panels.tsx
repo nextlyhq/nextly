@@ -108,6 +108,7 @@ import {
   designFoldsStoreFor,
 } from "../mount/editor-preference-stores";
 import type { EditorMount } from "../mount/use-editor-mount";
+import type { SettingsTabRequest } from "../page-settings/settings-tab-request";
 
 import { useAddedFromAdd, type AddedFromAdd } from "./added-from-add";
 import {
@@ -458,11 +459,37 @@ function useOpenPanelRequest(): Pick<
  * a request naming a tab Design does not have is refused when compiled
  * rather than opening the first tab.
  */
-interface RequestPanel {
+export interface RequestPanel {
   (panel: LeftPanel): void;
   // A tab, or the Fonts screen opened over the panel.
   (panel: "design", view?: DesignView | typeof FONTS_SCREEN_VIEW): void;
   (panel: Exclude<LeftPanel, "design">, view?: string): void;
+}
+
+/**
+ * "Manage fonts…", from Design's Font controls and the inspector's alike: the
+ * site's Settings on its Fonts tab, the one Fonts screen the admin's Settings
+ * shows too, wherever the editor draws Settings and the person may change the
+ * site's design, whom that tab is shown to. Otherwise the Fonts screen over
+ * the Design panel: read-only for someone who may only read the design, so
+ * they keep the view they have, and on a set's own screen, which draws no
+ * Settings.
+ *
+ * @param requestPanel - The editor's panel request
+ * @param askSite - Opens the site's Settings on a tab; absent where the
+ *   editor draws no Settings
+ * @param mayChangeDesign - Whether the person may change the site's design
+ * @returns What "Manage fonts…" does
+ */
+export function manageFontsOf(
+  requestPanel: RequestPanel,
+  askSite: SettingsTabRequest["askSite"] | undefined,
+  mayChangeDesign: boolean
+): () => void {
+  if (askSite === undefined || !mayChangeDesign) {
+    return () => requestPanel("design", FONTS_SCREEN_VIEW);
+  }
+  return () => askSite("fonts");
 }
 
 /** A tab of the Add panel a press can ask for. */
@@ -1032,6 +1059,7 @@ export function editorPanelRenderer({
   onDesignRevealed,
   pictureSession,
   onAddedFromAdd,
+  manageFonts,
 }: Pick<
   EditorMount,
   | "editor"
@@ -1060,6 +1088,8 @@ export function editorPanelRenderer({
   layerVerbs?: React.ComponentProps<typeof LayersPanel>["verbs"];
   /** "Edit component", which the Components panel offers on each row. */
   componentView: Pick<ComponentView, "onEditComponent">;
+  /** "Manage fonts…", from Design's Font controls ({@link manageFontsOf}). */
+  manageFonts: () => void;
 } & Pick<
     SiteStyleInputs,
     | "canvasSiteStyle"
@@ -1289,8 +1319,9 @@ export function editorPanelRenderer({
                   siteStyleError
                 )}
                 fromCode={configSiteStyle?.fonts ?? []}
-                // Every Font control's "Manage fonts…" opens the Fonts screen.
-                onManageFonts={() => view.choose(FONTS_SCREEN_VIEW)}
+                // Every Font control's "Manage fonts…" opens the Fonts screen,
+                // the inspector's too: one way there for both.
+                onManageFonts={manageFonts}
               >
                 <TokensStudio
                   merged={offerableTokens(
@@ -1353,14 +1384,6 @@ export function editorPanelRenderer({
                   )}
                   absence={siteStyleError !== null ? "failed" : "pending"}
                   onClose={() => close()}
-                  // A font's "Body font" or "Headings font": back to Type,
-                  // onto that role's picker.
-                  onOpenRole={role => {
-                    // Opened first, as a folded Fonts section draws no
-                    // rows to land on.
-                    reveal("font-roles");
-                    close(`[data-font-role="${role}"]`);
-                  }}
                   // A font variable is changed in the Type tab's variables:
                   // the screen closes onto it, its group opened and in view.
                   onOpenTokens={() => {
