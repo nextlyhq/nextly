@@ -447,9 +447,9 @@ function NewGroupForm({
     form.added(
       WORDS.added(named),
       page =>
-        page.querySelector<HTMLElement>(
-          `[data-colour-group="${CSS.escape(named)}"] .nx-colour-group__more`
-        ),
+        [...page.querySelectorAll<HTMLElement>("[data-colour-group]")]
+          .find(group => group.dataset.colourGroup === named)
+          ?.querySelector<HTMLElement>(".nx-colour-group__more") ?? null,
       another
     );
   };
