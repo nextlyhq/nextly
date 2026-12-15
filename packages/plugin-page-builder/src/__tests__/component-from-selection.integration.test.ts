@@ -33,6 +33,8 @@ import { COMPONENTS_SLUG } from "../collections/components";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const ROUTE = ["components", "from-selection"];
@@ -141,6 +143,7 @@ describe.each(getConfiguredTestDialects())(
         "publish-components",
         "read-components",
         "update-components",
+        ...PAGE_EDITOR_PERMISSIONS,
         "read-pages",
         "update-pages",
       ]);
@@ -313,6 +316,7 @@ describe.each(getConfiguredTestDialects())(
         "create-components",
         "read-components",
         "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
         "read-pages",
       ]);
       const cookie = await sessionOf(t, id);

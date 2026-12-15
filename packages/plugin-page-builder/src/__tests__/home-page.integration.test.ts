@@ -74,6 +74,8 @@ import { pageBuilder } from "../plugin";
 import { loadSiteStyle } from "../site-style-load";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const NOT_FOUND = { digest: "NEXT_HTTP_ERROR_FALLBACK;404" };
@@ -247,6 +249,7 @@ const MAY_CHOOSE = [
   "manage-page-builder-site",
   "read-pages",
   "update-pages",
+  ...PAGE_EDITOR_PERMISSIONS,
   "publish-pages",
 ] as const;
 
@@ -635,6 +638,7 @@ describe.each(getConfiguredTestDialects())(
         "manage-page-builder-site",
         "read-pages",
         "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
       ]);
       expect((await homeRoute(editor, "POST", { page: otherId })).status).toBe(
         403

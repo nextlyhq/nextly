@@ -2156,13 +2156,15 @@ async function refuseRowFillsOutsideSingle(
     }
     // Judged by the entry validator every write of the Single answers to, as a Single's PATCH
     // judges the default it fills: a value its own rules refuse would be refused by every write.
-    const { validateEntryData } = await import(
+    const { validateEntryData, NOT_AN_ENTRY_WRITE } = await import(
       "../../../shared/lib/entry-validation"
     );
     const issues = await validateEntryData(
       { [fill.column]: fill.value },
       [field],
-      { mode: "create" }
+      // The schema's own default, judged as the schema is saved: no one writes
+      // a document, so no caller is judged.
+      { mode: "create", write: NOT_AN_ENTRY_WRITE }
     );
     if (issues.length > 0) {
       throw refusal(

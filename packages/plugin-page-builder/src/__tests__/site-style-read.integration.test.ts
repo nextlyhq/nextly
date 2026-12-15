@@ -32,6 +32,8 @@ import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 
@@ -180,6 +182,7 @@ describe.each(getConfiguredTestDialects())(
         t,
         "read-pages",
         "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
         "read-components"
       );
       const answer = await read(author);
@@ -190,7 +193,12 @@ describe.each(getConfiguredTestDialects())(
 
     it("answers the four stored sections, the design changes waiting and the version, and nothing else", async () => {
       const t = await boot();
-      const author = await holding(t, "read-pages", "update-pages");
+      const author = await holding(
+        t,
+        "read-pages",
+        "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
       const answer = await read(author);
       expect(answer.status).toBe(200);
       expect(Object.keys(answer.body).sort()).toEqual([
@@ -218,7 +226,12 @@ describe.each(getConfiguredTestDialects())(
 
     it("lets an author who may update components read it", async () => {
       const t = await boot();
-      const author = await holding(t, "read-components", "update-components");
+      const author = await holding(
+        t,
+        "read-components",
+        "update-components",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
       expect((await read(author)).status).toBe(200);
     });
 
@@ -233,7 +246,11 @@ describe.each(getConfiguredTestDialects())(
     it("lets a role that may change Design, without its read, read it", async () => {
       const t = await boot();
       // What the admin's Fonts page asks of whoever opens it.
-      const designer = await holding(t, "update-site-style");
+      const designer = await holding(
+        t,
+        "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
       const answer = await read(designer);
       expect(answer.status).toBe(200);
       expect(answer.body.tokens).toEqual(TOKENS);

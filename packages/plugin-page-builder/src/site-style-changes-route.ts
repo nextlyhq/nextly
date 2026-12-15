@@ -37,6 +37,7 @@ import {
 import { z } from "nextly/zod";
 
 import { withVersionFrom } from "./document-version";
+import { withDesignSystemRight } from "./fields/role-rights";
 import { SHARED_STYLE_IN_USE_CODE } from "./library-contract";
 import { refuseStoredUses, type StillUsed } from "./shared-style-rescan";
 import {
@@ -622,6 +623,10 @@ export function designChangesStore(
 
 /** What the route declarations read of a plugin route's context. */
 interface ChangesRouteContext {
+  /** Who asks: the design switch is asked of them before anything is read. */
+  readonly caller: {
+    can(action: string, resource: string): Promise<boolean>;
+  } | null;
   readonly self: {
     readonly singles: Readonly<Record<string, string | undefined>>;
   };
@@ -683,15 +688,17 @@ export function designChangesRoutes<Ctx extends ChangesRouteContext>(setup: {
       method: "POST",
       path: DESIGN_CHANGES_PUBLISH_ROUTE_PATH,
       requiredPermission: permission,
-      handler: async (req, ctx) =>
-        publishDesignChanges(req, await setupFor(ctx)),
+      handler: withDesignSystemRight(async (req: Request, ctx: Ctx) =>
+        publishDesignChanges(req, await setupFor(ctx))
+      ),
     },
     {
       method: "POST",
       path: DESIGN_CHANGES_DISCARD_ROUTE_PATH,
       requiredPermission: permission,
-      handler: async (req, ctx) =>
-        discardDesignChanges(req, await setupFor(ctx)),
+      handler: withDesignSystemRight(async (req: Request, ctx: Ctx) =>
+        discardDesignChanges(req, await setupFor(ctx))
+      ),
     },
   ];
 }

@@ -172,5 +172,11 @@ export function DesignChangesOffer(): React.JSX.Element {
     () => readSiteStyleRecord(clientConfig?.siteStyle),
     [clientConfig]
   );
-  return <DesignChangesOfferFor changes={useDesignChanges(defaults)} />;
+  // Read only as a page is published (`settle`): opening an entry reads
+  // nothing of the site's design.
+  return (
+    <DesignChangesOfferFor
+      changes={useDesignChanges(defaults, { readOnMount: false })}
+    />
+  );
 }

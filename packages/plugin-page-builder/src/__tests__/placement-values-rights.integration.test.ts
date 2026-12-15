@@ -42,6 +42,8 @@ import { COMPONENTS_SLUG } from "../collections/components";
 import { PAGES_SLUG } from "../collections/pages";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 
@@ -155,7 +157,12 @@ describe.each(getConfiguredTestDialects())(
     }
 
     beforeAll(async () => {
-      t = await createTestNextly({ dialect, plugins: [pageBuilder()] });
+      // Seeded as a start seeds, so the plugin's own permissions exist to grant.
+      t = await createTestNextly({
+        dialect,
+        plugins: [pageBuilder()],
+        seedPublic: true,
+      });
       // The site's first user is its owner, granted everything. Made first, so
       // the author below holds only what the role gives them.
       const first = await t.nextly.users.create({
@@ -170,14 +177,17 @@ describe.each(getConfiguredTestDialects())(
         password: "Password123!",
         data: { name: "Author", isActive: true },
       });
-      const permissions = await t.nextly.permissions.find({ limit: 500 });
-      const ids = ["read-pages", "update-pages", `read-${COMPONENTS_SLUG}`].map(
-        slug => {
-          const found = permissions.items.find(item => item.slug === slug);
-          if (found === undefined) throw new Error(`${slug} is not seeded`);
-          return found.id;
-        }
-      );
+      const permissions = await t.nextly.permissions.find({ limit: 1000 });
+      const ids = [
+        "read-pages",
+        "update-pages",
+        `read-${COMPONENTS_SLUG}`,
+        ...PAGE_EDITOR_PERMISSIONS,
+      ].map(slug => {
+        const found = permissions.items.find(item => item.slug === slug);
+        if (found === undefined) throw new Error(`${slug} is not seeded`);
+        return found.id;
+      });
       const role = await t.nextly.roles.create({
         data: { name: "Page author", slug: "page-author", permissionIds: ids },
       });

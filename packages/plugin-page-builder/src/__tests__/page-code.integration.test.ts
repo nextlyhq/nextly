@@ -20,6 +20,8 @@ import { pageBuilderContent } from "../page-content";
 import { pageBuilder } from "../plugin";
 import { PAGE_CODE_SAVED_AUDIT } from "../site-code/page-code-audit";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 // No request here, so no draft mode: the published page as a visitor gets it.
 vi.mock("next/headers", () => ({
   draftMode: async () => ({ isEnabled: false }),
@@ -106,6 +108,7 @@ describe.each(getConfiguredTestDialects())(
       "create-pages",
       "read-pages",
       "update-pages",
+      ...PAGE_EDITOR_PERMISSIONS,
       "publish-pages",
     ];
 

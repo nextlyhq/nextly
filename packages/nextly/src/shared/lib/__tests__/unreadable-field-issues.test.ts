@@ -12,7 +12,11 @@ import {
   clearFieldTypes,
   registerFieldType,
 } from "../../../domains/schema/field-types/field-type-registry";
-import { validateEntryData, type ValidationIssue } from "../entry-validation";
+import {
+  NOT_AN_ENTRY_WRITE,
+  validateEntryData,
+  type ValidationIssue,
+} from "../entry-validation";
 import {
   clearFieldFunctions,
   registerFieldFunctions,
@@ -394,6 +398,7 @@ describe("issuesTheReaderMaySee", () => {
     const document = { title: "t", body: { secret: "s" } };
     const issues = await validateEntryData(document, withDocument as never, {
       mode: "create",
+      write: NOT_AN_ENTRY_WRITE,
     });
 
     expect(await told(issues, document, withDocument)).toEqual([

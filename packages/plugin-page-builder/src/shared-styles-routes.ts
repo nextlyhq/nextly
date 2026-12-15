@@ -64,6 +64,7 @@ import {
 import { documentVersionOf, withVersionFrom } from "./document-version";
 import { titleFieldIn } from "./entries-route";
 import { entryOf, findAsCaller, singleReadableByCaller } from "./entry-reads";
+import { withDesignSystemRight } from "./fields/role-rights";
 import { chunked, ID_BATCH_SIZE } from "./id-batches";
 import {
   SHARED_STYLE_COUNT_ROUTE_PATH,
@@ -1465,7 +1466,7 @@ export function sharedStyleRoutes(setup: SharedStyleRouteSetup): {
       method: "POST",
       path: SHARED_STYLE_REMOVE_ROUTE_PATH,
       requiredPermission: siteStylePermission("update"),
-      handler: async (req, ctx) => {
+      handler: withDesignSystemRight(async (req, ctx) => {
         const nextly = await getCachedNextly();
         const readNamed = namedDocumentsReader(ctx);
         const usage = setup.usage(ctx);
@@ -1493,7 +1494,7 @@ export function sharedStyleRoutes(setup: SharedStyleRouteSetup): {
           },
           setup.defaults
         );
-      },
+      }),
     },
   ];
 }

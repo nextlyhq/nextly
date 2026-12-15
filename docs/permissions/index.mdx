@@ -65,6 +65,15 @@ A permission a plugin or your app declares can name the presets that may hold it
 permission), for a permission that opens private data. Singles and Nextly's own resources
 are unchanged. Both are `@experimental`.
 
+A plugin permission that narrows a power roles already hold can name those holders with
+`grantOnCreationToHoldersOf`: the boot that first creates it, on a site that upgrades, grants
+it to every role then holding one of them, once, so an upgrade takes nothing away. A holder
+is a permission by name (`{ action: "read", resource: "posts" }`) or an action on every
+collection and Single with a field of a type (`{ action: "update", fieldType: "blocks" }`).
+The role editor turns such a permission on when an admin gives a role one of its holders;
+a role made through the API or in code holds exactly what it is given. `@experimental`. The
+Page Builder's [page editor permissions](/docs/page-builder/roles) work this way.
+
 ### Upgrading: existing collections keep their preset grants
 
 The first time `nextly migrate`, or a development start, runs a release where new collections
