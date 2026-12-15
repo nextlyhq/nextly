@@ -35,4 +35,6 @@ The collation is the server's own exact one, asked of the server when the adapte
 
 On a server whose only exact collation is `utf8mb4_bin` (MySQL 8.0.0 to 8.0.16, TiDB before 7.4), the apply first looks for stored addresses that would become one there. If it finds any, it changes nothing and names the table and the addresses, so you can edit one of each pair and apply again. No address is cut or rewritten.
 
+A migration file names the collation of the server `nextly migrate:create` reached, or `utf8mb4_0900_bin` where it reached none. `nextly migrate` refuses a pending file naming an exact collation that isn't the connected server's own before running anything, and names the one to use.
+
 `getCapabilities().exactCollation` on the MySQL adapter (experimental) reports the collation and whether it ignores trailing spaces.

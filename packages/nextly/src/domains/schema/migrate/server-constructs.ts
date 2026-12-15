@@ -136,6 +136,64 @@ function addsExpressionIndex(tokens: readonly Token[]): boolean {
   });
 }
 
+/**
+ * A character set's exact NO PAD binary collation, under MySQL's name or
+ * MariaDB's, upper-cased as the tokens are. A server has one of them as its
+ * own: MySQL before 8.0.17 and MariaDB before 10.2.2 have neither, MySQL has
+ * no `_nopad_bin`, and MariaDB before 11.4.5 no `_0900_bin` (11.4.5 has it as
+ * a collation that pads trailing spaces).
+ */
+const EXACT_NO_PAD_COLLATION = /^[A-Z0-9]+_(?:0900|NOPAD)_BIN$/;
+
+/** The collation a `COLLATE` names, written as a word, a quoted name or a string. */
+function collationNamed(token: Token | undefined): string | undefined {
+  if (typeof token === "string") return token;
+  if (token?.kind === "name") return token.name;
+  if (token?.kind === "string") return token.text?.toUpperCase();
+  return undefined;
+}
+
+/**
+ * Refuse the first statement naming an exact NO PAD collation other than the
+ * server's own. `nextly migrate:create` writes the collation of the server it
+ * reached, and MySQL's `utf8mb4_0900_bin` where it reached none, so a file
+ * written for one server and run on another would fail part way with an
+ * unknown collation, or, on MariaDB 11.4.5, compare by one that pads.
+ */
+function refuseCollationsNotTheServers(
+  statements: readonly string[],
+  dialect: SupportedDialect,
+  server: ServerConstructCapabilities,
+  source: string
+): void {
+  const own = server.exactCollation;
+  if (dialect !== "mysql" || own === undefined) return;
+  const named = server.serverVersion ?? "this MySQL-compatible server";
+  for (const statement of statements) {
+    const tokens = statementTokens(statement, dialect);
+    for (const [at, token] of tokens.entries()) {
+      if (token !== "COLLATE") continue;
+      const collation = collationNamed(tokens[at + 1]);
+      if (
+        collation === undefined ||
+        !EXACT_NO_PAD_COLLATION.test(collation) ||
+        collation === own.name.toUpperCase()
+      ) {
+        continue;
+      }
+      const written = collation.toLowerCase();
+      refuseStatement(
+        source,
+        `"${source}" compares a column by ${written}, which is not the exact collation of the connected server (${named}): its own is ${own.name}` +
+          (own.padsTrailingSpaces
+            ? `, which ignores trailing spaces, so two stored values that differ only by them must be edited first`
+            : "") +
+          `. A migration file names the collation of the server it was written against (MySQL's utf8mb4_0900_bin where none was reached). Nothing has been changed: replace ${written} with ${own.name} in the file, then run it again.`
+      );
+    }
+  }
+}
+
 function refuseStatement(source: string, message: string): never {
   throw NextlyError.validation({
     errors: [{ path: source, code: "INVALID", message }],
@@ -143,8 +201,9 @@ function refuseStatement(source: string, message: string): never {
 }
 
 /**
- * Refuse the first statement that adds a check the server would not enforce,
- * or an expression index it cannot build, naming `source` and the version.
+ * Refuse the first statement that names an exact collation other than the
+ * server's own, adds a check the server would not enforce, or an expression
+ * index it cannot build, naming `source` and the version.
  */
 export function refuseStatementsTheServerCannotHold(
   statements: readonly string[],
@@ -152,6 +211,7 @@ export function refuseStatementsTheServerCannotHold(
   server: ServerConstructCapabilities,
   source: string
 ): void {
+  refuseCollationsNotTheServers(statements, dialect, server, source);
   if (
     server.enforcesCheckConstraints !== false &&
     server.functionalIndexes !== false
