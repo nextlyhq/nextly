@@ -39,6 +39,8 @@ const anything: unknown = new Proxy(function anyService() {}, {
 });
 
 vi.mock("../../di/register", () => ({
+  // Nothing is held for a development apply here, so nothing waits to run.
+  readyPluginsAfterBootApply: vi.fn(async () => {}),
   registerServices: (config: unknown) => {
     registerServices(config);
     isServicesRegistered.mockReturnValue(true);
