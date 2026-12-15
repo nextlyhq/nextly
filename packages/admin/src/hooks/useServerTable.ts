@@ -7,7 +7,6 @@ import type {
   SortInfo,
   TableParams,
 } from "@nextlyhq/ui";
-import type { SortingState } from "@tanstack/react-table";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { PAGINATION } from "../constants/pagination";
@@ -15,6 +14,13 @@ import { UI } from "../constants/ui";
 
 import { useDebouncedValue } from "./useDebouncedValue";
 import { usePagination } from "./usePagination";
+
+/**
+ * The columns a table is sorted by, in order: each column's id and whether
+ * it sorts descending. The shape TanStack Table calls `SortingState`, stated
+ * here so the hook needs no table library for one type.
+ */
+type SortingState = Array<{ id: string; desc: boolean }>;
 
 /**
  * Default configuration constants

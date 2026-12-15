@@ -214,6 +214,14 @@ export {
   type PluginCategory,
 } from "./plugins/plugin-categories";
 export { pluginAdminSlug, pluginPageAddress } from "./plugins/plugin-slug";
+// The eight tints a plugin's tile can take, from the module the declaration's
+// format and the plugin's admin config read: import-free, so the admin draws
+// exactly the palette a declaration may name. @experimental.
+export {
+  PLUGIN_TILE_TINTS,
+  isPluginTileTint,
+  type PluginTileTint,
+} from "./plugins/declaration/tints";
 // The plugin pages' startup reads the admin layout writes into the prebuilt
 // page, and the one rule and bound of the startup request they keep to: the
 // layout, the admin's startup request and the route answering it read the
@@ -386,8 +394,10 @@ export {
   drawnSetup,
   isSkippableKind,
   setupAllSet,
+  stepCounted,
   stepFinished,
   talliedSetup,
+  type EmailSetupStep,
   type SampleRoute,
   type SampleRun,
   type SampleSetupStep,
@@ -398,6 +408,8 @@ export {
   type SetupStepKind,
   type SetupStepStatus,
   type SkippableSetupStepKind,
+  type StorageSetupStep,
+  type StyleSetupStep,
 } from "./domains/widgets/setup-steps";
 export type {
   SourcelessWidgetQuery,

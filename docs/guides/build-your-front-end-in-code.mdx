@@ -317,8 +317,8 @@ export function Cover({ image }: { image: Media | null | undefined }) {
 ```
 
 Show it on the detail page with `<Cover image={post.image as Media | null} />`.
-On local disk the `url` is a path such as `/uploads/2026/04/photo.jpg`; on S3,
-Vercel Blob or UploadThing it is a full address, and `next/image` needs that host
+On local disk the `url` is a path such as `/uploads/2026/04/photo.jpg`; on S3
+or Vercel Blob it is a full address, and `next/image` needs that host
 in `images.remotePatterns`. For a full address outside your pages, in a feed or
 an email, use `toPublicMediaUrl`. See [Media & Storage](/docs/guides/media-storage#media-urls).
 

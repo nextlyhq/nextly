@@ -784,6 +784,8 @@ export function EntryForm({
     frozen: hasPublicAddress,
     // A restore that puts back the title leaves an unchosen slug as it is.
     restore: formRestore,
+    // The address made by the collection's own letters, as the server makes it.
+    letters: collection.slugLetters,
   });
 
   // A link names one saved document, so there is nothing to mint against until

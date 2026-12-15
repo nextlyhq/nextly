@@ -206,8 +206,8 @@ test.describe("the chrome's words", () => {
         "Add a block"
       );
       await expect(
-        start.getByRole("button", { name: "Add a saved section" })
-      ).toHaveText("Add a saved section");
+        start.getByRole("button", { name: "Add a section" })
+      ).toHaveText("Add a section");
       await expect(start).toContainText("or drag a block here");
       retired.push(...(await retiredSaid(page, "the start area")));
 
@@ -222,7 +222,7 @@ test.describe("the chrome's words", () => {
       ).toHaveAttribute("placeholder", "Search blocks");
       await expect(
         picker.getByRole("button", {
-          name: "Browse all blocks and saved sections →",
+          name: "Browse all blocks and sections →",
         })
       ).toBeVisible();
       retired.push(...(await retiredSaid(page, "the picker")));
@@ -316,7 +316,7 @@ test.describe("the chrome's words", () => {
         "Adding between Hero and Pricing"
       );
       await picker
-        .getByRole("button", { name: "Browse all blocks and saved sections →" })
+        .getByRole("button", { name: "Browse all blocks and sections →" })
         .click();
       await expect(placement(page)).toHaveText(
         "Adding between Hero and Pricing"

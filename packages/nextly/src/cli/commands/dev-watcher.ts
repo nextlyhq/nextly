@@ -14,10 +14,10 @@ import { withMigrationExcluded } from "../../domains/field-groups/migration/sync
 import { runWithFieldTypes } from "../../domains/schema/field-types/field-type-scope";
 import { describeError } from "../../errors/index";
 import { assertPluginFieldDeclarations } from "../../shared/lib/assert-plugin-field-declarations";
+import type { CommandContext } from "../context";
 import { entitiesNotSynced } from "../errors/areas/sync";
 import { CliError } from "../errors/cli-error";
 import { formatCliError } from "../errors/render";
-import type { CommandContext } from "../program";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import type { LoadConfigResult } from "../utils/config-loader";
 

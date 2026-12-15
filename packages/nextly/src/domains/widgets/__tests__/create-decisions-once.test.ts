@@ -14,6 +14,14 @@ const seams = vi.hoisted(() => ({
 vi.mock("../../../auth/access/route-gate-adapters", () => ({
   callerMayPerform: seams.callerMayPerform,
 }));
+// The caller is an editor: never a super-admin, so the site's own steps (email, image storage)
+// are not theirs, and their role is answered without a database.
+vi.mock("../../../services/lib/permissions", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("../../../services/lib/permissions")
+  >()),
+  isSuperAdminOrRefuse: async () => false,
+}));
 vi.mock("../collection-sources", async importOriginal => ({
   ...(await importOriginal<typeof import("../collection-sources")>()),
   createDisabledCollections: () => seams.createDisabled,
@@ -119,8 +127,11 @@ describe("the collection Add your first entry opens", () => {
     decide(() => Promise.resolve(false));
     expect(await emptySite().firstCreatableCollection()).toBeUndefined();
     const answer = await setupSteps(emptySite());
+    // No "entry" among them: with no collection to create in, the step is not offered.
     expect(answer.known && answer.steps.map(step => step.kind)).toEqual([
+      "account",
       "sample",
+      "style",
       "collection",
     ]);
   });

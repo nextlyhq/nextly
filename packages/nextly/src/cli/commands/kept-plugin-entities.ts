@@ -6,7 +6,7 @@
  * @module cli/commands/kept-plugin-entities
  */
 
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 
 /** A registry row, as far as this reads it. */
 interface RecordedRow {

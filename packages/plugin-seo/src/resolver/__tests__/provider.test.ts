@@ -12,7 +12,7 @@ import {
   type PluginContext,
   type PublicAddressType,
 } from "@nextlyhq/plugin-sdk";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { keepRecord } from "../../address-record/__tests__/record-double";
 import { ADDRESS_RECORD_CACHE_PART } from "../../address-record/store";
@@ -703,27 +703,12 @@ describe("a pattern", () => {
   });
 });
 
-describe("the canonical a page is given, with addresses from the environment", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
-  it("takes a typed address on a production address the environment names", async () => {
-    vi.stubEnv("NEXTLY_PRODUCTION_ADDRESSES", "https://acme.example");
-    const answer = await resolveSeo(
-      context(),
-      entryInput("pages", {
-        id: "p1",
-        slug: "about",
-        seo: { canonical: "https://acme.example/about-us" },
-      })
-    );
-    expect(answer.canonical).toEqual({
-      value: "https://acme.example/about-us",
-      from: "page",
-    });
-  });
-
+// A typed address on one of the site's production addresses is taken where
+// the rules name it (below, "takes a typed address off the site only where
+// the page first appeared there"); that the rules name core's addresses for the
+// deploy is `settings/__tests__/readers-identity.test.ts`'s. The resolver
+// reads no variable of its own.
+describe("the canonical a page is given, and its cache tags", () => {
   it("names the address record's tags, so a page gaining or losing its address expires the head", () => {
     const tags = seoPageMetadata(context()).tags?.(
       entryInput("pages", { slug: "a" })

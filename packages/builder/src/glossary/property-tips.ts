@@ -97,6 +97,7 @@ export const PROPERTY_TIPS: Readonly<Record<string, string>> = {
   filter: "Effects such as blur or brightness.",
   mixBlendMode: "How the block's colors mix with what's behind it.",
   transform: "Move, scale or turn the block without moving what's around it.",
+  cursor: "The pointer's shape over the block, such as a hand or a cross.",
   transition: "How smoothly a change animates.",
   appear: "An animation as the block comes into view or the page loads.",
 

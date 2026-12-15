@@ -5,13 +5,16 @@
  * read can answer, which template action each control runs, that its Preview
  * opens the document's preview beside the form where the editor offers that,
  * that it draws nothing where it does not apply, so the panel leaves no
- * heading, and that removing an own design is offered only once its dry run
- * says the site would accept it.
+ * heading, that removing an own design or making it a template is offered
+ * only once its dry run says the site would accept it, that an entry picks
+ * among its collection's templates, the default first, and that nothing
+ * offers an entry a new design of its own.
  *
  * The read and the route are replaced by recorders; what the route answers
  * on a real site is the integration suite's.
  */
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -20,7 +23,15 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type {
   EntryDesignItem,
@@ -133,11 +144,15 @@ function answer(
     templateAllowed?: boolean;
     templateReadable?: boolean;
     mayCreateTemplate?: boolean;
-    mayGiveDesign?: boolean;
+    alternates?: EntryDesignsResponse["meta"]["alternates"];
+    picks?: EntryDesignsResponse["meta"]["picks"];
+    mayPick?: boolean;
+    mayMakeTemplate?: boolean;
     servedBySite?: EntryDesignsResponse["meta"]["servedBySite"];
     address?: string | null;
     entryPage?: string | null;
     hasPages?: boolean;
+    names?: EntryDesignsResponse["meta"]["names"];
   } = {}
 ): EntryDesignsResponse {
   const { items = [], template: given, ...rest } = overrides;
@@ -158,9 +173,12 @@ function answer(
       templateReadable: true,
       templateAllowed: true,
       // As the route answers them: a template to create only where there is
-      // none, an own design to give only from a published one.
+      // none, a pick only where there is a default.
       mayCreateTemplate: template === null,
-      mayGiveDesign: template?.status === "published",
+      alternates: [],
+      picks: {},
+      mayPick: template !== null,
+      mayMakeTemplate: true,
       servedBySite: null,
       // Served by the page builder unless a test takes the address away.
       address: "/blog",
@@ -226,14 +244,30 @@ afterEach(() => {
   routing = { data: { mayManageRouting: true }, error: null };
 });
 
-/** The own-design offer, named by its first words; its note follows them. */
-const GIVE = /^Give this post its own design/;
+/** Words that offered a new own design, which no state says any more. */
+const GIVE = /its own design$|Give this/;
 
-/** Open the one-line card's ⋯ menu, where its other actions are. */
-async function openDesignMenu(): Promise<void> {
-  await userEvent.click(
-    screen.getByRole("button", { name: "More design actions" })
-  );
+beforeAll(() => {
+  // Radix Select measures and captures the pointer; jsdom does neither.
+  const proto = Element.prototype as unknown as Record<string, unknown>;
+  proto.hasPointerCapture = () => false;
+  proto.releasePointerCapture = () => {};
+  proto.scrollIntoView = () => {};
+});
+
+/** Posts' alternates, as the read lists them by name. */
+const ALTERNATES = [
+  { id: "a1", title: "Blog post · Featured", status: "published" },
+  { id: "a2", title: "Blog post · Long read", status: "draft" },
+] as const;
+
+/** Open the card's template picker, by its name. */
+async function openPicker(): Promise<HTMLElement> {
+  const trigger = screen.getByRole("combobox", { name: "Collection template" });
+  await act(async () => {
+    fireEvent.keyDown(trigger, { key: "Enter" });
+  });
+  return trigger;
 }
 
 describe("the entry's Design section", () => {
@@ -251,44 +285,54 @@ describe("the entry's Design section", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("draws one line, Design: Blog post · Preview, its other actions in its menu", async () => {
+  it("says Shown with: Blog post, with Edit template, which opens the template previewing this post", async () => {
     read = { data: answer(), error: null };
     section();
 
     // The card's heading, so a reader moving by headings reaches the name.
+    const heading = screen.getByRole("heading", {
+      name: "Shown with: Blog post",
+    });
+    // The side panel is narrow: the name wraps, never cut to "Blog…".
+    expect(heading.className).not.toMatch(/\btruncate\b/);
+    expect(heading.className).toMatch(/\bbreak-words\b/);
+    // Edit template leads the row under the name, Preview after it.
+    const row = screen.getByRole("button", { name: "Edit template" })
+      .parentElement as HTMLElement;
     expect(
-      screen.getByRole("heading", { name: "Design: Blog post" })
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
-    // One line: no sentence under it, and no other action on its face.
+      within(row)
+        .getAllByRole("button")
+        .map(button => button.textContent)
+    ).toEqual(["Edit template", "Preview"]);
+    // No sentence under the line, and no own design on its face.
     expect(screen.queryByText(/Every post uses it/)).toBeNull();
-    expect(screen.queryByText(/It starts as a copy/)).toBeNull();
-    expect(screen.queryByRole("button", { name: GIVE })).toBeNull();
-
-    await openDesignMenu();
-    // What the copy means, said where it is offered.
-    expect(screen.getByRole("menuitem", { name: GIVE }).textContent).toContain(
-      "It starts as a copy of the published template. Later changes to the template won't reach it."
-    );
-    await userEvent.click(screen.getByRole("menuitem", { name: GIVE }));
-    await waitFor(() => expect(refetch).toHaveBeenCalled());
-    expect(writes).toEqual([
-      {
-        action: { kind: "give-entry-design", collection: "posts", entry: "p1" },
-      },
-    ]);
-    expect(toasts.success).toHaveBeenCalledWith(
-      "Own design created as a copy of Blog post"
-    );
+    expect(screen.queryByText(GIVE)).toBeNull();
 
     expect(previewedWith("t1")).toBeUndefined();
-    await openDesignMenu();
-    await userEvent.click(
-      screen.getByRole("menuitem", { name: "Open the Blog post template" })
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit template" }));
     expect(navigated).toEqual(["/admin/collections/templates/t1/builder"]);
     // The builder previews the post it was opened from.
     expect(previewedWith("t1")).toBe("p1");
+  });
+
+  it("offers no design of its own in any state, and no menu to hold one", () => {
+    const states = [
+      answer(),
+      answer({ alternates: [...ALTERNATES] }),
+      answer({ template: { id: "t1", title: "Blog post", status: "draft" } }),
+      answer({ items: [design("published")] }),
+      answer({ items: [design("draft")] }),
+      answer({ address: null }),
+    ];
+    for (const data of states) {
+      read = { data, error: null };
+      const { unmount } = section();
+      expect(screen.queryByText(GIVE)).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "More design actions" })
+      ).toBeNull();
+      unmount();
+    }
   });
 
   it("draws nothing where the templates were withheld from the reader", () => {
@@ -429,39 +473,134 @@ describe("the entry's Design section", () => {
     expect(screen.queryByRole("link", { name: "View page" })).toBeNull();
   });
 
-  it("offers no own design to an author who may not give one", async () => {
-    read = { data: answer({ mayGiveDesign: false }), error: null };
+  it("names the template plainly, with no picker, where the collection has only its default", () => {
+    read = { data: answer(), error: null };
     section();
-    await openDesignMenu();
-    expect(screen.queryByRole("menuitem", { name: GIVE })).toBeNull();
-    // The menu still holds the template.
     expect(
-      screen.getByRole("menuitem", { name: "Open the Blog post template" })
+      screen.queryByRole("combobox", { name: "Collection template" })
+    ).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "Shown with: Blog post" })
     ).toBeTruthy();
   });
 
-  it("holds the offer while the document's changes are held", async () => {
-    read = { data: answer(), error: null };
-    section(true);
-    await openDesignMenu();
-    expect(
-      screen.getByRole("menuitem", { name: GIVE }).getAttribute("aria-disabled")
-    ).toBe("true");
+  it("picks among the templates in place of the name, the default first and named so, then the alternates by name", async () => {
+    read = { data: answer({ alternates: [...ALTERNATES] }), error: null };
+    section();
+    const trigger = await openPicker();
+    expect(trigger.textContent).toBe("Blog post (default)");
+    expect(screen.getAllByRole("option").map(o => o.textContent)).toEqual([
+      "Blog post (default)",
+      "Blog post · Featured",
+      "Blog post · Long read",
+    ]);
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("option", { name: "Blog post · Featured" })
+      );
+    });
+    await waitFor(() => expect(refetch).toHaveBeenCalled());
+    expect(writes).toEqual([
+      {
+        action: {
+          kind: "pick-entry-template",
+          collection: "posts",
+          entry: "p1",
+          template: "a1",
+        },
+      },
+    ]);
+    expect(toasts.success).toHaveBeenCalledWith(
+      "Now shown with Blog post · Featured"
+    );
   });
 
-  it("says a refusal in the site's own words", async () => {
-    read = { data: answer(), error: null };
-    writeAnswer = () =>
-      Promise.reject(new Error("This entry already has its own design (d9)."));
+  it("shows the picked template, edits it, and picks the default back as none", async () => {
+    read = {
+      data: answer({ alternates: [...ALTERNATES], picks: { p1: "a1" } }),
+      error: null,
+    };
     section();
-    await openDesignMenu();
-    await userEvent.click(screen.getByRole("menuitem", { name: GIVE }));
+    const trigger = await openPicker();
+    expect(trigger.textContent).toBe("Blog post · Featured");
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("option", { name: "Blog post (default)" })
+      );
+    });
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.action).toEqual({
+      kind: "pick-entry-template",
+      collection: "posts",
+      entry: "p1",
+      template: null,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Edit template" }));
+    expect(navigated).toEqual(["/admin/collections/templates/a1/builder"]);
+  });
+
+  it("says a picked template not published yet leaves the default drawing the entry", () => {
+    read = {
+      data: answer({ alternates: [...ALTERNATES], picks: { p1: "a2" } }),
+      error: null,
+    };
+    section();
+    expect(screen.getByText("Draft")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Blog post · Long read isn't published yet. Visitors see the Blog post template until it is."
+      )
+    ).toBeTruthy();
+  });
+
+  it("names the picked template plainly to an author who may not update the entry", () => {
+    read = {
+      data: answer({
+        alternates: [...ALTERNATES],
+        picks: { p1: "a1" },
+        mayPick: false,
+      }),
+      error: null,
+    };
+    section();
+    expect(
+      screen.queryByRole("combobox", { name: "Collection template" })
+    ).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "Shown with: Blog post · Featured" })
+    ).toBeTruthy();
+  });
+
+  it("holds the picker while the document's changes are held", () => {
+    read = { data: answer({ alternates: [...ALTERNATES] }), error: null };
+    section(true);
+    expect(
+      screen
+        .getByRole("combobox", { name: "Collection template" })
+        .hasAttribute("disabled")
+    ).toBe(true);
+  });
+
+  it("says a refused pick in the site's own words, and keeps what is stored", async () => {
+    read = { data: answer({ alternates: [...ALTERNATES] }), error: null };
+    writeAnswer = () =>
+      Promise.reject(new Error('That is not one of the templates of "posts".'));
+    section();
+    await openPicker();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("option", { name: "Blog post · Featured" })
+      );
+    });
     await waitFor(() =>
       expect(toasts.error).toHaveBeenCalledWith(
-        "This entry already has its own design (d9)."
+        'That is not one of the templates of "posts".'
       )
     );
     expect(refetch).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("combobox", { name: "Collection template" }).textContent
+    ).toBe("Blog post (default)");
   });
 
   it("says visitors still see the template while the own design is not published", () => {
@@ -477,7 +616,7 @@ describe("the entry's Design section", () => {
       )
     ).toBeTruthy();
     // Not the template's card: it names no template as the design.
-    expect(screen.queryByText("Design: Blog post")).toBeNull();
+    expect(screen.queryByText(/Shown with/)).toBeNull();
     expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit design" }));
@@ -560,7 +699,7 @@ describe("the entry's Design section", () => {
     );
   });
 
-  it("names a draft template, marked Draft, with what publishing it does", () => {
+  it("says Shown with: a draft template, marked Draft, with what publishing it does and Edit template", () => {
     read = {
       data: answer({
         template: { id: "t1", title: "Blog post", status: "draft" },
@@ -569,7 +708,7 @@ describe("the entry's Design section", () => {
     };
     section();
     expect(
-      screen.getByRole("heading", { name: "Design: Blog post" })
+      screen.getByRole("heading", { name: "Shown with: Blog post" })
     ).toBeTruthy();
     expect(screen.getByText("Draft")).toBeTruthy();
     expect(
@@ -579,9 +718,7 @@ describe("the entry's Design section", () => {
     // Not a page on the site yet, so there is nothing of it to preview.
     expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
     expect(previewedWith("t1")).toBeUndefined();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open the Blog post template" })
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit template" }));
     expect(navigated).toEqual(["/admin/collections/templates/t1/builder"]);
     // The builder previews the post it was opened from.
     expect(previewedWith("t1")).toBe("p1");
@@ -666,17 +803,33 @@ describe("the entry's Design section", () => {
     ).toBeNull();
   });
 
-  it("draws no card on a collection with no pages, such as Categories", () => {
+  it("draws no section, and offers no template, on a collection with no public address, such as Categories", () => {
+    // Everything but the address as on Posts: no template yet, and an author
+    // who may make one, so only the missing address keeps the offer away.
+    const facts = {
+      template: null,
+      mayCreateTemplate: true,
+      templateAllowed: true,
+      names: { singular: "Category", plural: "Categories" },
+    };
     read = {
-      data: answer({
-        template: null,
-        address: null,
-        hasPages: false,
-      }),
+      data: answer({ ...facts, address: "/categories" }),
+      error: null,
+    };
+    const addressed = section();
+    // With an address, the same collection is offered its first template.
+    expect(
+      screen.getByRole("button", { name: "Design how each category looks" })
+    ).toBeTruthy();
+    addressed.unmount();
+
+    read = {
+      data: answer({ ...facts, address: null, servedBySite: null }),
       error: null,
     };
     const { container } = section();
     expect(container.textContent).toBe("");
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("keeps the site's own page card on a collection with only a public address in code, at the entry's address", () => {
@@ -752,8 +905,9 @@ describe("a collection with no address", () => {
     section();
     expect(screen.queryByRole("link", { name: "View page" })).toBeNull();
     expect(
-      screen.getByRole("heading", { name: "Design: Blog post" })
+      screen.getByRole("heading", { name: "Shown with: Blog post" })
     ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit template" })).toBeTruthy();
     expect(screen.getByText(NOT_SHOWN)).toBeTruthy();
     // Never the line that says every post is drawn with it.
     expect(screen.queryByText(/Every post uses it/)).toBeNull();
@@ -834,7 +988,7 @@ describe("a collection with no address", () => {
     read = { data: answer({ address: "/blog" }), error: null };
     section();
     expect(
-      screen.getByRole("heading", { name: "Design: Blog post" })
+      screen.getByRole("heading", { name: "Shown with: Blog post" })
     ).toBeTruthy();
     expect(screen.queryByText(NOT_SHOWN)).toBeNull();
     expect(
@@ -885,7 +1039,7 @@ describe("the card's Preview", () => {
   });
 
   it("leaves no empty row where there is neither a preview nor an offer", () => {
-    read = { data: answer({ mayGiveDesign: false }), error: null };
+    read = { data: answer(), error: null };
     documentPreview = null;
     const { container } = section();
     expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
@@ -900,9 +1054,110 @@ describe("the card's Preview", () => {
     section();
     expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
     // The rest of the card stands.
+    expect(screen.getByRole("button", { name: "Edit template" })).toBeTruthy();
+  });
+});
+
+describe("making an own design a template", () => {
+  it("is offered on an own design, published or not, with what it does", () => {
+    for (const status of ["published", "draft"] as const) {
+      read = { data: answer({ items: [design(status)] }), error: null };
+      const { unmount } = section();
+      expect(
+        screen.getByRole("button", { name: "Make it a template" })
+      ).toBeTruthy();
+      expect(
+        screen.getByText(
+          "Turn this design into a template other posts can pick. This post keeps using it."
+        )
+      ).toBeTruthy();
+      unmount();
+    }
+  });
+
+  it("is not offered to an author who may not make templates, nor where the collection has no default", () => {
+    read = {
+      data: answer({ items: [design("published")], mayMakeTemplate: false }),
+      error: null,
+    };
+    const first = section();
     expect(
-      screen.getByRole("button", { name: "More design actions" })
+      screen.queryByRole("button", { name: "Make it a template" })
+    ).toBeNull();
+    first.unmount();
+    read = {
+      data: answer({ items: [design("published")], template: null }),
+      error: null,
+    };
+    section();
+    expect(
+      screen.queryByRole("button", { name: "Make it a template" })
+    ).toBeNull();
+  });
+
+  it("asks the name, the entry's title to start with, checks it first, and makes the template under it", async () => {
+    read = { data: answer({ items: [design("published")] }), error: null };
+    dryRunAnswer = () => judged([]);
+    section();
+    fireEvent.click(screen.getByRole("button", { name: "Make it a template" }));
+    const name = screen.getByLabelText("Name");
+    expect((name as HTMLInputElement).value).toBe("Ten years of field notes");
+    await waitFor(() =>
+      expect(dryRuns).toContainEqual({
+        kind: "make-entry-design-a-template",
+        collection: "posts",
+        entry: "p1",
+        title: "Ten years of field notes",
+      })
+    );
+    fireEvent.change(name, { target: { value: "Blog post · Notes" } });
+    await waitFor(() =>
+      expect(dryRuns).toContainEqual(
+        expect.objectContaining({ title: "Blog post · Notes" })
+      )
+    );
+    const dialog = screen.getByRole("alertdialog");
+    const button = within(dialog).getByRole("button", {
+      name: "Make it a template",
+    });
+    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(refetch).toHaveBeenCalled());
+    expect(writes).toEqual([
+      {
+        action: {
+          kind: "make-entry-design-a-template",
+          collection: "posts",
+          entry: "p1",
+          title: "Blog post · Notes",
+        },
+      },
+    ]);
+    expect(toasts.success).toHaveBeenCalledWith(
+      "Blog post · Notes is now a template"
+    );
+  });
+
+  it("says a taken name in the site's own words and offers nothing to confirm", async () => {
+    read = { data: answer({ items: [design("published")] }), error: null };
+    dryRunAnswer = () =>
+      judged([
+        'The collection "posts" already has a template named "Blog post". Give this one another name.',
+      ]);
+    section();
+    fireEvent.click(screen.getByRole("button", { name: "Make it a template" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(
+      await within(dialog).findByText(
+        'The collection "posts" already has a template named "Blog post". Give this one another name.'
+      )
     ).toBeTruthy();
+    expect(
+      within(dialog)
+        .getByRole("button", { name: "Make it a template" })
+        .hasAttribute("disabled")
+    ).toBe(true);
+    expect(writes).toEqual([]);
   });
 });
 

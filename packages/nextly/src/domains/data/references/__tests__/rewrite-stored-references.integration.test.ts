@@ -505,6 +505,13 @@ function moveAll<T>(fx: Fixture, value: T): T {
   return JSON.parse(text) as T;
 }
 
+/** The fixture's map, also moving `id` in `collection` to a fresh id. */
+function withIds(fx: Fixture, collection: string, id: string): ReferenceMap {
+  const ids = new Map(fx.map.ids);
+  ids.set(collection, new Map([[id, randomUUID()]]));
+  return { ids, addresses: fx.map.addresses };
+}
+
 async function rewrite(fx: Fixture, map: ReferenceMap = fx.map) {
   return fx.t.adapter.transaction(tx =>
     rewriteStoredReferences(
@@ -638,20 +645,57 @@ describe.each(getConfiguredTestDialects())(
       expect(orphan._parent_id).toBe(fx.moved.doc);
     });
 
-    // An id the site holds itself is one its own content links to: moving it
-    // would point those links at the new item too.
-    it("refuses, changing nothing, a map that moves an id the site holds", async () => {
-      const fx = await boot(dialect);
-      const before = await everyStoredRow(fx);
-      const ids = new Map(fx.map.ids);
-      ids.set("tags", new Map([[fx.tags[0], randomUUID()]]));
+    // Each map is the fixture's, which alone would go ahead, plus one move the
+    // rewrite must refuse.
+    it.each([
+      {
+        // An id the site holds itself is one its own content links to: moving
+        // it would point those links at the new item too.
+        what: "an id the site holds",
+        refused: (fx: Fixture): Promise<ReferenceMap> =>
+          Promise.resolve(withIds(fx, "tags", fx.tags[0])),
+      },
+      {
+        // A collection the site doesn't have has no table to ask whether it
+        // holds the id, so the map is not trusted.
+        what: "an id in a collection the site doesn't have",
+        refused: (fx: Fixture): Promise<ReferenceMap> =>
+          Promise.resolve(withIds(fx, "products", randomUUID())),
+      },
+      {
+        // An address the site's own media serves is one its own content links
+        // to: moving it would point those links elsewhere.
+        what: "an address a media item on this site serves",
+        refused: async (fx: Fixture): Promise<ReferenceMap> => {
+          const now = new Date();
+          const id = randomUUID();
+          await fx.t.adapter.insert("media", {
+            id,
+            filename: `${id}.png`,
+            originalFilename: "served.png",
+            mimeType: "image/png",
+            size: 1,
+            url: fx.old.address,
+            uploadedAt: now,
+            updatedAt: now,
+          });
+          return fx.map;
+        },
+      },
+    ])(
+      "refuses, changing nothing, a map that moves $what",
+      async ({ refused }) => {
+        const fx = await boot(dialect);
+        const map = await refused(fx);
+        const before = await everyStoredRow(fx);
 
-      await expect(
-        rewrite(fx, { ids, addresses: fx.map.addresses })
-      ).rejects.toMatchObject({ code: "CONFLICT" });
-      // Refused before anything was read to rewrite: every old value is
-      // still where it was, which the rest of the map alone would change.
-      expect(await everyStoredRow(fx)).toEqual(before);
-    });
+        await expect(rewrite(fx, map)).rejects.toMatchObject({
+          code: "CONFLICT",
+        });
+        // Refused before anything was read to rewrite: every old value is
+        // still where it was, which the rest of the map alone would change.
+        expect(await everyStoredRow(fx)).toEqual(before);
+      }
+    );
   }
 );

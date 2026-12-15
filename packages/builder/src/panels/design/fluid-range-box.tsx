@@ -1,5 +1,5 @@
 /**
- * The Text tab's "Screen sizes for fluid text": the two page widths every
+ * The Text tab's "Fluid text range": the two page widths every
  * fluid size grows between, "Starts growing at" (about a phone) and "Stops
  * growing at" (about a laptop), a bar from phone to laptop marking both, the
  * line that says fluid spacing grows between them too, and an example made
@@ -26,6 +26,7 @@ import {
   type FluidSizes,
 } from "../../styles/fluid-size";
 
+import { CodeValueMark, type CodeValueState } from "./code-value-mark";
 import { SectionHeading, type SectionFold } from "./design-group-toggle";
 import { FluidRangeFields } from "./fluid-popover";
 import {
@@ -91,11 +92,21 @@ function fluidExampleOf(
     : { name: first.name, sizes: first.sizes };
 }
 
+/**
+ * Where the range comes from when the site's code sets it: the code's
+ * range, whether one changed here is in use in its place, and whether the
+ * code locks it.
+ */
+export interface FluidRangeFromCode extends CodeValueState {
+  /** The range the site's code sets. */
+  readonly code: FluidRangeWidths;
+}
+
 /** What the box's fold is kept under in the author's folds. */
 export const FLUID_RANGE_FOLD = "fluid-range";
 
 /**
- * "Screen sizes for fluid text", in the Text tab. Given a fold, its heading
+ * "Fluid text range", in the Text tab. Given a fold, its heading
  * folds it, and while folded it shows the two widths ("360 → 1280px").
  */
 export function FluidRangeBox({
@@ -103,13 +114,18 @@ export function FluidRangeBox({
   onChange,
   readOnly,
   fold,
+  fromCode,
 }: {
   tokens: SiteTokenSet;
   onChange: (tokens: SiteTokenSet) => void;
   readOnly: boolean;
   fold?: SectionFold | undefined;
+  /** Where the range comes from, when the site's code sets it. */
+  fromCode?: FluidRangeFromCode;
 }): React.JSX.Element {
   const id = React.useId();
+  // A range the code locks is shown, never changed here.
+  const locked = fromCode?.locked === true;
   const range = fluidRangeOf(tokens);
   const example = fluidExampleOf(tokens, range);
   return (
@@ -123,7 +139,7 @@ export function FluidRangeBox({
       <div className="nx-vars__group-head">
         <SectionHeading
           id={id}
-          heading={FLUID_WORDS.screenSizes}
+          heading={FLUID_WORDS.range}
           count={2}
           fold={fold}
           summary={`${String(range.min)} → ${String(range.max)}px`}
@@ -134,8 +150,20 @@ export function FluidRangeBox({
           <FluidRangeFields
             range={range}
             onRange={next => onChange(setFluidRange(tokens, next))}
-            readOnly={readOnly}
+            readOnly={readOnly || locked}
           />
+          {fromCode === undefined ? null : (
+            <CodeValueMark
+              state={fromCode}
+              codeValue={`${String(fromCode.code.min)} → ${String(fromCode.code.max)}px`}
+              {...(readOnly
+                ? {}
+                : {
+                    onUseCode: () =>
+                      onChange(setFluidRange(tokens, fromCode.code)),
+                  })}
+            />
+          )}
           <RangeBar range={range} />
           <p className="nx-fluid-box__line">{FLUID_WORDS.spacingToo}</p>
           {example === undefined ? null : (

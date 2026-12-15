@@ -172,6 +172,42 @@ describe("the element tier a site's text becomes", () => {
   });
 });
 
+describe("lists and quotes on every page", () => {
+  /** The declarations the element tier writes for `tag`, as one string. */
+  function declaredFor(tag: string): string {
+    const css = sheetOf();
+    const found = [
+      ...css.matchAll(
+        new RegExp(`\\.nx-pb-page :where\\(${tag}\\) \\{([^}]*)\\}`, "g")
+      ),
+    ];
+    return found.map(match => match[1] ?? "").join(";");
+  }
+
+  it("draws a list's bullets or numbers, with room for them inside its edge", () => {
+    // `revert`, so one rule gives a `ul` its bullets and an `ol` its numbers,
+    // after a host's reset (Tailwind's Preflight) took both away.
+    for (const tag of ["ul", "ol"]) {
+      expect(declaredFor(tag)).toContain("list-style-type: revert");
+      expect(declaredFor(tag)).toMatch(/padding-inline-start: [^;]*\b2\.5em\b/);
+    }
+  });
+
+  it("draws a quote's line in the site's accent colour, indented on the line's side, as the Quote block's", () => {
+    const quote = declaredFor("blockquote");
+    expect(quote).toContain("border-inline-start-width: 4px");
+    expect(quote).toContain("border-style: solid");
+    expect(quote).toMatch(/border-color: var\(--[^)]*color-primary\)/);
+    // Only the inline start is drawn.
+    for (const side of ["block-start", "block-end", "inline-end"])
+      expect(quote).toContain(`border-${side}-width: 0`);
+    expect(quote).toMatch(/padding-inline-start: [^;]*\b1\.5em\b/);
+    // A browser's own 40px on each side, which would add to the indent.
+    expect(quote).toContain("margin-inline-start: 0");
+    expect(quote).toContain("margin-inline-end: 0");
+  });
+});
+
 describe("reading a stated map", () => {
   it("accepts every row an author can set", () => {
     expect(

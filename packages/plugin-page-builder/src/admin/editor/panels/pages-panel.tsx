@@ -22,6 +22,7 @@ import {
   useDocumentField,
   useDocumentIdentity,
   useDocumentStatus,
+  validationIssues,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
@@ -507,7 +508,11 @@ function usePagesList(query: string): PagesList {
 /** What a row's menu can do. */
 interface RowActions {
   open: (page: PageItem) => void;
-  rename: (page: PageItem, title: string) => Promise<void>;
+  /**
+   * Renames the page; answers the words a refused title was refused with,
+   * for the field to say, or undefined.
+   */
+  rename: (page: PageItem, title: string) => Promise<string | undefined>;
   duplicate: (page: PageItem) => Promise<void>;
   settings: (page: PageItem) => void;
   remove: (page: PageItem) => void;
@@ -583,11 +588,25 @@ function useActions({
     open: page => openPage(page),
     settings: page =>
       isCurrent(page, current) ? onOpenSettings() : openPage(page, true),
-    rename: (page, title) =>
-      attempt(`rename "${page.title}"`, async () => {
+    rename: async (page, title) => {
+      report(null);
+      try {
         await renamePage(page, title);
         list.reload();
-      }),
+        return undefined;
+      } catch (error) {
+        // A refused title is said on the field being typed in; anything
+        // else, as the other actions report it.
+        const onTitle = validationIssues(error).find(
+          issue => issue.path === "title"
+        )?.message;
+        if (onTitle !== undefined) return onTitle;
+        report(
+          `Couldn't rename "${page.title}". ${apiErrorMessage(error, "")}`.trim()
+        );
+        return undefined;
+      }
+    },
     duplicate: page =>
       attempt(`duplicate "${page.title}"`, async () => {
         openPage(await duplicatePage(page));
@@ -843,17 +862,25 @@ function PageRow({
       {renaming ? (
         <RenameField
           title={page.title}
-          onDone={next => {
-            setRenaming(false);
-            if (next !== null && next !== page.title) {
-              void actions.rename(page, next);
+          limited
+          onDone={async next => {
+            if (next === null || next === page.title) {
+              setRenaming(false);
+              return undefined;
             }
+            // Open until the rename is taken, so a refusal is said on it.
+            const refused = await actions.rename(page, next);
+            if (refused === undefined) setRenaming(false);
+            return refused;
           }}
         />
       ) : (
         <button
           type="button"
           className="nx-pb-pages__row-open"
+          // In the title's own writing direction, so an Urdu title reads
+          // right to left in a left-to-right list, its start kept in view.
+          dir="auto"
           onClick={() => {
             if (!editing) actions.open(page);
           }}

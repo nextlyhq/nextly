@@ -4,10 +4,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import type { JSX } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { useForm, useFormContext } from "react-hook-form";
-import { z } from "zod";
 
 import { PasswordStrengthIndicator } from "@admin/components/shared";
 import { AuthPasswordInput } from "@admin/components/shared/auth/AuthPasswordInput";
+import { z } from "@admin/lib/forms/form-zod";
 import { passwordSchema } from "@admin/lib/password-schema";
 
 /**
@@ -18,18 +18,22 @@ import { passwordSchema } from "@admin/lib/password-schema";
  * disagree without the component reading a name the form does not have — a
  * mismatch nothing would catch until someone typed into it.
  */
-export const newPasswordFormSchema: z.ZodObject<{
-  newPassword: z.ZodString;
-  confirmPassword: z.ZodString;
+export const newPasswordFormSchema: z.ZodMiniObject<{
+  newPassword: z.ZodMiniString<string>;
+  confirmPassword: z.ZodMiniString<string>;
 }> = z
   .object({
     newPassword: passwordSchema,
-    confirmPassword: z.string().min(1, "Please confirm your password"),
+    confirmPassword: z
+      .string()
+      .check(z.minLength(1, "Please confirm your password")),
   })
-  .refine(data => data.newPassword === data.confirmPassword, {
-    message: "Passwords don't match",
-    path: ["confirmPassword"],
-  });
+  .check(
+    z.refine(data => data.newPassword === data.confirmPassword, {
+      message: "Passwords don't match",
+      path: ["confirmPassword"],
+    })
+  );
 
 export type NewPasswordFormValues = z.infer<typeof newPasswordFormSchema>;
 

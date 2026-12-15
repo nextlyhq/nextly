@@ -24,7 +24,7 @@ import {
 import { FormProvider } from "react-hook-form";
 
 import { sourceValueAt } from "@admin/components/features/entries/container-text";
-import { entryTitleValue } from "@admin/components/features/entries/entry-title";
+import { entryDisplayTitle } from "@admin/components/features/entries/entry-title";
 import { HISTORY_REASON } from "@admin/components/features/entries/EntryForm/document-actions";
 import { DocumentLockBanner } from "@admin/components/features/entries/EntryForm/DocumentLockBanner";
 import { UnsavedChangesGuard } from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
@@ -322,10 +322,8 @@ function titleOf(
     ])
   );
   const named = { ...sharedRead({ live, written }), ...inDefault };
-  return (
-    entryTitleValue(named, schema.useAsTitle) ??
-    `Entry ${document.id.substring(0, 8)}...`
-  );
+  // "Untitled" for an entry saved before it was titled, as its editor says.
+  return entryDisplayTitle(named, schema.useAsTitle);
 }
 
 /**
@@ -656,6 +654,9 @@ function usePageHistory(
     form: editing.form,
     restore: editing.restore,
     fields: editing.fields,
+    // The declared layout, with the unnamed rows and groups the form's flat
+    // list leaves out: the document-restore gates read a container's own.
+    layout: schema.fields,
     rows: set.rows,
     units,
     readOnly: writesHeld,
@@ -921,18 +922,28 @@ function RowAt({
         suggested === undefined ? undefined : { value: suggested.value }
       }
       suggestionChoices={suggestionChoices}
-      // Offered for a field of the document's own alone: what changed is kept
-      // of a top-level field, so a text inside a container (drawn with the
-      // gate it inherits) keeps its mark and has no review.
+      // Offered for a field of the document's own, and for a text inside a
+      // container (drawn with the gate it inherits) that the list names: it is
+      // reviewed by the path its record is kept by, not its place in the form.
       review={
-        inside.inherited === undefined
+        inside.inherited === undefined || unit !== undefined
           ? row => (
               <FieldSourceReview
                 document={props.document}
                 field={translated}
+                {...(unit === undefined || unit.path === path
+                  ? {}
+                  : { recordPath: unit.path })}
                 target={props.target}
                 languageOf={languageOf}
                 origin={view.originOf(path)}
+                // The server says `null` where it holds none; an older one
+                // says nothing, and neither does the review then.
+                suggested={
+                  unit?.suggestion === undefined
+                    ? undefined
+                    : unit.suggestion !== null
+                }
                 isSaving={view.editing.isSaving}
                 reload={props.reload}
                 {...row}
@@ -1170,6 +1181,7 @@ function PageFrame({
         {...(schema.retention === undefined
           ? {}
           : { retention: schema.retention })}
+        documentHref={editorAddress(props.document)}
       >
         {children}
       </TranslationHistoryProvider>

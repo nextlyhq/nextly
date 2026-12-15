@@ -1,0 +1,224 @@
+/**
+ * Who an admitted caller runs as through the command door, on the running
+ * site, and the operation list the door runs.
+ *
+ * - A CLI sign-in is its person: held to that person's permissions.
+ * - An agent pass is its person too, held to the same permissions (the AI
+ *   access level caps it apart from this, in the door's approval rules).
+ * - An API key acts for its maker, held to the key's own grants and never
+ *   its maker's: its scope is the one API key authentication made, and the
+ *   Direct API is handed it as `actor`, as REST does.
+ *
+ * Whether a caller holds a permission is asked of the site's one access
+ * decision, through `readAccessCaller` and `holdsPermissionAnswer`, the
+ * question a held permission is asked everywhere else on a request. Kept
+ * apart from the route, and loaded only once a call is admitted, because
+ * the Direct API and the operation list reach most of the service graph.
+ *
+ * @module api/command-door/site-actor
+ * @experimental
+ */
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
+import { holdsPermissionAnswer } from "../../auth/access/route-gate-adapters";
+import {
+  apiKeyScopeFrom,
+  scopeHoldsSuperAdmin,
+  type AuthenticatedScope,
+} from "../../auth/authenticated-scope";
+import { agentNameOf } from "../../auth/cli-credentials/purposes";
+import {
+  getRBACService,
+  readAccessCaller,
+} from "../../auth/entity-read-access";
+import { Nextly } from "../../direct-api/nextly";
+import type { CommandDoorCredentialKind } from "../../domains/command-door/door-level";
+import { NextlyError } from "../../errors/nextly-error";
+import { CORE_OPERATIONS } from "../../operations/core";
+import type { RunPerson } from "../../operations/definition";
+import {
+  assembleOperationList,
+  type OperationList,
+} from "../../operations/list";
+import {
+  siteActivityLogFor,
+  type OperationRunCredential,
+} from "../../operations/run/activity";
+import type { RunCaller, SiteHandles } from "../../operations/run/request";
+import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
+
+import type { CommandDoorCaller } from "./authenticate";
+import type { CommandDoorActor } from "./run";
+
+/** A caller as the door acts for them: who, and with what. */
+interface Acting {
+  readonly kind: CommandDoorCredentialKind;
+  readonly userId: string;
+  /** The API key's own scope; absent for a CLI credential. */
+  readonly scope?: AuthenticatedScope;
+  readonly roles?: readonly string[];
+  readonly credential: OperationRunCredential;
+}
+
+/** Who `caller` acts as and with which credential. */
+function actingOf(caller: CommandDoorCaller): Acting {
+  if (caller.kind === "api-key") {
+    const { key } = caller;
+    return {
+      kind: "api-key",
+      userId: key.userId,
+      // The scope API key authentication made the key's own, as REST
+      // builds it, super-admin authority included only where it was found.
+      scope: apiKeyScopeFrom(key),
+      roles: key.roles,
+      credential: { kind: "api-key", id: key.apiKeyId },
+    };
+  }
+  const { credential } = caller;
+  if (credential.purpose === "agent-pass") {
+    return {
+      kind: "agent-pass",
+      userId: credential.userId,
+      credential: {
+        kind: "agent-pass",
+        id: credential.credentialId,
+        // The pass is the agent's session: every call it makes shares it.
+        agent: {
+          name: agentNameOf(credential.agentName),
+          sessionId: credential.credentialId,
+        },
+      },
+    };
+  }
+  if (credential.purpose === "cli-sign-in") {
+    return {
+      kind: "cli-sign-in",
+      userId: credential.userId,
+      credential: { kind: "cli-sign-in", id: credential.credentialId },
+    };
+  }
+  // The command door's verifier accepts no other purpose; one that reached
+  // here would be a credential made for another door.
+  throw NextlyError.authRequired({
+    logContext: { reason: "command-door-foreign-purpose" },
+  });
+}
+
+/**
+ * The person `userId` is, as a refusal names them: their name, or their
+ * email where the account has none, or their id where it has neither.
+ */
+async function personOf(
+  adapter: Pick<DrizzleAdapter, "select">,
+  userId: string
+): Promise<RunPerson> {
+  const [row] = await adapter.select<{ name: unknown; email: unknown }>(
+    "users",
+    {
+      columns: ["name", "email"],
+      where: { and: [{ column: "id", op: "=", value: userId }] },
+      limit: 1,
+    }
+  );
+  const name =
+    typeof row?.name === "string" && row.name.trim() !== ""
+      ? row.name
+      : typeof row?.email === "string" && row.email !== ""
+        ? row.email
+        : userId;
+  return { id: userId, name };
+}
+
+/** The run path's caller for `acting`, asked of the site's access decision. */
+function runCallerOf(
+  adapter: Pick<DrizzleAdapter, "getDrizzle">,
+  acting: Acting,
+  person: RunPerson
+): RunCaller {
+  const reader = readAccessCaller({
+    user: {
+      id: acting.userId,
+      ...(acting.roles === undefined ? {} : { roles: [...acting.roles] }),
+    },
+    ...(acting.scope === undefined ? {} : { authenticatedScope: acting.scope }),
+  });
+  return {
+    kind: "person",
+    person,
+    holds: permission =>
+      holdsPermissionAnswer(permission, reader, getRBACService()),
+    // A key holds super-admin authority only where authentication found
+    // it; a person, by their roles.
+    isSuperAdmin: () =>
+      acting.scope === undefined
+        ? isSuperAdminOrRefuse(acting.userId, adapter.getDrizzle())
+        : Promise.resolve(scopeHoldsSuperAdmin(acting.scope)),
+  };
+}
+
+/**
+ * The handle to the site's data for `acting`: the Direct API checked as the
+ * person, and for a key on the key's own scope. The run path gives this door
+ * no other access: maintenance and project work run only elsewhere.
+ */
+function siteFor(acting: Acting): SiteHandles {
+  return Object.freeze<SiteHandles>({
+    forAccess(access) {
+      if (access.kind !== "person") {
+        throw NextlyError.forbidden({
+          logContext: { reason: "command-door-access", access: access.kind },
+        });
+      }
+      return {
+        nextly: new Nextly({
+          user: { id: access.person.id },
+          ...(acting.scope === undefined ? {} : { actor: acting.scope }),
+        }),
+      };
+    },
+  });
+}
+
+/**
+ * Who callers run as on the site whose database is `adapter`.
+ *
+ * @experimental
+ */
+export function siteActorFor(
+  adapter: Pick<DrizzleAdapter, "select" | "getDrizzle">
+): (caller: CommandDoorCaller) => Promise<CommandDoorActor> {
+  return async caller => {
+    const acting = actingOf(caller);
+    const maker = await personOf(adapter, acting.userId);
+    // A key's refusal names the key, which holds its own grants, not its
+    // maker, who may hold more.
+    const person =
+      acting.kind === "api-key"
+        ? { id: maker.id, name: `${maker.name}'s API key` }
+        : maker;
+    return {
+      credential: acting.kind,
+      caller: runCallerOf(adapter, acting, person),
+      site: siteFor(acting),
+      activity: siteActivityLogFor(acting.credential),
+    };
+  };
+}
+
+let assembled: Promise<OperationList> | undefined;
+
+/**
+ * The site's operation list, assembled once per process: core's operations.
+ * A list that failed to assemble is assembled again on the next call.
+ *
+ * @experimental
+ */
+export function siteOperationList(): Promise<OperationList> {
+  assembled ??= assembleOperationList({ core: CORE_OPERATIONS }).catch(
+    (error: unknown) => {
+      assembled = undefined;
+      throw error;
+    }
+  );
+  return assembled;
+}

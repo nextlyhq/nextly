@@ -657,9 +657,11 @@ describe("a package's hash covers the program it actually compiles", () => {
   });
 
   it("orders its OWN build before it, so one build-info file has one writer", () => {
-    // `${configDir}/.tsbuildinfo` is one file per package and both tasks write
-    // it. The `^build` edge above puts both in a single run, so without this
-    // they are unordered siblings free to write and restore it at once.
+    // `${configDir}/.tsbuildinfo` is one file per package, written by the
+    // type-check alone: no build writes it, and none restores it from cache
+    // ("a build caches no build-info file", below). The `^build` edge above
+    // puts both tasks in a single run, and this edge keeps them ordered, so
+    // a build that ever wrote the file again could not race the type-check.
     // Asserted as the un-prefixed `build`: `^build` is a different edge and
     // satisfies neither this nor the case above.
     //
@@ -714,6 +716,49 @@ describe("a package's hash covers the program it actually compiles", () => {
     expect(
       writesNoBuildInfo("tsc --incremental --noEmit --incremental false")
     ).toBe(true);
+  });
+});
+
+describe("a build caches no build-info file", () => {
+  // `.tsbuildinfo` is check-types' incremental state: `${configDir}/.tsbuildinfo`
+  // in each package, and no build writes one (tsdown writes none, and the core
+  // package's declaration step runs its `tsc` with `incremental: false`). A
+  // build that listed it as an output captured whatever a type-check had left
+  // in the package, and a cache hit replayed that file into another checkout,
+  // where `tsc` read its recorded errors as current: a type error fixed long
+  // ago came back on a tree that has none. Only `check-types` may cache it,
+  // under its own hash.
+  const plan = parseTurboPlan(
+    execFileSync(
+      "pnpm",
+      ["exec", "turbo", "run", "check-types", "--dry=json"],
+      {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      }
+    ),
+    "turbo run check-types --dry=json"
+  );
+  const cachesBuildInfo = task =>
+    (task.resolvedTaskDefinition.outputs ?? []).some(output =>
+      /tsbuildinfo/.test(output)
+    );
+  const builds = plan.tasks.filter(task => task.task === "build");
+
+  it("reads the builds and the type-checks it means to", () => {
+    // The control: a plan with no builds, or type-checks that cache no
+    // build-info, would make the assertion below pass by reading nothing.
+    expect(builds.length).toBeGreaterThan(15);
+    const checks = plan.tasks.filter(task => task.task === "check-types");
+    expect(checks.length).toBeGreaterThan(15);
+    expect(checks.every(cachesBuildInfo)).toBe(true);
+  });
+
+  it("lists no .tsbuildinfo among any build's outputs", () => {
+    expect(builds.filter(cachesBuildInfo).map(task => task.package)).toEqual(
+      []
+    );
   });
 });
 

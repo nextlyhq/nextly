@@ -109,7 +109,7 @@ const MYSQL_FK_ACTION: Record<string, ForeignKeySpec["onDelete"]> = {
  * The rows of a MySQL `execute` result. The mysql2 driver answers
  * `[rows, fields]`; a double may answer the rows alone. Null reads as none.
  */
-function mysqlResultRows<Row>(raw: unknown): Row[] {
+export function mysqlResultRows<Row>(raw: unknown): Row[] {
   const rows = (
     Array.isArray(raw) && Array.isArray((raw as unknown[])[0])
       ? (raw as [Row[], unknown])[0]
@@ -607,6 +607,8 @@ interface MysqlRow {
   COLUMN_DEFAULT: string | null;
   DATA_TYPE: string;
   EXTRA: string;
+  /** The collation a text column compares by; null for a column holding no text. */
+  COLLATION_NAME?: string | null;
 }
 
 interface MysqlPrimaryKeyRow {
@@ -745,7 +747,7 @@ export async function introspectLiveColumns(
     const readColumns = () =>
       dbTyped.execute(
         sql`SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT,
-                 DATA_TYPE, EXTRA
+                 DATA_TYPE, EXTRA, COLLATION_NAME
           FROM information_schema.columns
           WHERE TABLE_SCHEMA = DATABASE()
             AND TABLE_NAME IN (${tableNamesIn})
@@ -2035,6 +2037,12 @@ function buildSnapshotFromMysqlRows(
     }
     const myModifier = modifierFromDeclaredType(r.COLUMN_TYPE);
     if (myModifier !== undefined) column.typeModifier = myModifier;
+    // The collation a text column compares by, so a column that must compare
+    // exactly (`slug`) and does not can be moved. The diff reads it only
+    // where the desired side states one too.
+    if (typeof r.COLLATION_NAME === "string" && r.COLLATION_NAME !== "") {
+      column.collation = r.COLLATION_NAME;
+    }
     cols.push(column);
   }
   return {

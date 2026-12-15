@@ -49,6 +49,7 @@ import { createPortal } from "react-dom";
 
 import { useCanvasTokenModeAt } from "../../canvas/prefers-dark";
 
+import { ColourAddContext, GroupColourAdd } from "./colour-add";
 import { ColourCleanUp, type CleanUpColours } from "./colour-cleanup";
 import {
   ColourGroupHead,
@@ -80,7 +81,12 @@ import {
   useListedGroups,
   useViewSearch,
 } from "./design-group-toggle";
-import { FLUID_RANGE_FOLD, FluidRangeBox } from "./fluid-range-box";
+import { FluidRangeLocked } from "./fluid-popover";
+import {
+  FLUID_RANGE_FOLD,
+  FluidRangeBox,
+  type FluidRangeFromCode,
+} from "./fluid-range-box";
 import { ShowMore } from "./panel-actions";
 import type { ColoursShared } from "./paste-colours";
 import { SITE_TEXT_FOLD, SiteTextSection } from "./site-text-panel";
@@ -156,6 +162,13 @@ export interface TokensPanelProps {
    * removed: absence from the stored tier means "no override".
    */
   supplied?: SiteTokenSet;
+  /**
+   * Where the screen sizes fluid text grows between come from, when the
+   * site's code sets them: the code's range, whether a range changed here
+   * is in use in its place ("Changed here", with "Use the code value"), and
+   * whether the code locks it (shown read-only, "Set by your developer").
+   */
+  fluidRangeFromCode?: FluidRangeFromCode;
   /** What the last save said, when it failed. */
   issue?: string;
   /**
@@ -300,11 +313,16 @@ export function TokensPanel(props: TokensPanelProps): React.JSX.Element {
   // The editors draw what is typed through the host's preview.
   return (
     <VariablePreview.Provider value={props.onPreview}>
-      {header === undefined ? (
-        <OwnHeader {...props} />
-      ) : (
-        <VariablesView {...props} header={header} placed={false} />
-      )}
+      {/* A range the site's code locks: no Fluid editor here changes it. */}
+      <FluidRangeLocked.Provider
+        value={props.fluidRangeFromCode?.locked === true}
+      >
+        {header === undefined ? (
+          <OwnHeader {...props} />
+        ) : (
+          <VariablesView {...props} header={header} placed={false} />
+        )}
+      </FluidRangeLocked.Provider>
     </VariablePreview.Provider>
   );
 }
@@ -354,6 +372,7 @@ function VariablesView({
     fresh,
     toggle,
     add,
+    openAdded,
     duplicate,
     forget,
     commitFrom,
@@ -363,12 +382,13 @@ function VariablesView({
   // Where focus goes once a variable is removed: the host's search where it
   // keeps one, else the view's own.
   const search = hosted.searchRef ?? ownSearch;
-  // The pinned "Add color", starting on the group last opened or added to.
+  // What the Add colors do: a group's files in it; the pinned one opens the
+  // new colour selected.
   const pinned = usePinnedAdd(
     hosted.folds,
-    tokens,
     add,
     commitFrom,
+    openAdded,
     header.colours
   );
 
@@ -445,6 +465,7 @@ function VariablesView({
           tokens={tokens}
           onChange={onChange}
           readOnly={readOnly}
+          fromCode={hosted.fluidRangeFromCode}
         />
         {colourFilter.control}
         <ColourCleanUp
@@ -466,52 +487,63 @@ function VariablesView({
             onCleanUp: hosted.onCleanUp,
           }}
         >
-          <VariableGroups
-            shown={shown}
-            searching={searching}
-            folds={pinned.folds}
-            onAdd={pinned.addTo}
-            rows={rowsHostOf({
+          {/* What each named group's own Add color adds with, as the
+              tab's pinned one does. */}
+          <ColourAddContext.Provider
+            value={{
               tokens,
-              mode,
-              readOnly,
-              openKey,
-              supplied,
-              toggle,
-              commitFrom,
-              duplicate,
-              usage,
-              held,
-              fresh,
-              forget,
-              search,
-              focus,
-              hidden,
-              marksBuiltIn,
-              starter: {
-                starter: hosted.starter,
-                usedOnPage: hosted.usedOnPage,
-                currentTokens,
-                onChange,
-              },
-            })}
-            foot={
-              <ColourSelectionFoot>
-                <ColoursTabFoot
-                  groups={groups}
-                  tokens={tokens}
-                  current={() => currentTokens() ?? tokens}
-                  readOnly={readOnly}
-                  searching={searching}
-                  suppliedOf={identity => suppliedFor(supplied, identity)}
-                  startGroup={pinned.startGroup}
-                  colours={header.colours}
-                  onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
-                  onAdd={pinned.onAdd}
-                />
-              </ColourSelectionFoot>
-            }
-          />
+              current: () => currentTokens() ?? tokens,
+              suppliedOf: identity => suppliedFor(supplied, identity),
+              onAdd: pinned.onAdd,
+            }}
+          >
+            <VariableGroups
+              shown={shown}
+              searching={searching}
+              folds={pinned.folds}
+              onAdd={pinned.addTo}
+              rows={rowsHostOf({
+                tokens,
+                mode,
+                readOnly,
+                openKey,
+                supplied,
+                toggle,
+                commitFrom,
+                duplicate,
+                usage,
+                held,
+                fresh,
+                added: pinned.added,
+                forget,
+                search,
+                focus,
+                hidden,
+                marksBuiltIn,
+                starter: {
+                  starter: hosted.starter,
+                  usedOnPage: hosted.usedOnPage,
+                  currentTokens,
+                  onChange,
+                },
+              })}
+              foot={
+                <ColourSelectionFoot>
+                  <ColoursTabFoot
+                    groups={groups}
+                    tokens={tokens}
+                    current={() => currentTokens() ?? tokens}
+                    readOnly={readOnly}
+                    searching={searching}
+                    suppliedOf={identity => suppliedFor(supplied, identity)}
+                    colours={header.colours}
+                    onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
+                    onAdd={pinned.onPinnedAdd}
+                  />
+                </ColourSelectionFoot>
+              }
+            />
+          </ColourAddContext.Provider>
         </ColourSelectionScope>
       </ViewBody>
     </div>
@@ -533,7 +565,7 @@ function TypeTabSiteText({
 }
 
 /**
- * "Screen sizes for fluid text", where the view lists the type scale: the
+ * "Fluid text range", where the view lists the type scale: the
  * Text tab, or a view of every group. Changing a width remakes every size
  * made fluid in an editor, in the same edit, so it saves and undoes as one.
  */
@@ -543,12 +575,14 @@ function TypeTabRange({
   onChange,
   readOnly,
   fold,
+  fromCode,
 }: {
   groups: readonly VariableGroup[] | undefined;
   tokens: SiteTokenSet;
   onChange: (tokens: SiteTokenSet) => void;
   readOnly: boolean;
   fold: SectionFold | undefined;
+  fromCode: FluidRangeFromCode | undefined;
 }): React.JSX.Element | null {
   if (groups !== undefined && !groups.includes("type")) return null;
   return (
@@ -557,6 +591,7 @@ function TypeTabRange({
       onChange={onChange}
       readOnly={readOnly}
       fold={fold}
+      {...(fromCode === undefined ? {} : { fromCode })}
     />
   );
 }
@@ -636,6 +671,8 @@ interface RowsHost {
   readonly held: string | null;
   /** The row just added or copied, never saved, while its editor is open. */
   readonly fresh: string | null;
+  /** The row a group's own Add color added last; see `usePinnedAdd`. */
+  readonly added: string | null;
   /** Focuses a row once it is drawn, wherever it is drawn now. */
   readonly focus: (key: string) => void;
   /** The built-in colours the site hides, left out with any group they empty. */
@@ -728,7 +765,7 @@ function VariableGroups({
                   searching={searching}
                   folds={folds}
                   readOnly={rows.readOnly}
-                  kept={[rows.openKey, moved]}
+                  kept={[rows.openKey, moved, rows.added]}
                   onAdd={onAdd}
                   named={section.named}
                   part={section.part}
@@ -1120,8 +1157,8 @@ function Group({
   folds: GroupFolds | undefined;
   readOnly: boolean;
   /**
-   * The rows drawn even past the page: the one whose editor is open, and
-   * the one just moved.
+   * The rows drawn even past the page: the one whose editor is open, the
+   * one just moved, and the one a group's own Add color just added.
    */
   kept: readonly (string | null)[];
   onAdd: OnAddTo;
@@ -1307,6 +1344,11 @@ function GroupEnd({
   // With no colour yet there is no named group, and the tab's foot is where
   // a first colour is added: no second "Add color" beside it.
   if (group === "colours" && named === undefined) return null;
+  // A named group of colours opens the one Add color form, started on it,
+  // rather than adding a "New colour" at once.
+  if (group === "colours" && named !== undefined) {
+    return <GroupColourAdd group={named.name} />;
+  }
   // Named for the group of colours it ends, else for the list's heading.
   return <AddRows group={group} onAdd={onAdd} into={named?.name ?? into} />;
 }

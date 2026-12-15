@@ -10,7 +10,7 @@
  *   own accessibility tree.
  *
  * Seeded through the admin API: the linked pages, a header whose bar is
- * Sticky, a set of its own placing it, and a long page using that set. It
+ * Sticky, and a long page that names that header as its own. It
  * holds the site default's lock: on a site whose default has no header yet,
  * the first header published fills it.
  *
@@ -65,7 +65,7 @@ async function createPage(
   api: APIRequestContext,
   page: { title: string; slug: string },
   nodes: unknown[] = [],
-  layout?: string
+  header?: string
 ): Promise<string> {
   return idOf(
     await api.post(`${API}/collections/pages/entries`, {
@@ -74,7 +74,7 @@ async function createPage(
         slug: page.slug,
         status: "published",
         content: { formatVersion: 1, kind: "page", nodes },
-        ...(layout === undefined ? {} : { layout }),
+        ...(header === undefined ? {} : { header, noFooter: true }),
       },
     }),
     `creating ${page.title}`
@@ -166,17 +166,6 @@ async function seed(page: Page): Promise<void> {
     }),
     "creating the header"
   );
-  const set = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Sticky set ${STAMP}`,
-        slug: `sticky-set-${STAMP}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the set"
-  );
   await createPage(
     api,
     LONG,
@@ -199,7 +188,7 @@ async function seed(page: Page): Promise<void> {
         },
       },
     ],
-    set
+    header
   );
   seeded = true;
 }

@@ -448,6 +448,16 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
     },
   },
   {
+    // What a data run's writes of the entity's documents hold until the run
+    // ends. A row follows its document, so the run's end counts it under the
+    // entity's new slug; the cached reads it names are kept as they were
+    // written, under the slug they were read by.
+    table: "nextly_held_writes",
+    slugColumn: "scope_slug",
+    kind: { column: "scope_kind", values: SCOPE_KINDS },
+    onRename: "follow",
+  },
+  {
     // The schema changes recorded against the entity.
     table: "nextly_schema_events",
     slugColumn: "scope_slug",
@@ -486,6 +496,15 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
       column: "scope_kind",
       values: { collection: ["collection"], single: ["single"] },
     },
+    onRename: "follow",
+  },
+  {
+    // The entity's deleted entries, in the trash: a record follows its
+    // collection, so the trash lists it under the new slug. Only a
+    // collection's entries are trashed, and a slug names one entity of
+    // either kind, so the slug alone finds them.
+    table: "nextly_trash",
+    slugColumn: "scope_slug",
     onRename: "follow",
   },
   {
@@ -620,6 +639,13 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
     onRename: "follow-json",
     names: releaseEventNames,
     rewrite: releaseEventRenamed,
+  },
+  {
+    table: "nextly_trash",
+    slugColumn: "collection_id",
+    onRename: "keep",
+    reason:
+      "The registry id of the collection that trashed the entry, not a slug: it stays the same across a rename.",
   },
   {
     table: "nextly_events",

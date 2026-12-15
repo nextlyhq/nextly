@@ -1,7 +1,7 @@
 /**
  * A fluid size's parts: its two sizes, "On small screens" and "On large
  * screens", the sentence that says what they make ("16px at 360px, growing
- * to 20px at 1280px"), "Change range", and the site's two screen sizes the
+ * to 20px at 1280px"), "Change range", and the site's fluid range, the two widths the
  * sizes grow between, "Starts growing at" and "Stops growing at".
  *
  * Every size editor (a variable's, a Default text row's, a text style's)
@@ -9,7 +9,7 @@
  * is left ({@link FluidSizeFields}). A value written by hand starts from its
  * nearest two sizes, and making it fluid converts it.
  *
- * "Change range" opens the site's screen sizes in a popup beside the editor
+ * "Change range" opens the site's fluid range in a popup beside the editor
  * it is pressed in: the same fields as the Text tab's box, so the range has
  * one control wherever it is changed.
  *
@@ -208,6 +208,8 @@ export function FluidSizeFields({
   hook: FluidHook;
   readOnly: boolean;
 }): React.JSX.Element {
+  // A range the site's code locks is not changed from here.
+  const rangeLocked = React.useContext(FluidRangeLocked);
   const range = hook.range ?? DEFAULT_FLUID_RANGE;
   const start = startingSizes(hook, range);
   const [drafts, setDrafts] = useSizeDrafts(start);
@@ -237,14 +239,22 @@ export function FluidSizeFields({
           ? FLUID_WORDS.typeTwo
           : fluidSentence(ready.small, ready.large, range)}
       </p>
-      {readOnly || hook.onRange === undefined ? null : (
+      {readOnly || rangeLocked || hook.onRange === undefined ? null : (
         <RangeLink range={range} onRange={hook.onRange} />
       )}
     </div>
   );
 }
 
-/** The gap between an editor and the screen sizes opened beside it. */
+/**
+ * Whether the site's code locks the fluid range: then no Fluid editor offers
+ * "Change range", while the sizes themselves still change. Provided by the
+ * Design panel around every editor that opens a fluid size.
+ */
+export const FluidRangeLocked: React.Context<boolean> =
+  React.createContext(false);
+
+/** The gap between an editor and the fluid range opened beside it. */
 const BESIDE_EDITOR_GAP = 8;
 
 /**
@@ -288,7 +298,7 @@ function useBesideEditor(link: React.RefObject<HTMLElement | null>): {
   );
 }
 
-/** "Change range", which opens the site's screen sizes beside the editor. */
+/** "Change range", which opens the site's fluid range beside the editor. */
 function RangeLink({
   range,
   onRange,
@@ -315,7 +325,7 @@ function RangeLink({
         align="start"
         sideOffset={BESIDE_EDITOR_GAP}
         className="nx-fluid__range-popup"
-        aria-label={FLUID_WORDS.screenSizes}
+        aria-label={FLUID_WORDS.range}
       >
         <FluidRangeFields range={range} onRange={onRange} readOnly={false} />
       </BuilderPopoverContent>
@@ -424,7 +434,7 @@ export function FluidRangeFields({
     <div
       className="nx-fluid__range"
       role="group"
-      aria-label={FLUID_WORDS.screenSizes}
+      aria-label={FLUID_WORDS.range}
     >
       {field("min", FLUID_WORDS.startsAt, FLUID_WORDS.aboutPhone)}
       {field("max", FLUID_WORDS.stopsAt, FLUID_WORDS.aboutLaptop)}

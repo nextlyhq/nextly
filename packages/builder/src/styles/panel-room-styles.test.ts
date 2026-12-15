@@ -84,46 +84,57 @@ describe("a colour's notes", () => {
 });
 
 describe("the minimum and maximum of a dimension", () => {
-  const WIDE = "@container nx-inspector-fields (min-width: 18.5rem)";
-
-  it("share a line from a 320px panel, each half its width", () => {
-    const wide = atRuleBody(WIDE);
-    const halves = wide.slice(0, wide.indexOf("}"));
+  it("share a line at every width the panel takes, each half its width", () => {
+    // A side-by-side row is a type of its own: no width query undoes it.
+    expect(FLAT).not.toContain(
+      "@container nx-inspector-fields (min-width: 18.5rem)"
+    );
+    const halves = FLAT.slice(
+      FLAT.indexOf('[data-property="minWidth"],'),
+      FLAT.indexOf("flex-basis: calc(50% - var(--nx-builder-row-gap) / 2)") + 1
+    );
     for (const property of ["minWidth", "maxWidth", "minHeight", "maxHeight"]) {
       expect(halves).toContain(`[data-property="${property}"]`);
     }
-    expect(halves).toContain(
-      "flex-basis: calc(50% - var(--nx-builder-row-gap) / 2)"
-    );
   });
 
-  it("take a whole line each below that, as every other row does", () => {
-    // Outside the query the pairs are rows like any other: the whole line.
-    expect(FLAT.split(WIDE)[0]).toContain(
-      "> .nx-setting > * { flex: 1 1 100%;"
-    );
+  it("leave every other row of the section the whole line", () => {
+    expect(FLAT).toContain("> .nx-setting > * { flex: 1 1 100%;");
   });
 });
 
-describe("a shortcut's choices beside its label", () => {
+describe("a shortcut's choices under its label", () => {
+  // A Button's or an Icon's Size: Small, Medium, Large, and Custom while
+  // the values are none of them. Four whole words are too wide beside a
+  // label in a narrow panel, so the row is labelled above at every width
+  // rather than moving its choices under the label only where they don't
+  // fit: a row keeps its type whatever the panel's width.
   const ROW =
     ".nx-style-inspector .nx-inspector__field.nx-inspector__field--choices";
 
-  it("move under the label where they don't fit beside it", () => {
+  it("is a row labelled above, with no wrap that depends on the width", () => {
     const row = ruleBody(ROW);
-    expect(row).toContain("display: flex");
-    expect(row).toContain("flex-wrap: wrap");
+    expect(row).toContain("grid-template-columns: minmax(0, 1fr) 1.5rem");
+    expect(row).not.toContain("flex-wrap");
+    expect(row).not.toContain("display: flex");
   });
 
-  it("never cut the label to make room, and keep it to the label column", () => {
+  it("puts the label on its own line across the row", () => {
     const label = ruleBody(`${ROW} > .nx-inspector__field-name`);
-    expect(label).toContain("flex: 1000 0 auto");
-    expect(label).toContain("max-inline-size: 7.5rem");
+    expect(label).toContain("grid-column: 1 / -1");
+    expect(label).toContain("grid-row: 1");
   });
 
-  it("keep each choice's words whole, and end where a reset's slot begins", () => {
+  it("puts the choices under it, ending where a reset's slot begins", () => {
     const choices = ruleBody(`${ROW} > .nx-segment`);
-    expect(choices).toContain("flex: 1 0 auto");
-    expect(choices).toContain("margin-inline-end: 2rem");
+    expect(choices).toContain("grid-column: 1");
+    expect(choices).toContain("grid-row: 2");
+  });
+
+  it("keeps four whole words in the row at the panel's narrowest", () => {
+    // A narrower pad than other choices', so Small, Medium, Large and
+    // Custom fit the narrowest panel's row, scrollbar and all.
+    const option = ruleBody(`${ROW} .nx-segment__option`);
+    expect(option).toContain("padding-inline: 0.25rem");
   });
 });

@@ -80,7 +80,7 @@ describe("the completeness check", () => {
     ).toEqual([]);
   });
 
-  it("passes a content read, and a content write that can print a secret (control)", async () => {
+  it("passes a content read, a content write that can print a secret, and an act kept for a person (control)", async () => {
     expect(
       await operationListProblems([
         {
@@ -88,6 +88,11 @@ describe("the completeness check", () => {
           operations: [
             readOperation({ content: "read" }),
             writeOperation({ content: "write", printsSecret: true }),
+            writeOperation({
+              id: "posts.approve",
+              command: ["posts", "approve"],
+              personOnly: true,
+            }),
           ],
         },
       ])
@@ -182,7 +187,23 @@ describe("a declaration plain JavaScript got wrong", () => {
       false,
       "its secret mark is false; it may only be true, or left out",
     ],
+    [
+      "personOnly",
+      false,
+      "its person-only mark is false; it may only be true, or left out",
+    ],
     ["content", "edit", 'its content mark "edit" is neither read nor write'],
+    [
+      "positional",
+      "limit",
+      'its positional fields are "limit", not a list of field names',
+    ],
+    ["positional", ["limit", "limit"], "it names one positional field twice"],
+    [
+      "positional",
+      ["limit"],
+      'it takes "limit" as a word, and an example does not give it as text',
+    ],
     [
       "source",
       { kind: "plugni", name: "posts" },
@@ -198,34 +219,6 @@ describe("a declaration plain JavaScript got wrong", () => {
       expect(problems[0]).toContain(refusal);
     }
   );
-
-  it.each([
-    ["the operation's", "false"],
-    ["the operation's", true],
-  ])('refuses %s "Always allow" mark set to %j', async (_whose, mark) => {
-    const critical = writeOperation({ level: "critical" });
-    const problems = await problemsOf(
-      withUntyped(critical, "alwaysAllow", mark)
-    );
-    expect(problems).toEqual([
-      `Operation "posts.publish" from core: its "Always allow" mark is ${JSON.stringify(mark)}; it may only be false, or left out`,
-    ]);
-  });
-
-  it('refuses a raise rule\'s "Always allow" mark set to "false"', async () => {
-    const rule = {
-      when: "always",
-      level: "critical",
-      alwaysAllow: "false",
-      applies: () => true,
-    };
-    const problems = await problemsOf(
-      withUntyped(writeOperation(), "raise", [rule])
-    );
-    expect(problems).toEqual([
-      'Operation "posts.publish" from core: its raise rule "always" has the "Always allow" mark "false"; it may only be false, or left out',
-    ]);
-  });
 
   it("refuses doors given as text on a project operation, by name", async () => {
     const project = readOperation({

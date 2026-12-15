@@ -15,15 +15,32 @@
  * @module site-style-load
  */
 import type { BlockRegistryReader } from "@nextlyhq/blocks-engine";
-import { offeredSiteBlocks, siteCopyOf } from "@nextlyhq/blocks-react";
+import {
+  offeredSiteBlocks,
+  SITE_BLOCKS_SERVICE,
+  siteCopyOf,
+} from "@nextlyhq/blocks-react";
 
 import { withRegisteredLooks } from "./core-looks";
-import type { SiteStyleData } from "./site-style";
+import {
+  codeSiteStyle,
+  type SiteStyleData,
+  type SiteStyleOptions,
+} from "./site-style";
 import {
   type loadSiteStyle as loadStoredSiteStyle,
   readStoredSiteStyle,
   resolvedSiteStyleOf,
 } from "./site-style-storage";
+
+/**
+ * Where a started page builder offers the site style its code states
+ * (`pageBuilder({ siteStyle })`), for {@link loadSiteStyle} to layer the
+ * stored one over when a route hands it no `defaults`. The plugin's own
+ * service, read through the instance because a production route's copy of
+ * the plugin never starts.
+ */
+export const SITE_STYLE_CODE_SERVICE = "site-style-code";
 
 /**
  * Config defaults, with every registered block's looks, and the stored
@@ -32,9 +49,27 @@ import {
  * The blocks are the site's: `blocks` where the host names them (a process
  * serving several sites passes `blocksOf(builder)`), else the blocks of the
  * site the process serves.
+ *
+ * The defaults are the site's too: `defaults` where the host hands them,
+ * else, where the host names no `blocks`, the `siteStyle` given to the page
+ * builder of the site the process serves. So a route states the site style
+ * nowhere: its screen sizes, its tokens and every setting the code locks
+ * come from `pageBuilder({ siteStyle })`, the one place they are written. A
+ * host that names `blocks` names its site itself, and hands its `defaults`
+ * as well: the process's page builder may be another site's, so its style
+ * is never taken for them, in development or in a production build alike.
  */
 export async function loadSiteStyle(
-  args: Parameters<typeof loadStoredSiteStyle>[0] & {
+  args: Omit<Parameters<typeof loadStoredSiteStyle>[0], "defaults"> & {
+    /**
+     * The site style the site's code states, where the route should not
+     * read it from the page builder. Not needed on a route serving the
+     * process's own site: left out, with no `blocks` named,
+     * `pageBuilder({ siteStyle })` is read, so the value is written once. A
+     * route that names `blocks` hands its site's `siteStyle` here, as
+     * before.
+     */
+    defaults?: SiteStyleOptions;
     readonly blocks?: Pick<BlockRegistryReader, "all">;
   }
 ): Promise<SiteStyleData> {
@@ -56,28 +91,55 @@ export async function loadSiteStyle(
   // (a production route's) are read from the started site, as a route
   // reads them.
   const given = args.blocks;
-  const blocks =
+  const site =
     given !== undefined && siteCopyOf(given)?.started() !== false
-      ? given
-      : await processSiteBlocks();
+      ? { blocks: given, siteStyle: undefined }
+      : await processSite();
+  // The code's site style: the host's own, else the process's page builder's
+  // where the host named no blocks, so a route naming its site's blocks never
+  // takes another site's style, whether or not its copy started.
+  const defaults =
+    args.defaults ?? (given === undefined ? site.siteStyle : undefined);
   return resolvedSiteStyleOf(
     stored,
-    withRegisteredLooks(args.defaults, blocks.all())
+    withRegisteredLooks(codeSiteStyle(defaults), site.blocks.all())
   );
 }
 
 /**
- * The blocks of the site the process serves, from its instance. Refused,
- * never answered empty, when it has no page builder: the page would lose
- * every look its blocks supply.
+ * The blocks of the site the process serves, and the site style its page
+ * builder's code states, from its instance. Refused, never answered empty,
+ * when it has no page builder: the page would lose every look its blocks
+ * supply.
  */
-async function processSiteBlocks(): Promise<Pick<BlockRegistryReader, "all">> {
+async function processSite(): Promise<{
+  blocks: Pick<BlockRegistryReader, "all">;
+  siteStyle: SiteStyleOptions | undefined;
+}> {
   const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
-  const offered = offeredSiteBlocks((await getCachedNextly()).plugins);
-  if (offered !== undefined) return offered;
+  const plugins = (await getCachedNextly()).plugins;
+  const offered = offeredSiteBlocks(plugins);
+  if (offered !== undefined) {
+    return { blocks: offered, siteStyle: offeredSiteStyle(plugins) };
+  }
   throw new Error(
     "[page-builder] loadSiteStyle() reads the site's blocks from its page " +
       "builder, which this Nextly instance does not have installed. Pass " +
       "`blocks`, or install the page builder."
   );
+}
+
+/**
+ * The site style the started page builder's code states, or `undefined`
+ * where it states none or offers nothing of that shape (a page builder from
+ * before it offered one).
+ */
+function offeredSiteStyle(
+  plugins: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+): SiteStyleOptions | undefined {
+  const offered: unknown =
+    plugins[SITE_BLOCKS_SERVICE.plugin]?.[SITE_STYLE_CODE_SERVICE];
+  if (typeof offered !== "object" || offered === null) return undefined;
+  const style = (offered as { siteStyle?: unknown }).siteStyle;
+  return typeof style === "object" && style !== null ? style : undefined;
 }

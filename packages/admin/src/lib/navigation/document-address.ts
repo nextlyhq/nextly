@@ -8,7 +8,14 @@
  * 1. Its `admin.opensIn`, when it declares one: the form, or a document view
  *    it has.
  * 2. Else the view that asks to open first (`opensFirst: "mainField"`) for
- *    the field type of its main field.
+ *    the field type of its main field: the one shown top-level field (reading
+ *    into unnamed groups) of a type such a view opens first for, wherever it
+ *    sits, or of several the one it names (`admin.mainField`).
+ *    A document with several such fields that names none (boot refuses one
+ *    declared in code, so only one made in the Schema Builder reaches here)
+ *    opens in their view with no field named, where the view asks which one
+ *    rather than the rule guessing; where they are different views' fields,
+ *    there is no one view, and it opens as the form.
  * 3. Else the form.
  *
  * Then the form, whatever those say, for a reader who may not update the
@@ -68,7 +75,7 @@ export interface OpenedDocument {
 export interface OpenableCollection {
   fields?: readonly object[];
   schemaDefinition?: { fields?: readonly object[] };
-  admin?: { useAsTitle?: string; opensIn?: string };
+  admin?: { useAsTitle?: string; opensIn?: string; mainField?: string };
   /** Whether it keeps text per language; absent where that is not known. */
   localized?: boolean;
 }
@@ -84,7 +91,7 @@ export interface OpenRequest {
 }
 
 /** A top-level field the rule names: its declaration and its path. */
-export interface MainField {
+interface TopLevelField {
   field: object;
   path: string;
 }
@@ -117,32 +124,10 @@ function typeOf(field: object): string | undefined {
  * The top-level fields as the form lays them out, reading into unnamed
  * groups, with the hidden ones (or those inside a hidden group) left out.
  */
-function shownTopLevelFields(collection: OpenableCollection): MainField[] {
+function shownTopLevelFields(collection: OpenableCollection): TopLevelField[] {
   return addressableFieldsWithin(fieldsOf(collection))
     .filter(({ field, within }) => !isHidden(field) && !within.some(isHidden))
     .map(({ field, path }) => ({ field, path }));
-}
-
-/**
- * The fields the title block draws above the form rather than in it: `title`
- * and `slug`, which the collections list puts first on a collection that
- * does not declare them, and the field the collection titles entries by.
- */
-function titleFields(collection: OpenableCollection): ReadonlySet<string> {
-  const titled = collection.admin?.useAsTitle;
-  return new Set(["title", "slug", ...(titled === undefined ? [] : [titled])]);
-}
-
-/**
- * The collection's main field: the first top-level field, reading into
- * unnamed groups, that is not hidden, not the title (the field it titles
- * entries by, or `title`) and not `slug`.
- */
-export function mainFieldOf(
-  collection: OpenableCollection
-): MainField | undefined {
-  const skipped = titleFields(collection);
-  return shownTopLevelFields(collection).find(({ path }) => !skipped.has(path));
 }
 
 /** Which document the rule is read for: its kind and slug. */
@@ -195,7 +180,10 @@ function declaredDestination(
   return fieldTypeDestination(collection, view);
 }
 
-/** A field-type view on the collection's first top-level field of its type. */
+/**
+ * A field-type view on the collection's main field (`admin.mainField`) where
+ * that is of the view's type, else on its first top-level field of the type.
+ */
 function fieldTypeDestination(
   collection: OpenableCollection,
   view: RegisteredDocumentView
@@ -206,10 +194,47 @@ function fieldTypeDestination(
   ) {
     return {};
   }
-  const field = shownTopLevelFields(collection).find(
+  const ofType = shownTopLevelFields(collection).filter(
     candidate => typeOf(candidate.field) === view.fieldType
   );
+  const named = collection.admin?.mainField;
+  const field = ofType.find(candidate => candidate.path === named) ?? ofType[0];
   return field === undefined ? {} : { view: view.path, field: field.path };
+}
+
+/**
+ * The document's main field and the view that opens first on it: of the
+ * shown top-level fields whose type a published view asks to open first for,
+ * the one the collection names (`admin.mainField`), and nothing else where it
+ * names one; else the only one. With several and none named, their one view
+ * with no field (`path` absent), so the view asks which; `undefined` where
+ * there is none, or the several are different views' fields.
+ */
+function mainOpening(
+  collection: OpenableCollection,
+  views: readonly RegisteredDocumentView[]
+): { view: RegisteredDocumentView; path?: string } | undefined {
+  const candidates = shownTopLevelFields(collection).flatMap(
+    ({ field, path }) => {
+      const type = typeOf(field);
+      const view =
+        type === undefined ? undefined : viewOpeningFirstFor(views, type);
+      return view === undefined ? [] : [{ view, path }];
+    }
+  );
+  const named = collection.admin?.mainField;
+  // A named field is the answer or nothing: while its view is not published
+  // (its plugin off), the form opens rather than another field's view.
+  if (typeof named === "string") {
+    return candidates.find(candidate => candidate.path === named);
+  }
+  if (candidates.length === 1) return candidates[0];
+  const [first] = candidates;
+  if (first === undefined) return undefined;
+  // Several, none named: one view asks which; two views have no one answer.
+  return candidates.every(candidate => candidate.view === first.view)
+    ? { view: first.view }
+    : undefined;
 }
 
 /** Where a collection's entries, or a Single, open by the rule, before the fallbacks. */
@@ -222,12 +247,11 @@ function ruleDestination(
   if (typeof opensIn === "string") {
     return declaredDestination(document, collection, opensIn, views);
   }
-  const main = mainFieldOf(collection);
-  const type = main === undefined ? undefined : typeOf(main.field);
-  const view =
-    type === undefined ? undefined : viewOpeningFirstFor(views, type);
-  if (main === undefined || view === undefined) return {};
-  return { view: view.path, field: main.path };
+  const main = mainOpening(collection, views);
+  if (main === undefined) return {};
+  return main.path === undefined
+    ? { view: main.view.path }
+    : { view: main.view.path, field: main.path };
 }
 
 /**

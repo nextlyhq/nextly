@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { FormProvider, useForm } from "react-hook-form";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AuthNewPasswordFields,
@@ -54,6 +54,74 @@ function SignupHarness() {
   );
 }
 
+/** The signup fields in a form validated on submit, as the two screens use them. */
+function SubmittingSignupHarness({
+  onValid,
+}: {
+  onValid: (values: SignupFormValues) => void;
+}) {
+  const form = useForm<SignupFormValues>({
+    resolver: zodResolver(signupFormSchema),
+    defaultValues: {
+      fullName: "",
+      email: "",
+      password: "",
+      confirmPassword: "",
+    },
+  });
+  return (
+    <FormProvider {...form}>
+      <form onSubmit={form.handleSubmit(onValid)}>
+        <AuthSignupFields />
+        <button type="submit">Create account</button>
+      </form>
+    </FormProvider>
+  );
+}
+
+/** The new-password fields in a form validated on submit. */
+function SubmittingNewPasswordHarness({
+  onValid,
+}: {
+  onValid: (values: NewPasswordFormValues) => void;
+}) {
+  const form = useForm<NewPasswordFormValues>({
+    resolver: zodResolver(newPasswordFormSchema),
+    defaultValues: { newPassword: "", confirmPassword: "" },
+  });
+  return (
+    <FormProvider {...form}>
+      <form onSubmit={form.handleSubmit(onValid)}>
+        <AuthNewPasswordFields />
+        <button type="submit">Set password</button>
+      </form>
+    </FormProvider>
+  );
+}
+
+/** Fill in the signup fields with a strong matching password pair. */
+async function fillSignup(
+  user: ReturnType<typeof userEvent.setup>,
+  email: string
+) {
+  await user.type(
+    screen.getByPlaceholderText("Enter your full name…"),
+    "Ada Lovelace"
+  );
+  await user.type(
+    screen.getByPlaceholderText("Enter your email address…"),
+    email
+  );
+  await user.type(
+    screen.getByPlaceholderText("Create a strong password…"),
+    "Str0ng!Passw0rd"
+  );
+  await user.type(
+    screen.getByPlaceholderText("Confirm your password…"),
+    "Str0ng!Passw0rd"
+  );
+}
+
 /** The field wrapper each `FormItem` renders, used to test containment. */
 function formItemContaining(node: ReactNode | HTMLElement) {
   return (node as HTMLElement).closest('[data-slot="form-item"]');
@@ -93,6 +161,27 @@ describe("AuthNewPasswordFields", () => {
     expect(confirm).toHaveAttribute("type", "password");
   });
 
+  it("says the two passwords do not match, and submits nothing", async () => {
+    const user = userEvent.setup();
+    const onValid = vi.fn();
+    render(<SubmittingNewPasswordHarness onValid={onValid} />);
+
+    await user.type(
+      screen.getByPlaceholderText("Create a strong password…"),
+      "Str0ng!Passw0rd"
+    );
+    await user.type(
+      screen.getByPlaceholderText("Confirm your password…"),
+      "Str0ng!Passw0rx"
+    );
+    await user.click(screen.getByRole("button", { name: "Set password" }));
+
+    expect(
+      await screen.findByText("Passwords don't match")
+    ).toBeInTheDocument();
+    expect(onValid).not.toHaveBeenCalled();
+  });
+
   // The placement that makes this a separate component from AuthSignupFields.
   it("renders the strength meter inside the confirm field", async () => {
     const user = userEvent.setup();
@@ -117,7 +206,7 @@ describe("AuthNewPasswordFields", () => {
 });
 
 describe("signupFormSchema", () => {
-  // zod runs a chain in the order it is written, so a length check placed
+  // zod runs checks in the order they are listed, so a length check placed
   // before the trim measures the untrimmed string: whitespace clears both
   // minimums and then trims to nothing, and a padded character clears the
   // two-character rule on its padding.
@@ -183,6 +272,37 @@ describe("AuthSignupFields", () => {
 
     const meter = await screen.findByText(/^Strength:/);
     expect(formItemContaining(meter)).toBeNull();
+  });
+
+  it("says an email address is not valid, and submits nothing", async () => {
+    const user = userEvent.setup();
+    const onValid = vi.fn();
+    render(<SubmittingSignupHarness onValid={onValid} />);
+
+    await fillSignup(user, "ada@example");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(
+      await screen.findByText("Please enter a valid email address")
+    ).toBeInTheDocument();
+    expect(onValid).not.toHaveBeenCalled();
+  });
+
+  it("submits a valid email address", async () => {
+    const user = userEvent.setup();
+    const onValid = vi.fn();
+    render(<SubmittingSignupHarness onValid={onValid} />);
+
+    await fillSignup(user, "ada@example.com");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    await vi.waitFor(() => expect(onValid).toHaveBeenCalled());
+    expect(onValid.mock.calls[0]?.[0]).toMatchObject({
+      email: "ada@example.com",
+    });
+    expect(
+      screen.queryByText("Please enter a valid email address")
+    ).not.toBeInTheDocument();
   });
 
   it("reveals only the field whose toggle was pressed", async () => {

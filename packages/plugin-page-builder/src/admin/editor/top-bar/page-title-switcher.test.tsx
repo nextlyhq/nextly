@@ -119,6 +119,29 @@ describe("the title switcher", () => {
     ).toBeTruthy();
   });
 
+  it('calls a page with an empty title "Untitled", here and in Recent', async () => {
+    visit(page("a", "  "));
+    render(
+      <PageTitleSwitcher
+        title=""
+        current={page("b", "")}
+        userId="u1"
+        unsavedWork={false}
+        onAllPages={() => {}}
+      />
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Untitled: switch page" })
+    );
+    const items = screen.getAllByRole("menuitem").map(item => item.textContent);
+    expect(items).toEqual([
+      "+ New page…",
+      "Untitled",
+      "Untitled",
+      "All pages…",
+    ]);
+  });
+
   it("offers the pages edited before this one, newest first, and opens one", async () => {
     visit(page("a", "Home"), page("b", "Pricing"));
     render(
@@ -163,6 +186,28 @@ describe("the title switcher", () => {
       screen.getByRole("button", { name: "About us: switch page" })
     );
     expect(screen.queryByRole("menuitem", { name: "Home" })).toBeNull();
+  });
+
+  it("keeps each page's title in its own writing direction", async () => {
+    visit(page("a", "ہمارے بارے میں"));
+    render(
+      <PageTitleSwitcher
+        title="About us"
+        current={page("c", "About us")}
+        userId="u1"
+        unsavedWork={false}
+        onAllPages={() => {}}
+      />
+    );
+    const trigger = screen.getByRole("button", {
+      name: "About us: switch page",
+    });
+    expect(trigger.querySelector("[dir]")?.getAttribute("dir")).toBe("auto");
+    await userEvent.click(trigger);
+    for (const title of ["About us", "ہمارے بارے میں"]) {
+      const item = screen.getByRole("menuitem", { name: title });
+      expect(item.querySelector("[dir]")?.getAttribute("dir")).toBe("auto");
+    }
   });
 
   it("opens the Pages panel from All pages…", async () => {

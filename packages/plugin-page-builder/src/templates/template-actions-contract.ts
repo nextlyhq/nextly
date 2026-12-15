@@ -119,6 +119,11 @@ export interface TemplateSummary {
    * stores it, or null for none. Absent where the action does not set one.
    */
   readonly address?: string | null;
+  /**
+   * True for an alternate: one of its collection's further named templates,
+   * which an entry may pick instead of the default.
+   */
+  readonly alternate?: true;
 }
 
 /**
@@ -182,5 +187,10 @@ export interface TemplateActionResult {
    * is given up. The address store's waiting report names each.
    */
   readonly waiting?: number;
+  /**
+   * For a `delete-template` of an alternate: how many entries picked it,
+   * which the delete returns to the collection's default.
+   */
+  readonly uses?: number;
   readonly by: ActionBy;
 }
