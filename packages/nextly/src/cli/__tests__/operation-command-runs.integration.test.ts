@@ -25,7 +25,13 @@
  * - the default program builds its commands from core's list;
  * - once connected, a run names the environment its database is stamped with, on a line of its
  *   own and in the document, with `HELD` and `held: true` where the run's settings disagree with
- *   the stamp, as a site started with them would be held.
+ *   the stamp, as a site started with them would be held;
+ * - a database stamped production, reached at a local address (127.0.0.1 for a server), refuses
+ *   a critical run and one that removes data, exit 2, naming the stamp and the leave, their code
+ *   never called; reads and ordinary writes still run; `--production-database` runs the critical
+ *   one; a database stamped local, or with no stamp (none in its record, or no record at all),
+ *   runs it as before; a stamp whose read throws is unknown, and refuses the critical run, naming
+ *   that it couldn't be read.
  *
  * Core's list is empty, so the operations are the run path's fixtures, handed to the program
  * through its one test option and, for the last case, put in core's list.
@@ -69,6 +75,7 @@ import {
 import { reviewWorkflow } from "../../domains/workflows/preset";
 import { takeWorkflowStep } from "../../domains/workflows/steps";
 import type { Workflow } from "../../domains/workflows/types";
+import { writeOperation } from "../../operations/__tests__/fixtures";
 import { spiesOf } from "../../operations/__tests__/run-fixtures";
 import type { OperationDefinition } from "../../operations/definition";
 import {
@@ -98,7 +105,28 @@ const state = vi.hoisted(() => ({
   core: [] as unknown[],
   /** The mode the commands run in (`--mode`); the environment's own unless set. */
   mode: undefined as string | undefined,
+  /** How many of the next reads of the site's record throw, as a query that errors does. */
+  stampReadsThatThrow: 0,
 }));
+
+// The site's record as stored, but for a read a test makes throw: the first read a run makes is
+// the runner's own, of its database's stamp.
+vi.mock("../../domains/environments/stamp/store", async importOriginal => {
+  const original =
+    await importOriginal<
+      typeof import("../../domains/environments/stamp/store")
+    >();
+  return {
+    ...original,
+    readSiteRecord: (...args: Parameters<typeof original.readSiteRecord>) => {
+      if (state.stampReadsThatThrow > 0) {
+        state.stampReadsThatThrow -= 1;
+        return Promise.reject(new Error("the stamp's query failed"));
+      }
+      return original.readSiteRecord(...args);
+    },
+  };
+});
 
 // The project's configuration is the test's own; a real load reads it from a file.
 vi.mock("../utils/config-loader", async importOriginal => {
@@ -164,6 +192,7 @@ beforeEach(() => {
   state.config = defineConfig({ collections: FIXTURE_COLLECTIONS });
   state.core = [];
   state.mode = undefined;
+  state.stampReadsThatThrow = 0;
 });
 
 afterEach(async () => {
@@ -331,6 +360,50 @@ async function nextly(
         ? (JSON.parse(written) as JsonDocument<unknown>)
         : undefined,
   };
+}
+
+/**
+ * Stamps the commands' database `environment`, or takes its stamp away (`null`), whatever the
+ * set-up's boot wrote: the site's record written directly, under the stamp store's own key,
+ * since the store itself never changes a stamp that is there.
+ */
+async function stampAs(
+  dialect: TestDialect,
+  environment: SiteEnvironment | null
+): Promise<void> {
+  const adapter = await ownConnection(dialect);
+  try {
+    await new MetaService(adapter, consoleLogger).upsert("site.stamp", {
+      v: 1,
+      stamp:
+        environment === null
+          ? null
+          : {
+              environment,
+              environmentSource: "config",
+              siteId: null,
+              stampedAt: "2026-12-01T00:00:00.000Z",
+              stampedBy: "start",
+              hostProject: null,
+              storageFingerprint: null,
+              databaseFingerprint: null,
+              adoptedFrom: null,
+            },
+      developmentMark: null,
+    });
+  } finally {
+    await adapter.disconnect();
+  }
+}
+
+/** Takes the site's record away from the commands' database: no stamp, as a new database has. */
+async function withoutRecord(dialect: TestDialect): Promise<void> {
+  const adapter = await ownConnection(dialect);
+  try {
+    await new MetaService(adapter, consoleLogger).delete("site.stamp");
+  } finally {
+    await adapter.disconnect();
+  }
 }
 
 /** A connection of the test's own to the commands' database. */
@@ -594,6 +667,100 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("refuses a critical or data-losing run on a database stamped production at a local address, without the run's leave", async () => {
+      const { postId } = await install(dialect);
+      await choose("ada");
+      // A server's database reached at 127.0.0.1, as a tunnel or a proxy reaches production's.
+      if (dialect !== "sqlite") {
+        vi.stubEnv(
+          "DATABASE_URL",
+          (process.env.DATABASE_URL ?? "").replace("@localhost:", "@127.0.0.1:")
+        );
+        _resetEnvCache();
+        expect(process.env.DATABASE_URL).toContain("@127.0.0.1:");
+      }
+      const purge = writeOperation({
+        id: `${FIXTURE_POSTS}.purge`,
+        command: [FIXTURE_POSTS, "purge"],
+        summary: "Purge the posts",
+        level: "critical",
+        permission: { kind: "permission", name: `delete-${FIXTURE_POSTS}` },
+        run: vi.fn(() => Promise.resolve({ id: "purged" })),
+      });
+      const wipe = writeOperation({
+        id: `${FIXTURE_POSTS}.wipe`,
+        command: [FIXTURE_POSTS, "wipe"],
+        summary: "Wipe a post",
+        level: "change",
+        effects: {
+          destroys: true,
+          idempotent: true,
+          outside: false,
+          spendsAi: false,
+        },
+        permission: { kind: "permission", name: `delete-${FIXTURE_POSTS}` },
+        run: vi.fn(() => Promise.resolve({ id: "wiped" })),
+      });
+      const withRisky = [...operations, purge, wipe];
+      const run = (args: string[]) => nextly([...args, "--json"], withRisky);
+
+      await stampAs(dialect, "production");
+      for (const words of [
+        [FIXTURE_POSTS, "purge", "--id", postId],
+        [FIXTURE_POSTS, "wipe", "--id", postId],
+      ]) {
+        const refused = await run(words);
+        expect(refused.code, refused.out).toBe(2);
+        expect(refused.document?.errors).toMatchObject([
+          { code: "PRODUCTION_DATABASE_REFUSED" },
+        ]);
+        expect(refused.out).toContain("This database is stamped production");
+        expect(refused.out).toContain("--production-database");
+      }
+      expect(purge.run).not.toHaveBeenCalled();
+      expect(wipe.run).not.toHaveBeenCalled();
+
+      // A read and an ordinary write still run on it.
+      const listed = await run([FIXTURE_POSTS, "list"]);
+      expect(listed.code, listed.out).toBe(0);
+      const featured = await run([FIXTURE_POSTS, "feature", "--id", postId]);
+      expect(featured.code, featured.out).toBe(0);
+
+      // This one run's leave runs the critical one.
+      const leave = await run([
+        FIXTURE_POSTS,
+        "purge",
+        "--id",
+        postId,
+        "--production-database",
+      ]);
+      expect(leave.code, leave.out).toBe(0);
+      expect(purge.run).toHaveBeenCalledTimes(1);
+
+      // Stamped local, or carrying no stamp, it runs as before.
+      for (const stamp of ["local", null] as const) {
+        await stampAs(dialect, stamp);
+        const ran = await run([FIXTURE_POSTS, "purge", "--id", postId]);
+        expect(ran.code, `${String(stamp)}: ${ran.out}`).toBe(0);
+      }
+      // No record of the site at all: no stamp, so it runs as before.
+      await withoutRecord(dialect);
+      const unrecorded = await run([FIXTURE_POSTS, "purge", "--id", postId]);
+      expect(unrecorded.code, unrecorded.out).toBe(0);
+      expect(purge.run).toHaveBeenCalledTimes(4);
+
+      // A read of the stamp that throws: unknown, never taken for none, so it refuses.
+      state.stampReadsThatThrow = 1;
+      const unread = await run([FIXTURE_POSTS, "purge", "--id", postId]);
+      expect(state.stampReadsThatThrow).toBe(0);
+      expect(unread.code, unread.out).toBe(2);
+      expect(unread.document?.errors).toMatchObject([
+        { code: "PRODUCTION_DATABASE_REFUSED" },
+      ]);
+      expect(unread.out).toContain("environment stamp couldn't be read");
+      expect(purge.run).toHaveBeenCalledTimes(4);
+    });
+
     it("answers a dry run with the plan, writing nothing from its first connection to its last", async () => {
       const { postId } = await install(dialect);
       await choose("ada");
@@ -712,6 +879,56 @@ describe.each(getConfiguredTestDialects())(
       expect(await startEffects(dialect, reviewedId)).toEqual({
         approved: true,
         notesTable: false,
+      });
+    });
+
+    it("starts a run the production stamp may refuse plan-only: refused, it syncs no schema and follows up no workflow", async () => {
+      const { postId, reviewedId } = await changedSince();
+      await stampAs(dialect, "production");
+      const purge = writeOperation({
+        id: `${FIXTURE_POSTS}.purge`,
+        command: [FIXTURE_POSTS, "purge"],
+        summary: "Purge the posts",
+        level: "critical",
+        permission: { kind: "permission", name: `delete-${FIXTURE_POSTS}` },
+        run: vi.fn(() => Promise.resolve({ id: "purged" })),
+      });
+      const withPurge = [...operations, purge];
+
+      const refused = await nextly(
+        [FIXTURE_POSTS, "purge", "--id", postId, "--json"],
+        withPurge
+      );
+      expect(refused.code, refused.out).toBe(2);
+      expect(refused.document?.errors).toMatchObject([
+        { code: "PRODUCTION_DATABASE_REFUSED" },
+      ]);
+      expect(purge.run).not.toHaveBeenCalled();
+      // The local configuration's new collection got no table, and the changed workflow withdrew
+      // no approval: the start made none of its writes before the refusal.
+      expect(await startEffects(dialect, reviewedId)).toEqual({
+        approved: true,
+        notesTable: false,
+      });
+
+      // The control: with this run's leave, the run goes ahead from a full start, which syncs the
+      // schema and follows up the workflows.
+      const leave = await nextly(
+        [
+          FIXTURE_POSTS,
+          "purge",
+          "--id",
+          postId,
+          "--production-database",
+          "--json",
+        ],
+        withPurge
+      );
+      expect(leave.code, leave.out).toBe(0);
+      expect(purge.run).toHaveBeenCalledTimes(1);
+      expect(await startEffects(dialect, reviewedId)).toEqual({
+        approved: false,
+        notesTable: true,
       });
     });
 

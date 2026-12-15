@@ -247,6 +247,7 @@ import {
   stopCompanionReadinessWarmUp,
 } from "../init/warm-companion-readiness";
 import { env } from "../lib/env";
+import { useServerCollation } from "../lib/system-columns";
 import type { RateLimitStore } from "../middleware/rate-limit";
 import { maskingServiceLogger } from "../observability/mask-emails";
 import {
@@ -4178,6 +4179,9 @@ async function resolveAdapter(
     // An adapter handed in was not made by `createAdapter`, which loads its
     // dialect's tables, so they are loaded here before anything reads them.
     await loadDialectTables(providedAdapter.getCapabilities().dialect);
+    // Its server names the collation a MySQL slug compares exactly by, as
+    // an adapter `createAdapter` makes does (`useServerCollation`).
+    useServerCollation(providedAdapter);
     return providedAdapter;
   }
 

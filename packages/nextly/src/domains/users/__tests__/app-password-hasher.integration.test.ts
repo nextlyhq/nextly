@@ -50,6 +50,8 @@ const appHasher: PasswordHasher = {
   isHash: stored => stored.startsWith(PREFIX),
 };
 
+/** An origin to read a path-only invite link against: the site has no address set. */
+const SITE = "http://site.invalid";
 const FIRST = "Str0ng-P@ssw0rd!";
 const SECOND = "Another-Str0ng-P@ss-2";
 
@@ -190,8 +192,10 @@ describe.each(getConfiguredTestDialects())(
         name: "Invited",
         emailVerification: "admin-vouched",
       });
+      // With no site address the link is a path alone, read against a placeholder origin.
       const inviteToken = new URL(
-        invited.invite?.link as string
+        invited.invite?.link as string,
+        SITE
       ).searchParams.get("token");
       await auth(t).acceptInvite(inviteToken as string, SECOND);
       expect((await row(t, "invited@example.com")).passwordHash).toBe(

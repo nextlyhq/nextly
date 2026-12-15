@@ -154,8 +154,8 @@ describe("the site's fluid range", () => {
   /** The Text tab's screen sizes. */
   function textTabRange(): HTMLElement {
     return within(
-      screen.getByRole("region", { name: "Screen sizes for fluid text" })
-    ).getByRole("group", { name: "Screen sizes for fluid text" });
+      screen.getByRole("region", { name: "Fluid text range" })
+    ).getByRole("group", { name: "Fluid text range" });
   }
 
   it("is set in the Text tab, and remakes the sizes made fluid", () => {
@@ -176,6 +176,24 @@ describe("the site's fluid range", () => {
     );
   });
 
+  it("offers no Change range where the site's code locks the range, and still takes the sizes", async () => {
+    render(
+      <Hosted
+        tokens={made}
+        fluidRangeFromCode={{
+          code: { min: 360, max: 1280 },
+          changed: false,
+          locked: true,
+        }}
+      />
+    );
+    const fluid = await fluidFor(/^Gap,/);
+    expect(
+      within(fluid).queryByRole("button", { name: "Change range" })
+    ).toBeNull();
+    expect(within(fluid).getByLabelText("On large screens")).toBeTruthy();
+  });
+
   it("opens beside a spacing's editor from Change range, with the same fields", async () => {
     const onChange = vi.fn();
     render(<Hosted tokens={made} onChange={onChange} />);
@@ -184,7 +202,7 @@ describe("the site's fluid range", () => {
       within(fluid).getByRole("button", { name: "Change range" })
     );
     const popup = await screen.findByRole("dialog", {
-      name: "Screen sizes for fluid text",
+      name: "Fluid text range",
     });
     // Its own popup, not a part of the editor.
     expect(fluid.contains(popup)).toBe(false);

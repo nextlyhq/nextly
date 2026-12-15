@@ -705,7 +705,7 @@
   font-size: var(--text-xs);
 }
 
-/* The screen sizes "Change range" opens beside the editor. */
+/* The fluid text range "Change range" opens beside the editor. */
 .nx-fluid__range-popup {
   width: 16rem;
   padding: 0.75rem;
@@ -755,7 +755,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The Text tab's "Screen sizes for fluid text": its two widths, the bar
+/* The Text tab's "Fluid text range": its two widths, the bar
    from phone to laptop, and the lines under it. */
 /* Folded, the box's two widths stay whole ("360 → 1280px"): its long name
    is the part that wraps. */

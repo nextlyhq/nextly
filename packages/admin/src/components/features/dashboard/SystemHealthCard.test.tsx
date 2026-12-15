@@ -206,6 +206,47 @@ describe("System health's Search line", () => {
 });
 
 describe("the System health card", () => {
+  it.each([
+    ["local", "Local"],
+    ["staging", "Staging"],
+    ["production", "Live"],
+  ])(
+    "names the %s environment in the Environment fact, in its tag: %s",
+    (site, name) => {
+      const { fact } = draw({
+        ...HEALTHY,
+        environment: {
+          production: site === "production",
+          site,
+          label: "QA box",
+        },
+      });
+      const tag = within(fact("environment")).getByRole("img", {
+        name: `Environment: ${name}, labelled QA box`,
+      });
+      expect(tag).toHaveTextContent(`${name}QA box`);
+    }
+  );
+
+  it("draws HELD in the environment's tag beside the red Held chip while held", () => {
+    const { fact } = draw({
+      ...HEALTHY,
+      environment: { production: false, site: "staging" },
+      held: {
+        held: true,
+        reason: {
+          kind: "differs-from-stamp",
+          stamped: "production",
+          environment: "staging",
+        },
+      },
+    });
+    const tag = within(fact("environment")).getByRole("img", {
+      name: "Environment: Staging, held",
+    });
+    expect(tag).toHaveTextContent("StagingHELD");
+  });
+
   it("shows a held site as a danger item: the Environment fact's red Held chip, why, and one problem", () => {
     const { status, fact } = draw({
       ...HEALTHY,

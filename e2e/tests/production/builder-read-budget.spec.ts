@@ -1,7 +1,7 @@
 /**
- * The editor's page data meter: the top bar shows it from 80% of the limit
- * and names the blocks that come up empty past it; Page settings shows the
- * count at every level.
+ * The editor's page data meter: the top bar and Page settings show it from
+ * 80% of the limit and name the blocks that come up empty past it; Page
+ * checks says the count at every level.
  *
  * Each page is a list of 10 posts whose template holds lists of its own, one
  * read per entry each: forty of them make 401 reads, past the 400 the editor
@@ -9,7 +9,7 @@
  * are refused and their lists named.
  *
  * A page made published a moment before it is opened, and opened at one of
- * its blocks, is counted too: Page settings says what it reads, never
+ * its blocks, is counted too: Page checks says what it reads, never
  * "counting" for good.
  *
  * @module tests/builder-read-budget.spec
@@ -144,7 +144,7 @@ function meter(page: Page) {
   return page.locator('.nx-read-meter[data-place="bar"]');
 }
 
-/** The page data line in Page settings, shown at every level. */
+/** The page data line in Page settings, shown from 80% of the limit. */
 function settingsLine(page: Page) {
   return page
     .getByRole("complementary", { name: "Right panel" })
@@ -233,41 +233,58 @@ test.describe("the page data meter", () => {
         .getByRole("list", { name: "Current location" })
         .getByRole("button", { name: "Published heading" })
     ).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
-    // Leaving the heading shows Page settings, where the count always is.
-    await page.keyboard.press("Escape");
-    // Counted a moment after the canvas drew it: a heading and a text read
-    // nothing.
-    await expect(settingsLine(page)).toHaveAccessibleName(
-      "Content this page loads: 0 of 500, within the limit. What's this?",
-      { timeout: 20_000 }
-    );
+    // Page checks says the count at every level: counted a moment after
+    // the canvas drew it, a heading and a text read nothing.
+    await page
+      .locator('[data-topbar="end"]')
+      .getByRole("button", { name: /^(\d+ checks?|Checks)\b/ })
+      .click();
+    await expect(
+      page
+        .getByRole("dialog", { name: "Page checks" })
+        .getByRole("region", { name: "Content and data" })
+    ).toContainText("Content this page loads: 0 of 500", { timeout: 20_000 });
   });
 
-  test("shows the count in Page settings on a page well under the limit, with the same explanation", async ({
+  test("shows no line in Page settings well under the limit, and one near it", async ({
     page,
   }) => {
     await signIn(page);
     const mark = `R${Date.now().toString(36)}`;
+    await ensurePosts(page.request, mark);
+    // Well under the limit: counted (Page checks says so), and no line.
     await openBuilder(page, await seedPublished(page.request, mark));
+    await page
+      .locator('[data-topbar="end"]')
+      .getByRole("button", { name: /^(\d+ checks?|Checks)\b/ })
+      .click();
+    await expect(
+      page
+        .getByRole("dialog", { name: "Page checks" })
+        .getByRole("region", { name: "Content and data" })
+    ).toContainText("Content this page loads: 0 of 500", { timeout: 30_000 });
+    await page.keyboard.press("Escape");
+    await expect(
+      page
+        .getByRole("complementary", { name: "Right panel" })
+        .getByRole("region", { name: "Page settings" })
+    ).toBeVisible();
+    await expect(settingsLine(page)).toHaveCount(0);
+    await expect(meter(page)).toHaveCount(0);
+
+    // Near it: the same line, with the same explanation as the top bar's.
+    await openBuilder(page, await seed(page.request, mark, 40));
     await expect(settingsLine(page)).toHaveAccessibleName(
-      "Content this page loads: 0 of 500, within the limit. What's this?",
-      { timeout: 30_000 }
+      "Content this page loads: 401 of 500, near the limit. What's this?",
+      { timeout: 60_000 }
     );
     await expect(settingsLine(page)).toHaveText(
-      "Content this page loads: 0 of 500"
+      "Content this page loads: 401 of 500 · what's this?"
     );
-    // Well under the limit, the top bar shows no meter.
-    await expect(meter(page)).toHaveCount(0);
-    // CONTROL: neither still counting nor a count that could not be made.
-    await expect(
-      page.getByRole("button", {
-        name: /^Content this page loads: (counting|couldn’t)/,
-      })
-    ).toHaveCount(0);
     await settingsLine(page).click();
     const panel = page.getByRole("dialog", { name: "Content this page loads" });
     await expect(panel).toBeVisible();
-    await expect(panel.getByText("Within the limit")).toBeVisible();
+    await expect(panel.getByText("Near the limit")).toBeVisible();
     await expect(panel.getByText("Limit 500 (the default)")).toBeVisible();
   });
 });

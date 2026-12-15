@@ -256,6 +256,9 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // The empty page's starter pages read, offering none: no case here starts
   // a page from one.
   readPluginRoute: async () => ({ items: [] }),

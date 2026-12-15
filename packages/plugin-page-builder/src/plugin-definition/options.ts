@@ -12,7 +12,10 @@ import {
   type NamedQueryDefinition,
   type RemotePattern,
 } from "@nextlyhq/blocks-engine";
-import { COMPONENT_DOCUMENT_FIELD } from "@nextlyhq/blocks-react";
+import {
+  COMPONENT_DOCUMENT_FIELD,
+  type SiteRenderOptions,
+} from "@nextlyhq/blocks-react";
 import type { PluginCollectionView } from "@nextlyhq/plugin-sdk";
 import type { StarterPageDefinition } from "@nextlyhq/plugin-sdk/blocks";
 import type { PreviewViewportsDeclaration } from "nextly/config";
@@ -34,7 +37,12 @@ import type {
 } from "../site-fonts/options";
 import { siteFontRoutes } from "../site-fonts/routes";
 import type { SiteHeaderFooter } from "../site-header-footer";
-import { resolveSiteStyle, type SiteStyleData } from "../site-style";
+import {
+  codeSiteStyle,
+  resolveSiteStyle,
+  type SiteStyleData,
+  type SiteStyleOptions,
+} from "../site-style";
 import type { PageBuilderTemplateOptions } from "../templates/template-addresses";
 
 /**
@@ -230,22 +238,46 @@ export function publishReadinessSetup(
   };
 }
 
+/**
+ * The options a published route draws its pages under, as the site's page
+ * routes read them from this page builder: `remotePatterns` and `limits`,
+ * each only where the site set it, so a route that states neither keeps its
+ * own defaults for the rest. The same values the editor's canvas is sent
+ * through `clientConfig`, so the canvas and the page enforce one statement.
+ */
+export function siteRenderOptionsOf(
+  opts: PageBuilderOptions
+): SiteRenderOptions {
+  return {
+    ...(opts.remotePatterns === undefined
+      ? {}
+      : { remotePatterns: opts.remotePatterns }),
+    ...(opts.limits === undefined ? {} : { limits: opts.limits }),
+  };
+}
+
 export interface PageBuilderOptions {
-  /** Disable behavior while still applying schema. Default true. */
+  /**
+   * Whether the page builder runs. Default `true`. `false` skips its startup
+   * work, hooks, routes and admin screens while still applying its schema.
+   */
   enabled?: boolean;
   /**
-   * The document limits pages are rendered under, when they are not the
-   * engine's defaults.
+   * The document limits pages are saved and rendered under, when they are not
+   * the engine's defaults (12 levels, 5,000 nodes, 2 MiB).
    *
-   * Set the SAME value here and on `PageRenderer.limits` (or on the style
-   * context it reads). The renderer decides which nodes a page draws; this
-   * decides which nodes the class-usage index counts, and both ask the engine
-   * the same question through `selectNodes`. Handing them different bounds
-   * makes them answer about different documents — a class applied to a node the
-   * page renders would be missing from the index, and a usage-based delete
-   * reads that absence as "not used".
+   * Stated once, here. A page route from `@nextlyhq/blocks-react/next` given
+   * no `limits` of its own draws under these, read from the started page
+   * builder (`SITE_RENDER_OPTIONS_SERVICE`). The renderer decides which nodes
+   * a page draws; this decides which nodes the class-usage index counts, and
+   * both ask the engine the same question through `selectNodes`. Handing them
+   * different bounds makes them answer about different documents — a class
+   * applied to a node the page renders would be missing from the index, and a
+   * usage-based delete reads that absence as "not used". So a route that
+   * still states its own, different `limits` is warned once.
    *
-   * Left unset, both use the engine defaults and agree by construction.
+   * A bare `PageRenderer` outside a route (one a host draws itself) reads
+   * only its own `limits` prop: hand it the same value.
    */
   limits?: DocumentLimits;
   /**
@@ -354,15 +386,12 @@ export interface PageBuilderOptions {
    * only on `PageRenderer` because the canvas runs in the browser, where a
    * component prop from the host's server config cannot reach it.
    *
-   * Set the SAME value on `PageRenderer.remotePatterns` from
-   * `@nextlyhq/plugin-page-builder/render`, and pass it to `cspDirectives()` or
-   * `cspHeaderValue()`. Three assignments: each surface reads only what it was
-   * handed, and the CSP helpers default to an empty list.
-   *
-   * Even then the three are not identical. CSP cannot express a `pathname` or
-   * `search` constraint, so `cspDirectives()` omits such a host rather than
-   * widening the policy to its whole origin; `unexpressibleHosts()` reports what
-   * it refused so the host can write that source itself.
+   * Stated once, here. A page route from `@nextlyhq/blocks-react/next` given
+   * no `hostPolicy.remotePatterns` of its own enforces these, read from the
+   * started page builder (`SITE_RENDER_OPTIONS_SERVICE`), and keeps whatever
+   * else its `hostPolicy` says. A route that still states its own, different
+   * list is warned once. A site's Content Security Policy is built before
+   * any page is drawn, so a host that sends one lists these hosts there too.
    *
    * **Enforced for** the built-in block renderers and structured style values,
    * through `isFetchableUrl`; the embed HTML sanitizer; the editor canvas. A
@@ -376,16 +405,15 @@ export interface PageBuilderOptions {
    * path naming no host: `/a.png`, `a.png`. That is a property of the stored
    * TEXT, not of the eventual request — a cross-origin `<base href>` on the
    * host document re-points every such path at another origin, which is a
-   * surface a parser cannot reach and one reason `cspDirectives()` emits
+   * surface a parser cannot reach and one reason a site's policy sets
    * `base-uri`. That surface is stricter than this value, not governed by it.
    *
-   * **Also `@nextlyhq/blocks-react`**, which now bounds what a published page
-   * fetches — but only when it is TOLD to, and from its own field. Pass the same
-   * list as `hostPolicy={{ remotePatterns }}` on its `PageRenderer`, or as
-   * `hostPolicy` in `createBlocksPage({ ... })`. Leaving it unset while this is
-   * configured means the editor and the published page enforce different rules,
-   * which is the failure this note exists to prevent: the canvas refuses a host
-   * the live page then loads.
+   * **Also `@nextlyhq/blocks-react`**, which bounds what a published page
+   * fetches. Its routes take this list from the page builder, as above; a bare
+   * `PageRenderer` a host draws itself is bounded only by its own
+   * `hostPolicy={{ remotePatterns }}`, so hand it the same list. Otherwise the
+   * editor and that page enforce different rules: the canvas refuses a host
+   * the page then loads.
    *
    * That covers the three ways the published page reaches out — a block's own
    * markup, the compiled stylesheet, and the link-preview image in metadata.
@@ -422,12 +450,33 @@ export interface PageBuilderOptions {
    * `clientConfig`, so it must hold nothing secret — it is emitted into the
    * CSS of every public page anyway).
    *
-   * A published route states the same value once more, on `loadSiteStyle`'s
-   * `defaults`, for the same reason `remotePatterns` appears on more than one
-   * surface: the route helper runs where this option cannot reach it. Define
-   * the object once and hand it to both.
+   * Stated once, here. A published route's `loadSiteStyle()` handed no
+   * `defaults` and no `blocks` reads this value from the started page
+   * builder, so its pages start from the same screen sizes and tokens and
+   * keep every lock. A route handing `defaults` still works; it hands the
+   * same object.
+   *
+   * The code gives starting values: an admin may change the screen sizes,
+   * the CSS variable prefix, the fluid text range and the dark mode switch in
+   * Settings and the Design panel, and the change is shown there ("Changed
+   * here", with "Use the code value" to remove it). A setting written as
+   * `{ value, locked: true }` is locked instead: the site always uses the
+   * code's value, the admin shows it read-only ("Set by your developer"), and
+   * every write of it is refused.
+   *
+   * ```ts
+   * pageBuilder({
+   *   siteStyle: {
+   *     tokens: { tokens: [], prefix: { value: "--brand-", locked: true } },
+   *     breakpoints: {
+   *       value: { viewport: [{ id: "tablet", label: "Tablet", maxWidth: 1024 }], container: [] },
+   *       locked: true,
+   *     },
+   *   },
+   * });
+   * ```
    */
-  siteStyle?: SiteStyleData;
+  siteStyle?: SiteStyleOptions;
 
   /**
    * Where this application serves its pages, as a path with `{field}`
@@ -574,11 +623,11 @@ export interface PageBuilderOptions {
 export function refreshCodeTier(
   configStyle: SiteStyleData,
   configClassIds: Set<string>,
-  siteStyle: SiteStyleData | undefined,
+  siteStyle: SiteStyleOptions | undefined,
   registered: readonly AnyBlockDefinition[]
 ): void {
   configStyle.classes = resolveSiteStyle(
-    withRegisteredLooks(siteStyle, registered)
+    withRegisteredLooks(codeSiteStyle(siteStyle), registered)
   ).classes;
   configClassIds.clear();
   for (const entry of configStyle.classes ?? []) configClassIds.add(entry.id);

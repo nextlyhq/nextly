@@ -210,7 +210,7 @@ function Studio({
       frame={tabs => (
         <TokensStudio
           merged={TOKENS}
-          supplied={undefined}
+          code={undefined}
           pending={false}
           classes={[CARD, PRIMARY]}
           opens={{

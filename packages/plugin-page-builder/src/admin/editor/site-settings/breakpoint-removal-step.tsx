@@ -13,6 +13,7 @@
  */
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
 import { SCREEN_SIZE_WORDS } from "@nextlyhq/builder";
+import { describeScreenSize, screenSizeUpTo } from "@nextlyhq/builder/shell";
 import { Button } from "@nextlyhq/ui";
 import { Check, Loader2, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, type JSX, type Ref } from "react";
@@ -103,10 +104,15 @@ function CheckedRows({
             }
           >
             <span className="nx-pb-bp-step__name">{def.label}</span>
+            {/* The rest of the size's one description after its name, as
+                the list and the device buttons say it. */}
             <span className="nx-pb-bp-step__muted">
-              {def.maxWidth === undefined
-                ? "every width"
-                : `up to ${def.maxWidth} pixels`}
+              {describeScreenSize(
+                def.label,
+                def.maxWidth === undefined
+                  ? SCREEN_SIZE_WORDS.everyWidth
+                  : screenSizeUpTo(def.maxWidth)
+              ).slice(def.label.length)}
             </span>
             {dropped ? <span className="nx-sr-only">(removed)</span> : null}
           </li>

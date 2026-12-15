@@ -41,6 +41,11 @@ vi.mock("@admin/hooks/useRouter", () => ({
 vi.mock("@admin/components/features/environments/HeldBanner", () => ({
   HeldBanner: () => null,
 }));
+// The environment mark reads the same answer, which these tests don't give.
+vi.mock("@admin/components/features/environments/EnvironmentMark", () => ({
+  EnvironmentMark: () => null,
+  EnvironmentBarMark: () => null,
+}));
 
 import { useSuppressAdminChrome } from "@admin/components/layout/ChromeSuppression";
 import { AuthFormCard } from "@admin/components/shared/auth/AuthFormCard";
