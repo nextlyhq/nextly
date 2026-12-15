@@ -20,6 +20,7 @@ import * as React from "react";
 
 import { SET_HERE_WORDS } from "../../glossary/editor-words";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
+import { OWN_TOOLTIP } from "../css-hint";
 
 import { InheritedTag, InheritedValue } from "./inherited-value";
 
@@ -48,6 +49,9 @@ export function SourceTag({ tag, full }: SourceTagWords): React.JSX.Element {
           data-source-tag=""
           // Read as the dot's state is, by what marks a field's provenance.
           data-provenance="inherited"
+          // Its own tooltip, so the setting's does not open with it and
+          // close it.
+          {...{ [OWN_TOOLTIP]: "" }}
         >
           {/* Said as where the value comes from, so the words read as a
               source and never as a value or a setting's name. */}

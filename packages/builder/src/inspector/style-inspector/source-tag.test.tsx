@@ -14,11 +14,26 @@ import {
   type BlockDocument,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { EditorState } from "../../store/editor-state";
+import { CssHint } from "../css-hint";
 
 import { SourceTag } from "./source-tag";
 import { StyleInspectorPanel } from "./style-inspector-panel";
@@ -352,6 +367,43 @@ describe("the source tag", () => {
     fireEvent.pointerMove(screen.getByRole("note"));
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
     expect(tip.textContent).toBe("Comes from Hero block style");
+  });
+
+  describe("in a control that says what it writes", () => {
+    /** Longer than either tooltip waits, with room for one to close another. */
+    const BOTH_WOULD_HAVE_OPENED = 700;
+
+    /** What the tooltips showing say, once each has had its time to open. */
+    async function shownAfterPointingAt(element: Element): Promise<string[]> {
+      fireEvent.pointerMove(element);
+      await act(
+        () =>
+          new Promise(resolve => setTimeout(resolve, BOTH_WOULD_HAVE_OPENED))
+      );
+      return screen.queryAllByRole("tooltip").map(tip => tip.textContent ?? "");
+    }
+
+    beforeEach(() => {
+      render(
+        <CssHint writes="font-size: 15px">
+          <div data-testid="control">
+            <SourceTag tag="Hero" full="Comes from Hero block style" />
+          </div>
+        </CssHint>
+      );
+    });
+
+    it("opens its own tooltip alone, which the control's would close", async () => {
+      expect(await shownAfterPointingAt(screen.getByRole("note"))).toEqual([
+        "Comes from Hero block style",
+      ]);
+    });
+
+    it("CONTROL: the rest of the control still says what it writes", async () => {
+      expect(await shownAfterPointingAt(screen.getByTestId("control"))).toEqual(
+        ["font-size: 15px"]
+      );
+    });
   });
 });
 

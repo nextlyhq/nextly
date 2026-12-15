@@ -34,6 +34,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -81,9 +82,8 @@ function nodeOf(id: string, type: string, extra: Partial<BlockNode> = {}) {
 
 /**
  * A Heading with its size and weight set on Desktop and its colour set on
- * Tablet, and a
- * Section holding a blend mode, a setting the Section's Effects does not
- * draw unasked.
+ * Tablet, one with all three set on Desktop, and a Section holding a blend
+ * mode, a setting the Section's Effects does not draw unasked.
  */
 const PAGE: BlockDocument = {
   formatVersion: 1,
@@ -95,6 +95,18 @@ const PAGE: BlockDocument = {
         base: {
           [BASE_BREAKPOINT]: { fontSize: "18px", fontWeight: 700 },
           [TABLET]: { color: "#1d4ed8" },
+        },
+      },
+    }),
+    nodeOf("desktop", "core/heading", {
+      props: { text: "Hello", level: "h2" },
+      styles: {
+        base: {
+          [BASE_BREAKPOINT]: {
+            fontSize: "18px",
+            fontWeight: 700,
+            color: "#1d4ed8",
+          },
         },
       },
     }),
@@ -170,8 +182,8 @@ function row(property: string): HTMLElement {
 }
 
 /** The "Set here" dot in a row, if it has one. */
-function setDot(within: HTMLElement): Element | null {
-  return within.querySelector('[data-provenance="authored"]');
+function setDot(part: HTMLElement): Element | null {
+  return part.querySelector('[data-provenance="authored"]');
 }
 
 /** A Heading's stored styles, by device. */
@@ -264,6 +276,68 @@ describe("a value from elsewhere", () => {
     expect(weight.querySelector("label [data-source-tag]")?.textContent).toBe(
       "from Desktop"
     );
+  });
+});
+
+describe("pointing at where a value comes from", () => {
+  /** Longer than a tooltip waits, with room for one to close another. */
+  const ALL_WOULD_HAVE_OPENED = 600;
+
+  /** What the tooltips showing say, once each has had its time to open. */
+  async function shownAfterPointingAt(element: Element): Promise<string[]> {
+    fireEvent.pointerMove(element);
+    await act(
+      () => new Promise(resolve => setTimeout(resolve, ALL_WOULD_HAVE_OPENED))
+    );
+    return screen.queryAllByRole("tooltip").map(tip => tip.textContent ?? "");
+  }
+
+  // The source where each field shows it: under the label of a size with its
+  // unit and of a color beside its swatch, in the box of a list.
+  describe.each([
+    ["a size", "fontSize", "label", "textbox", "font-size"],
+    ["a color", "color", "label", "textbox", "color"],
+    [
+      "a list",
+      "fontWeight",
+      ".nx-style-inspector__in-field-tag",
+      "combobox",
+      "font-weight",
+    ],
+  ] as const)("in %s", (_kind, property, place, role, writes) => {
+    /** The row's field, the source it shows and that source in full. */
+    function parts() {
+      mount("desktop", TABLET);
+      const field = row(property).querySelector<HTMLElement>(
+        ".nx-inspector__field"
+      );
+      const tag = field?.querySelector(`${place} [data-source-tag]`);
+      const full = tag?.getAttribute("aria-label");
+      if (!field || !tag || !full) throw new Error(`no source on ${property}`);
+      return { field, tag, full };
+    }
+
+    it("opens the whole source alone", async () => {
+      const { tag, full } = parts();
+      expect(await shownAfterPointingAt(tag)).toEqual([full]);
+    });
+
+    it("leaves the rest of the field to say what it writes", async () => {
+      const { field, full } = parts();
+      const shown = await shownAfterPointingAt(field);
+      expect(shown).toHaveLength(1);
+      expect(shown[0]).toContain(`${writes}:`);
+      expect(shown[0]).not.toContain(full);
+    });
+
+    it("keeps the whole source in the field's name, for the keyboard", () => {
+      const { field, full } = parts();
+      const control = within(field).getByRole(role, {
+        name: name => name.includes(full),
+      });
+      act(() => control.focus());
+      expect(document.activeElement).toBe(control);
+    });
   });
 });
 
