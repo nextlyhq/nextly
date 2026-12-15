@@ -355,6 +355,10 @@ describe("the Collection templates group", () => {
       // A collection with its default alone is not marked.
       expect.stringMatching(/EventUsed by 10 entries(?!.*Default)/),
     ]);
+    // A narrow panel cuts the note short; its whole text is its title.
+    expect(
+      screen.getByText("Default · Used by 10 entries").getAttribute("title")
+    ).toBe("Default · Used by 10 entries");
   });
 
   it("asks another template's name in the dialog, with no address, and makes it under that name", async () => {

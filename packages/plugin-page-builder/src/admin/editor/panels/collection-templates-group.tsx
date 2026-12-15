@@ -345,7 +345,11 @@ function TemplateRow({
               name, the one entries pick it by. */}
             {template.alternate ? template.title : template.collectionLabel}
           </span>
-          <span className="nx-pb-templates-group__note">{note}</span>
+          {/* Cut short where the panel is narrow, so its whole text is its
+            title as well. */}
+          <span className="nx-pb-templates-group__note" title={note}>
+            {note}
+          </span>
         </span>
         <span aria-hidden="true" className="nx-pb-templates-group__mark">
           <ReuseMark family="linked" id={familyId} />

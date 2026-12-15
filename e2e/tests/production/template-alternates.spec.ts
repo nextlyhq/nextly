@@ -225,7 +225,9 @@ test.describe("named alternate templates", () => {
           name: "Design",
           exact: true,
         });
-        const picker = section.getByRole("combobox", { name: "Template" });
+        const picker = section.getByRole("combobox", {
+          name: "Collection template",
+        });
         await expect(picker).toHaveText(`${DEFAULT_TITLE} (default)`);
         await picker.click();
         const options = page.getByRole("option");
@@ -290,7 +292,7 @@ test.describe("named alternate templates", () => {
         const dialog = page.getByRole("alertdialog", {
           name: "Make this design a template?",
         });
-        await dialog.getByLabel("Template name").fill(MADE_TITLE);
+        await dialog.getByLabel("Name", { exact: true }).fill(MADE_TITLE);
         const confirm = dialog.getByRole("button", {
           name: "Make it a template",
         });
@@ -298,7 +300,7 @@ test.describe("named alternate templates", () => {
         await confirm.click();
         await expect(dialog).toBeHidden();
         await expect(
-          section.getByRole("combobox", { name: "Template" })
+          section.getByRole("combobox", { name: "Collection template" })
         ).toHaveText(MADE_TITLE);
         await drawnWith(request, `/blog/${KEPT_POST.slug}`, OWN_HEADING);
       });

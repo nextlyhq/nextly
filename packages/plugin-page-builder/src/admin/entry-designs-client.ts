@@ -394,10 +394,10 @@ export const OWN_DESIGN_WORDS = {
       ? "Not published yet: visitors don't see it"
       : `Not published yet: visitors see ${theTemplate(template)}`,
   /**
-   * The picker's name for a reader, as the agreed design labels it: which
-   * of the collection's templates draws the entry.
+   * The picker's name for a reader: which of the collection's templates
+   * draws the entry, named as the plugin names a collection's template.
    */
-  pickLabel: "Template",
+  pickLabel: "Collection template",
   /** The default's option in the picker, first: "Jobs (default)". */
   defaultOption: (template: string): string => `${template} (default)`,
   pickedToast: (template: string): string => `Now shown with ${template}`,
@@ -418,7 +418,7 @@ export const OWN_DESIGN_WORDS = {
   makeTitle: "Make this design a template?",
   makeSays: (singular: string, plural: string): string =>
     `It becomes one of the templates ${inSentence(plural)} can pick, under the name below. This ${inSentence(singular)} uses it and looks the same on the site. Changes to it then reach every ${inSentence(singular)} that picks it.`,
-  makeName: "Template name",
+  makeName: "Name",
   makeConfirm: "Make it a template",
   making: "Making it a template…",
   makeJudging: "Checking whether it can be made a template…",

@@ -1646,6 +1646,18 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     reason: TEMPLATE_PICKS_KEPT,
   },
   {
+    operation:
+      "add column dc_templates.alternate_of: varchar(255) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: TEMPLATE_ALTERNATES,
+  },
+  {
+    operation:
+      "create index dc_templates.idx_dc_templates_alternate_of: btree (alternate_of)",
+    dialects: ["mysql"],
+    reason: TEMPLATE_ALTERNATES,
+  },
+  {
     operation: "add column dc_pages.header: text null",
     dialects: ["postgresql", "sqlite"],
     reason: PAGE_PARTS_ADDED,

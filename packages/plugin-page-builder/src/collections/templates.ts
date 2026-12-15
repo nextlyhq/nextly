@@ -265,7 +265,10 @@ export function templatesCollection(): CollectionConfig {
 export function templatePicksCollection(): CollectionConfig {
   return defineCollection({
     slug: TEMPLATE_PICKS_SLUG,
-    labels: { singular: "Template pick", plural: "Template picks" },
+    labels: {
+      singular: "Collection template pick",
+      plural: "Collection template picks",
+    },
     fields: [
       // The key of the picking entry (`entryDesignKey`), unique, so an entry
       // has one pick whatever writes race for it, on every dialect.
@@ -296,7 +299,7 @@ export function templatePicksCollection(): CollectionConfig {
       text({
         name: PICK_TEMPLATE_FIELD,
         localized: false,
-        label: "Template",
+        label: "Collection template",
         required: true,
         index: true,
       }),

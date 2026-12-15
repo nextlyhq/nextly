@@ -263,7 +263,7 @@ const ALTERNATES = [
 
 /** Open the card's template picker, by its name. */
 async function openPicker(): Promise<HTMLElement> {
-  const trigger = screen.getByRole("combobox", { name: "Template" });
+  const trigger = screen.getByRole("combobox", { name: "Collection template" });
   await act(async () => {
     fireEvent.keyDown(trigger, { key: "Enter" });
   });
@@ -476,7 +476,9 @@ describe("the entry's Design section", () => {
   it("names the template plainly, with no picker, where the collection has only its default", () => {
     read = { data: answer(), error: null };
     section();
-    expect(screen.queryByRole("combobox", { name: "Template" })).toBeNull();
+    expect(
+      screen.queryByRole("combobox", { name: "Collection template" })
+    ).toBeNull();
     expect(
       screen.getByRole("heading", { name: "Shown with: Blog post" })
     ).toBeTruthy();
@@ -561,7 +563,9 @@ describe("the entry's Design section", () => {
       error: null,
     };
     section();
-    expect(screen.queryByRole("combobox", { name: "Template" })).toBeNull();
+    expect(
+      screen.queryByRole("combobox", { name: "Collection template" })
+    ).toBeNull();
     expect(
       screen.getByRole("heading", { name: "Shown with: Blog post · Featured" })
     ).toBeTruthy();
@@ -572,7 +576,7 @@ describe("the entry's Design section", () => {
     section(true);
     expect(
       screen
-        .getByRole("combobox", { name: "Template" })
+        .getByRole("combobox", { name: "Collection template" })
         .hasAttribute("disabled")
     ).toBe(true);
   });
@@ -594,9 +598,9 @@ describe("the entry's Design section", () => {
       )
     );
     expect(refetch).not.toHaveBeenCalled();
-    expect(screen.getByRole("combobox", { name: "Template" }).textContent).toBe(
-      "Blog post (default)"
-    );
+    expect(
+      screen.getByRole("combobox", { name: "Collection template" }).textContent
+    ).toBe("Blog post (default)");
   });
 
   it("says visitors still see the template while the own design is not published", () => {
@@ -1096,7 +1100,7 @@ describe("making an own design a template", () => {
     dryRunAnswer = () => judged([]);
     section();
     fireEvent.click(screen.getByRole("button", { name: "Make it a template" }));
-    const name = screen.getByLabelText("Template name");
+    const name = screen.getByLabelText("Name");
     expect((name as HTMLInputElement).value).toBe("Ten years of field notes");
     await waitFor(() =>
       expect(dryRuns).toContainEqual({
