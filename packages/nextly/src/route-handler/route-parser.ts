@@ -2808,7 +2808,8 @@ function parseApiKeyRoutes(
  *   code (the signed-in person's page); `POST …/token` polls (the command
  *   line).
  * - `POST /cli-sign-in/renew` renews the command line's sign-in with its
- *   refresh token; `POST /cli-sign-in/sign-out` ends it.
+ *   refresh token; `POST /cli-sign-in/sign-out` ends it;
+ *   `POST /cli-sign-in/agent-pass` makes an agent pass from it.
  * - `GET /cli-sign-ins` lists the person's sign-ins and agent passes, and
  *   `DELETE /cli-sign-ins/:credentialId` ends one.
  */
@@ -2889,6 +2890,12 @@ const CLI_SIGN_IN_ROUTES: ReadonlyArray<{
     path: ["cli-sign-in", "renew"],
     method: "renewCliSignIn",
     operation: "update",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "agent-pass"],
+    method: "issueAgentPass",
+    operation: "create",
   },
   {
     verb: "GET",
@@ -4284,6 +4291,35 @@ export function parseRestRoute(
       method: "readScheduledWork",
       routeParams,
     };
+  }
+
+  // Deleted entries (`/trash`, `/trash/restore`, `/trash/empty`). Its handler
+  // authenticates; the trash service decides access.
+  if (resource === "trash" && !subresource) {
+    if (!id && httpMethod === "GET") {
+      return {
+        service: "trash",
+        operation: "list",
+        method: "listTrash",
+        routeParams,
+      };
+    }
+    if (id === "restore" && httpMethod === "POST") {
+      return {
+        service: "trash",
+        operation: "update",
+        method: "restoreFromTrash",
+        routeParams,
+      };
+    }
+    if (id === "empty" && httpMethod === "POST") {
+      return {
+        service: "trash",
+        operation: "delete",
+        method: "emptyTrash",
+        routeParams,
+      };
+    }
   }
 
   // Handle Collections endpoints

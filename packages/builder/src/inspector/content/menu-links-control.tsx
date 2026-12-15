@@ -30,7 +30,7 @@
  * @module menu-links-control
  */
 import type { MenuLink } from "@nextlyhq/blocks-react";
-import { Button, Input, Label } from "@nextlyhq/ui";
+import { Button, Input } from "@nextlyhq/ui";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -49,6 +49,7 @@ import { RowMenuFrame } from "../../panels/design/block-style-row-menu";
 import { DesignMenuItem } from "../../panels/design/design-menu-item";
 import { useStoredDraft } from "../../store/stored-draft";
 import { OPEN_ITEM_EVENT } from "../asked-setting";
+import { FieldRow } from "../field-row";
 import type { EditableProp } from "../inspector";
 
 import type { ContentControlProps } from "./content-services";
@@ -557,8 +558,7 @@ function LinkEditor({
 
   return (
     <div className="nx-form-fields__editor">
-      <div className="nx-inspector__field">
-        <Label htmlFor={labelId}>{MENU_LINKS_WORDS.label}</Label>
+      <FieldRow type="above" label={MENU_LINKS_WORDS.label} htmlFor={labelId}>
         <LabelInput
           id={labelId}
           value={link.label}
@@ -570,7 +570,7 @@ function LinkEditor({
         <p className="nx-inspector__note" id={hintId}>
           Left empty, the page&apos;s title is shown.
         </p>
-      </div>
+      </FieldRow>
       {group === undefined ? null : (
         <LinkGroupField
           group={group}

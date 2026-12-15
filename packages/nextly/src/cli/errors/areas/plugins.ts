@@ -350,6 +350,53 @@ export const PLUGIN_CODES = defineCodes({
     cause:
       "A plugin was named by something that is neither a name to look up (a short name or a package name, with an optional version) nor a folder, git or web address.",
   },
+  PLUGIN_NOT_A_NEXTLY_PLUGIN: {
+    cause:
+      "`nextly plugins add` was given a package that does not say it is a Nextly plugin: it has neither the `nextly-plugin` keyword nor `nextly` among its peer dependencies.",
+  },
+  PLUGIN_ARCHIVED: {
+    cause:
+      "`nextly plugins add` was given a Labs plugin that has been archived, so it is no longer added to sites.",
+  },
+  PLUGIN_DOES_NOT_FIT: {
+    cause:
+      "The version of a plugin `nextly plugins add` would add does not fit this site: its Nextly versions, its databases, the plugins it requires, or the plugins it can't run beside.",
+  },
+  PLUGIN_NOT_ON_REGISTRY: {
+    cause:
+      "The package registry has no package by the name `nextly plugins add` was given, or no version of it matching the one asked for.",
+  },
+  PLUGIN_REGISTRY_UNREACHABLE: {
+    cause:
+      "`nextly plugins add` could not read the plugin from the package registry, so it could not check that the plugin fits before installing it.",
+  },
+  PLUGIN_ADD_ON_SITE: {
+    cause:
+      "`nextly plugins add` was aimed at a saved site with `--site`. Plugins are added in code, on your machine, and reach a site when it is deployed.",
+  },
+  PLUGIN_ADD_JSON_NEEDS_PLAN: {
+    cause:
+      "`nextly plugins add` was run with `--json` without `--plan` or `--dry-run`. With `--json` it gives the plan as one document and changes nothing.",
+    retired: {
+      why: "`nextly plugins add --json` now applies the plan too, with `--yes`, and writes what it did as one document, with the package manager's output on standard error.",
+    },
+  },
+  PLUGIN_ADD_NEEDS_APPROVAL: {
+    cause:
+      "`nextly plugins add` was run with no one at a terminal to approve the plan, or with `--json`, and without `--yes`, so it changed nothing.",
+  },
+  PLUGIN_HAS_INSTALL_SCRIPT: {
+    cause:
+      "A plugin's own package declares an install script (`preinstall`, `install` or `postinstall`). `nextly plugins add` never runs a plugin's own scripts, so it refuses the plugin before installing anything.",
+  },
+  PLUGIN_DECLARATION_DISAGREES: {
+    cause:
+      "Once installed, a plugin's own definition says something its declaration in package.json does not, so `nextly plugins add` put every project file back and refused it.",
+  },
+  PLUGIN_ADD_FAILED: {
+    cause:
+      "A step of `nextly plugins add` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile.",
+  },
   PLUGIN_DECLARATION_INVALID: {
     cause:
       "The `nextly.plugin` declaration in a package's package.json cannot be read, or names an export that makes no plugin.",
@@ -1046,6 +1093,169 @@ export function pluginNameUnreadable(given: string): CliError {
     what: `"${given}" is not a plugin name Nextly can read.`,
     why: "A plugin is named by its short name, its package name (with a version if you like), or a folder, git or web address. Anything else is refused rather than looked up on npm. Nothing was changed.",
     next: "Name it by its short name (`seo`), by its package name (`@acme/nextly-seo` or `nextly-plugin-seo`, optionally `@1.2.0`), or by its folder, git or web address. An `npm:` alias isn't read.",
+  });
+}
+
+/** `name` at `version`, as a person reads it: `@acme/seo 1.2.0`, or the name alone. */
+const withVersion = (name: string, version: string | undefined): string =>
+  version === undefined ? name : `${name} ${version}`;
+
+/**
+ * A package that does not say it is a Nextly plugin, refused before anything
+ * is installed: a package named like a plugin that is something else is never
+ * added by mistake.
+ */
+export function pluginNotANextlyPlugin(
+  pkg: string,
+  version?: string
+): CliError {
+  return new CliError("PLUGIN_NOT_A_NEXTLY_PLUGIN", {
+    what: `${withVersion(pkg, version)} is not a Nextly plugin.`,
+    why: "A Nextly plugin says so in its package.json, with the `nextly-plugin` keyword or `nextly` among its peer dependencies, and this package has neither. Nothing was installed or changed.",
+    next: "Check the package name. If it is your own plugin, add the `nextly-plugin` keyword to its package.json, then run the command again.",
+  });
+}
+
+/**
+ * The plugin is a Labs plugin that has been archived: it is refused whatever
+ * the version, with the reason it was archived.
+ */
+export function pluginArchived(name: string, reason: string): CliError {
+  return new CliError("PLUGIN_ARCHIVED", {
+    what: `${name} is archived, so it can't be added.`,
+    why: `${reason} Nothing was installed or changed.`,
+    next: "Run `nextly plugins search` for a plugin that does what you need. A site that has it already keeps running; remove it before you upgrade Nextly past the versions it works with.",
+  });
+}
+
+/**
+ * The plugin, at the version that would be added, does not fit this site.
+ * Each reason is named, and the newest earlier version that fits, where one
+ * does, with the command that adds it.
+ */
+export function pluginDoesNotFit(args: {
+  name: string;
+  version: string | undefined;
+  reasons: readonly string[];
+  earlier?: string;
+}): CliError {
+  const { name, version, reasons, earlier } = args;
+  return new CliError("PLUGIN_DOES_NOT_FIT", {
+    what: `${withVersion(name, version)} doesn't fit this site.`,
+    why: `${reasons.join(" ")} Nothing was installed or changed.`,
+    next:
+      earlier === undefined
+        ? "Upgrade Nextly with `nextly upgrade` or change what the reasons name, then run the command again; or ask the plugin's author for a version that fits."
+        : `Version ${earlier} fits this site. Run \`nextly plugins add ${name}@${earlier}\` to add it.`,
+  });
+}
+
+/** The registry has no such package, or no version of it matching the one asked for. */
+export function pluginNotOnRegistry(pkg: string, version?: string): CliError {
+  return new CliError("PLUGIN_NOT_ON_REGISTRY", {
+    what:
+      version === undefined
+        ? `The package registry has no package named "${pkg}".`
+        : `The package registry has no version of "${pkg}" matching "${version}".`,
+    why: "The plugin is read from the registry before anything is installed, so it can be checked first. Nothing was installed or changed.",
+    next:
+      version === undefined
+        ? "Check the package name; a Nextly plugin is named by its short name, such as `seo`, or its full package name."
+        : `Check the version, or run \`nextly plugins add ${pkg}\` for the version that fits this release.`,
+  });
+}
+
+/** The registry could not be read, so the plugin could not be checked before installing it. */
+export function pluginRegistryUnreachable(
+  pkg: string,
+  registry: string,
+  reason: string
+): CliError {
+  return new CliError("PLUGIN_REGISTRY_UNREACHABLE", {
+    what: `"${pkg}" could not be read from the package registry.`,
+    why: `${closed(`The registry at ${registry} could not be reached: ${reason}`)} A plugin is checked before it is installed, and nothing was installed or changed.`,
+    next: `Run the command again once the registry can be reached. To add a package you have installed yourself, run \`nextly plugins add ${pkg} --skip-install\`.`,
+  });
+}
+
+/**
+ * `nextly plugins add` aimed at a saved site: plugins are added in code, on
+ * the person's machine, and reach a site through a deploy.
+ */
+export function pluginAddOnSite(site: string): CliError {
+  return new CliError("PLUGIN_ADD_ON_SITE", {
+    what: `A plugin can't be added on the site "${site}".`,
+    why: "Plugins are added in code: the package, the configuration and the build change together, and a site gets them when it is deployed. Nothing was changed.",
+    next: "Run `nextly plugins add` without `--site` on your machine, commit the change, and deploy it.",
+  });
+}
+
+/**
+ * The plan needs an approval nobody gave: no terminal to ask at, or `--json`,
+ * and no `--yes`. `command` is the one that applies it.
+ */
+export function pluginAddNeedsApproval(
+  name: string,
+  command: string,
+  reason: "no-terminal" | "json"
+): CliError {
+  return new CliError("PLUGIN_ADD_NEEDS_APPROVAL", {
+    what: `The plan to add ${name} was not applied: nobody approved it.`,
+    why: `${
+      reason === "json"
+        ? "With `--json` the command asks nothing."
+        : "There is no terminal to ask at."
+    } Adding a plugin installs code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.`,
+    next: `Read the plan, then run \`${command}\` to apply it.`,
+  });
+}
+
+/** The plugin's own package declares install scripts, which are never run. */
+export function pluginHasInstallScript(
+  name: string,
+  version: string | undefined,
+  scripts: readonly string[]
+): CliError {
+  const named = scripts.map(script => `\`${script}\``).join(", ");
+  return new CliError("PLUGIN_HAS_INSTALL_SCRIPT", {
+    what: `${withVersion(name, version)} declares an install script (${named}).`,
+    why: "Nextly never runs a plugin's own install scripts: what a plugin needs is declared in its package.json and applied by `nextly plugins add`, with a plan first and a way back. Nothing was installed or changed.",
+    next: "Ask the plugin's author to remove the script and declare what it sets up instead; if it is your own plugin, remove it, then run the command again.",
+  });
+}
+
+/** The installed plugin's definition disagrees with its declaration, each difference named. */
+export function pluginDeclarationDisagrees(
+  name: string,
+  differences: readonly string[]
+): CliError {
+  return new CliError("PLUGIN_DECLARATION_DISAGREES", {
+    what: `The declaration of ${name} does not match the plugin's own definition.`,
+    why: `${differences.join(" ")} The plan was made from the declaration, so the plugin was not added. Every project file was put back.`,
+    next: "Tell the plugin's author: its own test suite can run `checkPluginPackageDeclaration` from `@nextlyhq/plugin-sdk` to find the same differences. If it is your own plugin, make the two agree, then run the command again.",
+  });
+}
+
+/** A step of the apply failed: the files were put back, and the step and its reason named. */
+export function pluginAddFailed(args: {
+  name: string;
+  step: string;
+  reason: string;
+  restored: readonly string[];
+  reinstalled: boolean;
+}): CliError {
+  const put =
+    args.restored.length === 0
+      ? "No project file had changed."
+      : `Put back as they were: ${args.restored.join(", ")}.`;
+  return new CliError("PLUGIN_ADD_FAILED", {
+    what: `Adding ${args.name} failed at its ${args.step} step.`,
+    why: `${closed(args.reason)} ${put}${
+      args.reinstalled
+        ? " node_modules was installed again from the restored lockfile."
+        : ""
+    }`,
+    next: "Fix what the reason names, then run the command again.",
   });
 }
 

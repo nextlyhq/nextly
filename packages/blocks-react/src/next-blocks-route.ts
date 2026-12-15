@@ -60,7 +60,7 @@ import {
   entryPathResolver,
 } from "./next-entry-paths";
 import { withFontVersions } from "./next-font-versions";
-import { ownPlugins, routedFormsFor } from "./next-forms";
+import { routedFormsFor } from "./next-forms";
 import { checkedLayoutsProvider } from "./next-layouts";
 import {
   MEDIA_TAG_COLLECTION,
@@ -85,9 +85,11 @@ import {
 import {
   readerFor,
   dataFor,
+  ownPlugins,
   routeMaxQueries,
   siteBlocks,
   siteBoundConfig,
+  siteRenderedConfig,
 } from "./next-readers";
 import { metadataValuesOf, derivePageSeo } from "./next-seo";
 import {
@@ -379,8 +381,11 @@ export function blocksRouteConfig(
   entrySource: EntrySource = "collection"
 ): ContentRouteConfig<ReactElement> {
   // Site-bound blocks and named queries, read through the started instance
-  // where their page builder did not start in this module copy.
-  const config = siteBoundConfig(given);
+  // where their page builder did not start in this module copy. Each page,
+  // its metadata and its list's pages are drawn under `siteRenderedConfig` of
+  // this, read per render once the site has started, so the page builder's
+  // `remotePatterns` and `limits` reach a route that states none of its own.
+  const bound = siteBoundConfig(given);
   const {
     field,
     blocks,
@@ -388,7 +393,9 @@ export function blocksRouteConfig(
     styleContext,
     data,
     blockFallback,
-    limits,
+    // Read per render from `siteRenderedConfig`, where the page builder's
+    // fills a route that states none.
+    limits: _limits,
     metadata,
     // Consumed by the resolvers built below rather than forwarded: passing them
     // on would hand `createContentRoute` options it does not define.
@@ -400,7 +407,7 @@ export function blocksRouteConfig(
     timeZone: _timeZone,
     notFound,
     ...routeConfig
-  } = config;
+  } = bound;
   const missHandler = perRequestNotFound(notFound, isPublic);
   if (data !== undefined && typeof data !== "function") {
     throw new Error(
@@ -412,12 +419,12 @@ export function blocksRouteConfig(
   // Checked when the route is built, not when the first page is requested: a
   // provider of the wrong shape would otherwise surface as stale regions on a
   // cached page, long after the deploy that introduced it.
-  const layoutsProvider = checkedLayoutsProvider(config.layouts);
+  const layoutsProvider = checkedLayoutsProvider(bound.layouts);
   // One resolver object for the route, handed to both the preparation and the
   // renderer: the renderer reuses a preparation only for the very resolver it
   // was made with.
   const resolver = blocks ?? siteBlocks();
-  warnOfUnknownTimeZone(config.timeZone);
+  warnOfUnknownTimeZone(bound.timeZone);
   // A public route reads its images inside the cache, as it reads the rest of
   // the page, within the page's own window; an access-enforced one reads them
   // per request, as it reads the rest.
@@ -453,6 +460,8 @@ export function blocksRouteConfig(
     entry: ContentEntry,
     context: RenderContext
   ): Promise<DerivedPageSeo> {
+    // Under the values the page itself is drawn under.
+    const config = siteRenderedConfig(bound);
     // The page as it is drawn, so its title, description and image
     // come from the entry's own content where a template draws it.
     const document = drawnDocumentOf(entry, field, context, config);
@@ -497,7 +506,7 @@ export function blocksRouteConfig(
       // A later page of the page's list is its own address, so its
       // canonical names it rather than the list's first page.
       listPageSlug(context.slug, context.page),
-      limits,
+      config.limits,
       styleContext,
       config.hostPolicy?.remotePatterns,
       inputs.definitions,
@@ -521,12 +530,12 @@ export function blocksRouteConfig(
     // merged rather than replacing what the caller passed.
     tags: [
       ...(routeConfig.tags ?? []),
-      ...nextlyTags(config.mediaCollection ?? MEDIA_TAG_COLLECTION),
+      ...nextlyTags(bound.mediaCollection ?? MEDIA_TAG_COLLECTION),
       // The media library's, where a site style may draw fonts from it: a
       // font's address names its file's version, so replacing the file
       // expires the page even on a route drawing images from a collection of
       // its own.
-      ...(config.siteStyles === undefined
+      ...(bound.siteStyles === undefined
         ? []
         : nextlyTags(MEDIA_TAG_COLLECTION)),
       ...routeConfig.collections.flatMap(collection => nextlyTags(collection)),
@@ -534,12 +543,12 @@ export function blocksRouteConfig(
       // media collection is above: that read goes through the Direct API and
       // contributes no tag of its own, so a write to the single would otherwise
       // invalidate nothing this page carries.
-      ...(isSiteStylesProvider(config.siteStyles)
-        ? config.siteStyles.singles
+      ...(isSiteStylesProvider(bound.siteStyles)
+        ? bound.siteStyles.singles
         : []
       ).flatMap(slug => nextlySingleTags(slug)),
       // The singles the site's custom CSS is read from, for the same reason.
-      ...(config.customCss?.singles ?? []).flatMap(slug =>
+      ...(bound.customCss?.singles ?? []).flatMap(slug =>
         nextlySingleTags(slug)
       ),
     ],
@@ -561,6 +570,8 @@ export function blocksRouteConfig(
     // terms for comparing days, so the route never serves a page the list's
     // own links do not name, nor refuses one they do.
     listPages: async (entry, context) => {
+      // Under the values the page itself is drawn under.
+      const config = siteRenderedConfig(bound);
       // The page as it is drawn: a list split into pages inside the entry's
       // own content, which a template draws, is the page's list.
       const document = drawnDocumentOf(entry, field, context, config);
@@ -653,6 +664,10 @@ export function blocksRouteConfig(
         : listPagesOf(list.props, counted.matching);
     },
     render: async (entry, context) => {
+      // The page builder's `remotePatterns` and `limits` where the route
+      // states none, read now that the route's entry read has started the
+      // site.
+      const config = siteRenderedConfig(bound);
       // The page as it is drawn: a template's with the entry's own blocks
       // content composed in (`drawnDocumentOf`), fitted below to the
       // components it places once their definitions are read.
@@ -857,7 +872,7 @@ export function blocksRouteConfig(
         styleContext,
         ...customCss,
         blockFallback,
-        limits,
+        limits: config.limits,
         // Spread conditionally: `PageRenderer` distinguishes an absent policy
         // from one present and undefined, and passing the second would state a
         // posture the site never chose.

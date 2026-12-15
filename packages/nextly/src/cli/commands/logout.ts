@@ -28,6 +28,7 @@ import {
 import { withRenewalLock } from "../keychain/renewal-lock";
 import { settingsFolder } from "../local-settings";
 import { signInOrigin } from "../open-address";
+import { siteAddressOf } from "../saved-sites";
 import type { Logger } from "../utils/logger";
 
 import { freshSignIn } from "./login-renew";
@@ -217,7 +218,9 @@ export async function logoutAction(
 ): Promise<void> {
   const context = createContext(command.optsWithGlobals<GlobalOptions>());
   const folder = settingsFolder();
-  await runLogout(site, options, {
+  // A site the project saves may be named by its saved name.
+  const address = await siteAddressOf(site, context.cwd);
+  await runLogout(address, options, {
     fetch: (url, init) => fetch(url, init),
     openStore: () =>
       openSignInStore({ settingsFolder: folder, projectFolder: context.cwd }),

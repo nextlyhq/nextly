@@ -1,3 +1,4 @@
+import { slugToPath } from "nextly/route-path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -56,6 +57,26 @@ describe("escapeXml", () => {
 describe("defaultUrlForEntry", () => {
   it("builds /<collection>/<slug>", () => {
     expect(defaultUrlForEntry({ slug: "hello" }, "posts")).toBe("/posts/hello");
+  });
+
+  it("writes an Urdu address percent-encoded per segment, as the content route serves it", () => {
+    const urdu = "ہمارے-بارے-میں";
+    const loc = defaultUrlForEntry({ slug: `about/${urdu}` }, "pages", "");
+    expect(loc).toBe(
+      "/about/%DB%81%D9%85%D8%A7%D8%B1%DB%92-%D8%A8%D8%A7%D8%B1%DB%92-%D9%85%DB%8C%DA%BA"
+    );
+    // The same string the route's own path names, which links, canonical
+    // tags and redirects use: one serialiser.
+    expect(loc).toBe(slugToPath(`about/${urdu}`));
+  });
+
+  it("writes an address as stored, as the content route matches it", () => {
+    expect(defaultUrlForEntry({ slug: "caf\u00E9" }, "posts")).toBe(
+      "/posts/caf%C3%A9"
+    );
+    expect(defaultUrlForEntry({ slug: "cafe\u0301" }, "posts")).toBe(
+      "/posts/cafe%CC%81"
+    );
   });
 
   it("returns null for a missing or blank slug so the caller skips it", () => {

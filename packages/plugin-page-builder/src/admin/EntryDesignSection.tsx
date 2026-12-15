@@ -1,9 +1,12 @@
 "use client";
 
 /**
- * The Design card of an entry's side panel: which design the entry is shown
- * with on the site, a Preview of it beside the form, and the way to give it a
- * design of its own, edit that design or take it away.
+ * The Design card of an entry's side panel: which of its collection's
+ * templates the entry is shown with on the site, picked here where the
+ * collection has more than one, a Preview of it beside the form, and, for an
+ * entry that has a design of its own from before, the ways to edit it, make
+ * it a template or take it away. Nothing offers an entry a new design of its
+ * own: an entry that should look different picks another template.
  *
  * Declared as a side panel section at the `collection.edit` place, after
  * Status and Publishing, and above the form on a phone (`narrow: "above-form"`), where the
@@ -13,16 +16,20 @@
  * name. It applies to an entry whose collection has pages
  * (`collectionHasPages`: an address in code, the page builder's or the
  * site's own, or a template already) and may have a template, and draws
- * nothing for any other, which leaves no section behind: Categories and
- * Tags get no card, and a collection meant for pages that has neither yet
- * gets its first template from the Pages panel.
+ * nothing for any other, which leaves no section behind. A collection with
+ * no public address and no template, a data-only one such as Categories,
+ * Tags or a form's submissions, gets no card, so nothing here suggests a
+ * template for it.
  *
  * What it shows, from the one read every own-design surface shares:
  *
- * - **Uses the template**: one line, "Design: <template> · Preview · View
- *   page" ("View page" where the entry has a page of its own), with
- *   its ⋯ menu holding the offer to give the entry its own design (a copy of
- *   the published template, said under the offer) and the template to open.
+ * - **Uses the template**: "Shown with: <template>", then "Edit template",
+ *   which opens the template in the builder, "· Preview · View page" ("View
+ *   page" where the entry has a page of its own). Where the collection has
+ *   alternates and the author may update the entry, the template's name is a
+ *   picker listing the default first ("Jobs (default)") and then the
+ *   alternates by name; a pick is saved at once, and the site draws the
+ *   entry with it while it is published, else with the default.
  * - **No address**: the template is published, but the page builder serves
  *   the collection nowhere (no address in code nor on the template) and the
  *   site declares no page of its own, so no entry is a page yet. The card
@@ -35,20 +42,29 @@
  *   so a removal the site would refuse is said before it is offered; the
  *   confirmed removal is judged again by the server.
  * - **Own design, published**: visitors see it; the same actions.
+ *   Either own design state offers "Make it a template" to someone who may
+ *   make templates: the design becomes a named alternate of the collection,
+ *   which the entry then picks, so the site draws it as before.
  * - **No template yet**: "Design: none yet", what a collection template is,
  *   in one line and a small picture ending at the collection's address, and
  *   "Design how each post looks" where the author may create one, which
  *   opens the dialog the first template is made from
  *   (`TemplateCreateDialog`), previewing this entry once made.
- * - **Template not published yet**: "Design: <template>" with a Draft
- *   pill, that the collection's entries follow it once it is published, and
- *   the template to open. The entry is not a page on the site yet, so there
- *   is nothing to preview.
+ * - **Template not published yet**: the same "Shown with: <template>" and
+ *   "Edit template", with a Draft pill, and that the collection's entries
+ *   follow it once it is published. The entry is not a page on the site
+ *   yet, so there is nothing to preview.
  * - **Shown by the site's own page**: no published template, but the site
  *   declares where the collection's entries are shown and the page builder
  *   has no address for them, so the site's own route shows the entry. The
  *   card says so, with the entry's address linked, and still offers the
  *   template, which is the way to design the entries here instead.
+ *
+ * Both template states draw their line with {@link ShownWithLine}, the one
+ * place the template is named, picked and opened from while it draws, or
+ * will draw, the entry. Where the site's own page shows the entry instead, the card
+ * keeps "Open the … template", since saying the entry is shown with the
+ * template would be untrue there.
  *
  * Preview is the editor's own: beside the form where the editor offers that,
  * which folds this panel as the document bar's Preview does, and otherwise in
@@ -82,10 +98,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   toast,
 } from "@nextlyhq/ui";
 import {
@@ -93,12 +112,13 @@ import {
   Eye,
   LayoutTemplate,
   MapPin,
-  MoreHorizontal,
   Plus,
+  Shapes,
   TriangleAlert,
 } from "lucide-react";
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -114,7 +134,12 @@ import {
 } from "../templates/template-actions-contract";
 
 import { DESTRUCTIVE_CONFIRM_CLASS } from "./destructive-confirm";
-import { DryRunVerdictWords, useDryRunVerdict } from "./dry-run-verdict";
+import {
+  DryRunVerdictWords,
+  useDryRunVerdict,
+  type DryRunVerdict,
+  type DryRunWords,
+} from "./dry-run-verdict";
 import {
   rememberEntry,
   templatePreviewStore,
@@ -126,11 +151,14 @@ import {
   entryHref,
   OWN_DESIGN_WORDS as WORDS,
   openInAdmin,
+  pickableTemplates,
+  pickedTemplateOf,
   reasonOf,
   runTemplateAction,
   useEntryDesign,
   type EntryDesignItem,
   type EntryDesignsResponse,
+  type PickableTemplate,
 } from "./entry-designs-client";
 import { OwnDesignPill } from "./OwnDesignPill";
 import { routingAnswerOf } from "./TemplateAddressField";
@@ -259,6 +287,7 @@ export function EntryDesignSection({
           collection={collectionSlug}
           entryId={entryId}
           held={held}
+          onChanged={refresh}
         />
       );
     case "served-by-site":
@@ -364,38 +393,6 @@ function PreviewButton({ show }: { show: () => void }): JSX.Element {
 const HELD_REASON = "This document's changes are on hold.";
 
 /**
- * The offer to give the entry its own design, a copy of the template: what
- * pressing it runs, and whether it is running.
- */
-function useGiveOwnDesign({
-  collection,
-  entryId,
-  template,
-  onChanged,
-}: {
-  collection: string;
-  entryId: string;
-  template: string;
-  onChanged: () => void;
-}): { busy: boolean; give: () => void } {
-  const [busy, setBusy] = useState(false);
-  const give = (): void => {
-    setBusy(true);
-    runTemplateAction({ kind: "give-entry-design", collection, entry: entryId })
-      .then(
-        () => {
-          toast.success(WORDS.givenToast(template));
-          onChanged();
-        },
-        (error: unknown) =>
-          toast.error(reasonOf(error, "The own design couldn't be created."))
-      )
-      .finally(() => setBusy(false));
-  };
-  return { busy, give };
-}
-
-/**
  * What the card says while the collection has no address: no entry is a
  * page yet, and "Set the address" to someone who may manage template
  * routing, or who can to anyone else. Asked of the routing read only here,
@@ -482,10 +479,231 @@ function followEntryPage(
 }
 
 /**
- * The card while the entry follows its collection's template: one line,
- * "Design: Post template · Preview · View page", its other actions in its ⋯
- * menu. "View page" only where the entry has a page of its own.
- * Without an address it keeps saying no entry is a page yet, under the line.
+ * What names the template the entry is shown with and opens it: "Shown with:
+ * <template>" as the card's heading, a Draft pill after the name while it is
+ * not published and `trailing` at its end, then a row that starts with "Edit
+ * template" and goes on with `children` (Preview and View page, where the
+ * card offers them). The template is the one the entry picked, else the
+ * collection's default. Where the collection has alternates and the author
+ * may update the entry, the name is the picker ({@link TemplatePicker});
+ * otherwise it is plain text. The name wraps rather than being cut: the side
+ * panel is narrow, and the name is what the line is for.
+ */
+function ShownWithLine({
+  answer,
+  collection,
+  entryId,
+  held,
+  onChanged,
+  trailing = null,
+  children = null,
+}: {
+  answer: EntryDesignsResponse;
+  collection: string;
+  entryId: string;
+  held: boolean;
+  onChanged: () => void;
+  trailing?: ReactNode;
+  children?: ReactNode;
+}): JSX.Element | null {
+  const openTemplate = useTemplateOpener(answer, entryId);
+  const template = pickedTemplateOf(answer, entryId);
+  if (template === null) return null;
+  const listed = pickableTemplates(answer);
+  const fallback = listed[0];
+  const picker = answer.meta.mayPick && listed.length > 1;
+  return (
+    <>
+      <div className="flex min-w-0 items-center gap-1.5 text-sm">
+        <h4 className="min-w-0 break-words leading-snug">
+          <span className="text-muted-foreground">{WORDS.shownWith}</span>{" "}
+          {picker ? null : (
+            <span className="font-semibold">{template.title}</span>
+          )}
+        </h4>
+        {picker ? (
+          <TemplatePicker
+            templates={listed}
+            picked={template}
+            collection={collection}
+            entryId={entryId}
+            held={held}
+            onChanged={onChanged}
+          />
+        ) : null}
+        {template.status === "published" ? null : (
+          <span className="shrink-0 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            {WORDS.draft}
+          </span>
+        )}
+        {trailing}
+      </div>
+      <div className="flex min-w-0 items-center gap-1.5 text-sm">
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="h-auto shrink-0 px-0"
+          onClick={() => openTemplate(template.id)}
+        >
+          {WORDS.editTemplate}
+        </Button>
+        {children}
+      </div>
+      {!template.isDefault &&
+      template.status !== "published" &&
+      fallback?.status === "published" ? (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {WORDS.pickedUnpublished(template.title, fallback.title)}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** The picker's value for the default, which is picked as no alternate. */
+const DEFAULT_PICK = "__default";
+
+/**
+ * The picker of the entry's template, in place of its name: the default
+ * first, named "(default)", then the alternates by name. A pick is saved at
+ * once, as the server's own pick action, and the card reads again; a
+ * refusal is said and the picker keeps what is stored. Held, like every
+ * other write of the card, while the document's changes are.
+ */
+function TemplatePicker({
+  templates,
+  picked,
+  collection,
+  entryId,
+  held,
+  onChanged,
+}: {
+  templates: readonly PickableTemplate[];
+  picked: PickableTemplate;
+  collection: string;
+  entryId: string;
+  held: boolean;
+  onChanged: () => void;
+}): JSX.Element {
+  const [saving, setSaving] = useState<string | null>(null);
+  const valueOf = (template: PickableTemplate): string =>
+    template.isDefault ? DEFAULT_PICK : template.id;
+  const pick = (value: string): void => {
+    const chosen = templates.find(template => valueOf(template) === value);
+    if (chosen === undefined || value === valueOf(picked)) return;
+    setSaving(value);
+    runTemplateAction({
+      kind: "pick-entry-template",
+      collection,
+      entry: entryId,
+      template: chosen.isDefault ? null : chosen.id,
+    })
+      .then(
+        () => {
+          toast.success(WORDS.pickedToast(chosen.title));
+          onChanged();
+        },
+        (error: unknown) => toast.error(reasonOf(error, WORDS.pickFailed))
+      )
+      .finally(() => setSaving(null));
+  };
+  return (
+    <Select
+      value={saving ?? valueOf(picked)}
+      onValueChange={pick}
+      disabled={held || saving !== null}
+    >
+      <SelectTrigger
+        aria-label={WORDS.pickLabel}
+        {...(held ? { title: HELD_REASON } : {})}
+        className="h-7 w-auto min-w-0 max-w-full gap-1 px-2 text-sm font-semibold"
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {templates.map(template => (
+          <SelectItem key={template.id} value={valueOf(template)}>
+            {template.isDefault
+              ? WORDS.defaultOption(template.title)
+              : template.title}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/**
+ * "· Preview · View page" after Edit template: the editor's own preview
+ * where it offers one, and the entry's own page on the site where it has
+ * one, each after its separator, so nothing is left dangling where either
+ * is missing.
+ */
+function PreviewAndPage({
+  collection,
+  entryId,
+  page,
+  singular,
+}: {
+  collection: string;
+  entryId: string;
+  /** The entry's own page on the site, or null where it has none. */
+  page: string | null;
+  singular: string;
+}): JSX.Element {
+  const showPreview = usePreviewOpener();
+  const dot = (
+    <span aria-hidden="true" className="text-muted-foreground">
+      ·
+    </span>
+  );
+  return (
+    <>
+      {showPreview === null ? null : (
+        <>
+          {dot}
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-auto shrink-0 px-0"
+            onClick={showPreview}
+          >
+            {WORDS.preview}
+          </Button>
+        </>
+      )}
+      {page === null ? null : (
+        <>
+          {dot}
+          <a
+            href={page}
+            target="_blank"
+            rel="noreferrer"
+            onClick={event => {
+              // A tab opened now, while the press is the browser's to allow;
+              // where it is refused, the link opens its own address instead.
+              const tab = window.open("", "_blank");
+              if (tab === null) return;
+              event.preventDefault();
+              followEntryPage(tab, collection, entryId, singular);
+            }}
+            className="shrink-0 rounded-sm font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {WORDS.viewPage}
+          </a>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * The card while the entry follows one of its collection's templates: the
+ * {@link ShownWithLine}, its row going on with "Preview · View page" ("View
+ * page" only where the entry has a page of its own). Without an address it
+ * says under them that no entry is a page yet.
  */
 function UsesTemplate({
   answer,
@@ -503,109 +721,23 @@ function UsesTemplate({
   /** The collection has no address, so no entry is a page yet. */
   noAddress: boolean;
 }): JSX.Element {
-  const showPreview = usePreviewOpener();
-  const openTemplate = useTemplateOpener(answer, entryId);
   const { meta } = answer;
-  const template = meta.template;
-  const title = template?.title ?? "";
-  const heading = WORDS.heading(title);
-  const giving = useGiveOwnDesign({
-    collection,
-    entryId,
-    template: title,
-    onChanged,
-  });
-  const offersGive = meta.mayGiveDesign;
   return (
     <DesignCard>
-      <div className="flex min-w-0 items-center gap-1.5 text-sm">
-        <h4 className="min-w-0 truncate font-semibold" title={heading}>
-          {heading}
-        </h4>
-        {showPreview === null ? null : (
-          <>
-            <span aria-hidden="true" className="text-muted-foreground">
-              ·
-            </span>
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              className="h-auto shrink-0 px-0"
-              onClick={showPreview}
-            >
-              {WORDS.preview}
-            </Button>
-          </>
-        )}
-        {/* The entry's own page on the site, where it has one. */}
-        {noAddress || meta.entryPage === null ? null : (
-          <>
-            <span aria-hidden="true" className="text-muted-foreground">
-              ·
-            </span>
-            <a
-              href={meta.entryPage}
-              target="_blank"
-              rel="noreferrer"
-              onClick={event => {
-                // A tab opened now, while the press is the browser's to allow;
-                // where it is refused, the link opens its own address instead.
-                const tab = window.open("", "_blank");
-                if (tab === null) return;
-                event.preventDefault();
-                followEntryPage(tab, collection, entryId, meta.names.singular);
-              }}
-              className="shrink-0 rounded-sm font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {WORDS.viewPage}
-            </a>
-          </>
-        )}
-        {offersGive || template !== null ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="ml-auto h-6 w-6 shrink-0"
-                aria-label={WORDS.moreActions}
-              >
-                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {offersGive ? (
-                <DropdownMenuItem
-                  disabled={giving.busy || held}
-                  {...(held ? { title: HELD_REASON } : {})}
-                  onSelect={giving.give}
-                >
-                  <Brush className="h-4 w-4 self-start" aria-hidden="true" />
-                  {/* What the copy means, said where it is offered. */}
-                  <span className="flex flex-col gap-0.5">
-                    <span>
-                      {giving.busy
-                        ? WORDS.giving
-                        : WORDS.give(meta.names.singular)}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {WORDS.givenNote}
-                    </span>
-                  </span>
-                </DropdownMenuItem>
-              ) : null}
-              {template === null ? null : (
-                <DropdownMenuItem onSelect={() => openTemplate(template.id)}>
-                  <LayoutTemplate className="h-4 w-4" aria-hidden="true" />
-                  {WORDS.openTemplate(title)}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-      </div>
+      <ShownWithLine
+        answer={answer}
+        collection={collection}
+        entryId={entryId}
+        held={held}
+        onChanged={onChanged}
+      >
+        <PreviewAndPage
+          collection={collection}
+          entryId={entryId}
+          page={noAddress ? null : meta.entryPage}
+          singular={meta.names.singular}
+        />
+      </ShownWithLine>
       {noAddress ? <NoAddressSays answer={answer} /> : null}
     </DesignCard>
   );
@@ -788,6 +920,14 @@ function OwnDesign({
       <p className="text-xs text-muted-foreground">
         {WORDS.goesWithEntry(meta.names.singular)}
       </p>
+      <MakeItATemplate
+        answer={answer}
+        collection={collection}
+        entryId={entryId}
+        design={design}
+        held={held}
+        onChanged={onChanged}
+      />
       <AlertDialog
         open={confirming}
         onOpenChange={next => {
@@ -803,29 +943,15 @@ function OwnDesign({
               {WORDS.removeSays(design.title, template, meta.names.plural)}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <DryRunVerdictWords
+          <CheckedNotes
             verdict={verdict}
             words={{
               judging: WORDS.removeJudging,
               refused: WORDS.removeRefused,
             }}
+            onRetry={() => setAttempt(attempt + 1)}
+            refusal={refusal}
           />
-          {verdict.kind === "failed" ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="self-start"
-              onClick={() => setAttempt(attempt + 1)}
-            >
-              {WORDS.retry}
-            </Button>
-          ) : null}
-          {refusal === null ? null : (
-            <Alert variant="destructive">
-              <AlertDescription>{refusal}</AlertDescription>
-            </Alert>
-          )}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={removing}>
               {WORDS.keep}
@@ -854,11 +980,13 @@ function NoPublishedTemplate({
   collection,
   entryId,
   held,
+  onChanged,
 }: {
   answer: EntryDesignsResponse;
   collection: string;
   entryId: string;
   held: boolean;
+  onChanged: () => void;
 }): JSX.Element {
   const { meta } = answer;
   // With no template at all, the card explains what one is; a draft one
@@ -883,24 +1011,20 @@ function NoPublishedTemplate({
     );
   }
 
-  // A draft template: named, marked Draft, with what publishing it does.
+  // A draft template: the same line, marked Draft, with what publishing it
+  // does.
   return (
     <DesignCard>
-      <div className="flex min-w-0 items-center gap-2">
-        <CardHeading>{WORDS.heading(meta.template.title)}</CardHeading>
-        <span className="shrink-0 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-          {WORDS.draft}
-        </span>
-      </div>
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        {WORDS.followOncePublished(meta.names.plural)}
-      </p>
-      <TemplateOffer
+      <ShownWithLine
         answer={answer}
         collection={collection}
         entryId={entryId}
         held={held}
+        onChanged={onChanged}
       />
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {WORDS.followOncePublished(meta.names.plural)}
+      </p>
     </DesignCard>
   );
 }
@@ -1030,6 +1154,223 @@ function TemplateOffer({
           previewEntry: entryId,
         }}
       />
+    </>
+  );
+}
+
+/**
+ * "Make it a template" on an own design's card: what it does, said under the
+ * offer, and a confirmation asking the template's name, the entry's title
+ * to start with. The confirmation runs the action as a dry run for each name
+ * a moment after typing stops, so a name the collection's templates already
+ * have, or a design the site would not turn, is said before it is offered;
+ * the confirmed action is judged again by the server.
+ */
+function MakeItATemplate({
+  answer,
+  collection,
+  entryId,
+  design,
+  held,
+  onChanged,
+}: {
+  answer: EntryDesignsResponse;
+  collection: string;
+  entryId: string;
+  design: EntryDesignItem;
+  held: boolean;
+  onChanged: () => void;
+}): JSX.Element | null {
+  const { names, mayMakeTemplate, template } = answer.meta;
+  const [open, setOpen] = useState(false);
+  // Offered to someone who may make templates, where there is a default
+  // for the new template to be an alternate to.
+  if (!mayMakeTemplate || template === null) return null;
+  return (
+    <div className="flex flex-col gap-1 border-t border-border pt-2.5">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={OFFER_BUTTON_CLASS}
+        disabled={held}
+        {...(held ? { title: HELD_REASON } : {})}
+        onClick={() => setOpen(true)}
+      >
+        <Shapes className="h-4 w-4" aria-hidden="true" />
+        {WORDS.makeTemplate}
+      </Button>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {WORDS.makeTemplateSays(names.singular, names.plural)}
+      </p>
+      {/* Mounted only while open, so each opening starts from the design's
+        own name and asks the site afresh. */}
+      {open ? (
+        <MakeTemplateDialog
+          names={names}
+          collection={collection}
+          entryId={entryId}
+          title={design.title}
+          held={held}
+          onClose={() => setOpen(false)}
+          onChanged={onChanged}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The confirmation "Make it a template" opens: the template's name, the
+ * design's title to start with, judged by a dry run a moment after typing
+ * stops, and the action, judged again by the server when confirmed.
+ */
+function MakeTemplateDialog({
+  names,
+  collection,
+  entryId,
+  title,
+  held,
+  onClose,
+  onChanged,
+}: {
+  names: EntryDesignsResponse["meta"]["names"];
+  collection: string;
+  entryId: string;
+  title: string;
+  held: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+}): JSX.Element {
+  const nameId = useId();
+  const [name, setName] = useState(title);
+  const [asked, setAsked] = useState(title);
+  const [making, setMaking] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // The name asked about settles a moment after typing stops, so the dry
+  // run is not asked once per key.
+  useEffect(() => {
+    const timer = setTimeout(() => setAsked(name.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [name]);
+  const action = useMemo<TemplateAction | null>(
+    () =>
+      asked === ""
+        ? null
+        : {
+            kind: "make-entry-design-a-template",
+            collection,
+            entry: entryId,
+            title: asked,
+          },
+    [asked, collection, entryId]
+  );
+  const verdict = useDryRunVerdict(action, attempt, WORDS.makeJudgeFailed);
+  const settled = asked === name.trim();
+
+  const confirm = (): void => {
+    if (action === null) return;
+    setMaking(true);
+    setRefusal(null);
+    runTemplateAction(action)
+      .then(
+        () => {
+          toast.success(WORDS.madeToast(asked));
+          onClose();
+          onChanged();
+        },
+        (error: unknown) => setRefusal(reasonOf(error, WORDS.makeFailed))
+      )
+      .finally(() => setMaking(false));
+  };
+
+  return (
+    <AlertDialog
+      open
+      onOpenChange={next => {
+        if (!next && !making) onClose();
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{WORDS.makeTitle}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {WORDS.makeSays(names.singular, names.plural)}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={nameId}>{WORDS.makeName}</Label>
+          <Input
+            id={nameId}
+            value={name}
+            maxLength={255}
+            disabled={making}
+            onChange={event => setName(event.target.value)}
+          />
+        </div>
+        {settled ? (
+          <CheckedNotes
+            verdict={verdict}
+            words={{ judging: WORDS.makeJudging, refused: WORDS.makeRefused }}
+            onRetry={() => setAttempt(attempt + 1)}
+            refusal={refusal}
+          />
+        ) : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={making}>
+            {WORDS.cancel}
+          </AlertDialogCancel>
+          <Button
+            type="button"
+            // Offered only once the dry run says the site would accept this
+            // name, and never while the document's changes are held.
+            disabled={making || held || !settled || verdict.kind !== "allowed"}
+            onClick={confirm}
+          >
+            {making ? WORDS.making : WORDS.makeConfirm}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/**
+ * What a confirmation checked first says above its buttons: the dry run's
+ * verdict in the site's words, Retry where it could not be asked, and a
+ * refusal the confirmed action met after it.
+ */
+function CheckedNotes({
+  verdict,
+  words,
+  onRetry,
+  refusal,
+}: {
+  verdict: DryRunVerdict;
+  words: DryRunWords;
+  onRetry: () => void;
+  refusal: string | null;
+}): JSX.Element {
+  return (
+    <>
+      <DryRunVerdictWords verdict={verdict} words={words} />
+      {verdict.kind === "failed" ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="self-start"
+          onClick={onRetry}
+        >
+          {WORDS.retry}
+        </Button>
+      ) : null}
+      {refusal === null ? null : (
+        <Alert variant="destructive">
+          <AlertDescription>{refusal}</AlertDescription>
+        </Alert>
+      )}
     </>
   );
 }

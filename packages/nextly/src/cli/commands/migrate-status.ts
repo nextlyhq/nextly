@@ -85,6 +85,7 @@ import {
   readSchemaLockState,
   type SchemaLockReading,
 } from "../../domains/schema/pipeline/schema-lock";
+import { reportedSchemaVersion } from "../../domains/schema/schema-version";
 import { describeError } from "../../errors/index";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import type {
@@ -265,6 +266,11 @@ interface MigrateStatusResult {
   registryError?: string;
   /** The old Schema Builder files in the folder, which every reader ignores. */
   ignoredOldBuilderFiles: string[];
+  /**
+   * The database's schema version (`reportedSchemaVersion`): the newest app
+   * migration its stored version names, or null where it names none.
+   */
+  schemaVersion: string | null;
   /** With `--check`: each migration out of step here, and why; none when in step. */
   outOfStep?: OutOfStep[];
   summary: {
@@ -516,6 +522,12 @@ export async function runMigrateStatus(
       dialect
     );
 
+    const schemaVersion = await statusSchemaVersion(
+      adapter as unknown as DrizzleAdapter,
+      dialect,
+      logger
+    );
+
     const { registry, registryError } = await compareRegistry(
       adapter as unknown as DrizzleAdapter,
       dialect,
@@ -541,6 +553,7 @@ export async function runMigrateStatus(
       registry,
       ...(registryError !== undefined ? { registryError } : {}),
       ignoredOldBuilderFiles,
+      schemaVersion,
       ...(options.check === true ? { outOfStep } : {}),
       summary: summaryOf(migrationStatuses, pendingCollections),
     });
@@ -548,6 +561,33 @@ export async function runMigrateStatus(
     if (outOfStep.length > 0) process.exitCode = 2;
   } finally {
     await adapter.disconnect();
+  }
+}
+
+/** The schema version's line of the status, as text. */
+function displaySchemaVersion(
+  version: string | null,
+  context: CommandContext
+): void {
+  context.logger.keyValue("Schema version", version ?? "none stored");
+}
+
+/**
+ * The database's schema version as the status reports it, by the one reading
+ * a site's command door answers with too (`reportedSchemaVersion`). A
+ * database `nextly migrate` has not prepared has no table to read it from:
+ * that reads as none stored, as the version of a database never migrated.
+ */
+async function statusSchemaVersion(
+  adapter: DrizzleAdapter,
+  dialect: SupportedDialect,
+  logger: CommandContext["logger"]
+): Promise<string | null> {
+  try {
+    return await reportedSchemaVersion(adapter.getDrizzle(), dialect);
+  } catch (error) {
+    logger.debug(`Schema version not read: ${describeError(error)}`);
+    return null;
   }
 }
 
@@ -611,6 +651,7 @@ function printReport(
     console.log(JSON.stringify(result, null, 2));
     return;
   }
+  displaySchemaVersion(result.schemaVersion, context);
   displayStatus(result.migrations, result.collections, result.summary, context);
   displayFailedRollbacks(result.failedRollbacks, context);
   displayRegistryDisagreements(result.registry, result.registryError, context);

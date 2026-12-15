@@ -8,6 +8,12 @@
  *
  * @module default-layout/store
  */
+import {
+  PAGE_PARTS,
+  sitePartDefaults,
+  type PagePart,
+  type StoredSiteParts,
+} from "@nextlyhq/blocks-engine";
 import type { Nextly } from "nextly";
 
 import type { ActionBy } from "../component-actions-contract";
@@ -17,6 +23,7 @@ import {
   withVersionFrom,
 } from "../document-version";
 
+import { SITE_PART_FIELDS } from "./part-fields";
 import { DEFAULT_LAYOUT_WRITE_CONTEXT } from "./settings-single";
 
 /**
@@ -53,6 +60,12 @@ export interface LayoutSettings {
    * existed.
    */
   readonly defaultLayoutChangedBy: string | null;
+  /**
+   * The site's default header and footer as stored, each a component id or
+   * None; a part with neither has not been chosen yet. Read into the default
+   * each part draws by `sitePartDefaults`.
+   */
+  readonly parts: StoredSiteParts;
   /**
    * The settings document's version as read, which a write made from this
    * read sends back; absent when the document was never stored.
@@ -118,9 +131,26 @@ export async function readLayoutSettings(
       doc.defaultLayoutChangedBy !== ""
         ? doc.defaultLayoutChangedBy
         : null,
+    parts: storedSiteParts(doc),
     rev: documentVersionOf(doc),
   };
 }
+
+/** The site's stored part defaults, read off the settings document. */
+function storedSiteParts(doc: Record<string, unknown> | null): StoredSiteParts {
+  const { header, footer } = SITE_PART_FIELDS;
+  return {
+    defaultHeader: relationId(doc?.[header.component]),
+    noDefaultHeader: doc?.[header.none] === true,
+    defaultFooter: relationId(doc?.[footer.component]),
+    noDefaultFooter: doc?.[footer.none] === true,
+  };
+}
+
+/** A field the settings Single stores a part default in. */
+type SitePartField = (typeof SITE_PART_FIELDS)[keyof typeof SITE_PART_FIELDS][
+  | "component"
+  | "none"];
 
 /**
  * Write the settings Single, with the marker its guard admits.
@@ -141,7 +171,7 @@ export async function writeLayoutSettings(
     defaultLayout?: string | null;
     seededLayout?: string | null;
     defaultLayoutChangedBy?: string | null;
-  }
+  } & Partial<Record<SitePartField, string | boolean | null>>
 ): Promise<void> {
   await nextly.updateSingle({
     slug: slugs.settings,
@@ -152,6 +182,62 @@ export async function writeLayoutSettings(
     overrideAccess: true,
     context: { ...DEFAULT_LAYOUT_WRITE_CONTEXT },
   });
+}
+
+/**
+ * The site's defaults as one string, for a cached judgement that depends on
+ * what pages following the site draw: the default set and each part's own
+ * default, read by `sitePartDefaults`, the reading the page route draws from,
+ * so the string changes exactly when what a part's default names does.
+ */
+export function defaultsFingerprint(settings: LayoutSettings): string {
+  const own = sitePartDefaults(settings.parts, null);
+  return [
+    `default:${settings.defaultLayout ?? ""}`,
+    ...PAGE_PARTS.map(part => {
+      const chosen = own[part];
+      return `${part}:${chosen === null ? "" : chosen.kind === "none" ? "none" : chosen.id}`;
+    }),
+  ].join("|");
+}
+
+/** What the site's default for one part is set to: a component, or None. */
+export type SitePartValue =
+  | { readonly kind: "component"; readonly id: string }
+  | { readonly kind: "none" };
+
+/**
+ * The settings fields one part's default is stored in, for `value`: both
+ * together, so a part never names a component and None at once. `null`
+ * clears both, the part left to the default set.
+ */
+export function sitePartFields(
+  part: PagePart,
+  value: SitePartValue | null
+): Partial<Record<SitePartField, string | boolean | null>> {
+  const fields = SITE_PART_FIELDS[part];
+  return {
+    [fields.component]: value?.kind === "component" ? value.id : null,
+    [fields.none]: value?.kind === "none",
+  };
+}
+
+/**
+ * Set the site's default for `part`, through the one marked write.
+ *
+ * Both of the part's fields are written together, so a part is never left
+ * naming a component and None at once. `from` is the read the choice was
+ * made on, as for {@link writeLayoutSettings}. Who may choose it, and whether
+ * the component may be chosen, is the caller's to check first.
+ */
+export async function writeSitePartDefault(
+  nextly: Pick<DefaultLayoutDirectApi, "updateSingle">,
+  slugs: DefaultLayoutSlugs,
+  from: LayoutSettings | "overwrite",
+  part: PagePart,
+  value: SitePartValue
+): Promise<void> {
+  await writeLayoutSettings(nextly, slugs, from, sitePartFields(part, value));
 }
 
 /**

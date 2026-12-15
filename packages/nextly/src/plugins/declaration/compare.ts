@@ -7,10 +7,9 @@
  * `checkPluginPackageDeclaration`, and each difference is named.
  *
  * Only what the definition can say is compared. The databases, companion
- * packages, env vars, files, the live switch, the content a plugin reads and
- * writes, its public addresses and the steps before removing it have no
- * counterpart in a definition, so the declaration is the only place they are
- * said.
+ * packages, env vars, files, the content a plugin reads and writes, its
+ * public addresses and the steps before removing it have no counterpart in a
+ * definition, so the declaration is the only place they are said.
  *
  * @module plugins/declaration/compare
  */
@@ -18,8 +17,16 @@ import { isContentTypeScope } from "../content-type-scope";
 import { pluginCollectionSlugs } from "../plugin-admin-meta";
 import type { PluginDefinition } from "../plugin-context";
 import { manifestSummary } from "../plugin-introspection";
+import { resolvedPagePlace } from "../plugin-landing";
+import { pluginAdminSlug } from "../plugin-slug";
+import { hostMatches, outboundEntry } from "../runtime/address-rules";
+import { DEFAULT_TIMEOUT_SECONDS } from "../runtime/outbound-timeout";
 
-import type { PluginContentTarget, PluginPackageDeclaration } from "./format";
+import type {
+  PluginContentTarget,
+  PluginPackageAdmin,
+  PluginPackageDeclaration,
+} from "./format";
 
 /** @experimental Which part of a declaration disagrees with the definition. */
 export type PluginDeclarationDifferenceKind =
@@ -34,11 +41,28 @@ export type PluginDeclarationDifferenceKind =
   | "steps"
   | "commands"
   | "agent-tools"
-  | "sends-email";
+  | "sends-email"
+  | "admin-pages"
+  | "main-page"
+  | "settings-page"
+  | "setup-page"
+  | "icon"
+  | "tint";
+
+/**
+ * @experimental Which way the plugin's code differs from its declaration:
+ * `more` where the definition reaches or does something the declaration does
+ * not say (a host, a table, a step), `less` where the declaration says
+ * something the definition does not reach or do, and `other` where the two
+ * say different things neither of which holds the other (a range, a reason,
+ * a page's place).
+ */
+export type PluginDeclarationDifferenceDirection = "more" | "less" | "other";
 
 /** @experimental One way a declaration and a definition disagree, in plain words. */
 export interface PluginDeclarationDifference {
   kind: PluginDeclarationDifferenceKind;
+  direction: PluginDeclarationDifferenceDirection;
   message: string;
 }
 
@@ -80,12 +104,14 @@ function compareNames(
   if (missing.length > 0) {
     differences.push({
       kind,
+      direction: "more",
       message: `The plugin's definition has the ${noun} ${quotedList(missing)}, which the declaration does not list.`,
     });
   }
   if (extra.length > 0) {
     differences.push({
       kind,
+      direction: "less",
       message: `The declaration lists the ${noun} ${quotedList(extra)}, which the plugin's definition does not have.`,
     });
   }
@@ -131,6 +157,7 @@ function compareRanges(
     if (said !== undefined && said.trim() !== rangeText(range)) {
       differences.push({
         kind,
+        direction: "other",
         message: `The declaration's ${declaredUnder} gives "${name}" the range "${said}", and the definition's ${definedUnder} gives it ${quotedRange(range)}.`,
       });
     }
@@ -178,11 +205,109 @@ function compareFlag(
   return [
     {
       kind: "access",
+      direction: defined ? "more" : "less",
       message: defined
         ? `The plugin's definition ${what} (${where}), and the declaration's access does not say so.`
         : `The declaration's access says the plugin ${what}, and its definition does not (${where}).`,
     },
   ];
+}
+
+/**
+ * Whether the definition and the declaration give outbound requests the same
+ * time limit, each read as the default when it says none. A raised limit is
+ * reach, as a host is, so a definition that raises it without the
+ * declaration saying so is named the way a host only it calls is.
+ *
+ * A definition with no `capabilities.net` has no outbound requests to limit,
+ * so it is not described as giving them the default: a declaration naming a
+ * limit is told the definition has no outbound access instead.
+ */
+function compareTimeout(
+  declared: number | undefined,
+  defined: number | undefined,
+  definitionHasNet: boolean
+): PluginDeclarationDifference[] {
+  if (!definitionHasNet) {
+    if (declared === undefined) return [];
+    return [
+      {
+        kind: "access",
+        direction: "less",
+        message: `The declaration's access gives each outbound request ${declared} seconds, and the plugin's definition has no outbound access (capabilities.net).`,
+      },
+    ];
+  }
+  const said = declared ?? DEFAULT_TIMEOUT_SECONDS;
+  const given = defined ?? DEFAULT_TIMEOUT_SECONDS;
+  if (said === given) return [];
+  return [
+    {
+      kind: "access",
+      // A longer limit holds a request open longer: more reach.
+      direction: given > said ? "more" : "less",
+      message: `The plugin's definition gives each outbound request ${given} seconds (capabilities.net.timeoutSeconds), and the declaration's access gives it ${said}.`,
+    },
+  ];
+}
+
+/**
+ * Whether the outbound entry `wide` allows everything `narrow` does: the same
+ * port, and a host `wide`'s pattern matches as the runtime matches a request's
+ * host (`hostMatches`), so a wildcard covers a host or a narrower wildcard
+ * under it, and an exact host covers only itself.
+ */
+function outboundCovers(wide: string, narrow: string): boolean {
+  const outer = outboundEntry(wide);
+  const inner = outboundEntry(narrow);
+  return outer.port === inner.port && hostMatches(inner.pattern, outer.pattern);
+}
+
+/**
+ * The differences in the hosts the plugin may call, judged by what each entry
+ * allows: a host the definition calls that no declared entry allows is more;
+ * one a declared entry allows without naming it (a host under a declared
+ * wildcard) is less; a declared entry that allows nothing the definition
+ * calls is less.
+ */
+function compareOutbound(
+  declared: readonly string[],
+  defined: readonly string[]
+): PluginDeclarationDifference[] {
+  const listed = new Set(declared);
+  const unlisted = defined.filter(entry => !listed.has(entry));
+  const allowed = unlisted.filter(entry =>
+    declared.some(pattern => outboundCovers(pattern, entry))
+  );
+  const beyond = unlisted.filter(entry => !allowed.includes(entry));
+  const unused = declared.filter(
+    pattern =>
+      !defined.includes(pattern) &&
+      !defined.some(entry => outboundCovers(pattern, entry))
+  );
+  const differences: PluginDeclarationDifference[] = [];
+  if (beyond.length > 0) {
+    differences.push({
+      kind: "access",
+      direction: "more",
+      message: `The plugin's definition has the outbound host ${quotedList(beyond)}, which the declaration does not list.`,
+    });
+  }
+  if (allowed.length > 0) {
+    differences.push({
+      kind: "access",
+      direction: "less",
+      message: `The plugin's definition has the outbound host ${quotedList(allowed)}, which the declaration allows without naming it.`,
+    });
+  }
+  if (unused.length > 0) {
+    differences.push({
+      kind: "access",
+      direction: "less",
+      message: `The declaration lists the outbound host ${quotedList(unused)}, which the plugin's definition does not have.`,
+    });
+  }
+  return differences;
 }
 
 /** The differences in what the plugin may access, in the words of `capabilities`. */
@@ -195,11 +320,11 @@ function compareAccess(
   const reach = manifestSummary(definition);
   const access = declaration.access ?? {};
   return [
-    ...compareNames(
-      "access",
-      "outbound host",
-      access.outbound ?? [],
-      reach.outbound
+    ...compareOutbound(access.outbound ?? [], reach.outbound),
+    ...compareTimeout(
+      access.timeoutSeconds,
+      reach.timeoutSeconds,
+      definition.capabilities?.net != null
     ),
     ...compareNames(
       "access",
@@ -247,6 +372,7 @@ function compareSteps(
     if (declared === has) continue;
     differences.push({
       kind: "steps",
+      direction: has ? "more" : "less",
       message: has
         ? `The plugin's definition has an ${step} step (${hook}), and the declaration's steps.${step} does not say so.`
         : `The declaration's steps.${step} says the plugin has an ${step} step, and its definition has no ${hook}.`,
@@ -272,6 +398,7 @@ function compareSendsEmail(
     return [
       {
         kind: "sends-email",
+        direction: "more",
         message: `The plugin's definition says it sends email ("${defined}"), and the declaration does not say so.`,
       },
     ];
@@ -280,6 +407,7 @@ function compareSendsEmail(
     return [
       {
         kind: "sends-email",
+        direction: "less",
         message:
           "The declaration says the plugin sends email, and its definition does not say so.",
       },
@@ -288,8 +416,183 @@ function compareSendsEmail(
   return [
     {
       kind: "sends-email",
+      direction: "other",
       message: `The declaration says the plugin sends email because "${declared}", and its definition says "${defined}".`,
     },
+  ];
+}
+
+/** A page's path as both sides compare it: without the slashes it may start with. */
+function pagePath(path: string): string {
+  return path.replace(/^\/+/, "");
+}
+
+/** Where a page appears, in the words a difference names it by. */
+function placeWords(place: string | undefined): string {
+  return place === undefined ? "no place" : `"${place}"`;
+}
+
+/**
+ * The differences in the admin pages the plugin adds and where each appears:
+ * a page only one side has, and a page the two put in different places. The
+ * definition's place is read as the admin draws it (`resolvedPagePlace`),
+ * with no site override, so a page that names no place matches a declared
+ * page that names none.
+ */
+function compareAdminPages(
+  declared: PluginPackageAdmin,
+  definition: PluginDefinition
+): PluginDeclarationDifference[] {
+  const pages = definition.contributes?.admin?.pages ?? [];
+  const defined = new Map<string, string | undefined>();
+  for (const page of pages) {
+    const resolved = resolvedPagePlace(definition, page, undefined);
+    defined.set(
+      pagePath(page.path),
+      resolved.named ? resolved.place : undefined
+    );
+  }
+  const declaredPages = declared.pages ?? [];
+  const differences = compareNames(
+    "admin-pages",
+    "admin page",
+    declaredPages.map(page => page.path),
+    [...defined.keys()]
+  );
+  for (const page of declaredPages) {
+    if (!defined.has(page.path)) continue;
+    const place = defined.get(page.path);
+    if (page.place === place) continue;
+    differences.push({
+      kind: "admin-pages",
+      direction: "other",
+      message: `The declaration puts the admin page "${page.path}" in ${placeWords(page.place)}, and the plugin's definition puts it in ${placeWords(place)}.`,
+    });
+  }
+  return differences;
+}
+
+/**
+ * One of the plugin's own pages or collections as both sides name it: the
+ * declaration by a page's path or `{ collection }`, the definition by the
+ * admin address its `landing` or `settingsPage` gives (a query or hash
+ * dropped). An address naming neither is kept as written, so a difference
+ * quotes it.
+ */
+function destinationWords(
+  value: string | { collection: string } | undefined
+): string | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === "string"
+    ? `the page "${value}"`
+    : `the collection "${value.collection}"`;
+}
+
+/** A definition's admin address as `destinationWords` names it. */
+function definedDestination(
+  definition: PluginDefinition,
+  href: unknown
+): string | undefined {
+  if (href === undefined) return undefined;
+  // A definition written in JavaScript is not held to its types: a value
+  // that is not text is named by its kind.
+  if (typeof href !== "string") return `a ${typeof href}`;
+  const [path = ""] = href.split(/[?#]/, 1);
+  const pagesBase = `/admin/plugins/${pluginAdminSlug(definition.name)}/`;
+  if (path.startsWith(pagesBase)) {
+    return destinationWords(pagePath(path.slice(pagesBase.length)));
+  }
+  const collectionsBase = "/admin/collections/";
+  if (path.startsWith(collectionsBase)) {
+    const [slug = ""] = path.slice(collectionsBase.length).split("/", 1);
+    return destinationWords({ collection: slug });
+  }
+  return `"${href}"`;
+}
+
+/**
+ * Whether the two sides mark the same page (or collection) for one role:
+ * `declaredKey` in the declaration's `admin`, `definedKey` in the definition.
+ */
+function compareMark(
+  kind: PluginDeclarationDifferenceKind,
+  what: string,
+  declaredKey: string,
+  definedKey: string,
+  declared: string | undefined,
+  defined: string | undefined
+): PluginDeclarationDifference[] {
+  if (declared === defined) return [];
+  return [
+    {
+      kind,
+      direction: "other",
+      message: `For the plugin's ${what}, the declaration's admin.${declaredKey} names ${declared ?? "nothing"}, and its definition's ${definedKey} names ${defined ?? "nothing"}.`,
+    },
+  ];
+}
+
+/**
+ * Whether the two sides give the same value for one of the plugin's looks,
+ * its icon or its tint. A definition written in JavaScript is not held to its
+ * types, so a value that is not text reads as none.
+ */
+function compareLook(
+  kind: "icon" | "tint",
+  declared: string | undefined,
+  definedValue: unknown
+): PluginDeclarationDifference[] {
+  const defined = typeof definedValue === "string" ? definedValue : undefined;
+  if (declared === defined) return [];
+  const words = (value: string | undefined) =>
+    value === undefined ? "none" : `"${value}"`;
+  return [
+    {
+      kind,
+      direction: "other",
+      message: `The declaration's admin.${kind} is ${words(declared)}, and the plugin's definition's admin.appearance.${kind} is ${words(defined)}.`,
+    },
+  ];
+}
+
+/**
+ * The differences in where the plugin shows in the admin: its pages and
+ * their places, its main, settings and setup pages, its icon and its tint.
+ */
+function compareAdmin(
+  declaration: PluginPackageDeclaration,
+  definition: PluginDefinition
+): PluginDeclarationDifference[] {
+  const declared = declaration.admin ?? {};
+  const admin = definition.admin;
+  return [
+    ...compareAdminPages(declared, definition),
+    ...compareMark(
+      "main-page",
+      "main page",
+      "main",
+      "admin.landing",
+      destinationWords(declared.main),
+      definedDestination(definition, admin?.landing)
+    ),
+    ...compareMark(
+      "settings-page",
+      "settings page",
+      "settings",
+      "admin.settingsPage",
+      destinationWords(declared.settings),
+      definedDestination(definition, admin?.settingsPage)
+    ),
+    ...compareMark(
+      "setup-page",
+      "setup page",
+      "setup",
+      "admin.setup.page",
+      destinationWords(declared.setup),
+      definedDestination(definition, admin?.setup?.page)
+    ),
+    ...compareLook("icon", declared.icon, admin?.appearance?.icon),
+    ...compareLook("tint", declared.tint, admin?.appearance?.tint),
   ];
 }
 
@@ -298,7 +601,9 @@ function compareSendsEmail(
  * plugin's own definition: its Nextly range, the plugins it requires or works
  * with, what it may access, its tables, collections and Singles, the content
  * types it extends, its install and uninstall steps, the commands and agent
- * tools it registers, and whether it sends email. Empty when they agree.
+ * tools it registers, whether it sends email, and where it shows in the
+ * admin (its pages and their places, its main, settings and setup pages, its
+ * icon and its tint). Empty when they agree.
  *
  * Names are compared as the plugin declares them, before a site renames
  * anything.
@@ -312,6 +617,7 @@ export function comparePluginPackageDeclaration(
   if (declaration.core.trim() !== rangeText(definition.nextly)) {
     differences.push({
       kind: "core",
+      direction: "other",
       message: `The declaration says the plugin works with Nextly "${declaration.core}", and its definition says ${quotedRange(definition.nextly)}.`,
     });
   }
@@ -375,7 +681,8 @@ export function comparePluginPackageDeclaration(
       declaration.agentTools ?? [],
       operations.agentTools
     ),
-    ...compareSendsEmail(declaration, definition)
+    ...compareSendsEmail(declaration, definition),
+    ...compareAdmin(declaration, definition)
   );
 
   return differences;

@@ -1,6 +1,7 @@
 /**
- * Page settings in a browser, at 1280 × 720: one row of tabs titled by the
- * page, with "Site settings" apart for a manager; General's title, address
+ * Page settings in a browser, at 1280 × 720, opened from the right panel:
+ * one row of tabs titled by the page, with no way into the site's settings
+ * (the left bar's gear opens those); General's title, address
  * and header & footer; a field a site adds to Pages (the fixture's Summary)
  * on Fields with no change to the builder, the title not repeated there; the
  * row in view while a tab scrolls; Enter in a Fields field saving nothing;
@@ -15,6 +16,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import { openPageSettings } from "./support/settings-doors";
 import { test } from "./support/test";
 
 const API = "/admin/api";
@@ -65,8 +67,7 @@ const pageSettings = (page: Page): Locator =>
   page.getByRole("dialog", { name: /^Page settings · / });
 
 async function openSettings(page: Page): Promise<Locator> {
-  await railSettings(page).click();
-  const dialog = pageSettings(page);
+  const dialog = await openPageSettings(page);
   await expect(dialog).toBeVisible();
   return dialog;
 }
@@ -75,7 +76,7 @@ const tab = (dialog: Locator, name: string): Locator =>
   dialog.getByRole("tab", { name, exact: true });
 
 test.describe("Page settings", () => {
-  test("is one row of tabs titled by the page, with Site settings apart, and the site's own field on More details", async ({
+  test("is one row of tabs titled by the page, with no Site settings, and the site's own field on More details", async ({
     page,
   }) => {
     const id = await seedPage(page, "Tab row");
@@ -89,11 +90,9 @@ test.describe("Page settings", () => {
     await expect(dialog.getByRole("tablist")).toHaveCount(1);
     const names = await dialog.getByRole("tab").allTextContents();
     expect(names.slice(0, 2)).toEqual(["General", "More details"]);
-    // Apart from the tabs, for a manager.
-    const site = dialog.getByRole("button", { name: "Site settings" });
-    await expect(site).toBeVisible();
+    // The site's settings are the gear's, not the page's.
     await expect(
-      dialog.getByRole("tablist").getByText("Site settings")
+      dialog.getByRole("button", { name: "Site settings" })
     ).toHaveCount(0);
 
     // General: the title, then the address with copy and edit, then the
@@ -112,7 +111,10 @@ test.describe("Page settings", () => {
       address.getByRole("button", { name: "Edit address" })
     ).toBeVisible();
     await expect(
-      dialog.getByRole("combobox", { name: "Header & footer" })
+      dialog.getByRole("combobox", { name: "Header", exact: true })
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("combobox", { name: "Footer", exact: true })
     ).toBeVisible();
     await expect(
       dialog.getByText("Saved with the page when you Save or Publish.")
@@ -142,13 +144,6 @@ test.describe("Page settings", () => {
     expect(sideways, "Page settings scrolls sideways at 1280 × 720").toBe(
       false
     );
-
-    // Site settings opens over it, saying it applies at once.
-    await site.click();
-    const siteDialog = page.getByRole("dialog", { name: "Site settings" });
-    await expect(
-      siteDialog.getByText("Changes here apply to the live site immediately.")
-    ).toBeVisible();
   });
 
   test("keeps the tab row in view while a tab's content scrolls, and moves between tabs by the arrow keys", async ({
@@ -213,7 +208,7 @@ test.describe("Page settings", () => {
     await expect(save).toBeEnabled();
 
     // Opened again, the change is still there, unsaved.
-    await railSettings(page).click();
+    await openSettings(page);
     await tab(pageSettings(page), "More details").click();
     await expect(
       pageSettings(page).getByRole("textbox", { name: "Summary" })

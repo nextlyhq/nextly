@@ -237,7 +237,7 @@ describe("a sheet stored by the compiler before this spacing", () => {
     );
     // Not the stored sheet, and not withheld: a fresh compile carrying the
     // heading's new flush margins.
-    expect(served.css).not.toContain("1.5em");
+    expect(served.css).not.toContain("margin-block-start: 1.5em");
     expect(served.css).toContain(
       `.${PAGE_ROOT_CLASS} :where(h2) { font-size: var(--site-font-size-h2); font-weight: 700; line-height: var(--site-line-height-h2); margin-block-end: 0; margin-block-start: 0 }`
     );
@@ -314,7 +314,7 @@ describe("a sheet stored by the compiler before this spacing", () => {
       context,
       resolver
     );
-    expect(served.css).not.toContain("1.5em");
+    expect(served.css).not.toContain("margin-block-start: 1.5em");
     expect(served.sharedInputsId?.startsWith("v15:")).toBe(true);
   });
 });

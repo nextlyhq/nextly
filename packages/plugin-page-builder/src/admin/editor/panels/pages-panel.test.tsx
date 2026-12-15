@@ -6,6 +6,7 @@
  */
 import {
   cleanup,
+  fireEvent,
   render,
   renderHook,
   screen,
@@ -37,6 +38,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   apiErrorMessage: (error: unknown, fallback: string) =>
     error instanceof Error ? error.message : fallback,
   navigateTo: (href: string) => navigateTo(href),
+  // A refusal's issues, as the SDK reads them off the error.
+  validationIssues: (error: unknown) =>
+    (error as { issues?: { path: string; message: string }[] }).issues ?? [],
   readPluginRoute: (read: Read) => {
     reads.push(read);
     return answer(read);
@@ -404,6 +408,17 @@ describe("the list", () => {
     expect(navigateTo).not.toHaveBeenCalled();
   });
 
+  it("keeps each title in its own writing direction, an Urdu title among English ones", async () => {
+    await mount([item("a", "Home"), item("b", "ہمارے بارے میں")]);
+    // `auto`: each title takes the direction of its own first letters, so
+    // an Urdu title reads right to left inside the left-to-right list.
+    for (const title of ["Home", "ہمارے بارے میں"]) {
+      expect(
+        screen.getByRole("button", { name: title }).getAttribute("dir")
+      ).toBe("auto");
+    }
+  });
+
   it("searches once typing pauses, and a newer search's answer wins", async () => {
     await mount([item("a", "Home")]);
     const answers = new Map<string, ReturnType<typeof deferred<unknown>>>();
@@ -512,9 +527,9 @@ describe("the panel's groups", () => {
     await mount([item("a", "Home")]);
     await userEvent.click(screen.getByRole("button", { name: "Pages, 1" }));
     expect(screen.queryByRole("button", { name: "Home" })).toBeNull();
-    expect(JSON.parse(kept.get("nx-pb-pages-folds:ada") ?? "[]")).toEqual([
-      "pages",
-    ]);
+    expect(
+      JSON.parse(kept.get("nextly:page-builder:pages-folds:ada") ?? "[]")
+    ).toEqual(["pages"]);
     cleanup();
     // Opened again by the same author: still folded.
     await mount([]);
@@ -537,12 +552,17 @@ describe("the panel's groups", () => {
 
 describe("showing the sets", () => {
   it("unfolds the Header & footer group when asked to show the sets", async () => {
-    kept.set("nx-pb-pages-folds:ada", JSON.stringify(["header-footer"]));
+    kept.set(
+      "nextly:page-builder:pages-folds:ada",
+      JSON.stringify(["header-footer"])
+    );
     Element.prototype.scrollIntoView = vi.fn();
     await mount([item("a", "Home")]);
     await userEvent.click(screen.getByRole("button", { name: "Reveal sets" }));
     await vi.waitFor(() =>
-      expect(JSON.parse(kept.get("nx-pb-pages-folds:ada") ?? "[]")).toEqual([])
+      expect(
+        JSON.parse(kept.get("nextly:page-builder:pages-folds:ada") ?? "[]")
+      ).toEqual([])
     );
     await vi.waitFor(() =>
       expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
@@ -552,7 +572,10 @@ describe("showing the sets", () => {
 
 describe("showing Collection templates", () => {
   it("unfolds the group, brings it into view and focuses its heading", async () => {
-    kept.set("nx-pb-pages-folds:ada", JSON.stringify(["collection-templates"]));
+    kept.set(
+      "nextly:page-builder:pages-folds:ada",
+      JSON.stringify(["collection-templates"])
+    );
     const scrolled: Element[] = [];
     Element.prototype.scrollIntoView = function (this: Element) {
       scrolled.push(this);
@@ -562,7 +585,9 @@ describe("showing Collection templates", () => {
       screen.getByRole("button", { name: "Reveal templates" })
     );
     await vi.waitFor(() =>
-      expect(JSON.parse(kept.get("nx-pb-pages-folds:ada") ?? "[]")).toEqual([])
+      expect(
+        JSON.parse(kept.get("nextly:page-builder:pages-folds:ada") ?? "[]")
+      ).toEqual([])
     );
     const group = screen.getByRole("region", { name: "Collection templates" });
     await vi.waitFor(() => expect(scrolled).toContain(group));
@@ -792,6 +817,113 @@ describe("a row's actions", () => {
     expect(client.renamePage).toHaveBeenCalledWith(about, "About us");
     expect(client.renamePage).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(reads.length).toBe(readsBefore + 1));
+  });
+
+  it("renames in place: near 200 characters it counts what is left, and past it refuses on the field, keeping the text", async () => {
+    await mount([item("a", "Home"), item("b", "About")]);
+    await choose("About", "Rename");
+    const field = screen.getByRole("textbox", { name: "Page title" });
+    const left = () =>
+      field.parentElement?.querySelector("[data-slot=title-characters-left]")
+        ?.textContent;
+    await userEvent.clear(field);
+    await userEvent.paste("t".repeat(201));
+    expect(left()).toBe("1 character over the limit");
+    const problem = screen.getByRole("alert");
+    expect(problem.textContent).toBe("Title must be 200 characters or less.");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect((field.getAttribute("aria-describedby") ?? "").split(" ")).toContain(
+      problem.id
+    );
+
+    // Enter keeps nothing: the field stays, with all 201 characters.
+    await userEvent.keyboard("{Enter}");
+    expect(client.renamePage).not.toHaveBeenCalled();
+    expect((field as HTMLInputElement).value).toHaveLength(201);
+
+    await userEvent.type(field, "{Backspace}");
+    expect(left()).toBe("0 characters left");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("renames in place: the count and the refusal wait for an input method's composition to end", async () => {
+    await mount([item("a", "Home"), item("b", "About")]);
+    await choose("About", "Rename");
+    const field = screen.getByRole("textbox", { name: "Page title" });
+    await userEvent.clear(field);
+    await userEvent.paste("t".repeat(200));
+    fireEvent.compositionStart(field);
+    fireEvent.change(field, { target: { value: `${"t".repeat(200)}\u06A9` } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.compositionEnd(field);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Title must be 200 characters or less."
+    );
+  });
+
+  it("renames in place: a title of spaces is refused on the field, not taken as no change", async () => {
+    await mount([item("a", "Home"), item("b", "About")]);
+    await choose("About", "Rename");
+    const field = screen.getByRole("textbox", { name: "Page title" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "   {Enter}");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Give the page a title."
+    );
+    expect(screen.getByRole("textbox", { name: "Page title" })).toBe(field);
+    expect(client.renamePage).not.toHaveBeenCalled();
+  });
+
+  it("renames in place: the server's refusal of the title is said on the field, not elsewhere", async () => {
+    await mount([item("a", "Home"), item("b", "About")]);
+    client.renamePage.mockRejectedValue(
+      Object.assign(new Error("Validation failed."), {
+        issues: [
+          {
+            path: "title",
+            message: "This title is too long to save. Shorten it.",
+          },
+        ],
+      })
+    );
+    await choose("About", "Rename");
+    const field = screen.getByRole("textbox", { name: "Page title" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "About us{Enter}");
+    const problem = await screen.findByRole("alert");
+    expect(problem.textContent).toBe(
+      "This title is too long to save. Shorten it."
+    );
+    expect(field.parentElement?.contains(problem)).toBe(true);
+    expect(screen.queryByText(/Couldn't rename/)).toBeNull();
+    // Leaving the field sends the refused title no second time.
+    await userEvent.tab();
+    expect(client.renamePage).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("textbox", { name: "Page title" })).toBeTruthy();
+  });
+
+  it("renames in place: while a rename is on its way, the field takes no more typing", async () => {
+    const about = item("b", "About");
+    await mount([item("a", "Home"), about]);
+    let land: (page: PageItem) => void = () => {};
+    client.renamePage.mockReturnValue(
+      new Promise<PageItem>(resolve => {
+        land = resolve;
+      })
+    );
+    await choose("About", "Rename");
+    const field = screen.getByRole("textbox", { name: "Page title" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "About us{Enter}");
+    expect(client.renamePage).toHaveBeenCalledWith(about, "About us");
+    // Typed while it is on its way: not taken, so nothing typed is lost.
+    await userEvent.type(field, " and more");
+    expect((field as HTMLInputElement).value).toBe("About us");
+    expect(field.getAttribute("aria-busy")).toBe("true");
+    land(item("b", "About us"));
+    await waitFor(() =>
+      expect(screen.queryByRole("textbox", { name: "Page title" })).toBeNull()
+    );
   });
 
   it("renames in place: Escape leaves the title as it was", async () => {

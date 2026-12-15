@@ -30,8 +30,10 @@ import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
 import { COLOUR_SELECTION_WORDS } from "../../glossary/editor-words";
 import {
   fluidRange,
+  lengthInPx,
   previewTextPx,
   pxAtWidth,
+  readableNumber,
   SPECIMEN_CURVE,
 } from "../../styles/fluid-size";
 import { colourHexOf } from "../../styles/style-colour";
@@ -820,9 +822,9 @@ function RowTail({
     <span
       className="nx-vars__chip"
       aria-hidden="true"
-      // The whole value on hover when the chip says it in other words, as
-      // "Fluid · 16–20px" does; the row's name says it to a screen reader.
-      title={words === chipText(entry, own, "raw") ? undefined : own}
+      // The whole value on hover when the chip says it in other words; the
+      // row's name says it to a screen reader.
+      title={tailTitle(entry, own)}
     >
       {words}
     </span>
@@ -862,20 +864,52 @@ function colourText(
 }
 
 /**
- * What the value chip says: a fluid length's range ("Fluid · 16–20px"),
- * the content width in px, as the block panel's Boxed option measures it,
- * or the value in the picker's words.
+ * What the value chip says: a type size in px beside its line height
+ * ("36 / 1.2", a fluid one by the sizes it reaches, "32 → 48 px / 1.17"), so
+ * the type scale reads in one unit whatever each size is written in; a fluid
+ * length's range ("Fluid · 16–20px"); a font size alone in px; the content
+ * width in px, as the block panel's Boxed option measures it; or the value
+ * in the picker's words. The value as written is the chip's tooltip.
  */
 export function tailWords(entry: VariableEntry, own: string): string {
   const range = fluidRange(own);
-  if (range !== undefined && entry.lineHeight === undefined) {
+  if (entry.lineHeight !== undefined) {
+    // A fixed size is said in px here; a fluid one goes through the picker's
+    // words, which read where the clamp actually comes to on small and large
+    // screens, so the chip never says a bound it never reaches or turns a
+    // shrinking size around.
+    const size = range === undefined ? sizePx(own) : undefined;
+    return size === undefined
+      ? chipText(entry, own)
+      : `${size} / ${bare(entry.lineHeight.value)}`;
+  }
+  if (range !== undefined) {
     return `Fluid · ${String(Math.round(range.minPx))}–${String(Math.round(range.maxPx))}px`;
+  }
+  if (lengthFamilyOf(entry.row) === "font-size") {
+    const size = sizePx(own);
+    if (size !== undefined) return `${size}px`;
   }
   if (variableGroupOf(entry.row) === "content") {
     const px = pxAtWidth(own, DESKTOP_PREVIEW_WIDTH);
     if (px !== undefined) return `${String(Math.round(px))}px`;
   }
   return chipText(entry, own);
+}
+
+/**
+ * The value as written, for a hover, wherever `tailWords` says it in other
+ * words ("Fluid · 16–20px", "18 / 1.5" for 1.125rem); nothing where the words
+ * already are the value as written. The panel's chip and the style guide's
+ * rows both take it from here, so neither loses the written value.
+ */
+export function tailTitle(
+  entry: VariableEntry,
+  own: string
+): string | undefined {
+  return tailWords(entry, own) === chipText(entry, own, "raw")
+    ? undefined
+    : own;
 }
 
 /**
@@ -899,6 +933,12 @@ function chipText(
         });
   if (entry.lineHeight === undefined) return text;
   return `${bare(text)} / ${bare(entry.lineHeight.value)}`;
+}
+
+/** A fixed size's px as a number, as designers write a type scale. */
+function sizePx(value: string): string | undefined {
+  const px = lengthInPx(value);
+  return px === undefined ? undefined : readableNumber(px);
 }
 
 /** A px value without its unit, as designers write a type scale. */

@@ -43,15 +43,26 @@ import {
 } from "../../../domains/limits/limit-store";
 import { createMemoryLimitStore } from "../../../domains/limits/memory-limit-store";
 import { readOperation } from "../../../operations/__tests__/fixtures";
+import {
+  queuedStubRun,
+  STUB_EXPORT,
+  stubExportOperation,
+} from "../../../operations/__tests__/long-run-fixtures";
+import { JOBS_OPERATIONS } from "../../../operations/core/jobs";
 import type {
   OperationDefinition,
   OperationSite,
 } from "../../../operations/definition";
-import { assembleOperationList } from "../../../operations/list";
+import {
+  assembleOperationList,
+  type OperationListSources,
+} from "../../../operations/list";
+import type { OperationRunRecord } from "../../../operations/long/runs";
 import type { OperationRunRow } from "../../../operations/run/activity";
 import { rateLimitClient } from "../../../plugins/routes/route-options";
 import type { CommandDoorApiKey } from "../authenticate";
 import { createCommandDoor, type CommandDoorDeps } from "../route";
+import type { SiteEnvironment } from "../../../domains/environments/environments";
 
 // A fixture signing key: long enough for HS256, plainly not a real one.
 const SECRET = "fixture-".repeat(6);
@@ -76,6 +87,20 @@ const downStore: LimitStore = {
   sweep: () => Promise.reject(limitStoreUnavailable("unreachable")),
 };
 
+/** What the door reads of the running site. */
+interface SiteFacts {
+  environment: SiteEnvironment;
+  held: boolean;
+  schemaVersion: string | null;
+}
+
+/** The site the door runs on unless a test says otherwise: staging, not held. */
+const STAGING_SITE: SiteFacts = {
+  environment: "staging",
+  held: false,
+  schemaVersion: "20261201_120000_add_menus",
+};
+
 interface Door {
   call(
     method: string,
@@ -87,6 +112,10 @@ interface Door {
   rows: OperationRunRow[];
   /** How many times the door asked for its dependencies. */
   started: () => number;
+  /** How many times the door read the site's environment, held state or schema version. */
+  siteStateReads: () => number;
+  /** What the door logged on the site of a read it left out, by field. */
+  siteReadWarnings: string[];
   signIn: string;
   pass: string;
   chatAppPass: string;
@@ -96,10 +125,21 @@ async function doorAt(
   level: AIAccessLevel,
   options: {
     store?: LimitStore;
-    /** Plugins' operations, listed after core's. */
-    plugins?: { name: string; operations: OperationDefinition[] }[];
+    /**
+     * Plugins' operations, listed after core's, typed as the list takes them
+     * so a fixture carries everything the list requires of a plugin.
+     */
+    plugins?: OperationListSources["plugins"];
     /** Whether the site's configuration allows phone sign-in; it does unless said. */
     phoneSignIn?: boolean;
+    /** The running site's environment, held state and schema version: staging and not held unless said. */
+    siteState?: SiteFacts;
+    /** A read of the site that fails, as a broken database or start would. */
+    failingRead?: keyof SiteFacts;
+    /** Core operations listed after the fixture's own. */
+    core?: readonly OperationDefinition[];
+    /** The site's run record; one holding a single queued run unless said. */
+    runs?: OperationRunRecord;
   } = {}
 ): Promise<Door> {
   const credentialStore = memoryCliCredentialStore();
@@ -164,6 +204,7 @@ async function doorAt(
         examples: [{ summary: "Read here", input: {} }],
         doors: ["local"],
       }),
+      ...(options.core ?? []),
     ],
     plugins: options.plugins,
   });
@@ -177,6 +218,18 @@ async function doorAt(
     apiKeyId: "k1",
   };
   let started = 0;
+  let siteStateReads = 0;
+  const siteReadWarnings: string[] = [];
+  /** The read of `field`: counted, and failing where the test says. */
+  const siteRead =
+    <K extends keyof SiteFacts>(field: K) =>
+    (): Promise<SiteFacts[K]> => {
+      siteStateReads += 1;
+      if (options.failingRead === field) {
+        return Promise.reject(new Error(`${field} could not be read`));
+      }
+      return Promise.resolve((options.siteState ?? STAGING_SITE)[field]);
+    };
   const deps = (): Promise<CommandDoorDeps> => {
     started += 1;
     return Promise.resolve({
@@ -208,6 +261,7 @@ async function doorAt(
       limits,
       phoneSignInAllowed: () => options.phoneSignIn !== false,
       operations: () => Promise.resolve(operations),
+      runs: () => options.runs ?? runRecord(),
       // Who holds every permission: this suite is about the door, and the
       // run path's own check is held on a database elsewhere.
       actorFor: caller =>
@@ -233,6 +287,14 @@ async function doorAt(
             },
           },
         }),
+      siteState: {
+        environment: siteRead("environment"),
+        held: siteRead("held"),
+        schemaVersion: siteRead("schemaVersion"),
+        warn: (_message, context) => {
+          siteReadWarnings.push(String(context.field));
+        },
+      },
     });
   };
   const serve = createCommandDoor(deps);
@@ -259,6 +321,8 @@ async function doorAt(
       ),
     rows,
     started: () => started,
+    siteStateReads: () => siteStateReads,
+    siteReadWarnings,
     signIn: signIn.accessToken,
     pass: pass.accessToken,
     chatAppPass: await signAccessToken(
@@ -271,6 +335,19 @@ async function doorAt(
 }
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+/** A run record holding one queued run, counting what it is asked. */
+function runRecord() {
+  const run = queuedStubRun();
+  return {
+    start: vi.fn(() => Promise.resolve(run)),
+    get: vi.fn(() => Promise.resolve(run)),
+    list: vi.fn(() => Promise.resolve([run])),
+    cancel: vi.fn(() => Promise.resolve(run)),
+    resume: vi.fn(() => Promise.resolve(run)),
+    kindOf: vi.fn(() => Promise.resolve(run.kind)),
+  } satisfies OperationRunRecord;
+}
 
 async function errorOf(response: Response) {
   const body = (await response.json()) as {
@@ -563,6 +640,131 @@ describe("the command door's runs", () => {
     expect(door.rows[0]).toMatchObject({ outcome: "done", level: "read" });
   });
 
+  it("starts a long operation's run on the site's run record, answered 202 with its job", async () => {
+    const runs = runRecord();
+    const door = await doorAt("full", { core: [stubExportOperation], runs });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: STUB_EXPORT,
+      input: { items: 3 },
+    });
+    expect(response.status).toBe(202);
+    const body = (await response.json()) as {
+      status?: string;
+      job?: { id?: string; operation?: string; state?: string };
+    };
+    expect(body.status).toBe("started");
+    expect(body.job).toMatchObject({
+      id: "run-1",
+      operation: STUB_EXPORT,
+      state: "queued",
+    });
+    // Recorded once, for the jobs runner, under the operation's own ID.
+    expect(runs.start).toHaveBeenCalledTimes(1);
+    expect(runs.start).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: STUB_EXPORT, runsIn: "jobs" })
+    );
+  });
+
+  it("lists and reads background runs through the site door", async () => {
+    const runs = runRecord();
+    const door = await doorAt("full", {
+      core: [stubExportOperation, ...JOBS_OPERATIONS],
+      runs,
+    });
+    const listed = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "jobs.list",
+      input: {},
+    });
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toMatchObject({
+      status: "done",
+      result: { items: [expect.objectContaining({ id: "run-1" })] },
+    });
+    const read = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "jobs.get",
+      input: { id: "run-1" },
+    });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({
+      status: "done",
+      result: { id: "run-1", operation: STUB_EXPORT, state: "queued" },
+    });
+    // Read through the one record the door was handed.
+    expect(runs.list).toHaveBeenCalledTimes(1);
+    expect(runs.get).toHaveBeenCalledWith("run-1");
+  });
+
+  it("tells a failed run's stored failure only as a fixed message through the site door", async () => {
+    // A step's thrown message, as a driver words it: table names and a rejected value.
+    const stored =
+      'duplicate key value violates unique constraint "nextly_posts_pkey": Key (id)=(p-41) already exists';
+    const failed = {
+      ...queuedStubRun(),
+      state: "failed" as const,
+      error: stored,
+    };
+    const runs = { ...runRecord(), get: vi.fn(() => Promise.resolve(failed)) };
+    const door = await doorAt("full", {
+      core: [stubExportOperation, ...JOBS_OPERATIONS],
+      runs,
+    });
+    const read = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "jobs.get",
+      input: { id: "run-1" },
+    });
+    expect(read.status).toBe(200);
+    const text = await read.text();
+    expect(JSON.parse(text)).toMatchObject({
+      result: {
+        state: "failed",
+        failure: { message: "The background run failed." },
+      },
+    });
+    expect(text).not.toContain("nextly_posts_pkey");
+  });
+
+  it("keeps resuming a run for a person's own sign-in, refusing an agent pass", async () => {
+    const runs = runRecord();
+    const door = await doorAt("full", {
+      core: [stubExportOperation, ...JOBS_OPERATIONS],
+      runs,
+    });
+    const asked = (token: string) =>
+      door.call("POST", bearer(token), undefined, {
+        operation: "jobs.resume",
+        input: { id: "run-1" },
+      });
+
+    const byAgent = await asked(door.pass);
+    expect((await errorOf(byAgent)).code).toBe("OPERATION_KEPT_FOR_PERSON");
+    expect(runs.resume).not.toHaveBeenCalled();
+
+    // The control: the person's own sign-in resumes it.
+    const byPerson = await asked(door.signIn);
+    expect(byPerson.status).toBe(200);
+    expect(runs.resume).toHaveBeenCalledWith("run-1");
+    // The run it steered comes back as the outcome's job, as the same command gives it locally.
+    expect(await byPerson.json()).toMatchObject({
+      status: "done",
+      job: { id: "run-1", operation: STUB_EXPORT, state: "queued" },
+    });
+  });
+
+  it("hands on a list's page, so the next one can be asked for", async () => {
+    const door = await doorAt("full", {
+      core: [stubExportOperation, ...JOBS_OPERATIONS],
+    });
+    const listed = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "jobs.list",
+      input: {},
+    });
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toMatchObject({
+      status: "done",
+      page: { next: null, truncated: false },
+    });
+  });
+
   it("answers an operation without the site door exactly as an unknown ID", async () => {
     const door = await doorAt("full");
     const local = await door.call("POST", bearer(door.signIn), undefined, {
@@ -672,6 +874,8 @@ describe("the command door's discovery document", () => {
         },
       }
     `);
+    // The site's environment and held state go only to a signed-in caller.
+    expect(door.siteStateReads()).toBe(0);
   });
 
   it("lists a plugin's operation once the plugin is installed", async () => {
@@ -684,16 +888,22 @@ describe("the command door's discovery document", () => {
       plugins: [
         {
           name: plugin,
+          // The plugin declares the one permission its operation names, as a
+          // plugin must: the list refuses an operation naming one it doesn't own.
+          owns: { collections: [], permissions: ["read-stock"] },
           operations: [
             readOperation({
               id: "stock.count",
               command: ["stock", "count"],
               input: z.object({}),
               examples: [{ summary: "Count", input: {} }],
+              permission: { kind: "permission", name: "read-stock" },
               level: "read",
               long: true,
+              // A long operation records a run, so it writes: it offers a dry run, and keeps
+              // the fixture's plan.
+              dryRun: true,
               source: { kind: "plugin", name: plugin },
-              plan: undefined,
             }),
           ],
         },
@@ -788,5 +998,91 @@ describe("the command door's protocol version", () => {
     expect(response.status).toBe(413);
     expect((await errorOf(response)).message).toContain("1048576 bytes");
     expect(door.rows).toEqual([]);
+  });
+});
+
+describe("the command door's caller", () => {
+  it("names who a token acts for: the person, the credential and the agent of a pass", async () => {
+    const door = await doorAt("read-only");
+    const signedIn = await door.call("GET", bearer(door.signIn), [
+      "command",
+      "caller",
+    ]);
+    expect(signedIn.status).toBe(200);
+    expect(signedIn.headers.get("cache-control")).toBe("no-store");
+    expect(await signedIn.json()).toEqual({
+      person: { id: "u1", name: "Uma" },
+      credential: "cli-sign-in",
+      agent: null,
+      environment: "staging",
+      held: false,
+      schemaVersion: "20261201_120000_add_menus",
+    });
+    const pass = await door.call("GET", bearer(door.pass), [
+      "command",
+      "caller",
+    ]);
+    expect(await pass.json()).toEqual({
+      person: { id: "u1", name: "Uma" },
+      credential: "agent-pass",
+      agent: "an agent",
+      environment: "staging",
+      held: false,
+      schemaVersion: "20261201_120000_add_menus",
+    });
+    // Nothing ran, so nothing was recorded.
+    expect(door.rows).toEqual([]);
+  });
+
+  it("tells a signed-in caller the site's environment, that it is held, and its schema version", async () => {
+    const door = await doorAt("read-only", {
+      siteState: {
+        environment: "production",
+        held: true,
+        schemaVersion: null,
+      },
+    });
+    const answer = await door.call("GET", bearer(door.signIn), [
+      "command",
+      "caller",
+    ]);
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({
+      environment: "production",
+      held: true,
+      schemaVersion: null,
+    });
+  });
+
+  it("still answers who a caller is where a read of the site fails, leaving that one out and logging it", async () => {
+    const door = await doorAt("read-only", { failingRead: "held" });
+    const answer = await door.call("GET", bearer(door.signIn), [
+      "command",
+      "caller",
+    ]);
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({
+      person: { id: "u1", name: "Uma" },
+      credential: "cli-sign-in",
+      agent: null,
+      environment: "staging",
+      schemaVersion: "20261201_120000_add_menus",
+    });
+    expect(door.siteReadWarnings).toEqual(["held"]);
+  });
+
+  it("answers no one who presents no token, and is not there while AI access is Off", async () => {
+    const open = await doorAt("full");
+    expect((await open.call("GET", {}, ["command", "caller"])).status).toBe(
+      401
+    );
+    // Nothing about the site is read for a caller the door has not authenticated.
+    expect(open.siteStateReads()).toBe(0);
+    const shut = await doorAt("off");
+    expect(
+      (await shut.call("GET", bearer(shut.signIn), ["command", "caller"]))
+        .status
+    ).toBe(404);
+    expect(shut.siteStateReads()).toBe(0);
   });
 });

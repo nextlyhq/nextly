@@ -165,7 +165,7 @@ const MENU_GROUPS: readonly ShownGroup[] = [
     group: "Current link",
     rows: ["menuCurrentColor", "menuCurrentBackground", "menuCurrentWeight"],
   },
-  { group: "Current area", rows: ["menuAreaColor", "menuAreaBackground"] },
+  { group: "Current page link", rows: ["menuAreaColor", "menuAreaBackground"] },
   {
     group: "Dropdown",
     rows: [

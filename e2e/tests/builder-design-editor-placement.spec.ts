@@ -420,12 +420,9 @@ const KINDS: readonly Kind[] = [
 ];
 
 /** Each add row, the tab it is in, and how its new row's editor is edited. */
+// A colour's Add color opens the Add color form rather than a new row's
+// editor, so it is not among them.
 const ADDS: readonly { add: string; tab: RegExp; edit: Kind["edit"] }[] = [
-  {
-    add: "Add color to Text and surfaces",
-    tab: /^Colou?rs$/,
-    edit: KINDS[0]!.edit,
-  },
   { add: "Add type size", tab: /^(Type|Text)$/, edit: KINDS[1]!.edit },
   { add: "Add font", tab: /^(Type|Text)$/, edit: KINDS[2]!.edit },
   {

@@ -44,6 +44,7 @@ function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
         collection: "posts",
         status: "published",
         address: "/blog",
+        alternate: false,
       },
       {
         id: "t2",
@@ -51,11 +52,13 @@ function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
         collection: "events",
         status: "draft",
         address: null,
+        alternate: false,
       },
     ]),
     publishedDocuments: vi.fn(async () => new Map([["t1", doc("n1")]])),
     entryCount: vi.fn(async (slug: string) => (slug === "posts" ? 12 : 3)),
     ownDesignCount: vi.fn(async (slug: string) => (slug === "posts" ? 2 : 0)),
+    pickCounts: vi.fn(async () => new Map<string, number>()),
     definitions: vi.fn(async () => ({ logo: doc("l") })),
     mayCreateTemplates: vi.fn(async () => true),
     typesWithoutAddress: vi.fn(async () => []),
@@ -72,9 +75,10 @@ describe("the Pages panel's templates read", () => {
         title: "Blog post",
         collection: "posts",
         collectionLabel: "Blog posts",
+        alternate: false,
         published: true,
         document: doc("n1"),
-        use: { entries: 10, total: 12, own: 2 },
+        use: { entries: 10, total: 12, own: 2, picked: 0 },
         address: "/blog",
       },
       {
@@ -82,9 +86,10 @@ describe("the Pages panel's templates read", () => {
         title: "Event",
         collection: "events",
         collectionLabel: "Events",
+        alternate: false,
         published: false,
         document: null,
-        use: { entries: 3, total: 3, own: 0 },
+        use: { entries: 3, total: 3, own: 0, picked: 0 },
         address: null,
       },
     ]);
@@ -97,6 +102,100 @@ describe("the Pages panel's templates read", () => {
         { collection: "events", label: "Events", address: null },
       ],
     });
+  });
+
+  it("lists a collection's alternates after its default by name, each used by the entries that picked it, and the default by the rest", async () => {
+    const pickCounts = vi.fn(
+      async (_ids: readonly string[]) =>
+        new Map([
+          ["a1", 3],
+          ["a2", 1],
+        ])
+    );
+    const given = reads({
+      templates: vi.fn(async () => [
+        {
+          id: "a2",
+          title: "Jobs · Internship",
+          collection: "posts",
+          status: "draft",
+          address: null,
+          alternate: true,
+        },
+        {
+          id: "a1",
+          title: "Jobs · Featured",
+          collection: "posts",
+          status: "published",
+          address: null,
+          alternate: true,
+        },
+        {
+          id: "t1",
+          title: "Jobs",
+          collection: "posts",
+          status: "published",
+          address: "/jobs",
+          alternate: false,
+        },
+      ]),
+      pickCounts,
+    });
+    const answer = await readTemplatesPanel(given);
+    expect(
+      answer.items.map(item => [item.id, item.alternate, item.use])
+    ).toEqual([
+      // 12 entries, 2 with their own design, 3 that picked the published
+      // alternate; the draft alternate's pick still draws the default.
+      ["t1", false, { entries: 7, total: 12, own: 2, picked: 3 }],
+      ["a1", true, { entries: 3, total: 12, own: 0, picked: 0 }],
+      ["a2", true, { entries: 1, total: 12, own: 0, picked: 0 }],
+    ]);
+    // Every alternate's picks in one read, not a read per alternate.
+    expect(pickCounts).toHaveBeenCalledTimes(1);
+    expect([...(pickCounts.mock.calls[0]?.[0] ?? [])].sort()).toEqual([
+      "a1",
+      "a2",
+    ]);
+    // The collection-wide counts are read once per collection, however many
+    // templates it has.
+    expect(given.entryCount).toHaveBeenCalledTimes(1);
+    expect(given.ownDesignCount).toHaveBeenCalledTimes(1);
+    // The address is the default's: an alternate stores none.
+    expect(answer.meta.withPages).toContainEqual({
+      collection: "posts",
+      label: "Blog posts",
+      address: "/jobs",
+    });
+  });
+
+  it("serves an alternate at the address its collection's default stores", async () => {
+    const answer = await readTemplatesPanel(
+      reads({
+        templates: vi.fn(async () => [
+          {
+            id: "a1",
+            title: "Jobs · Featured",
+            collection: "posts",
+            status: "published",
+            address: null,
+            alternate: true,
+          },
+          {
+            id: "t1",
+            title: "Jobs",
+            collection: "posts",
+            status: "published",
+            address: "/jobs",
+            alternate: false,
+          },
+        ]),
+      })
+    );
+    expect(answer.items.map(item => [item.id, item.address])).toEqual([
+      ["t1", "/jobs"],
+      ["a1", "/jobs"],
+    ]);
   });
 
   it("asks only for templates of the collections the caller may read, and only published documents", async () => {
