@@ -43,6 +43,7 @@ const RUN_NAMES: Readonly<Record<string, string>> = {
   "system-write": "System write",
   job: "Background job",
   "scheduled-run": "Scheduled release",
+  "trash-purge": "Trash clean-up",
 };
 
 /** How a run ended, in words and tone. */

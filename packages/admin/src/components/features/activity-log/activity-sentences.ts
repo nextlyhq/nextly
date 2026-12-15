@@ -104,6 +104,8 @@ const RUN_PHRASES: Readonly<Record<string, string>> = {
   "system-write": "wrote to the site’s data",
   job: "ran a background job",
   "scheduled-run": "ran a scheduled release",
+  // The trash's daily clean-up, its counts said beside it.
+  "trash-purge": "removed entries from the trash after their 30 days",
 };
 
 /** The settings areas whose rows are worded "changed <area>". */
