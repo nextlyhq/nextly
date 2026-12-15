@@ -1,6 +1,6 @@
 import type { AITaskResultTarget } from "@nextlyhq/plugin-sdk";
 
-import { resultTargetUnavailable } from "../errors";
+import { imageInputUnavailable, resultTargetUnavailable } from "../errors";
 import type { HandedAnswer, PipelineRun, PipelineTask } from "../types";
 
 import type { StepDeps } from "./deps";
@@ -24,6 +24,17 @@ export function checkResultTarget(task: PipelineTask): void {
       `${task.owner}/${task.name}`,
       TARGET_NAMES[task.resultGoesTo]
     );
+  }
+}
+
+/**
+ * Refuses a task that needs a model to see an image, before anything is read
+ * or sent. Every request this version builds is text, so such a run would be
+ * paid for an answer, in the right shape, about an image the model never saw.
+ */
+export function checkAbilities(task: PipelineTask): void {
+  if (task.abilities.imageInput) {
+    throw imageInputUnavailable(`${task.owner}/${task.name}`);
   }
 }
 

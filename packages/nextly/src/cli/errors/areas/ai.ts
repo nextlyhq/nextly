@@ -104,6 +104,15 @@ export const AI_CODES = defineCodes({
       "Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again."
     ),
   },
+  AI_IMAGE_INPUT_UNAVAILABLE: {
+    cause:
+      "An AI task needs a model to see an image, which this version of the AI package can't send yet, so nothing was sent to a model and nothing was written.",
+    from: from(
+      "AI_IMAGE_INPUT_UNAVAILABLE",
+      "Every request this version of the AI package builds is text, so a model asked about an image would answer about one it never saw. A task that declares it needs image input is refused before its content is read or sent, so the run costs nothing.",
+      "Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again."
+    ),
+  },
   AI_PROVIDER_REFUSED: {
     cause:
       "The AI provider refused an AI task's request: its key (a 401 or 403 answer) or the request itself (another 4xx answer), so nothing was written.",

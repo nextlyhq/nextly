@@ -277,8 +277,20 @@ async function tries(
 ): Promise<Answered> {
   const left = () => clock.deadline - Date.now();
   if (left() < limits.minAttemptMs) throw clock.last ?? outOfTime(target);
+  // The failure of this provider's last try, which ends the call when no
+  // further try may start.
+  let previous: Failure | undefined;
   for (let attempt = 1; ; attempt += 1) {
     await callerStillStands(run);
+    // The caller check takes time of its own, and a retry's wait can end
+    // late, so what is left is read again before anything is sent: no try
+    // starts with under the minimum left, however it got there.
+    if (left() < limits.minAttemptMs) {
+      if (previous !== undefined) {
+        clock.last = attemptsFailed(target, previous, attempt - 1);
+      }
+      throw clock.last ?? outOfTime(target);
+    }
     const outcome = await oneTry(
       target,
       request,
@@ -291,6 +303,7 @@ async function tries(
       )
     );
     if ("answered" in outcome) return outcome.answered;
+    previous = outcome.failure;
     const wait = limits.retryWaitMs * 2 ** (attempt - 1);
     if (
       !outcome.failure.retry ||

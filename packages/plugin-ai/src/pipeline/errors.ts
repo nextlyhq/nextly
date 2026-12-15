@@ -15,6 +15,7 @@ export const AI_RUN_CODES = [
   "AI_CALLER_NOT_RECHECKABLE",
   "AI_CALLER_NO_LONGER_STANDS",
   "AI_RESULT_TARGET_UNAVAILABLE",
+  "AI_IMAGE_INPUT_UNAVAILABLE",
   "AI_PROVIDER_REFUSED",
   "AI_PROVIDER_TIMED_OUT",
   "AI_PROVIDER_UNREACHABLE",
@@ -38,6 +39,7 @@ const STATUS: Record<AIRunCode, number> = {
   AI_CALLER_NOT_RECHECKABLE: 503,
   AI_CALLER_NO_LONGER_STANDS: 401,
   AI_RESULT_TARGET_UNAVAILABLE: 503,
+  AI_IMAGE_INPUT_UNAVAILABLE: 503,
   AI_PROVIDER_REFUSED: 502,
   AI_PROVIDER_TIMED_OUT: 504,
   AI_PROVIDER_UNREACHABLE: 502,
@@ -218,6 +220,18 @@ export function resultTargetUnavailable(
     "AI_RESULT_TARGET_UNAVAILABLE",
     `The AI task "${task}" saves its result as a ${target}, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.`,
     { task, target }
+  );
+}
+
+/**
+ * The task needs a model to see an image, and every request this version
+ * builds is text: a model would describe an image it never saw.
+ */
+export function imageInputUnavailable(task: string): NextlyError {
+  return aiRunError(
+    "AI_IMAGE_INPUT_UNAVAILABLE",
+    `The AI task "${task}" needs a model to see an image, which this version of @nextlyhq/plugin-ai can't send yet. Nothing was sent to a model, and nothing was written.`,
+    { task }
   );
 }
 

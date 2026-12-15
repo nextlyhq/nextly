@@ -1,5 +1,9 @@
 import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 import type { AIProviderRunRequest } from "nextly/ai-contract";
+import {
+  extractFieldGroupReferences,
+  isFieldGroupFieldType,
+} from "nextly/field-group-type";
 
 import { runHasNoReader } from "./errors";
 import {
@@ -61,12 +65,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** The field types whose every value is held back, whatever the field's name. */
 const HELD_BACK_TYPES: ReadonlySet<string> = new Set(["password", "email"]);
 
-/** The field types that hold a component's fields: one component, or one of several. */
-const COMPONENT_TYPES: ReadonlySet<string> = new Set([
-  "component",
-  "fieldGroup",
-]);
-
 /**
  * The dotted paths, under `above`, of the fields in `fields` held back by
  * their type, at any depth: inside groups and repeaters, and inside the
@@ -88,15 +86,13 @@ function heldBackPathsOf(
     if (typeof type === "string" && HELD_BACK_TYPES.has(type)) {
       return [at.join(".")];
     }
-    if (typeof type === "string" && COMPONENT_TYPES.has(type)) {
-      const named = field["component"];
-      const several = field["components"];
-      const slugs =
-        typeof named === "string"
-          ? [named]
-          : Array.isArray(several)
-            ? several.filter((slug): slug is string => typeof slug === "string")
-            : [];
+    // Which field types hold components, and which keys name them, are
+    // core's answers (the current, migrated and retired spellings alike), so
+    // a definition stored under any of them is judged by its own fields
+    // rather than held back whole for want of a key read here.
+    if (isFieldGroupFieldType(type)) {
+      const { single, many } = extractFieldGroupReferences(field);
+      const slugs = single !== undefined ? [single] : (many ?? []);
       const declared = slugs.map(components);
       if (slugs.length === 0 || declared.some(each => !isRecord(each))) {
         return [at.join(".")];

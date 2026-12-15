@@ -110,4 +110,54 @@ describe("the call's deadline", () => {
     // After the first try and its 1 s wait, 9 s would be left: no second try.
     expect(log.map(each => each.at - started)).toEqual([0]);
   });
+
+  /** A run whose caller check takes `takesMs[n]` on its nth asking. */
+  function slowlyRechecked(takesMs: readonly number[]) {
+    let asked = 0;
+    return {
+      ...requestFor(TASK),
+      recheckCaller: () => {
+        const takes = takesMs[asked] ?? 0;
+        asked += 1;
+        return new Promise<void>(resolve => setTimeout(resolve, takes));
+      },
+    };
+  }
+
+  it("starts no first try when the caller check leaves less than the minimum", async () => {
+    const log: { at: number; stoppedAt?: number }[] = [];
+    const failed = rejection(
+      pipelineRunner(runtimeOver(silent(log)), {
+        site: siteWith({ "posts/p1": POST }),
+        tracer: noTracer,
+        limits: { perAttemptMs: 60_000, runMs: 30_000 },
+      }).run(slowlyRechecked([25_000]))
+    );
+    await vi.runAllTimersAsync();
+
+    expect(await failed).toMatchObject({ code: "AI_PROVIDER_TIMED_OUT" });
+    // 30 s were left on entry; the check took 25 s, leaving 5: nothing sent.
+    expect(log).toEqual([]);
+  });
+
+  it("starts no retry when the caller check leaves less than the minimum, ending with the try that failed", async () => {
+    const log: { at: number; stoppedAt?: number }[] = [];
+    const started = Date.now();
+    const failed = rejection(
+      pipelineRunner(runtimeOver(silent(log)), {
+        site: siteWith({ "posts/p1": POST }),
+        tracer: noTracer,
+        limits: { perAttemptMs: 60_000, runMs: 100_000 },
+      }).run(slowlyRechecked([0, 35_000]))
+    );
+    await vi.runAllTimersAsync();
+
+    expect(await failed).toMatchObject({
+      code: "AI_PROVIDER_TIMED_OUT",
+      publicMessage: `The AI provider "box" didn't answer the "fast" role's request in time, on its one try. Nothing was written.`,
+    });
+    // The first try ran 0-60 s; after its 1 s wait 39 s were left, and the
+    // check before the retry took 35 s of them, leaving 4: no second try.
+    expect(log.map(each => each.at - started)).toEqual([0]);
+  });
 });

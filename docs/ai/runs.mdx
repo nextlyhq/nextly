@@ -9,7 +9,7 @@ description: The order every AI task's run follows, what is sent to a model and 
 
 Every run of an AI task, whoever starts it (a button in the admin, the command line, an agent or a bulk job), goes through one pipeline in `@nextlyhq/plugin-ai`, in a fixed order:
 
-1. **Permissions.** Nextly checks the person may use AI, may read the entry the run is about, and may edit it where the task writes its result. A task whose result goes somewhere this version can't write is refused here.
+1. **Permissions.** Nextly checks the person may use AI, may read the entry the run is about, and may edit it where the task writes its result. A task whose result goes somewhere this version can't write, or that needs a model to see an image, which this version can't send yet, is refused here.
 2. **Budgets.** A run that would go past a budget is refused before anything is read or sent. No budget is set by default.
 3. **The site's instructions and the content to send** are gathered. Nothing is sent yet.
 4. **The cache.** An earlier answer to the same request can answer at no cost.
@@ -73,6 +73,7 @@ A run that fails writes nothing, and ends with a plain message naming the provid
 | [`AI_PROVIDER_FAILED`](/docs/cli/errors/ai-provider-failed)                     | the provider kept failing, or answered with something unreadable                              |
 | [`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable)                     | the answer wasn't in the task's shape (on the command line)                                   |
 | [`AI_RESULT_TARGET_UNAVAILABLE`](/docs/cli/errors/ai-result-target-unavailable) | the task keeps its result where this version can't write it yet                               |
+| [`AI_IMAGE_INPUT_UNAVAILABLE`](/docs/cli/errors/ai-image-input-unavailable)     | the task needs a model to see an image, which this version can't send yet                     |
 
 ## Tracing
 

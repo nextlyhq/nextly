@@ -184,6 +184,44 @@ describe("what the site's registries say of a slug", () => {
     );
   });
 
+  it("reads a component field's references under every key storage has used, as core resolves them", async () => {
+    const facts = await siteOf(
+      registryOf({
+        collections: {
+          posts: {
+            source: "code",
+            fields: [
+              // The migrated spellings, and the retired one old rows carry.
+              { name: "hero", type: "fieldGroup", fieldGroup: "hero" },
+              { name: "cards", type: "fieldGroup", fieldGroups: ["card"] },
+              { name: "legacy", type: "component", componentSlug: "hero" },
+            ],
+          },
+        },
+        fieldGroups: [
+          {
+            slug: "hero",
+            fields: [
+              { name: "heading", type: "text" },
+              { name: "unlock", type: "password" },
+            ],
+          },
+          {
+            slug: "card",
+            fields: [
+              { name: "caption", type: "text" },
+              { name: "owner", type: "email" },
+            ],
+          },
+        ],
+      })
+    ).collectionFacts("posts");
+    // Only the held-back fields inside each, never the whole field.
+    expect([...facts.heldBackPaths].sort()).toEqual(
+      ["hero.unlock", "cards.owner", "legacy.unlock"].sort()
+    );
+  });
+
   it("answers a Single from the Singles registry, its password fields held back by type", async () => {
     const facts = await siteOf(
       registryOf({

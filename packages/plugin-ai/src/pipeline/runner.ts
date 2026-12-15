@@ -16,7 +16,7 @@ import { checkBudget } from "./steps/budget";
 import { keepInCache, lookInCache } from "./steps/cache";
 import type { StepDeps } from "./steps/deps";
 import { siteInstructions } from "./steps/instructions";
-import { checkResultTarget, handResult } from "./steps/result";
+import { checkAbilities, checkResultTarget, handResult } from "./steps/result";
 import { recordUsage } from "./steps/usage";
 import type { PipelineSteps, PipelineTask } from "./types";
 
@@ -44,10 +44,12 @@ export function pipelineSteps(
     // Core has checked the person may use AI on the target, reading it and
     // editing it where the result is written, before the provider was asked.
     // What only the pipeline knows is whether it can keep the result where
-    // the task says.
+    // the task says, and whether it can send what the task needs a model to
+    // see.
     permissions: run =>
       Promise.resolve().then(() => {
         checkResultTarget(run.task);
+        checkAbilities(run.task);
         checkTarget(run.task, run.request);
         // A Nextly too old to re-check the run's caller: every run reads or
         // calls a model, and none goes on with a caller nobody can re-check.

@@ -566,6 +566,13 @@ exports[`each code, as a command ends with it > AI_CALLER_NOT_RECHECKABLE 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/ai-caller-not-recheckable  (AI_CALLER_NOT_RECHECKABLE)"
 `;
 
+exports[`each code, as a command ends with it > AI_IMAGE_INPUT_UNAVAILABLE 1`] = `
+"✗ The AI task "@acme/seo/meta-description" needs a model to see an image, which this version of @nextlyhq/plugin-ai can't send yet. Nothing was sent to a model, and nothing was written.
+  Why:  Every request this version of the AI package builds is text, so a model asked about an image would answer about one it never saw. A task that declares it needs image input is refused before its content is read or sent, so the run costs nothing.
+  Next: Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-image-input-unavailable  (AI_IMAGE_INPUT_UNAVAILABLE)"
+`;
+
 exports[`each code, as a command ends with it > AI_PROVIDER_FAILED 1`] = `
 "✗ The AI provider "openai" failed to answer the "writer" role's request (status 503), after 3 tries. Nothing was written.
   Why:  The provider took the request and failed it: a busy (429) or failing (5xx) answer is retried at most twice before the run gives up.

@@ -16,6 +16,7 @@
     "ai-answer-unusable",
     "ai-caller-no-longer-stands",
     "ai-caller-not-recheckable",
+    "ai-image-input-unavailable",
     "ai-provider-failed",
     "ai-provider-refused",
     "ai-provider-timed-out",

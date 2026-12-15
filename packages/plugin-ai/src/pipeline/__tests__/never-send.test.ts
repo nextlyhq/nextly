@@ -231,6 +231,33 @@ describe("the run's input", () => {
     );
   });
 
+  it("is left out whole when the input itself is an email address, or a list of them", async () => {
+    const one = await gathered("posts", [], {}, { input: "alice@example.com" });
+    expect(JSON.stringify(one.data.content)).not.toContain("alice@");
+    expect(one.data.leftOut).toEqual(["input"]);
+    const many = await gathered(
+      "posts",
+      [],
+      {},
+      { input: ["bob@example.com", "a caption"] }
+    );
+    expect(JSON.stringify(many.data.content)).not.toContain("bob@");
+    expect(many.data.content).toEqual({ input: ["a caption"] });
+    expect(many.data.leftOut).toEqual(["input.0"]);
+  });
+
+  it("is sent as it is when the input is a plain value that holds nothing kept back", async () => {
+    const { data } = await gathered("posts", [], {}, { input: "a caption" });
+    expect(data.content).toEqual({ input: "a caption" });
+    expect(data.leftOut).toEqual([]);
+  });
+
+  it("is left out whole when the input isn't plain data", async () => {
+    const { data } = await gathered("posts", [], {}, { input: new Map() });
+    expect(data.content).toEqual({ input: undefined });
+    expect(data.leftOut).toEqual(["input"]);
+  });
+
   it("is left out whole when the target holds form submissions", async () => {
     const { data, site } = await gathered(
       "visitor-messages",

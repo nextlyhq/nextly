@@ -59,6 +59,11 @@ export const AI_CASES = {
       "AI_RESULT_TARGET_UNAVAILABLE",
       `The AI task "${TASK}" saves its result as a suggestion, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.`
     ),
+  AI_IMAGE_INPUT_UNAVAILABLE: () =>
+    runError(
+      "AI_IMAGE_INPUT_UNAVAILABLE",
+      `The AI task "${TASK}" needs a model to see an image, which this version of @nextlyhq/plugin-ai can't send yet. Nothing was sent to a model, and nothing was written.`
+    ),
   AI_PROVIDER_REFUSED: () =>
     runError(
       "AI_PROVIDER_REFUSED",

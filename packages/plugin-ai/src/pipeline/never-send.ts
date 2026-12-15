@@ -287,6 +287,13 @@ export function withoutHeldBack(
   rules: CollectionRules,
   shown: string
 ): { value: unknown; leftOut: string[] } {
+  // The value itself is judged too, not only what it holds: a caller may
+  // hand a bare value (a task's input that is one email address, say), and
+  // a check left to each caller is one a caller can miss. Values walked from
+  // inside an object or a list were judged already and always pass here.
+  if (value !== undefined && (isEmailValue(value) || !isPlainData(value))) {
+    return { value: undefined, leftOut: [shown] };
+  }
   if (value instanceof Date) return { value: value.toISOString(), leftOut: [] };
   if (Array.isArray(value)) {
     const leftOut: string[] = [];
