@@ -11,8 +11,8 @@
  * @module components/features/versions/VersionHistorySheet
  */
 
-import { X } from "lucide-react";
-import type { JSX } from "react";
+import { RotateCcw, X } from "lucide-react";
+import type { JSX, RefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -54,7 +54,7 @@ import {
 } from "./history-address";
 import { loadedWindow } from "./history-story";
 import { HistoryStoryList } from "./HistoryStoryList";
-import { restoreIntoEditor } from "./restore-into-editor";
+import { restoreIntoEditor, type RestoreNotice } from "./restore-into-editor";
 import { restorePlan, restoresInEditor } from "./restore-plan";
 import { RestoreFieldsDialog } from "./RestoreFieldsDialog";
 import { useMarkVersionSeen } from "./useMarkVersionSeen";
@@ -94,6 +94,89 @@ const PANEL_WIDE_WINDOW = 1200;
  * panel is a page of its own, over the document and modal.
  */
 const PANEL_MIN_WINDOW = 1024;
+
+/** What a restore undone from the panel's notice says. */
+const RESTORE_UNDONE = "Restore undone. Your earlier values are back.";
+
+/** What can take focus in a restored field, its control first. */
+const FIELD_CONTROL =
+  'input:not([type="hidden"]), textarea, select, [contenteditable="true"], button, [tabindex]:not([tabindex="-1"])';
+
+/** A restore's notice at the panel's foot, and whether it was undone. */
+interface PanelRestoreNotice extends RestoreNotice {
+  /** Told apart from the one before, so each is said and focused once. */
+  id: number;
+  undone: boolean;
+}
+
+/**
+ * The restore's notice at the panel's foot: how many fields came back and
+ * from which version, not saved yet, with Undo. Its region is always there,
+ * so what it says is announced as it changes. After Undo it says so, and
+ * focus goes to its dismiss, the Undo having gone.
+ */
+function RestoreNoticeFoot({
+  notice,
+  onUndo,
+  onDismiss,
+  undoRef,
+  dismissRef,
+}: {
+  notice: PanelRestoreNotice | null;
+  onUndo: () => void;
+  onDismiss: () => void;
+  undoRef: RefObject<HTMLButtonElement | null>;
+  dismissRef: RefObject<HTMLButtonElement | null>;
+}): JSX.Element {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      data-restore-notice=""
+      className={notice ? "p-3" : "sr-only"}
+    >
+      {notice ? (
+        <div className="flex items-center gap-3 rounded-lg border border-border bg-popover p-3.5 text-sm text-popover-foreground shadow-lg">
+          <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            {notice.undone ? (
+              RESTORE_UNDONE
+            ) : (
+              <>
+                <b className="font-semibold">{notice.lead}</b>
+                {notice.rest}
+              </>
+            )}
+          </span>
+          {notice.undone ? null : (
+            <Button
+              ref={undoRef}
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 px-2.5 text-xs"
+              onClick={onUndo}
+            >
+              Undo
+            </Button>
+          )}
+          <Button
+            ref={dismissRef}
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 w-7 shrink-0 p-0"
+            aria-label="Dismiss"
+            onClick={onDismiss}
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /** One array for "nothing was held back", so its identity never changes. */
 const NOTHING_WITHHELD: readonly string[] = [];
@@ -208,6 +291,14 @@ export function VersionHistorySheet({
   // The version being renamed, which is not necessarily the one being previewed
   // — an editor can name a row without opening it.
   const [renaming, setRenaming] = useState<number | null>(null);
+  // The last restore's notice at the panel's foot, while the panel is beside
+  // the document; gone when its fields are saved or the panel closes.
+  const [restoreNotice, setRestoreNotice] = useState<PanelRestoreNotice | null>(
+    null
+  );
+  const noticeIds = useRef(0);
+  const undoRef = useRef<HTMLButtonElement>(null);
+  const dismissRef = useRef<HTMLButtonElement>(null);
 
   // Reopening the panel should start at the list. Without this the previously
   // previewed version would still be showing, which reads as a stale panel.
@@ -216,6 +307,7 @@ export function VersionHistorySheet({
       setSelected(null);
       setConfirmingRestore(false);
       setHandedOver(undefined);
+      setRestoreNotice(null);
       // The rename dialog is mounted outside the panel, so closing the panel
       // does not close it. Left set, it would stay on screen over a dismissed
       // panel, or reappear the moment the panel was reopened.
@@ -245,6 +337,7 @@ export function VersionHistorySheet({
     setConfirmingRestore(false);
     setHandedOver(undefined);
     setRenaming(null);
+    setRestoreNotice(null);
   }
 
   const list = useVersions({ scope, enabled: open });
@@ -452,21 +545,78 @@ export function VersionHistorySheet({
   const restoreOffered =
     offersRestore || (canRestore && handedOverHere !== undefined);
 
+  // Beside the document, the panel stays open after a restore, back on the
+  // list with the document on screen, and says what came back at its foot.
+  // Over the document, as a page, it steps away so the restored fields are
+  // seen, and the notice is a toast.
   const restoreChosen = useCallback(
     (names: string[]) => {
       if (!editor || selected === null) return;
       setConfirmingRestore(false);
-      onOpenChange(false);
-      restoreIntoEditor({
+      if (roomBeside) setSelected(null);
+      else onOpenChange(false);
+      const notice = restoreIntoEditor({
         editor,
         rows: restoreRows,
         names,
         versionNo: selected,
         savedAt: viewedAbout?.createdAt ?? null,
+        label: viewedAbout?.label ?? null,
+        notice: roomBeside ? "caller" : "toast",
       });
+      if (roomBeside && notice) {
+        noticeIds.current += 1;
+        setRestoreNotice({ ...notice, id: noticeIds.current, undone: false });
+      }
     },
-    [editor, selected, restoreRows, onOpenChange, viewedAbout]
+    [
+      editor,
+      selected,
+      restoreRows,
+      onOpenChange,
+      viewedAbout,
+      roomBeside,
+      setSelected,
+    ]
   );
+  // The notice goes once none of its fields holds what it put there unsaved:
+  // they were saved, or the form was reset under them.
+  const editorRestore = editor?.restore;
+  useEffect(() => {
+    if (!restoreNotice || restoreNotice.undone) return;
+    const markOf = editorRestore?.markOf;
+    if (!editorRestore?.subscribe || !markOf) return;
+    return editorRestore.subscribe(() => {
+      if (restoreNotice.names.every(name => markOf(name) === undefined)) {
+        setRestoreNotice(current =>
+          current?.id === restoreNotice.id ? null : current
+        );
+      }
+    });
+  }, [restoreNotice, editorRestore]);
+  // Focus goes to the first restored field, as it is marked in the document,
+  // or else to the notice's Undo: after the dialog's own focus return, which
+  // it makes as it closes.
+  const noticeId = restoreNotice?.undone === false ? restoreNotice.id : null;
+  const firstRestored = restoreNotice?.names[0];
+  useEffect(() => {
+    if (noticeId === null) return;
+    const timer = window.setTimeout(() => {
+      const field = [
+        ...document.querySelectorAll<HTMLElement>("[data-restored-field]"),
+      ].find(node => node.dataset.restoredField === firstRestored);
+      const control = field?.querySelector<HTMLElement>(FIELD_CONTROL);
+      (control ?? undoRef.current)?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [noticeId, firstRestored]);
+  const undoRestore = useCallback(() => {
+    if (!restoreNotice) return;
+    restoreNotice.undo();
+    setRestoreNotice({ ...restoreNotice, undone: true });
+    // The Undo is gone; focus stays in the notice.
+    window.setTimeout(() => dismissRef.current?.focus(), 0);
+  }, [restoreNotice]);
   // The scope is read through a ref, keyed by `scopeId`: the object is rebuilt
   // on every render, and publishing it as a dependency would republish the
   // version, re-rendering the editor, every time.
@@ -987,6 +1137,13 @@ export function VersionHistorySheet({
               </Button>
             </div>
           ) : null}
+          <RestoreNoticeFoot
+            notice={restoreNotice}
+            onUndo={undoRestore}
+            onDismiss={() => setRestoreNotice(null)}
+            undoRef={undoRef}
+            dismissRef={dismissRef}
+          />
         </SheetContent>
 
         {/* Rendered inside the sheet but outside its content, so its own portal
@@ -996,6 +1153,7 @@ export function VersionHistorySheet({
             open={confirmingRestore}
             onOpenChange={setConfirmingRestore}
             versionNo={selected}
+            version={viewedAbout}
             rows={restoreRows}
             {...(editor.language ? { language: editor.language } : {})}
             {...(restoreOnly !== undefined ? { only: restoreOnly } : {})}

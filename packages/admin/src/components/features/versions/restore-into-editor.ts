@@ -29,7 +29,7 @@ export interface RestoreNotice {
   lead: string;
   /** The rest of the message after the lead. */
   rest: string;
-  /** Takes the restore back, and says so. */
+  /** Takes the restore back; said aloud here unless the caller says it. */
   undo: () => void;
 }
 
@@ -89,9 +89,10 @@ export function restoreIntoEditor(args: {
   const lead = `${fields} restored`;
   const rest = `${into} from ${source}. Not saved yet.`;
   const message = `${lead}${rest}`;
+  // A caller that draws the notice says its Undo through the same region.
   const undo = () => {
     applied.undo();
-    announce(undoneMessage(count));
+    if (args.notice !== "caller") announce(undoneMessage(count));
   };
   if (args.notice === "caller") {
     return { names, message, lead, rest, undo };
