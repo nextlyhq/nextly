@@ -5,7 +5,8 @@
  * and the connection off the stored page, keeping what visitors saw, and
  * "Pick another field" opens the editor with that setting's field picker
  * open, where picking one of the entry's other fields and saving takes the
- * last row off too.
+ * last row off too. Blocks inside a group have no Disconnect on the page, so
+ * their row's Open is followed to the editor and the connection removed there.
  *
  * The collection is made at runtime, because a field can be removed only from
  * one the Schema Builder owns. Visitors may not read it, as any collection is
@@ -24,7 +25,7 @@ import {
   createRuntimeCollection,
   removeRuntimeCollection,
 } from "./support/runtime-collection";
-import { storedPageNodes } from "./support/stored-page";
+import { storedPageNodes, storedWords } from "./support/stored-page";
 import { test } from "./support/test";
 
 // Creating a collection changes the schema and the dashboard's cards, as for
@@ -215,6 +216,106 @@ test("lists a removed field's blocks, disconnects one and connects another to a 
         { timeout: 60_000 }
       );
     }
+  } finally {
+    await removeRuntimeCollection(api, slug);
+  }
+});
+
+/** The heading stored in the group's own blocks field. */
+async function storedGroupHeading(
+  api: APIRequestContext,
+  slug: string,
+  id: string
+): Promise<{ text: string; connected: boolean } | undefined> {
+  const answer = await api.get(
+    `/admin/api/collections/${slug}/entries/${id}?status=all&draft=true`
+  );
+  expect(answer.ok(), await answer.text()).toBe(true);
+  const { hero } = (await answer.json()) as {
+    hero?: {
+      body?: {
+        nodes?: { props: { text: unknown }; bindings?: { text?: unknown } }[];
+      };
+    };
+  };
+  const node = hero?.body?.nodes?.[0];
+  return node === undefined
+    ? undefined
+    : {
+        text: storedWords(node.props.text),
+        connected: node.bindings?.text !== undefined,
+      };
+}
+
+test("sends a block inside a group to the editor, where its connection is removed", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  const slug = `missing_grouped_${Date.now()}`;
+  const title = `Grouped ${Date.now().toString(36)}`;
+  const hero = {
+    name: "hero",
+    type: "group",
+    label: "Hero",
+    fields: [{ name: "body", type: "blocks", label: "Hero body" }],
+  };
+  const api = page.request;
+  await gotoAdmin(page, "/");
+  try {
+    await createRuntimeCollection(api, slug, [HEADLINE, hero]);
+    const id = await createEntry(api, slug, {
+      title,
+      headline: "Now open",
+      hero: {
+        body: {
+          formatVersion: 1,
+          kind: "page",
+          nodes: [headingReadingHeadline("grouped", "Grouped words")],
+        },
+      },
+    });
+    await applyFields(api, slug, [hero], [HEADLINE.name]);
+    await expect
+      .poll(() => listedOn(api, id), {
+        timeout: 120_000,
+        intervals: [1_000, 2_000, 5_000],
+      })
+      .toBe(1);
+
+    await gotoAdmin(page, `${PLUGIN}/bindings-to-fix`);
+    const row = page
+      .getByRole("table", { name: "Missing fields" })
+      .getByRole("row")
+      .filter({ hasText: title });
+    const open = row.getByRole("link", {
+      name: `Open Heading · Text on ${title} in the editor`,
+    });
+    await expect(open).toBeVisible();
+    await expect(row.getByRole("button", { name: /^Disconnect/ })).toHaveCount(
+      0
+    );
+    await open.click();
+    await expect(page).toHaveURL(/\/builder\?field=hero\.body\b/);
+
+    const chip = page.getByRole("button", { name: /^Text: connected to / });
+    await chip.click({ timeout: 90_000 });
+    await page
+      .getByRole("menuitem", { name: "Disconnect, keep the text" })
+      .click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Disconnected." })
+    ).toBeVisible({ timeout: 30_000 });
+    await pressSave(page);
+    // Stored at the group's own path: what visitors saw, and no connection.
+    await expect
+      .poll(() => storedGroupHeading(api, slug, id), { timeout: 30_000 })
+      .toEqual({ text: "Grouped words", connected: false });
+    await expect
+      .poll(() => listedOn(api, id), {
+        timeout: 60_000,
+        intervals: [1_000, 2_000, 5_000],
+      })
+      .toBe(0);
   } finally {
     await removeRuntimeCollection(api, slug);
   }

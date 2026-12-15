@@ -26,7 +26,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { defineCollection, text } from "nextly/config";
+import { defineCollection, text, type CollectionConfig } from "nextly/config";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { BINDINGS_REPORT_JOB } from "../bindings-report/job";
@@ -108,7 +108,8 @@ describe.each(getConfiguredTestDialects())(
       collection: string,
       data: Record<string, unknown>,
       whole: object,
-      broken: object
+      broken: object,
+      hooks: CollectionConfig["hooks"] = {}
     ): Promise<{
       t: TestNextly;
       pass: () => Promise<unknown>;
@@ -121,6 +122,7 @@ describe.each(getConfiguredTestDialects())(
         collections: [
           defineCollection({
             slug: ARTICLES,
+            hooks,
             fields: [
               text({ name: "title" }),
               { name: "content", type: BLOCKS_TYPE } as never,
@@ -310,6 +312,45 @@ describe.each(getConfiguredTestDialects())(
         expect((await report(cookie)).meta.bindings).toBe(0);
       }
     );
+
+    it("answers with the connection still there where a hook stores it again, in the dry run too", async () => {
+      // The site's own rule: whatever a save sends, the heading stays
+      // connected. Off until the site is set up as the other cases are.
+      const keeps = { on: false };
+      const { t, id } = await siteHolding(
+        ARTICLES,
+        { title: "Launch" },
+        pageReading("title"),
+        pageReading("headline"),
+        {
+          beforeChange: [
+            ({ data }) =>
+              keeps.on ? { ...data, content: pageReading("headline") } : data,
+          ],
+        }
+      );
+      keeps.on = true;
+      const { cookie } = await holding(t, READER);
+      const request = {
+        page: { collection: ARTICLES, id, field: "content" },
+        action: { kind: "unbind-prop", nodeId: "h", prop: "text" },
+      };
+      const connection = (answer: { body: Record<string, unknown> }) => {
+        const result = answer.body.item as PageActionResult;
+        expect(result.unbound).toBeUndefined();
+        return findNode(result.document!.nodes, "h")?.bindings?.text;
+      };
+      const dry = await post(cookie, ["pages", "actions"], {
+        ...request,
+        dryRun: true,
+      });
+      expect(dry.status, JSON.stringify(dry.body)).toBe(200);
+      expect(connection(dry)).toMatchObject({ $bind: "headline" });
+      const written = await post(cookie, ["pages", "actions"], request);
+      expect(written.status, JSON.stringify(written.body)).toBe(200);
+      expect(connection(written)).toMatchObject({ $bind: "headline" });
+      expect((await storedHeading(t, id))?.bindings?.text).toBeDefined();
+    });
 
     it("refuses the write when the page's blocks changed after the dry run, and keeps the row", async () => {
       const { t, pass, id } = await siteWithMissingField();

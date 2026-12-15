@@ -27,12 +27,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 /** What the report answers: its rows and its meta. */
 let answer: { items: unknown[]; meta: Record<string, unknown> } | undefined;
 
+/** An action the site accepts, the connection gone and its words kept. */
+const REMOVED = {
+  refusals: [],
+  unbound: { kept: "fallback", value: "About us" },
+};
+
 /** Each write the page sent, by its body; answered by `answerWrite`. */
 const writes: Array<Record<string, unknown>> = [];
 let answerWrite: (body: Record<string, unknown>) => unknown = body =>
   body.dryRun === true
-    ? { message: "", item: { refusals: [], fingerprint: "fp-1" } }
-    : { message: "", item: { refusals: [], fingerprint: "fp-2" } };
+    ? { message: "", item: { ...REMOVED, fingerprint: "fp-1" } }
+    : { message: "", item: { ...REMOVED, fingerprint: "fp-2" } };
 const refetch = vi.fn();
 /** The admin reads asked again, by key. */
 const invalidateQueries = vi.fn();
@@ -108,8 +114,8 @@ afterEach(() => {
   vi.useRealTimers();
   answerWrite = body =>
     body.dryRun === true
-      ? { message: "", item: { refusals: [], fingerprint: "fp-1" } }
-      : { message: "", item: { refusals: [], fingerprint: "fp-2" } };
+      ? { message: "", item: { ...REMOVED, fingerprint: "fp-1" } }
+      : { message: "", item: { ...REMOVED, fingerprint: "fp-2" } };
 });
 
 const CHECKED = "2026-11-12T10:00:00Z";
@@ -289,6 +295,87 @@ describe("each row of the Missing fields page", () => {
     expect(refetch).toHaveBeenCalled();
   });
 
+  /** The page's blocks as the API answers them, the heading still connected. */
+  const stillConnected = {
+    formatVersion: 1,
+    kind: "page",
+    nodes: [
+      {
+        id: "n1",
+        type: "core/heading",
+        version: 1,
+        props: { text: "About us" },
+        bindings: { text: { $bind: "headline" } },
+      },
+    ],
+  };
+
+  it("writes nothing where the dry run shows the site would put the connection back", async () => {
+    answerWrite = () => ({
+      message: "",
+      item: { refusals: [], fingerprint: "fp-1", document: stillConnected },
+    });
+    reportOf(rowItem({ kind: "collection", slug: "pages", documentId: "p1" }));
+    render(<BindingsToFixPage />);
+    fireEvent.click(
+      within(tableRow("About us")).getByRole("button", { name: /^Disconnect/ })
+    );
+    expect(await screen.findByText(/puts this connection back/)).toBeTruthy();
+    expect(writes).toHaveLength(1);
+    expect(screen.getByText("About us")).toBeTruthy();
+    expect(screen.queryByText("Disconnected.")).toBeNull();
+  });
+
+  it.each([
+    ["still holds the connection", { document: stillConnected }],
+    ["doesn't say what was stored", {}],
+  ])(
+    "keeps the row when a write that went through %s",
+    async (_what, stored) => {
+      answerWrite = body =>
+        body.dryRun === true
+          ? { message: "", item: { ...REMOVED, fingerprint: "fp-1" } }
+          : {
+              message: "",
+              item: { refusals: [], fingerprint: "fp-2", ...stored },
+            };
+      reportOf(
+        rowItem({ kind: "collection", slug: "pages", documentId: "p1" })
+      );
+      render(<BindingsToFixPage />);
+      fireEvent.click(
+        within(tableRow("About us")).getByRole("button", {
+          name: /^Disconnect/,
+        })
+      );
+      expect(await screen.findByText(/puts this connection back/)).toBeTruthy();
+      expect(writes).toHaveLength(2);
+      expect(screen.getByText("About us")).toBeTruthy();
+      expect(screen.queryByText("Disconnected.")).toBeNull();
+      expect(screen.queryByText("All fields connected")).toBeNull();
+    }
+  );
+
+  it("takes the row off where the connection is gone, though the site stored other words in its place", async () => {
+    const [block] = stillConnected.nodes;
+    const { bindings: _gone, ...without } = block!;
+    answerWrite = body => ({
+      message: "",
+      item: {
+        refusals: [],
+        fingerprint: body.dryRun === true ? "fp-1" : "fp-2",
+        document: { ...stillConnected, nodes: [without] },
+      },
+    });
+    reportOf(rowItem({ kind: "collection", slug: "pages", documentId: "p1" }));
+    render(<BindingsToFixPage />);
+    fireEvent.click(
+      within(tableRow("About us")).getByRole("button", { name: /^Disconnect/ })
+    );
+    await waitFor(() => expect(screen.queryByText("About us")).toBeNull());
+    expect(screen.getByText("Disconnected.")).toBeTruthy();
+  });
+
   it("writes nothing when the dry run says the site would refuse it, and keeps the row", async () => {
     answerWrite = () => ({
       message: "",
@@ -307,7 +394,7 @@ describe("each row of the Missing fields page", () => {
   it("keeps the row and says why when the write is refused", async () => {
     answerWrite = body => {
       if (body.dryRun === true) {
-        return { message: "", item: { refusals: [], fingerprint: "fp-1" } };
+        return { message: "", item: { ...REMOVED, fingerprint: "fp-1" } };
       }
       throw new Error("Someone saved this page meanwhile.");
     };
@@ -459,10 +546,10 @@ describe("each row of the Missing fields page", () => {
             finish = () =>
               resolve({
                 message: "",
-                item: { refusals: [], fingerprint: "fp-1" },
+                item: { ...REMOVED, fingerprint: "fp-1" },
               });
           })
-        : { message: "", item: { refusals: [], fingerprint: "fp-2" } };
+        : { message: "", item: { ...REMOVED, fingerprint: "fp-2" } };
     reportOf(twoRowsOn("p1"));
     render(<BindingsToFixPage />);
     const [first, second] = screen.getAllByRole("button", {
@@ -491,7 +578,7 @@ describe("each row of the Missing fields page", () => {
             message: "",
             item: { refusals: ["This page is locked."], fingerprint: "fp-1" },
           }
-        : { message: "", item: { refusals: [], fingerprint: "fp-1" } };
+        : { message: "", item: { ...REMOVED, fingerprint: "fp-1" } };
     reportOf(twoRowsOn("p1"));
     const view = render(<BindingsToFixPage />);
     fireEvent.click(screen.getAllByRole("button", { name: /^Disconnect/ })[1]!);
@@ -516,6 +603,19 @@ describe("each row of the Missing fields page", () => {
     const row = within(tableRow("About us"));
     expect(row.getByRole("button", { name: /^Disconnect/ })).toBeTruthy();
     expect(row.queryByRole("link", { name: /^Pick another field/ })).toBeNull();
+  });
+
+  it("offers no Disconnect for blocks inside a group, which the page actions API can't reach, and still Pick", () => {
+    reportOf(
+      rowItem(
+        { kind: "collection", slug: "pages", documentId: "p1" },
+        { blocksField: "hero.body" }
+      )
+    );
+    render(<BindingsToFixPage />);
+    const row = within(tableRow("About us"));
+    expect(row.queryByRole("button", { name: /^Disconnect/ })).toBeNull();
+    expect(row.getByRole("link", { name: /^Pick another field/ })).toBeTruthy();
   });
 
   it("offers no Disconnect where each entry or list item shows its own value", () => {
