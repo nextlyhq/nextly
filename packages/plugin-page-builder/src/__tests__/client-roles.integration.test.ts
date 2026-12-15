@@ -46,6 +46,8 @@ import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { ROLE_RIGHTS } from "../fields/role-rights";
+import { PAGE_BUILDER_MENU, PAGE_BUILDER_PAGES } from "../overview/admin-panel";
+import { OVERVIEW_ROUTE_PATH } from "../overview/contract";
 import { pageBuilder } from "../plugin";
 import { SITE_CODE_SLUG } from "../site-code/storage";
 import { STARTER_DESIGN_VALUES } from "../site-style-starter";
@@ -478,6 +480,40 @@ describe.each(getConfiguredTestDialects())(
           expect(remove).toContain('"code":"FORBIDDEN"');
           expect(await stored(id)).toContain("Before");
         }
+      });
+
+      it("is listed the libraries and Missing fields in the Page Builder's panel, and opens neither Settings nor Fonts", async () => {
+        const services = new ServiceContainer(t.adapter);
+        const role = await services.roles.findRoleIdBySlug(slug);
+        const permissions = await services.rolePermissions.listRolePermissions(
+          String(role!.id)
+        );
+        const held = new Set(
+          permissions.map(({ action, resource }) => `${action}-${resource}`)
+        );
+        // As the admin decides it: a library for whoever may read its
+        // collection, anything else for a holder of any permission it names.
+        const isFor = (required: string | readonly string[] | undefined) =>
+          required === undefined ||
+          [required].flat().some(permission => held.has(permission));
+        const listed = PAGE_BUILDER_MENU.filter(
+          item =>
+            isFor(item.collection && `read-${item.collection}`) &&
+            isFor(item.requiredPermission)
+        );
+        expect(listed.map(item => item.label)).toEqual([
+          "Components",
+          "Sections",
+          "Collection templates",
+          "Missing fields",
+        ]);
+        const opened = PAGE_BUILDER_PAGES.filter(page =>
+          isFor(page.requiredPermission)
+        );
+        expect(opened.map(page => page.path)).toEqual([
+          OVERVIEW_ROUTE_PATH,
+          "/bindings-to-fix",
+        ]);
       });
 
       it("is refused a Design change", async () => {
