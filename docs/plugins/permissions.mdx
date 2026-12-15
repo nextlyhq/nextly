@@ -109,7 +109,38 @@ as that. A plugin cannot name whom a write is attributed to.
 ## Gate the admin UI (client UX)
 
 `requiredPermission` on a menu item, page, or widget hides it for users who lack the
-permission. For finer-grained, in-component checks use `useCan` / `<Can>` from
+permission.
+
+A menu item or page that is for several kinds of user takes a list, and holding any one of
+them is enough:
+
+```ts
+contributes: {
+  admin: {
+    menu: [
+      {
+        label: "Settings",
+        to: "/admin/plugins/acme-nextly-plugin-reports/settings",
+        requiredPermission: ["manage-reports", "update-report-style"],
+      },
+    ],
+    pages: [
+      {
+        path: "settings",
+        component: "@acme/nextly-plugin-reports/admin#ReportsSettings",
+        requiredPermission: ["manage-reports", "update-report-style"],
+      },
+    ],
+  },
+}
+```
+
+Give the item and its page the same list. On the page, show each part to the people it is
+for with `useCan`, and let each route ask its own one permission. An empty list stops the
+app from starting: leave `requiredPermission` out for something every signed-in user may
+see. A widget and a route still take one permission.
+
+For finer-grained, in-component checks use `useCan` / `<Can>` from
 `@nextlyhq/plugin-sdk/client`:
 
 ```tsx

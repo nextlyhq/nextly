@@ -233,6 +233,55 @@ describe("resolveVisibleMenuItems", () => {
     expect(items.map(i => i.label)).toEqual(["Forms", "Open"]);
   });
 
+  it("lists an item naming several permissions for a holder of any one, and for no one else", () => {
+    const plugins = [
+      {
+        name: "@a/p",
+        collections: [],
+        menu: [
+          {
+            label: "Settings",
+            to: "/admin/plugins/a-p/settings",
+            requiredPermission: ["manage-site", "update-style"],
+            children: [
+              {
+                label: "Fonts",
+                to: "/f",
+                requiredPermission: ["update-style"],
+              },
+              { label: "Closed", to: "/c", requiredPermission: [] },
+            ],
+          },
+        ],
+        // The page the item opens, asking the same two.
+        pages: [
+          {
+            path: "settings",
+            component: "@a/p/admin#Settings",
+            requiredPermission: ["manage-site", "update-style"],
+          },
+        ],
+      },
+    ] satisfies PluginMetadata[];
+    const seenBy = (...held: string[]) =>
+      resolveVisibleMenuItems(plugins, slug => held.includes(slug)).map(
+        item => [item.label, (item.children ?? []).map(child => child.label)]
+      );
+
+    expect(seenBy("manage-site")).toEqual([["Settings", []]]);
+    expect(seenBy("update-style")).toEqual([["Settings", ["Fonts"]]]);
+    expect(seenBy("manage-site", "update-style")).toEqual([
+      ["Settings", ["Fonts"]],
+    ]);
+    expect(seenBy("read-pages")).toEqual([]);
+    expect(seenBy()).toEqual([]);
+    // Nothing named is not everyone: an empty list is closed to all.
+    const everything = resolveVisibleMenuItems(plugins, allow);
+    expect(everything[0]?.children?.map(child => child.label)).toEqual([
+      "Fonts",
+    ]);
+  });
+
   it("hides a child the user cannot access", () => {
     const plugins = [
       {

@@ -73,8 +73,8 @@ interface PluginContributions {
   hookPoints?: PluginHookPointDeclaration[]; // your slug and a dot, never core's prefixes, or boot fails
   dashboard?: DashboardContribution; // @experimental: { widgets?, suggest?, alternatives?, attention? } — see Dashboard widgets below
   admin?: {
-    menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission?, children? }
-    pages?: PluginAdminPage[]; // { path, component, requiredPermission?, startupReads? }
+    menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission? (one, or a list: any one is enough), children? }
+    pages?: PluginAdminPage[]; // { path, component, requiredPermission? (one, or a list: any one is enough), startupReads? }
     settings?: { component: ComponentPath };
     views?: Record<string, PluginCollectionView>; // list/edit/before*/after*, and @experimental documentViews, documentActions, panelSections and foldedPanel, by collection slug
     documentViews?: PluginFieldTypeDocumentView[]; // @experimental: views on every collection or Single with a field of one of this plugin's field types, at the top level, inside named groups, or in a repeater's rows

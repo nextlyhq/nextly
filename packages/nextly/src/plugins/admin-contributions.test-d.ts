@@ -35,7 +35,7 @@ expectTypeOf<PluginMenuItem>().toMatchTypeOf<{
   to: string;
   icon?: string;
   order?: number;
-  requiredPermission?: string;
+  requiredPermission?: string | readonly string[];
   children?: PluginMenuItem[];
 }>();
 
@@ -45,8 +45,34 @@ expectTypeOf<
 >().toMatchTypeOf<{
   path: string;
   component: ComponentPath;
-  requiredPermission?: string;
+  requiredPermission?: string | readonly string[];
 }>();
+
+// One slug or a list of them, on an item, its child and a page alike.
+const anyOf = ["read-reports", "manage-reports"] as const;
+({
+  menu: [
+    {
+      label: "Reports",
+      to: "/admin/plugins/acme-x/reports",
+      requiredPermission: anyOf,
+      children: [
+        {
+          label: "All",
+          to: "/admin/plugins/acme-x/reports",
+          requiredPermission: ["read-reports"],
+        },
+      ],
+    },
+  ],
+  pages: [
+    {
+      path: "reports",
+      component: "@acme/x/admin#Reports",
+      requiredPermission: anyOf,
+    },
+  ],
+}) satisfies PluginAdminContributions;
 
 // Settings.
 expectTypeOf<

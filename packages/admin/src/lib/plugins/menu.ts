@@ -1,3 +1,4 @@
+import { holdsRequired } from "@admin/lib/permissions/holds-required";
 import { pluginPageOpensFor } from "@admin/lib/plugins/plugin-page-access";
 import { pluginPlace } from "@admin/lib/plugins/plugin-place";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
@@ -19,7 +20,8 @@ export type PluginMenuPanel =
 
 /**
  * Filter a menu tree by RBAC and sort siblings by `order`. An item with a
- * `requiredPermission` the user lacks is removed along with its subtree; an
+ * `requiredPermission` the user lacks (every one of them, where it lists
+ * several) is removed along with its subtree; an
  * item without a permission stays even if some children are filtered (it is
  * itself a link). Recurses one level into `children`.
  */
@@ -28,7 +30,7 @@ function filterAndSort(
   can: (permission: string) => boolean
 ): PluginMenuItemMeta[] {
   return items
-    .filter(item => !item.requiredPermission || can(item.requiredPermission))
+    .filter(item => holdsRequired(item.requiredPermission, can))
     .map(item =>
       item.children
         ? { ...item, children: filterAndSort(item.children, can) }
@@ -84,7 +86,7 @@ function linksThatOpen(
   return items.flatMap(item => {
     // The item's own permission first, a child's included, so a branch is
     // kept only for children the reader may open.
-    if (item.requiredPermission && !can(item.requiredPermission)) return [];
+    if (!holdsRequired(item.requiredPermission, can)) return [];
     const children =
       item.children === undefined
         ? undefined

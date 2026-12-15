@@ -17,7 +17,7 @@ expectTypeOf<PluginMenuItemMeta>().toMatchTypeOf<{
   to: string;
   icon?: string;
   order?: number;
-  requiredPermission?: string;
+  requiredPermission?: string | string[];
   children?: PluginMenuItemMeta[];
 }>();
 
@@ -28,7 +28,7 @@ expectTypeOf<
 expectTypeOf<PluginPageMeta>().toMatchTypeOf<{
   path: string;
   component: string;
-  requiredPermission?: string;
+  requiredPermission?: string | string[];
 }>();
 
 // Settings metadata (D21).

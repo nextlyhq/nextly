@@ -82,4 +82,57 @@ describe("validatePluginMenus", () => {
     }
     expect(reasonOf(caught)).toBe("menu-item-unowned-collection");
   });
+
+  /** A plugin whose item, nested item or page asks for `required`. */
+  function asking(
+    where: "item" | "child" | "page",
+    required: string | readonly string[] | undefined
+  ) {
+    const item = {
+      label: "Reports",
+      to: "/admin/plugins/acme-p/reports",
+      requiredPermission: required,
+    };
+    return definePlugin({
+      ...base,
+      contributes: {
+        admin:
+          where === "page"
+            ? {
+                pages: [
+                  {
+                    path: "reports",
+                    component: "@acme/p/admin#Reports",
+                    requiredPermission: required,
+                  },
+                ],
+              }
+            : {
+                menu:
+                  where === "item"
+                    ? [item]
+                    : [{ label: "All", to: "/admin/all", children: [item] }],
+              },
+      },
+    });
+  }
+
+  it.each(["item", "child", "page"] as const)(
+    "refuses an empty permission list (%s)",
+    where => {
+      // The controls: one slug, a list of them and none at all all start.
+      for (const fine of ["read-x", ["read-x", "read-y"], undefined]) {
+        expect(() => validatePluginMenus([asking(where, fine)])).not.toThrow();
+      }
+      let caught: unknown;
+      try {
+        validatePluginMenus([asking(where, [])]);
+      } catch (error) {
+        caught = error;
+      }
+      expect(reasonOf(caught)).toBe("admin-permission-list-empty");
+      const logMessage = (caught as { logMessage?: string })?.logMessage ?? "";
+      expect(logMessage).toContain(where === "page" ? "reports" : "Reports");
+    }
+  );
 });

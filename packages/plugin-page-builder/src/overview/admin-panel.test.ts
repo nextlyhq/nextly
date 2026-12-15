@@ -103,9 +103,8 @@ describe("the Page Builder's panel", () => {
           groupOrder.indexOf(a.group ?? "") - groupOrder.indexOf(b.group ?? "")
       )
       .map(item => item.label);
-    // Fonts stays out while its menu item asks one permission and Settings is
-    // for two; the rest is the menu's own order.
-    expect(drawn.filter(label => label !== "Fonts")).toEqual([
+    // Fonts is a tab of Settings, with no item of its own.
+    expect(drawn).toEqual([
       "Components",
       "Sections",
       "Collection templates",
@@ -114,22 +113,21 @@ describe("the Page Builder's panel", () => {
     ]);
   });
 
-  it("lists Settings for those who may manage the site, and opens its page to whoever its tabs are for", () => {
+  it("lists Settings for whoever one of its tabs is for, and opens its page to the same people", () => {
     const plugin = pageBuilder();
     const menu = plugin.contributes?.admin?.menu ?? [];
     const pages = plugin.contributes?.admin?.pages ?? [];
     expect(menu.find(item => item.label === "Settings")).toMatchObject({
       group: "site",
       to: `${PAGES_PREFIX}/settings`,
-      requiredPermission: "manage-page-builder-site",
+      requiredPermission: ["manage-page-builder-site", "update-site-style"],
     });
     const page = pages.find(candidate => candidate.path === "/settings");
     expect(page).toMatchObject({
       component: "@nextlyhq/plugin-page-builder/admin#PageBuilderSettingsPage",
+      // Either one: the page then shows each tab by that tab's own.
+      requiredPermission: ["manage-page-builder-site", "update-site-style"],
     });
-    // No permission of the page's own: one slug would shut out the people
-    // its other tab is for, so the page shows each tab by its own.
-    expect(page).not.toHaveProperty("requiredPermission");
     // Where the plugins screen's "Settings" goes.
     expect(plugin.admin).toMatchObject({
       settingsPage: `${PAGES_PREFIX}/settings`,
@@ -200,20 +198,7 @@ describe("the Page Builder's panel", () => {
     expect(menu.filter(item => item.group === undefined)).toEqual([]);
   });
 
-  it("lists Fonts after Settings, under Site, opening Settings on Fonts for those who may change the site's design", () => {
-    const menu = pageBuilder().contributes?.admin?.menu ?? [];
-    const site = menu.filter(item => item.group === "site");
-    expect(site.map(item => item.label)).toEqual(["Settings", "Fonts"]);
-    const fonts = site.at(-1);
-    expect(fonts?.group).toBe("site");
-    expect(fonts?.to).toBe(`${PAGES_PREFIX}/fonts`);
-    // What changing Design asks, as every font route does.
-    expect(fonts?.requiredPermission).toBe("update-site-style");
-    expect(fonts?.count).toBeUndefined();
-    expect(fonts?.badge).toBeUndefined();
-  });
-
-  it("opens the Fonts page, Settings on Fonts, registered under the permission its item asks", () => {
+  it("keeps the Fonts address, for those who may change the site's design", () => {
     const plugin = pageBuilder();
     const page = (plugin.contributes?.admin?.pages ?? []).find(
       candidate => candidate.path === "/fonts"

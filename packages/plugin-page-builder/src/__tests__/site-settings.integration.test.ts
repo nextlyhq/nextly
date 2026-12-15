@@ -456,6 +456,85 @@ describe.each(getConfiguredTestDialects())(
       expect(await storedTokens(t)).not.toHaveProperty("prefix");
     });
 
+    it("refuses each route Settings uses to whoever lacks that route's own permission, whatever else they hold", async () => {
+      const t = await boot();
+      // What Settings reads and writes, by the permission each asks. The
+      // page opens for a holder of either, so each route still has to refuse
+      // the other's holder itself, as it does someone holding neither.
+      const forTheSite = [
+        ["POST", plugin("site", "breakpoints")],
+        ["GET", plugin("site", "breakpoints", "removal")],
+        ["POST", plugin("site", "breakpoints", "removal")],
+        ["POST", plugin("site", "breakpoints", "removal", "undo")],
+        ["POST", plugin("site", "css-prefix")],
+        ["GET", plugin("site", "parts")],
+        ["PUT", plugin("site", "parts")],
+        ["GET", plugin("site", "code")],
+        ["POST", plugin("site", "code")],
+        ["GET", plugin("site", "css")],
+        ["POST", plugin("site", "css")],
+        ["POST", plugin("home-page")],
+      ] as const;
+      const forTheDesign = [
+        ["POST", plugin("site", "fonts")],
+        ["PATCH", ["singles", SITE_STYLE_SLUG]],
+      ] as const;
+      // Edits pages, so the refusals below aren't of someone with no role.
+      const PAGES = ["read-pages", "update-pages", "publish-pages"];
+      const editor = await holding(t, ...PAGES);
+      const manager = await holding(t, ...PAGES, "manage-page-builder-site");
+      const designer = await holding(
+        t,
+        ...PAGES,
+        "read-site-style",
+        "update-site-style"
+      );
+      /** What each of `routes` answers `cookie`, by its method and path. */
+      const answers = async (
+        routes: typeof forTheSite | typeof forTheDesign,
+        cookie: string
+      ): Promise<Record<string, number>> => {
+        const found: Record<string, number> = {};
+        for (const [method, path] of routes) {
+          const answer = await call(
+            method,
+            [...path],
+            cookie,
+            method === "GET" ? undefined : {}
+          );
+          found[`${method} ${path.join("/")}`] = answer.status;
+        }
+        return found;
+      };
+      const refusedAll = (routes: typeof forTheSite | typeof forTheDesign) =>
+        Object.fromEntries(
+          routes.map(([method, path]) => [`${method} ${path.join("/")}`, 403])
+        );
+
+      expect(await answers(forTheSite, editor)).toEqual(refusedAll(forTheSite));
+      expect(await answers(forTheDesign, editor)).toEqual(
+        refusedAll(forTheDesign)
+      );
+      expect(await answers(forTheSite, designer)).toEqual(
+        refusedAll(forTheSite)
+      );
+      expect(await answers(forTheDesign, manager)).toEqual(
+        refusedAll(forTheDesign)
+      );
+
+      // CONTROL: the same calls by someone holding the route's permission are
+      // let through to the route, which answers them or finds their body
+      // empty. So each address is a real one, and each 403 is about access.
+      for (const statuses of [
+        await answers(forTheSite, manager),
+        await answers(forTheDesign, designer),
+      ]) {
+        for (const [route, status] of Object.entries(statuses)) {
+          expect([200, 400], `${route} answered ${status}`).toContain(status);
+        }
+      }
+    });
+
     it("tells the Site tab what each role may change", async () => {
       const t = await boot();
       const nobody = await holding(t);

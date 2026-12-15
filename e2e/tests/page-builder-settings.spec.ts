@@ -3,13 +3,15 @@
  * from the admin's Page Builder menu and from the builder's gear, it shows
  * the same tabs (General, Fonts, Screen sizes, Code) and the same values: the
  * homepage on General, the site's screen sizes on Screen sizes. The page's
- * own settings stay in the builder's right panel.
+ * own settings stay in the builder's right panel. Someone who may change only
+ * the site's design gets in by the same menu item, to the Fonts tab alone.
  *
  * @module tests/page-builder-settings.spec
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { openSiteSettings } from "./support/settings-doors";
 import { storeSiteBreakpoints } from "./support/site-breakpoints";
@@ -108,5 +110,43 @@ test("opens the same Settings from the admin menu and from the builder's gear", 
     ).toBeVisible();
   } finally {
     await storeSiteBreakpoints(page.request, null);
+  }
+});
+
+test("someone who may change only the design reaches Settings from the menu, sees only Fonts, and an address cannot show them another tab", async ({
+  browser,
+  page,
+}) => {
+  const baseURL = test.info().project.use.baseURL ?? "";
+  const designer = await signInAsLimitedUser(browser, page.request, baseURL, [
+    "read-pages",
+    "update-pages",
+    "read-site-style",
+    "update-site-style",
+  ]);
+  try {
+    const view = await designer.context.newPage();
+    await view.setViewportSize({ width: 1440, height: 900 });
+    await gotoAdmin(view, "/plugins/nextlyhq-plugin-page-builder/overview");
+    const site = view
+      .getByTestId("sub-sidebar")
+      .getByRole("group", { name: "Site" });
+    await expect(site.getByRole("link")).toHaveText(["Settings"]);
+    await site.getByRole("link", { name: "Settings", exact: true }).click();
+    await expect(view).toHaveURL(new RegExp(`${SETTINGS_PAGE}$`));
+
+    const onlyFonts = async () => {
+      await expect(view.getByRole("tab")).toHaveText(["Fonts"]);
+      await expect(view.getByRole("tab", { name: "Fonts" })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      );
+    };
+    await onlyFonts();
+    // A tab the address names is shown only to those it is for.
+    await gotoAdmin(view, `${SETTINGS_PAGE}?tab=code`);
+    await onlyFonts();
+  } finally {
+    await designer.context.close();
   }
 });

@@ -40,6 +40,12 @@ export const SETTINGS_PAGE_PATH = "/settings";
  */
 export const SETTINGS_PAGE_HREF: string = `/admin/plugins/nextlyhq-plugin-page-builder${SETTINGS_PAGE_PATH}`;
 
+/** The part of the Settings page's address naming the tab it opens on. */
+export const SETTINGS_TAB_PARAM = "tab";
+
+/** The Settings page's address open on Fonts, where a `/fonts` link goes. */
+export const SETTINGS_FONTS_HREF: string = `${SETTINGS_PAGE_HREF}?${SETTINGS_TAB_PARAM}=fonts`;
+
 /**
  * The three libraries, in the order the panel and the overview list them.
  * Headers and footers are components, so they are counted in Components and

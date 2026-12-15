@@ -1,6 +1,9 @@
 /**
- * Boot-check that every collection-backed menu item names a collection its
- * plugin actually contributes. Throws fail-fast.
+ * Boot-check of what a plugin's menu items and admin pages name. Throws
+ * fail-fast on:
+ * - a collection-backed menu item naming a collection its plugin does not
+ *   contribute;
+ * - a menu item or page whose `requiredPermission` is an empty list.
  *
  * A `collection` that no contribution matches is not a cosmetic slip. The
  * serializer derives the item's destination and its read permission from that
@@ -8,6 +11,10 @@
  * exist and a well-formed gate on a permission the seeder never creates. Every
  * ordinary user then loses the item — indistinguishable from a role lacking
  * access — and every super-admin gets a broken link.
+ *
+ * An empty list asks for any one of no permissions, which nobody holds, so the
+ * admin shows the item or page to no one, a super-admin included. It is as
+ * likely meant as "everyone may", and neither reading is safe to guess.
  *
  * The check belongs at REGISTRATION for the same reason `validatePluginSlugs`
  * does. Both admin surfaces answer a bad slug with something that looks like a
@@ -28,8 +35,33 @@ function flatten(items: readonly PluginMenuItem[]): PluginMenuItem[] {
   return items.flatMap(item => [item, ...flatten(item.children ?? [])]);
 }
 
+/** Refuses a menu item or page whose `requiredPermission` is an empty list. */
+function refuseEmptyPermissionLists(plugin: PluginDefinition): void {
+  const admin = plugin.contributes?.admin;
+  const declared = [
+    ...flatten(admin?.menu ?? []).map(item => ({
+      what: `a menu item ("${item.label}")`,
+      required: item.requiredPermission,
+    })),
+    ...(admin?.pages ?? []).map(page => ({
+      what: `an admin page ("${page.path}")`,
+      required: page.requiredPermission,
+    })),
+  ];
+  for (const { what, required } of declared) {
+    if (!Array.isArray(required) || required.length > 0) continue;
+    throw resolutionError(
+      "admin-permission-list-empty",
+      `Plugin "${plugin.name}" has ${what} whose requiredPermission is an ` +
+        `empty list, which nobody holds.`,
+      { plugin: plugin.name }
+    );
+  }
+}
+
 export function validatePluginMenus(plugins: PluginDefinition[]): void {
   for (const plugin of plugins) {
+    refuseEmptyPermissionLists(plugin);
     const menu = plugin.contributes?.admin?.menu;
     if (!menu || menu.length === 0) continue;
 

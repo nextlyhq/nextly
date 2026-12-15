@@ -543,6 +543,27 @@ export const PLUGIN_CONFIG_MERGED_CASES: Record<
         ])
       ),
   },
+  PLUGIN_ADMIN_PERMISSION_LIST_EMPTY: {
+    code: "PLUGIN_RESOLUTION_ERROR",
+    make: () =>
+      thrown(() =>
+        validatePluginMenus([
+          plugin("reviews", {
+            contributes: {
+              admin: {
+                menu: [
+                  {
+                    label: "Reviews",
+                    to: "/admin/plugins/reviews/list",
+                    requiredPermission: [],
+                  },
+                ],
+              },
+            },
+          }),
+        ])
+      ),
+  },
   PLUGIN_SETTINGS_PERMISSION_WITHOUT_SETTINGS: {
     code: "PLUGIN_RESOLUTION_ERROR",
     make: () =>
