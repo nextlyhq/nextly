@@ -55,7 +55,7 @@ describe("what a write meeting the fence is told", () => {
 describe("a set's own delete or unpublish", () => {
   it("says who removes a set, naming no screen that is gone", () => {
     expect(REMOVE_LAYOUT_REFUSAL).toBe(
-      "Header & footer sets are removed once every page has its own header and footer, never one at a time."
+      "A header & footer is removed once every page has its own header and footer, never on its own."
     );
   });
 });

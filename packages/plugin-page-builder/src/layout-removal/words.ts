@@ -30,7 +30,7 @@ export function defaultLayoutRefusal(action: "delete" | "unpublish"): string {
 
 /** What a plain delete or unpublish of a set is told: who removes it. */
 export const REMOVE_LAYOUT_REFUSAL =
-  "Header & footer sets are removed once every page has its own header and footer, never one at a time.";
+  "A header & footer is removed once every page has its own header and footer, never on its own.";
 
 /** A second removal of a Layout already being removed. */
 export const ALREADY_BEING_REMOVED =
