@@ -1,10 +1,12 @@
 // The catalogue of Nextly's own plugins (Official and Labs) ships inside
 // `nextly` as a data file, so the CLI and the admin can name and describe
 // them without asking the registry. It is made from two things only: the
-// catalogue's source list (`sources.json`: which packages, and the short name
-// each is added by) and each package's own package.json (its one-line
-// description, and its declaration under `nextly`). Nothing in it is written
-// by hand, so it cannot drift from the plugins it describes.
+// catalogue's source list (`sources.json`: which packages, the short name
+// each is added by, and whether a Labs plugin is archived or has graduated)
+// and each package's own package.json (its one-line description, its
+// declaration under `nextly`, and a Labs plugin's owner and next review under
+// `nextlyLabs`). Nothing in it is written by hand, so it cannot drift from the
+// plugins it describes.
 //
 // `write` rebuilds the data file; `check` rebuilds it in memory and refuses
 // when the file on disk says anything else: a hand edit, or a package whose
@@ -37,6 +39,15 @@ export const CATALOGUE_PATH = `${CATALOGUE_DIR}/catalogue.json`;
  * tier as `nextly` does), so every entry outside this scope is Official.
  */
 const LABS_SCOPE = "@nextly-labs";
+
+/** The prefix every Official plugin's name starts with, the only kind a Labs plugin graduates to. */
+const OFFICIAL_PREFIX = "@nextlyhq/plugin-";
+
+/** The one owner a Labs plugin is shown with: the named people stay in the team's own tracker. */
+const LABS_OWNER = "Nextly Labs";
+
+/** A review date as the `nextlyLabs` block writes it. */
+const REVIEW_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** The data file's own format; `nextly` reads only the format it was built with. */
 const CATALOGUE_FORMAT = 1;
@@ -72,11 +83,82 @@ function officialCalledExperimental(name, pkg) {
   return undefined;
 }
 
+const isLabs = name => name.startsWith(`${LABS_SCOPE}/`);
+
+/** Whether `value` is a YYYY-MM-DD date the calendar has: `2027-02-30` is not one. */
+function isCalendarDate(value) {
+  if (typeof value !== "string" || !REVIEW_DATE.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/**
+ * A Labs plugin's owner and next review, read from the `nextlyLabs` block of
+ * its package.json, or why they cannot be. A package without the block keeps
+ * its entry with neither: the labs repository's own check warns about that.
+ * The owner shown is always "Nextly Labs", so a block naming anyone else is
+ * refused rather than published.
+ */
+function labsFieldsOf(name, pkg) {
+  const block = pkg.nextlyLabs;
+  if (!isLabs(name) || block === undefined) return { fields: {} };
+  if (block === null || typeof block !== "object" || Array.isArray(block)) {
+    return { problem: `${name}: its nextlyLabs block is ${shown(block)}; it must be { "owner": "${LABS_OWNER}", "nextReview": "YYYY-MM-DD" }` };
+  }
+  if (block.owner !== LABS_OWNER) {
+    return { problem: `${name}: its nextlyLabs owner is ${shown(block.owner)}; a Labs plugin is shown as owned by "${LABS_OWNER}"` };
+  }
+  if (!isCalendarDate(block.nextReview)) {
+    return { problem: `${name}: its nextlyLabs nextReview is ${shown(block.nextReview)}; it must be a date, YYYY-MM-DD` };
+  }
+  return { fields: { owner: block.owner, nextReview: block.nextReview } };
+}
+
+/** An archived mark as the source list gives it: `{ "reason": "..." }`, with a reason. */
+function archivedMark(name, archived) {
+  const reason = archived?.reason;
+  if (typeof reason !== "string" || reason.trim() === "") {
+    return { problem: `${name}: its archived mark gives no reason; give one as { "reason": "..." } in ${SOURCES_PATH}` };
+  }
+  return { fields: { archived: { reason } } };
+}
+
+/** A graduation as the source list gives it: the name of an Official plugin. */
+function graduatedMark(name, graduatedTo) {
+  const official =
+    typeof graduatedTo === "string" && graduatedTo.startsWith(OFFICIAL_PREFIX) && graduatedTo.length > OFFICIAL_PREFIX.length;
+  if (!official) {
+    return { problem: `${name}: graduatedTo is ${shown(graduatedTo)}, which is not an Official plugin (${OFFICIAL_PREFIX}<name>)` };
+  }
+  return { fields: { graduatedTo } };
+}
+
+/**
+ * A Labs plugin's archived or graduated mark, read from its line in the
+ * source list, or why it cannot be. A plugin that leaves Labs leaves the labs
+ * repository too, so the mark is kept here, beside its short name. Only a
+ * Labs plugin is archived or graduated, never both, and it graduates to an
+ * Official plugin.
+ */
+function marksOf(source) {
+  const { package: name, archived, graduatedTo } = source;
+  if (archived === undefined && graduatedTo === undefined) return { fields: {} };
+  if (!isLabs(name)) {
+    return { problem: `${name}: is an Official plugin, and only a Labs plugin is archived or graduated` };
+  }
+  if (archived !== undefined && graduatedTo !== undefined) {
+    return { problem: `${name}: is marked both archived and graduated in ${SOURCES_PATH}; keep the one that is true` };
+  }
+  return archived !== undefined ? archivedMark(name, archived) : graduatedMark(name, graduatedTo);
+}
+
 /**
  * The catalogue as the source list and the packages make it, with each reason
  * it cannot be made. An entry carries the package's name, its short name, its
- * one-line description, and its declaration (`nextly`) when it has one; the
- * tier is not stored, since `nextly` reads it from the name.
+ * one-line description, a Labs plugin's owner and next review when its
+ * package gives them, its archived or graduated mark when the source list
+ * gives one, and its declaration (`nextly`) when it has one; the tier is not
+ * stored, since `nextly` reads it from the name.
  */
 export function buildPluginCatalogue(base = root) {
   const sources = JSON.parse(readFileSync(join(base, SOURCES_PATH), "utf8")).plugins;
@@ -104,7 +186,20 @@ export function buildPluginCatalogue(base = root) {
       problems.push(claim);
       continue;
     }
-    const entry = { package: source.package, shortName: source.shortName, description: pkg.description };
+    const labs = labsFieldsOf(source.package, pkg);
+    const marks = marksOf(source);
+    const refused = [labs.problem, marks.problem].filter(problem => problem !== undefined);
+    if (refused.length > 0) {
+      problems.push(...refused);
+      continue;
+    }
+    const entry = {
+      package: source.package,
+      shortName: source.shortName,
+      description: pkg.description,
+      ...labs.fields,
+      ...marks.fields,
+    };
     if (pkg.nextly !== undefined) entry.nextly = pkg.nextly;
     plugins.push(entry);
   }

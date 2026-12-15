@@ -33,6 +33,11 @@ export interface PluginSearchEntry {
   readonly whyNot?: string[];
   /** The command that adds it: `nextly plugins add <shortName>`. */
   readonly add: string;
+  /**
+   * Only on an archived Labs plugin, with the reason: still listed, so a
+   * person who has it learns why, but `nextly plugins add` refuses it.
+   */
+  readonly archived?: { readonly reason: string };
 }
 
 /** @experimental What a search answers. */
@@ -69,6 +74,8 @@ function entryOf(
     // Left out on a plugin that fits, so `whyNot` is there only when there is a reason.
     ...(fit.fits ? {} : { whyNot: fit.reasons.map(reason => reason.message) }),
     add: `nextly plugins add ${entry.shortName}`,
+    // Left out on a plugin that isn't archived, as `whyNot` is on one that fits.
+    ...(entry.archived === undefined ? {} : { archived: entry.archived }),
   };
 }
 
