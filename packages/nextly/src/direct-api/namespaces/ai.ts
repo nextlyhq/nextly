@@ -16,6 +16,8 @@
  * @experimental The contract settles as the first AI feature exercises it.
  * @module direct-api/namespaces/ai
  */
+import { z } from "zod";
+
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import type { AuthContext } from "../../auth/middleware";
 import type {
@@ -38,7 +40,12 @@ import { NextlyError } from "../../errors/nextly-error";
 import type { DirectAPIConfig, UserContext } from "../types/shared";
 
 import type { NextlyContext } from "./context";
-import { checkedCaller, mergeConfig, suppliedByCall } from "./helpers";
+import {
+  checkedCaller,
+  mergeConfig,
+  ownCallerOption,
+  suppliedByCall,
+} from "./helpers";
 
 /**
  * The fields of a Direct API person that are its identity and roles, which
@@ -68,6 +75,16 @@ function withPersonOf(caller: AuthContext, person: UserContext | undefined) {
   };
 }
 
+/** A key's id as a call may name it: a string with something in it. */
+const API_KEY_ID = z.string().min(1);
+
+/** A call's `apiKeyId` refused, in plain words, under `code`. */
+function apiKeyIdRefused(code: string, message: string): NextlyError {
+  return NextlyError.validation({
+    errors: [{ path: "apiKeyId", code, message }],
+  });
+}
+
 /** @experimental Who an AI call acts as. */
 export interface AICallerArgs {
   /** The person the call acts for. Required unless the call is trusted. */
@@ -89,10 +106,11 @@ export interface AICallerArgs {
    */
   agent?: AIAgent | null;
   /**
-   * The API key a run is made for, by its id, where `actor` is that key's
-   * scope. Required for a run or a stream with a key scope: the key is
-   * confirmed to stand and to match the scope before the run, and asked
-   * about again by this id before each of the run's reads and model calls.
+   * The API key a run, a stream or an embedding is made for, by its id,
+   * where `actor` is that key's scope. Required with a key scope, and refused
+   * without one: the key is confirmed to stand and to match the scope before
+   * anything is sent to a model, and asked about again by this id before
+   * each of a run's reads and model calls.
    */
   apiKeyId?: string;
 }
@@ -155,31 +173,48 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
   }
 
   /**
-   * The caller a run or a stream is made as. A key scope's caller names its
-   * key by `apiKeyId`, and the key is confirmed before the run: active, made
-   * by the person the call names, with the roles and grants of the scope
-   * given, so a run never reads on a scope no key stands behind. The caller
-   * then carries the key's id, which every read and `recheckCaller` of the
-   * run asks about again.
+   * The caller a call that sends to a model (a run, a stream, an embedding)
+   * is made as. A key scope's caller names its key by `apiKeyId`, read as the
+   * call's own option and checked as outside input, and the key is confirmed
+   * before anything is asked: active, made by the person the call names,
+   * with the roles and grants of the scope given, so nothing reaches a model
+   * on a scope no key stands behind. The caller then carries the key's id,
+   * which every read and `recheckCaller` of a run asks about again. A key id
+   * with no key scope is a call that contradicts itself, and is refused
+   * rather than ignored.
    *
-   * @throws NextlyError (`VALIDATION_ERROR`, `API_KEY_ID_REQUIRED`) for a key
-   *   scope that names no key.
+   * @throws NextlyError (`VALIDATION_ERROR`) for a key id that isn't one
+   *   (`API_KEY_ID_INVALID`), a key scope that names no key
+   *   (`API_KEY_ID_REQUIRED`), or a key id with no key scope
+   *   (`API_KEY_ID_WITHOUT_KEY`).
    */
-  async function runCallerOf(args: AICallerArgs): Promise<AICaller> {
-    const caller = callerOf(args);
-    if (caller === null || caller.authMethod !== "api-key") return caller;
-    if (!args.apiKeyId) {
-      throw NextlyError.validation({
-        errors: [
-          {
-            path: "apiKeyId",
-            code: "API_KEY_ID_REQUIRED",
-            message: "An AI run made for an API key names the key, by its id.",
-          },
-        ],
-      });
+  async function modelCallerOf(args: AICallerArgs): Promise<AICaller> {
+    const named = ownCallerOption(args, "apiKeyId");
+    const parsed = named.given ? API_KEY_ID.safeParse(named.value) : undefined;
+    if (parsed !== undefined && !parsed.success) {
+      throw apiKeyIdRefused(
+        "API_KEY_ID_INVALID",
+        "apiKeyId must be the id of an API key."
+      );
     }
-    const keyed = { ...caller, apiKeyId: args.apiKeyId };
+    const caller = callerOf(args);
+    const byKey = caller !== null && caller.authMethod === "api-key";
+    if (parsed === undefined) {
+      if (byKey) {
+        throw apiKeyIdRefused(
+          "API_KEY_ID_REQUIRED",
+          "An AI call made for an API key names the key, by its id."
+        );
+      }
+      return caller;
+    }
+    if (!byKey) {
+      throw apiKeyIdRefused(
+        "API_KEY_ID_WITHOUT_KEY",
+        "apiKeyId names an API key, so the call's actor must be that key's scope."
+      );
+    }
+    const keyed = { ...caller, apiKeyId: parsed.data };
     await aiService().confirmCaller(keyed);
     return keyed;
   }
@@ -191,21 +226,21 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
       (await aiService().status(callerOf(args), { target: args?.target }))
         .tasks,
     run: async args =>
-      aiService().run(await runCallerOf(args), {
+      aiService().run(await modelCallerOf(args), {
         task: args.task,
         input: args.input,
         target: args.target ?? null,
         agent: args.agent ?? null,
       }),
     stream: async args =>
-      aiService().stream(await runCallerOf(args), {
+      aiService().stream(await modelCallerOf(args), {
         task: args.task,
         input: args.input,
         target: args.target ?? null,
         agent: args.agent ?? null,
       }),
     embed: async args =>
-      aiService().embed(callerOf(args), {
+      aiService().embed(await modelCallerOf(args), {
         texts: args.texts,
         agent: args.agent ?? null,
       }),

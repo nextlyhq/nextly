@@ -59,15 +59,23 @@ interface Direct {
   };
 }
 
-const STATES = [
-  "active",
-  "revoked",
-  "expired",
-  "creator-inactive",
-  "unknown",
-] as const;
-type KeyState = (typeof STATES)[number];
 type Verdict = "active" | ApiKeyRefusalCause;
+
+/**
+ * Each key the table judges, and the verdict both paths must give it: a
+ * role-based key in every state, and a full-access and a read-only key, whose
+ * grants are their creator's own rather than a role's.
+ */
+const STATES = {
+  active: "active",
+  "active full-access": "active",
+  "active read-only": "active",
+  revoked: "revoked",
+  expired: "expired",
+  "creator-inactive": "creator-inactive",
+  unknown: "unknown",
+} as const satisfies Record<string, Verdict>;
+type KeyState = keyof typeof STATES;
 
 describe.each(getConfiguredTestDialects())(
   "a key's standing by its id and by its raw key (%s)",
@@ -125,16 +133,30 @@ describe.each(getConfiguredTestDialects())(
       const standing = await creator("standing");
       const leaving = await creator("leaving");
 
-      const issue = async (userId: string, name: string) => {
+      const issue = async (
+        userId: string,
+        name: string,
+        tokenType: "role-based" | "full-access" | "read-only" = "role-based"
+      ) => {
         const made = await service.createApiKey(userId, {
           name,
-          tokenType: "role-based",
-          roleId,
+          tokenType,
+          ...(tokenType === "role-based" ? { roleId } : {}),
           expiresIn: "unlimited",
         });
         return { id: String(made.meta.id), raw: made.key };
       };
       keys.active = await issue(standing, "active");
+      keys["active full-access"] = await issue(
+        standing,
+        "full access",
+        "full-access"
+      );
+      keys["active read-only"] = await issue(
+        standing,
+        "read only",
+        "read-only"
+      );
       keys.revoked = await issue(standing, "revoked");
       keys.expired = await issue(standing, "expired");
       keys["creator-inactive"] = await issue(leaving, "creator inactive");
@@ -178,31 +200,41 @@ describe.each(getConfiguredTestDialects())(
         "hash" | "id",
         Partial<Record<KeyState, Verdict>>
       >;
-      for (const state of STATES) {
+      const states = Object.keys(STATES) as KeyState[];
+      for (const state of states) {
         table.hash[state] = await byHash(keys[state].raw);
         table.id[state] = (
           await service.keyStandingById(keys[state].id)
         ).verdict;
       }
-      const expected = Object.fromEntries(STATES.map(state => [state, state]));
-      expect(table).toEqual({ hash: expected, id: expected });
+      expect(table).toEqual({ hash: STATES, id: STATES });
     });
 
-    it("reports an active key's role and grants as authentication resolves them", async () => {
-      const accepted = await service.authenticateApiKey(keys.active.raw);
-      if (accepted === null) throw new Error("the active key was refused");
-      const resolved = await resolveKeyCaller(service, accepted);
-      const standing = await service.keyStandingById(keys.active.id);
-      if (standing.verdict !== "active") {
-        throw new Error(`the active key stands as ${standing.verdict}`);
+    it.each([
+      ["role-based", "active", "read-posts"],
+      ["full-access", "active full-access", "read-posts"],
+      ["read-only", "active read-only", "read-posts"],
+    ] as const)(
+      "reports an active %s key's role and grants as authentication resolves them",
+      async (tokenType, state, slug) => {
+        const accepted = await service.authenticateApiKey(keys[state].raw);
+        if (accepted === null) throw new Error(`the ${state} key was refused`);
+        const resolved = await resolveKeyCaller(service, accepted);
+        const standing = await service.keyStandingById(keys[state].id);
+        if (standing.verdict !== "active") {
+          throw new Error(`the ${state} key stands as ${standing.verdict}`);
+        }
+        expect(standing.tokenType).toBe(tokenType);
+        expect(standing.roleId).toBe(
+          tokenType === "role-based" ? roleId : null
+        );
+        expect(standing.roleId).toBe(accepted.roleId);
+        expect(standing.userId).toBe(accepted.userId);
+        expect(standing.tokenType).toBe(accepted.tokenType);
+        expect(standing.roles).toEqual(resolved.roles);
+        expect(standing.grants).toEqual(resolved.grants);
+        expect(standing.grants.map(grant => grant.slug)).toContain(slug);
       }
-      expect(standing.roleId).toBe(roleId);
-      expect(standing.roleId).toBe(accepted.roleId);
-      expect(standing.userId).toBe(accepted.userId);
-      expect(standing.tokenType).toBe(accepted.tokenType);
-      expect(standing.roles).toEqual(resolved.roles);
-      expect(standing.grants).toEqual(resolved.grants);
-      expect(standing.grants.map(grant => grant.slug)).toEqual(["read-posts"]);
-    });
+    );
   }
 );

@@ -479,6 +479,8 @@ describe("the permissions asked", () => {
       mayTarget: async () => true,
       emit: async () => undefined,
       now: () => new Date(),
+      // Every caller stands, so what is tested here is reached.
+      callerStanding: callerStanding().standing,
     }).status(person());
     expect(asked).toEqual([
       "employ-robots",
@@ -925,6 +927,8 @@ describe("an admission that breaks rather than refuses", () => {
       mayTarget: async () => true,
       emit: async event => void events.push(event),
       now: () => new Date(),
+      // Every caller stands, so what is tested here is reached.
+      callerStanding: callerStanding().standing,
     });
     await expect(
       service.run(person(), {
@@ -1391,6 +1395,8 @@ describe("the usage-event hook", () => {
       authorizeTarget: async () => undefined,
       emit: emitAIUsage,
       now: () => new Date(),
+      // Every caller stands, so what is tested here is reached.
+      callerStanding: callerStanding().standing,
     });
 
     const result = await service.run(person(), {
@@ -1712,6 +1718,8 @@ describe("the declaration a provider is handed", () => {
       authorizeTarget: async () => undefined,
       emit: async () => undefined,
       now: () => new Date(),
+      // Every caller stands, so what is tested here is reached.
+      callerStanding: callerStanding().standing,
       declaration: task => registeredAITask(task.owner, task.name),
     });
   }
@@ -3030,8 +3038,9 @@ describe("a run's caller, asked again before each read and model call", () => {
     expect(outcomes[0]?.ok).toBe(true);
     expect(outcomes[1]?.ok).toBe(false);
     expectRefused(outcomes[1]?.error, "key-revoked");
-    // Asked by the key's id before each read; the refused one read nothing.
-    expect(asked).toEqual(["key:key-1", "key:key-1"]);
+    // Asked by the key's id once before the provider, then before each read;
+    // the refused one read nothing.
+    expect(asked).toEqual(["key:key-1", "key:key-1", "key:key-1"]);
     expect(content.reads).toHaveLength(1);
   });
 
@@ -3046,7 +3055,11 @@ describe("a run's caller, asked again before each read and model call", () => {
     await service.run(person(), summaryRun);
     expect(outcomes.map(o => o.ok)).toEqual([true, false]);
     expectRefused(outcomes[1]?.error, "account-inactive");
-    expect(asked).toEqual(["account:user-1", "account:user-1"]);
+    expect(asked).toEqual([
+      "account:user-1",
+      "account:user-1",
+      "account:user-1",
+    ]);
   });
 
   it.each([
@@ -3200,7 +3213,8 @@ describe("a run's caller, asked again before each read and model call", () => {
     const { service } = setup({ provider, standing });
     const stream = await service.stream(person(), summaryRun);
     await provider.asked[0]?.recheckCaller?.();
-    expect(asked).toEqual(["account:user-1"]);
+    // Once by core before the provider was asked, once by the provider.
+    expect(asked).toEqual(["account:user-1", "account:user-1"]);
     for await (const _chunk of stream) {
       // Read to the end, so the stream settles.
     }
@@ -3224,5 +3238,93 @@ describe("a run's caller, asked again before each read and model call", () => {
     await service.run(null, summaryRun);
     expect(seen).toEqual([true]);
     expect(asked).toEqual([]);
+  });
+});
+
+describe("core's own recheck, once before the provider is asked", () => {
+  it.each([
+    [
+      "run",
+      (service: ReturnType<typeof setup>["service"], caller: AuthContext) =>
+        service.run(caller, summaryRun),
+    ],
+    [
+      "stream",
+      (service: ReturnType<typeof setup>["service"], caller: AuthContext) =>
+        service.stream(caller, summaryRun),
+    ],
+    [
+      "embed",
+      (service: ReturnType<typeof setup>["service"], caller: AuthContext) =>
+        service.embed(caller, { texts: ["hello"] }),
+    ],
+  ] as const)(
+    "asks no provider to %s for a session whose person was deactivated after the capture, nor for a revoked key",
+    async (_kind, call) => {
+      for (const [caller, standing, cause] of [
+        [
+          person(),
+          callerStanding({ account: async () => false }),
+          "account-inactive",
+        ],
+        [
+          keyCaller(),
+          callerStanding({
+            key: async () => ({ verdict: "revoked" as const }),
+          }),
+          "key-revoked",
+        ],
+      ] as const) {
+        const provider = stubProvider();
+        const { service, events } = setup({
+          provider,
+          standing: standing.standing,
+        });
+        const error = await refusal(call(service, caller));
+        expect(error.code).toBe("AUTH_REQUIRED");
+        expect(error.logContext?.cause).toBe(cause);
+        expect(provider.run).not.toHaveBeenCalled();
+        expect(provider.stream).not.toHaveBeenCalled();
+        expect(provider.embed).not.toHaveBeenCalled();
+        // Refused before the provider: a refusal, as any admission's.
+        expect(events.map(e => e.result)).toEqual(["refused"]);
+      }
+    }
+  );
+
+  it("refuses a read whose run ends while its caller is being asked about, before anything is read", async () => {
+    let calls = 0;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const { standing } = callerStanding({
+      account: async () => {
+        calls += 1;
+        // Core's own check answers at once; the read's waits, so the run ends
+        // while the read is still asking.
+        if (calls > 1) await held;
+        return true;
+      },
+    });
+    const content = contentSources();
+    const provider = stubProvider();
+    let pending: Promise<unknown> | undefined;
+    provider.run.mockImplementation(async (request: AIProviderRunRequest) => {
+      provider.asked.push(request);
+      pending = request.content?.findEntryById("posts", "p1").then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      return { output: { alt: "x" }, usage: USAGE };
+    });
+    const { service } = setup({ provider, content, standing });
+    await service.run(person(), summaryRun);
+    release();
+    const error = await pending;
+    expect(NextlyError.is(error) && error.logContext?.reason).toBe(
+      "ai-run-ended"
+    );
+    expect(content.reads).toEqual([]);
   });
 });

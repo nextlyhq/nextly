@@ -36,6 +36,10 @@ vi.mock("../../../domains/ai/ai-wiring", () => ({
       seen.asked.push(["stream", caller]);
       return [];
     },
+    embed: async (caller: unknown) => {
+      seen.asked.push(["embed", caller]);
+      return { vectors: [], usage: null };
+    },
   }),
 }));
 
@@ -149,6 +153,92 @@ describe("who a nextly.ai call is judged as", () => {
 
 describe("a nextly.ai run made for an API key", () => {
   const run = { task: { owner: "plugin-seo", name: "summary" }, input: {} };
+  /** Each call that sends to a model, with what it is asked besides the caller. */
+  const CALLS = [
+    ["run", run],
+    ["stream", run],
+    ["embed", { texts: ["hello"] }],
+  ] as const;
+
+  /** The refusal `call` ends in, which must be a NextlyError. */
+  async function refused(call: Promise<unknown>): Promise<NextlyError> {
+    const error = await call.then(
+      () => undefined,
+      (thrown: unknown) => thrown
+    );
+    if (!NextlyError.is(error)) throw new Error("expected a refusal");
+    return error;
+  }
+
+  it.each(CALLS)(
+    "%s: refuses a key scope that names no key, and confirms one that does",
+    async (method, extra) => {
+      const ai = namespaceOn({});
+      const call = (more: object) =>
+        (ai[method] as (args: object) => Promise<unknown>)({
+          ...extra,
+          user: { id: "owner" },
+          actor: KEY_SCOPE,
+          ...more,
+        });
+      const error = await refused(call({}));
+      expect(error.publicData).toMatchObject({
+        errors: [{ path: "apiKeyId", code: "API_KEY_ID_REQUIRED" }],
+      });
+      expect(seen.asked).toEqual([]);
+      await call({ apiKeyId: "key-9" });
+      expect(seen.asked.map(([name]) => name)).toEqual([
+        "confirmCaller",
+        method,
+      ]);
+    }
+  );
+
+  it.each(CALLS)(
+    "refuses a %s naming a key with no key scope to go with it, in plain words, before anything is asked",
+    async (method, extra) => {
+      const ai = namespaceOn({});
+      const call = (more: object) =>
+        (ai[method] as (args: object) => Promise<unknown>)({
+          ...extra,
+          ...more,
+          apiKeyId: "key-9",
+        });
+      for (const caller of [{ user: { id: "u1" } }, { overrideAccess: true }]) {
+        const error = await refused(call(caller));
+        expect(error.code).toBe("VALIDATION_ERROR");
+        expect(error.publicData).toMatchObject({
+          errors: [{ path: "apiKeyId", code: "API_KEY_ID_WITHOUT_KEY" }],
+        });
+      }
+      expect(seen.asked).toEqual([]);
+    }
+  );
+
+  it("refuses a key id that isn't a key's id, and reads none from a prototype", async () => {
+    const ai = namespaceOn({});
+    for (const apiKeyId of [42, "", null]) {
+      const error = await refused(
+        ai.run({
+          ...run,
+          user: { id: "owner" },
+          actor: KEY_SCOPE,
+          apiKeyId: apiKeyId as never,
+        })
+      );
+      expect(error.code).toBe("VALIDATION_ERROR");
+    }
+    // Inherited, so not the call's own: the key scope names no key.
+    const inherited = Object.assign(
+      Object.create({ apiKeyId: "key-9" }) as object,
+      { ...run, user: { id: "owner" }, actor: KEY_SCOPE }
+    );
+    const error = await refused(ai.run(inherited as never));
+    expect(error.publicData).toMatchObject({
+      errors: [{ path: "apiKeyId", code: "API_KEY_ID_REQUIRED" }],
+    });
+    expect(seen.asked).toEqual([]);
+  });
 
   it.each(["run", "stream"] as const)(
     "refuses a %s whose key scope names no key, in plain words naming apiKeyId, before anything is asked",

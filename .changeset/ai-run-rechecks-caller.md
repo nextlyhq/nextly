@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-An AI run now asks again, before each content read and through a new `recheckCaller` its provider calls before each model call, whether its caller still stands, and stops once their API key is revoked, expires or has its role or grants changed, or their account (or the key creator's) is deactivated, and a Direct API run or stream made with an API key's scope must name that key by `apiKeyId`.
+An AI run, stream or embedding now stops once its caller no longer stands (their API key revoked, expired or changed in role or grants, or their account, or the key creator's, deactivated): core checks once before asking the AI provider and before each content read, providers call the new `recheckCaller` before each model call, and a Direct API call made with an API key's scope names that key by `apiKeyId`.

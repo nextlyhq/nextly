@@ -842,24 +842,43 @@ export function describeAIRunReads(dialect: TestDialect): void {
           ]);
         });
 
-        it("refuses a captured key caller's replay once the key is revoked after the capture", async () => {
+        /**
+         * Replay `captured` as a job's retry would, the provider reading once:
+         * whether the provider was asked at all, and how the run ended.
+         */
+        async function replay(captured: AuthContext) {
+          const asked = ai.state.kept.length;
+          const out = reading(content =>
+            attempt(content.findEntryById("aiw_notes", ids.note ?? ""))
+          );
+          const run = await attempt(
+            aiService().run(captured, {
+              task: { owner: READ.owner, name: READ.name },
+              input: {},
+            })
+          );
+          return {
+            run,
+            read: out.answer,
+            providerAsked: ai.state.kept.length > asked,
+          };
+        }
+
+        it("refuses a captured key caller's replay once the key is revoked after the capture, asking no provider", async () => {
           const key = await freshKey("revoked before replay");
           const live = await authenticated(key.headers);
           // As a job keeps it between attempts: captured, stored, read back.
           const captured = JSON.parse(
             JSON.stringify(captureAICaller(live))
           ) as AuthContext;
-          const read = (caller: AuthContext) =>
-            readAs(caller, content =>
-              attempt(content.findEntryById("aiw_notes", ids.note ?? ""))
-            );
           // Control: the replay reads while the key stands.
-          expect((await read(captured)).ok).toBe(true);
+          const standing = await replay(captured);
+          expect(standing.run.ok).toBe(true);
+          expect(standing.read?.ok).toBe(true);
           await revoke(key.id);
-          expectRefused(await read(captured), "key-revoked", [
-            key.id,
-            ids.owner ?? "",
-          ]);
+          const refused = await replay(captured);
+          expect(refused.providerAsked).toBe(false);
+          expectRefused(refused.run, "key-revoked", [key.id, ids.owner ?? ""]);
         });
 
         it("refuses a key whose expiry passes between two reads", async () => {
@@ -915,10 +934,29 @@ export function describeAIRunReads(dialect: TestDialect): void {
             id: person,
             data: { isActive: false },
           } as never);
-          const replayed = await readAs(captured, content =>
-            attempt(content.findEntryById("aiw_notes", ids.note ?? ""))
+          const replayed = await replay(captured);
+          expect(replayed.providerAsked).toBe(false);
+          expectRefused(replayed.run, "account-inactive", [person]);
+        });
+
+        it("refuses a full-access key's run once its creator's roles change between two reads", async () => {
+          const maker = await personIn(t, "regraded", ids.narrowRole ?? "");
+          const made = await t.getService("apiKeyService").createApiKey(maker, {
+            name: "regraded maker's key",
+            tokenType: "full-access",
+            expiresIn: "unlimited",
+          });
+          const caller = await authenticated({
+            authorization: `Bearer ${made.key}`,
+          });
+          const { first, second } = await readTwice(caller, () =>
+            new ServiceContainer(t.adapter).userRoles.assignRoleToUser(
+              maker,
+              ids.ownerRole ?? ""
+            )
           );
-          expectRefused(replayed, "account-inactive", [person]);
+          expect(first.ok).toBe(true);
+          expectRefused(second, "key-changed", [String(made.meta.id), maker]);
         });
 
         it("refuses a key run's second read once the key's creator is deactivated between the two", async () => {
@@ -976,19 +1014,35 @@ export function describeAIRunReads(dialect: TestDialect): void {
           expectRefused(second, "key-changed", [key.id]);
         });
 
-        it("refuses a read when the key's standing can't be read, rather than reading on what was captured", async () => {
+        it("refuses a read, or the run before the provider, when the key's standing can't be read, rather than going on with what was captured", async () => {
           const key = await freshKey("unreadable standing");
           const caller = await authenticated(key.headers);
           const keys = t.getService("apiKeyService");
+          const real = keys.keyStandingById.bind(keys);
+          // Core's own check before the provider reads the key; the read's
+          // check then fails.
+          let asks = 0;
           const lookup = vi
             .spyOn(keys, "keyStandingById")
-            .mockRejectedValue(new Error("connection reset"));
+            .mockImplementation(async keyId => {
+              asks += 1;
+              if (asks === 1) return real(keyId);
+              throw new Error("connection reset");
+            });
           try {
             const outcome = await readAs(caller, content =>
               attempt(content.findEntryById("aiw_notes", ids.note ?? ""))
             );
-            expect(lookup).toHaveBeenCalled();
+            expect(asks).toBe(2);
             expectRefused(outcome, "standing-unreadable", [
+              key.id,
+              "connection reset",
+            ]);
+            // Failing from the first ask, the run never reaches the provider.
+            lookup.mockRejectedValue(new Error("connection reset"));
+            const refused = await replay(caller);
+            expect(refused.providerAsked).toBe(false);
+            expectRefused(refused.run, "standing-unreadable", [
               key.id,
               "connection reset",
             ]);

@@ -12,6 +12,8 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
+import { requireAuthentication } from "../../../auth/middleware/index";
 import type { CollectionConfig } from "../../../collections/config/define-collection";
 import { NextlyError } from "../../../errors/nextly-error";
 import { capabilityProvider } from "../../../plugins/capabilities";
@@ -470,6 +472,43 @@ export function describeAIContract(dialect: TestDialect): void {
             bulk: false,
             manage: false,
           });
+          expect(ai.asked).toEqual([]);
+        });
+
+        it("judges a run made for a real key, named by its id, on that key's own grants: no use of AI, though its owner may", async () => {
+          // The owner is the site's super admin; the key's role may only read
+          // posts.
+          const role = await t.nextly.roles.create({
+            data: {
+              name: "ai-key-reader",
+              slug: "ai-key-reader",
+              permissionIds: await permissionIds(t, ["read-posts"]),
+            },
+          });
+          const made = await t
+            .getService("apiKeyService")
+            .createApiKey(ownerOf(t), {
+              name: "reads posts only",
+              tokenType: "role-based",
+              roleId: String(role.item.id),
+              expiresIn: "unlimited",
+            });
+          const auth = await requireAuthentication(
+            new Request("http://localhost/api/me", {
+              headers: { authorization: `Bearer ${made.key}` },
+            })
+          );
+          if (auth instanceof Response || !("userId" in auth)) {
+            throw new Error("the key did not authenticate");
+          }
+          const error = await refusal(
+            t.nextly.ai.run({
+              ...altText(ownerOf(t)),
+              actor: apiKeyScopeFrom(auth),
+              apiKeyId: String(made.meta.id),
+            })
+          );
+          expect(error.code).toBe("FORBIDDEN");
           expect(ai.asked).toEqual([]);
         });
 

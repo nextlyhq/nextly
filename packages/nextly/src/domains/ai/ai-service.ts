@@ -743,10 +743,15 @@ async function whileRunning<T>(
   lease: RunLease,
   work: () => Promise<T>
 ): Promise<T> {
+  stillRunning(lease);
+  return work();
+}
+
+/** Refuse once the run has ended. */
+function stillRunning(lease: RunLease): void {
   if (!lease.open) {
     throw NextlyError.forbidden({ logContext: { reason: "ai-run-ended" } });
   }
-  return work();
 }
 
 /**
@@ -792,10 +797,15 @@ function providerRequest(
   kind: "run" | "stream"
 ): AIProviderRunRequest {
   const { asked, reader, recheck, lease, checked } = run;
-  const recheckAsked = (): Promise<void> =>
-    whileRunning(lease, () =>
+  // The lease is asked again once the caller has been: the run may have
+  // ended while the recheck waited, and what follows it (a read) must not
+  // start then.
+  const recheckAsked = async (): Promise<void> => {
+    await whileRunning(lease, () =>
       asked === null ? Promise.resolve() : recheck(asked.captured)
     );
+    stillRunning(lease);
+  };
   const content =
     asked === null ? undefined : reader(asked, recheckAsked, lease);
   const { shapes } = admitted;
@@ -1343,7 +1353,12 @@ export function createAIService(deps: AIServiceDeps): AIService {
         async admission => {
           // Before anything is awaited: the caller as the run was asked for.
           asked = askedCaller(caller);
-          return admitTask(caller, args, admission);
+          const admitted = await admitTask(caller, args, admission);
+          // Core asks again itself, once, before the provider is asked, so a
+          // caller who no longer stands reaches no provider whatever the
+          // provider does with `recheckCaller`.
+          if (asked !== null) await recheck(asked.captured);
+          return admitted;
         },
         async (admitted, spent) => {
           try {
@@ -1392,6 +1407,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
         // Before anything is awaited: the caller as the run was asked for.
         asked = askedCaller(caller);
         admitted = await admitTask(caller, args, admission);
+        // Once by core before the provider is asked, as for a run.
+        if (asked !== null) await recheck(asked.captured);
       } catch (error) {
         closeLease(lease);
         await emitEnd(
@@ -1455,6 +1472,9 @@ export function createAIService(deps: AIServiceDeps): AIService {
               logContext: { reason: "ai-no-model-for-role", role: "embedding" },
             });
           }
+          // Text goes to a model for this caller, so they are asked again
+          // first, as a run's are; trusted code names none.
+          if (caller !== null) await recheck(captureAICaller(caller));
           return provider;
         },
         async provider => {
