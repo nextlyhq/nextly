@@ -436,6 +436,10 @@ fieldset.nx-inspector__fields {
   order: 1;
   flex: 0 0 100%;
   line-height: 0.75rem;
+  /* A pixel of room over and under the letters, which the ellipsis' clipping
+     would shave at so tight a line, given back so the line is no taller. */
+  padding-block: 1px;
+  margin-block: -1px;
 }
 
 /*

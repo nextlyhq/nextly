@@ -219,6 +219,9 @@ describe("a value from elsewhere, said with its label", () => {
     const lines =
       token("--nx-builder-line-height") + rem(tag.get("line-height"));
     expect(lines).toBeGreaterThan(0);
+    // The room its letters have past that line, given back to the row.
+    expect(tag.get("padding-block")).toBe("1px");
+    expect(tag.get("margin-block")).toBe("-1px");
     expect(lines).toBeLessThanOrEqual(token("--nx-builder-control-height"));
   });
 });
