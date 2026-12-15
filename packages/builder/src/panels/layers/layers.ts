@@ -47,6 +47,7 @@ import {
   instanceExposure,
   isComponentInstance,
   isPlainRecord,
+  oneParagraphLines,
   settingBindingKey,
   type AnyBlockDefinition,
   type BlockDocument,
@@ -231,7 +232,9 @@ function readFirstText(
     boundInDefinition(tree.byId.get(shown.property.nodeId), shown.property);
   if (bound) return undefined;
   const value = shown.cleared ? undefined : shown.value;
-  return typeof value === "string" ? rowWordsOf(value) : undefined;
+  // Plain words, or the words of one formatted paragraph (a Text's or a
+  // Heading's bold, italic and links), each line break a new line.
+  return rowWordsOf(oneParagraphLines(value));
 }
 
 /**

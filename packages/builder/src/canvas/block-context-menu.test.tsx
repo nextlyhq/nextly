@@ -706,7 +706,7 @@ describe("Turn into, in the right-click menu", () => {
     } as BlockDocument;
   }
 
-  it("offers Rich text and Heading in a group of their own, saying what Heading removes", () => {
+  it("offers Rich text and Heading in a group of their own, neither removing the bold", () => {
     registerBlocks(coreBlocks as never, { source: "core" });
     const { container } = mount(editorSpy(textPage(), "a"));
     fireEvent.contextMenu(blockElement(container));
@@ -718,7 +718,8 @@ describe("Turn into, in the right-click menu", () => {
     const toHeading = screen.getByRole("menuitem", {
       name: /^Turn into Heading/,
     });
-    expect(toHeading.textContent).toContain("Bold and links are removed");
+    // A Heading holds the bold as a Text does, so nothing is said removed.
+    expect(toHeading.textContent).toBe("Turn into Heading");
     expect(toRichText.textContent).toBe("Turn into Rich text");
 
     // A separator before the group and after it: the two read apart from
@@ -776,7 +777,10 @@ describe("Turn into, in the right-click menu", () => {
     expect(vi.mocked(editor.apply).mock.calls[0]?.[0]).toMatchObject({
       kind: "turnInto",
       id: "a",
-      node: { type: "core/heading", props: { text: "Hello there" } },
+      node: {
+        type: "core/heading",
+        props: { text: textPage().nodes[0]?.props.text },
+      },
     });
   });
 });
