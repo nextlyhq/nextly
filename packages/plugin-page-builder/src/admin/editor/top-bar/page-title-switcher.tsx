@@ -184,7 +184,11 @@ function SwitcherMenu({
           className="nx-pb-title-switcher"
           aria-label={`${title}: switch page`}
         >
-          <span className="nx-pb-top-bar__truncate">{title}</span>
+          {/* Each title in its own writing direction, so an Urdu title
+              reads right to left beside English ones. */}
+          <span className="nx-pb-top-bar__truncate" dir="auto">
+            {title}
+          </span>
           <ChevronDown
             aria-hidden="true"
             className="nx-pb-setting__icon nx-pb-setting__icon--small nx-pb-setting__icon--fixed"
@@ -223,7 +227,9 @@ function SwitcherMenu({
           // The page on screen, where choosing it stays.
           <DropdownMenuItem aria-current="page">
             <Check aria-hidden="true" className="nx-pb-setting__icon" />
-            <span className="nx-pb-top-bar__truncate">{title}</span>
+            <span className="nx-pb-top-bar__truncate" dir="auto">
+              {title}
+            </span>
           </DropdownMenuItem>
         )}
         {recent.length === 0 ? null : (
@@ -240,7 +246,7 @@ function SwitcherMenu({
                   aria-hidden="true"
                   className="nx-pb-setting__icon nx-pb-setting__icon--muted"
                 />
-                <span className="nx-pb-top-bar__truncate">
+                <span className="nx-pb-top-bar__truncate" dir="auto">
                   {page.title || "Untitled"}
                 </span>
               </DropdownMenuItem>

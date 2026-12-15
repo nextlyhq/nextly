@@ -27,6 +27,7 @@
 import { NextlyError } from "../errors/nextly-error";
 import type { StartFailurePublicData } from "../errors/public-data";
 import { isProductionRuntime } from "../shared/builder-refusal";
+import { detectPackageManager } from "../shared/lib/project-package-manager";
 
 import { firstAnswer, ownCode, ownMessage } from "./missing-column";
 
@@ -188,16 +189,13 @@ export function sqliteDriverError(
 /**
  * The manager the project in `folder` is installed with, or undefined when
  * nothing there says: read as `nextly upgrade` reads it, from a lockfile or
- * the `packageManager` field. Loaded only when the driver has failed, so a
- * start that opens it reads nothing.
+ * the `packageManager` field. Called only when the driver has failed, so a
+ * start that opens it reads nothing. The detection lives in shared/lib, apart
+ * from the command line, so a running site reaching this module never reaches
+ * the command line's process-ending helpers.
  */
-export async function projectFixManager(
-  folder: string
-): Promise<FixManager | undefined> {
+export function projectFixManager(folder: string): FixManager | undefined {
   try {
-    const { detectPackageManager } = await import(
-      "../cli/commands/upgrade-packages/package-manager"
-    );
     const detected = detectPackageManager(folder);
     // `detectPackageManager` names npm where nothing says; only a lockfile it
     // found is taken as the project's word.

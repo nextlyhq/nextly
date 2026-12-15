@@ -16,6 +16,7 @@ import { clearSelection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import { createEntry } from "./support/runtime-collection";
+import { openPageSettings as openPageSettingsFromPanel } from "./support/settings-doors";
 import { test } from "./support/test";
 
 // The dashboard SEO spec counts the SEO pages before and after it writes its
@@ -40,10 +41,7 @@ async function openBuilder(page: Page, path: string): Promise<void> {
 }
 
 async function openPageSettings(page: Page): Promise<void> {
-  await page
-    .getByRole("navigation", { name: "Editor panels" })
-    .getByRole("button", { name: "Settings" })
-    .click();
+  await openPageSettingsFromPanel(page);
   await expect(settingsDialog(page)).toBeVisible();
 }
 

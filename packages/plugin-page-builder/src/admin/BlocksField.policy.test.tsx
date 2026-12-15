@@ -148,6 +148,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
         open: boolean;
         onOpenChange: (open: boolean) => void;
         returnFocus: () => HTMLElement | null;
+        openedBy: "rail" | "request";
       }) => React.ReactNode;
     }): React.JSX.Element => (
       // Inside a tooltip provider, as the real shell renders everything: the
@@ -160,11 +161,13 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
            * would leave its assertions passing on absence.
            */}
           {/* The real shell renders the host's Settings on every pass, open
-            or not, which is where the breakpoint manager now lives. */}
+            or not; the gear's is the site's Settings, where the breakpoint
+            manager lives. */}
           {renderSettings?.({
-            open: false,
+            open: true,
             onOpenChange: () => {},
             returnFocus: () => null,
+            openedBy: "rail",
           })}
           {topBar}
           {topBarCenter}
@@ -240,10 +243,22 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
   };
 });
 
-// What the Settings dialog is told about the breakpoints is what its manager
-// is: recorded from the dialog, which the shell renders on every pass.
+// Page settings, drawn closed beside the site's Settings, is not this
+// file's to judge.
 vi.mock("./editor/page-settings/settings-dialog", () => ({
-  SettingsDialog: (props: { breakpoints: Record<string, unknown> }): null => {
+  SettingsDialog: (): null => null,
+}));
+
+// What the site's Settings is told about the breakpoints is what its
+// manager is: recorded from the dialog the gear opens, which the shell
+// renders on every pass.
+vi.mock("./editor/site-settings/settings-site", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("./editor/site-settings/settings-site")
+  >()),
+  SiteSettingsDialog: (props: {
+    breakpoints: Record<string, unknown>;
+  }): null => {
     seen.breakpoints = props.breakpoints;
     return null;
   },

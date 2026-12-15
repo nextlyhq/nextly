@@ -280,9 +280,7 @@ export async function createAdapter(
     if (type !== "sqlite" || sqliteDriverFault(error) === undefined) {
       throw error;
     }
-    throw (
-      sqliteDriverError(error, await projectFixManager(process.cwd())) ?? error
-    );
+    throw sqliteDriverError(error, projectFixManager(process.cwd())) ?? error;
   }
   return adapter;
 }
