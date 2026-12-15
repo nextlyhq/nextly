@@ -1,12 +1,12 @@
 /**
- * A push's delete answer for a field kept per language counts the entries it deletes again just
- * before its statements, and refuses past the delete threshold, as the main table's apply does
- * (`assertLiveCounts`).
+ * A push's delete answer for a field kept per language counts the entries it deletes just before
+ * its statements, and refuses at the delete threshold.
  *
- * The save checked the threshold while it prepared, over the entries as they stood then. Entries
- * written without a default-language value after that are deleted by the same statements, so the
- * push counts them before it runs them: at or past the threshold it refuses, and every entry
- * stays. The threshold is lowered through the environment, so a handful of entries reaches it.
+ * The push has asked the same before it changed anything (`refusePerLanguageDeletes`), over the
+ * entries as they stood then. Entries written without a default-language value while the push ran
+ * are deleted by the same statements, so they are counted here: at the threshold or past it the
+ * step refuses, saying that the rest of the change was applied, and every entry stays. The
+ * threshold is lowered through the environment, so a handful of entries reaches it.
  *
  * Over tables of this file's own, on every dialect this run reaches.
  */
@@ -111,12 +111,17 @@ describe.each(LOCK_DIALECTS)(
       );
 
     it("refuses where the entries it deletes have reached the threshold, and every entry stays", async () => {
-      // Two the save counted, under the threshold, and one written since.
+      // Two the push counted, under the threshold, and one written while it ran.
       for (const name of ["one", "two", "three"]) await entry(name, null);
 
-      await expect(settle()).rejects.toThrow(
-        /DELETE_THRESHOLD_EXCEEDED: 3 rows/
-      );
+      await expect(settle()).rejects.toMatchObject({
+        code: "NEXTLY_MIGRATION_APPLY_FAILED",
+        publicMessage:
+          'No row was deleted: there are now 3 rows with no value for "summary" in the default ' +
+          'language ("en"), and deleting 3 or more at once is not allowed. The rest of this ' +
+          "change was applied. Give those rows a value first, or fill them with one instead of " +
+          "deleting them, then save again.",
+      });
       expect(await entries()).toEqual(["kept", "one", "three", "two"]);
     });
 

@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A migration whose answer was written in an older spelling of the default language (`pt_BR` where the database stores `pt-BR`) is now refused instead of deleting every entry. A schema push that deletes the entries of a field kept per language now counts them again just before deleting, and refuses past the delete threshold, so entries written since the save prepared are no longer deleted uncounted.
+A migration whose answer was written in an older spelling of the default language (`pt_BR` where the database stores `pt-BR`) is now refused instead of deleting every entry. A schema save that deletes the entries with no value for a required field kept per language now counts them again before it changes anything, and is refused, with nothing changed, where they reach the delete threshold, so entries written since the save was prepared are no longer deleted uncounted. The refusal says how many rows it is about and what to do instead.
