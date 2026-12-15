@@ -23,6 +23,11 @@
  * @module admin/transfer-import
  */
 import {
+  CONTAINER_WIDTH_WORDS,
+  describeScreenSize,
+  screenSizeUpTo,
+} from "@nextlyhq/builder/shell";
+import {
   isApiError,
   navigateTo,
   writePluginRoute,
@@ -450,16 +455,29 @@ function PreviewBody({
           <h3>Screen sizes matched</h3>
           <p className="nx-pb-transfer__names">
             {preview.breakpoints.matched
-              .map(
-                entry =>
-                  `${entry.label} (${String(entry.maxWidth)}px) → ${entry.to.label}`
-              )
+              .map(entry => `${sizeNamed(entry)} → ${entry.to.label}`)
               .join(", ")}
           </p>
         </section>
       )}
     </>
   );
+}
+
+/**
+ * A screen size in the file, described as the builder describes one ("Tablet
+ * · up to 991px"), and a container width called one.
+ */
+function sizeNamed(
+  entry: Pick<ImportUnmatchedBreakpoint, "label" | "maxWidth" | "axis">
+): string {
+  const described = describeScreenSize(
+    entry.label,
+    screenSizeUpTo(entry.maxWidth)
+  );
+  return entry.axis === "container"
+    ? `${described} (${CONTAINER_WIDTH_WORDS.containerWidth.toLowerCase()})`
+    : described;
 }
 
 function ConflictRow({
@@ -530,7 +548,7 @@ function BreakpointRow({
     <li className="nx-pb-transfer__row">
       <div className="nx-pb-transfer__what">
         <span className="nx-pb-transfer__name" id={`${id}-name`}>
-          {`${entry.label} (${String(entry.maxWidth)}px${entry.axis === "container" ? ", container" : ""})`}
+          {sizeNamed(entry)}
         </span>
         <span className="nx-pb-transfer__kind">
           {uses.length === 0

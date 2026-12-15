@@ -164,7 +164,7 @@ function Editor({ steps }: { steps: EditorStep[] }): React.JSX.Element {
                     },
                   ],
                 }}
-                supplied={undefined}
+                code={undefined}
                 pending={false}
               >
                 {tabs}

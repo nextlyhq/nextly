@@ -161,7 +161,7 @@ describe("a translated slug's column on MySQL", () => {
   it("compares exactly, as the main table's slug does", () => {
     expect(
       receivingColumnDefinition({ name: "slug", kind: "text" }, "mysql")
-    ).toBe("VARCHAR(255) COLLATE utf8mb4_bin");
+    ).toBe("VARCHAR(255) COLLATE utf8mb4_0900_bin");
     // Only the address, and only on MySQL.
     expect(
       receivingColumnDefinition({ name: "title", kind: "text" }, "mysql")

@@ -13,7 +13,7 @@
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
-import { SLUG_COLLATION_MYSQL } from "../../../lib/system-columns";
+import { slugCollationMysql } from "../../../lib/system-columns";
 import { copiesEveryValue } from "../../schema/pipeline/classifier/type-widening";
 import type { ColumnSpec } from "../../schema/pipeline/diff/types";
 import { renderedType } from "../../schema/pipeline/sql-templates/create-table-body";
@@ -147,7 +147,7 @@ function mysqlIntegerOutOfRange(
 /**
  * The collation a column a move creates in a translations table names, or
  * undefined where it takes its table's: a translated address compares
- * exactly on MySQL, as the main table's slug does (`SLUG_COLLATION_MYSQL`),
+ * exactly on MySQL, as the main table's slug does (`slugCollationMysql`),
  * so `café` and `cafe` are two. Read by the statement that creates the
  * column and by the check of what a move would lose, so the two agree.
  */
@@ -156,7 +156,7 @@ export function receivingCollationOf(
   dialect: SupportedDialect
 ): string | undefined {
   return dialect === "mysql" && column === "slug"
-    ? SLUG_COLLATION_MYSQL
+    ? slugCollationMysql()
     : undefined;
 }
 

@@ -13,13 +13,14 @@ import type { BreakpointRemovalService } from "./breakpoint-removal/service";
 import { LAYOUTS_SLUG } from "./collections/layouts";
 import {
   MANAGE_SITE_PERMISSION,
-  readSiteSettings,
   siteBreakpointRemovalStatusRoute,
   type BreakpointRemoval,
   writeSiteBreakpoints,
   type SiteSettingsDirectApi,
   type SiteSettingsRouteContext,
 } from "./site-settings";
+import { readSiteSettings } from "./site-settings-read";
+import { codeSiteStyle } from "./site-style";
 import {
   BREAKPOINTS_OUTSIDE_SETTINGS,
   refuseBreakpointsOutsideSettings,
@@ -380,6 +381,8 @@ describe("what the Site tab reads", () => {
       mayChooseDefaultLayout: true,
       defaultLayout: "main",
       breakpoints: SET,
+      // The stored set, and no code set it could have changed.
+      breakpointsFromCode: { changed: false, locked: false },
       // The default only: the tab names it, and the list of sets is where
       // another is chosen.
       layouts: [{ id: "main", title: "Main" }],
@@ -412,6 +415,7 @@ describe("what the Site tab reads", () => {
         mayChooseDefaultLayout: false,
         defaultLayout: "bare",
         breakpoints: SET,
+        breakpointsFromCode: { changed: false, locked: false },
         layouts: [{ id: "bare", title: "No header or footer" }],
         prefix: { current: "--site-" },
       });
@@ -498,6 +502,50 @@ describe("what the Site tab reads", () => {
       },
     ]);
     expect(holdingAsked()).toBe(1);
+  });
+
+  it("offers no undo of a removal where the site's code locks the screen sizes, in either read", async () => {
+    const undoable = {
+      run: run("0190a000-0000-7000-8000-000000000007", ["mobile"], false),
+      removedAt: new Date("2026-12-01T00:00:00Z"),
+      until: new Date("2026-12-31T00:00:00Z"),
+    };
+    const removalOver = (locked: boolean) => {
+      const { removal } = removals([]);
+      const service = removal.cascade?.service();
+      Object.assign(service ?? {}, { undoable: async () => undoable });
+      const defaults = codeSiteStyle({
+        breakpoints: locked ? { value: SET, locked: true } : SET,
+      });
+      return { removal: { ...removal, defaults }, defaults };
+    };
+    // The Settings read.
+    const settingsWith = async (locked: boolean) => {
+      const { removal, defaults } = removalOver(locked);
+      return readSiteSettings(
+        route({ caller: holding("manage-page-builder-site").caller }),
+        siteData("main").nextly,
+        defaults,
+        removal
+      );
+    };
+    // The status read the Screen sizes tab follows a removal with, which
+    // must agree with the Settings read or the tab reads both again forever.
+    const statusWith = async (locked: boolean) => {
+      const { removal } = removalOver(locked);
+      const answer = await siteBreakpointRemovalStatusRoute(
+        removal as Parameters<typeof siteBreakpointRemovalStatusRoute>[0]
+      ).handler(
+        new Request("http://site.test/site/breakpoints/removal"),
+        route() as never
+      );
+      return (await answer.json()) as { undoable: unknown };
+    };
+    const offered = { runId: "0190a000-0000-7000-8000-000000000007" };
+    expect((await settingsWith(false)).undoable).toMatchObject(offered);
+    expect((await statusWith(false)).undoable).toMatchObject(offered);
+    expect((await settingsWith(true)).undoable).toBeNull();
+    expect((await statusWith(true)).undoable).toBeNull();
   });
 
   it("asks nothing about removals for a caller who may not manage the site", async () => {

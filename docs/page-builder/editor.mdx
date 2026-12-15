@@ -79,16 +79,16 @@ from the page's title and address. Where the SEO plugin edits SEO for the page's
 draws the result from its own answer, the one its SEO tab shows, so the two always match.
 Where it is installed but SEO is turned off for the page's type, the row says so.
 
-**Page data** says how much data the page loads each time someone opens it, against
-the site's limit: "Page data: 12 of 500". A list's entries, an image, a link to an
-entry and a related entry each count once. Past the limit, the blocks that need more
-come up empty on the live site. Choose the line to see what the page loads and, over
-the limit, which blocks come up empty; choose one of those to select it.
-
-The top bar shows the same count only once the page nears its limit, from 80% of it:
-"Page data: 430 of 500 · what's this?" in amber, and in red with "· over the limit"
-once the limit is used up or passed. If the count can't be made, it says "Page data:
+**Content this page loads** says how much data the page loads each time someone opens
+it, against the site's limit. A list's entries, an image, a link to an entry and a
+related entry each count once. Past the limit, the blocks that need more come up empty
+on the live site. The line shows only once the page nears its limit, from 80% of it,
+here and in the top bar alike: "Content this page loads: 430 of 500 · what's this?" in
+amber, and in red with "· over the limit" once the limit is used up or passed. Choose it
+to see what the page loads and, over the limit, which blocks come up empty; choose one
+of those to select it. If the count can't be made, it says "Content this page loads:
 couldn't count · Retry", since a page whose count is hidden could be over its limit.
+Page checks gives the count at every level.
 
 The limit is 500 unless the site's code sets another with
 `pageBuilder({ maxQueries })`, a whole number up to 100,000. The page routes use it too, so the editor and the live
@@ -167,10 +167,10 @@ Under **Accessibility**, the checks find:
   ratio can be measured there, and a block whose colours come from a shared style isn't
   judged.
 
-Under **Content and data**, the list always starts with the page's data, **Page data: 12 of
-500**: how many reads the page makes against the limit a page may make (500 unless your
-site sets `maxQueries`). The top bar shows the same count only once a page nears the
-limit. Over the limit, each block that then shows empty on the live page is listed, with
+Under **Content and data**, the list always starts with the page's data, **Content this
+page loads: 12 of 500**: how many reads the page makes against the limit a page may make
+(500 unless your site sets `maxQueries`). The top bar and Page settings show the same
+count only once a page nears the limit. Over the limit, each block that then shows empty on the live page is listed, with
 what it misses. The checks also find:
 
 - **Bindings that no longer fit**, the same ones [Bindings to fix](#bindings-to-fix)
@@ -370,9 +370,10 @@ Hiding a side gives the canvas its room. The left panel you had open comes back 
 you use the rail again. The editor remembers which sides you hid, for you.
 
 The device buttons show Desktop and the site's two widest breakpoints, each as an icon.
-Point at one, or move to it with the keyboard, and its tooltip gives the device's name,
-width and the widths it styles, for example "Desktop · 1280px · styles for 1024px and
-wider". The width you are styling is always shown as text beside the buttons ("1280px").
+Point at one, or move to it with the keyboard, and its tooltip gives the device's name
+and the widths it styles, for example "Desktop · 1025px and wider" or "Tablet · up to
+1024px", the same words Settings › Screen sizes uses. The width the canvas draws it at is
+always shown as text beside the buttons ("1280px").
 A site with more breakpoints puts the rest in a menu beside them, under **More devices**.
 While you style one of those, the menu's button shows its icon. The buttons never change
 places.
@@ -1907,6 +1908,10 @@ editor and the page around it both bind a key, Help shows the binding that runs 
 the editor.
 
 Escape closes Help and returns you to the rail.
+
+The rail's single-letter keys (A, L, P, C and D open panels) can be turned off for you in
+**Settings**, under **Only for you**: **Single-letter shortcuts**. Turn them off if you use
+speech input or press them by accident.
 
 ## Keyboard shortcuts
 

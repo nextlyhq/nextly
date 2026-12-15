@@ -26,12 +26,12 @@ import {
   siteBreakpointRemovalRoute,
   siteBreakpointRemovalStatusRoute,
   siteBreakpointsRoute,
-  siteSettingsRoute,
   type BreakpointCascade,
   type BreakpointRemoval,
   type BreakpointsRouteContext,
   type SiteSettingsRouteContext,
 } from "../site-settings";
+import { siteSettingsRoute } from "../site-settings-read";
 import { siteBreakpoints } from "../site-style";
 import {
   readStoredSiteStyleVersioned,

@@ -73,8 +73,10 @@ import {
   configuredClassesAt,
   isFormerBuiltInLabel,
   resolveSiteStyle,
+  SITE_SETTING_KEYS,
   siteStyleOf,
   withBuiltInNames,
+  type SiteSettingKey,
   type SiteStyleData,
 } from "./site-style";
 import { readStoredJson } from "./stored-json";
@@ -1365,6 +1367,10 @@ export function configuredClassesOver(
  * Reading posture: keep what the checkers could type, drop what they could
  * not, and say nothing — the engine reports and skips value-level problems at
  * compile, so re-reporting them per render would say the same thing twice.
+ *
+ * Also how the editor reads the code tier the admin's `clientConfig` sends,
+ * so the settings it locks are kept: only the known ones. A stored record
+ * holds none, and its own would lock nothing: only the code tier's are read.
  */
 export function readSiteStyleRecord(doc: unknown): SiteStyleData {
   if (!isPlainRecord(doc)) return {};
@@ -1373,5 +1379,16 @@ export function readSiteStyleRecord(doc: unknown): SiteStyleData {
     fonts: checkStoredFonts(doc.fonts).value,
     classes: checkStoredClasses(doc.classes).value,
     breakpoints: checkStoredBreakpoints(doc.breakpoints).value,
+    ...lockedIn(doc.locked),
   });
+}
+
+/** The known settings a `locked` list names, or nothing. */
+function lockedIn(raw: unknown): Pick<SiteStyleData, "locked"> {
+  if (!Array.isArray(raw)) return {};
+  const known = new Set<string>(SITE_SETTING_KEYS);
+  const locked = raw.filter(
+    (key): key is SiteSettingKey => typeof key === "string" && known.has(key)
+  );
+  return locked.length === 0 ? {} : { locked };
 }

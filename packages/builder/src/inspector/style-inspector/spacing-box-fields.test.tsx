@@ -777,6 +777,26 @@ describe("a refused custom number", () => {
     );
     expect(stored("padding")).toBeUndefined();
   });
+
+  it("marks the number invalid as it is typed, described by why", () => {
+    mount(SECTION());
+    choose("Padding", "Sides", /^Custom…/);
+    const input = within(rowOf("Padding", "Sides")).getByRole("textbox", {
+      name: "Sides",
+    });
+    // A unit on its way in, as a person types "24px".
+    fireEvent.change(input, { target: { value: "24p" } });
+    // The field itself says it holds a value that was refused, and a screen
+    // reader hears why from the line under the rows.
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    const why = within(group("Padding")).getByRole("alert");
+    expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(
+      why.id
+    );
+    // The unit typed whole: a value the rows take clears the mark.
+    fireEvent.change(input, { target: { value: "24px" } });
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+  });
 });
 
 describe("a side holding the variable the other side is in force from", () => {

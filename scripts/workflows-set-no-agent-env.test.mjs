@@ -78,6 +78,8 @@ const AGENT_DETECTOR_FILES = [
   "packages/create-nextly-app/src/usage-data/answers.ts",
   // Sets one for a sign-in of its own, to see that an agent with no terminal still gets the link.
   "packages/nextly/src/cli/commands/__tests__/login.test.ts",
+  // Sets one for a saved-site run of its own, to see that run take an agent pass named for the agent.
+  "packages/nextly/src/cli/__tests__/site-flag.test.ts",
 ];
 
 // Room for a listing past the 1 MiB a spawn may print by default.
