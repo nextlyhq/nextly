@@ -109,8 +109,7 @@ when someone edits it: an address someone typed, and the address of an entry
 that has ever been published, never follow the title.
 
 Until it has an address, such a draft has no preview link, and publishing it is
-refused naming `title`. Where the collection makes its title optional,
-publishing it gives it a generated address instead. A `preview.url` function of your own
+refused naming `title`. A `preview.url` function of your own
 sees `slug` as `null` for it, so return no URL there:
 
 ```ts
@@ -133,9 +132,10 @@ export const Posts = defineCollection({
 ```
 
 A collection whose title is declared unique titles an untitled draft by a
-generated address, so it gets one at once, as does every entry of a collection
-without `status`, of a collection built in the Schema Builder, and of one whose
-address is kept per language.
+generated address, so it gets one at once, as does every untitled entry of a
+collection whose title is optional, of a collection without `status`, of a
+collection built in the Schema Builder, and of one whose address is kept per
+language.
 
 The types `nextly generate:types` writes say the same: a read that can return a
 draft (`status: "draft"` or `"all"`, or `draft: true`) is typed so a required

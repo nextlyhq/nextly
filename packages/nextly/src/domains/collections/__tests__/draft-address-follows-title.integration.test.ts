@@ -175,6 +175,20 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           ],
         },
       }),
+      // Drafts, with an address field whose rule admits every writer.
+      defineCollection({
+        slug: "admitted",
+        status: true,
+        fields: [
+          text({
+            name: "slug",
+            required: true,
+            unique: true,
+            access: { update: () => true },
+          }),
+          text({ name: "body" }),
+        ],
+      }),
       // Drafts, with a title the collection makes optional.
       defineCollection({
         slug: "optionals",
@@ -218,6 +232,25 @@ async function createdId(
     overrideAccess: true,
   });
   return String((item as { id: unknown }).id);
+}
+
+/**
+ * An untitled draft given a title where no address was made (as a write a
+ * field rule kept from the address leaves it), read back as stored.
+ */
+async function titledWithoutAddress(
+  t: TestNextly,
+  collection: string
+): Promise<string> {
+  const id = await createdId(t, collection, { title: "" });
+  await t.adapter.executeQuery(
+    `UPDATE dc_${collection} SET title = 'Spring launch' WHERE id = '${id}'`
+  );
+  expect(await storedRow(t, `dc_${collection}`, id)).toEqual({
+    title: "Spring launch",
+    slug: null,
+  });
+  return id;
 }
 
 async function save(
@@ -375,7 +408,7 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    it("gives an address on publish where the title is optional", async () => {
+    it("gives an address at once where the title is optional", async () => {
       const t = await boot(dialect);
       const live = (
         await t.nextly.create({
@@ -387,22 +420,22 @@ describe.each(getConfiguredTestDialects())(
       expect(live.status).toBe("published");
       expect(live.slug).toMatch(GENERATED_SLUG);
 
+      // Publishing needs no title here, so a draft is not left waiting for
+      // one to make its address.
       const id = await createdId(t, "optionals", {});
-      expect((await storedRow(t, "dc_optionals", id)).slug).toBeNull();
-      await save(t, "optionals", id, { status: "published" });
-      expect(await read(t, "optionals", id)).toMatchObject({
-        status: "published",
-        slug: expect.stringMatching(GENERATED_SLUG),
-      });
+      expect((await storedRow(t, "dc_optionals", id)).slug).toMatch(
+        GENERATED_SLUG
+      );
     });
 
     it("keeps a publish a publish, in a caller's transaction, when it gives the address", async () => {
-      // A caller who may publish and not update publishes an untitled entry
-      // whose title is optional: the address the server makes is not an edit.
+      // A caller who may publish and not update publishes an entry with a
+      // title and no address yet (titled where no address was made): the
+      // address the server makes is not an edit.
       const t = await boot(dialect);
-      await userWhoMay(t, "publisher", "read", ["optionals"]);
-      await grantTo(t, "publisher", "publish", ["optionals"]);
-      const id = await createdId(t, "optionals", {});
+      await userWhoMay(t, "publisher", "read", ["articles"]);
+      await grantTo(t, "publisher", "publish", ["articles"]);
+      const id = await titledWithoutAddress(t, "articles");
       const entries = (
         t.getService("collectionsHandler") as CollectionsHandler
       ).getEntryService() as CollectionEntryService;
@@ -410,7 +443,7 @@ describe.each(getConfiguredTestDialects())(
         entries.updateEntryInTransaction(
           tx,
           {
-            collectionName: "optionals",
+            collectionName: "articles",
             entryId: id,
             user: { id: "publisher" },
             overrideAccess: false,
@@ -419,9 +452,43 @@ describe.each(getConfiguredTestDialects())(
         )
       );
       expect(published.success, JSON.stringify(published)).toBe(true);
-      expect((await storedRow(t, "dc_optionals", id)).slug).toMatch(
-        GENERATED_SLUG
+      expect((await storedRow(t, "dc_articles", id)).slug).toBe(
+        "spring-launch"
       );
+    });
+
+    it("gives the address on a status-only publish where a field rule admits the writer", async () => {
+      const t = await boot(dialect);
+      const handler = t.getService("collectionsHandler") as CollectionsHandler;
+      const editor = {
+        id: await superAdminUser(t, "editor"),
+        roles: ["super-admin"],
+      };
+      const id = await titledWithoutAddress(t, "admitted");
+      const published = await handler.updateEntry(
+        {
+          collectionName: "admitted",
+          entryId: id,
+          overrideAccess: false,
+          user: editor,
+        },
+        { status: "published", _overwrite: true }
+      );
+      expect(published.success, JSON.stringify(published)).toBe(true);
+      expect((await storedRow(t, "dc_admitted", id)).slug).toBe(
+        "spring-launch"
+      );
+    });
+
+    it("judges an address a create makes from a hook's title by the address field's rules", async () => {
+      const t = await boot(dialect);
+      await expect(
+        t.nextly.create({
+          collection: "patterned",
+          data: { title: "", body: "name me" },
+          overrideAccess: true,
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     });
 
     it("judges an address made from a hook's title by the address field's rules", async () => {
