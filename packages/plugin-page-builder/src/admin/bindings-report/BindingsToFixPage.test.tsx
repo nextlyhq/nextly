@@ -302,6 +302,37 @@ describe("each row of the Missing fields page", () => {
     expect(screen.getByText("About us")).toBeTruthy();
   });
 
+  it("says the reasons a refusal carries, not only that there was one", async () => {
+    // As the admin throws the route's refusal: its reasons under `data`.
+    answerWrite = () => {
+      throw Object.assign(
+        new Error(
+          "The action cannot be applied as it stands. Nothing was written."
+        ),
+        {
+          data: {
+            errors: [
+              {
+                path: "action",
+                code: "REFUSED",
+                message: "The block is gone.",
+              },
+              { path: "action", code: "REFUSED", message: "It moved." },
+            ],
+          },
+        }
+      );
+    };
+    reportOf(rowItem({ kind: "collection", slug: "pages", documentId: "p1" }));
+    render(<BindingsToFixPage />);
+    fireEvent.click(
+      within(tableRow("About us")).getByRole("button", { name: /^Disconnect/ })
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The block is gone. It moved."
+    );
+  });
+
   it("offers no Disconnect on a Single, a header & footer region or a placed component, and still Pick where the block opens", () => {
     reportOf(
       rowItem({ kind: "single", slug: "homepage", title: "Homepage" }),
@@ -340,12 +371,17 @@ describe("each row of the Missing fields page", () => {
         name: /^Pick another field/,
       })
     ).toBeTruthy();
-    // The region opens the component's own builder, with no block to pick on.
-    expect(
-      within(tableRow("Region")).queryByRole("link", {
-        name: /^Pick another field/,
-      })
-    ).toBeNull();
+    // The region opens the component's own builder, with no block to pick on;
+    // the placed component opens at its placement, whose own settings are not
+    // the inner block's the row names, so a Pick there would open nothing.
+    for (const title of ["Region", "Placed"]) {
+      expect(
+        within(tableRow(title)).queryByRole("link", {
+          name: /^Pick another field/,
+        }),
+        title
+      ).toBeNull();
+    }
   });
 
   it("offers neither Pick nor Disconnect in another language, which the editor doesn't open", () => {

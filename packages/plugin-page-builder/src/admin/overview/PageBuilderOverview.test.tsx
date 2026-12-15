@@ -180,6 +180,9 @@ describe("the overview's bindings to fix", () => {
 
   it("never says all fields are connected while some are missing", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 3);
+    expect(screen.getByTestId("overview-bindings").textContent).toContain(
+      "3 missing fields."
+    );
     expect(screen.queryByText("All fields connected")).toBeNull();
   });
 });

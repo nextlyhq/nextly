@@ -107,8 +107,20 @@ function firstActionOf(row: Element | null | undefined): HTMLElement | null {
   );
 }
 
-/** A refused write's own words, or a plain fallback. */
+/**
+ * Why a write was refused: the reasons the refusal carries (`data.errors`, as
+ * the page actions API names them), else its own words, else a plain line.
+ */
 function reasonOf(error: unknown): string {
+  const listed = (error as { data?: { errors?: unknown } } | null)?.data
+    ?.errors;
+  const reasons = (Array.isArray(listed) ? listed : [])
+    .map(each => (each as { message?: unknown } | null)?.message)
+    .filter(
+      (message): message is string =>
+        typeof message === "string" && message !== ""
+    );
+  if (reasons.length > 0) return reasons.join(" ");
   return error instanceof Error && error.message !== ""
     ? error.message
     : "The connection could not be removed. Try again.";

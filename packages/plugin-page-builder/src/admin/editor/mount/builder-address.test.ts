@@ -246,6 +246,13 @@ describe("openAtFromSearch", () => {
     });
   });
 
+  it("asks for the first setting where an address names several", () => {
+    expect(openAtFromSearch("?block=nested&pick=text&pick=level")).toEqual({
+      blockId: "nested",
+      pick: "text",
+    });
+  });
+
   it("asks for no field picker without a block, or for an empty setting", () => {
     expect(openAtFromSearch("?pick=text")).toEqual({});
     expect(openAtFromSearch("?section=plans&block=nested&pick=text")).toEqual({
