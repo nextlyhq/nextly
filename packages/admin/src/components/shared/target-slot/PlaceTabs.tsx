@@ -508,36 +508,20 @@ export function usePlaceTabs<P extends AdminPlaceId>({
 }
 
 export function PlaceTabs<P extends AdminPlaceId>({
-  place,
-  context,
-  entry,
   contentLabel,
   className,
-  tabProps,
   openTab,
   onOpenTabChange,
   onShownTabChange,
-  fieldNames,
-  withheld,
-  counts,
   contentCount,
-  panelFrame,
   contentStaysRendered = false,
   children,
+  // What decides the tabs themselves, read as `usePlaceTabs` reads it.
+  ...tabsOptions
 }: PlaceTabsProps<P>): ReactNode {
-  const tabs = usePlaceTabs({
-    place,
-    context,
-    entry,
-    tabProps,
-    fieldNames,
-    withheld,
-    counts,
-    panelFrame,
-  });
-  // A tab that left itself out is never shown: the page's content is.
+  const tabs = usePlaceTabs(tabsOptions);
   const { shown, choose } = useShownTab(
-    tabs.flatMap(tab => (tab.leftOut ? [] : [tab.id])),
+    showableIds(tabs),
     openTab,
     onOpenTabChange
   );
@@ -554,21 +538,44 @@ export function PlaceTabs<P extends AdminPlaceId>({
           className={className}
         />
       )}
-      <Activity
-        mode={
-          shown === CONTENT_TAB || contentStaysRendered ? "visible" : "hidden"
-        }
+      <PlaceContent
+        shown={shown === CONTENT_TAB}
+        showContent={() => choose(CONTENT_TAB)}
+        staysRendered={contentStaysRendered}
       >
-        <PlaceContentShownContext.Provider
-          value={{
-            shown: shown === CONTENT_TAB,
-            showContent: () => choose(CONTENT_TAB),
-          }}
-        >
-          {children}
-        </PlaceContentShownContext.Provider>
-      </Activity>
+        {children}
+      </PlaceContent>
     </>
+  );
+}
+
+/** The ids of the tabs that may be shown: one that left itself out may not. */
+function showableIds(tabs: readonly PlaceTabEntry[]): string[] {
+  return tabs.flatMap(tab => (tab.leftOut ? [] : [tab.id]));
+}
+
+/**
+ * The page's own content: hidden behind the boundary while a contributed
+ * tab is shown, unless the page keeps it rendered and hides it itself
+ * (`contentStaysRendered`), and told whether it is shown and how to show it.
+ */
+function PlaceContent({
+  shown,
+  showContent,
+  staysRendered,
+  children,
+}: {
+  shown: boolean;
+  showContent: () => void;
+  staysRendered: boolean;
+  children: ReactNode;
+}): ReactNode {
+  return (
+    <Activity mode={shown || staysRendered ? "visible" : "hidden"}>
+      <PlaceContentShownContext.Provider value={{ shown, showContent }}>
+        {children}
+      </PlaceContentShownContext.Provider>
+    </Activity>
   );
 }
 
