@@ -6,7 +6,7 @@
  * server runs in production, the refusal each such change meets there, and the line a production
  * start logs when the configuration asks for the builder anyway. The admin API's routes ask it
  * through `builder-access.ts`, which adds the `showBuilder` setting outside production; the
- * schema saves made in code (the Direct API's field groups, a plugin's collection service) ask it
+ * schema saves made in code (the Direct API's user fields, a plugin's collection service) ask it
  * directly, since `showBuilder` is an admin setting and does not reach them.
  *
  * It imports nothing from the route handler or the service container, so every one of those can
@@ -67,7 +67,7 @@ export function builderDisabledError(
  * Production alone decides it. `showBuilder` is an admin setting, so a save made in code during
  * development goes ahead whatever it says.
  *
- * @param operation - Operation name for the log, e.g. "fieldGroups.create".
+ * @param operation - Operation name for the log, e.g. "userFields.create".
  */
 export function refuseSchemaChangeInProduction(operation: string): void {
   if (isProductionRuntime()) {

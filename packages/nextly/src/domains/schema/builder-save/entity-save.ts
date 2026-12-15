@@ -2,8 +2,8 @@
  * A field group's or a Single's change or delete, written as its migration
  * through the Builder save writer (`writeCollectionSave`), as a collection's is.
  *
- * The services every entry point reaches (the Builder, the REST routes, the
- * Direct API) write here, so a table any of them changes or drops stays on
+ * The services every entry point reaches (the Builder and the REST routes)
+ * write here, so a table either of them changes or drops stays on
  * record for the migrations after it. The writer plans the migration and
  * snapshot from the database as it stands, then `apply` (the service's own
  * DDL) makes the change: in development the writer runs it and records the

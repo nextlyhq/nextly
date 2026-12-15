@@ -69,33 +69,15 @@ describe("every Direct API namespace and the stored schema version", () => {
     expect(seen).toBe(true);
   });
 
-  it("runs a field group's change inside the check, as before", async () => {
+  it("runs a field group's read inside the check", async () => {
     let seen = false;
-    container.registerSingleton("fieldGroupMetadataService", () => ({
-      createFieldGroup: async () => {
+    container.registerSingleton("fieldGroupRegistryService", () => ({
+      listComponents: async () => {
         seen = schema.inside;
-        return {
-          record: {
-            id: "fg-1",
-            slug: "hero",
-            label: "Hero",
-            tableName: "comp_hero",
-            fields: [],
-            source: "ui",
-            locked: false,
-            schemaHash: "h",
-            schemaVersion: 1,
-            migrationStatus: "applied",
-          },
-          migrationStatus: "applied",
-        };
+        return { data: [], total: 0 };
       },
     }));
-    await setup.nextly.fieldGroups.create({
-      slug: "hero",
-      label: "Hero",
-      fields: [{ name: "heading", type: "text" }],
-    });
+    await setup.nextly.fieldGroups.find();
     expect(seen).toBe(true);
   });
 });

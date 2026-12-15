@@ -141,6 +141,18 @@ what your rules let them.
 In a plugin's own tests, `createTestNextly`'s `t.nextly` stays trusted, as your test's own setup
 code. The code under test is checked: `getNextly()`, `requireNextly()` and a hook's `req.nextly`.
 
+### The Direct API no longer changes field groups
+
+This applies whatever release your site runs now. `nextly.fieldGroups.create()`,
+`nextly.fieldGroups.update()` and `nextly.fieldGroups.delete()` are removed, with their argument
+types `CreateFieldGroupArgs`, `UpdateFieldGroupArgs` and `DeleteFieldGroupArgs`. This is a breaking
+change: code that calls them no longer compiles, and in JavaScript throws a `TypeError`.
+
+A field group's definition is schema, and the Direct API never changed a collection's or a Single's.
+Define the field group in `nextly.config.ts` with `defineFieldGroup`, or change it in the Schema
+Builder. `nextly.fieldGroups.find()` and `nextly.fieldGroups.findBySlug()` are unchanged, and so are
+the field groups you already have.
+
 ### From 0.0.2-alpha.78 or earlier
 
 Since 0.0.2-alpha.79, every site keeps its translatable fields per language, including a site with

@@ -7,8 +7,7 @@
  * the migrated registry referenced storage that was not on the migrated names.
  *
  * Each way a group is made is a case of its own: declared in code and picked up by a development
- * start, created in the Schema Builder (the dispatcher it posts to), and created through the
- * Direct API. The REST route shares the dispatcher's implementation
+ * start, and created in the Schema Builder (the dispatcher it posts to). The REST route shares the dispatcher's implementation
  * (`field-group-create-transports`). An unmigrated site is the control: a group created there
  * stays on the legacy names, because that site has not moved.
  *
@@ -134,33 +133,14 @@ describe.each(getConfiguredTestDialects())(
       expect(await legacyObjects(site!.adapter, dialect)).toEqual([]);
     });
 
-    it("a group made through the Direct API is created under the current names", async () => {
-      await migratedSite();
-      const started = await site!.developmentStart(BEFORE);
-
-      await started.nextly.fieldGroups.create({
-        slug: "fgca_direct",
-        label: "Direct",
-        fields: FIELDS,
-      });
-
-      await expectCurrentNames("fgca_direct");
-      expect(await legacyObjects(site!.adapter, dialect)).toEqual([]);
-    });
-
     it("the storage migration then finds nothing to do", async () => {
       await migratedSite();
-      const started = await site!.developmentStart(WITH_BADGE);
+      await site!.developmentStart(WITH_BADGE);
       await dispatchComponents(
         "createComponent",
         {},
         { slug: "fgca_builder", label: "Builder", fields: FIELDS }
       );
-      await started.nextly.fieldGroups.create({
-        slug: "fgca_direct",
-        label: "Direct",
-        fields: FIELDS,
-      });
 
       // The preview first, as an operator runs it, then the apply.
       expect(await site!.migrateStorage({ dryRun: true })).toMatchObject({

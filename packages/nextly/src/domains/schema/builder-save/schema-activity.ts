@@ -4,8 +4,8 @@
  * changed, by name.
  *
  * Every save of the three kinds goes through `writeCollectionSave`, which
- * records it here, so no entry point (the Builder, the REST routes, the
- * Direct API) can save without its row. Where the save's files run in a
+ * records it here, so no entry point (the Builder, the REST routes) can
+ * save without its row. Where the save's files run in a
  * transaction, the row is written in it, with the files' ledger rows and
  * the registry row: a save rolled back leaves none. A save whose files are
  * only written, for the deploy's `nextly migrate` to apply, has no such

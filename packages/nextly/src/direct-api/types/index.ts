@@ -130,9 +130,6 @@ export type {
   FieldGroupDefinition,
   FindFieldGroupsArgs,
   FindFieldGroupBySlugArgs,
-  CreateFieldGroupArgs,
-  UpdateFieldGroupArgs,
-  DeleteFieldGroupArgs,
 } from "./field-groups";
 
 export type {

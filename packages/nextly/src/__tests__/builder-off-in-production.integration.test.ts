@@ -489,28 +489,6 @@ const ROADS: Road[] = [
   },
   // Schema saves made in code.
   {
-    road: "the Direct API's fieldGroups.create",
-    send: () =>
-      t.nextly.fieldGroups.create({ slug: "cta", label: "CTA", fields: BASE }),
-    adminRoad: false,
-  },
-  {
-    road: "the Direct API's fieldGroups.update",
-    // A label: the Direct API sends a change to a field group's table to the preview and apply
-    // flow instead, so a label is the change this road would write.
-    send: () =>
-      t.nextly.fieldGroups.update({
-        slug: "promo",
-        data: { label: "Promo block" },
-      }),
-    adminRoad: false,
-  },
-  {
-    road: "the Direct API's fieldGroups.delete",
-    send: () => t.nextly.fieldGroups.delete({ slug: "promo" }),
-    adminRoad: false,
-  },
-  {
     road: "a plugin's ctx.services.collections.createCollection",
     send: () =>
       pluginCollections.createCollection(

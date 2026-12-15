@@ -288,7 +288,7 @@ describe("refuseSchemaChangeInProduction", () => {
       process.env.NODE_ENV = "production";
       mockGetHandlerConfig.mockReturnValue(configWithShowBuilder(showBuilder));
       expect(() =>
-        refuseSchemaChangeInProduction("fieldGroups.create")
+        refuseSchemaChangeInProduction("userFields.create")
       ).toThrowError(
         expect.objectContaining({
           code: "BUILDER_DISABLED",
@@ -302,7 +302,7 @@ describe("refuseSchemaChangeInProduction", () => {
     process.env.NODE_ENV = "development";
     mockGetHandlerConfig.mockReturnValue(configWithShowBuilder(false));
     expect(() =>
-      refuseSchemaChangeInProduction("fieldGroups.create")
+      refuseSchemaChangeInProduction("userFields.create")
     ).not.toThrow();
   });
 });

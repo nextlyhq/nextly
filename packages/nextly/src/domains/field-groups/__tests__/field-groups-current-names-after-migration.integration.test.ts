@@ -190,7 +190,11 @@ describe.each(getConfiguredTestDialects())(
       expect(await hasTable(site.adapter, "fg_fgcn_note_locales")).toBe(true);
       const deleting = await recordStatements(site.adapter, dialect);
       try {
-        await site.current!.nextly.fieldGroups.delete({ slug: "fgcn_note" });
+        await dispatchComponents(
+          "deleteComponent",
+          { slug: "fgcn_note" },
+          undefined
+        );
       } finally {
         deleting.uninstall();
       }

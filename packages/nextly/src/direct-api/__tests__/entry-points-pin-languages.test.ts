@@ -46,19 +46,6 @@ const PUBLISHED_FORM = {
   },
 };
 
-const FIELD_GROUP_RECORD = {
-  id: "fg-1",
-  slug: "hero",
-  label: "Hero",
-  tableName: "comp_hero",
-  fields: [],
-  source: "ui",
-  locked: false,
-  schemaHash: "h",
-  schemaVersion: 1,
-  migrationStatus: "applied",
-};
-
 const DOORS: Door[] = [
   {
     name: "a Direct API collection write",
@@ -94,34 +81,15 @@ const DOORS: Door[] = [
     },
   },
   {
-    name: "creating a field group",
+    name: "reading the field groups",
     call: async ({ nextly }, seen) => {
-      container.registerSingleton("fieldGroupMetadataService", () => ({
-        createFieldGroup: async () => {
+      container.registerSingleton("fieldGroupRegistryService", () => ({
+        listComponents: async () => {
           await seen();
-          return { record: FIELD_GROUP_RECORD, migrationStatus: "applied" };
+          return { data: [], total: 0 };
         },
       }));
-      return nextly.fieldGroups.create({
-        slug: "hero",
-        label: "Hero",
-        fields: [{ name: "heading", type: "text" }],
-      });
-    },
-  },
-  {
-    name: "updating a field group",
-    call: async ({ nextly }, seen) => {
-      container.registerSingleton("fieldGroupMetadataService", () => ({
-        updateFieldGroup: async () => {
-          await seen();
-          return { record: FIELD_GROUP_RECORD };
-        },
-      }));
-      return nextly.fieldGroups.update({
-        slug: "hero",
-        data: { label: "Hero banner" },
-      });
+      return nextly.fieldGroups.find();
     },
   },
   {

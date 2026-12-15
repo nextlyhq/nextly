@@ -226,8 +226,7 @@ Unique identifier used as the database table name (with a `dc_` prefix, unless `
 
 A collection's, Single's or field group's slug is its address, and one rule judges a new address
 the same way wherever it is set: in `nextly.config.ts`, in the Visual Schema Builder, through the
-REST schema endpoints, through `nextly.fieldGroups.create()`, and by `nextly migrate:check` and
-`nextly migrate:create`. An address:
+REST schema endpoints, and by `nextly migrate:check` and `nextly migrate:create`. An address:
 
 - starts with a lowercase letter and holds only lowercase letters, numbers, hyphens and
   underscores (`team-updates` and `team_updates` are both valid);

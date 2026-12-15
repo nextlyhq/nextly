@@ -1,6 +1,6 @@
 /**
- * The Direct API's roles, permissions and field-group writes are checked when
- * their caller asks to be.
+ * The Direct API's role and permission writes are checked when their caller
+ * asks to be.
  *
  * An instance (or a single call) with `overrideAccess: false` and a `user` is
  * judged as the REST routes judge that user, by the same decision they ask:
@@ -8,8 +8,7 @@
  * - roles: `create-roles`, `update-roles` (also for setting a role's
  *   permissions), `delete-roles`;
  * - permissions: `create-permissions` or `manage-permissions`,
- *   `delete-permissions` or `manage-permissions`;
- * - field groups: `create-settings`, `update-settings`, `delete-settings`.
+ *   `delete-permissions` or `manage-permissions`.
  *
  * A super-admin passes, an API key is judged by its own grants, and a checked
  * call that names nobody is refused with AUTH_REQUIRED. Every refusal leaves
@@ -38,7 +37,7 @@ const POSTS = "posts";
 const AUTH_REQUIRED = { code: "AUTH_REQUIRED", statusCode: 401 };
 
 describe.each(getConfiguredTestDialects())(
-  "the Direct API's roles, permissions and field-group writes under access checks (%s)",
+  "the Direct API's role and permission writes under access checks (%s)",
   (dialect: TestDialect) => {
     let t: TestNextly;
     let trusted: Nextly;
@@ -46,7 +45,6 @@ describe.each(getConfiguredTestDialects())(
     let lackerId: string;
     let roleKeeperId: string;
     let permissionKeeperId: string;
-    let settingsKeeperId: string;
     /** People holding one operation's own grant and nothing broader. */
     const onlyHolds = new Map<string, string>();
     // Seeded permission ids by slug, and a role to hand out read-only grants.
@@ -94,8 +92,6 @@ describe.each(getConfiguredTestDialects())(
       for (const p of found.items) seeded.set(p.slug, p.id);
     }
 
-    const FIELDS = [{ name: "heading", type: "text" }];
-
     beforeAll(async () => {
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
@@ -113,17 +109,13 @@ describe.each(getConfiguredTestDialects())(
       await seeder.seedSystemPermissions();
       await seeder.seedAllCollectionPermissions();
       await loadPermissions();
-      // The permission resource's own grants, and the settings grants for
-      // one action each, are not seeded, and most are hidden from the
-      // permission API; the REST routes still accept them, so they are made
+      // The permission resource's own grants are not seeded, and most are
+      // hidden from the permission API; the REST routes still accept them, so they are made
       // here, through the service, to prove each branch of the decision.
       for (const [action, resource] of [
         ["manage", "permissions"],
         ["create", "permissions"],
         ["delete", "permissions"],
-        ["create", "settings"],
-        ["update", "settings"],
-        ["delete", "settings"],
       ]) {
         const made = await trusted.rbacPermissionService.ensurePermission(
           action,
@@ -148,20 +140,7 @@ describe.each(getConfiguredTestDialects())(
       permissionKeeperId = await account("permission-keeper@example.com", [
         await role(`permission-keepers-${tag}`, ["manage-permissions"]),
       ]);
-      settingsKeeperId = await account("settings-keeper@example.com", [
-        await role(`settings-keepers-${tag}`, [
-          "create-settings",
-          "update-settings",
-          "delete-settings",
-        ]),
-      ]);
-      for (const slug of [
-        "create-permissions",
-        "delete-permissions",
-        "create-settings",
-        "update-settings",
-        "delete-settings",
-      ]) {
+      for (const slug of ["create-permissions", "delete-permissions"]) {
         onlyHolds.set(
           slug,
           await account(`only-${slug}@example.com`, [
@@ -318,89 +297,6 @@ describe.each(getConfiguredTestDialects())(
           })
         ).resolves.toMatchObject({ item: { id: made.item.id } });
       });
-
-      it("lets each settings grant do its own field-group write and no other", async () => {
-        const slug = `fg_${tag}_by_grant`;
-        const creator = checkedAs(onlyHolds.get("create-settings")!);
-        await creator.fieldGroups.create({
-          slug,
-          label: "Own",
-          fields: FIELDS,
-        });
-        await expect(
-          creator.fieldGroups.update({ slug, data: { label: "Not mine" } })
-        ).rejects.toMatchObject(FORBIDDEN);
-
-        await checkedAs(onlyHolds.get("update-settings")!).fieldGroups.update({
-          slug,
-          data: { label: "Updated" },
-        });
-        expect((await trusted.fieldGroups.findBySlug({ slug }))?.label).toBe(
-          "Updated"
-        );
-        await expect(
-          checkedAs(onlyHolds.get("update-settings")!).fieldGroups.delete({
-            slug,
-          })
-        ).rejects.toMatchObject(FORBIDDEN);
-
-        await checkedAs(onlyHolds.get("delete-settings")!).fieldGroups.delete({
-          slug,
-        });
-        expect(
-          await trusted.fieldGroups.findBySlug({ slug, disableErrors: true })
-        ).toBeNull();
-      });
-    });
-
-    describe("field groups", () => {
-      it("refuses creating, updating and deleting a field group to someone without settings grants", async () => {
-        const kept = `fg_${tag}_kept`;
-        await trusted.fieldGroups.create({
-          slug: kept,
-          label: "Kept",
-          fields: FIELDS,
-        });
-        const as = checkedAs(lackerId);
-
-        await expect(
-          as.fieldGroups.create({
-            slug: `fg_${tag}_refused`,
-            label: "Refused",
-            fields: FIELDS,
-          })
-        ).rejects.toMatchObject(FORBIDDEN);
-        await expect(
-          as.fieldGroups.update({ slug: kept, data: { label: "Renamed" } })
-        ).rejects.toMatchObject(FORBIDDEN);
-        await expect(
-          as.fieldGroups.delete({ slug: kept })
-        ).rejects.toMatchObject(FORBIDDEN);
-
-        expect(
-          await trusted.fieldGroups.findBySlug({
-            slug: `fg_${tag}_refused`,
-            disableErrors: true,
-          })
-        ).toBeNull();
-        expect(
-          (await trusted.fieldGroups.findBySlug({ slug: kept }))?.label
-        ).toBe("Kept");
-      });
-
-      it("lets someone holding create-, update- and delete-settings create, update and delete a field group", async () => {
-        const slug = `fg_${tag}_managed`;
-        const as = checkedAs(settingsKeeperId);
-        await as.fieldGroups.create({ slug, label: "Managed", fields: FIELDS });
-        await as.fieldGroups.update({ slug, data: { label: "Re-managed" } });
-        expect((await trusted.fieldGroups.findBySlug({ slug }))?.label).toBe(
-          "Re-managed"
-        );
-        await as.fieldGroups.delete({ slug });
-        expect(
-          await trusted.fieldGroups.findBySlug({ slug, disableErrors: true })
-        ).toBeNull();
-      });
     });
 
     describe("who is asking", () => {
@@ -416,9 +312,6 @@ describe.each(getConfiguredTestDialects())(
         await expect(
           as.roles.delete({ id: made.item.id })
         ).resolves.toBeDefined();
-        const slug = `fg_${tag}_admin`;
-        await as.fieldGroups.create({ slug, label: "Admin", fields: FIELDS });
-        await as.fieldGroups.delete({ slug });
       });
 
       it("refuses a checked write that names nobody", async () => {
@@ -430,13 +323,6 @@ describe.each(getConfiguredTestDialects())(
               slug: `nobody-${tag}`,
               permissionIds: [seeded.get("read-users")!],
             },
-          })
-        ).rejects.toMatchObject(AUTH_REQUIRED);
-        await expect(
-          anonymous.fieldGroups.create({
-            slug: `fg_${tag}_nobody`,
-            label: "Nobody",
-            fields: FIELDS,
           })
         ).rejects.toMatchObject(AUTH_REQUIRED);
       });
@@ -485,10 +371,12 @@ describe.each(getConfiguredTestDialects())(
 
       it("is not undone by a call that passes overrideAccess as undefined", async () => {
         await expect(
-          checkedAs(lackerId).fieldGroups.create({
-            slug: `fg_${tag}_undefined`,
-            label: "Undefined",
-            fields: FIELDS,
+          checkedAs(lackerId).roles.create({
+            data: {
+              name: "undefined",
+              slug: `undefined-${tag}`,
+              permissionIds: [seeded.get("read-users")!],
+            },
             overrideAccess: undefined,
           })
         ).rejects.toMatchObject(FORBIDDEN);
@@ -521,18 +409,6 @@ describe.each(getConfiguredTestDialects())(
           },
         });
         await trusted.permissions.delete({ id: permission.item.id });
-
-        const slug = `fg_${tag}_server`;
-        await trusted.fieldGroups.create({
-          slug,
-          label: "Server",
-          fields: FIELDS,
-        });
-        await trusted.fieldGroups.update({ slug, data: { label: "Server 2" } });
-        await trusted.fieldGroups.delete({ slug });
-        expect(
-          await trusted.fieldGroups.findBySlug({ slug, disableErrors: true })
-        ).toBeNull();
       });
     });
   }
