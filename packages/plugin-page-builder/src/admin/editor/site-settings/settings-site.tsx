@@ -27,6 +27,7 @@ import {
   CodeValueMark,
 } from "@nextlyhq/builder/shell";
 import type { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
+import { useCan } from "@nextlyhq/plugin-sdk/client";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,10 +43,12 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  PortalProvider,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
+  usePortalContainer,
 } from "@nextlyhq/ui";
 import { AlertCircle } from "lucide-react";
 import {
@@ -56,17 +59,19 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 
 import type { SiteSettingsRead } from "../../../library-contract";
+import type { SiteFontsTab as SiteFontsTabPart } from "../../fonts/fonts-tab";
 import { lazyPart } from "../../lazy-part";
 import { GeneralTab } from "../../settings/general-tab";
 import {
   EDITOR_PREFERENCES_TITLE,
   FOR_DEVELOPERS,
-  SETTINGS_INTRO,
   SETTINGS_NOT_YOURS,
   SETTINGS_TABS,
   SETTINGS_TITLE,
+  settingsIntro,
   type SettingsTab,
 } from "../../settings/settings-words";
 
@@ -92,6 +97,16 @@ import {
  */
 const SiteCodeSection: typeof SiteCodeSectionPart = lazyPart(() =>
   import("./site-code-settings").then(m => m.SiteCodeSection)
+);
+
+/**
+ * The site's fonts, fetched when the Fonts tab is first drawn rather than with
+ * Settings: the fonts screen brings the font catalogue, the upload form and
+ * their checks, which someone who never opens Fonts has no use for. The
+ * Design panel fetches the same screen the same way.
+ */
+const SiteFontsTab: typeof SiteFontsTabPart = lazyPart(() =>
+  import("../../fonts/fonts-tab").then(m => m.SiteFontsTab)
 );
 
 /** The site's settings read, as Page settings asks for it. */
@@ -157,6 +172,51 @@ export interface SiteSettingsDialogProps {
 }
 
 /**
+ * Keeps Settings open for a press inside a toast: the toasts it raises (a new
+ * font's "Undo") are drawn beside it, and pressing one is not leaving it.
+ */
+function keepOpenForToasts(event: Event): void {
+  const { target } = event;
+  if (target instanceof Element && target.closest("[data-sonner-toaster]")) {
+    event.preventDefault();
+  }
+}
+
+/**
+ * Where menus, tooltips and dialogs opened inside Settings are drawn: a layer
+ * just above the dialog, beside it where the dialog itself is drawn. Menus and
+ * tooltips sit on a layer below dialogs, so drawn beside the dialog as usual
+ * they would open behind it, out of reach (the Fonts tab's "Add font" menu and
+ * a font row's actions among them). Drawn only while Settings is open, and
+ * absent on the server, where nothing is drawn into it.
+ *
+ * An open dialog hides from assistive technology everything beside it, which
+ * would hide this layer and every menu in it from a screen reader; the
+ * attribute the dialog's hiding skips by name keeps the layer readable.
+ */
+function useRaisedOverlays(open: boolean): {
+  host: ReactNode;
+  container: HTMLElement | null;
+} {
+  const outer = usePortalContainer();
+  // State, not a ref: the provider has to draw again once the layer exists.
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const host =
+    open && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={setContainer}
+            className="nx-pb-site-settings__overlays"
+            data-settings-overlays=""
+            data-radix-aria-hidden-exclude=""
+          />,
+          outer ?? document.body
+        )
+      : null;
+  return { host, container: open ? container : null };
+}
+
+/**
  * Settings in the builder: the same tabs the admin's Settings page draws,
  * in a dialog the left bar's gear opens, so the two cannot disagree.
  */
@@ -170,8 +230,11 @@ export function SiteSettingsDialog({
   preferences,
 }: SiteSettingsDialogProps): JSX.Element {
   const leave = useLeaveGuard(onOpenChange, open);
+  const overlays = useRaisedOverlays(open);
+  const [shownTab, setShownTab] = useState<SettingsTab>(initialTab);
   return (
     <>
+      {overlays.host}
       <Dialog
         open={open}
         onOpenChange={next =>
@@ -183,6 +246,9 @@ export function SiteSettingsDialog({
           className="nx-builder-tokens nx-pb-site-settings"
           // The site's own fields (the breakpoints, the code).
           onKeyDown={keepEnterFromThePage}
+          // A toast's button (a new font's "Undo") is pressed beside the
+          // dialog, not outside it: Settings stays open.
+          onInteractOutside={keepOpenForToasts}
           {...(returnFocus === undefined
             ? {}
             : {
@@ -197,21 +263,24 @@ export function SiteSettingsDialog({
           <DialogHeader className="nx-pb-site-settings__header">
             <DialogTitle>{SETTINGS_TITLE}</DialogTitle>
             <DialogDescription className="nx-pb-setting__note">
-              {SETTINGS_INTRO}
+              {settingsIntro(shownTab)}
             </DialogDescription>
           </DialogHeader>
-          <div className="nx-pb-site-settings__body">
-            <SiteSettingsTabs
-              site={site}
-              breakpoints={breakpoints}
-              initialTab={initialTab}
-              guard={leave}
-              onClose={() => leave.request({ kind: "close" })}
-            />
-            {preferences === undefined ? null : (
-              <EditorPreferences>{preferences}</EditorPreferences>
-            )}
-          </div>
+          <PortalProvider container={overlays.container}>
+            <div className="nx-pb-site-settings__body">
+              <SiteSettingsTabs
+                site={site}
+                breakpoints={breakpoints}
+                initialTab={initialTab}
+                onShown={setShownTab}
+                guard={leave}
+                onClose={() => leave.request({ kind: "close" })}
+              />
+              {preferences === undefined ? null : (
+                <EditorPreferences>{preferences}</EditorPreferences>
+              )}
+            </div>
+          </PortalProvider>
         </DialogContent>
       </Dialog>
       <AlertDialog
@@ -359,17 +428,28 @@ export function SiteSettingsTabs({
   site,
   breakpoints,
   initialTab = "general",
+  onShown,
   guard,
   onClose,
 }: {
   site: SiteSettingsQuery;
   breakpoints: SettingsBreakpoints;
   initialTab?: SettingsTab;
+  /** Told the tab shown, at first and on each change, for the screen's intro. */
+  onShown: (tab: SettingsTab) => void;
   guard: SettingsGuard;
   /** Closes the screen, where it can be closed (the builder's dialog). */
   onClose: () => void;
 }): JSX.Element | null {
-  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [asked, setTab] = useState<SettingsTab>(initialTab);
+  // Fonts is drawn from the first time its tab opens, not before: drawn, it
+  // fetches its code and reads the site's fonts and their uses, work nobody
+  // asked for while another tab is open. Once drawn it stays, hidden like the
+  // others, so what it holds survives a visit to another tab.
+  const [fontsOpened, setFontsOpened] = useState(false);
+  // Fonts is shown by the right to change the site's design, which every
+  // font write asks; the other tabs by the right to manage the site.
+  const mayChangeDesign = useCan("update-site-style");
   // Without the tabs (a read that failed, or answered "not yours") nothing
   // is drafted or saving any more: a tab gone mid-save can no longer say so.
   const showsTabs = site.data?.mayManageSite === true;
@@ -386,6 +466,19 @@ export function SiteSettingsTabs({
       clear(false);
     }
   }, [showsTabs, guard]);
+  const shown =
+    site.data === undefined
+      ? []
+      : settingsTabsShown({
+          manageSite: site.data.mayManageSite,
+          changeDesign: mayChangeDesign,
+        });
+  // The tab asked for where it is shown, else the first one shown: a link
+  // to a tab this person may not see lands on one they may.
+  const tab = shown.includes(asked) ? asked : shown[0];
+  useEffect(() => {
+    if (tab !== undefined) onShown(tab);
+  }, [tab, onShown]);
   if (site.data === undefined) {
     return site.error === null ? null : (
       <div className="nx-pb-site-tab__failed">
@@ -406,11 +499,14 @@ export function SiteSettingsTabs({
     );
   }
   const read = site.data;
-  // Someone who may not change the site's settings is told so, rather than
-  // meeting a gear that does nothing.
-  if (!read.mayManageSite) {
+  // Someone who may change none of them is told so, rather than meeting a
+  // gear that does nothing.
+  if (tab === undefined) {
     return <p className="nx-pb-setting__note">{SETTINGS_NOT_YOURS}</p>;
   }
+  // Set while drawing, as React allows for state that follows what it is
+  // given (see `fontsOpened` above).
+  if (tab === "fonts" && !fontsOpened) setFontsOpened(true);
   const manager: SettingsBreakpoints = {
     // Read with the site permission, as their write is, so a role that may
     // manage them sees them without Design's read.
@@ -432,43 +528,55 @@ export function SiteSettingsTabs({
       className="nx-pb-settings-tabs"
     >
       <TabsList className="nx-pb-settings-tabs__list">
-        {SETTINGS_TAB_ORDER.map(id => (
+        {shown.map(id => (
           <TabsTrigger key={id} value={id}>
             {SETTINGS_TABS[id]}
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value="general" forceMount hidden={tab !== "general"}>
-        <GeneralTab
-          onEditingChange={guard.setEditingGeneral}
-          onSavingChange={guard.setSavingGeneral}
-        />
-      </TabsContent>
-      <TabsContent
-        value="screenSizes"
-        forceMount
-        hidden={tab !== "screenSizes"}
-      >
-        <ScreenSizesTab
-          read={read}
-          reread={site.refetch}
-          breakpoints={manager}
-          onEditingBreakpoints={guard.setEditing}
-          onSavingBreakpoints={guard.setSaving}
-          onClose={onClose}
-        />
-      </TabsContent>
-      <TabsContent value="code" forceMount hidden={tab !== "code"}>
-        <CodeTab
-          read={read}
-          reread={site.refetch}
-          refreshStyle={breakpoints.refresh}
-          code={{
-            onEditingChange: guard.setEditingCode,
-            onSavingChange: guard.setSavingCode,
-          }}
-        />
-      </TabsContent>
+      {/* A tab this person may not see is not drawn at all. */}
+      {shown.includes("general") ? (
+        <TabsContent value="general" forceMount hidden={tab !== "general"}>
+          <GeneralTab
+            onEditingChange={guard.setEditingGeneral}
+            onSavingChange={guard.setSavingGeneral}
+          />
+        </TabsContent>
+      ) : null}
+      {shown.includes("fonts") ? (
+        <TabsContent value="fonts" forceMount hidden={tab !== "fonts"}>
+          {fontsOpened ? <SiteFontsTab /> : null}
+        </TabsContent>
+      ) : null}
+      {shown.includes("screenSizes") ? (
+        <TabsContent
+          value="screenSizes"
+          forceMount
+          hidden={tab !== "screenSizes"}
+        >
+          <ScreenSizesTab
+            read={read}
+            reread={site.refetch}
+            breakpoints={manager}
+            onEditingBreakpoints={guard.setEditing}
+            onSavingBreakpoints={guard.setSaving}
+            onClose={onClose}
+          />
+        </TabsContent>
+      ) : null}
+      {shown.includes("code") ? (
+        <TabsContent value="code" forceMount hidden={tab !== "code"}>
+          <CodeTab
+            read={read}
+            reread={site.refetch}
+            refreshStyle={breakpoints.refresh}
+            code={{
+              onEditingChange: guard.setEditingCode,
+              onSavingChange: guard.setSavingCode,
+            }}
+          />
+        </TabsContent>
+      ) : null}
     </Tabs>
   );
 }
@@ -476,9 +584,28 @@ export function SiteSettingsTabs({
 /** The tabs, in the order the screen shows them. */
 const SETTINGS_TAB_ORDER: readonly SettingsTab[] = [
   "general",
+  "fonts",
   "screenSizes",
   "code",
 ];
+
+/**
+ * The tabs this person may see, in the screen's order: Fonts by the right to
+ * change the site's design, the others by the right to manage the site. The
+ * one place a tab's gate is decided; each write still asks its own
+ * permission on the server, so this is what is drawn, not what is allowed.
+ *
+ * @param may - The two rights the tabs are shown by
+ * @returns The tabs shown, none for someone with neither
+ */
+function settingsTabsShown(may: {
+  manageSite: boolean;
+  changeDesign: boolean;
+}): SettingsTab[] {
+  return SETTINGS_TAB_ORDER.filter(id =>
+    id === "fonts" ? may.changeDesign : may.manageSite
+  );
+}
 
 /** Screen sizes: the site's breakpoints, saved with the editor's own Save. */
 function ScreenSizesTab({

@@ -203,10 +203,13 @@ export interface SettingsFor {
 function EditorSiteSettings({
   dialog,
   initialTab,
+  returnFocus,
   breakpoints,
 }: {
   dialog: SettingsDialogState;
   initialTab: SettingsTab;
+  /** Where focus goes back as it closes: what asked for it, or the shell's. */
+  returnFocus: () => HTMLElement | null;
   breakpoints: SettingsBreakpoints;
 }): JSX.Element {
   const site = usePluginRoute<SiteSettingsRead>({
@@ -219,7 +222,7 @@ function EditorSiteSettings({
     <SiteSettingsDialog
       open={dialog.open}
       onOpenChange={dialog.onOpenChange}
-      returnFocus={dialog.returnFocus}
+      returnFocus={returnFocus}
       site={site}
       breakpoints={breakpoints}
       initialTab={initialTab}
@@ -279,17 +282,20 @@ export function useEditorSettings(
       // Remounted when a style change is undone or redone, as every surface
       // showing the site's style is, so its breakpoints show the set
       // replayed; kept through a discard of design changes, which touches
-      // no screen size, so its drafts survive one made from inside it. Drawn afresh for each request to open it (the right
+      // no screen size, so its drafts survive one made from inside it (its
+      // Fonts tab, which does show design values, remounts on its own).
+      // Drawn afresh for each request to open it (the right
       // panel's "All page settings…", a Pages row's "Settings"), so it opens
       // on the page's own first tab, whichever tab it was left on.
       dialog => (
         <SettingsDoor
           dialog={dialog}
-          site={initialTab => (
+          site={(initialTab, returnFocus) => (
             <RemountOnStyleReplay keepOnRewrite>
               <EditorSiteSettings
                 dialog={dialog}
                 initialTab={initialTab}
+                returnFocus={returnFocus}
                 breakpoints={{
                   value: breakpoints,
                   onSave: saveBreakpoints,

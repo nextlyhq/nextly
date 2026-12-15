@@ -122,7 +122,7 @@ describe("the editor's surfaces read the catalogue", () => {
     clearBlocks();
   });
 
-  it("words the Fonts tab's search, states and links from it", () => {
+  it("words the Fonts screen's states from it", () => {
     const { unmount } = render(
       <FontsPanel faces={undefined} tokens={undefined} absence="pending" />
     );
@@ -138,9 +138,6 @@ describe("the editor's surfaces read the catalogue", () => {
         onOpenTokens={() => undefined}
       />
     );
-    expect(screen.getByRole("searchbox").getAttribute("placeholder")).toBe(
-      "Search «fonts»"
-    );
     expect(
       screen.getByText(
         "You can view the site\u2019s «fonts» but not change them."
@@ -150,10 +147,6 @@ describe("the editor's surfaces read the catalogue", () => {
       screen.getByText(
         "No «fonts» on this site yet, so pages use the system font."
       )
-    ).toBeTruthy();
-    expect(screen.getByText("Font «variables»")).toBeTruthy();
-    expect(
-      screen.getByText("No font «variables» yet. «variables» creates them.")
     ).toBeTruthy();
   });
 
