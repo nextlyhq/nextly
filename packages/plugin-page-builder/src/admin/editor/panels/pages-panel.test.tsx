@@ -408,6 +408,17 @@ describe("the list", () => {
     expect(navigateTo).not.toHaveBeenCalled();
   });
 
+  it("keeps each title in its own writing direction, an Urdu title among English ones", async () => {
+    await mount([item("a", "Home"), item("b", "ہمارے بارے میں")]);
+    // `auto`: each title takes the direction of its own first letters, so
+    // an Urdu title reads right to left inside the left-to-right list.
+    for (const title of ["Home", "ہمارے بارے میں"]) {
+      expect(
+        screen.getByRole("button", { name: title }).getAttribute("dir")
+      ).toBe("auto");
+    }
+  });
+
   it("searches once typing pauses, and a newer search's answer wins", async () => {
     await mount([item("a", "Home")]);
     const answers = new Map<string, ReturnType<typeof deferred<unknown>>>();

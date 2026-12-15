@@ -878,6 +878,9 @@ function PageRow({
         <button
           type="button"
           className="nx-pb-pages__row-open"
+          // In the title's own writing direction, so an Urdu title reads
+          // right to left in a left-to-right list, its start kept in view.
+          dir="auto"
           onClick={() => {
             if (!editing) actions.open(page);
           }}
