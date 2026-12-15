@@ -151,6 +151,10 @@
 .nx-word-style-choices {
   min-width: 16rem;
   max-width: 22rem;
+  /* A site keeps up to fifty: within the screen, scrolling the rest. */
+  max-height: min(22rem, 50vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .nx-word-style-choices > [role="menuitemradio"] {

@@ -160,8 +160,24 @@ describe("the site sheet's rules for word styles", () => {
       [
         ".nx-w-accent{color:var(--site-color-primary);font-size:1.12em}",
         ".nx-w-small-print{color:#666666;font-size:0.78em;font-weight:400}",
+        ":is(strong,b).nx-w-small-print{font-weight:700}",
       ].join("\n")
     );
+  });
+
+  it("keeps bold words bolder than the style's weight, as nesting in a strong does", () => {
+    // In the editor the class sits on the bold element itself; on the page
+    // the bold element sits inside the class's span and draws CSS's bolder.
+    const css = wordStylesCss([
+      { id: "light", name: "Light", size: 100, weight: 300 },
+      { id: "plain", name: "Plain", size: 100, weight: 400 },
+      { id: "heavy", name: "Heavy", size: 100, weight: 800 },
+      { id: "sized", name: "Sized", size: 120 },
+    ]);
+    expect(css).toContain(":is(strong,b).nx-w-light{font-weight:400}");
+    expect(css).toContain(":is(strong,b).nx-w-plain{font-weight:700}");
+    expect(css).toContain(":is(strong,b).nx-w-heavy{font-weight:900}");
+    expect(css).not.toContain(":is(strong,b).nx-w-sized");
   });
 
   it("reads a site colour under the site's own prefix", () => {

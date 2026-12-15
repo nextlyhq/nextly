@@ -46,7 +46,7 @@ const SITE: SiteTokenSet = {
       name: "color.brand",
       label: "Brand",
       kind: "color",
-      values: { light: "#0f8f86" },
+      values: { light: "#0f8f86", dark: "#4fd1c5" },
     },
   ],
   wordStyles: [
@@ -276,12 +276,16 @@ describe("the toolbar offers no typed size for a few words", () => {
 });
 
 describe("the word styles away from the canvas", () => {
-  it("are drawn in a scope with a site color read as its value", () => {
+  it("are drawn in a scope with a site color read as its value in each theme", () => {
     expect(wordStylePreviewCss(SITE, ".page")).toBe(
       [
         ".page .nx-w-accent{font-size:1.12em;color:#0f8f86}",
+        // The admin's dark theme reads the site color's dark value.
+        ".dark .page .nx-w-accent{color:#4fd1c5}",
         ".page .nx-w-small-print{font-size:0.78em;color:#666666}",
         ".page .nx-w-big-number{font-size:1.9em;font-weight:800}",
+        // Bold words wearing the class stay bolder than the style.
+        ".page :is(strong,b).nx-w-big-number{font-weight:900}",
       ].join("\n")
     );
     expect(wordStylePreviewCss({ tokens: [] }, ".page")).toBe("");

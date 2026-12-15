@@ -9,6 +9,8 @@ import {
 } from "./site-style-drafts";
 import { mergeSiteStyleSection } from "./site-style-merge";
 import { checkStoredTokens } from "./site-style-record";
+import { refuseDroppedSiteTextUses } from "./site-style-storage";
+import { siteTextReasons } from "./site-text-uses";
 import { resolveSiteStyle, siteSheet, tokenOverrideOf } from "./site-style";
 
 const ACCENT: WordStyle = {
@@ -134,5 +136,65 @@ describe("a change to the word styles", () => {
       tokens: theirs.tokens,
       wordStyles: [ACCENT, SMALL_PRINT],
     });
+  });
+});
+
+describe("removing a site color a word style uses", () => {
+  const brand = { id: "color.brand", name: "Brand" };
+
+  it("is refused, naming the word styles, by the reading both removals share", () => {
+    expect(
+      siteTextReasons([brand], {
+        tokens: [],
+        wordStyles: [
+          {
+            id: "accent",
+            name: "Accent",
+            size: 112,
+            color: { $token: "color.brand" },
+          },
+          {
+            id: "lead",
+            name: "Lead",
+            size: 120,
+            color: "var(--site-color-brand)",
+          },
+          { id: "plain", name: "Plain", size: 100 },
+        ],
+      })
+    ).toEqual([
+      {
+        id: "color.brand",
+        message: "Brand is used by Word styles: Accent, Lead.",
+        used: true,
+      },
+    ]);
+  });
+
+  it("is refused on a write of the site style that drops it", () => {
+    expect(() =>
+      refuseDroppedSiteTextUses([brand], {
+        tokens: [],
+        wordStyles: [
+          {
+            id: "accent",
+            name: "Accent",
+            size: 112,
+            color: { $token: "color.brand" },
+          },
+        ],
+      })
+    ).toThrow();
+  });
+
+  it("is not refused for a color no word style uses", () => {
+    expect(
+      siteTextReasons([brand], {
+        tokens: [],
+        wordStyles: [
+          { id: "plain", name: "Plain", size: 100, color: "#123456" },
+        ],
+      })
+    ).toEqual([]);
   });
 });

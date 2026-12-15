@@ -23,9 +23,11 @@ import {
   tokenDisplayLabel,
   tokenIdentity,
   usableWordStyles,
+  wordStyleBoldWeight,
   wordStyleClassName,
   wordStyleEm,
   type SiteTokenSet,
+  type WordStyle,
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
@@ -105,9 +107,9 @@ export const WORD_STYLE_DRAWING = {
  * The rules that draw a site's word styles inside `scope`, for a surface
  * away from the canvas, whose sheet is not there (a Rich text's full editor):
  * each style's size relative to the text around it, its weight, and its
- * color with a site color read as the color's own value, since the site's
- * variables are not declared there either. A color the format would not
- * write into a style is left out.
+ * color with a site color read as the color's own value in the admin's
+ * light and dark themes, since the site's variables are not declared there
+ * either. A color the format would not write into a style is left out.
  */
 export function wordStylePreviewCss(
   tokens: SiteTokenSet | undefined,
@@ -118,22 +120,48 @@ export function wordStylePreviewCss(
   const values = new Map(
     resolveSiteTokens(tokens).tokens.map(token => [
       tokenIdentity(token),
-      token.values.light,
+      token.values,
     ])
   );
-  return styles
-    .map(style => {
-      const color = cssColor(
-        isTokenRef(style.color) ? values.get(style.color.$token) : style.color
-      );
-      const declarations = [
-        `font-size:${wordStyleEm(style.size)}`,
-        ...(color === undefined ? [] : [`color:${color}`]),
-        ...(style.weight === undefined ? [] : [`font-weight:${style.weight}`]),
-      ];
-      return `${scope} .${wordStyleClassName(style.id)}{${declarations.join(";")}}`;
-    })
-    .join("\n");
+  return styles.flatMap(style => previewRules(style, values, scope)).join("\n");
+}
+
+/** A site color's values, light and dark, by identity. */
+type ColorValues = ReadonlyMap<string, { light: string; dark?: string }>;
+
+/**
+ * One style's rules for the preview: its look, its color in the admin's dark
+ * theme where the site color has a dark value of its own (the page the words
+ * are on follows that theme), and the weight bold words wearing it keep.
+ */
+function previewRules(
+  style: WordStyle,
+  values: ColorValues,
+  scope: string
+): string[] {
+  const own = isTokenRef(style.color) ? undefined : cssColor(style.color);
+  const site = isTokenRef(style.color)
+    ? values.get(style.color.$token)
+    : undefined;
+  const light = own ?? cssColor(site?.light);
+  const dark = cssColor(site?.dark);
+  const name = wordStyleClassName(style.id);
+  const declarations = [
+    `font-size:${wordStyleEm(style.size)}`,
+    ...(light === undefined ? [] : [`color:${light}`]),
+    ...(style.weight === undefined ? [] : [`font-weight:${style.weight}`]),
+  ];
+  return [
+    `${scope} .${name}{${declarations.join(";")}}`,
+    ...(dark === undefined || dark === light
+      ? []
+      : [`.dark ${scope} .${name}{color:${dark}}`]),
+    ...(style.weight === undefined
+      ? []
+      : [
+          `${scope} :is(strong,b).${name}{font-weight:${String(wordStyleBoldWeight(style.weight))}}`,
+        ]),
+  ];
 }
 
 /** Arrow keys, Home and End move between the choices, wrapping. */
