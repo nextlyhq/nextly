@@ -180,6 +180,22 @@ describe("a restored field's mark", () => {
     ).toHaveTextContent(LAUNCH_COPY);
   });
 
+  it("keeps the field under the author's hands while the mark clears, so typing never drops focus", async () => {
+    const { restore } = renderForm();
+    restoreLaunchCopy(restore());
+
+    await userEvent.type(screen.getByRole("textbox", { name: "Title" }), "!!");
+
+    // Both characters landed, on top of what the restore put in.
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "Then!!"
+    );
+    // The first one cleared the mark, and the field did not come back a
+    // different element: focus never left it.
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveFocus();
+    expect(document.querySelector('[data-restored-field="title"]')).toBeNull();
+  });
+
   it("is not drawn while a past version is on screen in place of the document", () => {
     const viewing = { versionNo: 2 } as ViewedVersion;
     const { restore } = renderForm(viewing);
