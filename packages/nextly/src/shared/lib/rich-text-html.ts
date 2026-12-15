@@ -14,6 +14,8 @@ import {
   isRichTextValue,
   formatsDrawnByStyle,
   TEXT_FORMAT,
+  wordStyleClassName,
+  wordStyleOf,
 } from "@nextlyhq/blocks-engine";
 
 import type { RichTextValue } from "../../collections/fields/types/rich-text";
@@ -356,11 +358,20 @@ function serializeTextNode(
   // The same question the React renderer asks, from the same module: a wrapper
   // whose line the style already draws would add a second one, because a text
   // decoration propagates rather than being replaced.
-  return applyTextFormat(
+  const wrapped = applyTextFormat(
     inner,
     format & ~formatsDrawnByStyle(node.style, format),
     ctx
   );
+  // A word style, named by id in the node's own state, is a class OUTSIDE the
+  // format wrappers, as the React renderer draws it, so the site's sheet
+  // styles the words the same on both surfaces. Read through the engine's one
+  // reading, which lets only an id of its grammar through: nothing else the
+  // state holds reaches the HTML.
+  const wordStyle = wordStyleOf(node);
+  return wordStyle === undefined
+    ? wrapped
+    : `<span class="${wordStyleClassName(wordStyle)}">${wrapped}</span>`;
 }
 
 function serializeLineBreakNode(): string {

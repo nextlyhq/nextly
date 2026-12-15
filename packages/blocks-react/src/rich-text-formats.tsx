@@ -9,6 +9,7 @@ import {
   formatsDrawnByStyle,
   readInlineStyle,
   TEXT_FORMAT,
+  wordStyleClassName,
 } from "@nextlyhq/blocks-engine";
 import type { CSSProperties, ReactNode } from "react";
 
@@ -112,10 +113,21 @@ function inlineStyle(
   return style;
 }
 
+/**
+ * A text node's words as drawn: wrapped in the elements its format bits ask
+ * for, its inline style on the words themselves, and its word style, by id,
+ * as one class around all of it.
+ *
+ * The word style goes OUTSIDE the format elements. Its weight is the style's
+ * look for these words, and a `<strong>` the author pressed inside it still
+ * draws bolder than that; an author's own colour, on the innermost span,
+ * still beats the style's colour. The CMS's HTML nests them the same way.
+ */
 export function formatted(
   text: string,
   format: number | undefined,
-  style: unknown
+  style: unknown,
+  wordStyle?: string
 ): ReactNode {
   // Only one case format can apply: `text-transform` is a single CSS property,
   // so a value carrying two case bits would otherwise render whichever wrapper
@@ -183,5 +195,9 @@ export function formatted(
   for (const { flag, wrap } of FORMAT_ELEMENTS) {
     if (hasFormat(format, flag) && (drawn & flag) === 0) out = wrap(out);
   }
-  return out;
+  return wordStyle === undefined ? (
+    out
+  ) : (
+    <span className={wordStyleClassName(wordStyle)}>{out}</span>
+  );
 }

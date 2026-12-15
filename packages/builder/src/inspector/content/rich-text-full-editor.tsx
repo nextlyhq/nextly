@@ -33,6 +33,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@nextlyhq/ui";
+import { ChevronDown } from "lucide-react";
 import * as React from "react";
 
 import {
@@ -48,7 +49,15 @@ import {
   type FormatAction,
   type FormatSelection,
 } from "../../canvas/format-bar-state";
+import {
+  useCanvasTokens,
+  useWordStyleChoices,
+  WORD_STYLE_DRAWING,
+  WordStyleChoices,
+  wordStylePreviewCss,
+} from "../../canvas/format-word-style";
 import { richTextChanged } from "../../canvas/inline-rich-text";
+import { WORD_STYLE_WORDS } from "../../glossary/word-style-words";
 import { useModalKeyboardHold } from "../../shell/modal-keyboard-hold";
 import { BUILDER_TOKENS_CLASS } from "../../shell-state";
 
@@ -227,6 +236,7 @@ export function RichTextFullEditor({
         if (gone) return;
         const attachment = editor.attach(element, passage, {
           onSelection: setSelection,
+          wordStyles: WORD_STYLE_DRAWING,
         });
         if (attachment.status === "refused") {
           setNote(attachment.reason);
@@ -275,6 +285,7 @@ export function RichTextFullEditor({
           <DialogDescription>{FULL_EDITOR_WORDS.description}</DialogDescription>
         </DialogHeader>
         <FullEditorToolbar session={ready} selection={selection} />
+        <WordStylesOnPage />
         <div
           ref={setPage}
           className="nx-rich-text-editor__page"
@@ -299,6 +310,22 @@ export function RichTextFullEditor({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Where the full editor's words are drawn, which its word styles are drawn in. */
+const PAGE_SCOPE = ".nx-rich-text-editor__page";
+
+/**
+ * The site's word styles, drawn on the words of the full editor's page as
+ * the canvas draws them, since the canvas's sheet does not reach the dialog.
+ */
+function WordStylesOnPage(): React.JSX.Element | null {
+  const tokens = useCanvasTokens();
+  const css = React.useMemo(
+    () => wordStylePreviewCss(tokens, PAGE_SCOPE),
+    [tokens]
+  );
+  return css === "" ? null : <style>{css}</style>;
 }
 
 /** A press on the toolbar keeps the focus, and the selection, in the page. */
@@ -333,6 +360,8 @@ function FullEditorToolbar({
   selection: FormatSelection | null;
 }): React.JSX.Element {
   const [linking, setLinking] = React.useState(false);
+  const [styling, setStyling] = React.useState(false);
+  const choices = useWordStyleChoices();
   // The one button Tab reaches; the arrows move it.
   const [stop, setStop] = React.useState(0);
   const disabled = session === null;
@@ -364,8 +393,26 @@ function FullEditorToolbar({
           tabbable={index === stop}
           onFocus={() => setStop(index)}
           onLink={() => setLinking(true)}
+          styling={styling}
+          onStyle={() => setStyling(true)}
         />
       ))}
+      {styling && session !== null ? (
+        <WordStyleChoices
+          choices={choices}
+          current={selection?.wordStyles}
+          classPrefix="nx-rich-text-editor"
+          onClose={() => {
+            setStyling(false);
+            session.focus();
+          }}
+          onChoose={id => {
+            session.wordStyle?.(id);
+            setStyling(false);
+            session.focus();
+          }}
+        />
+      ) : null}
       {linking && session !== null ? (
         <LinkForm
           session={session}
@@ -389,6 +436,8 @@ function ToolbarButton({
   tabbable,
   onFocus,
   onLink,
+  styling,
+  onStyle,
 }: {
   action: FormatAction;
   session: Attached | null;
@@ -397,6 +446,8 @@ function ToolbarButton({
   tabbable: boolean;
   onFocus: () => void;
   onLink: () => void;
+  styling: boolean;
+  onStyle: () => void;
 }): React.JSX.Element | null {
   const common = {
     type: "button" as const,
@@ -408,20 +459,13 @@ function ToolbarButton({
     "data-format-action": action,
   };
   if (action === "bold" || action === "italic") {
-    const bold = action === "bold";
     return (
-      <button
-        {...common}
-        aria-label={
-          bold ? FORMAT_BAR_WORDS.boldName : FORMAT_BAR_WORDS.italicName
-        }
-        aria-pressed={selection?.[action] === true}
-        aria-keyshortcuts={bold ? "Meta+B Control+B" : "Meta+I Control+I"}
-        data-mark={action}
-        onClick={() => session?.format?.(action)}
-      >
-        {bold ? FORMAT_BAR_WORDS.bold : FORMAT_BAR_WORDS.italic}
-      </button>
+      <MarkButton
+        common={common}
+        mark={action}
+        selection={selection}
+        session={session}
+      />
     );
   }
   if (action === "link") {
@@ -446,6 +490,16 @@ function ToolbarButton({
       </button>
     );
   }
+  if (action === "wordStyle") {
+    return (
+      <WordStyleButton
+        common={common}
+        selection={selection}
+        styling={styling}
+        onStyle={onStyle}
+      />
+    );
+  }
   if (!isBlockAction(action)) return null;
   const { face, name } = BLOCK_BUTTON_FACES[action];
   return (
@@ -456,6 +510,69 @@ function ToolbarButton({
       onClick={() => session?.block?.(action)}
     >
       {face}
+    </button>
+  );
+}
+
+/** B or I: a mark, said on when the selected words carry it. */
+function MarkButton({
+  common,
+  mark,
+  selection,
+  session,
+}: {
+  common: React.ButtonHTMLAttributes<HTMLButtonElement>;
+  mark: "bold" | "italic";
+  selection: FormatSelection | null;
+  session: Attached | null;
+}): React.JSX.Element {
+  const bold = mark === "bold";
+  return (
+    <button
+      {...common}
+      aria-label={
+        bold ? FORMAT_BAR_WORDS.boldName : FORMAT_BAR_WORDS.italicName
+      }
+      aria-pressed={selection?.[mark] === true}
+      aria-keyshortcuts={bold ? "Meta+B Control+B" : "Meta+I Control+I"}
+      data-mark={mark}
+      onClick={() => session?.format?.(mark)}
+    >
+      {bold ? FORMAT_BAR_WORDS.bold : FORMAT_BAR_WORDS.italic}
+    </button>
+  );
+}
+
+/**
+ * "Word style": opens the site's word styles under the toolbar. Only selected
+ * words take one, as on the canvas, so with a caret alone it says so and
+ * opens nothing.
+ */
+function WordStyleButton({
+  common,
+  selection,
+  styling,
+  onStyle,
+}: {
+  common: React.ButtonHTMLAttributes<HTMLButtonElement>;
+  selection: FormatSelection | null;
+  styling: boolean;
+  onStyle: () => void;
+}): React.JSX.Element {
+  const caretOnly = selection === null || selection.collapsed;
+  return (
+    <button
+      {...common}
+      aria-haspopup="menu"
+      aria-expanded={styling}
+      aria-disabled={caretOnly ? true : undefined}
+      title={caretOnly ? WORD_STYLE_WORDS.selectFirst : undefined}
+      onClick={() => {
+        if (!caretOnly) onStyle();
+      }}
+    >
+      {WORD_STYLE_WORDS.wordStyle}
+      <ChevronDown aria-hidden="true" size={12} />
     </button>
   );
 }

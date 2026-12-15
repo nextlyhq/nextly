@@ -1,0 +1,138 @@
+import type { SiteTokenSet, WordStyle } from "@nextlyhq/blocks-engine";
+import { describe, expect, it } from "vitest";
+
+import {
+  designValueName,
+  draftedChanges,
+  NO_DESIGN_CHANGES,
+  publishedSections,
+} from "./site-style-drafts";
+import { mergeSiteStyleSection } from "./site-style-merge";
+import { checkStoredTokens } from "./site-style-record";
+import { resolveSiteStyle, siteSheet, tokenOverrideOf } from "./site-style";
+
+const ACCENT: WordStyle = {
+  id: "accent",
+  name: "Accent",
+  size: 112,
+  color: { $token: "color.primary" },
+};
+const SMALL_PRINT: WordStyle = {
+  id: "small-print",
+  name: "Small print",
+  size: 78,
+  color: "#666666",
+};
+
+describe("word styles in the stored site style", () => {
+  it("are kept with the site's variables", () => {
+    const { value, issues } = checkStoredTokens({
+      tokens: [],
+      wordStyles: [ACCENT, SMALL_PRINT],
+    });
+    expect(issues).toEqual([]);
+    expect(value?.wordStyles).toEqual([ACCENT, SMALL_PRINT]);
+  });
+
+  it("are refused for a style that cannot be used, keeping the others to draw", () => {
+    const { value, issues } = checkStoredTokens({
+      tokens: [],
+      wordStyles: [ACCENT, { id: "huge", name: "Huge", size: 900 }],
+    });
+    expect(issues).toEqual([
+      'Word styles: "Huge"\'s size is a percent of the text around it, from 50 to 300.',
+    ]);
+    expect(value?.wordStyles).toEqual([ACCENT]);
+  });
+
+  it("are refused as something other than a list", () => {
+    const { value, issues } = checkStoredTokens({
+      tokens: [],
+      wordStyles: { accent: ACCENT },
+    });
+    expect(issues).toEqual(["Word styles: Word styles are a list of styles."]);
+    expect(value?.wordStyles).toBeUndefined();
+  });
+
+  it("are absent for a site that has none", () => {
+    expect(checkStoredTokens({ tokens: [] }).value).not.toHaveProperty(
+      "wordStyles"
+    );
+  });
+});
+
+describe("word styles across the code's and the site's tiers", () => {
+  const code: SiteTokenSet = { tokens: [], wordStyles: [ACCENT] };
+
+  it("are the site's list once it has one, else the code's", () => {
+    expect(resolveSiteStyle({ tokens: code }).tokens?.wordStyles).toEqual([
+      ACCENT,
+    ]);
+    expect(
+      resolveSiteStyle(
+        { tokens: code },
+        { tokens: { tokens: [], wordStyles: [SMALL_PRINT] } }
+      ).tokens?.wordStyles
+    ).toEqual([SMALL_PRINT]);
+  });
+
+  it("store only a list that differs from the code's", () => {
+    expect(
+      tokenOverrideOf(code, { tokens: [], wordStyles: [ACCENT] })
+    ).not.toHaveProperty("wordStyles");
+    expect(
+      tokenOverrideOf(code, { tokens: [], wordStyles: [ACCENT, SMALL_PRINT] })
+        .wordStyles
+    ).toEqual([ACCENT, SMALL_PRINT]);
+    // Removing every style is a list of its own: none.
+    expect(
+      tokenOverrideOf(code, { tokens: [], wordStyles: [] }).wordStyles
+    ).toEqual([]);
+  });
+
+  it("reach the sheet the canvas and every page are drawn with", () => {
+    const style = resolveSiteStyle(undefined, {
+      tokens: { tokens: [], wordStyles: [ACCENT] },
+    });
+    expect(siteSheet(style).tokens?.wordStyles).toEqual([ACCENT]);
+  });
+});
+
+describe("a change to the word styles", () => {
+  const before = { tokens: { tokens: [], wordStyles: [ACCENT] } };
+  const after = {
+    tokens: {
+      tokens: [],
+      wordStyles: [{ ...ACCENT, color: "#123456" }, SMALL_PRINT],
+    },
+  };
+
+  it("waits for Publish, named as Design names it, while the live site keeps the published styles", () => {
+    const changes = draftedChanges(NO_DESIGN_CHANGES, {
+      before,
+      after,
+      at: "2026-12-16T00:00:00.000Z",
+    });
+    expect(Object.keys(changes.pending)).toEqual(["tokens:wordStyles"]);
+    expect(designValueName("tokens:wordStyles", [])).toBe("Word styles");
+    const live = publishedSections(after, changes);
+    expect((live.tokens as SiteTokenSet).wordStyles).toEqual([ACCENT]);
+  });
+
+  it("merges with another author's save of the variables, keeping both", () => {
+    const base = { tokens: [], wordStyles: [ACCENT] };
+    const mine = { tokens: [], wordStyles: [ACCENT, SMALL_PRINT] };
+    const theirs = {
+      tokens: [
+        { name: "color.brand", kind: "color", values: { light: "#0f8f86" } },
+      ],
+      wordStyles: [ACCENT],
+    };
+    const merged = mergeSiteStyleSection("tokens", base, mine, theirs, "mine");
+    expect(merged.conflicts).toEqual([]);
+    expect(merged.value).toMatchObject({
+      tokens: theirs.tokens,
+      wordStyles: [ACCENT, SMALL_PRINT],
+    });
+  });
+});

@@ -739,6 +739,11 @@ export function tokenOverrideOf(
       ? {}
       : { order: edited.order }),
     ...storedBuiltInColoursShown(defaults, edited),
+    // The word styles, once the site's list differs from the code's.
+    ...(edited.wordStyles === undefined ||
+    sameJsonValue(edited.wordStyles, defaults?.wordStyles)
+      ? {}
+      : { wordStyles: edited.wordStyles }),
     ...rows,
   };
 }
@@ -955,6 +960,9 @@ const SHARED_TOKEN_SETTINGS = [
 const SITE_WIDE_SETTINGS = [
   "order",
   "builtInColoursShown",
+  // The site's word styles: one list, the site's in place of the code's
+  // once it has one, as the colour order is.
+  "wordStyles",
 ] as const satisfies readonly (keyof SiteTokenSet)[];
 
 /** Each site-wide setting the stored tier or the code sets, as the site uses it. */

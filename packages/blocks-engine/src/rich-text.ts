@@ -51,6 +51,11 @@
  */
 import { authoredText } from "./authored-text";
 import { isFollowedLink } from "./rich-text-link";
+import {
+  holdsOtherWordState,
+  WORD_STYLE_STATE_KEY,
+  wordStyleOf,
+} from "./rich-text-word-style";
 import { isLinkableUrl } from "./url-policy";
 
 export const RICH_TEXT_PROP_TYPE = "richText";
@@ -500,7 +505,13 @@ const MAX_ONE_PARAGRAPH_VISITS = 50_000;
 
 /** One piece of a restricted paragraph, before adjacent runs are joined. */
 type ParagraphPiece =
-  | { readonly kind: "text"; readonly text: string; readonly format: number }
+  | {
+      readonly kind: "text";
+      readonly text: string;
+      readonly format: number;
+      /** The word style the words wear, by its id. */
+      readonly wordStyle?: string;
+    }
   | { readonly kind: "break" }
   | {
       readonly kind: "link";
@@ -551,13 +562,27 @@ export function textLines(text: string): string[] {
   return text.split(/\r\n|\r|\n/);
 }
 
-/** A text leaf's words as pieces: its runs, with `\n` read as line breaks. */
-function textPieces(text: string, format: number): ParagraphPiece[] {
+/**
+ * A text leaf's words as pieces: its runs, with `\n` read as line breaks,
+ * each run wearing the leaf's word style where it has one.
+ */
+function textPieces(
+  text: string,
+  format: number,
+  wordStyle?: string
+): ParagraphPiece[] {
   const pieces: ParagraphPiece[] = [];
   const lines = textLines(text);
   lines.forEach((line, index) => {
     if (index > 0) pieces.push({ kind: "break" });
-    if (line !== "") pieces.push({ kind: "text", text: line, format });
+    if (line !== "") {
+      pieces.push({
+        kind: "text",
+        text: line,
+        format,
+        ...(wordStyle === undefined ? {} : { wordStyle }),
+      });
+    }
   });
   return pieces;
 }
@@ -586,7 +611,11 @@ function spent(walk: RestrictWalk): boolean {
   return true;
 }
 
-/** A text leaf's pieces: its words, with only bold and italic kept. */
+/**
+ * A text leaf's pieces: its words, with only bold, italic and a word style
+ * kept. A word style is a named look the site draws, so it is kept where an
+ * inline style (a typed font, size or colour) is not.
+ */
 function textLeafPieces(
   node: RichTextNode,
   walk: RestrictWalk
@@ -594,8 +623,10 @@ function textLeafPieces(
   const format = typeof node.format === "number" ? node.format : 0;
   const kept = format & ONE_PARAGRAPH_FORMATS;
   const styled = typeof node.style === "string" && node.style.trim() !== "";
-  if (kept !== format || styled) walk.dropped = true;
-  return textPieces(node.text as string, kept);
+  if (kept !== format || styled || holdsOtherWordState(node)) {
+    walk.dropped = true;
+  }
+  return textPieces(node.text as string, kept, wordStyleOf(node));
 }
 
 /**
@@ -800,17 +831,31 @@ function linkNode(
   };
 }
 
-/** Adds words to a run of nodes, joined to the last when it has their format. */
+/**
+ * Adds words to a run of nodes, joined to the last when it has their format
+ * and their word style.
+ */
 function appendWords(
   nodes: RichTextNode[],
   piece: Extract<ParagraphPiece, { kind: "text" }>
 ): void {
   const last = nodes.at(-1);
-  if (last?.type === "text" && last.format === piece.format) {
+  if (
+    last?.type === "text" &&
+    last.format === piece.format &&
+    wordStyleOf(last) === piece.wordStyle
+  ) {
     last.text = `${String(last.text)}${piece.text}`;
     return;
   }
-  nodes.push({ type: "text", text: piece.text, format: piece.format });
+  nodes.push({
+    type: "text",
+    text: piece.text,
+    format: piece.format,
+    ...(piece.wordStyle === undefined
+      ? {}
+      : { $: { [WORD_STYLE_STATE_KEY]: piece.wordStyle } }),
+  });
 }
 
 /**

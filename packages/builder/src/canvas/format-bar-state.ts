@@ -42,6 +42,7 @@ export type FormatAction =
   | "bold"
   | "italic"
   | "link"
+  | "wordStyle"
   | "clear"
   | FormatBlockAction
   | "turnInto";
@@ -60,8 +61,8 @@ export function isBlockAction(
 }
 
 /**
- * What the bar offers a Text: bold, italic, a link, Clear formatting, and
- * "Turn into".
+ * What the bar offers a Text: bold, italic, a link, "Word style", Clear
+ * formatting, and "Turn into".
  *
  * Configured per block rather than drawn as one fixed row, so a passage that
  * holds more (headings, lists) is offered more by the same bar. "Turn into"
@@ -74,6 +75,9 @@ export const TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "bold",
   "italic",
   "link",
+  // The site's named looks for a few words, after the marks and the link
+  // and before Clear formatting, which ends the word formats.
+  "wordStyle",
   "clear",
   "turnInto",
 ];
@@ -87,6 +91,7 @@ export const RICH_TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "bold",
   "italic",
   "link",
+  "wordStyle",
   "clear",
   "h2",
   "h3",
@@ -102,6 +107,11 @@ export interface FormatSelection {
   readonly bold: boolean;
   readonly italic: boolean;
   readonly link: { readonly url: string; readonly newTab: boolean } | null;
+  /**
+   * The word styles the selected words wear, each once (`null` for words
+   * wearing none); absent where the editor does not say.
+   */
+  readonly wordStyles?: readonly (string | null)[];
   /**
    * The block the caret is in, for a whole passage; `other` for one the bar
    * has no button for. Absent for a one-paragraph passage, which has one.
@@ -123,6 +133,11 @@ export interface FormatSession {
    * offered where the editor has it.
    */
   clearFormatting?(): void;
+  /**
+   * Give the selected words a word style by id, or take theirs off with
+   * `null`; offered where the editor has it.
+   */
+  wordStyle?(id: string | null): void;
   selection(): FormatSelection | undefined;
   /** Put the caret back in the passage, where it was. */
   focus(): void;
@@ -167,6 +182,11 @@ export interface FormatBarSnapshot {
    * the passage's text controls are drawn.
    */
   readonly turning: boolean;
+  /**
+   * The "Word style" choices are open, by the Word style button. Only while
+   * the passage's text controls are drawn.
+   */
+  readonly styling: boolean;
   /** A change (a paste) lost what the passage cannot hold. */
   readonly dropped: boolean;
   /** Raised to ask the bar to take the focus, as Alt+F10 does. */
@@ -178,6 +198,7 @@ const EMPTY: FormatBarSnapshot = {
   selection: null,
   linking: false,
   turning: false,
+  styling: false,
   dropped: false,
   focusRequest: 0,
 };
@@ -195,6 +216,8 @@ export interface FormatBarStore {
   readonly setLinking: (open: boolean) => void;
   /** Open the "Turn into" choices; refused as the address field is. */
   readonly setTurning: (open: boolean) => void;
+  /** Open the "Word style" choices; refused as the address field is. */
+  readonly setStyling: (open: boolean) => void;
   /**
    * Say the text controls for the passage `element` are drawn, answering the
    * way to say they no longer are. The address field and the choices open
@@ -257,6 +280,11 @@ export function createFormatBarStore(): FormatBarStore {
       if (turning && !shown()) return;
       set({ turning });
     },
+    setStyling: styling => {
+      if (snapshot.target === null || snapshot.styling === styling) return;
+      if (styling && !shown()) return;
+      set({ styling });
+    },
     drawn: element => {
       drawing.set(element, (drawing.get(element) ?? 0) + 1);
       let released = false;
@@ -269,9 +297,9 @@ export function createFormatBarStore(): FormatBarStore {
           return;
         }
         drawing.delete(element);
-        const open = snapshot.linking || snapshot.turning;
+        const open = snapshot.linking || snapshot.turning || snapshot.styling;
         if (snapshot.target?.element === element && open) {
-          set({ linking: false, turning: false });
+          set({ linking: false, turning: false, styling: false });
         }
       };
     },

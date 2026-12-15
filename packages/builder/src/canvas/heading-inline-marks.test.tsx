@@ -205,7 +205,7 @@ function press(
 }
 
 describe("a heading opened on the canvas", () => {
-  it("is offered the same buttons as a Text: B, I, Link, Clear formatting and Turn into", async () => {
+  it("is offered the same buttons as a Text: B, I, Link, Word style, Clear formatting and Turn into", async () => {
     const { attach, element } = await openHeading();
     expect(attach).toHaveBeenCalledTimes(1);
     expect(attach.mock.calls[0]?.[1]).toEqual(
@@ -216,6 +216,7 @@ describe("a heading opened on the canvas", () => {
       "bold",
       "italic",
       "link",
+      "wordStyle",
       "clear",
       "turnInto",
     ]);
