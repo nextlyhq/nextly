@@ -31,6 +31,11 @@ const panels = vi.hoisted(() => ({
       },
 }));
 
+// "Publish design changes" reads the site style on its own, through a query
+// these studios are drawn without; its own tests draw it.
+vi.mock("./publish-design-changes", () => ({
+  PublishDesignChangesInHeader: () => null,
+}));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({ useCan: () => calls.may }));
 
 vi.mock("../../site-style-client", async () => ({
@@ -121,7 +126,7 @@ function renderStudio(): void {
       merged={
         { tokens: [spare, accent], order: ["t-accent", "t-spare"] } as never
       }
-      supplied={undefined}
+      code={undefined}
       pending={false}
     >
       <VariablesTab tab="colours" />
@@ -197,6 +202,40 @@ describe("cleaning up unused colours from the studio", () => {
     expect(shownIds()).toEqual(expect.arrayContaining(["t-spare", "t-accent"]));
     // Read again all the same, so what is shown is what is stored.
     expect(calls.rereads).toBe(1);
+  });
+
+  it("reads what the server holds over the code's locks, so a locked fluid range stays the code's", async () => {
+    const LOCKED = { min: 360, max: 1280 };
+    // The server's copy still holds a range saved before the code locked it.
+    calls.cleaned = {
+      result: { kind: "done", removed: ["t-spare"], kept: [] },
+      halves: {
+        before: {
+          tokens: [spare, accent],
+          fluidRange: { min: 400, max: 1200 },
+        },
+        after: { tokens: [accent], fluidRange: { min: 400, max: 1200 } },
+      },
+    };
+    render(
+      <TokensStudio
+        merged={{ tokens: [spare, accent], fluidRange: LOCKED } as never}
+        code={{
+          tokens: { tokens: [], fluidRange: LOCKED },
+          locked: ["fluidRange"],
+        }}
+        pending={false}
+      >
+        <VariablesTab tab="colours" />
+      </TokensStudio>
+    );
+    await act(async () => {
+      await panels.tokens?.onCleanUp?.(["t-spare"]);
+    });
+    expect(
+      (panels.tokens?.tokens as { fluidRange?: unknown } | undefined)
+        ?.fluidRange
+    ).toEqual(LOCKED);
   });
 
   it("offers no clean-up to an author who may not change Design", () => {

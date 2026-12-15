@@ -43,19 +43,21 @@ import {
 } from "@admin/hooks/queries/useVersions";
 import { useMediaQuery } from "@admin/hooks/useMediaQuery";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
-import { navigateTo, setSearchParams } from "@admin/lib/navigation";
+import { navigateTo } from "@admin/lib/navigation";
 import type { VersionScope } from "@admin/services/versionApi";
 
 import { useDocumentHistory } from "./document-history-context";
-import {
-  RESTORE_PARAM,
-  restoreAsked,
-  useHistoryAddress,
-} from "./history-address";
+import { useHistoryAddress } from "./history-address";
 import { loadedWindow } from "./history-story";
 import { HistoryStoryList } from "./HistoryStoryList";
-import { restoreIntoEditor } from "./restore-into-editor";
-import { restorePlan, restoresInEditor } from "./restore-plan";
+import type { HandedOver } from "./panel-restore";
+import {
+  RestoreNoticeFoot,
+  usePanelRestoreChosen,
+  useRestoreNotice,
+  useRestoreOffer,
+} from "./panel-restore";
+import { restorePlan } from "./restore-plan";
 import { RestoreFieldsDialog } from "./RestoreFieldsDialog";
 import { useMarkVersionSeen } from "./useMarkVersionSeen";
 import { newestInLocale, predecessorOf } from "./version-pairing";
@@ -199,9 +201,20 @@ export function VersionHistorySheet({
   // The one field a hand-off asked for by name, chosen alone when the list
   // opens; cleared by any other way of opening it.
   const [restoreOnly, setRestoreOnly] = useState<string | undefined>();
+  // Another language's version handed over for one shared field: restoring it
+  // stays offered while that version is on screen, so a list put away is
+  // asked for again.
+  const [handedOver, setHandedOver] = useState<HandedOver | undefined>();
   // The version being renamed, which is not necessarily the one being previewed
   // — an editor can name a row without opening it.
   const [renaming, setRenaming] = useState<number | null>(null);
+  // The last restore's notice at the panel's foot, while the panel is beside
+  // the document.
+  const {
+    show: showNotice,
+    clear: clearNotice,
+    foot: noticeFoot,
+  } = useRestoreNotice(useDocumentHistory().editor?.restore);
 
   // Reopening the panel should start at the list. Without this the previously
   // previewed version would still be showing, which reads as a stale panel.
@@ -209,12 +222,14 @@ export function VersionHistorySheet({
     if (!open) {
       setSelected(null);
       setConfirmingRestore(false);
+      setHandedOver(undefined);
+      clearNotice();
       // The rename dialog is mounted outside the panel, so closing the panel
       // does not close it. Left set, it would stay on screen over a dismissed
       // panel, or reappear the moment the panel was reopened.
       setRenaming(null);
     }
-  }, [open, setSelected]);
+  }, [open, setSelected, clearNotice]);
 
   // Identity of the document this sheet is bound to, as a stable string so a
   // re-created `scope` object with the same target does not read as a change.
@@ -236,7 +251,9 @@ export function VersionHistorySheet({
     // The chosen version is not reset here: it lives in the address, which a
     // render must not write, and another document's address carries none.
     setConfirmingRestore(false);
+    setHandedOver(undefined);
     setRenaming(null);
+    clearNotice();
   }
 
   const list = useVersions({ scope, enabled: open });
@@ -391,6 +408,8 @@ export function VersionHistorySheet({
       // The version's language, so one that holds none restores only its
       // shared fields on a translated document.
       versionLocale: detail.data.locale,
+      // And so does another language's, handed over for a shared field.
+      ...(editor.locale ? { editorLocale: editor.locale } : {}),
     });
   }, [confirmingRestore, editor, detail.data, viewedWithheld, removedFields]);
 
@@ -402,37 +421,32 @@ export function VersionHistorySheet({
   // Handed over by the comparison page's "Restore…": the address names the
   // version and asks for its restore list, once. The ask is taken out of the
   // address as it is answered, so going back or reloading does not ask again.
-  const offersRestore =
-    canRestore &&
-    editor !== undefined &&
-    restoresInEditor(viewedAbout?.locale, editor.locale);
-  useEffect(() => {
-    if (!open || selected === null || !detail.data) return;
-    const asked = restoreAsked(
-      new URLSearchParams(window.location.search).get(RESTORE_PARAM)
-    );
-    if (!asked) return;
-    setSearchParams({ [RESTORE_PARAM]: null }, { replace: true });
-    if (!offersRestore) return;
-    setRestoreOnly(asked.kind === "field" ? asked.name : undefined);
-    setConfirmingRestore(true);
-  }, [open, selected, detail.data, offersRestore]);
+  const { restoreOffered, handedOverName } = useRestoreOffer({
+    open,
+    selected,
+    versionLoaded: detail.data !== undefined,
+    canRestore,
+    about: viewedAbout,
+    handedOver,
+    setHandedOver,
+    onAskedField: setRestoreOnly,
+    onConfirming: setConfirmingRestore,
+  });
 
-  const restoreChosen = useCallback(
-    (names: string[]) => {
-      if (!editor || selected === null) return;
-      setConfirmingRestore(false);
-      onOpenChange(false);
-      restoreIntoEditor({
-        editor,
-        rows: restoreRows,
-        names,
-        versionNo: selected,
-        savedAt: viewedAbout?.createdAt ?? null,
-      });
-    },
-    [editor, selected, restoreRows, onOpenChange, viewedAbout]
-  );
+  // Beside the document, the panel stays open after a restore, back on the
+  // list with the document on screen, and says what came back at its foot.
+  // Over the document, as a page, it steps away so the restored fields are
+  // seen, and the notice is a toast.
+  const restoreChosen = usePanelRestoreChosen({
+    rows: restoreRows,
+    about: viewedAbout,
+    selected,
+    setSelected,
+    beside: roomBeside,
+    showNotice,
+    onOpenChange,
+    setConfirming: setConfirmingRestore,
+  });
   // The scope is read through a ref, keyed by `scopeId`: the object is rebuilt
   // on every render, and publishing it as a dependency would republish the
   // version, re-rendering the editor, every time.
@@ -505,10 +519,12 @@ export function VersionHistorySheet({
   // Restoring is offered beside the version in the document, where the
   // reader is looking — but it stays THIS component's mutation, guarded by
   // this component's confirmation. Only the trigger travels.
+  // Asked again for a handed-over version, the field it was handed over for is
+  // the one chosen, as it was the first time.
   const requestRestore = useCallback(() => {
-    setRestoreOnly(undefined);
+    setRestoreOnly(handedOverName);
     setConfirmingRestore(true);
-  }, []);
+  }, [handedOverName]);
   // Clears this panel's own selection as well as the shared one, so the list
   // stops marking a row active for a version that is no longer on screen.
   // Where the panel is a page, the live document is reached by leaving history
@@ -561,7 +577,7 @@ export function VersionHistorySheet({
       // A restore puts values into an editor, so it is offered only where one
       // is there to take them.
       // And only into the editor of the version's own language.
-      canRestore: offersRestore,
+      canRestore: restoreOffered,
       request: requestRestore,
       returnToCurrent,
       // Where the page steps aside, the version is all that is on screen, so
@@ -593,7 +609,7 @@ export function VersionHistorySheet({
     openCurrentComparison,
     roomBeside,
     setRestore,
-    offersRestore,
+    restoreOffered,
   ]);
 
   // When previewing a version whose previous same-locale version has not loaded
@@ -950,6 +966,7 @@ export function VersionHistorySheet({
               </Button>
             </div>
           ) : null}
+          <RestoreNoticeFoot {...noticeFoot} />
         </SheetContent>
 
         {/* Rendered inside the sheet but outside its content, so its own portal
@@ -959,6 +976,7 @@ export function VersionHistorySheet({
             open={confirmingRestore}
             onOpenChange={setConfirmingRestore}
             versionNo={selected}
+            version={viewedAbout}
             rows={restoreRows}
             {...(editor.language ? { language: editor.language } : {})}
             {...(restoreOnly !== undefined ? { only: restoreOnly } : {})}

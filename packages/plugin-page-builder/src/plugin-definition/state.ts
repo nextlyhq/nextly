@@ -46,7 +46,11 @@ import {
   siteHeaderFooterOption,
   type SiteHeaderFooter,
 } from "../site-header-footer";
-import { resolveSiteStyle, type SiteStyleData } from "../site-style";
+import {
+  codeSiteStyle,
+  resolveSiteStyle,
+  type SiteStyleData,
+} from "../site-style";
 import type { VariablesInUseCheck } from "../site-style-storage";
 import type { RegisteredStarterPage } from "../starter-pages/starter-pages";
 import { checkedTemplateAddresses } from "../templates/template-addresses";
@@ -62,7 +66,13 @@ import { fontCatalogueParts, type PageBuilderOptions } from "./options";
  * the passes it leaves running.
  */
 export interface AddressStart {
-  readonly check: () => Promise<void>;
+  /**
+   * Refuses the start over an address the code gives that cannot be served.
+   * Answers whether the passes may run: false where the stored template
+   * addresses could not be read because the database lacks a newer column
+   * (said in the log), since the passes read the same rows.
+   */
+  readonly check: () => Promise<boolean>;
   readonly passes: () => Promise<void>;
 }
 
@@ -127,6 +137,10 @@ export interface DefinitionState {
   // sweep, then entries. The addresses listed for pre-rendering wait for it,
   // so a build never lists a store the passes are still filling or moving.
   addressStartup: Promise<void> | null;
+  // Stops the running start's passes where they wait for the boot to
+  // finish, set by `init`: a teardown during a failed boot's rollback must
+  // not wait on the boot it is rolling back (`stopAddressClaims`).
+  stopAddressStart: (() => void) | null;
   // How many of a collection's entries wait for an address, set by `init`.
   waitingEntriesOf: ((collection: string) => Promise<number>) | null;
   /**
@@ -278,6 +292,7 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
     homePage: null,
     beginAddressStart: null,
     addressStartup: null,
+    stopAddressStart: null,
     waitingEntriesOf: null,
     publishReachOf: null,
     templateGuard: null,
@@ -443,7 +458,11 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
   // `loadSiteStyle`, which reads per request.
   // The core blocks' looks join the code tier, so the site receives them as
   // shared styles its code supplies.
-  const configStyle = resolveSiteStyle(withCoreLooks(opts.siteStyle));
+  // Each setting the code writes `{ value, locked: true }` is read as its
+  // value, and listed in the tier's `locked`.
+  const configStyle = resolveSiteStyle(
+    withCoreLooks(codeSiteStyle(opts.siteStyle))
+  );
   // The code tier's class ids, for the routes that refuse to rename or remove
   // what code supplies. One set, refreshed in place with the code tier.
   const configClassIds = new Set(

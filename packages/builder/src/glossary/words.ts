@@ -63,6 +63,28 @@ export const GAP_WORDS = {
   gapBetweenColumns: "Gap between columns",
 } as const;
 
+/** How many blocks the gap's override line names before counting the rest. */
+const OVERRIDES_NAMED = 3;
+
+/**
+ * Said beside a container's gap where blocks inside it have a margin of their
+ * own, which wins over the gap, so the gap does not reach them: "Heading has
+ * its own margin, which overrides this gap." Three blocks are named, then the
+ * rest are counted.
+ */
+export function ownMarginOverridesGap(names: readonly string[]): string {
+  const named = names.slice(0, OVERRIDES_NAMED);
+  const rest = names.length - named.length;
+  const listed = rest > 0 ? [...named, `${String(rest)} more`] : named;
+  const who =
+    listed.length === 1
+      ? (listed[0] ?? "")
+      : `${listed.slice(0, -1).join(", ")} and ${listed.at(-1) ?? ""}`;
+  return names.length === 1
+    ? `${who} has its own margin, which overrides this gap.`
+    : `${who} have their own margins, which override this gap.`;
+}
+
 /** A block's size, set in one place. */
 export const SIZE_WORDS = {
   width: "Width",
@@ -84,6 +106,22 @@ export function changeForThis(blockName: string): string {
   return `Change for this ${blockName.toLowerCase()}`;
 }
 
+/**
+ * A setting the site's code sets that an admin can change too: the mark
+ * beside one changed here, the way back to the code's value, and what a
+ * setting the code locks says instead of offering a change.
+ */
+export const CODE_VALUE_WORDS = {
+  changedHere: "Changed here",
+  useCodeValue: "Use the code value",
+  setByDeveloper: "Set by your developer",
+} as const;
+
+/** "Your code says 1024px": the code's value beside the one changed here. */
+export function yourCodeSays(value: string): string {
+  return `Your code says ${value}`;
+}
+
 /** The width ranges a page is designed at. "Breakpoint" is a search word only. */
 export const SCREEN_SIZE_WORDS = {
   screenSizes: "Screen sizes",
@@ -98,6 +136,8 @@ export const SCREEN_SIZE_WORDS = {
   everyWidth: "every width",
   // The width field's label, read with its row: "Tablet · up to [1024] px".
   upTo: "up to",
+  // A device's width on the canvas, after its screen size: "previewed at 820px".
+  previewedAt: "previewed at",
   // The device buttons keep their names.
   desktop: "Desktop",
   tablet: "Tablet",
@@ -131,6 +171,18 @@ export function screenSizeUpTo(width: number): string {
  */
 export function describeScreenSize(label: string, range: string): string {
   return `${label} · ${range}`;
+}
+
+/**
+ * A device button's name and tooltip: its screen size, then the width the
+ * canvas previews it at, a sample inside that range rather than its edge:
+ * "Tablet · up to 1024px · previewed at 820px".
+ */
+export function describeDevicePreview(
+  screenSize: string,
+  width: number
+): string {
+  return `${screenSize} · ${SCREEN_SIZE_WORDS.previewedAt} ${String(width)}px`;
 }
 
 /**
@@ -536,8 +588,8 @@ export const REUSE_FAMILY_WORDS = {
   // The hover card's line beside the mark.
   linkedLine: "Edit it once and every page updates.",
   copyLine: "Added as a copy. Change it freely; nothing else changes.",
-  // The Components panel's line under its heading, and the list's.
-  componentsLine: "Linked: change one, and every page that uses it changes.",
+  // The Components panel's one line under its heading; its ⓘ says more.
+  componentsLine: "Change one, every page follows.",
   // The overview's two groups.
   linkedGroup: "Change it once, and every page that uses it changes.",
   copiesGroup:
@@ -592,6 +644,71 @@ export const ADD_PANEL_WORDS = {
   collections: "Collections",
   collectionTemplates: "Collection templates",
 } as const;
+
+/**
+ * The Components panel's tabs, by the part of the page a component is made
+ * for ("Use as"), as the admin's Components list names them; the tab list's
+ * own name; and what a tab holding none says.
+ */
+export const COMPONENT_TAB_WORDS = {
+  all: "All",
+  headers: "Headers",
+  footers: "Footers",
+  other: "Other",
+  tabsName: "Components by use",
+  none: {
+    all: "No components yet.",
+    headers: "No headers yet.",
+    footers: "No footers yet.",
+    other: "No other components yet.",
+  },
+} as const;
+
+/**
+ * A component's ⋯ menu in the Components panel. Delete names how many pages
+ * use a component it can't delete, and opens where it is used instead:
+ * a component is deleted only while nothing uses it.
+ */
+export const COMPONENT_MENU_WORDS = {
+  edit: "Edit",
+  rename: "Rename",
+  duplicate: "Duplicate",
+  whereUsed: "Where it's used",
+  /** Where it's used, for a component every page was counted for and none uses. */
+  notUsed: "Not used",
+  delete: "Delete",
+  /** The ⋯ button's name, for one component. */
+  more: (name: string) => `More actions for ${name}`,
+} as const;
+
+/** "2 pages", "1 page", "at least 500 pages". */
+export function pagesWords(count: number, complete: boolean): string {
+  return `${complete ? "" : "at least "}${count} ${count === 1 ? "page" : "pages"}`;
+}
+
+/**
+ * The Add panel's line under a search that matches components, which Add no
+ * longer lists: how many match, and the link that opens Components on that
+ * search. "1 component matches", "2 components match".
+ */
+export const ADD_COMPONENTS_LINE_WORDS: { readonly open: string } = {
+  open: `Open ${EDITOR_WORDS.components}`,
+};
+
+/**
+ * The Add panel's place line, while it names a place other than the end of
+ * the page: the link that sends the next block to the end of the page, and
+ * what it does, for a screen reader.
+ */
+export const ADD_PLACE_LINE_WORDS = {
+  endOfPage: "End of page",
+  endOfPageDoes: "Adds the next block at the end of the page.",
+} as const;
+
+/** "1 component matches" / "3 components match". */
+export function componentsMatch(count: number): string {
+  return count === 1 ? "1 component matches" : `${count} components match`;
+}
 
 /** The Box block's description. */
 export const BOX_DESCRIPTION = "An empty box that holds other blocks.";

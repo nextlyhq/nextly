@@ -41,16 +41,20 @@
  *
  * ## Three queries
  *
- * The collection's template is the one row naming the collection; its own
- * designs are the rows naming it as their entry's collection, an indexed
+ * The collection's template is the one row naming the collection, read in
+ * the same query as its alternates, the rows naming it as `alternateOf`; its
+ * own designs are the rows naming it as their entry's collection, an indexed
  * field, newest edit first, a page of {@link ENTRY_DESIGNS_MAX} at a time, or
  * the rows holding the unique keys of the entries asked about, in one read;
  * and, for each page, the entries those name that the caller may read, by
- * id. Each selects only the columns it needs.
+ * id. Each selects only the columns it needs. Whether the caller may pick the
+ * asked entry's template, which reads that entry, is asked only where the
+ * collection has a default for a pick to fall back to.
  *
  * @experimental Settles when collection templates ship.
  * @module templates/entry-designs-route
  */
+import type { BlockDocument, DocumentLimits } from "@nextlyhq/blocks-engine";
 import {
   getCachedNextly,
   mayWriteEntry,
@@ -77,6 +81,7 @@ import {
 import { claimLocales } from "../address-claims/page-claims";
 import { labelOf, pluralLabelOf } from "../collection-labels";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
+import { COMPONENTS_SLUG } from "../collections/components";
 import {
   entryDesignKey,
   TEMPLATE_ALTERNATE_OF_FIELD,
@@ -86,7 +91,9 @@ import {
   TEMPLATE_ENTRY_ID_FIELD,
 } from "../collections/templates";
 import { readOrNull } from "../composition-route-kit";
-import { readingAsUser } from "../library-route";
+import { readingAsUser, type ComponentStore } from "../library-route";
+import type { PageBuilderContentDirectApi } from "../page-content";
+import { publishedDefinitionsOf } from "../published-definitions";
 import { parseRouteQuery } from "../route-query";
 
 import {
@@ -95,7 +102,7 @@ import {
   servedBySiteAmong,
   type AddresslessType,
 } from "./collection-pages";
-import { templateCollectionOf } from "./entry-designs";
+import { isAlternate, templateCollectionOf } from "./entry-designs";
 import {
   ENTRY_DESIGNS_ENTRIES_MAX,
   ENTRY_DESIGNS_MAX,
@@ -103,9 +110,12 @@ import {
   ENTRY_DESIGNS_ROUTE_PATH,
   type CollectionTemplate,
   type EntryDesignItem,
+  type EntryFrame,
   type EntryDesignsResponse,
   type TemplateState,
 } from "./entry-designs-contract";
+import { frameDocumentOf } from "./entry-frame";
+import { readEntryFrame } from "./entry-frame-read";
 import { addressSegments } from "./template-addresses";
 import {
   COLLECTION_TEMPLATES_PAGE,
@@ -171,6 +181,10 @@ export interface EntryDesignsQuery {
   readonly entry?: string;
   readonly entries?: string[];
   readonly template?: string;
+  /** `"1"`: answer the entry's frame too (`meta.frame`). */
+  readonly frame?: "1";
+  /** The language the frame is read in; only with `frame`. */
+  readonly locale?: string;
 }
 
 const ENTRY_DESIGNS_QUERY: z.ZodType<
@@ -182,6 +196,8 @@ const ENTRY_DESIGNS_QUERY: z.ZodType<
     [ENTRY_DESIGNS_PARAMS.entry]: QUERY_ID.optional(),
     [ENTRY_DESIGNS_PARAMS.entries]: QUERY_IDS.optional(),
     [ENTRY_DESIGNS_PARAMS.template]: QUERY_ID.optional(),
+    [ENTRY_DESIGNS_PARAMS.frame]: z.literal("1").optional(),
+    [ENTRY_DESIGNS_PARAMS.locale]: QUERY_ID.optional(),
   })
   .refine(
     query =>
@@ -201,6 +217,18 @@ const ENTRY_DESIGNS_QUERY: z.ZodType<
       (query[ENTRY_DESIGNS_PARAMS.collection] !== undefined &&
         query[ENTRY_DESIGNS_PARAMS.entry] === undefined),
     { message: "Name entries only with their collection, and not an entry." }
+  )
+  .refine(
+    query =>
+      query[ENTRY_DESIGNS_PARAMS.frame] === undefined ||
+      query[ENTRY_DESIGNS_PARAMS.entry] !== undefined,
+    { message: "Ask for a frame only with one entry." }
+  )
+  .refine(
+    query =>
+      query[ENTRY_DESIGNS_PARAMS.locale] === undefined ||
+      query[ENTRY_DESIGNS_PARAMS.frame] !== undefined,
+    { message: "Name a language only with a frame." }
   );
 
 /** The route's query, read from `url`, or a validation error naming it. */
@@ -216,6 +244,15 @@ export function parseEntryDesignsQuery(url: string | URL): EntryDesignsQuery {
 /** What the read is built with: the template guard's own lookups. */
 export interface EntryDesignsSetup {
   readonly guard: () => TemplateGuardSetup;
+  /**
+   * Where component definitions are stored, and the bounds the published
+   * renderer discovers them under: what an entry's frame's placements are
+   * drawn with. Absent, a frame is answered without them.
+   */
+  readonly components?: {
+    readonly store: ComponentStore;
+    readonly limits: () => DocumentLimits;
+  };
 }
 
 /** The slice of the route context the read uses. */
@@ -234,6 +271,13 @@ export interface EntryDesignsAsk {
    * never beside `entry`. The collection's list when absent.
    */
   readonly entries?: readonly string[];
+  /**
+   * Answer `entry`'s frame too: the published design the site draws it
+   * with (`meta.frame`). Only with `entry`.
+   */
+  readonly frame?: boolean;
+  /** The language the frame is read in, the site's default where absent. */
+  readonly locale?: string;
 }
 
 /** What the read needs to find templates, injected so it is tested alone. */
@@ -298,6 +342,16 @@ export interface EntryDesignsReads {
    * from the address store the content route serves by, or null for none.
    */
   addressHolder(path: string): Promise<Holder | null>;
+  /**
+   * The published design the site draws `entry` of `collection` with, read
+   * as a visitor reads it (`readEntryFrame`), or null for none. Asked only
+   * once the caller is known to read the entry. Absent, no frame is read.
+   */
+  frame?(
+    collection: string,
+    entry: string,
+    locale: string | undefined
+  ): Promise<EntryFrame | null>;
 }
 
 /** A row's id as text, or undefined. */
@@ -508,19 +562,15 @@ function alternatesOf(
  * the caller may not read, or one deleted since, is no pick); and whether
  * the caller may pick for the entry asked about.
  */
-async function readPicking(
-  ask: EntryDesignsAsk,
-  reads: EntryDesignsReads
-): Promise<{
+function pickingOf(
+  rows: readonly Record<string, unknown>[],
+  picks: Readonly<Record<string, string>>,
+  mayPick: boolean
+): {
   alternates: CollectionTemplate[];
   picks: Readonly<Record<string, string>>;
   mayPick: boolean;
-}> {
-  const [rows, picks, mayPick] = await Promise.all([
-    readAlternates(ask.collection, reads),
-    readablePicks(ask, reads),
-    reads.mayPick(ask.collection, ask.entry),
-  ]);
+} {
   const alternates = alternatesOf(rows);
   const listed = new Set(alternates.map(alternate => alternate.id));
   return {
@@ -538,7 +588,7 @@ async function readPicking(
  * back to), and whether they may make an own design a template.
  */
 function pickingMeta(
-  picking: Awaited<ReturnType<typeof readPicking>>,
+  picking: ReturnType<typeof pickingOf>,
   facts: { readonly hasDefault: boolean; readonly mayMake: boolean }
 ): Pick<
   EntryDesignsResponse["meta"],
@@ -553,26 +603,73 @@ function pickingMeta(
 }
 
 /**
- * Every alternate of `collection` the caller may read, a page at a time
- * until the read says there are no more: a read answers at most a page, and
- * a pick of an alternate past the first must still be answered.
+ * Whether the caller may pick the template of the entry `ask` names, asked
+ * only where the collection has a default, which every pick falls back to:
+ * without one the answer is no whatever the caller may do, and asking it of
+ * one entry reads that entry.
  */
-async function readAlternates(
+function mayPickWhereDefault(
+  hasDefault: boolean,
+  ask: EntryDesignsAsk,
+  reads: EntryDesignsReads
+): Promise<boolean> {
+  return hasDefault
+    ? reads.mayPick(ask.collection, ask.entry)
+    : Promise.resolve(false);
+}
+
+/** A collection's templates as one read finds them: its default, its alternates. */
+interface CollectionTemplateRows {
+  /** The default's row, the one naming the collection, or undefined. */
+  readonly base: Record<string, unknown> | undefined;
+  /** Every alternate's row, in the read's order. */
+  readonly alternates: Record<string, unknown>[];
+}
+
+/**
+ * The collection's default template and every alternate of it the caller may
+ * read, in one query, a page at a time until the read says there are no
+ * more: a read answers at most a page, and a pick of an alternate past the
+ * first must still be answered. One query for both rather than one each, as
+ * each query is a page and its count, and the entry's Design section asks
+ * this on every load of the entry's screen. A row is the default where it
+ * names the collection, and an alternate where it names it as `alternateOf`.
+ */
+async function readCollectionTemplates(
   collection: string,
   reads: EntryDesignsReads
-): Promise<Record<string, unknown>[]> {
+): Promise<CollectionTemplateRows> {
   const rows: Record<string, unknown>[] = [];
   for (let page = 1; ; page += 1) {
     const found = await reads.templates({
-      where: { [TEMPLATE_ALTERNATE_OF_FIELD]: { equals: collection } },
+      where: {
+        or: [
+          { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
+          { [TEMPLATE_ALTERNATE_OF_FIELD]: { equals: collection } },
+        ],
+      },
       limit: COLLECTION_TEMPLATES_PAGE,
       page,
-      select: { id: true, title: true, status: true },
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        [TEMPLATE_ADDRESS_FIELD]: true,
+        [TEMPLATE_COLLECTION_FIELD]: true,
+        [TEMPLATE_ALTERNATE_OF_FIELD]: true,
+      },
       sort: ["id"],
     });
     rows.push(...found.rows);
-    if (!found.hasNext || found.rows.length === 0) return rows;
+    if (!found.hasNext || found.rows.length === 0) break;
   }
+  return {
+    base: rows.find(row => {
+      const named = row[TEMPLATE_COLLECTION_FIELD];
+      return typeof named === "string" && named !== "";
+    }),
+    alternates: rows.filter(row => isAlternate(row)),
+  };
 }
 
 /**
@@ -640,6 +737,45 @@ async function readableDesigns(
   }
 }
 
+/**
+ * {@link readEntryDesigns}, with the asked entry's frame (`meta.frame`) where
+ * `ask.frame` asks for it: what the route answers.
+ */
+export async function readEntryDesignsWithFrame(
+  ask: EntryDesignsAsk,
+  guard: TemplateGuardSetup,
+  reads: EntryDesignsReads
+): Promise<EntryDesignsResponse> {
+  const answer = await readEntryDesigns(ask, guard, reads);
+  if (ask.frame !== true) return answer;
+  // Asked after the rest, behind the same first gate: nothing of the frame
+  // is read for a caller the read withheld the collection from.
+  const frame =
+    answer.meta.collection === "" || ask.entry === undefined
+      ? null
+      : await frameFor(ask.collection, ask.entry, ask.locale, reads);
+  return { ...answer, meta: { ...answer.meta, frame } };
+}
+
+/**
+ * The frame of `entry`, for a caller who may read that entry, its row filter
+ * included, and null for anyone else, so the answer says nothing of which
+ * design draws an entry the caller cannot open. The frame itself is the
+ * published design, which the site shows to anyone.
+ */
+async function frameFor(
+  collection: string,
+  entry: string,
+  locale: string | undefined,
+  reads: EntryDesignsReads
+): Promise<EntryFrame | null> {
+  if (reads.frame === undefined) return null;
+  if (!(await reads.can("read", collection))) return null;
+  const readable = await reads.readableEntries(collection, [entry]);
+  if (!readable.has(entry)) return null;
+  return reads.frame(collection, entry, locale);
+}
+
 /** Answer one read for `ask`, as the module docblock describes. */
 export async function readEntryDesigns(
   ask: EntryDesignsAsk,
@@ -678,22 +814,18 @@ export async function readEntryDesigns(
     return withheldAnswer(ask, templates, names, templateAllowed);
   }
 
-  const [base, designs, picking] = await Promise.all([
-    reads.templates({
-      where: { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
-      limit: 1,
-      select: {
-        id: true,
-        title: true,
-        status: true,
-        [TEMPLATE_ADDRESS_FIELD]: true,
-      },
-    }),
+  const [rows, designs, picks] = await Promise.all([
+    readCollectionTemplates(collection, reads),
     // Only the own designs of entries the caller may read, page by page.
     readableDesigns(ask, reads),
-    readPicking(ask, reads),
+    readablePicks(ask, reads),
   ]);
-  const template = templateOf(base.rows[0]);
+  const template = templateOf(rows.base);
+  const picking = pickingOf(
+    rows.alternates,
+    picks,
+    await mayPickWhereDefault(template !== null, ask, reads)
+  );
   const { items } = designs;
   // The page builder serves the entries only at a template address, declared
   // in code (which wins) or stored on the template. Without one, a collection
@@ -702,7 +834,7 @@ export async function readEntryDesigns(
   const address = servedAddressOf(
     guard.declaredAddresses,
     collection,
-    base.rows[0]?.[TEMPLATE_ADDRESS_FIELD]
+    rows.base?.[TEMPLATE_ADDRESS_FIELD]
   );
   // Asked only where the page builder has no address for the entries, of
   // the one answer the Pages panel reads too.
@@ -844,7 +976,8 @@ function rowsOf(found: unknown): {
 function directEntryDesignsReads(
   ctx: EntryDesignsContext,
   templates: string,
-  picks: string
+  picks: string,
+  components?: EntryDesignsSetup["components"]
 ): EntryDesignsReads {
   // One entry as the caller reads it: their read rule decides, a filter
   // included, and anything they may not read is no row.
@@ -1001,6 +1134,36 @@ function directEntryDesignsReads(
       );
       return rows[0]?.holder ?? null;
     },
+    // The design the site draws the entry with, read as the site reads it.
+    // The design the site draws the entry with, read as the site reads it,
+    // with the PUBLISHED definitions of what it places, as the caller reads
+    // them, by the discovery a layout's regions are drawn with.
+    frame: async (collection, entry, locale) => {
+      const nextly = await getCachedNextly();
+      const found = await readEntryFrame(
+        nextly as unknown as PageBuilderContentDirectApi,
+        { templates, picks },
+        { collection, id: entry },
+        locale
+      );
+      if (found === null || components === undefined) return found;
+      const definitions = await publishedDefinitionsOf(
+        nextly as never,
+        {
+          collection:
+            components.store.collection ??
+            ctx.self.collections[COMPONENTS_SLUG] ??
+            COMPONENTS_SLUG,
+          field: components.store.field,
+          locale,
+        },
+        [frameDocumentOf(found.document)].filter(
+          (document): document is BlockDocument => document !== null
+        ),
+        { reading: await readingAsUser(ctx), limits: components.limits() }
+      );
+      return { ...found, definitions };
+    },
   };
 }
 
@@ -1025,23 +1188,28 @@ export function entryDesignsRoute(setup: EntryDesignsSetup): {
       const reads = directEntryDesignsReads(
         ctx,
         guard.templatesCollection,
-        guard.picks.picks
+        guard.picks.picks,
+        setup.components
       );
       const collection = query[ENTRY_DESIGNS_PARAMS.collection];
       const entry = query[ENTRY_DESIGNS_PARAMS.entry];
       const entries = query[ENTRY_DESIGNS_PARAMS.entries];
       const template = query[ENTRY_DESIGNS_PARAMS.template];
+      const frame = query[ENTRY_DESIGNS_PARAMS.frame] === "1";
+      const locale = query[ENTRY_DESIGNS_PARAMS.locale];
       const ask: EntryDesignsAsk =
         collection !== undefined
           ? {
               collection,
               ...(entry === undefined ? {} : { entry }),
               ...(entries === undefined ? {} : { entries }),
+              ...(frame ? { frame } : {}),
+              ...(locale === undefined ? {} : { locale }),
             }
           : template === undefined
             ? { collection: "" }
             : await askOfTemplate(template, reads);
-      const answer = await readEntryDesigns(ask, guard, reads);
+      const answer = await readEntryDesignsWithFrame(ask, guard, reads);
       return respondList([...answer.items], answer.meta);
     },
   };

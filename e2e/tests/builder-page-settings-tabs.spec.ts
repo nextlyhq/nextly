@@ -1,22 +1,23 @@
 /**
- * Page settings in a browser, at 1280 × 720, opened from the right panel:
- * one row of tabs titled by the page, with no way into the site's settings
- * (the left bar's gear opens those); General's title, address
- * and header & footer; a field a site adds to Pages (the fixture's Summary)
- * on Fields with no change to the builder, the title not repeated there; the
- * row in view while a tab scrolls; Enter in a Fields field saving nothing;
- * closing keeping the change unsaved and focus going back to Settings; the
- * arrow keys moving between tabs; no axe violation on any tab; and a Publish
- * refused for a field on Fields offering "Show me", which opens Fields with
- * the field focused.
+ * A page's Details in a browser, at 1280 × 720, opened from the right panel
+ * in place of the canvas, with no dialog: the form's own row of tabs, the
+ * page's title and a field a site adds to Pages (the fixture's Summary)
+ * among its fields, the page's Code tab last for someone who manages the
+ * site, no axe violation, no sideways scrolling; and a Publish refused for a
+ * field there offering "Show me", which opens Details with the field
+ * focused.
  *
  * @module tests/builder-page-settings-tabs.spec
  */
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
-import { openPageSettings } from "./support/settings-doors";
+import {
+  openPageSettings,
+  pageDetails,
+  showPage,
+} from "./support/settings-doors";
 import { test } from "./support/test";
 
 const API = "/admin/api";
@@ -58,173 +59,47 @@ async function openBuilder(page: Page, id: string): Promise<void> {
   });
 }
 
-const railSettings = (page: Page): Locator =>
-  page
-    .getByRole("navigation", { name: "Editor panels" })
-    .getByRole("button", { name: "Settings" });
-
-const pageSettings = (page: Page): Locator =>
-  page.getByRole("dialog", { name: /^Page settings · / });
-
-async function openSettings(page: Page): Promise<Locator> {
-  const dialog = await openPageSettings(page);
-  await expect(dialog).toBeVisible();
-  return dialog;
-}
-
-const tab = (dialog: Locator, name: string): Locator =>
-  dialog.getByRole("tab", { name, exact: true });
-
-test.describe("Page settings", () => {
-  test("is one row of tabs titled by the page, with no Site settings, and the site's own field on More details", async ({
+test.describe("A page's Details", () => {
+  test("is the form's own row of tabs with the page's fields, Code last, and no dialog", async ({
     page,
   }) => {
     const id = await seedPage(page, "Tab row");
     await openBuilder(page, id);
-    const dialog = await openSettings(page);
-    await expect(dialog).toHaveAccessibleName(
-      `Page settings · Tab row ${STAMP}`
-    );
+    const details = await openPageSettings(page);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
 
-    // One row: General first, then Fields, then what plugins add.
-    await expect(dialog.getByRole("tablist")).toHaveCount(1);
-    const names = await dialog.getByRole("tab").allTextContents();
-    expect(names.slice(0, 2)).toEqual(["General", "More details"]);
-    // The site's settings are the gear's, not the page's.
-    await expect(
-      dialog.getByRole("button", { name: "Site settings" })
-    ).toHaveCount(0);
+    // One row: the form's own fields first, the page's Code last.
+    await expect(details.getByRole("tablist")).toHaveCount(1);
+    const names = await details.getByRole("tab").allTextContents();
+    expect(names[0]).toBe("Content");
+    expect(names.at(-1)).toBe("Code");
+    expect(names).not.toContain("More details");
 
-    // General: the title, then the address with copy and edit, then the
-    // header & footer.
-    await expect(tab(dialog, "General")).toHaveAttribute(
-      "aria-selected",
-      "true"
-    );
-    const title = dialog.getByRole("textbox", { name: "Title", exact: true });
-    const address = dialog.getByRole("group", { name: "Address" });
-    await expect(title).toHaveValue(`Tab row ${STAMP}`);
+    // The page's title, and the fixture's Summary, which the builder knows
+    // nothing of.
     await expect(
-      address.getByRole("button", { name: "Copy address" })
-    ).toBeVisible();
+      details.getByRole("textbox", { name: "Title", exact: true })
+    ).toHaveValue(`Tab row ${STAMP}`);
     await expect(
-      address.getByRole("button", { name: "Edit address" })
-    ).toBeVisible();
-    await expect(
-      dialog.getByRole("combobox", { name: "Header", exact: true })
-    ).toBeVisible();
-    await expect(
-      dialog.getByRole("combobox", { name: "Footer", exact: true })
-    ).toBeVisible();
-    await expect(
-      dialog.getByText("Saved with the page when you Save or Publish.")
-    ).toBeVisible();
-    await expectNoAxeViolations(page);
-
-    // Fields: the fixture's Summary, which the builder knows nothing of, and
-    // the title not repeated.
-    await tab(dialog, "More details").click();
-    await expect(
-      dialog.getByRole("textbox", { name: "Summary" })
-    ).toBeVisible();
-    await expect(
-      dialog
-        .getByRole("tabpanel", { name: "More details" })
-        .getByRole("textbox", { name: "Title", exact: true })
-    ).toHaveCount(0);
-    await expect(
-      dialog.getByRole("button", { name: "Open in the content editor" })
+      details.getByRole("textbox", { name: "Summary" })
     ).toBeVisible();
     await expectNoAxeViolations(page);
 
     // No sideways scrolling at this size.
-    const sideways = await dialog.evaluate(
+    const sideways = await details.evaluate(
       element => element.scrollWidth > element.clientWidth
     );
-    expect(sideways, "Page settings scrolls sideways at 1280 × 720").toBe(
-      false
-    );
+    expect(sideways, "Details scrolls sideways at 1280 × 720").toBe(false);
   });
 
-  test("keeps the tab row in view while a tab's content scrolls, and moves between tabs by the arrow keys", async ({
-    page,
-  }) => {
-    const id = await seedPage(page, "Scrolled");
-    await openBuilder(page, id);
-    const dialog = await openSettings(page);
-    const row = dialog.getByRole("tablist");
-    const before = await row.boundingBox();
-    // Scrolled to its end, the content moves under the row; the row stays.
-    await dialog
-      .locator("[data-settings-body]")
-      .evaluate(body => body.scrollTo({ top: body.scrollHeight }));
-    await expect(row).toBeInViewport();
-    expect(await row.boundingBox()).toEqual(before);
-
-    await tab(dialog, "General").focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(tab(dialog, "More details")).toBeFocused();
-    await expect(tab(dialog, "More details")).toHaveAttribute(
-      "aria-selected",
-      "true"
-    );
-    await page.keyboard.press("ArrowLeft");
-    await expect(tab(dialog, "General")).toBeFocused();
-  });
-
-  test("never saves on Enter in a More details field, and closing keeps the change unsaved and returns focus", async ({
-    page,
-  }) => {
-    const id = await seedPage(page, "Enter kept");
-    await openBuilder(page, id);
-    const dialog = await openSettings(page);
-    await tab(dialog, "More details").click();
-
-    let wrote = false;
-    page.on("request", request => {
-      if (
-        new URL(request.url()).pathname.endsWith(`/entries/${id}`) &&
-        ["PATCH", "PUT"].includes(request.method())
-      ) {
-        wrote = true;
-      }
-    });
-    const summary = dialog.getByRole("textbox", { name: "Summary" });
-    await summary.fill("Fixed quotes for every survey.");
-    await summary.press("Enter");
-    await page.waitForTimeout(1500);
-    expect(wrote, "Enter in a Page settings field must not save the page").toBe(
-      false
-    );
-    await expect(dialog).toBeVisible();
-
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
-    await expect(railSettings(page)).toBeFocused();
-    const save = page
-      .locator('[data-topbar="end"]')
-      .getByRole("button", { name: /^Save( draft)?$/ })
-      .first();
-    await expect(save).toBeEnabled();
-
-    // Opened again, the change is still there, unsaved.
-    await openSettings(page);
-    await tab(pageSettings(page), "More details").click();
-    await expect(
-      pageSettings(page).getByRole("textbox", { name: "Summary" })
-    ).toHaveValue("Fixed quotes for every survey.");
-  });
-
-  test("offers Show me for a field a Publish refused, opening More details with it focused", async ({
+  test("offers Show me for a field a Publish refused, opening Details with it focused", async ({
     page,
   }) => {
     const id = await seedPage(page, "Show me");
     await openBuilder(page, id);
-    const dialog = await openSettings(page);
-    await tab(dialog, "More details").click();
-    await dialog.getByRole("textbox", { name: "Summary" }).fill("<b>Big</b>");
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
+    const details = await openPageSettings(page);
+    await details.getByRole("textbox", { name: "Summary" }).fill("<b>Big</b>");
+    await showPage(page);
 
     await page
       .locator('[data-topbar="end"]')
@@ -235,13 +110,9 @@ test.describe("Page settings", () => {
     await expect(page.getByText(SUMMARY_RULE).first()).toBeVisible();
     await showMe.click();
 
-    await expect(pageSettings(page)).toBeVisible();
-    await expect(tab(pageSettings(page), "More details")).toHaveAttribute(
-      "aria-selected",
-      "true"
-    );
+    await expect(pageDetails(page)).toBeVisible();
     await expect(
-      pageSettings(page).getByRole("textbox", { name: "Summary" })
+      pageDetails(page).getByRole("textbox", { name: "Summary" })
     ).toBeFocused();
   });
 });

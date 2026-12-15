@@ -23,6 +23,11 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+// "Publish design changes" reads the site style on its own, through a query
+// these studios are drawn without; its own tests draw it.
+vi.mock("./publish-design-changes", () => ({
+  PublishDesignChangesInHeader: () => null,
+}));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) => permission === "update-site-style",
 }));
@@ -210,7 +215,7 @@ function Studio({
       frame={tabs => (
         <TokensStudio
           merged={TOKENS}
-          supplied={undefined}
+          code={undefined}
           pending={false}
           classes={[CARD, PRIMARY]}
           opens={{

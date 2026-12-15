@@ -44,6 +44,7 @@ import { useColourRowChoice } from "./colour-selection";
 import { markOf } from "./design-group-toggle";
 import { useInPlaceField } from "./in-place-field";
 import { usePanelFont } from "./panel-fonts";
+import { roleVariableWords } from "./site-font-roles-model";
 import { typeSizeFontStack } from "./site-text-rows";
 import {
   lengthFamilyOf,
@@ -817,14 +818,17 @@ function RowTail({
       </span>
     );
   }
-  const words = tailWords(entry, own);
+  // A Body or Headings font's own variable says what its role draws, as
+  // the role's rows and the Fonts screen do, its value kept on hover.
+  const role = roleVariableWords(tokens, entry.row.identity);
+  const words = role ?? tailWords(entry, own);
   const chip = (
     <span
       className="nx-vars__chip"
       aria-hidden="true"
       // The whole value on hover when the chip says it in other words; the
       // row's name says it to a screen reader.
-      title={tailTitle(entry, own)}
+      title={role === undefined ? tailTitle(entry, own) : own}
     >
       {words}
     </span>

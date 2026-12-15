@@ -11,6 +11,7 @@ import { uuidV7 } from "../../utils/uuid-v7";
 import type {
   OperationPlan,
   OperationPlanDraft,
+  OperationPlanSummary,
   OperationPlanVersion,
   OperationTrigger,
 } from "../definition";
@@ -50,7 +51,10 @@ function isTrigger(value: unknown): value is OperationTrigger {
  * `plan` may be plain JavaScript, and a target that is not an object would
  * give a fingerprint of nothing.
  */
-function draftProblem(draft: unknown): string | undefined {
+function draftProblem(
+  draft: unknown,
+  effects: Planned["effects"]
+): string | undefined {
   if (!isObject(draft)) return "it answered with something that is not a plan";
   // `Array.from` reads every index, a hole as undefined, where `every` alone
   // would skip a hole and pass the list.
@@ -72,7 +76,35 @@ function draftProblem(draft: unknown): string | undefined {
   if (draft.version !== undefined && !isVersion(draft.version)) {
     return "its version does not name an entry or a Single, and a version, each as text";
   }
+  if (
+    draft.removesForGood !== undefined &&
+    typeof draft.removesForGood !== "boolean"
+  ) {
+    return "whether it removes data for good is not true or false";
+  }
+  // A plan can't remove for good what its operation says it never destroys. Held here, so the
+  // approval policy's answer from a declaration alone (`mayRefuseForProductionStamp`) covers
+  // every run, and a command offering `--production-database` offers it wherever a run needs it.
+  if (draft.removesForGood === true && !effects.destroys) {
+    return "it says it removes data for good, and its operation declares that it destroys nothing";
+  }
+  if (draft.summary !== undefined && !isSummary(draft.summary)) {
+    return "its summary is not an action, a whole count, a unit and an optional detail, each as text but the count";
+  }
   return undefined;
+}
+
+/** Whether `value` is a plan's summary, its count a whole number of zero or more. */
+function isSummary(value: unknown): value is OperationPlanSummary {
+  return (
+    isObject(value) &&
+    typeof value.action === "string" &&
+    typeof value.unit === "string" &&
+    typeof value.count === "number" &&
+    Number.isInteger(value.count) &&
+    value.count >= 0 &&
+    (value.detail === undefined || typeof value.detail === "string")
+  );
 }
 
 /**
@@ -112,7 +144,7 @@ export function makePlan(
   input: unknown,
   draft: OperationPlanDraft
 ): OperationPlan {
-  const problem = draftProblem(draft);
+  const problem = draftProblem(draft, op.effects);
   if (problem !== undefined) {
     throw NextlyError.internal({
       logContext: { operation: op.id, problem: `Its plan: ${problem}.` },
@@ -135,6 +167,13 @@ export function makePlan(
       triggers: draft.triggers,
       target: draft.target,
       ...(draft.version === undefined ? {} : { version: draft.version }),
+      // What the approval rules weigh: whether the run removes data for good,
+      // and its summary's count against the bulk number. Neither is in the
+      // fingerprint: both follow from what the run would change, which is.
+      ...(draft.removesForGood === undefined
+        ? {}
+        : { removesForGood: draft.removesForGood }),
+      ...(draft.summary === undefined ? {} : { summary: draft.summary }),
     })
   );
   const { level } = levelForRun(op, {

@@ -29,6 +29,7 @@ export {
   ADD_PANEL_WORDS,
   BOX_DESCRIPTION,
   CHOICE_WORDS,
+  CODE_VALUE_WORDS,
   CONNECT_WORDS,
   CONTAINER_WIDTH_WORDS,
   GAP_WORDS,
@@ -55,6 +56,7 @@ export {
   connectionNoLongerFits,
   connectToAField,
   contentThisPageLoads,
+  describeDevicePreview,
   describeScreenSize,
   disconnectKeeping,
   disconnectNamed,
@@ -76,6 +78,7 @@ export {
   screenSizeUpTo,
   settingConnectedTo,
   turnedIntoComponent,
+  yourCodeSays,
   type ReuseFamily,
 } from "./words";
 export { PROPERTY_TIPS } from "./property-tips";

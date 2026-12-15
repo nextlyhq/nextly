@@ -35,6 +35,10 @@ import {
 } from "vitest";
 
 import { createCliCredentialService } from "../../auth/cli-credentials/service";
+import {
+  CURRENT_PROTOCOL_VERSION,
+  PROTOCOL_VERSION_HEADER,
+} from "../command-door/discovery/protocol";
 import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { buildClaims } from "../../auth/jwt/claims";
 import { signAccessToken } from "../../auth/jwt/sign";
@@ -70,7 +74,13 @@ function call(
 ): Promise<Response> {
   const req = new Request(`${SITE}/api/${path.join("/")}`, {
     method,
-    headers: { "x-forwarded-for": "203.0.113.50", ...headers },
+    // Every call names the protocol version the site serves, as the command
+    // line does; a test of another version names its own.
+    headers: {
+      "x-forwarded-for": "203.0.113.50",
+      [PROTOCOL_VERSION_HEADER]: String(CURRENT_PROTOCOL_VERSION),
+      ...headers,
+    },
     // A POST names an operation no list holds: let in, it is answered as
     // one that does not run here.
     ...(method === "POST"

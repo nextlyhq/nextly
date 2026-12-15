@@ -15,20 +15,22 @@
  *    the config change as a diff, env vars, files, tables and migrations, the
  *    commands and agent tools it adds, what it may access, and the build step.
  *    `--plan` (and `--dry-run`, which means the same here) stops there;
- * 4. installs the package with the project's package manager;
- * 5. reads how the installed package is registered and settles the options
- *    the install asks for, from `--option <name>=<value>` or a prompt, and
- *    makes the plugin from that, so a wrong declaration or refused options
- *    stop the run before the config changes;
- * 6. registers it in `nextly.config.ts`;
- * 7. adds its `nextly plugins install` step to the build script, which a
- *    production boot needs before it starts;
- * 8. runs `nextly generate:types`;
- * 9. applies its schema with `nextly plugins install`, or, on a database
- *    `nextly migrate` has not prepared yet, leaves that to the build.
+ * 4. asks once to apply it, with No the default for a Community package;
+ *    `--yes` answers, and with no terminal or under `--json` nothing is
+ *    asked, so without `--yes` the run is refused with nothing changed;
+ * 5. applies it as one step (`plugins-add/apply`): a copy of every project
+ *    file it may touch, then the install (no input, its output on standard
+ *    error), the declaration read again from the installed package and
+ *    checked against the plugin's own definition, the config, the build
+ *    step, the types, the config loaded with the plugin, the database, and
+ *    the health check. A failure or a stop at any step puts every file back
+ *    and installs again from the restored lockfile;
+ * 6. reports what it did in the plan's terms: each step, where it differs
+ *    from the plan, what to do next and how to remove it again.
  *
- * A refusal before step 4 leaves package.json, the lockfile and
- * `node_modules` as they were. A step with nothing to do is skipped, so
+ * A refusal before step 5 leaves package.json, the lockfile and
+ * `node_modules` as they were; a plugin whose own package declares an
+ * install script is refused there. A step with nothing to do is skipped, so
  * running the command again changes nothing. A plugin is added in code, so
  * the command refuses `--site`: a site gets it when it is deployed.
  *
@@ -39,25 +41,49 @@
  * nextly plugins add seo
  * nextly plugins add seo --plan              # show the plan; change nothing
  * nextly plugins add seo --plan --json       # the plan as one document
+ * nextly plugins add seo --yes --json        # apply it; what was done as one document
  * nextly plugins add @acme/seo --option siteUrl=https://example.com
  * nextly plugins add @acme/seo --skip-install   # already installed
  * ```
  */
 
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import * as clack from "@clack/prompts";
 import type { Command } from "commander";
 import pc from "picocolors";
 
-import { canPrompt } from "../../domains/schema/migrate/can-prompt";
+import {
+  canPrompt,
+  setNonInteractive,
+} from "../../domains/schema/migrate/can-prompt";
 import type { PluginCatalogueEntry } from "../../plugins/catalogue/catalogue";
 import { pluginLookAlike } from "../../plugins/catalogue/look-alike";
 import { resolvePluginName } from "../../plugins/catalogue/resolve";
 import { pluginTierOf } from "../../plugins/catalogue/tier";
+import { BLOCK_MANIFEST_FILENAME } from "../../plugins/codegen/block-manifest";
+import {
+  COMPONENT_IMPORT_MAP_FILENAME,
+  COMPONENT_PATHS_FILENAME,
+} from "../../plugins/codegen/component-import-map";
+import {
+  comparePluginPackageDeclaration,
+  type PluginDeclarationDifference,
+} from "../../plugins/declaration/compare";
 import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
+import type { PluginPackageDeclaration } from "../../plugins/declaration/format";
+import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
+import type { PluginDefinition } from "../../plugins/plugin-context";
+import {
+  generatedTypesFile,
+  generatedZodDir,
+} from "../../shared/lib/generated-output-paths";
+import {
+  DEFAULT_DB_CONFIG,
+  DEFAULT_TYPESCRIPT_CONFIG,
+} from "../../shared/types/config";
 import {
   createContext,
   type CommandContext,
@@ -68,10 +94,13 @@ import { environmentFolder } from "../environment";
 import { exitWithError } from "../errors";
 import { packageInstallFailed } from "../errors/areas/commands";
 import {
-  pluginAddJsonNeedsPlan,
+  pluginAddFailed,
+  pluginAddNeedsApproval,
   pluginAddOnSite,
   pluginConfigNotEditable,
+  pluginDeclarationDisagrees,
   pluginDeclarationInvalid,
+  pluginHasInstallScript,
   pluginNameUnreadable,
   pluginNotOnRegistry,
   pluginPackageNotInstalled,
@@ -89,29 +118,46 @@ import {
 } from "../utils/config-loader";
 import { answered } from "../utils/prompt-cancelled";
 
+import {
+  ApplyStopped,
+  applyPlan,
+  HealthCheckFailed,
+  runDatabaseStep,
+  runEnvStep,
+  runFilesStep,
+  type StepDone,
+} from "./plugins-add/apply";
 import { buildScriptEdit } from "./plugins-add/build-script";
 import {
   manualRegistrationLines,
   pluginRegistrationEdit,
 } from "./plugins-add/config-registration";
+import { plannedEnvVars } from "./plugins-add/env-vars";
+import type { SnapshotPaths } from "./plugins-add/file-snapshot";
 import {
   checkPluginFits,
   newerFittingVersion,
   type PluginFitCheck,
 } from "./plugins-add/fit-check";
+import { runHealthCheck } from "./plugins-add/health-check";
 import {
   findInstalledPackage,
   importEntry,
   type PackageManifest,
 } from "./plugins-add/installed-package";
 import {
+  differencesFromPlan,
+  envAndFileNextSteps,
   lineDiff,
   pluginAddPlan,
   pluginAddPlanText,
+  pluginAddResultText,
+  type PluginAddApplied,
   type PluginAddPlan,
   type PluginAddPlanBuild,
   type PluginAddPlanConfig,
 } from "./plugins-add/plan";
+import { plannedFiles, pluginRecordFile } from "./plugins-add/project-files";
 import {
   entryText,
   optionProblem,
@@ -131,13 +177,21 @@ import {
   type PluginRegistry,
   type RegistryPackage,
 } from "./plugins-add/registry-read";
-import { runInstall } from "./plugins-add/run-install";
+import {
+  dependencyBuildScriptNote,
+  installRuns,
+  installScriptsOf,
+  managerRunsBuildScript,
+  runInstall,
+  type DependencyBuildScript,
+} from "./plugins-add/run-install";
 import {
   detectPackageManager,
-  type PackageManager,
+  forgetInstallState,
+  installArgs,
+  yarnKindIn,
 } from "./upgrade-packages/package-manager";
-
-export type { PackageManager };
+import { isNextlyPackage } from "./upgrade-packages/project-packages";
 
 export interface AddCommandOptions {
   /** Install as a dev dependency. @default false */
@@ -154,6 +208,8 @@ export interface AddCommandOptions {
   site?: string;
   /** The options the plugin asks for, each as `<name>=<value>`. */
   option?: string[];
+  /** Apply the plan without asking; needed with no terminal or with `--json`. @default false */
+  yes?: boolean;
 }
 
 interface ResolvedAddOptions extends AddCommandOptions {
@@ -173,29 +229,15 @@ export interface AddSources {
   site?: () => Promise<PluginSiteFacts>;
 }
 
-/** What a run of `nextly plugins add` produced: the plan it showed. */
+/**
+ * What a run of `nextly plugins add` produced: the plan it showed, with what
+ * it applied, and the exit code it ends with (130 when it was stopped).
+ */
 export interface AddOutcome {
   plan: PluginAddPlan;
-}
-
-/** Build the install argv for the given package manager and packages (pure — unit-tested). */
-export function buildInstallArgs(
-  pm: PackageManager,
-  pkg: string | readonly string[],
-  dev: boolean
-): string[] {
-  const devFlag = dev ? ["-D"] : [];
-  const specs = typeof pkg === "string" ? [pkg] : [...pkg];
-  switch (pm) {
-    case "pnpm":
-      return ["add", ...devFlag, ...specs];
-    case "yarn":
-      return ["add", ...devFlag, ...specs];
-    case "bun":
-      return ["add", ...devFlag, ...specs];
-    case "npm":
-      return ["install", ...devFlag, ...specs];
-  }
+  exitCode: number;
+  /** What a failed apply ends with, after its files were put back. */
+  error?: CliError;
 }
 
 /** Asks for an option the plugin needs at the terminal, checking it as it is typed. */
@@ -332,10 +374,14 @@ async function readFolder(
   ) as PackageManifest;
   const name = typeof manifest.name === "string" ? manifest.name : "";
   if (name === "") throw pluginPackageNotInstalled(target.location);
+  // npm builds a folder holding a `binding.gyp` with node-gyp as its install
+  // script, whatever its package.json says; the registry records that as
+  // `gypfile`, which a folder's own package.json need not have.
+  const builds = existsSync(join(target.dir, "binding.gyp"));
   return {
     name,
     version: versionIn(manifest),
-    manifest,
+    manifest: builds ? { ...manifest, gypfile: true } : manifest,
     readFrom: "folder",
     ...(options.skipInstall ? {} : { install: target.location }),
     notes: [],
@@ -370,7 +416,7 @@ async function readFromRegistry(
   // they are released together, and a package manager left to choose can
   // pick another release.
   const pinned =
-    target.wanted === undefined && name.startsWith("@nextlyhq/")
+    target.wanted === undefined && isNextlyPackage(name)
       ? await siteNextlyVersion(cwd)
       : undefined;
   const answer = await registry.read(name);
@@ -691,6 +737,57 @@ async function projectSite(
   };
 }
 
+/**
+ * Each dependency the plugin's package names that has a build script, at the
+ * version its range resolves to on the registry, and whether the project's
+ * package manager runs it. Read only where the plugin itself was read from
+ * the registry; a dependency the registry can't answer for is left out.
+ */
+async function dependencyBuildScripts(
+  read: ReadPackage,
+  cwd: string,
+  registry: PluginRegistry
+): Promise<DependencyBuildScript[]> {
+  if (read.found === undefined) return [];
+  const dependencies =
+    typeof read.manifest.dependencies === "object" &&
+    read.manifest.dependencies !== null
+      ? Object.entries(read.manifest.dependencies as Record<string, unknown>)
+      : [];
+  const detected = detectPackageManager(cwd);
+  const found: DependencyBuildScript[] = [];
+  for (const [name, range] of dependencies) {
+    if (typeof range !== "string") continue;
+    const answer = await registry.read(name);
+    if (answer.kind !== "found") continue;
+    const version = newestInRange(answer.found, range);
+    const manifest = version && answer.found.versions[version];
+    if (!version || !manifest) continue;
+    const scripts = installScriptsOf(manifest);
+    if (scripts.length === 0) continue;
+    found.push({
+      name,
+      version,
+      scripts,
+      runs: managerRunsBuildScript(detected.manager, detected.root, name),
+    });
+  }
+  return found;
+}
+
+/**
+ * The name a command that applies this plan gives: the package at the exact
+ * version read from the registry (or the catalogue), so it installs that
+ * version or is refused; a folder, or a package read from `node_modules`, as
+ * it was given.
+ */
+function pinnedName(given: string, read: ReadPackage): string {
+  const pinned =
+    read.version !== undefined &&
+    (read.readFrom === "registry" || read.readFrom === "catalogue");
+  return pinned ? `${read.name}@${read.version}` : given;
+}
+
 /** The plan, and what the run needs of it to go on. */
 interface Planned {
   plan: PluginAddPlan;
@@ -720,6 +817,15 @@ async function planAdd(
   const added = site.plugins[target.kind === "package" ? target.name : ""];
   const read = await readToCheck(target, added, cwd, options, registry);
   notes.push(...read.notes);
+  // A plugin's own install scripts are never run: one that declares any is
+  // refused before anything is installed.
+  // A folder is installed from where it is, which runs its `prepare` too.
+  const scripts = installScriptsOf(read.manifest, {
+    fromFolder: read.readFrom === "folder" && read.install !== undefined,
+  });
+  if (scripts.length > 0) {
+    throw pluginHasInstallScript(read.name, read.version, scripts);
+  }
   const check = checkPluginFits({
     name: read.name,
     version: read.version,
@@ -729,6 +835,10 @@ async function planAdd(
   });
   const planOnly = options.plan === true || options.dryRun === true;
   const config = await configSection(read, site, cwd, options, planOnly, notes);
+  // The env vars and project files as the project has them now.
+  const declared: Partial<PluginPackageDeclaration> =
+    check.reading.kind === "declared" ? check.reading.declaration : {};
+  const { parse } = await import("@babel/parser");
   const plan = pluginAddPlan({
     package: read.name,
     version: read.version,
@@ -741,18 +851,26 @@ async function planAdd(
     site,
     companions: await companionsOf(check, read, registry),
     config,
+    env: await plannedEnvVars(cwd, declared.env ?? []),
+    files: await plannedFiles(cwd, read.name, declared, parse),
     build: await buildSection(read.name, cwd),
     alreadyAdded: added,
     newerVersion:
       added === undefined || read.found === undefined
         ? undefined
         : newerFittingVersion(read.found, added, site),
-    notes,
+    notes: [
+      ...notes,
+      ...(await dependencyBuildScripts(read, cwd, registry)).map(each =>
+        dependencyBuildScriptNote(detectPackageManager(cwd).manager, each)
+      ),
+    ],
+    applyCommand: applyCommand(pinnedName(given, read), options),
   });
   return { plan, read };
 }
 
-// ── Applying it: the install and the steps after it ─────────────────────────
+// ── Applying it: one step, and the way back ──────────────────────────────────
 
 /** What the run learned from the installed package: how it is registered, with what, and the plugin that makes. */
 interface Registered {
@@ -762,8 +880,25 @@ interface Registered {
 }
 
 /**
+ * Whether `difference` is access the declaration grants and the plugin, as
+ * registered, does not use: an outbound host, a secret, a longer time limit
+ * or a yes-or-no access it reaches only once configured, as the form builder
+ * reaches a bot check's host only once its secret is set. The declaration is
+ * what the plugin may reach at most, so reaching less is no disagreement;
+ * reaching more is, and so is any other kind of difference, since the plan
+ * was made from the declaration.
+ */
+function reachesLessThanDeclared(
+  difference: PluginDeclarationDifference
+): boolean {
+  return difference.kind === "access" && difference.direction === "less";
+}
+
+/**
  * How the installed package is registered, the options it asks for, and the
- * plugin those make: read and checked before any file is touched.
+ * plugin those make, with its declaration read again from the installed
+ * package and checked against the plugin's own definition: read and checked
+ * before any file is touched. A difference refuses the plugin, each named.
  */
 async function planRegistration(
   name: string,
@@ -781,13 +916,28 @@ async function planRegistration(
     declared.kind === "declared"
       ? declared.registration
       : registrationFromExports(name, exports);
+  // Asked at a terminal only: under `--json` nothing is asked.
+  const ask = canPrompt() && options.json !== true ? askInTerminal : undefined;
   const values = await settleOptions(
     name,
     registration.options,
     options.option ?? [],
-    canPrompt() ? askInTerminal : undefined
+    ask
   );
   const plugin = await pluginFrom(name, exports, registration, values);
+  const reading = readPluginPackageDeclaration(found.manifest);
+  if (reading.kind === "declared") {
+    const differences = comparePluginPackageDeclaration(
+      reading.declaration,
+      plugin as PluginDefinition
+    ).filter(difference => !reachesLessThanDeclared(difference));
+    if (differences.length > 0) {
+      throw pluginDeclarationDisagrees(
+        name,
+        differences.map(each => each.message)
+      );
+    }
+  }
   return { registration, values, plugin };
 }
 
@@ -819,40 +969,13 @@ async function alreadyConfigured(
   }
 }
 
-/**
- * Loads the edited config as every command loads it, and puts the file back
- * as it was when that fails: a plugin the loader refuses, such as one asking
- * for another core version, would otherwise leave a site whose config no
- * longer loads, in development, at build and at start.
- */
-async function keepOnlyIfItLoads(
-  file: string,
-  before: string,
-  cwd: string,
-  options: ResolvedAddOptions,
-  context: CommandContext
-): Promise<void> {
-  try {
-    await loadConfig({ configPath: options.config, cwd });
-  } catch (error) {
-    await writeFile(file, before);
-    context.logger.warn(
-      `${projectPath(cwd, file)} did not load with the plugin in it, so it was put back as it was.`
-    );
-    throw error;
-  } finally {
-    clearConfigCache();
-  }
-}
-
 /** Registers the plugin in the config. */
 async function register(
   name: string,
   registered: Registered,
   cwd: string,
-  options: ResolvedAddOptions,
-  context: CommandContext
-): Promise<void> {
+  options: ResolvedAddOptions
+): Promise<StepDone> {
   const { registration, values, plugin } = registered;
   const entry = (local: string) => entryText(registration, local, values);
   const file = configFileOf(cwd, options);
@@ -872,9 +995,10 @@ async function register(
       plugin.name
     );
   }
+  const shown = projectPath(cwd, file);
   const { parse } = await import("@babel/parser");
   const answer = pluginRegistrationEdit({
-    file: projectPath(cwd, file),
+    file: shown,
     text,
     parser: parse,
     packageName: name,
@@ -886,86 +1010,72 @@ async function register(
     throw pluginConfigNotEditable(answer.reason, answer.lines, plugin.name);
   }
   if (answer.kind === "listed") {
-    context.logger.info(
-      `${projectPath(cwd, file)} already lists ${answer.local}; it was left as it was.`
-    );
-    return;
+    return { outcome: "skipped", detail: `${shown} lists it already` };
   }
   // The file can list the plugin in a shape the edit does not read, such as
   // `const made = factory()` and then `made.plugin`; a second entry would be
   // a duplicate the config refuses. What the config registers decides it.
   if (await alreadyConfigured(plugin.name, cwd, options)) {
-    context.logger.info(
-      `${projectPath(cwd, file)} already registers ${plugin.name}; it was left as it was.`
-    );
-    return;
+    return { outcome: "skipped", detail: `${shown} registers it already` };
   }
   await writeFile(file, answer.after);
   // The loader keeps the config it read last; the next step must read this one.
   clearConfigCache();
-  await keepOnlyIfItLoads(file, text, cwd, options, context);
-  context.logger.success(
-    `Registered ${plugin.name} in ${projectPath(cwd, file)}`
-  );
+  return { outcome: "done", detail: `registered in ${shown}` };
 }
 
 /** Adds the plugin's install step to the build script. */
 async function addBuildStep(
   pluginName: string,
-  cwd: string,
-  context: CommandContext
-): Promise<void> {
+  cwd: string
+): Promise<StepDone> {
   const file = join(cwd, "package.json");
   const text = await readFile(file, "utf8").catch(() => "");
   const answer = buildScriptEdit(text, pluginName);
-  if (answer.kind === "installed") return;
+  if (answer.kind === "installed") {
+    return {
+      outcome: "skipped",
+      detail: `runs nextly plugins install ${pluginName} already`,
+    };
+  }
   if (answer.kind === "manual") {
-    // Not a refusal: the plugin works in development without it, and a
+    // Not a failure: the plugin works in development without it, and a
     // build that migrates some other way is the site's to finish.
-    context.logger.warn(
-      `${answer.reason}, so the build was not changed. Run "${answer.step}" where your build runs "nextly migrate", before the app is built: a production start refuses a plugin that was never installed.`
-    );
-    return;
+    return {
+      outcome: "skipped",
+      detail: `${answer.reason}; run "${answer.step}" where your build runs "nextly migrate", before the app is built`,
+    };
   }
   await writeFile(file, answer.after);
-  context.logger.success(`The build now installs ${pluginName}`);
+  return {
+    outcome: "done",
+    detail: `the build now runs nextly plugins install ${pluginName}`,
+  };
 }
 
 /**
- * Applies the plugin's schema. A database `nextly migrate` has not prepared
- * yet is not a failure: the build migrates and installs it, as the step just
- * added says.
+ * Loads the config as every command loads it, fresh, and finds the plugin
+ * in it: a plugin the loader refuses, such as one asking for another core
+ * version, fails here, before the database is touched.
  */
-async function applySchema(
+async function loadsWithPlugin(
   pluginName: string,
-  options: ResolvedAddOptions,
-  context: CommandContext
-): Promise<void> {
-  // The database is the one the environment files name, and those are read
-  // from the folder the command started in. Run with `--cwd` for another
-  // project, they could name a different project's database.
-  const environment = environmentFolder();
-  const project = resolve(options.cwd ?? process.cwd());
-  if (environment !== undefined && resolve(environment) !== project) {
-    context.logger.warn(
-      `The environment files were read from ${environment}, not from ${project}, so the schema of ${pluginName} was not applied to a database they name. Your build applies it; to apply it now, run "nextly plugins install ${pluginName}" from ${project}.`
-    );
-    return;
-  }
-  const { isDatabaseNotMigrated, runPluginInstall } = await import(
-    "./plugin-lifecycle-runner"
-  );
+  cwd: string,
+  options: ResolvedAddOptions
+): Promise<StepDone> {
+  clearConfigCache();
   try {
-    await runPluginInstall(
-      pluginName,
-      { config: options.config, cwd: options.cwd },
-      context
-    );
-  } catch (error) {
-    if (!isDatabaseNotMigrated(error)) throw error;
-    context.logger.warn(
-      `This database has not been migrated yet, so the schema of ${pluginName} was not applied. Your build applies it; to apply it now, run "nextly migrate", then "nextly plugins install ${pluginName}".`
-    );
+    const { config } = await loadConfig({ configPath: options.config, cwd });
+    if (!(config.plugins ?? []).some(each => each.name === pluginName)) {
+      throw pluginConfigNotEditable(
+        `The config loads, and does not register ${pluginName}`,
+        [],
+        pluginName
+      );
+    }
+    return { outcome: "done", detail: `the config loads with ${pluginName}` };
+  } finally {
+    clearConfigCache();
   }
 }
 
@@ -978,61 +1088,356 @@ async function installStep(
   planned: Planned,
   cwd: string,
   options: ResolvedAddOptions,
-  context: CommandContext
-): Promise<void> {
+  context: CommandContext,
+  ran: { install: boolean }
+): Promise<StepDone> {
   const { plan, read } = planned;
-  if (read.install === undefined) return;
+  if (read.install === undefined) {
+    return { outcome: "skipped", detail: "the package is installed already" };
+  }
   if (
     plan.alreadyAdded !== null &&
     (await findInstalledPackage(cwd, read.name)) !== undefined
   ) {
-    return;
+    return { outcome: "skipped", detail: "the package is installed already" };
   }
-  const { logger } = context;
   const companions = plan.packages
     .filter(each => each.name !== read.name)
     // An exact version, or the range the declaration gives where none was
     // read: never the bare name, which would install whatever is newest.
-    .map(each => `${each.name}@${each.version}`);
-  const specs = [read.install, ...companions];
+    .map(each => ({ name: each.name, spec: `${each.name}@${each.version}` }));
+  const packages = [{ name: read.name, spec: read.install }, ...companions];
   // The one detection the upgrade uses: lockfiles, Bun's included, then the
   // manifest's packageManager field, up to the repository's root.
   const pm = detectPackageManager(cwd).manager;
-  const args = buildInstallArgs(pm, specs, options.dev ?? false);
-  logger.info(`Installing ${pc.cyan(specs.join(" "))} with ${pc.yellow(pm)}…`);
-  const code = await runInstall(pm, args, cwd);
-  if (code !== 0) {
-    // A failed install is a failed run, so it ends with the shared 1; the
-    // package manager's own code is named in the message instead.
-    exitWithError(logger, packageInstallFailed(pm, read.install, code));
+  // One run, or two where Nextly's own packages and others are installed
+  // together: only Nextly's are recorded at exactly the version installed.
+  for (const { specs, args } of installRuns(pm, packages, options.dev)) {
+    context.logger.info(
+      `Installing ${pc.cyan(specs.join(" "))} with ${pc.yellow(pm)}…`
+    );
+    ran.install = true;
+    const run = await runInstall(pm, args, cwd);
+    if (run.stopped) throw new ApplyStopped();
+    if (run.code !== 0) throw packageInstallFailed(pm, read.install, run.code);
   }
-  logger.success(`Installed ${read.install}`);
+  return {
+    outcome: "done",
+    detail: packages.map(each => each.spec).join(" "),
+  };
 }
 
-/** Generates the types and applies the schema. */
-async function finish(
-  pluginName: string,
+/**
+ * Puts `node_modules` back as the restored lockfile records it, after a run
+ * that installed and then failed or was stopped.
+ */
+async function reinstall(
+  cwd: string,
+  context: CommandContext
+): Promise<"ran" | "failed"> {
+  const detected = detectPackageManager(cwd);
+  const pm = detected.manager;
+  const yarn = pm === "yarn" ? await yarnKindIn(detected.root) : {};
+  context.logger.info(
+    `Installing again from the restored lockfile with ${pc.yellow(pm)}…`
+  );
+  // An install stopped part-way leaves pnpm's records saying nothing changed.
+  forgetInstallState(pm, detected.root);
+  const run = await runInstall(pm, installArgs(pm, yarn), detected.root);
+  return run.code === 0 && !run.stopped ? "ran" : "failed";
+}
+
+/** Generates the types, as `nextly generate:types` does. */
+async function typesStep(
   options: ResolvedAddOptions,
   context: CommandContext
-): Promise<void> {
-  const { logger } = context;
+): Promise<StepDone> {
   const { runGenerateTypes } = await import("./generate-types");
   await runGenerateTypes(
     { cwd: options.cwd, config: options.config, quiet: options.quiet },
     context
   );
-  await applySchema(pluginName, options, context);
-  logger.newline();
-  logger.success(`Added ${pluginName}.`);
-  logger.info(
-    `Start your dev server (${pc.yellow("next dev")}) or run your build to see it.`
+  return { outcome: "done" };
+}
+
+/**
+ * The env files, project files and generated files the apply may change,
+ * beside package.json, the lockfile and the config: each file the plan adds
+ * or wraps, and the record of added files, so a failure removes them again.
+ */
+async function touchedPaths(
+  cwd: string,
+  options: ResolvedAddOptions,
+  plan: PluginAddPlan
+): Promise<SnapshotPaths> {
+  const detected = detectPackageManager(cwd);
+  const config = configFileOf(cwd, options);
+  // What generation writes: the types file, and beside it the block manifest,
+  // the component map and its path list, and the file the old default name
+  // re-exports from, each by name, since the folder may be the project's own
+  // root; and the Zod schemas' folder, which is generation's alone. Read from
+  // the config as the generator reads them; the defaults where it does not
+  // load now (the steps then refuse it).
+  let typescript: { outputFile: string } = DEFAULT_TYPESCRIPT_CONFIG;
+  let db: { schemasDir: string } = DEFAULT_DB_CONFIG;
+  try {
+    const { config: loaded } = await loadConfig({
+      configPath: options.config,
+      cwd,
+    });
+    typescript = loaded.typescript;
+    db = loaded.db;
+  } catch {
+    // Kept at the defaults.
+  } finally {
+    clearConfigCache();
+  }
+  const typesFile = generatedTypesFile(cwd, typescript.outputFile);
+  const beside = (name: string) => join(dirname(typesFile), name);
+  return {
+    files: [
+      join(cwd, "package.json"),
+      // The workspace root's manifest and lockfile, where the manager installs from.
+      join(detected.root, "package.json"),
+      ...LOCKFILE_NAMES.map(name => join(detected.root, name)),
+      ...(config === undefined ? [] : [config]),
+      ...ENV_FILES.map(name => join(cwd, name)),
+      ...plan.files
+        .filter(file => file.change === "add" || file.change === "wrap")
+        .map(file => join(cwd, file.path)),
+      pluginRecordFile(cwd, config),
+      typesFile,
+      ...GENERATED_BESIDE_TYPES.map(beside),
+    ],
+    folders: [generatedZodDir(cwd, db.schemasDir)],
+  };
+}
+
+/** The files generation writes beside the types file, by name. */
+const GENERATED_BESIDE_TYPES = [
+  BLOCK_MANIFEST_FILENAME,
+  COMPONENT_IMPORT_MAP_FILENAME,
+  COMPONENT_PATHS_FILENAME,
+  "payload-types.ts",
+] as const;
+
+/** Every lockfile a package manager may write, by name. */
+const LOCKFILE_NAMES = [
+  "pnpm-lock.yaml",
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+] as const;
+
+/** The env files a plugin's variables may go to. */
+const ENV_FILES = [".env", ".env.local", ".env.example"] as const;
+
+/** Each planned package as `node_modules` has it now. */
+async function installedPackages(
+  plan: PluginAddPlan,
+  cwd: string
+): Promise<PluginAddApplied["packages"]> {
+  const found: PluginAddApplied["packages"] = [];
+  for (const each of plan.packages) {
+    const installed = await findInstalledPackage(cwd, each.name);
+    const version = installed?.manifest.version;
+    if (typeof version === "string") {
+      found.push({ name: each.name, version });
+    }
+  }
+  return found;
+}
+
+/** What to do next once the plugin is added: the env vars and files still the person's, then start the site. */
+function nextSteps(plan: PluginAddPlan): string[] {
+  return [
+    ...envAndFileNextSteps(plan),
+    "Start your dev server (next dev) or run your build to see it.",
+  ];
+}
+
+/**
+ * How the plugin is removed again: its database part with `nextly plugins
+ * uninstall`, then its entry, its build step and its package.
+ */
+function removeCommand(pluginName: string, packageName: string, cwd: string) {
+  const pm = detectPackageManager(cwd).manager;
+  return `nextly plugins uninstall ${pluginName}, then take it out of nextly.config.ts and the build script, and run "${pm} remove ${packageName}"`;
+}
+
+/** Quotes a value for the shell where it needs it. */
+const shellWord = (value: string): string =>
+  /^[\w@./:=+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+
+/** The command that applies the plan without a question, as the person ran it plus `--yes`. */
+function applyCommand(given: string, options: ResolvedAddOptions): string {
+  // The project and config the plan was read from, so the command applies to
+  // the same ones from the same shell.
+  const cwd =
+    options.cwd !== undefined && resolve(options.cwd) !== process.cwd()
+      ? [`--cwd ${shellWord(options.cwd)}`]
+      : [];
+  const config =
+    options.config === undefined
+      ? []
+      : [`--config ${shellWord(options.config)}`];
+  return [
+    "nextly plugins add",
+    shellWord(given),
+    ...cwd,
+    ...config,
+    ...(options.option ?? []).map(value => `--option ${shellWord(value)}`),
+    ...(options.dev ? ["-D"] : []),
+    ...(options.skipInstall ? ["--skip-install"] : []),
+    ...(options.json ? ["--json"] : []),
+    "--yes",
+  ].join(" ");
+}
+
+/**
+ * Whether the person approves the plan: `--yes` does; at a terminal it is
+ * asked once, with No as the default for a Community package; with no
+ * terminal, or under `--json`, nothing is asked and the run is refused,
+ * naming the command that applies it.
+ */
+async function approved(
+  plan: PluginAddPlan,
+  given: string,
+  options: ResolvedAddOptions
+): Promise<boolean> {
+  if (options.yes === true) return true;
+  if (options.json === true || !canPrompt()) {
+    throw pluginAddNeedsApproval(
+      plan.plugin.package,
+      plan.applyCommand ?? applyCommand(given, options),
+      options.json === true ? "json" : "no-terminal"
+    );
+  }
+  const answer = await answered(
+    await clack.confirm({
+      message: `Apply this plan?`,
+      initialValue: plan.tier !== "community",
+    })
   );
+  return answer === true;
+}
+
+/**
+ * Applies the plan as one step (`applyPlan`), with the steps in their order,
+ * and answers what was done, its differences from the plan, what to do next
+ * and how to remove it again.
+ */
+async function apply(
+  planned: Planned,
+  cwd: string,
+  options: ResolvedAddOptions,
+  context: CommandContext
+): Promise<{ applied: PluginAddApplied; exitCode: number; error?: unknown }> {
+  const name = planned.read.name;
+  const ran = { install: false };
+  let registered: Registered | undefined;
+  let database: StepDone["outcome"] = "skipped";
+  const pluginName = () => registered?.plugin.name ?? name;
+  // The env vars and files the plan was made from, applied as they stand then.
+  const reading = readPluginPackageDeclaration(planned.read.manifest);
+  const declared: Partial<PluginPackageDeclaration> =
+    reading.kind === "declared" ? reading.declaration : {};
+  const outcome = await applyPlan({
+    cwd,
+    touches: await touchedPaths(cwd, options, planned.plan),
+    steps: [
+      {
+        step: "install",
+        run: () => installStep(planned, cwd, options, context, ran),
+      },
+      {
+        step: "declaration",
+        // It may wait at a prompt for an option, and starts nothing.
+        stopsAtOnce: true,
+        run: async () => {
+          registered = await planRegistration(name, cwd, options);
+          return {
+            outcome: "done",
+            detail: "matches the plugin's own definition",
+          };
+        },
+      },
+      {
+        step: "config",
+        run: () => register(name, registered as Registered, cwd, options),
+      },
+      { step: "env", run: () => runEnvStep(cwd, name, declared.env) },
+      {
+        step: "files",
+        run: () =>
+          runFilesStep({
+            cwd,
+            packageName: name,
+            declaration: declared,
+            recordFile: pluginRecordFile(cwd, configFileOf(cwd, options)),
+          }),
+      },
+      { step: "build", run: () => addBuildStep(pluginName(), cwd) },
+      { step: "types", run: () => typesStep(options, context) },
+      { step: "load", run: () => loadsWithPlugin(pluginName(), cwd, options) },
+      {
+        step: "database",
+        run: async () => {
+          const done = await runDatabaseStep(pluginName(), options, context);
+          database = done.outcome;
+          return done;
+        },
+      },
+      {
+        step: "health",
+        run: async () => {
+          const health = await runHealthCheck({
+            cwd,
+            config: options.config,
+            pluginName: pluginName(),
+            database:
+              database === "left-to-build" ? "left-to-build" : "applied",
+            conflictingFiles: declared.conflictingFiles,
+          });
+          const failed = health.checks.filter(
+            each => each.outcome === "failed"
+          );
+          if (failed.length > 0) {
+            throw new HealthCheckFailed(
+              failed
+                .map(each => `${each.check}: ${each.detail ?? "failed"}`)
+                .join("; "),
+              health.checks
+            );
+          }
+          return {
+            outcome: "done",
+            detail: "passed",
+            health: health.checks,
+          };
+        },
+      },
+    ],
+    reinstall: async () =>
+      ran.install ? reinstall(cwd, context) : "not-needed",
+    installedPackages: () => installedPackages(planned.plan, cwd),
+  });
+  const done = outcome.applied.status === "done";
+  const applied: PluginAddApplied = {
+    ...outcome.applied,
+    differences: done ? differencesFromPlan(planned.plan, outcome.applied) : [],
+    next: done ? nextSteps(planned.plan) : [],
+    remove: done ? removeCommand(pluginName(), name, cwd) : null,
+  };
+  return { applied, exitCode: outcome.exitCode, error: outcome.error };
 }
 
 /**
  * Runs `nextly plugins add <given>`: refuses a saved site, reads, checks and
  * plans, prints the plan as text unless `--json` asked for the document, and,
- * without `--plan` or `--dry-run`, applies it.
+ * without `--plan` or `--dry-run`, applies it once approved.
  */
 export async function runAdd(
   given: string,
@@ -1040,27 +1445,60 @@ export async function runAdd(
   context: CommandContext,
   sources: AddSources = {}
 ): Promise<AddOutcome> {
-  const cwd = options.cwd ?? process.cwd();
+  // Absolute, so every path made from it names the project once, whatever
+  // `--cwd` was given as.
+  const cwd = resolve(options.cwd ?? process.cwd());
   // First: a plugin is added in code, so a run aimed at a site reads nothing.
   if (options.site !== undefined) throw pluginAddOnSite(options.site);
   const planOnly = options.plan === true || options.dryRun === true;
-  if (options.json === true && !planOnly) throw pluginAddJsonNeedsPlan(given);
 
+  // Under `--json` nothing is asked, by this command or by any it runs (the
+  // database step's consent to delete data is refused rather than asked).
+  if (options.json === true) setNonInteractive(true);
   context.logger.header("Add a plugin");
   const planned = await planAdd(given, cwd, options, sources);
-  if (options.json !== true) {
-    process.stdout.write(`${pluginAddPlanText(planned.plan).join("\n")}\n`);
+  const print = (lines: string[]) => {
+    if (options.json !== true) process.stdout.write(`${lines.join("\n")}\n`);
+  };
+  print(pluginAddPlanText(planned.plan));
+  if (planOnly) return { plan: planned.plan, exitCode: 0 };
+  let approval: boolean;
+  try {
+    approval = await approved(planned.plan, given, options);
+  } catch (error) {
+    // Refused for want of an approval: the plan still goes in the document.
+    if (!(error instanceof CliError)) throw error;
+    return { plan: planned.plan, exitCode: exitCodeOf(error), error };
   }
-  if (planOnly) return { plan: planned.plan };
+  if (!approval) {
+    print(["Not applied. Nothing was changed."]);
+    return { plan: planned.plan, exitCode: 0 };
+  }
 
-  await installStep(planned, cwd, options, context);
-  const name = planned.read.name;
-  const registered = await planRegistration(name, cwd, options);
-  const pluginName = registered.plugin.name;
-  await register(name, registered, cwd, options, context);
-  await addBuildStep(pluginName, cwd, context);
-  await finish(pluginName, options, context);
-  return { plan: planned.plan };
+  const { applied, exitCode, error } = await apply(
+    planned,
+    cwd,
+    options,
+    context
+  );
+  const plan = { ...planned.plan, applied };
+  print(pluginAddResultText(applied));
+  if (applied.status === "failed") {
+    // An error in the CLI's shape keeps its own code, after the result above
+    // said what was put back; any other failure is the apply's.
+    const failed =
+      error instanceof CliError
+        ? error
+        : pluginAddFailed({
+            name: planned.read.name,
+            step: applied.failedStep ?? "install",
+            reason: applied.reason ?? "it did not finish",
+            restored: applied.restored,
+            reinstalled: applied.reinstalled,
+          });
+    return { plan, exitCode: exitCodeOf(failed), error: failed };
+  }
+  return { plan, exitCode };
 }
 
 /**
@@ -1069,7 +1507,9 @@ export async function runAdd(
  */
 const REFUSALS: ReadonlySet<string> = new Set([
   "PLUGIN_ADD_ON_SITE",
-  "PLUGIN_ADD_JSON_NEEDS_PLAN",
+  "PLUGIN_ADD_NEEDS_APPROVAL",
+  "PLUGIN_DECLARATION_DISAGREES",
+  "PLUGIN_HAS_INSTALL_SCRIPT",
   "PLUGIN_DOES_NOT_FIT",
   "PLUGIN_NAME_UNREADABLE",
   "PLUGIN_NOT_A_NEXTLY_PLUGIN",
@@ -1100,10 +1540,18 @@ export async function addAction(
     quiet: globalOpts.quiet,
   };
   if (mode === "text") {
+    let outcome: AddOutcome | undefined;
     try {
-      await runAdd(pkg, resolved, context);
+      outcome = await runAdd(pkg, resolved, context);
     } catch (error) {
       exitWithError(context.logger, error, exitCodeOf(error));
+    }
+    if (outcome?.error !== undefined) {
+      exitWithError(context.logger, outcome.error, exitCodeOf(outcome.error));
+    }
+    // A run stopped part-way has put its files back and said so; it ends as interrupted.
+    if (outcome !== undefined && outcome.exitCode !== 0) {
+      await exitRun(outcome.exitCode);
     }
     return;
   }
@@ -1115,8 +1563,13 @@ export async function addAction(
     mode,
     run: async () => {
       try {
-        const { plan } = await runAdd(pkg, resolved, context);
-        return { exitCode: 0, result: plan };
+        const { plan, exitCode, error } = await runAdd(pkg, resolved, context);
+        // A failed apply still gives its plan and what it did, beside the error.
+        return {
+          exitCode,
+          result: plan,
+          ...(error === undefined ? {} : { errors: [error] }),
+        };
       } catch (error) {
         return { exitCode: exitCodeOf(error), result: null, errors: [error] };
       }

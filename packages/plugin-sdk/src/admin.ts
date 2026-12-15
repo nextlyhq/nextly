@@ -101,9 +101,18 @@ export type { DocumentCreateDialogProps } from "@nextlyhq/admin/kit/core";
  *   page also every field of `DocumentPanelSectionProps`.
  * - `DocumentTabProps`: a tab declared at an edit page's place
  *   (`kind: "tab"`): the place's `context` and `entry`, `setBadge` to show a
- *   count beside the tab's label, the document form's `control` to read what
- *   the author typed and write values the bar's Save stores, and
- *   `documentLock`. Handed on a saved entry, a new one and a Single alike.
+ *   count beside the tab's label, and `documentLock`. On the live document
+ *   the tab also holds the document form's `control`, to read what the
+ *   author typed and write values the bar's Save stores. While a past
+ *   version is on screen it holds a read-only view of that version's values
+ *   under `pastVersion.values` (empty while `pastVersion.loading` says the
+ *   version is still being read, or once `pastVersion.failed` says it could
+ *   not be), the lock held (`readOnly` and
+ *   `actionsDisabled` both `true`), and no `control`, so it neither reads
+ *   nor offers actions on the live form; the document hooks read that
+ *   version there too, and write nothing. A tab tells the two arms apart by
+ *   `"pastVersion" in props`. Handed on a saved entry, a new one and a
+ *   Single alike.
  *
  * All are drawn inside the document's editor, so `useDocumentLocale()` names
  * the language being edited — the one a replaced Unpublish acts on — and
@@ -432,6 +441,25 @@ export {
 export { DocumentLanguages } from "@nextlyhq/admin/kit/document";
 
 /**
+ * The site's environment for a full-window view's bar (@experimental), as
+ * the admin's top bar shows it: a view that hides the top bar draws
+ * `<EnvironmentBarMark />` in its own bar, after its back control and before
+ * the document's title, so a person editing the live site still sees "Live"
+ * there.
+ *
+ * On production it is the calm "Live" label, the site's own label for its
+ * environment beside it, and "HELD" while the site is held; it opens the
+ * environment's details. On local and staging the admin's strip above the
+ * window carries the environment, and this draws nothing, as the top bar's
+ * does. Drawn by the admin from the answer its strip asks for, so it asks
+ * for nothing itself.
+ *
+ * Experimental while the views that place it settle: it may come to take
+ * the bar's room into account.
+ */
+export { EnvironmentBarMark } from "@nextlyhq/admin/kit/document";
+
+/**
  * The rules `<DocumentSaveAndPublish />` reads its Save and Publish by
  * (@experimental), for a Save and Publish that store something other than
  * the document, so their states can't drift from the document's:
@@ -574,6 +602,32 @@ export type {
  * caller is mounted; outside a document view nothing asks.
  */
 export { useRevealField, type FieldReveal } from "@nextlyhq/admin/kit/document";
+
+/**
+ * Show the document's own form beside a document view's surface
+ * (@experimental). `useDocumentDetails()` answers `{ shown, show }`, or
+ * `null` where the editor gives the view no form body: `shown` is whether the
+ * address (`?view=details`) shows the form's body in place of the view's own
+ * surface, and `show(true | false, { tab })` moves between the two as a new
+ * history entry, never saving and never asking about unsaved work. Call it
+ * with `{ offer: true }` where the view offers the body to the author (where
+ * it draws the way to it): only then does a refused field's "Show me" open
+ * the body at the field.
+ * `<DocumentDetailsBody tabs={…} />` draws that body (its tabs, plugins'
+ * among them, and its fields) where the view places it; keep it drawn,
+ * hidden, while the surface shows, so the form keeps its place. `tabs` are
+ * the view's own place's tabs (`usePlaceTabs`), drawn after the form's in the
+ * same row; `unsaved` is the view's own field as it holds it, not yet in the
+ * form, which a tab in the body reads through `useDocumentViewUnsaved()` in
+ * place of the form's value (a preview worked out from the content).
+ */
+export {
+  DocumentDetailsBody,
+  useDocumentDetails,
+  useDocumentViewUnsaved,
+  type DocumentDetails,
+  type DocumentViewUnsaved,
+} from "@nextlyhq/admin/kit/document";
 
 /**
  * Edit this site's rich text from your own surface (@experimental).

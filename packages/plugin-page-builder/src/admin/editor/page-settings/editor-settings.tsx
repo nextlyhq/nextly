@@ -20,6 +20,7 @@ import {
 import {
   useDocumentIdentity,
   usePluginRoute,
+  type DocumentDetails,
 } from "@nextlyhq/plugin-sdk/admin";
 import { useMemo, useRef, type JSX } from "react";
 import {
@@ -40,7 +41,6 @@ import type { SettingsTab } from "../../settings/settings-words";
 import { RemountOnStyleReplay } from "../design/site-style-history";
 import { siteStyleStatus } from "../design/site-style-studios";
 import type { EditorView } from "../editor-view";
-import { ManageSetsContext } from "../header-footer/manage-sets";
 import {
   SiteSettingsDialog,
   type SettingsBreakpoints,
@@ -55,6 +55,7 @@ import { SettingsDialog } from "./settings-dialog";
 import { SettingsDoor, type SettingsDialogState } from "./settings-door";
 import { HeaderFooterMenu } from "./settings-general";
 import type { SettingsPlace } from "./settings-place";
+import { OpenInDetails } from "./settings-tab-request";
 import {
   sharePreview,
   type SharePreview,
@@ -194,6 +195,11 @@ export interface SettingsFor {
   control: Control<FieldValues>;
   /** Opens the document's form, as the ⋯ menu's "Open as form" does. */
   openAsForm?: (() => void) | undefined;
+  /**
+   * The page's Details, where the editor shows the page's fields as its
+   * second view: Page settings' doors open it instead of the dialog.
+   */
+  details?: DocumentDetails | null;
 }
 
 /**
@@ -204,10 +210,13 @@ export interface SettingsFor {
 function EditorSiteSettings({
   dialog,
   initialTab,
+  returnFocus,
   breakpoints,
 }: {
   dialog: SettingsDialogState;
   initialTab: SettingsTab;
+  /** Where focus goes back as it closes: what asked for it, or the shell's. */
+  returnFocus: () => HTMLElement | null;
   breakpoints: SettingsBreakpoints;
 }): JSX.Element {
   const site = usePluginRoute<SiteSettingsRead>({
@@ -220,7 +229,7 @@ function EditorSiteSettings({
     <SiteSettingsDialog
       open={dialog.open}
       onOpenChange={dialog.onOpenChange}
-      returnFocus={dialog.returnFocus}
+      returnFocus={returnFocus}
       site={site}
       breakpoints={breakpoints}
       initialTab={initialTab}
@@ -234,18 +243,6 @@ function EditorSiteSettings({
 type RenderSettings = NonNullable<
   React.ComponentProps<typeof BuilderShell>["renderSettings"]
 >;
-
-/**
- * The builder's own list of header & footers: the Pages panel, opened at
- * its Header & footer group. Where a page's "Manage headers & footers"
- * goes, from Page settings and from the right panel alike.
- */
-export function openBuilderSets(
-  view: Pick<EditorView, "requestPanel" | "pages">
-): void {
-  view.requestPanel("pages");
-  view.pages.revealSets();
-}
 
 /**
  * The shell's Settings dialog: the site's Settings for the rail's gear (its
@@ -276,14 +273,13 @@ export function useEditorSettings(
   const settingsKey = pages.settingsRequest?.count ?? 0;
   const { title, seo, address: savedAddress } = page;
   const { kind, fieldName, control } = of;
+  // A page with Details opens it in Page settings' place; anything else
+  // keeps its dialog.
+  const details = kind === "page" ? (of.details ?? null) : null;
   // Read when pressed, so the function below need not change with them.
   const saveBreakpoints = useLatestCallback(view.saveBreakpoints);
   const refreshSiteStyle = useLatestCallback(view.refreshSiteStyle);
   const openAsForm = useLatestOptionalCallback(of.openAsForm);
-  // The page's header & footer menu's "Manage headers & footers", and the
-  // site default line: Settings closes itself first, as it may be left (it
-  // asks over an unsaved draft); then the Pages panel opens on its sets.
-  const manageSets = useLatestCallback(() => openBuilderSets(view));
   // The page's header & footer choice, followed for as long as the page is
   // open here rather than while one of its menus is drawn.
   usePageChoiceFollowed(control, hasPageLayout && kind === "page");
@@ -295,17 +291,21 @@ export function useEditorSettings(
     (): RenderSettings =>
       // Remounted when a style change is undone or redone, as every surface
       // showing the site's style is, so its breakpoints show the set
-      // replayed. Drawn afresh for each request to open it (the right
+      // replayed; kept through a discard of design changes, which touches
+      // no screen size, so its drafts survive one made from inside it (its
+      // Fonts tab, which does show design values, remounts on its own).
+      // Drawn afresh for each request to open it (the right
       // panel's "All page settings…", a Pages row's "Settings"), so it opens
       // on the page's own first tab, whichever tab it was left on.
       dialog => (
         <SettingsDoor
           dialog={dialog}
-          site={initialTab => (
-            <RemountOnStyleReplay>
+          site={(initialTab, returnFocus) => (
+            <RemountOnStyleReplay keepOnRewrite>
               <EditorSiteSettings
                 dialog={dialog}
                 initialTab={initialTab}
+                returnFocus={returnFocus}
                 breakpoints={{
                   value: breakpoints,
                   onSave: saveBreakpoints,
@@ -315,9 +315,15 @@ export function useEditorSettings(
               />
             </RemountOnStyleReplay>
           )}
-          page={open => (
-            <RemountOnStyleReplay>
-              <ManageSetsContext.Provider value={manageSets}>
+          page={open =>
+            details !== null ? (
+              <OpenInDetails
+                open={open}
+                close={() => dialog.onOpenChange(false)}
+                details={details}
+              />
+            ) : (
+              <RemountOnStyleReplay keepOnRewrite>
                 <SettingsDialog
                   key={settingsKey}
                   {...dialog}
@@ -348,13 +354,12 @@ export function useEditorSettings(
                   }
                   address={address}
                 />
-              </ManageSetsContext.Provider>
-            </RemountOnStyleReplay>
-          )}
+              </RemountOnStyleReplay>
+            )
+          }
         />
       ),
     [
-      manageSets,
       settingsKey,
       kind,
       title,
@@ -374,6 +379,7 @@ export function useEditorSettings(
       siteStylePending,
       siteStyleError,
       refreshSiteStyle,
+      details,
     ]
   );
 }

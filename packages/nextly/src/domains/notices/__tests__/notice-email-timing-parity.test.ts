@@ -21,6 +21,7 @@ import { API_KEY_EXPIRY_NOTICE } from "../../auth/api-key-expiry-notice";
 import { INVITE_ACCEPTED_NOTICE } from "../../auth/invite-accepted-notice";
 import { DOCUMENT_TAKEOVER_NOTICE } from "../../document-lock/takeover-notice";
 import { EMAIL_NOT_SENDING_NOTICE } from "../../email/email-not-sending";
+import { TRANSLATION_OUT_OF_DATE_NOTICE } from "../../i18n/translation-out-of-date-notice";
 import { JOB_FAILED_NOTICE } from "../../jobs/job-failed-notice";
 import type { JobContext } from "../../jobs/job-registry";
 import { JOBS_TABLE } from "../../jobs/jobs-table";
@@ -88,6 +89,7 @@ const CORE_KINDS: NoticeKind<unknown>[] = [
   INVITE_ACCEPTED_NOTICE,
   DOCUMENT_TAKEOVER_NOTICE,
   EMAIL_NOT_SENDING_NOTICE,
+  TRANSLATION_OUT_OF_DATE_NOTICE,
   ...WORKFLOW_NOTICE_KINDS,
 ] as NoticeKind<unknown>[];
 
@@ -146,6 +148,11 @@ const RECORDED_DATA: Record<string, unknown> = {
   [INVITE_ACCEPTED_NOTICE.key]: {},
   [DOCUMENT_TAKEOVER_NOTICE.key]: { actor: null },
   [EMAIL_NOT_SENDING_NOTICE.key]: { band: "some", since: NOW.toISOString() },
+  [TRANSLATION_OUT_OF_DATE_NOTICE.key]: {
+    locale: "ur",
+    source: "en",
+    behind: "d1",
+  },
 };
 
 /** The workflow trigger that tells a person each workflow kind. */
@@ -496,7 +503,7 @@ describe("a kind's email timing, as the settings say it and as the email goes", 
     expect(await queued(never)).toEqual([]);
   });
 
-  it("covers every timing among core's kinds but daily, which none uses yet", async () => {
+  it("covers every timing among core's kinds", async () => {
     const timings = new Set(
       (
         await new NoticeSettings(emptySettings).list(
@@ -507,6 +514,8 @@ describe("a kind's email timing, as the settings say it and as the email goes", 
         )
       ).map(setting => setting.emailTiming)
     );
-    expect(timings).toEqual(new Set([null, "immediate", "ifUnread", "hourly"]));
+    expect(timings).toEqual(
+      new Set([null, "immediate", "ifUnread", "hourly", "daily"])
+    );
   });
 });

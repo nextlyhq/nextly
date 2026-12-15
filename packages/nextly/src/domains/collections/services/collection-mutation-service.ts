@@ -164,6 +164,7 @@ import {
 import { detachData } from "../../../shared/lib/detach";
 import {
   hookChangedWholeNumberIssues,
+  isRequired,
   validateEntryData,
   type EntryWriteContext,
   type ValidationIssue,
@@ -343,7 +344,10 @@ import {
 } from "../../i18n/localization-source";
 import { COMPANION_DEFAULT_STATUS } from "../../i18n/migration/generate-up";
 import { reachesLocalizedFieldGroup } from "../../i18n/per-language-fields";
-import { publishesPerLanguage } from "../../i18n/per-language-storage";
+import {
+  publishesPerLanguage,
+  storesPerLanguage,
+} from "../../i18n/per-language-storage";
 import type { SuggestionAcceptance } from "../../i18n/pipeline/acceptance";
 import {
   forgetDocumentSuggestions,
@@ -366,6 +370,9 @@ import {
   ownRevisionOf,
   recordUnrecordedBehind,
   recordWrittenValues,
+  settleAfterCommit,
+  settleLanguagesPutLive,
+  settleTranslationsTogether,
   translationProvenancePresent,
 } from "../../i18n/provenance/record-provenance";
 import {
@@ -676,6 +683,12 @@ import {
   generateSlug,
 } from "./collection-utils";
 import type { SourceReadCopy } from "./copied-from";
+import { declaresUniqueTitleIndex } from "./declared-collection-fields";
+import {
+  addressSourceOnSave,
+  createWaitsForAddress,
+  namingText,
+} from "./draft-address";
 import {
   entryStillReferenced,
   referrersHolding,
@@ -1959,6 +1972,40 @@ function refuseIfWentLive(live: {
     reason: "state",
     message:
       "This entry was published while your changes were being saved. Save them again.",
+  });
+}
+
+/** `data` without its `slug`: the write as its caller sent it, where the server made the address. */
+function withoutSlug(data: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(data).filter(([key]) => key !== "slug")
+  );
+}
+
+/**
+ * Refuse a save that made an entry's address from its title because the entry
+ * had none when the save read it ({@link addressSourceOnSave}), where the row,
+ * read again under the save's lock, has an address now: another save gave it
+ * one in between, and a stored address never follows the title. Saved again,
+ * the save keeps that address. A save that names an address itself is its
+ * own, and is not refused here.
+ */
+function refuseIfAddressCameSince(args: {
+  readBefore: Record<string, unknown>;
+  locked: Record<string, unknown> | undefined;
+  sentSlug: unknown;
+  writtenSlug: unknown;
+}): void {
+  const madeHere =
+    args.readBefore.slug === null &&
+    typeof args.writtenSlug === "string" &&
+    !(typeof args.sentSlug === "string" && args.sentSlug.trim() !== "");
+  if (!madeHere || args.locked === undefined) return;
+  if (args.locked.slug === null || args.locked.slug === undefined) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message:
+      "This entry was given an address while your changes were being saved. Save them again.",
   });
 }
 
@@ -9687,7 +9734,17 @@ export class CollectionMutationService extends BaseService {
    * defineCollection injects a required, unique `slug` and a NOT NULL `title`
    * into every collection. When the caller omits them we derive them here: the
    * slug from the title (or name, or a unique fallback token), the title from
-   * the name or the slug.
+   * the name, or else the slug.
+   *
+   * Where the collection has Draft/Published (`keepsEmptyTitle`, from
+   * {@link keepsEmptyTitle}), an empty title stays empty (stored as `""`)
+   * rather than taking the slug: the slug's fallback is a generated token that
+   * names nothing, and a draft may wait for its title, as for any required
+   * field, until it is published, which refuses an empty title by its
+   * `required` rule. Screens call such an entry "Untitled". Such a draft,
+   * with no name either and no address of its own, is stored with no address
+   * (`slug` NULL, by {@link slugOrNone}) rather than a generated one that names
+   * nothing: it takes one from its first title ({@link addressFromTitleOnSave}).
    *
    * A GENERATED slug is deduped so a repeated title auto-increments (`hello`,
    * `hello-2`, …) — the WordPress/Ghost convention. An EXPLICITLY provided slug
@@ -9703,7 +9760,10 @@ export class CollectionMutationService extends BaseService {
   private async applyGeneratedSlugAndTitle(
     finalData: Record<string, unknown>,
     isSlugTaken: (slug: string) => Promise<boolean>,
-    collectionName: string
+    collectionName: string,
+    keepsEmptyTitle: boolean,
+    /** Whether an untitled draft waits for its address ({@link waitsForAddress}). */
+    waitsForAddress: boolean
   ): Promise<void> {
     const provided =
       typeof finalData.slug === "string" && finalData.slug.trim() !== "";
@@ -9725,23 +9785,204 @@ export class CollectionMutationService extends BaseService {
       finalData.slug =
         sanitized !== ""
           ? sanitized
-          : await this.deriveSlug(finalData, isSlugTaken, collectionName);
+          : await this.slugOrNone(
+              finalData,
+              isSlugTaken,
+              collectionName,
+              waitsForAddress
+            );
     } else {
-      finalData.slug = await this.deriveSlug(
+      finalData.slug = await this.slugOrNone(
         finalData,
         isSlugTaken,
-        collectionName
+        collectionName,
+        waitsForAddress
       );
     }
 
-    // The `title` column is NOT NULL: fall back to the name, then the slug.
+    // The `title` column is NOT NULL: fall back to the name, then the slug,
+    // except in a collection with drafts, where an empty title is stored as
+    // `""` and left to publishing to refuse.
     if (typeof finalData.title !== "string" || finalData.title.trim() === "") {
       const nameValue = finalData.name;
       finalData.title =
         typeof nameValue === "string" && nameValue.trim()
           ? nameValue.trim()
-          : finalData.slug;
+          : keepsEmptyTitle
+            ? ""
+            : finalData.slug;
     }
+  }
+
+  /**
+   * Whether a create stores an empty title empty rather than filling it from
+   * the slug (`applyGeneratedSlugAndTitle`): where the collection has
+   * Draft/Published, so publishing refuses the empty title, and its title is
+   * not unique, by its field or by a unique index the configuration declares
+   * (`declaresUniqueTitleIndex`), where every untitled draft would hold the
+   * same `""`.
+   */
+  private keepsEmptyTitle(
+    // The registry row as each create path holds it, typed or not.
+    collection: unknown,
+    fields: readonly { name?: unknown; unique?: unknown }[],
+    collectionName: string
+  ): boolean {
+    const row = typeof collection === "object" ? collection : null;
+    return (
+      this.keepsStatus(row) &&
+      !fields.some(field => field.name === "title" && field.unique === true) &&
+      !declaresUniqueTitleIndex(collectionName)
+    );
+  }
+
+  /**
+   * Whether an untitled draft of this collection is stored with no address
+   * until its first title: it keeps such a draft's title empty
+   * ({@link keepsEmptyTitle}), its title is required (so publishing always
+   * has a title to make the address from), and its address is a field of its own row,
+   * which a collection with Draft/Published stores in a nullable column (its
+   * required fields' columns are nullable there). A collection built in the
+   * Schema Builder has the system `slug` column instead, NOT NULL whatever
+   * its status, and a slug kept per language lives in its translations, so
+   * both keep a generated address.
+   */
+  private waitsForAddress(
+    collection: unknown,
+    fields: readonly {
+      name?: unknown;
+      type?: unknown;
+      unique?: unknown;
+      localized?: unknown;
+    }[],
+    collectionName: string
+  ): boolean {
+    const localized =
+      typeof collection === "object" &&
+      collection !== null &&
+      "localized" in collection &&
+      collection.localized === true;
+    return (
+      this.keepsEmptyTitle(collection, fields, collectionName) &&
+      // Publishing needs the title, so the publish that would need the
+      // address always has a title to make it from. Where the title is
+      // optional, an untitled entry gets its generated address at once.
+      fields.some(
+        field =>
+          field.name === "title" &&
+          isRequired(field as Parameters<typeof isRequired>[0])
+      ) &&
+      fields.some(
+        field =>
+          field.name === "slug" &&
+          !isFieldLocalized(
+            field as Parameters<typeof isFieldLocalized>[0],
+            localized
+          )
+      )
+    );
+  }
+
+  /**
+   * The address a create without one of its own stores: none (`null`) for a
+   * draft with no title or name where the collection waits for it
+   * ({@link waitsForAddress}, {@link createWaitsForAddress}), so the draft
+   * takes its address from its first title rather than keeping a generated
+   * one; otherwise one made by {@link deriveSlug}.
+   */
+  private async slugOrNone(
+    finalData: Record<string, unknown>,
+    isSlugTaken: (slug: string) => Promise<boolean>,
+    collectionName: string,
+    waitsForAddress: boolean
+  ): Promise<string | null> {
+    return createWaitsForAddress(finalData, waitsForAddress)
+      ? null
+      : this.deriveSlug(finalData, isSlugTaken, collectionName);
+  }
+
+  /**
+   * A save of an entry stored with no address (a draft saved untitled, see
+   * {@link slugOrNone}) gives it one made from its title, or its name, once
+   * it has one, by the usual rule and unique like any made address. Where the
+   * save names an address itself, or the entry already has one, nothing
+   * changes: a stored address is never re-derived, so one a person typed, and
+   * every one an entry has had while live, stays ({@link addressSourceOnSave}).
+   * Mutates `data`, and answers whether it gave it an address.
+   */
+  private async addressFromTitleOnSave(args: {
+    data: Record<string, unknown>;
+    stored: Record<string, unknown>;
+    collection: unknown;
+    collectionName: string;
+    isSlugTaken: (slug: string) => Promise<boolean>;
+    /**
+     * Where the save's own validation has already run (the pass after the
+     * hooks), how to judge the address made here by the field's rules
+     * (pattern, length, its own `validate`) before it is stored, as a value
+     * the save sent would have been.
+     */
+    judge?: Omit<EntryValidationArgs, "data">;
+    /**
+     * Where the field rules have already judged the save (the pass after the
+     * hooks), whether they admit this writer the address made here, asked
+     * through the same field-access path as a value the save sent.
+     */
+    admits?: (slug: string, data: Record<string, unknown>) => Promise<boolean>;
+  }): Promise<boolean> {
+    const source = addressSourceOnSave({
+      keepsStatus: this.keepsStatus(
+        typeof args.collection === "object" ? args.collection : null
+      ),
+      stored: args.stored,
+      sent: args.data,
+      publishing: args.data.status === "published",
+    });
+    if (source === undefined) return false;
+    // Stored by the collection's own rule, as a sent address is: a path the
+    // collection cannot store (one reserved for the site) is refused here.
+    const slug = this.slugAsStored(
+      args.collectionName,
+      await this.deriveSlug(source, args.isSlugTaken, args.collectionName),
+      true
+    );
+    if (args.admits !== undefined && !(await args.admits(slug, args.data))) {
+      return false;
+    }
+    if (args.judge !== undefined) {
+      // Only the address is judged, with the whole save beside it, so a
+      // validator reading a sibling (the title) sees what the save holds.
+      await this.assertEntryValid({
+        ...args.judge,
+        fields: args.judge.fields.filter(field => field.name === "slug"),
+        data: { ...args.data, slug },
+      });
+    }
+    args.data.slug = slug;
+    return true;
+  }
+
+  /**
+   * Whether the field rules admit this writer `slug` as the entry's address,
+   * asked through the same path that judges a save's own values
+   * (`keepDeniedFieldsAtStored`): a rule that denies it keeps the stored
+   * value in its place. A save that overrides access is admitted.
+   */
+  private async slugAdmitted(
+    slug: string,
+    /** The save as it stands, so a rule reading a sibling reads what it holds. */
+    data: Record<string, unknown>,
+    args: Omit<
+      Parameters<CollectionMutationService["keepDeniedFieldsAtStored"]>[0],
+      "data"
+    >
+  ): Promise<boolean> {
+    if (args.params.overrideAccess === true) return true;
+    // A copy of the whole save with the address in it, so the rules judge it
+    // as they judge a sent one, and the save itself is not touched.
+    const probe: Record<string, unknown> = { ...detachData(data), slug };
+    await this.keepDeniedFieldsAtStored({ ...args, data: probe });
+    return probe.slug === slug;
   }
 
   /**
@@ -9759,9 +10000,11 @@ export class CollectionMutationService extends BaseService {
     collectionName: string
   ): Promise<string> {
     const options = collectionDbOptions(collectionName);
-    const titleValue = finalData.title ?? finalData.name ?? "";
+    // The first of title and name that holds text: an empty title (a draft
+    // saved without one) does not hide a name the entry has.
+    const titleValue = namingText(finalData);
     const derived =
-      typeof titleValue === "string" && titleValue.trim()
+      titleValue !== undefined
         ? slugify(titleValue, {
             letters: options.slugLetters === "latin" ? "latin" : "any",
             fallback: options.slugFallback,
@@ -9788,7 +10031,16 @@ export class CollectionMutationService extends BaseService {
   private async reSanitizeSlug(
     finalData: Record<string, unknown>,
     isSlugTaken: (slug: string) => Promise<boolean>,
-    collectionName: string
+    collectionName: string,
+    /** Whether an untitled draft waits for its address ({@link waitsForAddress}). */
+    waitsForAddress: boolean,
+    /**
+     * Where the create's validation has already run, how to judge an address
+     * made here for an entry that had none (a hook gave it its first title)
+     * by the address field's own rules, as a value the create sent would
+     * have been.
+     */
+    judge?: Omit<EntryValidationArgs, "data">
   ): Promise<void> {
     // Respect an ABSENT slug. Field-level write access deletes the key when it
     // denies the write, so `undefined` means "stripped by access" (or never
@@ -9808,10 +10060,32 @@ export class CollectionMutationService extends BaseService {
       typeof current === "string"
         ? this.slugAsStored(collectionName, current, true)
         : "";
-    finalData.slug =
-      sanitized !== ""
-        ? sanitized
-        : await this.deriveSlug(finalData, isSlugTaken, collectionName);
+    if (sanitized !== "") {
+      finalData.slug = sanitized;
+      return;
+    }
+    const derived = await this.slugOrNone(
+      finalData,
+      isSlugTaken,
+      collectionName,
+      waitsForAddress
+    );
+    // Stored by the collection's own rule, as a sent address is: a path the
+    // collection cannot store (one reserved for the site) is refused here.
+    const made =
+      derived === null
+        ? null
+        : this.slugAsStored(collectionName, derived, true);
+    if (current === null && made !== null && judge !== undefined) {
+      // Only the address is judged, with the whole create beside it.
+      await this.assertEntryValid({
+        ...judge,
+        draft: true,
+        fields: judge.fields.filter(field => field.name === "slug"),
+        data: { ...finalData, slug: made },
+      });
+    }
+    finalData.slug = made;
   }
 
   /**
@@ -9903,12 +10177,17 @@ export class CollectionMutationService extends BaseService {
     sharedContext: Record<string, unknown>;
     requestFacts: ReturnType<typeof resolveRequestFacts>;
     isSlugTaken: (slug: string) => Promise<boolean>;
+    /** Whether an empty title is stored empty (`keepsEmptyTitle`). */
+    keepsEmptyTitle: boolean;
+    /** Whether an untitled draft waits for its address (`waitsForAddress`). */
+    waitsForAddress: boolean;
   }): Promise<{
     data: Record<string, unknown>;
     defaults: Record<string, unknown>;
   }> {
     const { params, body, fields, storedHooks } = args;
     const { sharedContext, requestFacts, isSlugTaken } = args;
+    const { keepsEmptyTitle, waitsForAddress } = args;
     // Execute beforeOperation hooks FIRST (before operation-specific hooks)
     // Can modify operation arguments or throw to abort
     // Declared defaults are seeded before the first hook phase, so every hook
@@ -10062,7 +10341,9 @@ export class CollectionMutationService extends BaseService {
     await this.applyGeneratedSlugAndTitle(
       finalData,
       isSlugTaken,
-      params.collectionName
+      params.collectionName,
+      keepsEmptyTitle,
+      waitsForAddress
     );
 
     // Field-level access: fields the caller may not create are stripped
@@ -10261,6 +10542,18 @@ export class CollectionMutationService extends BaseService {
 
       const isSlugTaken = (slug: string) =>
         this.checkFieldUniqueness(params.collectionName, "slug", slug);
+      // Whether an untitled draft keeps its title empty, and whether it waits
+      // for its address: read once for generation and each later re-sanitize.
+      const keepsEmptyTitle = this.keepsEmptyTitle(
+        collection,
+        fields,
+        params.collectionName
+      );
+      const waitsForAddress = this.waitsForAddress(
+        collection,
+        fields,
+        params.collectionName
+      );
       // The definition the kept data was made for.
       const madeFor = await tries.once("definition", () =>
         loadedRegistryRowOf(collection)
@@ -10276,6 +10569,8 @@ export class CollectionMutationService extends BaseService {
             sharedContext,
             requestFacts,
             isSlugTaken,
+            keepsEmptyTitle,
+            waitsForAddress,
           })
       );
       // Kept data, with its defaults as the definition has them now.
@@ -10287,7 +10582,12 @@ export class CollectionMutationService extends BaseService {
 
       // A beforeValidate hook can set `slug` after generation ran; re-sanitize
       // so the validated and stored value stays URL-safe.
-      await this.reSanitizeSlug(finalData, isSlugTaken, params.collectionName);
+      await this.reSanitizeSlug(
+        finalData,
+        isSlugTaken,
+        params.collectionName,
+        waitsForAddress
+      );
 
       // A new entry is a draft unless the create names `published`: its
       // required fields may wait for publishing (`writeKeepsDraft`).
@@ -10366,8 +10666,15 @@ export class CollectionMutationService extends BaseService {
       }
 
       // A beforeChange hook runs after validation and can also set `slug`;
-      // re-sanitize once more so the stored value stays URL-safe.
-      await this.reSanitizeSlug(finalData, isSlugTaken, params.collectionName);
+      // re-sanitize once more so the stored value stays URL-safe. An address
+      // made here, from a title the hook gave, is judged as a sent one is.
+      await this.reSanitizeSlug(
+        finalData,
+        isSlugTaken,
+        params.collectionName,
+        waitsForAddress,
+        createValidation
+      );
 
       // After every hook: a status the workflow cannot place is refused before anything is
       // stored, trusted code included.
@@ -11322,6 +11629,22 @@ export class CollectionMutationService extends BaseService {
     const moved = new Map<string, string | null>();
     for (const [locale, prior] of priorStatuses) {
       if (prior !== args.status) moved.set(locale, prior);
+    }
+    // Each language a publish puts live may leave others behind, even where no
+    // text moved with it: its translators hear of it once this commits. A
+    // takedown puts nothing live, so it tells nobody.
+    if (args.status === "published") {
+      for (const locale of moved.keys()) {
+        await settleAfterCommit({
+          document: {
+            scopeKind: "collection",
+            scopeSlug: args.collectionName,
+            entryId: args.entryId,
+          },
+          locale,
+          changedBy: args.savedBy,
+        });
+      }
     }
     return moved;
   }
@@ -13231,6 +13554,16 @@ export class CollectionMutationService extends BaseService {
               });
             }
           }
+          // Each language this publish puts live may leave others behind, even where no
+          // text moved with it (a document published only now): its translators hear of it
+          // once this commits. A language already live is not one it put live.
+          await this.settleAllLocalesPutLive(params, {
+            publishes,
+            perLanguage: companionPublishable,
+            companion,
+            lockedRow,
+            priorCompanionStatuses,
+          });
           // Every language's version, after the moves above: what a caller
           // of a publish or takedown of every language holds next.
           allLocalesVersion = await documentVersionOn(tx, {
@@ -15034,6 +15367,75 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * Settle the translation items of each language a publish or takedown of every language put
+   * live, once it commits (`settleLanguagesPutLive`): by each language's own status where each
+   * keeps one, else by the entry's.
+   */
+  private async settleAllLocalesPutLive(
+    params: AllLocalesLifecycleParams,
+    state: {
+      publishes: boolean;
+      perLanguage: boolean;
+      companion: unknown;
+      lockedRow: Record<string, unknown>;
+      priorCompanionStatuses: ReadonlyMap<string, string | null>;
+    }
+  ): Promise<void> {
+    await settleLanguagesPutLive({
+      document: {
+        scopeKind: "collection",
+        scopeSlug: params.collectionName,
+        entryId: params.entryId,
+      },
+      changedBy: actorForWrite(params.actor, params.user),
+      publishes: state.publishes,
+      ownsStatus:
+        Boolean(state.companion) && state.perLanguage ? "language" : "document",
+      priorMainStatus: state.lockedRow.status,
+      priorStatuses: state.priorCompanionStatuses,
+      only: params.parts === undefined ? undefined : [...params.parts.locales],
+    });
+  }
+
+  /**
+   * Settle the translation items of every language of an entry kept per language but published
+   * as one document, once a save that publishes it commits: every language goes live with it,
+   * text or none. A save held as a draft, a takedown, or one naming no status puts nothing live,
+   * and one re-publishing what was live already puts nothing new live.
+   */
+  private async settleDocumentPutLive(
+    params: {
+      collectionName: string;
+      entryId: string;
+      actor?: RequestActor;
+      user?: Parameters<typeof actorForWrite>[1];
+    },
+    state: {
+      collection: { localized?: unknown; status?: unknown } | null | undefined;
+      held: boolean;
+      status: unknown;
+      lockedRow: unknown;
+    }
+  ): Promise<void> {
+    await settleLanguagesPutLive({
+      document: {
+        scopeKind: "collection",
+        scopeSlug: params.collectionName,
+        entryId: params.entryId,
+      },
+      changedBy: actorForWrite(params.actor, params.user),
+      publishes:
+        storesPerLanguage(state.collection) &&
+        !publishesPerLanguage(state.collection) &&
+        !state.held &&
+        state.status === "published",
+      ownsStatus: "document",
+      priorMainStatus: (state.lockedRow as { status?: unknown } | undefined)
+        ?.status,
+    });
+  }
+
+  /**
    * Publish ALL languages of an entry at once, each language's pending
    * change with it. The result reports what the publish
    * did to each configured language (`languages`).
@@ -15044,8 +15446,12 @@ export class CollectionMutationService extends BaseService {
   async publishAllLocales(
     params: AllLocalesLifecycleParams
   ): Promise<CollectionServiceResult> {
-    return this.inWriteTries(tries =>
-      this.setLifecycleAllLocales(PUBLISH_ALL_LOCALES, params, tries)
+    // Every language it puts live, and each held draft it promotes, is settled in one pass for
+    // the translators once it commits, rather than one pass per language.
+    return settleTranslationsTogether(() =>
+      this.inWriteTries(tries =>
+        this.setLifecycleAllLocales(PUBLISH_ALL_LOCALES, params, tries)
+      )
     );
   }
 
@@ -18732,9 +19138,13 @@ export class CollectionMutationService extends BaseService {
         body,
         locale: rawParams.locale,
       },
+      // A save to every language settles every language it puts live in one pass for the
+      // translators once it commits, rather than one pass per language.
       () =>
-        this.inWriteTries(tries =>
-          this.updateEntryInParts(rawParams, body, depth, tries)
+        settleTranslationsTogether(() =>
+          this.inWriteTries(tries =>
+            this.updateEntryInParts(rawParams, body, depth, tries)
+          )
         )
     );
   }
@@ -19417,6 +19827,21 @@ export class CollectionMutationService extends BaseService {
       // another writer's pending change is judged against what it sent.
       const sent = finalData;
       const sentBeforeRules = await tries.once("sent", () => detachData(sent));
+      // An entry stored with no address (a draft saved untitled) takes one
+      // from its first title. Made before the field rules judge the save, as
+      // a create's address is, so they judge it like any value of the save. A
+      // status-only write stays one: its publish is given the address below.
+      const isSlugTaken = (slug: string) =>
+        this.checkFieldUniqueness(params.collectionName, "slug", slug);
+      if (!statusOnly) {
+        await this.addressFromTitleOnSave({
+          data: sent,
+          stored: existingEntry as Record<string, unknown>,
+          collection,
+          collectionName: params.collectionName,
+          isSlugTaken,
+        });
+      }
       // Judged once however often the update is made: what it took out or kept
       // is in the data kept after it, below.
       const { storedPaths, storedValues } = await tries.once(
@@ -19627,6 +20052,39 @@ export class CollectionMutationService extends BaseService {
             locale: params.locale,
           }));
         if (editDenied) return editDenied;
+      }
+
+      // A title the hooks gave an entry with no address makes its address
+      // too, and a save that publishes such an entry gives it one: nothing
+      // goes live without an address. Made after the status-only check, so a
+      // status-only publish stays one, and only where the field rules admit
+      // this writer the address (`slugAdmitted`).
+      if (!statusOnly || finalData.status === "published") {
+        await this.addressFromTitleOnSave({
+          data: finalData,
+          stored: existingEntry as Record<string, unknown>,
+          collection,
+          collectionName: params.collectionName,
+          isSlugTaken,
+          admits: (slug, data) =>
+            this.slugAdmitted(slug, data, {
+              storedId: String(existingEntry.id),
+              collectionName: params.collectionName,
+              stored: storedForAccess,
+              tableName,
+              fields,
+              params,
+            }),
+          judge: {
+            fields,
+            collectionName: params.collectionName,
+            mode: "update",
+            user: params.user,
+            reader: params,
+            id: params.entryId,
+            draft: true,
+          },
+        });
       }
 
       // Many-to-many field defs drive both the extraction inside shapeWriteParts
@@ -20193,6 +20651,15 @@ export class CollectionMutationService extends BaseService {
             .from(schema)
             .where(eq(schema.id, params.entryId))
             .limit(1);
+          // An address made from the title because the entry had none, where
+          // another save has given it one since: the save is made again
+          // rather than moving that address.
+          refuseIfAddressCameSince({
+            readBefore: existingEntry as Record<string, unknown>,
+            locked: preUpdateRow as Record<string, unknown> | undefined,
+            sentSlug: sentBeforeRules.slug,
+            writtenSlug: finalData.slug,
+          });
           // Each filter that judged the write, matched again on the row as it
           // is locked, so a write that moved the entry out of one since it was
           // judged above changes nothing.
@@ -21047,6 +21514,15 @@ export class CollectionMutationService extends BaseService {
               savedBy: actorForWrite(params.actor, params.user),
             });
           }
+          // An entry whose values are kept per language but which publishes as one document, by
+          // a save naming its status: every language goes live with it, text or none, and its
+          // translators are told once this commits.
+          await this.settleDocumentPutLive(params, {
+            collection,
+            held: storeAsWorkingDraft,
+            status: intendedStatus,
+            lockedRow: preUpdateRow,
+          });
 
           // Component field data to its comp_{slug} tables and the
           // many-to-many junction rows, inside the transaction so a failure in
@@ -24898,10 +25374,24 @@ export class CollectionMutationService extends BaseService {
         );
         return existing != null;
       };
+      // Whether an untitled draft keeps its title empty, and whether it waits
+      // for its address: read once for generation and each later re-sanitize.
+      const keepsEmptyTitle = this.keepsEmptyTitle(
+        collection,
+        fields,
+        params.collectionName
+      );
+      const waitsForAddress = this.waitsForAddress(
+        collection,
+        fields,
+        params.collectionName
+      );
       await this.applyGeneratedSlugAndTitle(
         finalData,
         isSlugTaken,
-        params.collectionName
+        params.collectionName,
+        keepsEmptyTitle,
+        waitsForAddress
       );
 
       // Field-level write access: fields the caller may not create are
@@ -24941,7 +25431,8 @@ export class CollectionMutationService extends BaseService {
         await this.reSanitizeSlug(
           finalData,
           isSlugTaken,
-          params.collectionName
+          params.collectionName,
+          waitsForAddress
         );
       }
 
@@ -25010,8 +25501,15 @@ export class CollectionMutationService extends BaseService {
       // A beforeChange hook can also set `slug`, so re-sanitize before
       // storage. Outside the hooks' gate: a write that skips hooks still
       // stores only a slug its collection can hold, since an early pass
-      // leaves an unstorable slug path as given for this one to refuse.
-      await this.reSanitizeSlug(finalData, isSlugTaken, params.collectionName);
+      // leaves an unstorable slug path as given for this one to refuse. An
+      // address made here, from a title a hook gave, is judged as a sent one is.
+      await this.reSanitizeSlug(
+        finalData,
+        isSlugTaken,
+        params.collectionName,
+        waitsForAddress,
+        createValidation
+      );
 
       // After every hook: a status the workflow cannot place is refused before anything is
       // stored, trusted code included.
@@ -27510,21 +28008,43 @@ export class CollectionMutationService extends BaseService {
       // and every denied value inside a container kept as the row holds it.
       // The save as sent, before the rules keep a denied value at the row's.
       const sentBeforeRules = detachData(finalData);
+      // An entry stored with no address (a draft saved untitled) takes one
+      // from its first title, before the field rules judge the save, as on
+      // the plain update. Checked on the transaction, which sees its own
+      // pending rows.
+      const isSlugTaken = async (slug: string) =>
+        (await tx.selectOne<Record<string, unknown>>(tableName, {
+          where: this.whereEq("slug", slug),
+        })) != null;
+      // A write its gate judged as a publish or an unpublish stays one: its
+      // publish is given the address after the edit check below.
+      if (rowAllowed === undefined) {
+        await this.addressFromTitleOnSave({
+          data: finalData,
+          stored: existingEntry,
+          collection,
+          collectionName: params.collectionName,
+          isSlugTaken,
+        });
+      }
+      // What the field rules read the row as, for this pass and the address
+      // made after the hooks.
+      const storedForAccess = await this.storedForCarryForward({
+        row: existingEntry,
+        fields,
+        tableName,
+        collectionName: params.collectionName,
+        entryId,
+        // A transactional update writes the default language.
+        tx,
+        overrideAccess: params.overrideAccess,
+      });
       const { storedPaths, storedValues } = await this.keepDeniedFieldsAtStored(
         {
           data: finalData,
           storedId: String(existingEntry.id),
           collectionName: params.collectionName,
-          stored: await this.storedForCarryForward({
-            row: existingEntry,
-            fields,
-            tableName,
-            collectionName: params.collectionName,
-            entryId,
-            // A transactional update writes the default language.
-            tx,
-            overrideAccess: params.overrideAccess,
-          }),
+          stored: storedForAccess,
           tableName,
           fields,
           params,
@@ -27658,6 +28178,44 @@ export class CollectionMutationService extends BaseService {
         carryStoredPasswords(finalData, storedContainers, fields, reach)
       );
 
+      // A title the hooks gave an entry with no address makes its address
+      // too, and a save that publishes such an entry gives it one: nothing
+      // goes live without an address. Judged by the address field's rules,
+      // made only where the field rules admit this writer the address
+      // (`slugAdmitted`), and left out of the edit check below, so a write
+      // judged as a publish stays one.
+      let madeAddress = false;
+      if (rowAllowed === undefined || finalData.status === "published") {
+        madeAddress = await this.addressFromTitleOnSave({
+          data: finalData,
+          stored: existingEntry,
+          collection,
+          collectionName: params.collectionName,
+          isSlugTaken,
+          admits: (slug, data) =>
+            this.slugAdmitted(slug, data, {
+              storedId: String(existingEntry.id),
+              collectionName: params.collectionName,
+              stored: storedForAccess,
+              tableName,
+              fields,
+              params,
+              executor: tx.getDrizzle(),
+              tx,
+            }),
+          judge: {
+            fields,
+            collectionName: params.collectionName,
+            mode: "update",
+            user: params.user,
+            reader: params,
+            id: entryId,
+            tx,
+            draft: true,
+          },
+        });
+      }
+
       // Strip an explicit `status: undefined` AFTER every mutating hook has run.
       // A field-level beforeValidate/beforeChange hook can (re)introduce an own
       // `status: undefined`, which names no status change but would otherwise be
@@ -27682,7 +28240,10 @@ export class CollectionMutationService extends BaseService {
       // transaction's connection, which the row lock already holds.
       if (
         rowAllowed !== undefined &&
-        !isStatusOnlyWrite(finalData, "collection")
+        !isStatusOnlyWrite(
+          madeAddress ? withoutSlug(finalData) : finalData,
+          "collection"
+        )
       ) {
         // Its rule's filter limits the edit as an edit's own: matched against
         // the locked row now, and again after the write.

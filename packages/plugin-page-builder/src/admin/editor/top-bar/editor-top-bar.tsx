@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * The editor's top bar: the page's title and state with its history at the
+ * The editor's top bar: after the shell's back control, the site's
+ * environment, then the page's title and state with its history at the
  * start, the devices and the light and dark preview in the centre, and
  * search, Preview, the document's actions and its ⋯ menu at the end.
  *
@@ -19,6 +20,7 @@ import {
 import {
   DocumentLanguages,
   DocumentSaveAndPublish,
+  EnvironmentBarMark,
 } from "@nextlyhq/plugin-sdk/admin";
 import * as React from "react";
 
@@ -39,6 +41,7 @@ import { SearchButton } from "./editor-search";
 import { HistoryButtons } from "./history-buttons";
 import { PageTitleSwitcher } from "./page-title-switcher";
 import { PreviewButton, type VisitorPreview } from "./preview-button";
+import { ViewSwitch } from "./view-switch";
 
 /**
  * Which field of the page the editor is open on, beside the page's title, for
@@ -163,27 +166,45 @@ export function useEditorTopBar(
   );
 
   const topBar = React.useMemo(
-    () =>
-      isSet ? (
-        <SetBarStart title={title} history={edited} inline={inline} />
-      ) : (
-        <PageBarStart
-          title={title ?? ""}
-          current={current}
-          userId={userId}
-          unsavedWork={documentDirty}
-          onAllPages={onAllPages}
-          location={location}
-          pageEditor={pageEditor}
-          field={field}
-          canvas={canvas}
-          // Kept by the panels as one function.
-          requestPanel={requestPanel}
-          history={edited}
-          inline={inline}
-          pageData={pageData}
-        />
-      ),
+    () => (
+      <>
+        {/* The site's environment, at the start of the editor's own items:
+            right after the back control, which the shell draws first, and
+            before the document's title and status, so the bar reads
+            "← · Live · About us · Draft". The editor hides the admin's top
+            bar, and a person editing the live site still sees "Live" here.
+            The admin's own mark; on local and staging its strip above the
+            window says it, and this is empty. */}
+        <EnvironmentBarMark />
+        {isSet ? (
+          <SetBarStart title={title} history={edited} inline={inline} />
+        ) : (
+          <PageBarStart
+            title={title ?? ""}
+            current={current}
+            userId={userId}
+            unsavedWork={documentDirty}
+            onAllPages={onAllPages}
+            location={location}
+            pageEditor={pageEditor}
+            field={field}
+            canvas={canvas}
+            // Kept by the panels as one function.
+            requestPanel={requestPanel}
+            history={edited}
+            inline={inline}
+            pageData={pageData}
+            // A page's own fields are its second view; a component's or a
+            // design's stay in their Settings. Read from the page, not from
+            // what is edited, so a header edited in place keeps the switch.
+            views={pageEditor.document.kind === "page"}
+            // Details waits while a header or footer is edited in place:
+            // its Save, Publish and Done are the canvas's.
+            detailsHeld={regionBar !== undefined}
+          />
+        )}
+      </>
+    ),
     [
       isSet,
       title,
@@ -199,6 +220,7 @@ export function useEditorTopBar(
       canvas,
       requestPanel,
       pageData,
+      regionBar,
     ]
   );
   const topBarCenter = React.useMemo(
@@ -292,7 +314,7 @@ type SwitcherProps = React.ComponentProps<typeof BreakpointSwitcher>;
 
 /**
  * The start of a page's bar, as the agreed bar has it: the title as a
- * switcher, the status, then undo and redo.
+ * switcher, the status, then undo and redo, and "Page | Details" last.
  */
 const PageBarStart = React.memo(function PageBarStart({
   title,
@@ -308,6 +330,8 @@ const PageBarStart = React.memo(function PageBarStart({
   history,
   inline,
   pageData,
+  views,
+  detailsHeld,
 }: {
   title: string;
   current: React.ComponentProps<typeof PageTitleSwitcher>["current"];
@@ -322,6 +346,10 @@ const PageBarStart = React.memo(function PageBarStart({
   history: HistoryProps["editor"];
   inline: HistoryProps["inline"];
   pageData: PageDataCount | null;
+  /** Whether the bar offers "Page | Details", on a page. */
+  views: boolean;
+  /** Whether Details waits for a header or footer edited in place. */
+  detailsHeld: boolean;
 }): React.JSX.Element {
   return (
     <>
@@ -356,6 +384,9 @@ const PageBarStart = React.memo(function PageBarStart({
           limit, and only on a page, since a component is read as part of
           each page placing it. */}
       <PageReadMeter count={pageData} />
+      {/* Last in the start, as the agreed bar has it: "Page | Details",
+          which swaps only what is under the bar. */}
+      {views ? <ViewSwitch detailsHeld={detailsHeld} /> : null}
     </>
   );
 });

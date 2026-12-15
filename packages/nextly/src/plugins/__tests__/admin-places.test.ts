@@ -17,6 +17,7 @@ const CORE_IDS = [
   "account",
   "collection.edit",
   "collection.list",
+  "collection.list.actions",
   "dashboard",
   "entry.form",
   "login",
@@ -26,7 +27,7 @@ const CORE_IDS = [
 ];
 
 describe("the core admin places", () => {
-  it("names the dashboard, collection list and edit, Single edit, entry form, settings, user detail, account and login", () => {
+  it("names the dashboard, collection list, its title's actions and edit, Single edit, entry form, settings, user detail, account and login", () => {
     expect(Object.keys(CORE_ADMIN_PLACES).sort()).toEqual(CORE_IDS);
   });
 
@@ -70,6 +71,7 @@ describe("the core admin places", () => {
       | "account"
       | "collection.edit"
       | "collection.list"
+      | "collection.list.actions"
       | "dashboard"
       | "entry.form"
       | "login"

@@ -80,6 +80,7 @@ import {
   ROW_ACTIONS_NAMED_FOR,
   ROW_ACTIONS_TRIGGER,
   SELECTION_COLUMN,
+  SHRINKING_COLUMN,
 } from "./row-actions";
 import {
   isListEmpty,
@@ -1067,7 +1068,9 @@ export function DataTableView<Row extends object>({
               id={col.name === firstColName ? nameId : undefined}
               className={cn(
                 col.align === "right" && "text-right",
-                col.align === "center" && "text-center"
+                col.align === "center" && "text-center",
+                // Its head's share, so the column gives way as one.
+                col.shrink && SHRINKING_COLUMN[col.shrink]
               )}
             >
               {renderCell(col, row, nav, col.name === firstColName)}
@@ -1076,6 +1079,9 @@ export function DataTableView<Row extends object>({
           {hasRowActions && (
             <TableCell
               className={ROW_ACTIONS_COLUMN}
+              // Kept in view at the table's right edge while it scrolls
+              // across (the admin's stylesheet), with the head's cell above.
+              data-pinned="end"
               onClick={e => e.stopPropagation()}
             >
               {renderRowActions(row, nameId)}
@@ -1446,6 +1452,9 @@ export function DataTableView<Row extends object>({
           <div
             ref={setScrollBox}
             className={TABLE_SCROLL_BOX}
+            // Read by the stylesheet, which draws an edge beside the pinned
+            // actions while rows pass under them.
+            data-scrolls-across={scrollsAcross ? "" : undefined}
             role={scrollsAcross ? "region" : undefined}
             aria-label={scrollsAcross ? ariaLabel : undefined}
             tabIndex={scrollsAcross ? 0 : undefined}
@@ -1482,7 +1491,8 @@ export function DataTableView<Row extends object>({
                         className={cn(
                           col.align === "right" && "text-right",
                           col.align === "center" && "text-center",
-                          canSort && "relative cursor-pointer select-none"
+                          canSort && "relative cursor-pointer select-none",
+                          col.shrink && SHRINKING_COLUMN[col.shrink]
                         )}
                         style={fixedLayout ? { width: col.width } : undefined}
                         aria-sort={ariaSortOf(sorted, canSort)}
@@ -1505,7 +1515,10 @@ export function DataTableView<Row extends object>({
                     );
                   })}
                   {hasRowActions && (
-                    <TableHead className={ROW_ACTIONS_COLUMN} />
+                    <TableHead
+                      className={ROW_ACTIONS_COLUMN}
+                      data-pinned="end"
+                    />
                   )}
                 </TableRow>
               </TableHeader>

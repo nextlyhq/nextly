@@ -17,6 +17,7 @@
 import { container } from "../di/container";
 import type { NextlyServiceConfig } from "../di/register";
 import type { FieldGroupRegistryService } from "../domains/field-groups/services/field-group-registry-service";
+import { NextlyError } from "../errors/nextly-error";
 import type { FieldDefinition } from "../schemas/dynamic-collections";
 import type { SanitizationConfigInput } from "../schemas/security-config";
 import type { CollectionRegistryService } from "../services/collections/collection-registry-service";
@@ -24,8 +25,40 @@ import {
   attachFieldGroupChildren,
   sanitizeEntryData,
 } from "../services/security/sanitization-service";
+import { markWriteIntegrityFailure } from "../shared/write-integrity";
 
 import type { HookHandler, HookContext } from "./types";
+
+/**
+ * The refusal of a save whose cleaning could not read a definition it needs: the collection's,
+ * a field group's, or a registry's. The caller is told to try again, since a read that failed may
+ * succeed; which definition and why stay in the log.
+ *
+ * Marked a write-integrity failure, so a batch stops on it and rolls back whole: a batch would
+ * otherwise report this save as one failed item and keep the others it cleaned in the same
+ * transaction, as if the refusal concerned only its own entry.
+ */
+function definitionUnreadable(
+  collection: string,
+  error: unknown,
+  detail: { what?: string; fieldGroup?: string }
+): NextlyError {
+  const what =
+    detail.fieldGroup !== undefined
+      ? `the definition of field group "${detail.fieldGroup}"`
+      : `the ${detail.what ?? "definition"}`;
+  return markWriteIntegrityFailure(
+    NextlyError.serviceUnavailable({
+      logMessage: `input cleaning for "${collection}" could not read ${what}, so the save was refused`,
+      logContext: {
+        reason: "cleaning-definition-unreadable",
+        collection,
+        ...detail,
+      },
+      cause: error instanceof Error ? error : undefined,
+    })
+  );
+}
 
 /**
  * Create a sanitization hook handler for `beforeCreate` / `beforeUpdate`.
@@ -97,7 +130,7 @@ export function createSanitizationHook(
   }
 
   /**
-   * Attach each field group's referenced child definitions, best-effort.
+   * Attach each field group's referenced child definitions.
    *
    * A stored field-group definition is a leaf reference by slug: its child
    * definitions live behind a registry lookup, not on the field itself, so
@@ -105,11 +138,14 @@ export function createSanitizationHook(
    * attached. Resolved on the caller's executor — this hook fires inside
    * entry-write transactions, and a pooled read here would wait for a
    * connection that transaction is holding. A per-request cache keeps one
-   * lookup per referenced slug; a failure leaves that group's top-level text
-   * sanitized and its subtree as written, which must never fail the save it
-   * rides on.
+   * lookup per referenced slug.
+   *
+   * A lookup that fails, or a registry that is not there to ask, refuses the
+   * save: the group's text is cleaned by its definition. A group the registry
+   * does not hold is not a failure, and the save goes on.
    */
   async function attachFieldGroupChildFields(
+    collection: string,
     fields: FieldDefinition[],
     executor: unknown
   ): Promise<FieldDefinition[]> {
@@ -118,9 +154,10 @@ export function createSanitizationHook(
       fieldGroupRegistry = container.get<FieldGroupRegistryService>(
         "fieldGroupRegistryService"
       );
-    } catch {
-      // Registry unavailable — sanitize the top level with the raw definitions.
-      return fields;
+    } catch (error) {
+      throw definitionUnreadable(collection, error, {
+        what: "field-group registry",
+      });
     }
     const cache = new Map<string, FieldDefinition[] | undefined>();
     return attachFieldGroupChildren(fields, async slug => {
@@ -128,21 +165,20 @@ export function createSanitizationHook(
       if (cached !== undefined || cache.has(slug)) {
         return cached;
       }
+      let meta: Awaited<
+        ReturnType<FieldGroupRegistryService["getComponentBySlug"]>
+      >;
       try {
-        const meta = await fieldGroupRegistry.getComponentBySlug(
-          slug,
-          executor
-        );
-        const children =
-          meta && Array.isArray(meta.fields)
-            ? (meta.fields as FieldDefinition[])
-            : undefined;
-        cache.set(slug, children);
-        return children;
-      } catch {
-        cache.set(slug, undefined);
-        return undefined;
+        meta = await fieldGroupRegistry.getComponentBySlug(slug, executor);
+      } catch (error) {
+        throw definitionUnreadable(collection, error, { fieldGroup: slug });
       }
+      const children =
+        meta && Array.isArray(meta.fields)
+          ? (meta.fields as FieldDefinition[])
+          : undefined;
+      cache.set(slug, children);
+      return children;
     });
   }
 
@@ -153,8 +189,13 @@ export function createSanitizationHook(
     // Per-collection / per-single opt-out
     if (getOptOutSlugs().has(context.collection)) return;
 
-    // Retrieve field definitions from the collection registry
+    // Retrieve field definitions from the collection registry. One whose
+    // definition cannot be read refuses the save (`definitionUnreadable`); a
+    // slug the registry does not hold is not a failure, and the save goes on.
     let fields: FieldDefinition[] | null = null;
+    let collection: Awaited<
+      ReturnType<CollectionRegistryService["getCollectionBySlug"]>
+    >;
     try {
       const registryService = container.get<CollectionRegistryService>(
         "collectionRegistryService"
@@ -163,24 +204,34 @@ export function createSanitizationHook(
       // transaction, so this metadata read does not take a second pooled
       // connection while that transaction holds the only one (small/exhausted
       // pool deadlock). Falls back to the pool outside a transaction.
-      const collection = await registryService.getCollectionBySlug(
+      collection = await registryService.getCollectionBySlug(
         context.collection,
         context.executor
       );
-      if (!collection) return;
-
+    } catch (error) {
+      throw definitionUnreadable(context.collection, error, {
+        what: "collection definition",
+      });
+    }
+    if (!collection) return;
+    try {
       fields =
         typeof collection.fields === "string"
-          ? JSON.parse(collection.fields)
+          ? (JSON.parse(collection.fields) as FieldDefinition[])
           : (collection.fields as FieldDefinition[]);
-    } catch {
-      // Registry unavailable or collection not found — skip silently
-      return;
+    } catch (error) {
+      throw definitionUnreadable(context.collection, error, {
+        what: "collection fields",
+      });
     }
 
     if (!fields || fields.length === 0) return;
 
-    fields = await attachFieldGroupChildFields(fields, context.executor);
+    fields = await attachFieldGroupChildFields(
+      context.collection,
+      fields,
+      context.executor
+    );
 
     // Mutates context.data in place
     sanitizeEntryData(

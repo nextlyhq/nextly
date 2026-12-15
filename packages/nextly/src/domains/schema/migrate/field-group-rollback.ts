@@ -39,6 +39,11 @@ import {
   snapshotFileNaming,
 } from "../migrate-create/snapshot-io";
 import { appliedAppMigrations } from "../schema-version";
+import { readIdentifierCaseRules } from "../utils/read-identifier-case";
+import {
+  indexCatalog,
+  resolveCatalogName,
+} from "../utils/resolve-catalog-name";
 
 import { compareMigrationRecency } from "./migration-order";
 import { readOldBuilderLedger } from "./old-builder-ledger";
@@ -158,15 +163,21 @@ async function refuseGroupsTheMoveDoesNotHold(
   moved: readonly ManifestEntry[]
 ): Promise<void> {
   // A group under a name its author chose kept its table, and is in the move by its type column.
-  const held = new Set(
+  // Names are matched as the server compares table names: where it keeps case apart (PostgreSQL,
+  // MySQL under `lower_case_table_names=0`), `FG_CARD` held by the move is another table than a
+  // group's `fg_card`, and folding them would let the move back leave that group behind.
+  const held = indexCatalog(
     moved.flatMap(entry =>
-      [entry.to, entry.table].map(name => name?.toLowerCase())
-    )
+      [entry.to, entry.table].filter(
+        (name): name is string => name !== undefined
+      )
+    ),
+    (await readIdentifierCaseRules(adapter)).tables
   );
   const stored = await readStoredFieldGroupTables(adapter);
   if (!stored.usable) throw fieldGroupRegistryUnreadable(stored.reason);
   const created = [...stored.tables]
-    .filter(([, table]) => !held.has(table.toLowerCase()))
+    .filter(([, table]) => resolveCatalogName(held, table) === undefined)
     .map(([slug]) => slug)
     .sort();
   if (created.length > 0) throw rollbackGroupsNotMovedError(created);

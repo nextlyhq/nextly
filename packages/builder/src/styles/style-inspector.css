@@ -920,6 +920,15 @@
   letter-spacing: 0;
 }
 
+/*
+ * A CSS name is code, not words: where its row's label gives way to its
+ * control, the name breaks where it must ("text-decoratio / n") rather than
+ * running under the control beside it.
+ */
+.nx-css-property .nx-style-inspector__field-label-text {
+  overflow-wrap: anywhere;
+}
+
 /* Quiet until reached for, and the size of a control so it lines up. */
 .nx-css-property__remove {
   display: inline-grid;

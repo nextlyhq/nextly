@@ -25,7 +25,7 @@
  * - The published empty page draws no start area.
  *
  * Each test makes its own pages, named uniquely, so no lock is needed: the
- * Layout is the page's own choice, not the site's default.
+ * header and the footer are the page's own choice, not the site's default.
  *
  * @module tests/builder-canvas-start-area.spec
  */
@@ -38,6 +38,7 @@ import {
 
 import { canvasRoot, structure } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { partComponent } from "./support/site-parts";
 import { includingHidden, test } from "./support/test";
 
 const API = "/admin/api";
@@ -62,46 +63,35 @@ function heading(id: string, text: string) {
   return { id, type: "core/heading", version: 1, props: { text, level: "h2" } };
 }
 
-/** A Layout with a header and a footer, each a component of one heading. */
-async function createLayout(request: APIRequestContext): Promise<string> {
+/** A header and a footer, each a component of one heading, and their ids. */
+async function createParts(
+  request: APIRequestContext
+): Promise<{ header: string; footer: string }> {
   const t = stamp();
-  const part = (area: string) =>
-    created(request, `${API}/collections/components/entries`, {
+  const part = (area: "header" | "footer") =>
+    partComponent(request, {
       title: `Start ${area} ${t}`,
       slug: `start-${area}-${t}`,
-      status: "published",
-      content: {
-        formatVersion: 1,
-        kind: "component",
-        nodes: [heading(`${area}-h`, `The ${area}`)],
-      },
+      area,
+      nodes: [heading(`${area}-h`, `The ${area}`)],
     });
-  const header = await part("header");
-  const footer = await part("footer");
-  return created(request, `${API}/collections/layouts/entries`, {
-    title: `Start layout ${t}`,
-    slug: `start-layout-${t}`,
-    areas: [
-      { area: "header", component: header },
-      { area: "footer", component: footer },
-    ],
-    status: "published",
-  });
+  return { header: await part("header"), footer: await part("footer") };
 }
 
-/** An empty page titled "About us …", in its own Layout, and its title. */
+/** An empty page titled "About us …", with its own header and footer, and its title. */
 async function createEmptyPage(
   request: APIRequestContext,
   nodes: readonly object[] = []
 ): Promise<{ id: string; title: string }> {
   const t = stamp();
-  const layout = await createLayout(request);
+  const { header, footer } = await createParts(request);
   const title = `About us ${t}`;
   const id = await created(request, PAGES, {
     title,
     slug: `about-us-${t}`,
     status: "draft",
-    layout,
+    header,
+    footer,
     content: { formatVersion: 1, kind: "page", nodes },
   });
   return { id, title };

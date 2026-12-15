@@ -1,7 +1,7 @@
 /**
  * Where the Page Builder sits in the admin, as the plugin declares it: its
  * own rail item after Forms, opening the overview, which is registered with
- * the permission its route asks; and its panel: the four libraries under
+ * the permission its route asks; and its panel: the three libraries under
  * Library, each counting the collection it opens, then "Bindings to fix"
  * under Checks with the report's attention badge.
  *
@@ -103,11 +103,9 @@ describe("the Page Builder's panel", () => {
           groupOrder.indexOf(a.group ?? "") - groupOrder.indexOf(b.group ?? "")
       )
       .map(item => item.label);
-    // Header & footer and Fonts stay until headers and footers move into
-    // Components and fonts into Settings; the rest is the menu's own order.
-    expect(
-      drawn.filter(label => label !== "Header & footer" && label !== "Fonts")
-    ).toEqual([
+    // Fonts stays out while its menu item asks one permission and Settings is
+    // for two; the rest is the menu's own order.
+    expect(drawn.filter(label => label !== "Fonts")).toEqual([
       "Components",
       "Sections",
       "Collection templates",
@@ -116,7 +114,7 @@ describe("the Page Builder's panel", () => {
     ]);
   });
 
-  it("opens Settings, the plugin's settings page, for those who may manage the site", () => {
+  it("lists Settings for those who may manage the site, and opens its page to whoever its tabs are for", () => {
     const plugin = pageBuilder();
     const menu = plugin.contributes?.admin?.menu ?? [];
     const pages = plugin.contributes?.admin?.pages ?? [];
@@ -125,17 +123,20 @@ describe("the Page Builder's panel", () => {
       to: `${PAGES_PREFIX}/settings`,
       requiredPermission: "manage-page-builder-site",
     });
-    expect(pages.find(page => page.path === "/settings")).toMatchObject({
+    const page = pages.find(candidate => candidate.path === "/settings");
+    expect(page).toMatchObject({
       component: "@nextlyhq/plugin-page-builder/admin#PageBuilderSettingsPage",
-      requiredPermission: "manage-page-builder-site",
     });
+    // No permission of the page's own: one slug would shut out the people
+    // its other tab is for, so the page shows each tab by its own.
+    expect(page).not.toHaveProperty("requiredPermission");
     // Where the plugins screen's "Settings" goes.
     expect(plugin.admin).toMatchObject({
       settingsPage: `${PAGES_PREFIX}/settings`,
     });
   });
 
-  it("lists the four libraries under Library, each counting the collection it opens", () => {
+  it("lists the three libraries under Library, each counting the collection it opens", () => {
     const plugin = pageBuilder();
     const menu = plugin.contributes?.admin?.menu ?? [];
     const contributed = (plugin.contributes?.collections ?? []).map(
@@ -146,13 +147,11 @@ describe("the Page Builder's panel", () => {
     expect(libraries.map(item => item.label)).toEqual([
       "Components",
       "Sections",
-      "Header & footer",
       "Collection templates",
     ]);
     expect(libraries.map(item => item.collection)).toEqual([
       COMPONENTS_SLUG,
       PATTERNS_SLUG,
-      LAYOUTS_SLUG,
       TEMPLATES_SLUG,
     ]);
     for (const item of libraries) {
@@ -164,6 +163,17 @@ describe("the Page Builder's panel", () => {
       expect(item.to).toBe(`/admin/collections/${item.collection}`);
       // Gated on reading the collection, through `collection`, as before.
       expect(item.requiredPermission, item.label).toBeUndefined();
+    }
+  });
+
+  it("keeps no Header & footer item: headers and footers are listed in Components", () => {
+    const menu = pageBuilder().contributes?.admin?.menu ?? [];
+    // Neither by name nor by what it opens: the retired sets' list has no
+    // way in from the menu, and nothing is called "Layouts".
+    for (const item of menu) {
+      expect(item.label).not.toMatch(/header|footer|layout/i);
+      expect(item.collection).not.toBe(LAYOUTS_SLUG);
+      expect(item.to).not.toContain(`/collections/${LAYOUTS_SLUG}`);
     }
   });
 
@@ -187,7 +197,7 @@ describe("the Page Builder's panel", () => {
     expect(menu.filter(item => item.group === undefined)).toEqual([]);
   });
 
-  it("lists Fonts after Settings, under Site, for those who may change the site's design", () => {
+  it("lists Fonts after Settings, under Site, opening Settings on Fonts for those who may change the site's design", () => {
     const menu = pageBuilder().contributes?.admin?.menu ?? [];
     const site = menu.filter(item => item.group === "site");
     expect(site.map(item => item.label)).toEqual(["Settings", "Fonts"]);
@@ -200,7 +210,7 @@ describe("the Page Builder's panel", () => {
     expect(fonts?.badge).toBeUndefined();
   });
 
-  it("opens the Fonts page, registered under the permission its item asks", () => {
+  it("opens the Fonts page, Settings on Fonts, registered under the permission its item asks", () => {
     const plugin = pageBuilder();
     const page = (plugin.contributes?.admin?.pages ?? []).find(
       candidate => candidate.path === "/fonts"

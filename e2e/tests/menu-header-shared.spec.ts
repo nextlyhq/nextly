@@ -7,8 +7,8 @@
  * menu: "Main menu", its three links in a row and a dropdown on a laptop,
  * and "☰" opening the links as a panel on a phone.
  *
- * Seeded through the admin API: the pages, a header component holding the
- * site's name, and a set of its own placing it, which the two pages use. It
+ * Seeded through the admin API: the pages, and a header component holding the
+ * site's name, which the two pages name as their own. It
  * holds the site default's lock: on a site whose default has no header yet,
  * the first header published fills it.
  *
@@ -30,7 +30,7 @@ import { canvasFrame } from "./support/canvas-frame";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
-// The site's default set is never chosen here, but the first header anyone
+// The site's default header is never chosen here, but the first header anyone
 // publishes fills an empty default, and these seeds publish one.
 test.describe.configure({
   mode: "serial",
@@ -73,7 +73,7 @@ async function idOf(
 async function createPage(
   api: APIRequestContext,
   page: { title: string; slug: string },
-  layout?: string
+  header?: string
 ): Promise<string> {
   return idOf(
     await api.post(`${API}/collections/pages/entries`, {
@@ -93,7 +93,7 @@ async function createPage(
             },
           ],
         },
-        ...(layout === undefined ? {} : { layout }),
+        ...(header === undefined ? {} : { header, noFooter: true }),
       },
     }),
     `creating ${page.title}`
@@ -102,7 +102,7 @@ async function createPage(
 
 let seeded: { first: string } | undefined;
 
-/** The pages, the header and its set; the first page's id. */
+/** The pages and the header; the first page's id. */
 async function seed(page: Page): Promise<{ first: string }> {
   if (seeded !== undefined) return seeded;
   await gotoAdmin(page, "/");
@@ -131,19 +131,8 @@ async function seed(page: Page): Promise<{ first: string }> {
     }),
     "creating the header"
   );
-  const set = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Shared menu ${STAMP}`,
-        slug: `shared-menu-${STAMP}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the set"
-  );
-  const first = await createPage(api, FIRST, set);
-  await createPage(api, SECOND, set);
+  const first = await createPage(api, FIRST, header);
+  await createPage(api, SECOND, header);
   seeded = { first };
   return seeded;
 }

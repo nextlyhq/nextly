@@ -115,8 +115,8 @@ const BREAKPOINTS = {
 /** The devices those breakpoints give, at the size the frame lays each out. */
 const DEVICES = [
   { name: /^Desktop/, width: 1280, height: 800 },
-  { name: /^Tablet/, width: 1024, height: 800 },
-  { name: /^Mobile/, width: 640, height: 1024 },
+  { name: /^Tablet/, width: 820, height: 1024 },
+  { name: /^Mobile/, width: 390, height: 844 },
 ] as const;
 
 async function storeBreakpoints(
@@ -673,9 +673,12 @@ async function box(locator: Locator): Promise<Box> {
 /**
  * How far outside a block its selection ring is drawn, in screen pixels at any
  * zoom: the ring and its halo. Where the block meets the page's edge, the ring
- * keeps to the page, since the canvas region cuts off what is past it.
+ * is drawn in the well round the page, which is as wide.
  */
 const RING_OUTSIDE = 4;
+
+/** The well round the page at Fit, as wide as the ring stands outside. */
+const WELL = RING_OUTSIDE;
 
 /** How far each edge of the ring sits outside the block's. */
 function ringGaps(mark: Box, block: Box): Record<string, number> {
@@ -688,22 +691,14 @@ function ringGaps(mark: Box, block: Box): Record<string, number> {
 }
 
 /**
- * Around the block on every edge by the ring's distance, or by the room left
- * before the page's edge where that is less: a ring drawn on the block's own
- * edge with room outside it would leave a gap of none, and one drawn past the
- * page would be cut off by the region.
+ * Around the block on every edge by the ring's distance, at the page's edge
+ * too, where the ring is drawn in the well: a ring drawn on the block's own
+ * edge would leave a gap of none, and cover the block's content.
  */
-function expectRinged(mark: Box, block: Box, pageBox: Box, what: string): void {
-  const room: Record<string, number> = {
-    left: block.x - pageBox.x,
-    top: block.y - pageBox.y,
-    right: pageBox.x + pageBox.width - (block.x + block.width),
-    bottom: pageBox.y + pageBox.height - (block.y + block.height),
-  };
+function expectRinged(mark: Box, block: Box, what: string): void {
   for (const [edge, gap] of Object.entries(ringGaps(mark, block))) {
-    const expected = Math.max(0, Math.min(RING_OUTSIDE, room[edge] ?? 0));
-    expect(gap, `${what}: ${edge}`).toBeGreaterThanOrEqual(expected - 1);
-    expect(gap, `${what}: ${edge}`).toBeLessThanOrEqual(expected + 1);
+    expect(gap, `${what}: ${edge}`).toBeGreaterThanOrEqual(RING_OUTSIDE - 1);
+    expect(gap, `${what}: ${edge}`).toBeLessThanOrEqual(RING_OUTSIDE + 1);
   }
 }
 
@@ -718,18 +713,18 @@ test.describe("the frame in the canvas region", () => {
     return box.y - region.y;
   }
 
-  test("sits right under the top bar at Fit and at 50%, rather than centred", async ({
+  test("sits under the top bar by the well alone at Fit and at 50%, rather than centred", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openEditorWith(page, [text("gap", "A short page")], "gap");
-    // At Fit the painted page is shorter than the region, and still starts
-    // at the region's top edge, with no gutter, rather than half way down.
-    await expect.poll(() => topGap(page)).toBeLessThanOrEqual(1);
-    expect(await topGap(page)).toBeGreaterThanOrEqual(-1);
+    // At Fit the painted page starts under the region's top edge by the
+    // well alone, rather than half way down; at 50% too.
+    await expect.poll(() => topGap(page)).toBeLessThanOrEqual(WELL + 1);
+    expect(await topGap(page)).toBeGreaterThanOrEqual(WELL - 1);
     await chooseZoom(page, "50%");
-    await expect.poll(() => topGap(page)).toBeLessThanOrEqual(1);
-    expect(await topGap(page)).toBeGreaterThanOrEqual(-1);
+    await expect.poll(() => topGap(page)).toBeLessThanOrEqual(WELL + 1);
+    expect(await topGap(page)).toBeGreaterThanOrEqual(WELL - 1);
   });
 
   test("scrolls from the keyboard when the zoom paints the frame past the region", async ({
@@ -880,13 +875,7 @@ test.describe("chrome drawn over the frame stays on the block", () => {
           return Math.max(...Object.values(gaps).map(gap => Math.abs(gap)));
         })
         .toBeLessThanOrEqual(RING_OUTSIDE + 1);
-      expectRinged(
-        await box(ring),
-        await box(target),
-        // The page's own box, its scrollbar outside it, which the ring keeps to.
-        await box(canvasFrame(page).locator(".nx-canvas").first()),
-        what
-      );
+      expectRinged(await box(ring), await box(target), what);
       // The bar keeps its own size at any zoom, and sits by the block.
       const bar = await box(toolbar);
       expect(bar.height, `${what}: toolbar height`).toBeGreaterThan(24);

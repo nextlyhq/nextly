@@ -28,10 +28,13 @@ import { cn } from "@admin/lib/utils";
 
 import { useMountRegistry } from "../lib/mount-registry";
 
-/** One step of the trail above the page on screen: a link to its page. */
+/**
+ * One step of the trail above the page on screen: a link to its page, or its
+ * name alone where it opens nothing for the reader.
+ */
 export interface HeaderTrailStep {
   label: string;
-  href: string;
+  href?: string;
 }
 
 /**

@@ -100,6 +100,18 @@ export {
 } from "../components/features/entries/EntryForm/field-reveal";
 
 /**
+ * A document view's second view: the document's own form body, shown in
+ * place of the view's surface while the address says so (`?view=details`).
+ */
+export {
+  DocumentDetailsBody,
+  useDocumentDetails,
+  useDocumentViewUnsaved,
+  type DocumentDetails,
+  type DocumentViewUnsaved,
+} from "../components/features/entries/EntryForm/DocumentViewBody";
+
+/**
  * A field telling the form it holds work the form's values do not contain.
  *
  * Exported for the plugin surface: a contributed field with its own editing
@@ -302,3 +314,10 @@ export {
  * from its own menu through `useDocumentActions().run` (@experimental).
  */
 export { PIN_TO_DASHBOARD_ACTION } from "../components/features/dashboard/pin-action-id";
+
+/**
+ * The environment's "Live" label and its details, for a full-window view's
+ * own bar while it hides the admin's top bar: the admin's own mark, so a
+ * view never draws a second one.
+ */
+export { EnvironmentBarMark } from "../components/features/environments/EnvironmentMark";

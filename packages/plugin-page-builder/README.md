@@ -46,6 +46,22 @@ export default defineConfig({
 This contributes a `pages` collection (title, slug, `content` block tree,
 draft/publish status) whose Edit view is the page builder.
 
+Every option is optional. The ones you will reach for first:
+
+| Option            | Default                        | What it controls                                                                          |
+| ----------------- | ------------------------------ | ----------------------------------------------------------------------------------------- |
+| `siteStyle`       | Built-in look and screen sizes | Your site's tokens, fonts, styles and screen sizes, as code's starting values (lockable). |
+| `remotePatterns`  | Any `http`/`https` host        | The remote hosts pages may load images, video and embeds from.                            |
+| `limits`          | 12 levels, 5,000 blocks, 2 MiB | How large one page may be.                                                                |
+| `maxQueries`      | `500`                          | How many reads one page may make.                                                         |
+| `canvasPath`      | None                           | Draws the editor's canvas inside your site's layout.                                      |
+| `pagePreviewPath` | None                           | Turns on shareable preview links.                                                         |
+
+Your page routes read `remotePatterns`, `limits`, `maxQueries` and (through
+`loadSiteStyle`) `siteStyle` from the page builder, so you write each one once, here.
+Every option, its default, and which settings the admin can change:
+[pageBuilder() options](https://nextlyhq.com/docs/page-builder/options).
+
 ### 2. Add the public render route
 
 A plugin cannot inject Next.js routes, so the consuming app declares **one** catch-all
@@ -97,18 +113,12 @@ const { ContentPage, generateMetadata } = createBlocksPage({
   collections: ["pages"],
   field: "content",
   nextly: reader,
-  // Optional: a site stating no breakpoints anywhere is drawn at the built-in
-  // Tablet (1024px) and Mobile (640px) sizes. A set stated here replaces them.
-  styleContext: {
-    breakpoints: {
-      viewport: [
-        { id: "base", label: "Base" },
-        { id: "tablet", label: "Tablet", maxWidth: 1024 },
-        { id: "mobile", label: "Mobile", maxWidth: 640 },
-      ],
-      container: [],
-    },
-  },
+  // No hosts, limits or breakpoints here: the route reads remotePatterns,
+  // limits and maxQueries from pageBuilder(). To draw the site style the
+  // editor saves, over pageBuilder({ siteStyle }), add `siteStyles` with
+  // `loadSiteStyle` (see the docs' "Render the pages"). A site stating no
+  // breakpoints anywhere is drawn at the built-in Tablet (1024px) and Mobile
+  // (640px) sizes.
 });
 
 export { generateMetadata };

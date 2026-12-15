@@ -1,7 +1,7 @@
 /**
  * The entry and settings screens against axe's WCAG 2.2 AA scan, in light
- * and in dark: the New page dialog; Page settings, each of its tabs (General,
- * Fields, SEO, Code, the Code tab with the page's own CSS box); Settings
+ * and in dark: the New page dialog; a page's Details, each of its tabs
+ * (Content, SEO, Code, the Code tab with the page's own CSS box); Settings
  * → Code with the site's CSS box open; a post's entry header (its document bar and address
  * chip) and Details; a Single's side panel (what it is, Last changed, "Shown
  * on (from the builder)", Details); and the dashboard's Continue card
@@ -120,8 +120,8 @@ for (const theme of THEMES) {
     await expectNoAxeViolations(page, { include: '[role="dialog"]' });
   });
 
-  test(`Page settings, each tab (${theme})`, async ({ page }) => {
-    // A page has General, Fields and Code. The playground's SEO plugin leaves
+  test(`A page's Details, each tab (${theme})`, async ({ page }) => {
+    // A page has its Content and Code. The playground's SEO plugin leaves
     // Pages out and edits its own SEO pages, so the SEO tab is met on one.
     const pageId = await seedPage(page, "Axe settings");
     const seoId = await createEntry(page.request, "seo-pages", {
@@ -133,7 +133,7 @@ for (const theme of THEMES) {
     const visits: Array<[string, readonly (string | RegExp)[]]> = [
       [
         `/collections/pages/${pageId}/builder?field=content`,
-        ["General", "More details", "Code"],
+        ["Content", "Code"],
       ],
       [`/collections/seo-pages/${seoId}/builder?field=body`, [/^SEO\b/]],
     ];
@@ -142,25 +142,24 @@ for (const theme of THEMES) {
       await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
         timeout: 60_000,
       });
-      const dialog = await openPageSettings(page);
+      const details = await openPageSettings(page);
       for (const name of tabs) {
         const tab =
           typeof name === "string"
-            ? dialog.getByRole("tab", { name, exact: true })
-            : dialog.getByRole("tab", { name });
+            ? details.getByRole("tab", { name, exact: true })
+            : details.getByRole("tab", { name });
         await tab.click();
         await expect(tab).toHaveAttribute("aria-selected", "true");
-        await expect(dialog.getByRole("tabpanel")).toBeVisible();
         // The Code tab holds the page's own CSS box, above its code.
         if (name === "Code") {
           await expect(
-            dialog.getByText(
+            details.getByText(
               "CSS for this page only. Site-wide CSS is in Settings › Code."
             )
           ).toBeVisible();
         }
-        // The whole page: the builder draws Page settings where a scan
-        // scoped by selector measures none of it.
+        // The whole page: the builder draws Details where a scan scoped by
+        // selector measures none of it.
         await expectNoAxeViolations(page);
       }
     }

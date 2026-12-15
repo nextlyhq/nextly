@@ -35,6 +35,7 @@ import {
   formatFileSize,
   getMediaType,
   mediaImageSrc,
+  mediaPlaceholderColor,
 } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 import type { Media } from "@admin/types/media";
@@ -173,6 +174,7 @@ export function MediaCard({
             src={src}
             alt={media.altText || name}
             eager={eager}
+            placeholderColor={mediaPlaceholderColor(media)}
             onError={() => setFailedSrc(src)}
             className="h-full w-full object-contain"
           />
