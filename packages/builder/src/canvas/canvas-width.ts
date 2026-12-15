@@ -55,6 +55,8 @@ import {
   breakpointContexts,
   type BreakpointId,
   type BreakpointSet,
+  TYPICAL_PREVIEW_WIDTHS,
+  typicalPreviewWidth,
 } from "@nextlyhq/blocks-engine";
 
 import { isUsableWidth } from "../styles/breakpoints";
@@ -204,7 +206,10 @@ export function offeredTiers(
 }
 
 /**
- * The canvas width that puts a tier on screen, or `undefined` for the widest.
+ * The canvas width that puts a tier on screen, or `undefined` for the widest:
+ * its bound, the widest width it applies at. Not the width a device is
+ * previewed at, which is a typical screen inside that range
+ * ({@link previewWidth}).
  *
  * The switcher's whole job in one function: choosing a tier SETS a width, and
  * everything else follows from the width. `undefined` means "as wide as the
@@ -309,17 +314,20 @@ export function widthForBreakpoint(
  * and close, and a preview that followed it would show a different layout for
  * the same device. 1280 is the narrowest window the editor supports.
  */
-export const DESKTOP_PREVIEW_WIDTH = 1280;
+export const DESKTOP_PREVIEW_WIDTH: number = TYPICAL_PREVIEW_WIDTHS.computer;
 
 /**
  * The width the canvas lays a device out at, which the zoom then fits into
  * the room the panels leave.
  *
- * A bounded breakpoint is shown at its own bound, the widest width at which
- * it applies, rather than at some device's width: that is the width whose
- * layout the author is styling. The base is shown at 1280, or one pixel past
- * the widest bound on a site whose widest bound reaches 1280, so the base
- * preview never sits inside a narrower breakpoint.
+ * A bounded breakpoint is shown at a typical screen of its kind, inside the
+ * widths it styles (`typicalPreviewWidth`, the engine's, which the admin's
+ * page preview reads too): with the built-in screen
+ * sizes, Tablet at 820 and Mobile at 390. Not at its own bound, the widest
+ * width at which it applies: Mobile at 640 is the widest phone there is, and
+ * a preview there hides what a real phone shows. The base is shown at 1280,
+ * or one pixel past the widest bound on a site whose widest bound reaches
+ * 1280, so the base preview never sits inside a narrower breakpoint.
  *
  * `undefined` for an id the site does not define as a viewport breakpoint,
  * and on a site with no viewport breakpoints at all, where there is nothing
@@ -334,7 +342,12 @@ export function previewWidth(
   if (id === BASE_BREAKPOINT) {
     return Math.max(DESKTOP_PREVIEW_WIDTH, (tiers[0]?.maxWidth ?? 0) + 1);
   }
-  return tiers.find(tier => tier.id === id)?.maxWidth;
+  const tier = tiers.find(each => each.id === id);
+  if (tier === undefined) return undefined;
+  return typicalPreviewWidth(
+    tier.maxWidth,
+    tiers.map(each => each.maxWidth)
+  );
 }
 
 /** The narrowest width the canvas previews a page at: a small phone. */

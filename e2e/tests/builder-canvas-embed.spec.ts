@@ -111,7 +111,7 @@ test.describe("the canvas with an embed on the page", () => {
     // At 1440 the region is narrower than 1280, so fitting is under 100%.
     await expect(
       devices(page).getByRole("radio", { checked: true })
-    ).toHaveAccessibleName("Desktop · 1025px and wider");
+    ).toHaveAccessibleName("Desktop · 1025px and wider · previewed at 1280px");
     await expect(page.locator("[data-nx-active-width]")).toHaveText("1280px");
     await expect.poll(() => layoutWidth(page)).toBe(1280);
     const trigger = zoomTrigger(page);
@@ -121,15 +121,16 @@ test.describe("the canvas with an embed on the page", () => {
       )
       .toBeLessThan(100);
 
-    // Tablet lays the page out at the tablet's width, and says so.
+    // Tablet lays the page out at a typical tablet's width, inside the
+    // widths it styles, and says so.
     await devices(page)
       .getByRole("radio", { name: /^Tablet/ })
       .click();
     await expect(
       devices(page).getByRole("radio", { checked: true })
-    ).toHaveAccessibleName("Tablet · up to 1024px");
-    await expect(page.locator("[data-nx-active-width]")).toHaveText("1024px");
-    await expect.poll(() => layoutWidth(page)).toBe(1024);
+    ).toHaveAccessibleName("Tablet · up to 1024px · previewed at 820px");
+    await expect(page.locator("[data-nx-active-width]")).toHaveText("820px");
+    await expect.poll(() => layoutWidth(page)).toBe(820);
 
     // A chosen zoom draws the canvas at that scale.
     await trigger.click();
