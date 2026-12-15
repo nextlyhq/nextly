@@ -195,6 +195,9 @@ describe("the features ticked at install", () => {
       if (args.includes("@nextlyhq/plugin-form-builder")) {
         throw Object.assign(new Error("failed"), {
           shortMessage: "Command failed with exit code 1",
+          stdout: "Reading @nextlyhq/plugin-form-builder...",
+          stderr:
+            "✖ The plugin needs a newer Nextly.\n  Run nextly upgrade, then add it again.",
         });
       }
       return { stdout: "" };
@@ -220,6 +223,10 @@ describe("the features ticked at install", () => {
     const message = String(said.cancel.mock.calls[0]?.[0]);
     expect(message).toContain(
       "Adding Forms failed: Command failed with exit code 1"
+    );
+    // The command's own words, which name the cause, not the exit alone.
+    expect(message).toContain(
+      "✖ The plugin needs a newer Nextly.\n  Run nextly upgrade, then add it again."
     );
     expect(message).toContain(
       "pnpm exec nextly plugins add @nextlyhq/plugin-form-builder"

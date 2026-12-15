@@ -68,6 +68,31 @@ export class FeatureAddError extends Error {
   }
 }
 
+/** How many of the command's last output lines a failure carries. */
+const DIAGNOSTIC_LINES = 20;
+
+/**
+ * Why a feature command failed: the exit it ended with, and the end of what
+ * it said, error output first. The exit alone ("Command failed with exit
+ * code 1") names no cause; the command's own words do. The caller redacts
+ * the result before showing it.
+ */
+function failureReason(error: unknown): string {
+  const failed = error as {
+    shortMessage?: string;
+    message?: string;
+    stderr?: unknown;
+    stdout?: unknown;
+  };
+  const exit = failed.shortMessage ?? failed.message ?? String(error);
+  const said = [failed.stderr, failed.stdout].find(
+    (text): text is string => typeof text === "string" && text.trim() !== ""
+  );
+  if (said === undefined) return exit;
+  const last = said.trimEnd().split(/\r?\n/).slice(-DIAGNOSTIC_LINES);
+  return `${exit}\n${last.join("\n")}`;
+}
+
 /** Runs a command in the project with exactly `env`, nothing inherited beside it. */
 export type RunCommand = (
   file: string,
@@ -151,13 +176,10 @@ export async function addFeatures(
     try {
       await run(file, args, cwd, env);
     } catch (error) {
-      const reason =
-        (error as { shortMessage?: string }).shortMessage ??
-        (error as Error).message;
       throw new FeatureAddError(
         feature,
         featureCommand(feature, packageManager),
-        reason
+        failureReason(error)
       );
     }
     onAdded({ feature, label: FEATURE_PLUGINS[feature].label });
