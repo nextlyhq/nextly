@@ -34,6 +34,8 @@ export interface HeldBannerModel {
   sentence: HeldWords;
   /** What waits, by kind. */
   waiting: string;
+  /** How many things wait in all: the mark's details count them. */
+  waitingTotal: number;
   /**
    * What the banner says of adopting: why this database can't be adopted, or
    * whom to ask, and where the live site moved, what that means.
@@ -101,6 +103,11 @@ export function heldBannerModel(answer: unknown): HeldBannerModel | null {
   const adopt = isRecord(answer.adopt) ? answer.adopt : {};
   const mayAdopt = adopt.may === true;
   const notes: string[] = [];
+  const waiting = waitingOf(answer.waiting);
+  const counted = {
+    waiting: waitingLine(waiting),
+    waitingTotal: waiting.reduce((total, item) => total + item.count, 0),
+  };
   const shared = onStampedDatabase(reason, deploy);
   if (shared) {
     // It can't be adopted at all, so nobody is offered it or told to ask.
@@ -108,7 +115,7 @@ export function heldBannerModel(answer: unknown): HeldBannerModel | null {
     return {
       title: HELD_TITLE,
       sentence: heldSentence(reason, deploy),
-      waiting: waitingLine(waitingOf(answer.waiting)),
+      ...counted,
       notes,
       mayAdopt: false,
     };
@@ -123,7 +130,7 @@ export function heldBannerModel(answer: unknown): HeldBannerModel | null {
   return {
     title: HELD_TITLE,
     sentence: heldSentence(reason, deploy),
-    waiting: waitingLine(waitingOf(answer.waiting)),
+    ...counted,
     notes,
     mayAdopt,
   };

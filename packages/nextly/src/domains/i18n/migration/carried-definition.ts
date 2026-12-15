@@ -13,6 +13,7 @@
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
+import { slugCollationMysql } from "../../../lib/system-columns";
 import { copiesEveryValue } from "../../schema/pipeline/classifier/type-widening";
 import type { ColumnSpec } from "../../schema/pipeline/diff/types";
 import { renderedType } from "../../schema/pipeline/sql-templates/create-table-body";
@@ -143,11 +144,30 @@ function mysqlIntegerOutOfRange(
 }
 
 /** The type and default a receiving column is created with: what it carries, else the field's own. */
+/**
+ * The collation a column a move creates in a translations table names, or
+ * undefined where it takes its table's: a translated address compares
+ * exactly on MySQL, as the main table's slug does (`slugCollationMysql`),
+ * so `café` and `cafe` are two. Read by the statement that creates the
+ * column and by the check of what a move would lose, so the two agree.
+ */
+export function receivingCollationOf(
+  column: string,
+  dialect: SupportedDialect
+): string | undefined {
+  return dialect === "mysql" && column === "slug"
+    ? slugCollationMysql()
+    : undefined;
+}
+
 export function receivingColumnDefinition(
   column: LocalizedColumnSpec,
   dialect: SupportedDialect
 ): string {
-  const type = column.carried?.type ?? ddlType(column, dialect);
+  const collation = receivingCollationOf(column.name, dialect);
+  const type = `${column.carried?.type ?? ddlType(column, dialect)}${
+    collation === undefined ? "" : ` COLLATE ${collation}`
+  }`;
   return column.carried?.default === undefined
     ? type
     : `${type} DEFAULT ${column.carried.default}`;

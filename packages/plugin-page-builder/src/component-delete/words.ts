@@ -10,7 +10,7 @@ import type { LeftDocumentReason } from "./contract";
 export function leftWords(reason: LeftDocumentReason): string {
   switch (reason) {
     case "refused":
-      return "Its copy can't be turned into plain blocks without breaking a locked area or a setting that needs the component.";
+      return "Its copy can't be turned into plain blocks without breaking a locked part or a setting that needs the component.";
     case "pending-draft":
       return "It has unpublished changes. Publish or discard them, then try again.";
     case "not-permitted":
@@ -27,6 +27,8 @@ export function leftWords(reason: LeftDocumentReason): string {
       return "Saving the converted copy was refused by the document's own rules.";
     case "layout":
       return "A header & footer uses the component. Choose a different component in that header & footer first.";
+    case "site-default":
+      return "The site uses the component as its default header or footer. Choose another default header or footer for the site first.";
   }
 }
 

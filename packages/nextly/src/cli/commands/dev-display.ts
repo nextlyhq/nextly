@@ -11,7 +11,7 @@ import type { SeederResult } from "../../database/seeders/index";
 import type { CollectionSyncResultWithValidation } from "../../services/collections/collection-sync-service";
 import type { SyncComponentResult } from "../../services/field-groups/field-group-registry-service";
 import type { SyncSingleResult } from "../../services/singles/single-registry-service";
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 import { formatCount, formatDuration, logWarnings } from "../utils/logger";
 
 import type { ResolvedDevOptions } from "./db-sync";

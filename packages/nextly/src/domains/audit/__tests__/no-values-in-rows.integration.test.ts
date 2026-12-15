@@ -36,7 +36,15 @@ process.env.NEXTLY_SECRET =
 
 import { randomUUID } from "node:crypto";
 
-import { afterEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { z } from "zod";
 
 import { buildAuthRouterDeps } from "../../../auth/handlers/deps-bridge";
@@ -53,6 +61,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
+import { _resetEnvCache } from "../../../shared/lib/env";
 import { writeOperation } from "../../../operations/__tests__/fixtures";
 import type { OperationRunContext } from "../../../operations/definition";
 import { assembleOperationList } from "../../../operations/list";
@@ -107,6 +116,9 @@ import {
   rest,
   sessionCookie,
 } from "./security-rows-fixture";
+
+/** An origin to read a path-only invite link against: the site has no address set. */
+const SITE = "http://site.invalid";
 
 /** What no stored column may hold, in any spelling the inputs use. */
 const MARKER = /marker-?7f3c/i;
@@ -263,6 +275,19 @@ type Driver = (i: Install) => Promise<void>;
 
 /** The origin the auth router's requests come from, its own. */
 const ORIGIN = "http://localhost";
+
+// The invite driver's link needs the site's address. These requests carry no
+// address the site has said is its own (no Host, and not under `next dev`),
+// so the address is set as a site behind such requests would set it. The
+// environment is validated once and cached, so the cache is dropped around it.
+beforeAll(() => {
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", ORIGIN);
+  _resetEnvCache();
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+  _resetEnvCache();
+});
 
 /**
  * A password change through the auth router, as the admin's form sends it:
@@ -522,7 +547,9 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
     const { item } = (await res.json()) as {
       item: { invite: { link: string } };
     };
-    inviteToken = String(new URL(item.invite.link).searchParams.get("token"));
+    inviteToken = String(
+      new URL(item.invite.link, SITE).searchParams.get("token")
+    );
   },
   // The invitation just made, taken up with a marked password.
   "user-invite-accepted": async i => {
@@ -947,6 +974,19 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
     await i.t.nextly.jobs.cancel({ id, ...checked });
   },
   "operation-runs": driveOperationRuns,
+  // The AI access setting turned from Off to Drafts and back by the admin,
+  // through its route: each row keeps the two levels and no value.
+  "ai-access": async i => {
+    for (const change of [
+      { from: "off", to: "drafts" },
+      { from: "drafts", to: "off" },
+    ]) {
+      await expectStatus(
+        await adminCall(i, "PATCH", ["ai-access"], change),
+        200
+      );
+    }
+  },
   // Both of its writers: a search by address, and a queued email retried.
   "email-deliveries": async i => {
     await recordAddressSearch({ actor: adminActor(i), found: 2 });

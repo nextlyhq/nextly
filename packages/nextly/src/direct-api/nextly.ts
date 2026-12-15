@@ -107,6 +107,7 @@ import {
   createApiKeysNamespace,
   createFilesNamespace,
   createContentEventsNamespace,
+  createTrashNamespace,
   createJobsNamespace,
   createNoticesNamespace,
   createTranslationsNamespace,
@@ -130,6 +131,8 @@ import {
   type ApiKeysNamespace,
   type FilesNamespace,
   type ContentEventsNamespace,
+  type TrashNamespace,
+  type TrashRestoreArgs,
   type JobsNamespace,
   type NoticesNamespace,
   type TranslationsNamespace,
@@ -172,6 +175,8 @@ import type {
   TimeseriesResult,
   CreateArgs,
   CreateFromSourceArgs,
+  CollectionReadRow,
+  StatusOption,
   RowFromCollectionSlug,
   RowFromSingleSlug,
   DeleteArgs,
@@ -353,6 +358,8 @@ export class Nextly implements NextlyContext {
   public readonly principals: NextlyPrincipals;
   /** @experimental A collection's private files: the checked download. */
   public readonly files: FilesNamespace;
+  /** @experimental Deleted entries: list, restore, empty. */
+  public readonly trash: TrashNamespace;
 
   /**
    * Create a new Nextly instance.
@@ -457,6 +464,10 @@ export class Nextly implements NextlyContext {
     );
     this.workflows = withLanguagesPinned(
       createWorkflowsNamespace(this),
+      this.defaultConfig
+    );
+    this.trash = withLanguagesPinned(
+      createTrashNamespace(this),
       this.defaultConfig
     );
     this.principals = createNextlyPrincipals();
@@ -703,9 +714,12 @@ export class Nextly implements NextlyContext {
    *
    * @throws {NextlyError} If the operation fails
    */
-  find<TSlug extends CollectionSlug>(
-    args: FindArgs<TSlug>
-  ): Promise<ListResult<RowFromCollectionSlug<TSlug>>> {
+  find<
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+  >(
+    args: FindArgs<TSlug> & { status?: TStatus }
+  ): Promise<ListResult<CollectionReadRow<TSlug, TStatus>>> {
     return runAsCaller(this.defaultConfig, args, callArgs =>
       collectionsNs.find(this, callArgs)
     );
@@ -715,9 +729,13 @@ export class Nextly implements NextlyContext {
    * Find a single document by ID. Returns `null` when not found and
    * `disableErrors` is `true`; otherwise throws.
    */
-  findByID<TSlug extends CollectionSlug>(
-    args: FindByIDArgs<TSlug>
-  ): Promise<RowFromCollectionSlug<TSlug> | null> {
+  findByID<
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+    TDraft extends boolean | undefined = undefined,
+  >(
+    args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }
+  ): Promise<CollectionReadRow<TSlug, TStatus, TDraft> | null> {
     return runAsCaller(this.defaultConfig, args, callArgs =>
       collectionsNs.findByID(this, callArgs)
     );
@@ -1213,10 +1231,23 @@ export function isNextlyInstantiated(): boolean {
  * ```
  */
 export const nextly = {
-  find: async <TSlug extends CollectionSlug>(args: FindArgs<TSlug>) =>
-    (await requireNextlyOnceStarted()).find(args),
-  findByID: async <TSlug extends CollectionSlug>(args: FindByIDArgs<TSlug>) =>
-    (await requireNextlyOnceStarted()).findByID(args),
+  // Generic in what the read asks for, as the methods are, so a read here is
+  // typed as the same read made on the instance: a draft read returns draft
+  // rows, and any other read the rows it always did.
+  find: async <
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+  >(
+    args: FindArgs<TSlug> & { status?: TStatus }
+  ) => (await requireNextlyOnceStarted()).find<TSlug, TStatus>(args),
+  findByID: async <
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+    TDraft extends boolean | undefined = undefined,
+  >(
+    args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }
+  ) =>
+    (await requireNextlyOnceStarted()).findByID<TSlug, TStatus, TDraft>(args),
   create: async <TSlug extends CollectionSlug>(args: CreateArgs<TSlug>) =>
     (await requireNextlyOnceStarted()).create(args),
   update: async <TSlug extends CollectionSlug>(args: UpdateArgs<TSlug>) =>
@@ -1376,6 +1407,13 @@ export const nextly = {
     list: async args =>
       (await requireNextlyOnceStarted()).contentEvents.list(args),
   } satisfies ContentEventsNamespace,
+
+  trash: {
+    list: async args => (await requireNextlyOnceStarted()).trash.list(args),
+    restore: async <A extends TrashRestoreArgs>(args: A) =>
+      (await requireNextlyOnceStarted()).trash.restore(args),
+    empty: async args => (await requireNextlyOnceStarted()).trash.empty(args),
+  } satisfies TrashNamespace,
 
   // Checked against the namespace's own type, so a method added there and
   // not delegated here is a compile error rather than a gap a caller finds.

@@ -69,6 +69,10 @@ export const UPGRADE_CONSENT: readonly string[] = [
 const TRANSLATION_SOURCES_KEPT =
   "The source text each translation is made from is kept from the first translation saved after the upgrade. The table is new, so nothing an installation held lives in it.";
 
+/** Why the trash's table is created. */
+const TRASH_CREATED =
+  "Deleted entries are kept in the trash for 30 days from the first delete after the upgrade. The table is new, so nothing an installation held lives in it, and until it exists deletes stay permanent as before.";
+
 /**
  * Why the attribution columns are added: on the activity and audit logs, the
  * agent that acted for the actor, the door, the credential, the agent session,
@@ -100,6 +104,10 @@ const ACTIVITY_LOG_READ_INDEX_ADDED =
 /** Why the table of command-line sign-ins and agent passes is created. */
 const CLI_CREDENTIALS_KEPT =
   "The sign-ins and passes the command line and agents hold are stored from the first one made after the upgrade. The table is new, so nothing an installation held lives in it.";
+
+/** Why the table of the command line's waiting sign-ins is created. */
+const CLI_SIGN_IN_REQUESTS_KEPT =
+  "The command line's sign-ins waiting to be approved are stored from the first one started after the upgrade, for ten minutes each. The table is new, so nothing an installation held lives in it.";
 
 /**
  * Why a form's settings group gains its column in the forms' translations
@@ -171,6 +179,20 @@ const NOTICE_SETTINGS_KEPT =
 const DATA_RUNS_KEPT =
   "Long data work (a backup, an import, a restore) is recorded as a run that shows its progress and can be cancelled and picked up again, one row per run. The table is new, so nothing an installation held lives in it, and it stays empty until the first run starts.";
 
+/** Why what a data run's writes hold back until it ends gets a table. */
+/**
+ * Why the templates table gains `alternate_of` and the template picks table
+ * is created: a collection may have named alternate templates beside its
+ * default, and an entry may pick one.
+ */
+const TEMPLATE_ALTERNATES =
+  "A Page Builder template names the collection it is an alternate of in a new nullable column; every existing template names its collection as before and stays its default, so the column is empty on every existing row and nothing is rewritten. Indexed, so a collection's alternates are one query.";
+const TEMPLATE_PICKS_KEPT =
+  "Which alternate template each entry picked is kept in a new table, one row per entry that picked one. The table is new, so nothing an installation held lives in it: every existing entry has no row and is drawn with its collection's default, as before.";
+
+const HELD_WRITES_KEPT =
+  "While a data run writes entries it sends no webhook, in-process event or cache expiry per entry: each write leaves a row here instead, and when the run ends one event and one cache expiry are sent and its rows removed. The table is new, so nothing an installation held lives in it, and it stays empty until a run writes.";
+
 /**
  * Why the webhooks table gains its failure-run and switch-off columns: how
  * many deliveries in a row failed for good and since when, and when and why
@@ -214,7 +236,47 @@ const WEBHOOK_URL_PREFIX_ADDED =
 const WEBHOOK_STAGING_SWITCH_ADDED =
   "The webhooks table gains each endpoint's “Send from this staging site” switch, a flag that is not null and defaults to off. Adding it gives every endpoint an installation holds the value off and changes no value it had; a production site sends as it did, and a staging site sends a webhook only once a person switches it on there.";
 
+/**
+ * Why a page gains its own header and footer (#5853): a component named for
+ * each part, and a switch for none, each chosen apart from the other.
+ */
+const PAGE_PARTS_ADDED =
+  "A page gains its own header and footer: for each, a nullable column naming a component and a nullable switch for none. Each is new and NULL on every page an installation holds, which reads as following the site's header and footer as before, so nothing it held changes.";
+
+/** Why the Page Builder settings gain the site's own default header and footer (#5853). */
+const SITE_PARTS_ADDED =
+  "The Page Builder settings gain the site's default header and footer: for each, a nullable column naming a component and a nullable switch for none. Each is new and NULL on the settings an installation holds, which reads as not chosen yet, so pages keep drawing what the default set draws and nothing it held changes.";
+
+/** Why the header and footer columns are indexed (#5853). */
+const PAGE_PARTS_INDEXED =
+  "Finds the pages, or the settings, that name a header or footer component, as every relationship column is indexed. Not unique, so it refuses no row; an index changes no stored value.";
+
+/**
+ * Why a required field of a collection with Draft/Published becomes nullable
+ * (#5919): a draft may be saved with it empty, and publishing still refuses it.
+ */
+const DRAFT_REQUIRED_NULLABLE =
+  "In a collection with Draft/Published, a draft may be saved with a required field empty (#5919), so that field's column becomes nullable; publishing still refuses the entry until it is filled. Stored rows are not touched, and dropping NOT NULL keeps every value.";
+
+/**
+ * Why a slug column on MySQL moves to `utf8mb4_0900_bin` (#5914): an address
+ * compares exactly, as PostgreSQL and SQLite compare text, so two addresses
+ * that differ only by case, accent marks or a trailing space are two
+ * addresses. The collation is the server's exact NO PAD one; the gate's
+ * MySQL 8 answers `utf8mb4_0900_bin`.
+ */
+const SLUG_EXACT_COLLATION =
+  "A slug column on MySQL moves from the table's default collation to utf8mb4_0900_bin, in the same character set, so addresses compare exactly. A collation says only how values compare: no stored value is converted or changed, and a binary NO PAD collation makes no two stored addresses equal that were not before, trailing spaces included.";
+
+/** Why a slug column of a collection with Draft/Published moves to `utf8mb4_0900_bin` and becomes nullable. */
+const SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE =
+  "The slug of a collection with Draft/Published moves to utf8mb4_0900_bin so addresses compare exactly (#5914), and becomes nullable so a draft may be saved without one (#5919). Neither converts or changes a stored value: the character set stays utf8mb4, and dropping NOT NULL keeps every value.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation: "create table nextly_trash",
+    reason: TRASH_CREATED,
+  },
   {
     operation:
       "add column nextly_webhooks.send_from_staging: boolean not null default false",
@@ -489,6 +551,10 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_cli_credentials",
     reason: CLI_CREDENTIALS_KEPT,
+  },
+  {
+    operation: "create table nextly_cli_sign_in_requests",
+    reason: CLI_SIGN_IN_REQUESTS_KEPT,
   },
   {
     operation: "create table nextly_translation_sources",
@@ -1555,5 +1621,402 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_data_runs",
     reason: DATA_RUNS_KEPT,
+  },
+  {
+    operation: "create table nextly_held_writes",
+    reason: HELD_WRITES_KEPT,
+  },
+  {
+    operation: "add column dc_templates.alternate_of: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: TEMPLATE_ALTERNATES,
+  },
+  {
+    operation:
+      "create index dc_templates.idx_dc_templates_alternate_of: USING btree (alternate_of)",
+    dialects: ["postgresql"],
+    reason: TEMPLATE_ALTERNATES,
+  },
+  {
+    operation:
+      "create index dc_templates.idx_dc_templates_alternate_of: (alternate_of)",
+    dialects: ["sqlite"],
+    reason: TEMPLATE_ALTERNATES,
+  },
+  {
+    operation: "create table dc_template_picks",
+    reason: TEMPLATE_PICKS_KEPT,
+  },
+  {
+    operation:
+      "add column dc_templates.alternate_of: varchar(255) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: TEMPLATE_ALTERNATES,
+  },
+  {
+    operation:
+      "create index dc_templates.idx_dc_templates_alternate_of: btree (alternate_of)",
+    dialects: ["mysql"],
+    reason: TEMPLATE_ALTERNATES,
+  },
+  {
+    operation: "add column dc_pages.header: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: PAGE_PARTS_ADDED,
+  },
+  {
+    operation: "add column dc_pages.footer: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: PAGE_PARTS_ADDED,
+  },
+  {
+    operation: "add column dc_pages.no_header: boolean null",
+    dialects: ["postgresql"],
+    reason: PAGE_PARTS_ADDED,
+  },
+  {
+    operation: "add column dc_pages.no_header: integer null",
+    dialects: ["sqlite"],
+    reason: PAGE_PARTS_ADDED,
+  },
+  {
+    operation: "add column dc_pages.no_footer: boolean null",
+    dialects: ["postgresql"],
+    reason: PAGE_PARTS_ADDED,
+  },
+  {
+    operation: "add column dc_pages.no_footer: integer null",
+    dialects: ["sqlite"],
+    reason: PAGE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "add column single_page_builder_settings.default_header: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: SITE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "add column single_page_builder_settings.default_footer: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: SITE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "add column single_page_builder_settings.no_default_header: boolean null",
+    dialects: ["postgresql"],
+    reason: SITE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "add column single_page_builder_settings.no_default_header: integer null",
+    dialects: ["sqlite"],
+    reason: SITE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "add column single_page_builder_settings.no_default_footer: boolean null",
+    dialects: ["postgresql"],
+    reason: SITE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "add column single_page_builder_settings.no_default_footer: integer null",
+    dialects: ["sqlite"],
+    reason: SITE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "create index dc_pages.idx_dc_pages_header: USING btree (header)",
+    dialects: ["postgresql"],
+    reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation: "create index dc_pages.idx_dc_pages_header: (header)",
+    dialects: ["sqlite"],
+    reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation:
+      "create index dc_pages.idx_dc_pages_footer: USING btree (footer)",
+    dialects: ["postgresql"],
+    reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation: "create index dc_pages.idx_dc_pages_footer: (footer)",
+    dialects: ["sqlite"],
+    reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation:
+      "create index single_page_builder_settings.idx_single_page_builder_settings_default_header: USING btree (default_header)",
+    dialects: ["postgresql"],
+    reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation:
+      "create index single_page_builder_settings.idx_single_page_builder_settings_default_header: (default_header)",
+    dialects: ["sqlite"],
+    reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation:
+      "create index single_page_builder_settings.idx_single_page_builder_settings_default_footer: USING btree (default_footer)",
+    dialects: ["postgresql"],
+    reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation:
+      "create index single_page_builder_settings.idx_single_page_builder_settings_default_footer: (default_footer)",
+    dialects: ["sqlite"],
+    reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation: "change column dc_authors.slug: text not null -> text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation: "change column dc_authors.title: text not null -> text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation: "change column dc_components.slug: text not null -> text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation: "change column dc_layouts.slug: text not null -> text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation:
+      "change column dc_patterns.granularity: text not null -> text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation: "change column dc_patterns.slug: text not null -> text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation: "change column dc_templates.slug: text not null -> text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation:
+      "add column dc_pages.footer: varchar(36) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: PAGE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "add column dc_pages.header: varchar(36) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: PAGE_PARTS_ADDED,
+  },
+  {
+    operation: "add column dc_pages.no_footer: tinyint(1) null",
+    dialects: ["mysql"],
+    reason: PAGE_PARTS_ADDED,
+  },
+  {
+    operation: "add column dc_pages.no_header: tinyint(1) null",
+    dialects: ["mysql"],
+    reason: PAGE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "add column single_page_builder_settings.default_footer: varchar(36) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: SITE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "add column single_page_builder_settings.default_header: varchar(36) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: SITE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "add column single_page_builder_settings.no_default_footer: tinyint(1) null",
+    dialects: ["mysql"],
+    reason: SITE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "add column single_page_builder_settings.no_default_header: tinyint(1) null",
+    dialects: ["mysql"],
+    reason: SITE_PARTS_ADDED,
+  },
+  {
+    operation:
+      "change column dc_authors.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation:
+      "change column dc_authors.title: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation:
+      "change column dc_components.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation:
+      "change column dc_form_submission_resends.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column dc_form_submission_sends.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column dc_form_submissions.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column dc_form_uploads.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column dc_forms.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column dc_layouts.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation:
+      "change column dc_nx_pb_address_claims.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column dc_nx_pb_class_usage.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column dc_nx_pb_component_retired.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column dc_nx_pb_component_usage.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column dc_nx_pb_usage_backfill.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column dc_patterns.granularity: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation:
+      "change column dc_patterns.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation:
+      "change column dc_templates.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE,
+  },
+  {
+    operation:
+      "change column single_announcement.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column single_homepage.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column single_landing_page.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column single_page_builder_settings.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column single_page_builder_site_code.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column single_site_settings.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation:
+      "change column single_site_style.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
+    dialects: ["mysql"],
+    reason: SLUG_EXACT_COLLATION,
+  },
+  {
+    operation: "create index dc_pages.idx_dc_pages_footer: btree (footer)",
+    dialects: ["mysql"],
+    reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation: "create index dc_pages.idx_dc_pages_header: btree (header)",
+    dialects: ["mysql"],
+    reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation:
+      "create index single_page_builder_settings.idx_single_page_builder_settings_default_footer: btree (default_footer)",
+    dialects: ["mysql"],
+    reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation:
+      "create index single_page_builder_settings.idx_single_page_builder_settings_default_header: btree (default_header)",
+    dialects: ["mysql"],
+    reason: PAGE_PARTS_INDEXED,
   },
 ];

@@ -157,7 +157,8 @@ const NON_TEXT_INPUT_TYPES: ReadonlySet<string> = new Set([
  * every floating layer of the design system is positioned in, so a new menu
  * inherits the rule.
  */
-function inFloatingLayer(element: Element): boolean {
+export function inFloatingLayer(element: Element | null): boolean {
+  if (element === null) return false;
   return element.closest("[data-radix-popper-content-wrapper]") !== null;
 }
 

@@ -14,25 +14,32 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Button, FieldShell, FormActions, Input, Textarea } from "@nextlyhq/ui";
 import { useEffect, type ReactNode, type JSX } from "react";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
 
 import { SettingsSection } from "@admin/components/features/settings";
 import { Loader2 } from "@admin/components/icons";
 import { Form, FormField } from "@admin/components/ui/form";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
+import { z } from "@admin/lib/forms/form-zod";
 import type { ApiKeyMeta } from "@admin/services/apiKeyApi";
 
 // ============================================================
 // Schema
 // ============================================================
 
-const editApiKeySchema: z.ZodObject<{
-  name: z.ZodString;
-  description: z.ZodOptional<z.ZodString>;
+const editApiKeySchema: z.ZodMiniObject<{
+  name: z.ZodMiniString<string>;
+  description: z.ZodMiniOptional<z.ZodMiniString<string>>;
 }> = z.object({
-  name: z.string().min(1, "Name is required").max(100, "Name is too long"),
-  description: z.string().max(500, "Description is too long").optional(),
+  name: z
+    .string()
+    .check(
+      z.minLength(1, "Name is required"),
+      z.maxLength(100, "Name is too long")
+    ),
+  description: z.optional(
+    z.string().check(z.maxLength(500, "Description is too long"))
+  ),
 });
 
 export type EditApiKeyFormValues = z.infer<typeof editApiKeySchema>;

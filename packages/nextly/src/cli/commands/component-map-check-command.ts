@@ -26,10 +26,10 @@ import {
   unbackedContributions,
 } from "../../plugins/codegen/unbacked-contributions";
 import { generatedTypesFile } from "../../shared/lib/generated-output-paths";
+import type { CommandContext } from "../context";
 import { projectPath } from "../dry-run";
 import { componentMapOutOfDate } from "../errors/areas/commands";
 import { printCliError } from "../errors/report";
-import type { CommandContext } from "../program";
 import { loadConfig } from "../utils/config-loader";
 
 /** The exit status of each verdict. */

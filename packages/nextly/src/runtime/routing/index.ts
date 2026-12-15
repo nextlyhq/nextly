@@ -29,6 +29,8 @@ export {
   listPageNumber,
   listPageOf,
   slugToPath,
+  addressSegment,
+  addressSegments,
 } from "./slug-param";
 
 export {

@@ -25,6 +25,23 @@ import {
   installDependencies,
   nextlyPackagesToInstall,
 } from "./installers/dependencies";
+import {
+  addFeatures,
+  FEATURE_PLUGINS,
+  FeatureAddError,
+  featureCommand,
+  languagesLine,
+  pluginFeatures,
+} from "./installers/features";
+import {
+  firstCommitCommands,
+  makeFirstCommit,
+} from "./installers/first-commit";
+import {
+  FirstFilesError,
+  firstFilesCommands,
+  writeFirstFiles,
+} from "./installers/first-files";
 import { recordLaunchingPackageManager } from "./installers/package-manager-field";
 import { DATABASES, connectionMismatch } from "./lib/choices";
 import {
@@ -54,6 +71,7 @@ import {
   REMOVED_BLOG_TEMPLATE,
   answersOfOptions,
   databaseTypeFor,
+  insideGitRepository,
   planDatabaseOf,
   planEnvironment,
   projectTypeFor,
@@ -93,9 +111,17 @@ import {
   packageManagerSignals,
 } from "./utils/detect";
 import { emptyDirectory, isDirectoryNotEmpty } from "./utils/fs";
-import { scriptRunner } from "./utils/package-manager-commands";
+import { binaryRunner, scriptRunner } from "./utils/package-manager-commands";
 import { pluginNodeRefusal } from "./utils/plugin-node";
-import { copyTemplate, resolveTemplatePath } from "./utils/template";
+import {
+  NATIVE_BUILD_DEPENDENCIES,
+  copyTemplate,
+  resolveTemplatePath,
+} from "./utils/template";
+import {
+  findEnclosingWorkspace,
+  workspaceJoinMessage,
+} from "./utils/workspace";
 
 /**
  * Pick a safe project name when the user has chosen "install in cwd".
@@ -135,6 +161,22 @@ function stopAtConfig(
     step: "create_files",
     error_code: installErrorCode(error, "config"),
   });
+}
+
+/**
+ * The message for a step after the install that failed: what failed and why,
+ * where the project is, and the commands that finish it there, in order.
+ */
+function stepFailedMessage(
+  failed: string,
+  cwd: string,
+  commands: readonly string[]
+): string {
+  return [
+    failed,
+    `The project is in ${cwd}. To finish it, run there once the cause is fixed:`,
+    ...commands.map(command => `  ${command}`),
+  ].join("\n");
 }
 
 /**
@@ -224,6 +266,11 @@ export async function createNextly(
   // answers with "." or "./", so it has to be mutable.
   let installInCwd = options.installInCwd ?? false;
   let { cwd = process.cwd() } = options;
+  // Set when a new pnpm project lands inside another pnpm or package-manager
+  // workspace. Its own install is then skipped: it would run without the
+  // workspace's settings (its allowed native builds among them), and the
+  // workspace's own install from its root is what the person runs instead.
+  let joinsWorkspace = false;
 
   let isFreshProject = false;
   let projectName: string | undefined;
@@ -534,6 +581,9 @@ export async function createNextly(
       packageManager:
         guidedResult.chosen.packageManager ?? options.packageManager,
       git: plan.git,
+      // What the creation step adds, and what it tells the person to add.
+      features: plan.start === "plugin" ? [] : plan.features,
+      languages: plan.start === "plugin" ? [] : plan.languages,
     };
     // A package manager chosen on the review is held to the folder's own.
     if (options.packageManager) {
@@ -878,6 +928,25 @@ export async function createNextly(
       if (!installInCwd) cwd = targetDir;
 
       s.stop("Project scaffolded");
+
+      // A pnpm project inside another workspace got no workspace file of its
+      // own (see copyTemplate), so the person is told how to join that one.
+      // A failure to look only loses the advice, never the scaffold.
+      if (scaffoldPackageManager === "pnpm") {
+        const enclosing = await findEnclosingWorkspace(targetDir).catch(
+          () => undefined
+        );
+        if (enclosing) {
+          joinsWorkspace = true;
+          p.log.info(
+            workspaceJoinMessage(
+              targetDir,
+              enclosing,
+              NATIVE_BUILD_DEPENDENCIES
+            )
+          );
+        }
+      }
     } catch (error) {
       s.stop("Scaffolding failed");
       // Roll back only when this CLI run created the target subdirectory
@@ -991,8 +1060,12 @@ export async function createNextly(
 
   // --- Install dependencies ---
 
-  if (skipInstall) {
-    p.log.warn("Skipping dependency installation (--skip-install)");
+  if (skipInstall || joinsWorkspace) {
+    p.log.warn(
+      skipInstall
+        ? "Skipping dependency installation (--skip-install)"
+        : "Skipping dependency installation: install from the workspace root, as above."
+    );
     // The person installs by hand next, so the version that launched this
     // is recorded for that install, as the installer records it otherwise.
     if (!isFreshProject) {
@@ -1081,11 +1154,13 @@ export async function createNextly(
         const envDatabase = databaseUrl
           ? { ...database, connectionUrl: databaseUrl }
           : database;
-        // With this install's usage-data lines, which stay out of git.
+        // With this install's usage-data lines, which stay out of git, and
+        // where the site runs, which decides the example file's site role.
         envResult = await generateEnv(
           cwd,
           envDatabase,
-          activeInstall()?.envLines()
+          activeInstall()?.envLines(),
+          options.host
         );
       }
       if (agentSkills.length > 0) {
@@ -1123,6 +1198,154 @@ export async function createNextly(
     }
   }
 
+  // --- What follows the install: the features, the types, the first commit ---
+  //
+  // A new app's types and first migration are written by its own CLI after
+  // the features are added, since their plugins bring types and tables of
+  // their own, and the first commit is made after both, so it holds a
+  // project ready to deploy. A plugin's playground is not deployed, so a
+  // plugin gets only the commit. A repository is made only together with its
+  // first commit, for a new project outside one, unless --no-git said no.
+  const writesFirstFiles = isFreshProject && projectType !== "plugin";
+  const makesRepository =
+    isFreshProject && options.git !== false && !insideGitRepository(cwd);
+  // Nothing was installed here to run the project's CLI with.
+  const installed = !skipInstall && !joinsWorkspace;
+  /** The commands for the steps after the features, in order. */
+  const stepsAfterFeatures = (): string[] => [
+    ...(writesFirstFiles ? firstFilesCommands(projectInfo.packageManager) : []),
+    ...(makesRepository ? firstCommitCommands() : []),
+  ];
+
+  // --- Add the features ---
+
+  // Each ticked feature is added by the project's own `nextly plugins add`, so
+  // a project made with one matches a project that adds it later. That command
+  // applies the plugin's tables to the database the env files name, so it runs
+  // only where that database is known to work: SQLite, or a server address the
+  // person gave. Otherwise, and when nothing was installed, the commands are
+  // named in the next steps instead, never dropped.
+  const features =
+    projectType === "plugin" ? [] : pluginFeatures(options.features);
+  const featuresLeft: string[] = [];
+  let plugAndPlay = false;
+  if (features.length > 0) {
+    const databaseKnown =
+      databaseType === "sqlite" ||
+      (databaseUrl !== undefined && databaseUrl !== database.connectionUrl);
+    // Yarn's Plug'n'Play installs leave no node_modules folder, and
+    // `nextly plugins add` finds an installed plugin there.
+    plugAndPlay =
+      projectInfo.packageManager === "yarn" &&
+      (await fs.pathExists(path.join(cwd, ".pnp.cjs")));
+    if (skipInstall || joinsWorkspace || !databaseKnown || plugAndPlay) {
+      featuresLeft.push(
+        ...features.map(feature =>
+          featureCommand(feature, projectInfo.packageManager)
+        )
+      );
+    } else {
+      const s = p.spinner();
+      s.start(`Adding ${FEATURE_PLUGINS[features[0]].label}...`);
+      try {
+        await addFeatures(
+          cwd,
+          features,
+          projectInfo.packageManager,
+          ({ feature, label }) => {
+            s.stop(`Added ${label}`);
+            const next = features[features.indexOf(feature) + 1];
+            if (next) s.start(`Adding ${FEATURE_PLUGINS[next].label}...`);
+          }
+        );
+      } catch (error) {
+        if (!(error instanceof FeatureAddError)) throw error;
+        s.stop(`Failed to add ${FEATURE_PLUGINS[error.feature].label}`);
+        // The folder is kept: everything before this step is in it, and the
+        // commands finish it once the cause is fixed, this feature first.
+        const after = features
+          .slice(features.indexOf(error.feature) + 1)
+          .map(feature => featureCommand(feature, projectInfo.packageManager));
+        p.cancel(
+          scrubbed(
+            redactConnection(
+              stepFailedMessage(error.message, cwd, [
+                error.command,
+                ...after,
+                ...stepsAfterFeatures(),
+              ]),
+              databaseUrl
+            ),
+            commandArguments
+          )
+        );
+        return stopInstall(1, {
+          step: "install_dependencies",
+          error_code: "install_failed",
+        });
+      }
+    }
+  }
+
+  // --- The types and the first migration ---
+
+  if (writesFirstFiles && installed) {
+    const s = p.spinner();
+    s.start("Writing the types and the first migration...");
+    activeInstall()?.reach("finish");
+    try {
+      await writeFirstFiles(cwd, projectInfo.packageManager);
+      s.stop("Wrote the types and the first migration");
+    } catch (error) {
+      if (!(error instanceof FirstFilesError)) throw error;
+      s.stop(`${error.doing} failed`);
+      // The folder is kept, with no repository: a first commit is made only
+      // of a project that has both.
+      p.cancel(
+        scrubbed(
+          redactConnection(
+            stepFailedMessage(error.message, cwd, [
+              ...error.commands,
+              ...(makesRepository ? firstCommitCommands() : []),
+            ]),
+            databaseUrl
+          ),
+          commandArguments
+        )
+      );
+      return stopInstall(1, {
+        step: "finish",
+        error_code: "config_generation_failed",
+      });
+    }
+  }
+
+  // --- The first commit ---
+
+  if (makesRepository && installed) {
+    const s = p.spinner();
+    s.start("Making the first commit...");
+    const commit = await makeFirstCommit(cwd);
+    if (commit.made) {
+      s.stop("Made a git repository with a first commit");
+    } else {
+      // Not a failure of the run: the project builds and deploys without one.
+      s.stop("No git repository was made");
+      p.log.warn(
+        scrubbed(
+          redactConnection(
+            [
+              `No git repository was made: ${commit.why}. The project is ready without one. To make it, run in ${cwd}:`,
+              ...firstCommitCommands().map(command => `  ${command}`),
+            ].join("\n"),
+            databaseUrl
+          ),
+          commandArguments
+        )
+      );
+    }
+  }
+
   // --- Success output ---
 
   const pm = projectInfo.packageManager;
@@ -1135,6 +1358,23 @@ export async function createNextly(
 
   if (isFreshProject && projectName && !installInCwd) {
     lines.push(`  ${pc.bold("cd")} ${projectName}`);
+  }
+  // Nothing was installed, so every step that needs the packages is named,
+  // in the order it runs: the install, each feature, the types and the first
+  // migration, then the first commit.
+  if (isFreshProject && !installed) {
+    lines.push(
+      skipInstall
+        ? "  Install the dependencies, then finish the project, in order:"
+        : "  Install from the workspace root, as above, then finish the project here, in order:"
+    );
+    const finish = [
+      ...(skipInstall ? [`${pm} install`] : []),
+      ...featuresLeft,
+      ...stepsAfterFeatures(),
+    ];
+    for (const command of finish) lines.push(`  ${pc.bold(command)}`);
+    lines.push("");
   }
   if (projectType === "plugin") {
     // Plugin scaffold: a publishable library with an embedded /dev playground.
@@ -1187,6 +1427,41 @@ export async function createNextly(
 
     lines.push(
       `  Visit ${pc.cyan("http://localhost:3000/admin/setup")} to create your admin account.`
+    );
+    lines.push("");
+
+    // The features chosen but not added above, with the command for each. A
+    // new project that installed nothing has them in its list above.
+    if (featuresLeft.length > 0 && (installed || !isFreshProject)) {
+      lines.push(
+        !installed
+          ? "  Add the features you chose once the dependencies are installed:"
+          : plugAndPlay
+            ? `  Add the features you chose once Yarn installs into node_modules (${pc.bold("nodeLinker: node-modules")} in .yarnrc.yml, then ${pc.bold("yarn install")}); nextly plugins add can't read Plug'n'Play installs yet:`
+            : `  Add the features you chose once ${pc.bold("DATABASE_URL")} is set:`
+      );
+      for (const command of featuresLeft) lines.push(`  ${pc.bold(command)}`);
+      lines.push("");
+    }
+    const languages = languagesLine(options.languages);
+    if (languages) {
+      lines.push(`  ${languages}`);
+      lines.push("");
+    }
+
+    // The loop from a change in the schema to the deploy that applies it.
+    lines.push(
+      `  While you develop, ${pc.bold(devCommand)} applies schema changes to your database at once; ${pc.bold(`${binaryRunner(pm)} nextly migrate:check`)} lists the changes not yet in a migration.`
+    );
+    lines.push(
+      `  Before you deploy, capture them with ${pc.bold(`${binaryRunner(pm)} nextly migrate:create <name>`)}, and commit the ${pc.dim("src/db/migrations")} folder with your config.`
+    );
+    // A new project's build script runs the migrations; an existing app keeps
+    // its own build script, which this run does not change.
+    lines.push(
+      isFreshProject
+        ? `  To deploy, ${pc.bold(`${scriptRunner(pm)} build`)} runs nextly migrate against the production database first, then next build.`
+        : `  To deploy, run ${pc.bold(`${binaryRunner(pm)} nextly migrate`)} against the production database before next build, in your build script or deploy step.`
     );
     lines.push("");
 

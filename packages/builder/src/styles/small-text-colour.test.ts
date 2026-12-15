@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 /**
  * The editor's small text and text-like controls read in its text colour,
  * never its accent: a Form block's "+ Add field" and "+ Add option", the
- * Add panel's link-shaped Retry, and the inspector's "set on this page" and
- * "cleared" line.
+ * Add panel's link-shaped Retry, the inspector's "set on this page" and
+ * "cleared" line, and Spacing's "Set each side" and "Link sides".
  *
  * The accent is `--nx-primary`, a fill a site's brand may set to any colour:
  * the e2e suite's indigo reads under AA's 4.5:1 as small text on the panel,
@@ -59,6 +59,14 @@ describe("the editor's small text and text-like controls", () => {
     const retry = ruleOf(sheet("add-panel.css"), ".nx-insert-panel__retry");
     expect(retry.get("color")).toBe(TEXT);
     expect(retry.get("text-decoration")).toBe("underline");
+  });
+
+  it("draw Padding's and Margin's Set each side and Link sides in the text colour", () => {
+    // A text button in the group's head: in the brand's accent it read
+    // 4.47:1 on the panel under the e2e suite's indigo.
+    expect(
+      ruleOf(sheet("spacing-rows.css"), ".nx-spacing-group__link").get("color")
+    ).toBe(TEXT);
   });
 
   it("draw the inspector's set-here and cleared line in the text colour", () => {

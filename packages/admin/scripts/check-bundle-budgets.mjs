@@ -15,6 +15,8 @@
  *   pin fails, so a new route is measured and pinned when it is added.
  * - No module `KEPT_OUT_OF_SHELL` names reaches the shell, read from the
  *   record of each chunk's modules the build writes beside them.
+ * - No module `KEPT_TO_ROUTES` names is in the own code of a route other
+ *   than those it lists, read from the same record.
  *
  * Holding the shell and each route's own code apart, rather than each direct
  * visit whole, keeps the spec's bound (shell plus route within its measured
@@ -408,15 +410,18 @@ export function readBundleModules(distDir) {
 }
 
 /**
- * The static imports from the shell's entry module to the first of `targets`,
- * through modules the shell holds or modules no chunk holds (a re-exporting
- * module the bundler folded away, such as a package's index), or null when
- * none leads there (a module placed in a shell chunk beside one it is not
- * imported with). Never through a route's module: the shell does not load it.
+ * The shortest static imports from one of the modules `from` names to the
+ * first of `targets`, through modules `passable` accepts, or null when none
+ * leads there (a module placed in a chunk beside one it is not imported
+ * with). The shell starts from its entry module and passes through modules
+ * the shell holds or no chunk holds (a re-exporting module the bundler folded
+ * away, such as a package's index), never a route's: the shell does not load
+ * it. A route starts from every module of its own chunk, since the record
+ * does not say which of them the chunk is entered through.
  */
 function importChain(imports, from, targets, passable) {
-  const cameFrom = new Map([[from, null]]);
-  const queue = [from];
+  const cameFrom = new Map(from.map(start => [start, null]));
+  const queue = [...from];
   while (queue.length > 0) {
     const module = queue.shift();
     if (targets.has(module)) {
@@ -490,7 +495,7 @@ export function shellModuleBreaches(
     if (found.length === 0) continue;
     const chain = importChain(
       record.imports,
-      SHELL_ENTRY_MODULE,
+      [SHELL_ENTRY_MODULE],
       new Set(found),
       module => inShell.has(module) || !chunked.has(module)
     );
@@ -508,6 +513,120 @@ export function shellModuleBreaches(
     });
   }
   return breaches;
+}
+
+/**
+ * What only some routes' own code may hold, by the start of a module's
+ * recorded name, each with the routes (by their stable name, `routeKey`) that
+ * draw it. Any other route holding one reached it through an import made for
+ * something else, so every visit to it downloads the module for nothing; the
+ * route budgets would see that only once the bytes outgrew the headroom.
+ */
+export const KEPT_TO_ROUTES = {
+  // What the System health card reads from its answer, and the held-site
+  // sentences it imports: the dashboard draws the card. The scheduled-work
+  // actions once took their setup guide's address from it, which put both,
+  // about 4.3 KB gzipped, in the own code of every screen that warns about
+  // scheduled work (the editors, Releases, the scheduling dialogs, Background
+  // jobs); the address is `scheduled-work-docs.ts` now.
+  "src/components/features/dashboard/system-health-model": [
+    "page.dashboard.index",
+  ],
+};
+
+/**
+ * A breach for each start of `keptTo` no chunk holds a module under: a start
+ * the build no longer matches would pass every route without having looked.
+ */
+function unmatchedStartBreaches(chunked, keptTo) {
+  return Object.keys(keptTo)
+    .filter(start => ![...chunked].some(module => module.startsWith(start)))
+    .map(start => ({
+      kind: "route-module",
+      name: start,
+      measured: "no module of the build under it",
+      budget:
+        "a module the build holds: if it moved or was renamed, update KEPT_TO_ROUTES",
+    }));
+}
+
+/** Each module of a route's own code, with the first of its chunks holding it. */
+function ownModules(route, record) {
+  const own = new Map();
+  for (const file of route.beyondFirstScreen) {
+    for (const module of record.chunks[file]) {
+      if (!own.has(module)) own.set(module, file);
+    }
+  }
+  return own;
+}
+
+/**
+ * The breach for a route whose own code (`own`) holds a module under `start`,
+ * with the import chain from the route's own chunk that brought it there, or
+ * null when it holds none.
+ */
+function keptModuleBreach({ route, record, chunked, own }, start, owners) {
+  const found = [...own.keys()].filter(module => module.startsWith(start));
+  if (found.length === 0) return null;
+  const chain = importChain(
+    record.imports,
+    record.chunks[route.root] ?? [],
+    new Set(found),
+    module => own.has(module) || !chunked.has(module)
+  );
+  const first = chain === null ? found[0] : chain.at(-1);
+  return {
+    kind: "route-module",
+    name: `route ${routeKey(route.root)}`,
+    measured:
+      `${first} in its own code, in ${own.get(first)}, ` +
+      (chain === null
+        ? "placed there beside a module the route imports"
+        : `imported ${chain.join(" -> ")}`),
+    budget: `only in ${owners.join(", ")}: import what this route needs from a module that does not bring it`,
+  };
+}
+
+/** The breaches of one route: each module `keptTo` keeps to other routes. */
+function routeBreaches(route, record, chunked, keptTo) {
+  const key = routeKey(route.root);
+  if (
+    route.beyondFirstScreen.some(file => !Object.hasOwn(record.chunks, file))
+  ) {
+    return [
+      {
+        kind: "route-module",
+        name: `route ${key}`,
+        measured: "nothing: the build's record of its chunks",
+        budget: `a record of the chunks measured, which ${BUNDLE_MODULES_FILE} is not: it is from another build, so rebuild`,
+      },
+    ];
+  }
+  const at = { route, record, chunked, own: ownModules(route, record) };
+  return Object.entries(keptTo)
+    .filter(([, owners]) => !owners.includes(key))
+    .map(([start, owners]) => keptModuleBreach(at, start, owners))
+    .filter(breach => breach !== null);
+}
+
+/**
+ * A breach for each route whose own code (what it adds to the shell) holds a
+ * module `keptTo` keeps to other routes, naming the import chain that brought
+ * it there; and for each start no chunk holds a module under. A missing
+ * record is the shell guard's breach, so it is not said twice; one not naming
+ * a route's chunk is another build's, and fails here.
+ */
+export function routeModuleBreaches(report, record, keptTo = KEPT_TO_ROUTES) {
+  if (record === null) return [];
+  // Every module some chunk holds, the shell's included.
+  const chunked = new Set(Object.values(record.chunks).flat());
+  return [
+    ...unmatchedStartBreaches(chunked, keptTo),
+    ...report.routes.flatMap(route =>
+      routeBreaches(route, record, chunked, keptTo)
+    ),
+  ];
 }
 
 /**
@@ -538,9 +657,12 @@ async function main() {
     return;
   }
 
+  // The record of each chunk's modules, read once for both module guards.
+  const record = readBundleModules(report.distDir);
   const breaches = [
     ...budgetBreaches(report, readPins()),
-    ...shellModuleBreaches(report, readBundleModules(report.distDir)),
+    ...shellModuleBreaches(report, record),
+    ...routeModuleBreaches(report, record),
   ];
 
   const shipped = shippedTotal(report);

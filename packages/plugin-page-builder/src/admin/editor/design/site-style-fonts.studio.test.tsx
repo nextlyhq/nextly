@@ -159,7 +159,7 @@ function screenIn(studio: boolean): void {
   );
   render(
     studio ? (
-      <TokensStudio merged={TOKENS} supplied={undefined} pending={false}>
+      <TokensStudio merged={TOKENS} code={undefined} pending={false}>
         {fonts}
       </TokensStudio>
     ) : (
@@ -199,7 +199,7 @@ describe("the Fonts screen in the Variables studio", () => {
       issues: { tokens: "The site style wasn't saved. Try again." },
     });
     render(
-      <TokensStudio merged={TOKENS} supplied={undefined} pending={false}>
+      <TokensStudio merged={TOKENS} code={undefined} pending={false}>
         <EditElsewhere />
         <SiteFontsScreen
           faces={[LORA]}
@@ -227,7 +227,7 @@ describe("the Fonts screen in the Variables studio", () => {
     render(
       <TokensStudio
         merged={following}
-        supplied={undefined}
+        code={undefined}
         pending={false}
         classes={[
           {

@@ -273,15 +273,9 @@ describe.each(getConfiguredTestDialects())(
         headerFooter: true,
         mayUpdate: true,
       });
-      // The page builder's own starter pages, offered on every site that
-      // does not hide them.
-      expect(facts.starters.map(starter => starter.id)).toEqual([
-        "landing",
-        "about",
-        "contact",
-        "pricing",
-        "coming-soon",
-      ]);
+      // None of the page builder's own starter pages: they are off unless
+      // the site turns them on, and this site registers none of its own.
+      expect(facts.starters).toEqual([]);
 
       const second = await created(
         await ask("POST", PAGES_ROUTE_PATH, editor, {
@@ -470,7 +464,10 @@ describe.each(getConfiguredTestDialects())(
           })
         );
         const slug = read.address?.slug ?? "";
-        expect(slug, collection).toBe("release-notes-unicode-more");
+        // The address keeps the title's own letters, lowercased, as core's
+        // slug rule spells them in every script (nextlyhq/nextly#5914);
+        // only the punctuation and spaces become dashes.
+        expect(slug, collection).toBe("release-notes-ünïcödé-more");
         expect((await storedAt(collection, slug))[0]?.id, collection).toBe(
           item.id
         );

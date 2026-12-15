@@ -6,8 +6,8 @@
  *   is a set with a header;
  * - no Header & footer group in the Pages panel, and the line saying why, with
  *   the docs;
- * - no "Header & footer" menu in Page settings, on the entry page, or in the
- *   New page dialog;
+ * - no "Header & footer" menu in Page settings or on the entry page (the New
+ *   page dialog asks only for a title on every site, so it has none to hide);
  * - and the page's stored choice is kept as it was.
  *
  * Runs only on a playground started in that mode
@@ -24,6 +24,7 @@ import {
 
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { openPageSettings } from "./support/settings-doors";
 import { test } from "./support/test";
 
 const API = "/admin/api";
@@ -123,19 +124,21 @@ function railButton(page: Page, name: string) {
     .getByRole("button", { name, exact: true });
 }
 
-const MENU = { name: "Header & footer" } as const;
+/** The page's Header row; its Footer row is looked for beside it. */
+const MENU = { name: "Header", exact: true } as const;
 
 /**
- * Whether `place` ever shows the menu while it is watched. Each place draws
- * its menu only once its own reads answer (the page's form, the New page
- * dialog's facts, a lazy tab), so a single look on opening would pass on a
- * site that does show it; this watches for a while instead. The control
- * run, on a Page Builder site, finds the menu in each place within it.
+ * Whether `place` ever shows the Header row while it is watched. Each place draws
+ * its menu only once its own reads answer (the page's form, a lazy tab), so
+ * a single look on opening would pass on a site that does show it; this
+ * watches for a while instead. The control run, on a Page Builder site,
+ * finds the menu in each place within it.
  */
 async function menuShows(place: Locator | Page): Promise<boolean> {
   const menu = place.getByRole("combobox", MENU);
+  const footer = place.getByRole("combobox", { name: "Footer", exact: true });
   for (let look = 0; look < 16; look++) {
-    if ((await menu.count()) > 0) return true;
+    if ((await menu.count()) > 0 || (await footer.count()) > 0) return true;
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   return false;
@@ -174,21 +177,22 @@ test.describe("a site that draws its header and footer in code", () => {
       .soft(page.getByRole("region", { name: "Header & footer" }))
       .toHaveCount(0);
 
-    // The New page dialog, opened from the panel: no menu.
-    await page.getByRole("button", { name: "New page" }).first().click();
-    const dialog = page.getByRole("dialog", { name: "New page" });
-    await expect(dialog).toBeVisible();
-    expect
-      .soft(await menuShows(dialog), "the New page dialog's menu")
-      .toBe(false);
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
-
-    // Page settings: no menu on General.
-    await railButton(page, "Settings").click();
-    const settings = page.getByRole("dialog", { name: /^Page settings · / });
-    await expect(settings).toBeVisible();
+    // Page settings, from the right panel: no menu on General.
+    const settings = await openPageSettings(page);
     expect.soft(await menuShows(settings), "Page settings' menu").toBe(false);
+    await page.keyboard.press("Escape");
+
+    // The site's Settings, from the gear: no header or footer picker, and
+    // the line saying why.
+    await railButton(page, "Settings").click();
+    const site = page.getByRole("dialog", { name: "Settings", exact: true });
+    await expect(site).toBeVisible();
+    await expect
+      .soft(site.getByRole("combobox", { name: /^Site (header|footer)$/ }))
+      .toHaveCount(0);
+    await expect
+      .soft(site.getByText("This site draws its header and footer in code."))
+      .toBeVisible();
     await page.keyboard.press("Escape");
 
     // The entry page: no menu.

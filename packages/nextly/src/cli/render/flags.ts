@@ -2,8 +2,9 @@
  * The flags a built command takes, read from its operation's declaration, each with one meaning
  * on every command that takes it: `--json` on every one, `--dry-run` where a dry run returns the plan, `--no-wait` where
  * the run goes on in the background, `--fields` on every list and get, `--limit`, `--after` and
- * `--all` on every list, `--locale` where the operation reads or writes content, and `--reveal`
- * where it can print a secret. A command whose operation declares none of these takes none of
+ * `--all` on every list, `--locale` where the operation reads or writes content, `--reveal`
+ * where it can print a secret, and `--production-database` where a run on this machine can be
+ * refused for its database's production stamp (a critical run, or one that removes data). A command whose operation declares none of these takes none of
  * them but `--json`, so an unknown flag is refused rather than ignored. The flags that carry the
  * operation's own input, `--data` and a flag per field, come from its input schema
  * (`input-flags.ts`).
@@ -16,6 +17,7 @@
  */
 import { InvalidArgumentError, type Command } from "commander";
 
+import { mayRefuseForProductionStamp } from "../../domains/agent-access/policy/policy";
 import type { OperationDefinition } from "../../operations/definition";
 import { withDryRun } from "../dry-run";
 
@@ -29,7 +31,12 @@ export type FlaggedOperation = Pick<
   OperationDefinition,
   "command" | "dryRun" | "long" | "printsSecret" | "content"
 > &
-  Partial<Pick<OperationDefinition, "input">>;
+  Partial<
+    Pick<
+      OperationDefinition,
+      "input" | "positional" | "doors" | "level" | "raise" | "effects"
+    >
+  >;
 
 /** The help line each flag carries on every command that takes it. */
 export const FLAG_HELP = Object.freeze({
@@ -42,6 +49,8 @@ export const FLAG_HELP = Object.freeze({
   all: "Follow the cursor to the end, within the limit the command states",
   locale: "One language, by its code",
   reveal: "Print the secret, which is otherwise left out",
+  productionDatabase:
+    "Run it even though this database is stamped production, for this run only",
 });
 
 /** `--limit`'s value: a whole number from 1, refused at parse time otherwise. */
@@ -77,6 +86,11 @@ export function addOperationFlags(
   }
   if (operation.printsSecret === true) {
     command.option("--reveal", FLAG_HELP.reveal);
+  }
+  // Read for this one run only, never from configuration: offered exactly where the approval
+  // policy says a run could be refused for its database's production stamp, by its own answer.
+  if (mayRefuseForProductionStamp(operation)) {
+    command.option("--production-database", FLAG_HELP.productionDatabase);
   }
   // Last, so a field of the input never takes a flag declared above.
   addInputFlags(command, operation);

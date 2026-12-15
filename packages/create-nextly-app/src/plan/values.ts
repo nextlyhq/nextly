@@ -28,13 +28,7 @@ export const FEATURES = ["page-builder", "seo", "forms", "languages"] as const;
 export type Feature = (typeof FEATURES)[number];
 
 /** Where uploaded images are kept. */
-export const IMAGE_STORAGES = [
-  "local",
-  "vercel-blob",
-  "s3",
-  "uploadthing",
-  "later",
-] as const;
+export const IMAGE_STORAGES = ["local", "vercel-blob", "s3", "later"] as const;
 export type ImageStorage = (typeof IMAGE_STORAGES)[number];
 
 /** The coding tools the installer can set up. */

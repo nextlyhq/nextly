@@ -60,9 +60,11 @@ import { designIsWritable, lockViewOf } from "../inspector";
 import {
   AppliedAtTier,
   AppliedToBlocks,
+  StyleTargetContext,
   type CascadeAt,
 } from "./style-field-surroundings";
 import {
+  fieldStyles,
   targetReadOnly,
   useFieldTarget,
   type FrameFor,
@@ -310,6 +312,42 @@ function positionInForce({
 }
 
 /**
+ * The scheme in force for Position at the edited state and device, as the
+ * group's line reads it: Relative, Absolute, Fixed or Sticky from wherever it
+ * comes (the block, a shared style it wears, a wider device), and `static`
+ * where nothing sets one. A shared style edited on its own reads its own.
+ */
+export function useSchemeInForce({
+  editor,
+  nodeId,
+  state,
+  breakpoint,
+  breakpoints,
+}: {
+  editor: EditorState;
+  nodeId: string;
+  state: StyleState;
+  breakpoint: BreakpointId;
+  breakpoints: BreakpointSet | undefined;
+}): string {
+  const target = React.useContext(StyleTargetContext);
+  const applied = React.useContext(AppliedAtTier);
+  const { styles } = fieldStyles(target, editor, nodeId);
+  return schemeShown(
+    positionInForce({ target, styles, applied, state, breakpoint, breakpoints })
+  );
+}
+
+/**
+ * The scheme a reading of Position draws as: the keyword as the browser
+ * reads it (`ABSOLUTE`, escapes), and the default scheme where none is in
+ * force.
+ */
+function schemeShown(inForce: PositionValues): string {
+  return keywordOf(inForce.scheme) || "static";
+}
+
+/**
  * What a target stores for Position at the edited state and device: its own
  * values cascading across devices and from the Normal state, with nothing a
  * shared style or the page's compile adds.
@@ -468,9 +506,8 @@ export function PositionExtras({
     breakpoint,
     breakpoints,
   });
-  // Nothing in force draws as the default scheme, so that is the line shown;
-  // a scheme is read as the browser reads its keyword (`ABSOLUTE`, escapes).
-  const shown = keywordOf(inForce.scheme) || "static";
+  // Nothing in force draws as the default scheme, so that is the line shown.
+  const shown = schemeShown(inForce);
   const absolute = shown === "absolute";
   const shared = field.target.kind === "shared";
   const stillThere = findNode(editor.document.nodes, nodeId) !== undefined;

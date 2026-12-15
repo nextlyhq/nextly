@@ -124,6 +124,31 @@ describe("comparing a declaration with the plugin's definition", () => {
       /outbound host "api\.example\.com", which the declaration does not list/,
     ],
     [
+      "an outbound time limit only the definition raises",
+      {},
+      {
+        capabilities: {
+          net: { outbound: ["api.example.com"], timeoutSeconds: 120 },
+          secrets: ["apiKey"],
+        },
+      },
+      "access",
+      /definition gives each outbound request 120 seconds \(capabilities\.net\.timeoutSeconds\), and the declaration's access gives it 30/,
+    ],
+    [
+      "an outbound time limit only the declaration raises",
+      {
+        access: {
+          outbound: ["api.example.com"],
+          secrets: ["apiKey"],
+          timeoutSeconds: 120,
+        },
+      },
+      {},
+      "access",
+      /definition gives each outbound request 30 seconds \(capabilities\.net\.timeoutSeconds\), and the declaration's access gives it 120/,
+    ],
+    [
       "a secret only the declaration keeps",
       {
         access: { outbound: ["api.example.com"], secrets: ["apiKey", "token"] },
@@ -253,15 +278,162 @@ describe("comparing a declaration with the plugin's definition", () => {
     ).toEqual([
       {
         kind: "extends",
+        direction: "more",
         message:
           'The plugin\'s definition has the extended content type "every collection and single except users", which the declaration does not list.',
       },
       {
         kind: "extends",
+        direction: "less",
         message:
           'The declaration lists the extended content type "every collection and single except media", which the plugin\'s definition does not have.',
       },
     ]);
+  });
+
+  it("says which way the code differs: a host it reaches beyond the declaration is more, one declared and unreached is less", () => {
+    const reaching = (hosts: string[], timeoutSeconds?: number) =>
+      definition({
+        capabilities: {
+          net: {
+            outbound: hosts,
+            ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+          },
+        },
+      });
+    const declared = declaration({
+      access: { outbound: ["api.example.com"], timeoutSeconds: 60 },
+    });
+    const directions = (found: { kind: string; direction: string }[]) =>
+      found.map(each => `${each.kind}:${each.direction}`);
+    expect(
+      directions(
+        comparePluginPackageDeclaration(
+          declared,
+          reaching(["api.example.com", "evil.example"], 60)
+        )
+      )
+    ).toEqual(["access:more"]);
+    expect(
+      directions(comparePluginPackageDeclaration(declared, reaching([])))
+    ).toEqual(["access:less", "access:less"]);
+    // A longer time limit holds a request open longer; a shorter one less.
+    expect(
+      directions(
+        comparePluginPackageDeclaration(
+          declared,
+          reaching(["api.example.com"], 120)
+        )
+      )
+    ).toEqual(["access:more"]);
+    expect(
+      directions(
+        comparePluginPackageDeclaration(
+          declared,
+          reaching(["api.example.com"], 10)
+        )
+      )
+    ).toEqual(["access:less"]);
+  });
+
+  describe("outbound hosts, judged as the runtime matches them", () => {
+    /** The access differences between declared hosts and the hosts the definition calls. */
+    const hostsDiffer = (declared: string[], defined: string[]) =>
+      comparePluginPackageDeclaration(
+        declaration({ access: { outbound: declared } }),
+        definition({ capabilities: { net: { outbound: defined } } })
+      ).map(each => ({ direction: each.direction, message: each.message }));
+
+    it("a host under a declared wildcard is less", () => {
+      expect(hostsDiffer(["*.example.com"], ["api.example.com"])).toEqual([
+        {
+          direction: "less",
+          message:
+            'The plugin\'s definition has the outbound host "api.example.com", which the declaration allows without naming it.',
+        },
+      ]);
+    });
+
+    it("a host no declared entry allows is more, a declared wildcard's port included", () => {
+      expect(
+        hostsDiffer(
+          ["*.example.com"],
+          ["api.example.com", "evil.example", "api.example.com:8443"]
+        )
+      ).toEqual([
+        {
+          direction: "more",
+          message:
+            'The plugin\'s definition has the outbound host "evil.example" and "api.example.com:8443", which the declaration does not list.',
+        },
+        {
+          direction: "less",
+          message:
+            'The plugin\'s definition has the outbound host "api.example.com", which the declaration allows without naming it.',
+        },
+      ]);
+    });
+
+    it("a wider pattern than the declared exact host is more", () => {
+      expect(hostsDiffer(["api.example.com"], ["*.example.com"])).toEqual([
+        {
+          direction: "more",
+          message:
+            'The plugin\'s definition has the outbound host "*.example.com", which the declaration does not list.',
+        },
+        {
+          direction: "less",
+          message:
+            'The declaration lists the outbound host "api.example.com", which the plugin\'s definition does not have.',
+        },
+      ]);
+    });
+  });
+
+  it("finds nothing when both sides give the same raised time limit, or one spells out the default", () => {
+    const raised = definition({
+      capabilities: {
+        net: { outbound: ["api.example.com"], timeoutSeconds: 120 },
+        secrets: ["apiKey"],
+      },
+    });
+    const access = { outbound: ["api.example.com"], secrets: ["apiKey"] };
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ access: { ...access, timeoutSeconds: 120 } }),
+        raised
+      )
+    ).toEqual([]);
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ access: { ...access, timeoutSeconds: 30 } }),
+        definition()
+      )
+    ).toEqual([]);
+  });
+
+  it("says a definition with no net has no outbound access, rather than a limit", () => {
+    const noNet = definition({ capabilities: { secrets: ["apiKey"] } });
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ access: { secrets: ["apiKey"], timeoutSeconds: 120 } }),
+        noNet
+      )
+    ).toEqual([
+      {
+        kind: "access",
+        direction: "less",
+        message:
+          "The declaration's access gives each outbound request 120 seconds, and the plugin's definition has no outbound access (capabilities.net).",
+      },
+    ]);
+    // The control: neither side names a limit, so there is nothing to claim.
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ access: { secrets: ["apiKey"] } }),
+        noNet
+      )
+    ).toEqual([]);
   });
 
   it("names a range for a plugin it works with that differs", () => {
@@ -273,6 +445,7 @@ describe("comparing a declaration with the plugin's definition", () => {
     ).toEqual([
       {
         kind: "works-with",
+        direction: "other",
         message:
           'The declaration\'s plugins.worksWith gives "@acme/media-tools" the range ">=1.0.0", and the definition\'s optionalDependsOn gives it "^2.0.0".',
       },
@@ -290,11 +463,13 @@ describe("comparing a declaration with the plugin's definition", () => {
     expect(comparePluginPackageDeclaration(declaration(), untyped)).toEqual([
       {
         kind: "core",
+        direction: "other",
         message:
           'The declaration says the plugin works with Nextly "^0.0.2-alpha.81", and its definition says no range.',
       },
       {
         kind: "requires",
+        direction: "other",
         message:
           'The declaration\'s plugins.requires gives "@acme/forms" the range "^2.0.0", and the definition\'s dependsOn gives it no range.',
       },
@@ -311,8 +486,59 @@ describe("comparing a declaration with the plugin's definition", () => {
     expect(differences).toEqual([
       {
         kind: "collections",
+        direction: "more",
         message:
           'The plugin\'s definition has the collection "legacy", which the declaration does not list.',
+      },
+    ]);
+  });
+
+  it("names a plugin that says it sends email on one side only, or with other words", () => {
+    const sends = { reason: "your forms need it" };
+    // The must-differ half: both sides saying the same agree.
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ sendsEmail: sends }),
+        definition({ sendsEmail: sends })
+      )
+    ).toEqual([]);
+    expect(
+      comparePluginPackageDeclaration(
+        declaration(),
+        definition({ sendsEmail: sends })
+      )
+    ).toEqual([
+      {
+        kind: "sends-email",
+        direction: "more",
+        message:
+          'The plugin\'s definition says it sends email ("your forms need it"), and the declaration does not say so.',
+      },
+    ]);
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ sendsEmail: sends }),
+        definition()
+      )
+    ).toEqual([
+      {
+        kind: "sends-email",
+        direction: "less",
+        message:
+          "The declaration says the plugin sends email, and its definition does not say so.",
+      },
+    ]);
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ sendsEmail: sends }),
+        definition({ sendsEmail: { reason: "your newsletter needs it" } })
+      )
+    ).toEqual([
+      {
+        kind: "sends-email",
+        direction: "other",
+        message:
+          'The declaration says the plugin sends email because "your forms need it", and its definition says "your newsletter needs it".',
       },
     ]);
   });
@@ -323,5 +549,246 @@ describe("comparing a declaration with the plugin's definition", () => {
       definition()
     ).map(difference => difference.kind);
     expect(kinds).toEqual(["core", "tables", "commands"]);
+  });
+});
+
+describe("comparing where the plugin shows in the admin", () => {
+  const BASE_HREF = "/admin/plugins/acme-seo";
+
+  /**
+   * A definition with admin pages placed each way a page can be: by its own
+   * `section`, by a menu item linking to it, by the plugin's placement, and
+   * nowhere; with a main, settings and setup page, an icon and a tint.
+   */
+  function withAdmin(
+    admin: PluginDefinition["admin"] = {},
+    pages = [
+      { path: "overview", component: "@acme/seo/admin#Overview" },
+      {
+        path: "settings",
+        component: "@acme/seo/admin#Settings",
+        section: "settings" as const,
+      },
+      { path: "reports", component: "@acme/seo/admin#Reports" },
+      {
+        path: "import",
+        component: "@acme/seo/admin#Import",
+        section: "none" as const,
+      },
+    ]
+  ): PluginDefinition {
+    const base = definition();
+    return definePlugin({
+      ...base,
+      admin: {
+        placement: "standalone",
+        landing: `${BASE_HREF}/overview`,
+        settingsPage: `${BASE_HREF}/settings`,
+        setup: { page: `${BASE_HREF}/overview`, progress: "/setup-progress" },
+        appearance: { icon: "Search", tint: "blue" },
+        ...admin,
+      },
+      contributes: {
+        ...base.contributes,
+        admin: {
+          pages,
+          // A menu item puts Reports under Users, ahead of the plugin's placement.
+          menu: [
+            { label: "Reports", to: `${BASE_HREF}/reports`, section: "users" },
+          ],
+        },
+      },
+    });
+  }
+
+  /** The `admin` block that agrees with {@link withAdmin}. */
+  const ADMIN: NonNullable<PluginPackageDeclaration["admin"]> = {
+    pages: [
+      { path: "overview", place: "standalone" },
+      { path: "settings", place: "settings" },
+      { path: "reports", place: "users" },
+      { path: "import", place: "none" },
+    ],
+    main: "overview",
+    settings: "settings",
+    setup: "overview",
+    icon: "Search",
+    tint: "blue",
+  };
+
+  const compare = (
+    admin: PluginPackageDeclaration["admin"],
+    defined: PluginDefinition = withAdmin()
+  ) => comparePluginPackageDeclaration(declaration({ admin }), defined);
+
+  it("finds nothing when they agree", () => {
+    // The positive control: every case below changes one side of it.
+    expect(compare(ADMIN)).toEqual([]);
+  });
+
+  it("names a page declared but not registered", () => {
+    expect(
+      compare({
+        ...ADMIN,
+        pages: [...(ADMIN.pages ?? []), { path: "audit", place: "settings" }],
+      })
+    ).toEqual([
+      {
+        kind: "admin-pages",
+        direction: "less",
+        message:
+          'The declaration lists the admin page "audit", which the plugin\'s definition does not have.',
+      },
+    ]);
+  });
+
+  it("names a page registered but not declared", () => {
+    expect(
+      compare({
+        ...ADMIN,
+        pages: (ADMIN.pages ?? []).filter(page => page.path !== "reports"),
+      })
+    ).toEqual([
+      {
+        kind: "admin-pages",
+        direction: "more",
+        message:
+          'The plugin\'s definition has the admin page "reports", which the declaration does not list.',
+      },
+    ]);
+  });
+
+  it("names a page whose place differs, read as the admin draws it", () => {
+    // Reports is under Users through the menu item linking to it, not in the
+    // plugin's own standalone place.
+    expect(
+      compare({
+        ...ADMIN,
+        pages: (ADMIN.pages ?? []).map(page =>
+          page.path === "reports" ? { ...page, place: "standalone" } : page
+        ),
+      })
+    ).toEqual([
+      {
+        kind: "admin-pages",
+        direction: "other",
+        message:
+          'The declaration puts the admin page "reports" in "standalone", and the plugin\'s definition puts it in "users".',
+      },
+    ]);
+  });
+
+  it("tells a page that names no place from one put nowhere by choice", () => {
+    // Without the plugin's placement, Overview names no place in the
+    // definition; a declaration putting it nowhere by choice disagrees, and
+    // one that names no place for it agrees.
+    const unplaced = withAdmin({ placement: undefined });
+    const pages = (place?: "none") =>
+      (ADMIN.pages ?? []).map(page =>
+        page.path === "overview" ? { path: "overview", place } : page
+      );
+    expect(compare({ ...ADMIN, pages: pages("none") }, unplaced)).toEqual([
+      {
+        kind: "admin-pages",
+        direction: "other",
+        message:
+          'The declaration puts the admin page "overview" in "none", and the plugin\'s definition puts it in no place.',
+      },
+    ]);
+    expect(compare({ ...ADMIN, pages: pages() }, unplaced)).toEqual([]);
+  });
+
+  it("names a main page that differs, and a main collection", () => {
+    expect(compare({ ...ADMIN, main: "reports" })).toEqual([
+      {
+        kind: "main-page",
+        direction: "other",
+        message:
+          'For the plugin\'s main page, the declaration\'s admin.main names the page "reports", and its definition\'s admin.landing names the page "overview".',
+      },
+    ]);
+    // A collection landing agrees with a declared main collection.
+    expect(
+      compare(
+        { ...ADMIN, main: { collection: "redirects" } },
+        withAdmin({ landing: "/admin/collections/redirects" })
+      )
+    ).toEqual([]);
+  });
+
+  it("names a settings page on one side only", () => {
+    const { settings: _settings, ...withoutSettings } = ADMIN;
+    expect(compare(withoutSettings)).toEqual([
+      {
+        kind: "settings-page",
+        direction: "other",
+        message:
+          "For the plugin's settings page, the declaration's admin.settings names nothing, and its definition's admin.settingsPage names the page \"settings\".",
+      },
+    ]);
+  });
+
+  it("names a setup page that differs, or that only the declaration names", () => {
+    expect(compare({ ...ADMIN, setup: "reports" })).toEqual([
+      {
+        kind: "setup-page",
+        direction: "other",
+        message:
+          'For the plugin\'s setup page, the declaration\'s admin.setup names the page "reports", and its definition\'s admin.setup.page names the page "overview".',
+      },
+    ]);
+    expect(compare(ADMIN, withAdmin({ setup: undefined }))).toEqual([
+      {
+        kind: "setup-page",
+        direction: "other",
+        message:
+          "For the plugin's setup page, the declaration's admin.setup names the page \"overview\", and its definition's admin.setup.page names nothing.",
+      },
+    ]);
+  });
+
+  it("names an icon that differs", () => {
+    expect(compare({ ...ADMIN, icon: "Globe" })).toEqual([
+      {
+        kind: "icon",
+        direction: "other",
+        message:
+          'The declaration\'s admin.icon is "Globe", and the plugin\'s definition\'s admin.appearance.icon is "Search".',
+      },
+    ]);
+  });
+
+  it("names a tint that differs, or that one side leaves out", () => {
+    expect(compare({ ...ADMIN, tint: "violet" })).toEqual([
+      {
+        kind: "tint",
+        direction: "other",
+        message:
+          'The declaration\'s admin.tint is "violet", and the plugin\'s definition\'s admin.appearance.tint is "blue".',
+      },
+    ]);
+    const { tint: _tint, ...withoutTint } = ADMIN;
+    expect(compare(withoutTint)).toEqual([
+      {
+        kind: "tint",
+        direction: "other",
+        message:
+          "The declaration's admin.tint is none, and the plugin's definition's admin.appearance.tint is \"blue\".",
+      },
+    ]);
+  });
+
+  it("names a definition's admin pages when the declaration has no admin block", () => {
+    // A declaration written before the block existed now disagrees with a
+    // plugin that has pages, so its author adds them.
+    const kinds = compare(undefined).map(difference => difference.kind);
+    expect(kinds).toEqual([
+      "admin-pages",
+      "main-page",
+      "settings-page",
+      "setup-page",
+      "icon",
+      "tint",
+    ]);
   });
 });

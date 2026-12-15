@@ -7,18 +7,28 @@
  * A row opens the template in the builder, and says "No address" while the
  * page builder serves its collection nowhere, so no entry is a page yet.
  *
- * "+ New collection template" is offered only while some collection has no
- * template and the author may make one, and offers only those collections:
- * first the ones that have pages (`collectionHasPages`: an address in code
- * or the site's own route), then every other one a template could draw under
- * "Other collections", so a Schema Builder collection meant for pages gets
- * its first template here. Choosing one opens the dialog its template is
- * made from (`TemplateCreateDialog`), which opens it in the builder,
+ * A collection's templates are listed together, its default first, named
+ * by the collection and marked "Default" where it has others, then its
+ * alternates by their own names: the templates an entry picks among in its
+ * Design section.
+ *
+ * "+ New collection template" is offered while some collection with a
+ * public address may get a template and the author may make one, and offers
+ * only those collections (`collectionHasPages`: an address in code, the page
+ * builder's or the site's own route): a collection with no template gets
+ * its first, its default; one that has its default gets another, a named
+ * alternate, asked for by name in the same dialog. A collection with no public address,
+ * a data-only one such as Categories or a form's submissions, is never
+ * suggested: its entries are not pages, so a template there would draw
+ * nothing. One can still be made on purpose from the Collection templates
+ * list, where its Address is set. Choosing one opens the dialog its template
+ * is made from (`TemplateCreateDialog`), which opens it in the builder,
  * previewing the most recent entry.
  *
  * With no template yet, the group says what one is, in the same line and
  * picture as an entry's Design card, with "+ Design how each post looks"
- * for each collection that has pages, which opens the same dialog.
+ * for each collection that has pages, which opens the same dialog, and no
+ * menu beside them, which would only repeat them.
  *
  * Hidden from an author who may not read templates: the read is refused, and
  * the group is not drawn at all.
@@ -32,9 +42,7 @@ import {
   Button,
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
@@ -72,10 +80,12 @@ export const TEMPLATES_GROUP = "collection-templates";
  * How many entries a template draws, said as an author reads it, and that
  * its collection has no address where the panel's read says it has none.
  */
-function noteOf(template: PanelTemplate): string {
+function noteOf(template: PanelTemplate, hasAlternates: boolean): string {
   const { entries } = template.use;
   const use = `Used by ${String(entries)} ${entries === 1 ? "entry" : "entries"}`;
-  const state = template.published ? use : `${use} · Draft`;
+  const marked =
+    !template.alternate && hasAlternates ? `Default · ${use}` : use;
+  const state = template.published ? marked : `${marked} · Draft`;
   return template.address === null ? `${state} · No address` : state;
 }
 
@@ -122,9 +132,11 @@ export function CollectionTemplatesGroup({
 
   const items = read.data?.items ?? [];
   const drawn = new Set(items.map(item => item.collection));
-  const without = (choices.data?.items ?? []).filter(
-    choice => !drawn.has(choice.slug)
-  );
+  const allChoices = choices.data?.items ?? [];
+  const without = allChoices.filter(choice => !drawn.has(choice.slug));
+  // The collections that have their default, which a new template joins as
+  // an alternate.
+  const withDefault = allChoices.filter(choice => drawn.has(choice.slug));
   const open = !folds.folded.has(TEMPLATES_GROUP);
   return (
     <section
@@ -139,7 +151,12 @@ export function CollectionTemplatesGroup({
         onToggle={() => folds.onFold(TEMPLATES_GROUP, open)}
       />
       {open ? (
-        <GroupBody read={read} picture={picture} without={without} />
+        <GroupBody
+          read={read}
+          picture={picture}
+          without={without}
+          withDefault={withDefault}
+        />
       ) : null}
     </section>
   );
@@ -150,10 +167,12 @@ function GroupBody({
   read,
   picture,
   without,
+  withDefault,
 }: {
   read: ReturnType<typeof usePluginRoute<TemplatesPanelResponse>>;
   picture: ReturnType<typeof useDocumentPictures>;
   without: readonly TemplateCollectionChoice[];
+  withDefault: readonly TemplateCollectionChoice[];
 }): React.JSX.Element | null {
   if (read.error !== null) {
     return (
@@ -171,7 +190,14 @@ function GroupBody({
     );
   }
   if (read.data === undefined) return null;
-  return <GroupRows data={read.data} picture={picture} without={without} />;
+  return (
+    <GroupRows
+      data={read.data}
+      picture={picture}
+      without={without}
+      withDefault={withDefault}
+    />
+  );
 }
 
 /** The group's rows, its offers of a first template, and their dialog. */
@@ -179,10 +205,12 @@ function GroupRows({
   data,
   picture,
   without,
+  withDefault,
 }: {
   data: TemplatesPanelResponse;
   picture: ReturnType<typeof useDocumentPictures>;
   without: readonly TemplateCollectionChoice[];
+  withDefault: readonly TemplateCollectionChoice[];
 }): React.JSX.Element {
   const { items, meta } = data;
   const paged = new Map(
@@ -192,8 +220,14 @@ function GroupRows({
   // the panel while it is open (the template it made now listed) keeps it.
   const [asking, setAsking] = React.useState<TemplateCreateFacts | null>(null);
   const ask = (slug: string): void => {
-    const choice = without.find(each => each.slug === slug);
+    const choice =
+      without.find(each => each.slug === slug) ??
+      withDefault.find(each => each.slug === slug);
     if (choice === undefined) return;
+    // A collection with its default gets an alternate, named in the dialog.
+    const fallback = items.find(
+      item => item.collection === slug && !item.alternate
+    );
     setAsking({
       collection: choice.slug,
       singular: choice.singular,
@@ -204,6 +238,9 @@ function GroupRows({
       templatesCollection: meta.templatesCollection,
       // From the panel, the builder previews the most recent entry.
       previewEntry: null,
+      ...(fallback === undefined
+        ? {}
+        : { alternateTo: { defaultTitle: fallback.title } }),
     });
   };
   const dialog =
@@ -214,16 +251,6 @@ function GroupRows({
           if (!next) setAsking(null);
         }}
         facts={asking}
-      />
-    );
-  // Offered to an author who may create a template, for the collections
-  // that have none: those with pages first, then the others.
-  const add =
-    !meta.canCreateTemplates || without.length === 0 ? null : (
-      <NewTemplateMenu
-        withPages={without.filter(each => paged.has(each.slug))}
-        others={without.filter(each => !paged.has(each.slug))}
-        onChoose={ask}
       />
     );
   if (items.length === 0) {
@@ -241,11 +268,24 @@ function GroupRows({
               : []
           }
           onChoose={ask}
-          add={add}
         />
       </>
     );
   }
+  // Offered to an author who may create a template, for the collections
+  // that have none and have pages; a collection with no public address is
+  // never suggested. With no template yet, the group's own offers above
+  // already name each of these, so the menu is drawn only beside rows.
+  const suggested = without.filter(each => paged.has(each.slug));
+  const another = withDefault.filter(each => paged.has(each.slug));
+  const add =
+    !meta.canCreateTemplates ||
+    (suggested.length === 0 && another.length === 0) ? null : (
+      <NewTemplateMenu choices={suggested} another={another} onChoose={ask} />
+    );
+  const hasAlternates = new Set(
+    items.filter(item => item.alternate).map(item => item.collection)
+  );
   return (
     <>
       {dialog}
@@ -257,6 +297,7 @@ function GroupRows({
           <TemplateRow
             key={template.id}
             template={template}
+            hasAlternates={hasAlternates.has(template.collection)}
             picture={
               template.document === null ? null : picture([template.document])
             }
@@ -274,14 +315,17 @@ function GroupRows({
 /** One template's row: its picture, its collection and what it draws. */
 function TemplateRow({
   template,
+  hasAlternates,
   picture,
   onOpen,
 }: {
   template: PanelTemplate;
+  /** Whether its collection has alternates, so its default is marked. */
+  hasAlternates: boolean;
   picture: React.ReactNode;
   onOpen: () => void;
 }): React.JSX.Element {
-  const note = noteOf(template);
+  const note = noteOf(template, hasAlternates);
   const familyId = React.useId();
   return (
     <li>
@@ -297,9 +341,15 @@ function TemplateRow({
         </span>
         <span className="nx-pb-templates-group__words">
           <span className="nx-pb-templates-group__name">
-            {template.collectionLabel}
+            {/* A default is named by its collection, an alternate by its own
+              name, the one entries pick it by. */}
+            {template.alternate ? template.title : template.collectionLabel}
           </span>
-          <span className="nx-pb-templates-group__note">{note}</span>
+          {/* Cut short where the panel is narrow, so its whole text is its
+            title as well. */}
+          <span className="nx-pb-templates-group__note" title={note}>
+            {note}
+          </span>
         </span>
         <span aria-hidden="true" className="nx-pb-templates-group__mark">
           <ReuseMark family="linked" id={familyId} />
@@ -313,19 +363,18 @@ function TemplateRow({
  * The group with no template yet: what a collection template is, named for
  * the first collection that has pages (or any entry, where none has), and
  * "+ Design how each post looks" for each collection with pages the author
- * may give one, then the menu of every collection.
+ * may give one. No "+ New collection template" menu: it would list the same
+ * collections again.
  */
 function EmptyGroup({
   withPages,
   offered,
   onChoose,
-  add,
 }: {
   withPages: readonly CollectionWithPages[];
   offered: readonly CollectionWithPages[];
   /** Ask for `collection`'s first template, in the dialog. */
   onChoose: (collection: string) => void;
-  add: React.ReactNode;
 }): React.JSX.Element {
   const named = withPages[0];
   return (
@@ -352,32 +401,26 @@ function EmptyGroup({
           ))}
         </div>
       )}
-      {add}
     </div>
   );
 }
 
 /**
- * "+ New collection template": the collections with no template, those
- * with pages first and the rest under "Other collections", and the one
- * chosen asked for in the dialog its first template is made from.
+ * "+ New collection template": the collections with pages and no template,
+ * then those with their default, each offered another template, and the one
+ * chosen asked for in the dialog its template is made from.
  */
 function NewTemplateMenu({
-  withPages,
-  others,
+  choices,
+  another,
   onChoose,
 }: {
-  withPages: readonly TemplateCollectionChoice[];
-  others: readonly TemplateCollectionChoice[];
-  /** Ask for `collection`'s first template, in the dialog. */
+  choices: readonly TemplateCollectionChoice[];
+  /** The collections with their default, offered an alternate. */
+  another: readonly TemplateCollectionChoice[];
+  /** Ask for a template of `collection`, in the dialog. */
   onChoose: (collection: string) => void;
 }): React.JSX.Element {
-  const othersHeading = React.useId();
-  const item = (choice: TemplateCollectionChoice) => (
-    <DropdownMenuItem key={choice.slug} onSelect={() => onChoose(choice.slug)}>
-      {choice.label}
-    </DropdownMenuItem>
-  );
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -388,23 +431,25 @@ function NewTemplateMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        // Outside the panel: the builder's tokens its heading is drawn with.
+        // Outside the panel: the builder's tokens its items are drawn with.
         className="nx-builder-tokens"
       >
-        {withPages.map(item)}
-        {others.length === 0 ? null : (
-          // A group named by its heading, so a screen reader announces the
-          // heading as the arrow keys enter the other collections.
-          <DropdownMenuGroup aria-labelledby={othersHeading}>
-            <DropdownMenuLabel
-              id={othersHeading}
-              className="nx-pb-templates-group__other-heading"
-            >
-              {TEMPLATE_INTRO_WORDS.otherCollections}
-            </DropdownMenuLabel>
-            {others.map(item)}
-          </DropdownMenuGroup>
-        )}
+        {choices.map(choice => (
+          <DropdownMenuItem
+            key={choice.slug}
+            onSelect={() => onChoose(choice.slug)}
+          >
+            {choice.label}
+          </DropdownMenuItem>
+        ))}
+        {another.map(choice => (
+          <DropdownMenuItem
+            key={choice.slug}
+            onSelect={() => onChoose(choice.slug)}
+          >
+            {OWN_DESIGN_WORDS.anotherTemplate(choice.label)}
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );

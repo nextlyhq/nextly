@@ -40,6 +40,17 @@
 import type { z } from "zod";
 
 import { NextlyError } from "../../errors";
+import type { WidgetScope } from "../widgets/widget-scope";
+
+/**
+ * How long one check of an alert kind answers for, in ms: the Inbox asks a
+ * kind's `check` again only once this has passed since its last check ended.
+ * The problems a check finds are minutes in the making (scheduled work is
+ * late after 15, a failing webhook is switched off after hours), so half a
+ * minute changes when an alert opens by little, and spares each screen of
+ * the admin the checks' reads on most loads.
+ */
+export const ALERT_CHECK_FRESH_MS: number = 30_000;
 
 /** What a reader is shown for one notice. */
 export interface NoticeText {
@@ -346,8 +357,16 @@ interface OperationalNoticeKindFields<TData> extends NoticeKindFields<TData> {
    * audience, never only for the reader, and may answer from a recent check
    * rather than read again. A check that throws is logged, and the read goes
    * on with the alerts as they stand.
+   *
+   * The Inbox asks a kind's check at most once per {@link ALERT_CHECK_FRESH_MS}
+   * on each install, and reads in between take the alerts as the last check
+   * left them: a problem found only by reading is seen within that time,
+   * rather than costing every screen of the admin its reads. `read` is the
+   * kind's own view of the work one read of the Inbox shares, handed to its
+   * `resolve` too, so the two can read their store once between them; no
+   * other kind sees it.
    */
-  check?: () => Promise<void>;
+  check?: (read?: WidgetScope) => Promise<void>;
   /**
    * Of these subjects with open alerts, the ones whose problem is over now,
    * a subject that no longer exists included: asked when a person's open
@@ -355,8 +374,17 @@ interface OperationalNoticeKindFields<TData> extends NoticeKindFields<TData> {
    * that did not say so. When it cannot tell (its store is not reachable),
    * it reports none, and the alerts stay open. Omitted, an alert closes when
    * its area resolves it, or when its `link` finds the subject gone.
+   *
+   * `read` is the kind's own view of the same read's shared work, the one its
+   * `check` was handed. The open
+   * alerts' write times are read after the check and before this, so an
+   * answer the check found is only safe to reuse when it keeps alerts open:
+   * one saying "fixed" may be older than an alert written since.
    */
-  resolve?: (subjectIds: readonly string[]) => Promise<ReadonlySet<string>>;
+  resolve?: (
+    subjectIds: readonly string[],
+    read?: WidgetScope
+  ) => Promise<ReadonlySet<string>>;
 }
 
 /**

@@ -37,7 +37,10 @@ import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
-import { readLayoutSettings } from "../default-layout/store";
+import {
+  defaultsFingerprint,
+  readLayoutSettings,
+} from "../default-layout/store";
 import {
   documentHosts,
   siteHostReader,
@@ -118,6 +121,8 @@ export function bindingReportParts(def: Definition): BindingReportParts {
             : layoutRegionsOf(at, {
                 pages: ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
                 slugs: setup.slugs,
+                components:
+                  ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
               });
         },
         components: async (id, draft) => {
@@ -242,8 +247,8 @@ export function bindingReportParts(def: Definition): BindingReportParts {
                 state.rewriteInstall?.store.collection ?? COMPONENTS_SLUG,
                 state.defaultLayoutSetup?.slugs.layouts ?? LAYOUTS_SLUG,
               ]);
-              // And the site's default Layout, which every page naming none
-              // is drawn in.
+              // And the site's defaults, the Layout and each part's own,
+              // which every page following the site is drawn with.
               const setup = state.defaultLayoutSetup;
               if (setup === null) return saves;
               const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
@@ -251,7 +256,7 @@ export function bindingReportParts(def: Definition): BindingReportParts {
                 await getCachedNextly(),
                 setup.slugs
               );
-              return `${saves}|default:${settings.defaultLayout ?? ""}`;
+              return `${saves}|${defaultsFingerprint(settings)}`;
             },
           }),
       },

@@ -77,7 +77,8 @@ import type {
   PluginRouteContext,
   PluginRoutePermissionScope,
 } from "@nextlyhq/plugin-sdk";
-import { respondMutation, slugify } from "nextly";
+import { slugify } from "@nextlyhq/plugin-sdk/routing";
+import { respondMutation } from "nextly";
 import { NextlyError } from "nextly/errors";
 
 import { PATTERNS_SLUG, patternsCollection } from "./collections/patterns";
@@ -259,8 +260,8 @@ export async function savePattern(
     };
     return respondMutation(
       judged.refusal === null
-        ? "Nothing was written: this is the saved section it would save."
-        : "Nothing was written: the site would refuse this saved section.",
+        ? "Nothing was written: this is the section it would save."
+        : "Nothing was written: the site would refuse this section.",
       result
     );
   }
@@ -285,7 +286,7 @@ export async function savePattern(
   // plugin collection facade writes post-commit failures into, because a
   // failure is recorded against every collector that is open — so forwarding
   // the facade's own `warnings` beside it would report each of them twice.
-  return respondMutation("Saved to Saved sections.", writtenRow(written.item), {
+  return respondMutation("Saved to Sections.", writtenRow(written.item), {
     status: 201,
   });
 }
@@ -318,7 +319,10 @@ function asStored(
  * fourth rule that agrees with the others only until one of them moves.
  *
  * **A derivation can legitimately produce nothing, and that is not an edge
- * case.** `slugify` keeps `[a-z0-9]` and replaces everything else, so a title
+ * case.** It uses `slugify`'s Latin-only rule (`letters: "latin"`), since the
+ * slug is an identity rather than an address and two titles in one script
+ * must not collide on it: that rule keeps `[a-z0-9]` and replaces everything
+ * else, so a title
  * written in a script it cannot transliterate comes back empty — measured,
  * `"見出しセクション"`, `"Заголовок"` and `"Πρότυπο"` all yield `""`. On a
  * Japanese or Russian site that is EVERY pattern, and an empty slug is refused
@@ -331,7 +335,8 @@ function asStored(
  * whose titles both derive to nothing never collide, where two titled "Hero" do.
  */
 function derivedSlug(title: unknown): string {
-  const derived = typeof title === "string" ? slugify(title) : "";
+  const derived =
+    typeof title === "string" ? slugify(title, { letters: "latin" }) : "";
   return derived === ""
     ? `pattern-${crypto.randomUUID().slice(0, 8)}`
     : derived;
@@ -354,7 +359,7 @@ function writtenRow(item: unknown): { id: string } & Record<string, unknown> {
   }
   throw new NextlyError({
     code: "INTERNAL_ERROR",
-    publicMessage: "The saved section was saved but could not be identified.",
+    publicMessage: "The section was saved but could not be identified.",
     logMessage: "createEntry returned no usable id for a saved pattern",
     logContext: { reason: "save-pattern-no-id" },
   });

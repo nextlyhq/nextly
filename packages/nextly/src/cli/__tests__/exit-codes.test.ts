@@ -17,7 +17,10 @@ import { COMPONENT_MAP_CHECK_EXIT } from "../commands/component-map-check-comman
 import { COMMAND_EXIT_CODES } from "../exit-codes";
 import { createProgram } from "../program";
 
-import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
+import {
+  commandAt,
+  handRegisteredPaths,
+} from "./helpers/answer-only-invocations";
 
 const SHARED =
   "0 done or nothing to do · 1 failed or refused · 4 stopped by the start-up probe (NEXTLY_STARTUP_PROBE is set) · 130 interrupted";
@@ -44,12 +47,21 @@ const OWN: Record<string, string[]> = {
       "media orphans",
       "media reindex-usage",
       "media remove-sizes",
+      "trash empty",
+      "trash list",
+      "trash restore",
       "webhooks:prune",
       "workflow:move-stranded",
       "workflow:stranded",
     ].map(name => [
       name,
       [
+        // The trash commands' own refusal, before the local owner rule's.
+        ...(name.startsWith("trash ")
+          ? [
+              "2 refused: a database not on this machine, or --cwd naming another project",
+            ]
+          : []),
         "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
       ],
     ])
@@ -146,6 +158,9 @@ const MAY_CONNECT = new Set([
   "prune",
   "repair-columns",
   "setup-token",
+  "trash empty",
+  "trash list",
+  "trash restore",
   "users create",
   "users create-admin",
   "users:clear-plaintext-passwords",
@@ -184,7 +199,9 @@ function printedHelp(command: Command): string {
 }
 
 const program = createProgram();
-const paths = commandPaths(program).map(path => path.join(" "));
+// A command built from the operation list ends its help with its operation's codes, which
+// `render/__tests__/exit-codes.test.ts` holds.
+const paths = handRegisteredPaths(program).map(path => path.join(" "));
 
 describe("every command's help ends with its exit codes", () => {
   it("reads a command list that is there", () => {

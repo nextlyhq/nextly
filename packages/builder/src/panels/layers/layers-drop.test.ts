@@ -495,7 +495,7 @@ describe("layersDrop: refusals", () => {
     ]);
     if (result.kind !== "refused") return;
     expect(layersRefusalWording(result.refusal).headline).toBe(
-      "This area of Box is locked."
+      "This part of Box is locked."
     );
   });
 });

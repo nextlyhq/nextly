@@ -197,7 +197,7 @@ export async function pageCodeIssues(
     return [
       refusal(
         args,
-        `${label}: only a page keeps code of its own, not a collection template, a saved section or a component.`
+        `${label}: only a page keeps code of its own, not a collection template, a section or a component.`
       ),
     ];
   }

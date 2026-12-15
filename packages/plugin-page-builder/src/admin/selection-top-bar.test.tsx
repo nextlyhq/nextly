@@ -212,6 +212,9 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   useDocumentOpensIn: () => null,
   PIN_TO_DASHBOARD_ACTION: "pin-to-dashboard",
   useMediaResolver: (
