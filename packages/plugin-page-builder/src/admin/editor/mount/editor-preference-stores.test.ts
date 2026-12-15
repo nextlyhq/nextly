@@ -180,7 +180,7 @@ describe("the builder's choices kept under the admin's prefix", () => {
   );
 
   it.each(MOVED)(
-    "keeps a %s value already under the new key over an old one",
+    "keeps the %s value already under the new key over an old one",
     (name, storeFor) => {
       port.held.set(`nextly:page-builder:${name}:u1`, "newer");
       port.held.set(`nx-pb-${name}:u1`, "older");

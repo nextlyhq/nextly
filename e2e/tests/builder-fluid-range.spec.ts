@@ -78,13 +78,13 @@ async function openTab(panel: Locator, tab: RegExp): Promise<void> {
   await openDesignGroups(panel);
 }
 
-/** The Type tab's "Screen sizes for fluid text". */
+/** The Type tab's "Fluid text range". */
 async function textTabRange(page: Page): Promise<Locator> {
   const panel = await openDesign(page);
   await openTab(panel, /^Text/);
   return panel
-    .getByRole("region", { name: "Screen sizes for fluid text" })
-    .getByRole("group", { name: "Screen sizes for fluid text" });
+    .getByRole("region", { name: "Fluid text range" })
+    .getByRole("group", { name: "Fluid text range" });
 }
 
 /** What a variable comes to on the canvas, read from the page's own sheet. */
@@ -138,7 +138,7 @@ test("Change range in a spacing's editor opens the screen sizes beside it, and r
     await editor.first().getByRole("button", { name: "Change range" }).click();
 
     const range = page.getByRole("dialog", {
-      name: "Screen sizes for fluid text",
+      name: "Fluid text range",
     });
     await expect(range).toBeVisible();
     // Beside the editor, not over it.
