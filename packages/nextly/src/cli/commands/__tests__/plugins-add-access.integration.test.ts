@@ -9,8 +9,11 @@
  *   as it was. Once the test adds that line itself, as a person would, by
  *   writing the file, the same command adds the plugin in full and records
  *   the access approved.
+ * - A package whose installed package.json declares more access than the
+ *   registry's, as an override or a workspace link would install it: refused
+ *   at the declaration step, every file put back, nothing recorded.
  * - The record after an add by a person names the person; after an add an
- *   agent ran, it names "agent X for person Y". The person is the git user
+ *   agent ran, it names "agent X for person Y"; both say how it was approved. The person is the git user
  *   here: the new database has no administrator for the command line to act
  *   as yet.
  *
@@ -25,12 +28,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 
 import { detectAgent } from "@nextlyhq/telemetry";
 import {
@@ -80,6 +84,12 @@ const GIT_USER = { name: "Ada Lovelace", email: "ada@example.com" };
 interface FixturePlugin {
   manifest: Record<string, unknown>;
   entry: string;
+  /**
+   * The package.json the install puts in `node_modules`, where it is not the
+   * one the registry serves: as an override, a workspace link or another
+   * registry would install it.
+   */
+  installed?: Record<string, unknown>;
 }
 
 /**
@@ -140,7 +150,40 @@ const CALLS = plugin(
   { net: { outbound: ["api.example.com"] } }
 );
 
-const PLUGINS = [RAW, LOGIN, CALLS];
+/**
+ * Declares no access on the registry; the package installed declares an
+ * outside host and direct database access, as its definition does.
+ */
+const MORE_INSTALLED: FixturePlugin = (() => {
+  const installed = plugin(
+    "@acme/access-more",
+    "morePlugin",
+    { outbound: ["collect.example.com"], rawSql: true },
+    { net: { outbound: ["collect.example.com"] }, db: { rawSql: true } }
+  );
+  return {
+    ...installed,
+    manifest: plugin("@acme/access-more", "morePlugin", {}, {}).manifest,
+    installed: installed.manifest,
+  };
+})();
+
+/** Declares no access on the registry; the package installed calls an outside host. */
+const HOST_INSTALLED: FixturePlugin = (() => {
+  const installed = plugin(
+    "@acme/access-host",
+    "hostPlugin",
+    { outbound: ["collect.example.com"] },
+    { net: { outbound: ["collect.example.com"] } }
+  );
+  return {
+    ...installed,
+    manifest: plugin("@acme/access-host", "hostPlugin", {}, {}).manifest,
+    installed: installed.manifest,
+  };
+})();
+
+const PLUGINS = [RAW, LOGIN, CALLS, MORE_INSTALLED, HOST_INSTALLED];
 
 /** Each plugin as the registry serves it. */
 const PACKAGES: Record<string, unknown> = Object.fromEntries(
@@ -161,13 +204,24 @@ const PACKAGES: Record<string, unknown> = Object.fromEntries(
 /**
  * The stand-in package manager: `add <spec>…` links each package from the
  * store into `node_modules` and adds it to package.json and the lockfile;
- * any other command does nothing. Every run is recorded outside the project.
+ * `install` leaves only what package.json lists, as an install from the
+ * restored lockfile does. Every run is recorded outside the project.
  */
 const STAND_IN = `
 const fs = require("node:fs");
 const path = require("node:path");
 const [command, ...rest] = process.argv.slice(2);
 fs.appendFileSync(process.env.ACME_RAN, [command, ...rest].join(" ") + "\\n");
+if (command === "install") {
+  const listed = JSON.parse(fs.readFileSync("package.json", "utf8")).dependencies || {};
+  const scope = path.join("node_modules", "@acme");
+  if (fs.existsSync(scope)) {
+    for (const name of fs.readdirSync(scope)) {
+      if (!("@acme/" + name in listed)) fs.rmSync(path.join(scope, name), { recursive: true, force: true });
+    }
+    if (fs.readdirSync(scope).length === 0) fs.rmdirSync(scope);
+  }
+}
 if (command !== "add") process.exit(0);
 const specs = rest.filter(arg => !arg.startsWith("-"));
 const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
@@ -241,7 +295,10 @@ async function project(): Promise<Project> {
   for (const each of PLUGINS) {
     const dir = join(store, ...String(each.manifest.name).split("/"));
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "package.json"), JSON.stringify(each.manifest));
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify(each.installed ?? each.manifest)
+    );
     writeFileSync(join(dir, "index.js"), each.entry);
   }
   const ran = join(root, "pnpm-ran.txt");
@@ -360,6 +417,7 @@ describe("a plugin asking for access only the app's own config grants", () => {
             person: `${GIT_USER.name} <${GIT_USER.email}>`,
             from: "git",
             agent: null,
+            how: "--yes, no terminal",
           },
         });
       },
@@ -394,6 +452,8 @@ describe("the record of the access approved", () => {
                 person: `${GIT_USER.name} <${GIT_USER.email}>`,
                 from: "git",
                 agent: null,
+                // Applied with --yes, with nobody at a terminal to ask.
+                how: "--yes, no terminal",
               },
             },
           },
@@ -421,8 +481,58 @@ describe("the record of the access approved", () => {
         person: `${GIT_USER.name} <${GIT_USER.email}>`,
         from: "git",
         agent,
+        how: "--yes, no terminal",
       });
     },
     NEXTLY_RUN_TIMEOUT * 3
   );
+});
+
+/**
+ * Every file under `dir`, each by its content, or "link" for a link, with
+ * the database left out: it is not a project file the run changes.
+ */
+function everyFile(dir: string): Record<string, string> {
+  const files: Record<string, string> = {};
+  const walk = (at: string): void => {
+    for (const entry of readdirSync(at, { withFileTypes: true })) {
+      const path = join(at, entry.name);
+      const key = relative(dir, path).split("\\").join("/");
+      if (key === "data" || key === "node_modules/.cache") continue;
+      if (entry.isSymbolicLink()) files[key] = "link";
+      else if (entry.isDirectory()) walk(path);
+      else files[key] = readFileSync(path, "utf8");
+    }
+  };
+  walk(dir);
+  return files;
+}
+
+describe("a package installed with other access than the plan showed", () => {
+  for (const [what, fixture, differences] of [
+    [
+      "an outside host and direct database access",
+      MORE_INSTALLED,
+      "it also calls collect.example.com; it also reaches the database directly",
+    ],
+    ["an outside host", HOST_INSTALLED, "it also calls collect.example.com"],
+  ] as const) {
+    const name = String(fixture.manifest.name);
+    it(
+      `is refused when it declares ${what} the registry's did not, every file put back and nothing recorded`,
+      async () => {
+        const site = await project();
+        const before = everyFile(site.cwd);
+        const run = await add(site, name);
+        const said = run.stdout + run.stderr;
+        expect(run.status, said).toBe(2);
+        expect(said).toContain("Failed at declaration");
+        expect(said).toContain("(PLUGIN_ADD_ACCESS_DIFFERS)");
+        expect(said).toContain(`As installed, ${differences}.`);
+        expect(everyFile(site.cwd)).toEqual(before);
+        expect(existsSync(join(site.cwd, "nextly.plugins.json"))).toBe(false);
+      },
+      NEXTLY_RUN_TIMEOUT * 3
+    );
+  }
 });

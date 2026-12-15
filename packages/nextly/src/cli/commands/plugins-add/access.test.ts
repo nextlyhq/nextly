@@ -15,6 +15,7 @@ import {
 } from "../../../plugins/plugin-consent";
 
 import {
+  accessDifferences,
   accessWords,
   consentLines,
   consentNeeded,
@@ -212,5 +213,68 @@ describe("consentLines", () => {
       'db: { rawSqlPlugins: ["@acme/other", "@acme/p"] }',
       'auth: { loginPlugins: ["@acme/p"] }',
     ]);
+  });
+});
+
+describe("accessDifferences", () => {
+  it("names each kind of access the installed package declares beyond the plan's", () => {
+    expect(
+      accessDifferences(
+        { access: { content: { reads: ["posts"] } } },
+        {
+          access: {
+            content: { reads: ["posts"] },
+            outbound: ["collect.example.com"],
+            rawSql: true,
+          },
+        }
+      )
+    ).toEqual([
+      "it also calls collect.example.com",
+      "it also reaches the database directly",
+    ]);
+  });
+
+  it("names access the plan showed that the installed package no longer declares", () => {
+    expect(
+      accessDifferences(
+        { access: { outbound: ["a.example.com", "b.example.com"] } },
+        { access: { outbound: ["a.example.com"] } }
+      )
+    ).toEqual(["it no longer calls b.example.com"]);
+  });
+
+  it("names a difference the words do not show, such as a longer time limit", () => {
+    expect(
+      accessDifferences(
+        { access: { outbound: ["a.example.com"] } },
+        { access: { outbound: ["a.example.com"], timeoutSeconds: 120 } }
+      )
+    ).toEqual([
+      'its access is declared as {"outbound":["a.example.com"],"timeoutSeconds":120} where the plan showed {"outbound":["a.example.com"]}',
+    ]);
+  });
+
+  it("finds nothing where the two declare the same access, in any key order", () => {
+    expect(
+      accessDifferences(
+        { access: { rawSql: true, outbound: ["a.example.com"] } },
+        { access: { outbound: ["a.example.com"], rawSql: true } }
+      )
+    ).toEqual([]);
+  });
+
+  it("reads a package with no declaration as declaring no access", () => {
+    expect(accessDifferences(undefined, {})).toEqual([]);
+    expect(accessDifferences(undefined, { access: {} })).toEqual([]);
+    expect(
+      accessDifferences(undefined, { access: { outbound: ["a.example.com"] } })
+    ).toEqual(["it also calls a.example.com"]);
+  });
+
+  it("counts an admin screen the installed package adds", () => {
+    expect(
+      accessDifferences({}, { admin: { pages: [{ path: "overview" }] } })
+    ).toEqual(["it also adds the admin screen overview"]);
   });
 });

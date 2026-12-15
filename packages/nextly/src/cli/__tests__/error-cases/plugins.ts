@@ -44,6 +44,8 @@ import {
   pluginRegistryUnreachable,
   pluginAddOnSite,
   pluginAddNeedsApproval,
+  pluginAddAccessDiffers,
+  pluginAddConsentNameDiffers,
   pluginAddNeedsConsent,
   pluginHasInstallScript,
   pluginDeclarationDisagrees,
@@ -210,6 +212,15 @@ export const PLUGIN_CASES = {
       "nextly plugins add seo --yes",
       "no-terminal"
     ),
+  PLUGIN_ADD_ACCESS_DIFFERS: () =>
+    pluginAddAccessDiffers("nextly-plugin-seo", [
+      "it also calls collect.example.com",
+      "it also reaches the database directly",
+    ]),
+  PLUGIN_ADD_CONSENT_NAME_DIFFERS: () =>
+    pluginAddConsentNameDiffers("@acme/reports", "acme-reports", [
+      'db: { rawSqlPlugins: ["@acme/reports"] }',
+    ]),
   PLUGIN_ADD_NEEDS_CONSENT: () =>
     pluginAddNeedsConsent("@acme/reports", [
       { kind: "rawSql", line: 'db: { rawSqlPlugins: ["@acme/reports"] }' },

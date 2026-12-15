@@ -290,6 +290,7 @@ describe("runAccessStep", () => {
       cwd: project,
       packageName: "@acme/p",
       declaration: { access: { outbound: ["api.example.com"] } },
+      how: "--yes",
       recordFile: join(project, "nextly.plugins.json"),
       sources: {
         localOwner: async () => ({ name: "Ada", email: "ada@example.com" }),
@@ -301,7 +302,7 @@ describe("runAccessStep", () => {
   it("records the access in the record file beside the config", async () => {
     const done = await record();
     expect(done.detail).toBe(
-      "recorded in nextly.plugins.json, approved by Ada <ada@example.com>"
+      "recorded in nextly.plugins.json, approved by Ada <ada@example.com> (--yes)"
     );
     expect(
       JSON.parse(await readFile(join(project, "nextly.plugins.json"), "utf8"))
