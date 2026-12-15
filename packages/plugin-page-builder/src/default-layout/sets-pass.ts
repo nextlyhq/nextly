@@ -49,6 +49,22 @@ export const CARRY_OVER_UNFINISHED =
 export async function setsPass(
   deps: EnsureDefaultDeps
 ): Promise<CarryOverOutcome | null> {
+  try {
+    return await passOnce(deps);
+  } catch (error) {
+    // Whichever step failed, the upkeep's included: until a pass gets
+    // through, the carry-over cannot finish, so the reason is this failure's.
+    if (deps.carryOver !== undefined) {
+      await recordProblem(deps.carryOver.problem, carryOverProblemOf(error));
+    }
+    throw error;
+  }
+}
+
+/** {@link setsPass}, before a failure is recorded. */
+async function passOnce(
+  deps: EnsureDefaultDeps
+): Promise<CarryOverOutcome | null> {
   const carry = deps.carryOver;
   const started = carry === undefined ? null : await carry.mark.read();
   // A Remove Layout someone started is finished either way.
@@ -82,7 +98,6 @@ export async function setsPass(
     deps.warn(CARRY_OVER_UNFINISHED, {
       error: error instanceof Error ? error.message : String(error),
     });
-    await recordProblem(carry.problem, carryOverProblemOf(error));
     throw error;
   }
   if (outcome.kind === "unfinished") {

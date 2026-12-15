@@ -21,13 +21,13 @@
  *
  * @module default-layout/carry-over-problem
  */
-import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { eq } from "@nextlyhq/plugin-sdk/db";
 import {
   isUniqueViolation,
   type PluginDatabase,
 } from "@nextlyhq/plugin-sdk/schema";
 
+import { codedErrorIn } from "../coded-error";
 import { siteOptions } from "../schema/tables";
 import { readSiteOption } from "../site-option-read";
 
@@ -76,31 +76,14 @@ export function carryOverProblemStore(
   };
 }
 
-/** How many causes deep a failure is searched for a code. */
-const CAUSE_DEPTH = 8;
-
-/** Whether `error`, or one of its causes, carries NextlyError code `code`. */
-function hasCode(error: unknown, code: string): boolean {
-  let current: unknown = error;
-  for (let depth = 0; depth < CAUSE_DEPTH && current !== undefined; depth++) {
-    // Read structurally: an error crossing a package boundary is another
-    // module's instance.
-    if (NextlyError.isCode(current, code)) return true;
-    current =
-      current instanceof Error
-        ? (current as Error & { cause?: unknown }).cause
-        : undefined;
-  }
-  return false;
-}
-
 /**
  * The reason a failure is recorded under. Only the code is kept, never the
  * failure's own text, which can name tables, columns or SQL.
  */
 export function carryOverProblemOf(error: unknown): CarryOverProblem {
-  if (hasCode(error, "ENTITY_NOT_MIGRATED")) return "database-behind";
-  if (hasCode(error, "STALE_VERSION") || hasCode(error, "CONFLICT")) {
+  const has = (code: string) => codedErrorIn(error, code) !== null;
+  if (has("ENTITY_NOT_MIGRATED")) return "database-behind";
+  if (has("STALE_VERSION") || has("CONFLICT")) {
     return "changed-meanwhile";
   }
   return "failed";

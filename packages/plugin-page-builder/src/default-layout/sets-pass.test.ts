@@ -178,4 +178,49 @@ describe("setsPass", () => {
     expect(problem.clear).toHaveBeenCalledTimes(1);
     expect(problem.record).not.toHaveBeenCalled();
   });
+
+  it("records a write refused because something changed under it as changed meanwhile", async () => {
+    for (const code of ["STALE_VERSION", "CONFLICT"] as const) {
+      vi.mocked(carryOverSets).mockRejectedValueOnce(
+        new NextlyError({
+          code,
+          publicMessage: "Someone else saved this.",
+          logContext: { reason: "test" },
+        })
+      );
+      const problem = problems();
+      await expect(
+        setsPass(deps(SETS_RETIRING, vi.fn(), problem))
+      ).rejects.toThrow();
+      expect(problem.record).toHaveBeenCalledWith("changed-meanwhile");
+    }
+  });
+
+  it("records a failure of the upkeep before the carry-over, which keeps it from running", async () => {
+    vi.mocked(ensureDefaultLayout).mockRejectedValueOnce(
+      NextlyError.notMigrated({
+        reason: "column",
+        kind: "collection",
+        slug: "layouts",
+        table: "dc_layouts",
+        field: "areas",
+      })
+    );
+    const problem = problems();
+    await expect(setsPass(deps(null, vi.fn(), problem))).rejects.toThrow();
+    expect(carryOverSets).not.toHaveBeenCalled();
+    expect(problem.record).toHaveBeenCalledWith("database-behind");
+  });
+
+  it("still finishes, and says so, when the reason cannot be forgotten", async () => {
+    const problem = problems();
+    problem.clear.mockRejectedValueOnce(new Error("options table locked"));
+    const run = deps(SETS_RETIRING, vi.fn(), problem);
+    expect(await setsPass(run)).toStrictEqual({
+      kind: "carried",
+      pages: 2,
+      sets: 1,
+    });
+    expect(run.carryOver?.info).toHaveBeenCalledTimes(1);
+  });
 });
