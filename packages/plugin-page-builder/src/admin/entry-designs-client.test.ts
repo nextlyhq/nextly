@@ -5,10 +5,18 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import type { EntryDesignsResponse } from "../templates/entry-designs-contract";
+
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({}));
 
-const { editedWhen, inSentence, OWN_DESIGN_WORDS, TEMPLATE_CREATE_WORDS } =
-  await import("./entry-designs-client");
+const {
+  editedWhen,
+  inSentence,
+  OWN_DESIGN_WORDS,
+  pickableTemplates,
+  pickedTemplateOf,
+  TEMPLATE_CREATE_WORDS,
+} = await import("./entry-designs-client");
 
 describe("inSentence", () => {
   it("lowercases an ordinary word, and keeps a name or an acronym", () => {
@@ -20,13 +28,52 @@ describe("inSentence", () => {
   });
 
   it("is what the offer says", () => {
-    expect(OWN_DESIGN_WORDS.give("FAQ")).toBe("Give this FAQ its own design");
+    expect(OWN_DESIGN_WORDS.anotherTemplate("FAQs")).toBe(
+      "Another template for FAQs…"
+    );
     expect(OWN_DESIGN_WORDS.someHave(1, "Post", "Posts")).toBe(
       "1 post has its own design"
     );
     expect(OWN_DESIGN_WORDS.someHave(3, "Post", "Posts")).toBe(
       "3 posts have their own design"
     );
+  });
+});
+
+describe("the templates an entry picks among", () => {
+  const response = (picks: Record<string, string>) => ({
+    items: [],
+    meta: {
+      template: { id: "t1", title: "Jobs", status: "published" as const },
+      alternates: [
+        { id: "a1", title: "Jobs · Featured", status: "published" as const },
+      ],
+      picks,
+    },
+  });
+
+  it("lists the default first, marked, then the alternates", () => {
+    expect(
+      pickableTemplates(response({}) as unknown as EntryDesignsResponse).map(
+        template => [template.id, template.isDefault]
+      )
+    ).toEqual([
+      ["t1", true],
+      ["a1", false],
+    ]);
+  });
+
+  it("names the one an entry picked, else the default, a pick of one gone included", () => {
+    const of = (picks: Record<string, string>, entry: string) =>
+      pickedTemplateOf(
+        response(picks) as unknown as EntryDesignsResponse,
+        entry
+      )?.id;
+    expect(of({ p1: "a1" }, "p1")).toBe("a1");
+    expect(of({ p1: "a1" }, "p2")).toBe("t1");
+    expect(of({ p1: "gone" }, "p1")).toBe("t1");
+    // The default's own id is no pick: it is chosen as none.
+    expect(of({ p1: "t1" }, "p1")).toBe("t1");
   });
 });
 

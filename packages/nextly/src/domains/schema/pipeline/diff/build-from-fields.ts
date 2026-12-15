@@ -28,7 +28,7 @@
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../../../errors/nextly-error";
-import { SLUG_COLLATION_MYSQL } from "../../../../lib/system-columns";
+import { slugCollationMysql } from "../../../../lib/system-columns";
 import { STORAGE_FORMAT } from "../../../../schemas/storage-format";
 import { fieldGroupStructuralDefaults } from "../../../field-groups/services/field-group-schema-service";
 import { resolveLocalizedFieldNames } from "../../../i18n/classify-fields";
@@ -635,7 +635,7 @@ function slugCollationOf(
   return dialect === "mysql" &&
     desc.name === "slug" &&
     isTextStorageKind(desc.kind)
-    ? { collation: SLUG_COLLATION_MYSQL }
+    ? { collation: slugCollationMysql() }
     : {};
 }
 

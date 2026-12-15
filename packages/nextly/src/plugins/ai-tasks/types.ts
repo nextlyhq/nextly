@@ -60,7 +60,9 @@ export interface AITaskCostHint {
  * method takes the service's options, so a task cannot ask to read as the
  * system, and none writes: the run pipeline writes a task's result itself,
  * as a suggestion or as the person's draft, through the one write path every
- * run shares.
+ * run shares. Each read first asks again whether the caller still stands
+ * (their key not revoked, expired or changed; their account active), and
+ * reads nothing once they don't.
  */
 export interface AITaskContentReader {
   /**

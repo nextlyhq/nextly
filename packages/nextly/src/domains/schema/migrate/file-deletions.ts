@@ -13,10 +13,10 @@
  *   column widened (`varchar(n)` to `text` or a `varchar` at least as long,
  *   `keepsEveryStringValue`), with nothing else that converts it stated, keeps
  *   every value and deletes nothing. A MySQL restatement that moves a column
- *   to its character set's binary collation (`COLLATE utf8mb4_bin` on a
- *   utf8mb4 column, `collationKeepsValues`) keeps every value and can make no
- *   two compare equal that did not, so the collation is judged apart and the
- *   rest of the restatement by the same rules. The MySQL run `migrate:create` writes to
+ *   to one of its character set's binary collations (`COLLATE utf8mb4_0900_bin`
+ *   or `utf8mb4_bin` on a utf8mb4 column, `collationKeepsValues`) keeps every
+ *   value, so the collation is judged apart and the rest of the restatement
+ *   by the same rules. The MySQL run `migrate:create` writes to
  *   change a column's nullability (`mysqlLiveRunAt`) restates its live type:
  *   it is judged as that restatement, a `column` deletion only when it makes a
  *   nullable column NOT NULL, and its rename run as the plain rename.
@@ -1608,22 +1608,26 @@ function collationStated(
   };
 }
 
-/** A collation's name as `<character set>_bin`, MySQL's name for the set's binary collation. */
-const BINARY_COLLATION = /^([a-z0-9]+)_bin$/;
+/**
+ * A collation's name as one of its character set's binary collations: `<set>_bin` (PAD SPACE),
+ * and the NO PAD ones, MySQL 8.0.17's `<set>_0900_bin` and MariaDB's `<set>_nopad_bin`.
+ */
+const BINARY_COLLATION = /^([a-z0-9]+)_(?:0900_|nopad_)?bin$/;
 
 /**
  * Whether a MySQL restatement naming `collation` keeps every value of a column whose collation
- * stands as `before`: `collation` is the binary collation of the character set the column has,
+ * stands as `before`: `collation` is a binary collation of the character set the column has,
  * so no stored value is converted (the column keeps its set) and none is changed (a collation
  * says only how values compare). A collation's name begins with its character set's, which is
  * how `before` names the set.
  *
- * Only a move to the binary collation, which compares by the stored bytes, is kept: a move to any
- * other (case- or accent-insensitive) may make two values that differ only by case one key, which
- * a unique index then refuses. The binary one ignores trailing spaces as every collation but
- * MySQL 8's `_0900_` ones does, so two values differing only by them, which a `_0900_` collation
- * tells apart, compare equal after: where a unique index holds both, the MODIFY fails on MySQL's
- * duplicate-entry error, which names the value, and changes nothing.
+ * Only a move to a binary collation, which compares by the stored characters, is kept: a move to
+ * any other (case- or accent-insensitive) may make two values that differ only by case one key,
+ * which a unique index then refuses. A NO PAD binary one (`_0900_bin`, `_nopad_bin`) tells apart
+ * every two values any collation of the set did. `<set>_bin` ignores trailing spaces, as every
+ * collation but the NO PAD ones does, so two values differing only by them, which a NO PAD
+ * collation tells apart, compare equal after: where a unique index holds both, the MODIFY fails
+ * on MySQL's duplicate-entry error, which names the value, and changes nothing.
  *
  * `before` undefined: not known, judged by `unseen`; null: the list itself gave the column a
  * collation whose name it does not state (a restatement naming none takes the table's default).
