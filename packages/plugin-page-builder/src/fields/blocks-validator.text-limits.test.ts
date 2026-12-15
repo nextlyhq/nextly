@@ -298,7 +298,7 @@ async function save(value: unknown, write?: PluginFieldWrite) {
   const verdict = await field.validate?.(value, {
     path: "content",
     field: { name: "content", type: "blocks", label: "Content" },
-    ...(write === undefined ? {} : { write }),
+    ...(write === undefined ? { notAnEntryWrite: true } : { write }),
     data: {},
   } as never);
   return Array.isArray(verdict)

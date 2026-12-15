@@ -20,11 +20,10 @@
  * @module fields/role-rights
  */
 import type { PageEditKind } from "@nextlyhq/blocks-engine";
-import {
-  NextlyError,
-  type PermissionHolding,
-  type PluginPermission,
-} from "@nextlyhq/plugin-sdk";
+import type { PermissionHolding, PluginPermission } from "@nextlyhq/plugin-sdk";
+// The errors entry, not the SDK's root: the site style's storage, which the
+// admin bundles, reads this module, and the root loads server-only code.
+import { NextlyError } from "nextly/errors";
 
 import { SITE_STYLE_SLUG } from "../site-style-slug";
 
