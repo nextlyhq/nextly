@@ -485,24 +485,24 @@ function localeOf(meta: VersionMeta | undefined): string | null {
 /** The language a choice of newer version opens: the chosen version's own, or the page's where its record holds none — choosing one in another language moves the page to that language. */
 function chosenLocale(
   chosen: VersionMeta | undefined,
-  locale: string | null
-): string | null {
+  locale: string | undefined
+): string | null | undefined {
   return chosen === undefined ? locale : chosen.locale;
 }
+
+/** The comparison the page has drawn, or none yet. */
+type Drawn = { from: number; to: number } | null | undefined;
 
 /** The older side the address names, or the one the page resolved where the address named none. */
 function addressedFrom(
   from: ComparisonFrom | undefined,
-  shown: DrawnComparison | undefined
+  shown: Drawn
 ): ComparisonFrom | undefined {
   return from ?? shown?.from;
 }
 
 /** The newer side on screen, or the address's own where the page has drawn none. */
-function drawnTo(
-  shown: DrawnComparison | undefined,
-  to: number | undefined
-): number | undefined {
+function drawnTo(shown: Drawn, to: number | undefined): number | undefined {
   return shown?.to ?? to;
 }
 
@@ -549,7 +549,7 @@ function keptFrom(
 function askedFrom(
   next: { from?: ComparisonFrom },
   from: ComparisonFrom | undefined,
-  shown: DrawnComparison | undefined
+  shown: Drawn
 ): ComparisonFrom | undefined {
   return next.from ?? addressedFrom(from, shown);
 }
@@ -566,7 +566,7 @@ function askedFrom(
  */
 function keptTo(
   nextFrom: ComparisonFrom,
-  shown: DrawnComparison | undefined,
+  shown: Drawn,
   to: number | undefined
 ): number | undefined {
   return namesServerBaseline(nextFrom) ? to : drawnTo(shown, to);
