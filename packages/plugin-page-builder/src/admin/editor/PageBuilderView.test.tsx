@@ -63,6 +63,9 @@ let resetForm: ((next: FieldValues) => void) | undefined;
 let shellReadOnly: boolean | undefined;
 
 /** Where the page's collection opens, and its list; null as outside one. */
+/** The history the view is handed, or null where it is handed none. */
+let viewHistory: object | null = null;
+
 let opensIn: {
   opensIn: string;
   list: { label: string; address: string };
@@ -221,8 +224,8 @@ vi.mock("../site-style-read", () => ({
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // No second view of the page: the editor draws no Details.
   useDocumentDetails: () => null,
-  // No history offered here: the bar draws no History.
-  useDocumentViewHistory: () => null,
+  // None handed over unless a case says so: the bar draws no History.
+  useDocumentViewHistory: () => viewHistory,
   DocumentHistoryPanel: () => null,
   // No share, no publish holds and no rows for the page's menu here: each
   // has its own component's tests.
@@ -485,6 +488,7 @@ beforeEach(() => {
   resetForm = undefined;
   shellReadOnly = undefined;
   opensIn = null;
+  viewHistory = null;
   exit.mockClear();
   vi.mocked(navigateTo).mockClear();
 });
@@ -770,6 +774,19 @@ describe("the Previewing strip", () => {
   });
 });
 
+/** The history a page is handed while it is turned off: nothing to show. */
+const HISTORY_OFF = {
+  offered: false,
+  open: false,
+  setOpen: () => {},
+  panel: () => {},
+  version: null,
+  compare: undefined,
+  restore: undefined,
+  restoring: false,
+  backToCurrent: () => {},
+};
+
 /** Picks "Open in the content editor" in the top bar's ⋯ menu. */
 async function openAsForm(): Promise<void> {
   await userEvent.click(screen.getByRole("button", { name: "More actions" }));
@@ -798,16 +815,14 @@ describe("leaving a page whose collection opens in the builder", () => {
     expect(screen.queryByRole("button", { name: "Leave editor" })).toBeNull();
   });
 
-  it("opens the form from the ⋯ menu, carrying the unsaved edit into it", async () => {
+  it("offers no way to the form in the ⋯ menu, even with the page's history turned off", () => {
+    // A page is always handed a history, and its form shows no more than its
+    // Details. No other row is offered here, so there is no menu either; the
+    // Single below, handed none, has both.
+    viewHistory = HISTORY_OFF;
     render(<Host />);
-    act(() => edit?.(EDITED));
-    await openAsForm();
-
-    // The same hand-over as the exit to the form: the edit is in the form's
-    // values, unsaved, and the form is opened, so nothing asks.
-    expect(values?.content).toEqual(EDITED);
-    expect(exit).toHaveBeenCalledTimes(1);
-    expect(navigateTo).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Back to Pages" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
   });
 });
 
@@ -830,27 +845,33 @@ describe("leaving a Single that opens in the builder", () => {
     expect(exit).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Exit editor" })).toBeNull();
   });
+
+  it("opens the form from the ⋯ menu, carrying the unsaved edit into it", async () => {
+    render(<Host />);
+    act(() => edit?.(EDITED));
+    await openAsForm();
+
+    // The same hand-over as the exit to the form: the edit is in the form's
+    // values, unsaved, and the form is opened, so nothing asks.
+    expect(values?.content).toEqual(EDITED);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(navigateTo).not.toHaveBeenCalled();
+  });
 });
 
 describe("leaving a page whose collection opens as a form", () => {
-  it("keeps the arrow going to the form, and Open in the content editor in the menu", async () => {
+  it("keeps the arrow going to the form, the one way there with a history handed over", () => {
     // The control for the case above: the same page, with its collection
     // opening elsewhere, names no list and leaves for the form.
     opensIn = {
       opensIn: "form",
       list: { label: "Posts", address: "/admin/collections/posts" },
     };
+    viewHistory = HISTORY_OFF;
     render(<Host />);
     expect(screen.queryByRole("button", { name: "Back to Posts" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Leave editor" }));
-    expect(exit).toHaveBeenCalledTimes(1);
-    expect(navigateTo).not.toHaveBeenCalled();
-
-    // The menu's way to the form is offered here too, and goes there.
-    cleanup();
-    exit.mockClear();
-    render(<Host />);
-    await openAsForm();
     expect(exit).toHaveBeenCalledTimes(1);
     expect(navigateTo).not.toHaveBeenCalled();
   });

@@ -5,7 +5,9 @@
  * scroll, the place in the fields, Undo and the errors on screen kept; no
  * save request is made and the leave guard never asks. The view is in the
  * address, so a reload and Back open the view they name. Only the canvas's
- * tools step aside in Details.
+ * tools step aside in Details, where the form's side panel stands beside the
+ * fields and the page is one line among them, with the way back to it. A
+ * Single that opens in the builder has the same.
  *
  * @module tests/page-editor-views.spec
  */
@@ -233,5 +235,75 @@ test.describe("Page | Details", () => {
     await expect(details.getByRole("textbox", { name: "Summary" })).toHaveValue(
       "<b>Big</b>"
     );
+  });
+
+  test("shows the form's side panel beside the fields, and the page as one line that goes back to it", async ({
+    page,
+  }) => {
+    const id = await seedPage(page, "Side panel");
+    // The form's own panel, for what Details has to match.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoAdmin(page, `/collections/pages/${id}`);
+    const panel = page.getByRole("complementary", { name: "Document panel" });
+    await expect(panel).toBeVisible({ timeout: 60_000 });
+    const sectionsShown = (): Promise<string[]> =>
+      panel
+        .locator("[data-panel-section]")
+        .filter({ visible: true })
+        .evaluateAll(sections =>
+          sections.map(
+            section => section.getAttribute("data-panel-section") ?? ""
+          )
+        );
+    await expect.poll(sectionsShown).toContain("Details");
+    const onTheForm = await sectionsShown();
+
+    await openBuilder(page, id, "&view=details");
+    const details = pageDetails(page);
+    await expect(details).toBeVisible({ timeout: 60_000 });
+    await expect.poll(sectionsShown).toEqual(onTheForm);
+    // Beside the fields: it starts where their column ends.
+    const fields = await details
+      .getByRole("textbox", { name: "Summary" })
+      .boundingBox();
+    const beside = await panel.boundingBox();
+    expect(beside?.x ?? 0).toBeGreaterThanOrEqual(
+      (fields?.x ?? 0) + (fields?.width ?? 0)
+    );
+
+    // The count follows the canvas, not the saved page.
+    const line = details.getByText(/^Page content and layout · /);
+    await expect(line).toHaveText("Page content and layout · 24 sections");
+    await details.getByRole("button", { name: "Edit on page" }).click();
+    await expect(canvas(page)).toBeVisible();
+    await clickBlock(page, "h1");
+    await expect.poll(() => selection(page)).toEqual(["h1"]);
+    await page.keyboard.press("Delete");
+    await viewSwitch(page, "Details").click();
+    await expect(line).toHaveText("Page content and layout · 23 sections");
+  });
+
+  test("gives a Single that opens in the builder the same Details", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoAdmin(
+      page,
+      "/singles/homepage/builder?field=layout&view=details"
+    );
+    const details = pageDetails(page);
+    await expect(details).toBeVisible({ timeout: 60_000 });
+    const panel = details.getByRole("complementary", {
+      name: "Document panel",
+    });
+    await expect(
+      panel.getByRole("region", { name: "What this is" })
+    ).toBeVisible();
+    await expect(panel.getByRole("region", { name: "Details" })).toBeVisible();
+    await expect(
+      details.getByText(/^Page content and layout · \S/)
+    ).toBeVisible();
+    await details.getByRole("button", { name: "Edit on page" }).click();
+    await expect(canvas(page)).toBeVisible();
   });
 });
