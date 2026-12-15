@@ -33,7 +33,6 @@
  * ```
  */
 
-import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -86,8 +85,12 @@ import {
   type Registration,
 } from "./plugins-add/registration";
 import { runInstall } from "./plugins-add/run-install";
+import {
+  detectPackageManager,
+  type PackageManager,
+} from "./upgrade-packages/package-manager";
 
-export type PackageManager = "pnpm" | "yarn" | "npm";
+export type { PackageManager };
 
 export interface AddCommandOptions {
   /** Install as a dev dependency. @default false */
@@ -107,13 +110,6 @@ interface ResolvedAddOptions extends AddCommandOptions {
   quiet?: boolean;
 }
 
-/** Detect the project's package manager from its lockfile (defaults to npm). */
-export function detectPackageManager(cwd: string): PackageManager {
-  if (existsSync(join(cwd, "pnpm-lock.yaml"))) return "pnpm";
-  if (existsSync(join(cwd, "yarn.lock"))) return "yarn";
-  return "npm";
-}
-
 /** Build the install argv for the given package manager (pure — unit-tested). */
 export function buildInstallArgs(
   pm: PackageManager,
@@ -125,6 +121,8 @@ export function buildInstallArgs(
     case "pnpm":
       return ["add", ...devFlag, pkg];
     case "yarn":
+      return ["add", ...devFlag, pkg];
+    case "bun":
       return ["add", ...devFlag, pkg];
     case "npm":
       return ["install", ...devFlag, pkg];
@@ -151,7 +149,9 @@ async function installFor(
   pkg: string,
   dev: boolean
 ): Promise<{ pm: PackageManager; args: string[] }> {
-  const pm = detectPackageManager(cwd);
+  // The one detection the upgrade uses: lockfiles, Bun's included, then the
+  // manifest's packageManager field, up to the repository's root.
+  const pm = detectPackageManager(cwd).manager;
   return { pm, args: buildInstallArgs(pm, await installSpec(cwd, pkg), dev) };
 }
 
