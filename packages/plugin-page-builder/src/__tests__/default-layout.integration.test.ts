@@ -57,6 +57,8 @@ import { KEPT_AS_DEFAULT } from "../layout-removal/words";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const SLUGS = {
   layouts: LAYOUTS_SLUG,
   settings: PAGE_BUILDER_SETTINGS_SLUG,
@@ -518,6 +520,7 @@ describe.each(getConfiguredTestDialects())(
         await grant(t, editor, [
           "read-layouts",
           "update-layouts",
+          ...PAGE_EDITOR_PERMISSIONS,
           "publish-layouts",
         ]);
         const chosen = await layout(t, "Landing", "landing");
@@ -536,6 +539,7 @@ describe.each(getConfiguredTestDialects())(
           "manage-page-builder-site",
           "read-layouts",
           "update-layouts",
+          ...PAGE_EDITOR_PERMISSIONS,
         ]);
         const chosen = await layout(t, "Landing", "landing");
 
@@ -553,6 +557,7 @@ describe.each(getConfiguredTestDialects())(
           "manage-page-builder-site",
           "read-layouts",
           "update-layouts",
+          ...PAGE_EDITOR_PERMISSIONS,
           "publish-layouts",
         ]);
         const chosen = await layout(t, "Landing", "landing");
@@ -924,6 +929,7 @@ describe.each(getConfiguredTestDialects())(
           "manage-page-builder-site",
           "read-layouts",
           "update-layouts",
+          ...PAGE_EDITOR_PERMISSIONS,
           "publish-layouts",
         ]);
         const target = await layout(t, "Landing", "landing");

@@ -54,6 +54,8 @@ import {
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** The Direct API calls this suite makes staff and content with, trusted. */
 interface Direct {
   users: {
@@ -395,30 +397,39 @@ describe.each(getConfiguredTestDialects())(
       chooser = await keyHolding([
         ...reads,
         "update-layouts",
+        ...PAGE_EDITOR_PERMISSIONS,
         "publish-layouts",
       ]);
-      noPublish = await keyHolding([...reads, "update-layouts"]);
+      noPublish = await keyHolding([
+        ...reads,
+        "update-layouts",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ]);
       noUpdate = await keyHolding([...reads, "publish-layouts"]);
       noComponents = await keyHolding([
         "read-layouts",
         "update-layouts",
+        ...PAGE_EDITOR_PERMISSIONS,
         "publish-layouts",
       ]);
       const components = ["create-components", "publish-components"];
       creator = await keyHolding([
         ...reads,
         "update-layouts",
+        ...PAGE_EDITOR_PERMISSIONS,
         "publish-layouts",
         ...components,
       ]);
       creatorNoSetPublish = await keyHolding([
         ...reads,
         "update-layouts",
+        ...PAGE_EDITOR_PERMISSIONS,
         ...components,
       ]);
       creatorNoComponentPublish = await keyHolding([
         ...reads,
         "update-layouts",
+        ...PAGE_EDITOR_PERMISSIONS,
         "publish-layouts",
         "create-components",
       ]);

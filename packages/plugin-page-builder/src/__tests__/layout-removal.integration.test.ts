@@ -70,6 +70,8 @@ import {
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const SLUGS = {
   layouts: LAYOUTS_SLUG,
   settings: PAGE_BUILDER_SETTINGS_SLUG,
@@ -2430,6 +2432,7 @@ describe.each(getConfiguredTestDialects())(
           "delete-layouts",
           "read-pages",
           "update-pages",
+          ...PAGE_EDITOR_PERMISSIONS,
         ]);
 
         const last = await runMove(await sessionOf(t, editor), other);
@@ -2468,6 +2471,7 @@ describe.each(getConfiguredTestDialects())(
           "delete-layouts",
           "read-pages",
           "update-pages",
+          ...PAGE_EDITOR_PERMISSIONS,
         ]);
         const cookie = await sessionOf(t, editor);
         const other = await layout(t, "Other", "other");
@@ -2598,6 +2602,7 @@ describe.each(getConfiguredTestDialects())(
           "delete-layouts",
           "read-pages",
           "update-pages",
+          ...PAGE_EDITOR_PERMISSIONS,
         ]);
         const second = await sessionOf(t, secondId);
 
@@ -2653,6 +2658,7 @@ describe.each(getConfiguredTestDialects())(
         await grant(t, editor, [
           "read-layouts",
           "update-layouts",
+          ...PAGE_EDITOR_PERMISSIONS,
           "read-pages",
           "update-pages",
         ]);

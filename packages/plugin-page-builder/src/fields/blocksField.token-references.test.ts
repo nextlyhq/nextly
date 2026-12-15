@@ -70,6 +70,8 @@ function write(
     slug: "pages",
     ...(stored.id === undefined ? { id: "p1" } : {}),
     inTransaction: false,
+    // Trusted code, so the role's Page Builder switches are not what is judged here.
+    caller: { kind: "system", can: () => Promise.resolve(true) },
     readStored: async target => {
       read.push(target.field);
       if (target.field !== at) return { kind: "absent" };
@@ -113,7 +115,10 @@ async function validate(
     field: { name: path.split(".").at(-1), type: "blocks" },
     data: {},
     mode: how.mode,
-    ...(how.write === undefined ? {} : { write: how.write }),
+    // A value with no write behind it is one core says so of.
+    ...(how.write === undefined
+      ? { notAnEntryWrite: true }
+      : { write: how.write }),
   } as never);
 }
 
@@ -183,16 +188,27 @@ describe("a page write's references to the site's variables", () => {
     ).toBe(true);
   });
 
-  it("asks nothing of a value judged on its own, with no write behind it", async () => {
+  it("asks nothing of a value core says no entry write is behind, and refuses one that says neither", async () => {
     const { field, siteDefinitions } = setup();
     expect(
       await field.validate?.(page(["color.gone"]), {
         path: "content",
         field: { name: "content", type: "blocks" },
         mode: "update",
+        notAnEntryWrite: true,
       } as never)
     ).toBe(true);
     expect(siteDefinitions).not.toHaveBeenCalled();
+    // Neither a write nor core's word: refused, not passed.
+    expect(
+      JSON.stringify(
+        await field.validate?.(page(["color.gone"]), {
+          path: "content",
+          field: { name: "content", type: "blocks" },
+          mode: "update",
+        } as never)
+      )
+    ).toContain("PAGE_BUILDER_RIGHT_REFUSED");
   });
 });
 
