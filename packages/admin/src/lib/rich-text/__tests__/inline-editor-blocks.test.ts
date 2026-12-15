@@ -261,6 +261,11 @@ describe("putting the caret in a block of the passage", () => {
     await settle();
 
     expect(session.selection()?.block).toBe("h2");
+    // Between "O" and "ne": neither the block's start nor its end.
+    const caret = document.getSelection();
+    expect(caret?.isCollapsed).toBe(true);
+    expect(caret?.focusNode?.textContent).toBe("One");
+    expect(caret?.focusOffset).toBe(1);
     session.detach();
   });
 });
