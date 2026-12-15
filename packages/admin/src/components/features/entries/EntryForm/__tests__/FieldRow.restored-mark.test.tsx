@@ -32,6 +32,15 @@ const fields = [
   { name: "title", type: "text", label: "Title" },
   { name: "excerpt", type: "text", label: "Excerpt" },
   { name: "body", type: "text", label: "Body" },
+  // A field group, which draws its own heading rather than a label.
+  {
+    name: "seo",
+    type: "component",
+    label: "SEO",
+    component: "seo",
+    repeatable: false,
+    componentFields: [{ type: "text", name: "metaTitle", label: "Meta title" }],
+  },
 ] as FieldConfig[];
 
 const LAUNCH_COPY = "Restored from “Launch copy” · not saved";
@@ -43,7 +52,12 @@ function renderForm(viewing: ViewedVersion | null = null) {
   const handle: { restore?: EditorRestore } = {};
   function Harness() {
     const form = useForm({
-      defaultValues: { title: "Now", excerpt: "Now", body: "Now" },
+      defaultValues: {
+        title: "Now",
+        excerpt: "Now",
+        body: "Now",
+        seo: { metaTitle: "Now" },
+      },
     });
     const restore = useFormRestore(form);
     handle.restore = restore;
@@ -93,6 +107,25 @@ function restoreLaunchCopy(restore: EditorRestore) {
 }
 
 describe("a restored field's mark", () => {
+  it("marks a restored field group too, by its heading and outside it", () => {
+    const { restore } = renderForm();
+
+    act(() => {
+      restore().apply(
+        { seo: { metaTitle: "Then" } },
+        3,
+        undefined,
+        "“Launch copy”"
+      );
+    });
+
+    const group = document.querySelector('[data-restored-field="seo"]');
+    expect(group).toHaveTextContent(LAUNCH_COPY);
+    expect(screen.getAllByText(LAUNCH_COPY)).toHaveLength(1);
+    // The group's heading is still called by its own name.
+    expect(screen.getByRole("button", { name: "SEO" })).toBeInTheDocument();
+  });
+
   it("marks each restored field beside its label, with the version's name", () => {
     const { restore } = renderForm();
 

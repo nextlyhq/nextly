@@ -139,3 +139,25 @@ export function RestoredFieldMark({ source }: { source: string }): JSX.Element {
     </span>
   );
 }
+
+/**
+ * A field that draws its own heading, a field group, marked when it holds a
+ * value restored from a version: the mark sits right above its heading,
+ * which is a button whose name it must not join.
+ */
+export function RestoredHeadingMark({
+  name,
+  children,
+}: {
+  name: string;
+  children: ReactNode;
+}): JSX.Element {
+  const source = useRestoredFieldMark(name);
+  if (source === null) return <>{children}</>;
+  return (
+    <div className="grid gap-2">
+      <RestoredFieldMark source={source} />
+      {children}
+    </div>
+  );
+}
