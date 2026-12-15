@@ -46,6 +46,9 @@ export const EDITOR_WORDS = {
   page: "Page",
   details: "Details",
   editorView: "View",
+  // The page's own line among its fields in Details, and the way back to it.
+  pageContent: "Page content and layout",
+  editOnPage: "Edit on page",
 } as const;
 
 /**
@@ -72,6 +75,8 @@ export const CONVERSION_WORDS = {
   saveAsSection: "Save as section…",
   turnIntoComponent: "Turn into component…",
   detachFromComponent: "Detach from component",
+  // A block's own styles, made a shared style any block can use.
+  saveAsSharedStyle: "Save as shared style…",
 } as const;
 
 /**

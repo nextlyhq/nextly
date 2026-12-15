@@ -40,7 +40,10 @@ import {
   useDocumentPlace,
 } from "@admin/components/features/entries/EntryForm/document-place";
 import { DocumentFormSource } from "@admin/components/features/entries/EntryForm/document-values";
-import { withoutViewField } from "@admin/components/features/entries/EntryForm/document-view-mount";
+import {
+  liveFieldsIn,
+  withoutViewField,
+} from "@admin/components/features/entries/EntryForm/document-view-mount";
 import type { ContributedAction } from "@admin/components/features/entries/EntryForm/DocumentActionBar";
 import {
   DocumentActionsHost,
@@ -61,6 +64,7 @@ import { DocumentTrail } from "@admin/components/features/entries/EntryForm/Docu
 import {
   DocumentViewBody,
   type DocumentViewMount,
+  type ViewFieldInDetails,
 } from "@admin/components/features/entries/EntryForm/DocumentViewBody";
 import {
   editedLanguageUntranslated,
@@ -75,7 +79,10 @@ import { EntryFormPlace } from "@admin/components/features/entries/EntryForm/Ent
 import { EntryFormSidebar } from "@admin/components/features/entries/EntryForm/EntryFormSidebar";
 import { EntryMetaStrip } from "@admin/components/features/entries/EntryForm/EntryMetaStrip";
 import { FormErrorSummary } from "@admin/components/features/entries/EntryForm/FormErrorSummary";
-import { PanelSectionsAboveForm } from "@admin/components/features/entries/EntryForm/panels";
+import {
+  PanelBesideDetails,
+  PanelSectionsAboveForm,
+} from "@admin/components/features/entries/EntryForm/panels";
 import { readerStatusWrite } from "@admin/components/features/entries/EntryForm/reader-status-write";
 import type { RecoveryPointState } from "@admin/components/features/entries/EntryForm/SaveStateIndicator";
 import { submitDocument } from "@admin/components/features/entries/EntryForm/submit-document";
@@ -668,19 +675,19 @@ function SingleFormFieldsPanel({
 }
 
 /**
- * The document panel, framed as the entry editor frames it (docked, floating
- * or a sheet), with the same sections. Its document actions act on the LIVE
- * document, so they are withheld while a past version is on screen — the
- * same withholding the bar's save affordances observe.
+ * What the document panel says about a Single, with the sections the entry
+ * editor's has: in the panel beside the form's fields, and beside them in a
+ * document view's Details. Its document actions act on the LIVE document, so
+ * they are withheld while a past version is on screen — the same withholding
+ * the bar's save affordances observe.
  */
-function SingleFormRail({
+function SinglePanel({
   entry,
   hasStatus,
   documentStatus,
   singleSlug,
   locale,
   reviewHold,
-  panel,
   panelOrder,
   placedSectionProps,
   about,
@@ -695,7 +702,6 @@ function SingleFormRail({
   locale?: string;
   /** Why the Review section's steps wait, as the header's do (`stepsHold`). */
   reviewHold: string | undefined;
-  panel: Pick<ReturnType<typeof useDocumentPanel>, "mode" | "shown" | "hide">;
   /** The panel's sections in the order the server placed them. */
   panelOrder: PanelOrderEntry[] | undefined;
   /** What each section plugins declared at the Single's page is handed. */
@@ -705,33 +711,37 @@ function SingleFormRail({
 }) {
   const documentId = entry?.id === undefined ? "" : String(entry.id);
   return (
-    <DocumentSidePanel
-      mode={panel.mode}
-      shown={panel.shown}
-      onClose={panel.hide}
-    >
-      <EntryFormSidebar
-        mode="edit"
-        {...about}
-        {...(panelOrder === undefined ? {} : { panelOrder })}
-        {...(placedSectionProps === undefined ? {} : { placedSectionProps })}
-        entry={entry}
-        hasStatus={hasStatus}
-        {...(documentStatus === undefined ? {} : { documentStatus })}
-        {...(documentId === ""
-          ? {}
-          : {
-              releaseDocument: {
-                scopeKind: "single" as const,
-                scopeSlug: singleSlug,
-                entryId: documentId,
-              },
-            })}
-        {...(locale === undefined ? {} : { locale })}
-        reviewHold={reviewHold}
-      />
-    </DocumentSidePanel>
+    <EntryFormSidebar
+      mode="edit"
+      {...about}
+      {...(panelOrder === undefined ? {} : { panelOrder })}
+      {...(placedSectionProps === undefined ? {} : { placedSectionProps })}
+      entry={entry}
+      hasStatus={hasStatus}
+      {...(documentStatus === undefined ? {} : { documentStatus })}
+      {...(documentId === ""
+        ? {}
+        : {
+            releaseDocument: {
+              scopeKind: "single" as const,
+              scopeSlug: singleSlug,
+              entryId: documentId,
+            },
+          })}
+      {...(locale === undefined ? {} : { locale })}
+      reviewHold={reviewHold}
+    />
   );
+}
+
+/**
+ * The panel as a document view's Details says it: without the link to the
+ * Single's history, which opens beside the form's fields and has nowhere to
+ * open in a view.
+ */
+function withoutHistoryLink(about: SinglePanelProps): SinglePanelProps {
+  const { onOpenHistory: _opensOnTheForm, ...single } = about.single;
+  return { ...about, single };
 }
 
 // ============================================================================
@@ -1914,9 +1924,28 @@ export function SingleForm({
         }
       : undefined;
 
-  // The field column; a document view's copy leaves out the view's field.
-  const fieldColumn = (omitted?: string): React.JSX.Element => {
-    const columnFields = withoutViewField(contentFields, omitted);
+  // What the document panel says: in the panel beside the fields here, and
+  // beside them in a document view's Details.
+  const documentPanel = (about: SinglePanelProps): React.JSX.Element => (
+    <SinglePanel
+      entry={entryLike}
+      hasStatus={hasStatus}
+      documentStatus={editedStatus}
+      singleSlug={schema.slug}
+      panelOrder={panelOrder}
+      placedSectionProps={placedSectionProps}
+      about={about}
+      {...(locale === undefined ? {} : { locale })}
+      // The Review section's steps wait for
+      // what holds the header's.
+      reviewHold={review.stepsHold}
+    />
+  );
+
+  // The field column; a document view's copy leaves out the view's field
+  // unless the view has it drawn, and always has the panel beside it.
+  const fieldColumn = (inDetails?: ViewFieldInDetails): React.JSX.Element => {
+    const columnFields = liveFieldsIn(contentFields, inDetails);
     // The measure lives on the FIELD column, as the entry editor's does: the
     // panel is a fixed-width sibling, and the page, an Editor page, has no
     // cap of its own.
@@ -1992,7 +2021,7 @@ export function SingleForm({
             className={DOCUMENT_COLUMN_INSET}
           />
           <EntryMetaStrip
-            panelCarriesId={panel.docked}
+            panelCarriesId={panel.docked || inDetails !== undefined}
             documentId={document.id}
           />
           {/* A plugin's section that asks to be met
@@ -2013,7 +2042,10 @@ export function SingleForm({
             document={document}
             singleSlug={schema.slug}
             hasStatus={hasStatus}
-            historicalFields={withoutViewField(shownHistoricalFields, omitted)}
+            historicalFields={withoutViewField(
+              shownHistoricalFields,
+              inDetails?.omitted
+            )}
             historicalValues={historicalValues}
             isSubmitting={isSubmitting}
             mainFields={columnFields}
@@ -2148,7 +2180,18 @@ export function SingleForm({
                         <DocumentLanguagesScope button={languagesButton}>
                           <DocumentViewBody
                             // With the form's own body, for the view to show.
-                            view={{ ...documentView, details: fieldColumn }}
+                            view={{
+                              ...documentView,
+                              details: field => (
+                                <PanelBesideDetails
+                                  panel={documentPanel(
+                                    withoutHistoryLink(singlePanel)
+                                  )}
+                                >
+                                  {fieldColumn(field)}
+                                </PanelBesideDetails>
+                              ),
+                            }}
                             target={{ singleSlug: schema.slug }}
                             form={form}
                             lock={lock}
@@ -2285,20 +2328,13 @@ export function SingleForm({
 
                                 {/* The document panel, framed for the editor's
                                 width, as the entry editor's is. */}
-                                <SingleFormRail
-                                  entry={entryLike}
-                                  hasStatus={hasStatus}
-                                  documentStatus={editedStatus}
-                                  singleSlug={schema.slug}
-                                  panel={panel}
-                                  panelOrder={panelOrder}
-                                  placedSectionProps={placedSectionProps}
-                                  about={singlePanel}
-                                  {...(locale === undefined ? {} : { locale })}
-                                  // The Review section's steps wait for
-                                  // what holds the header's.
-                                  reviewHold={review.stepsHold}
-                                />
+                                <DocumentSidePanel
+                                  mode={panel.mode}
+                                  shown={panel.shown}
+                                  onClose={panel.hide}
+                                >
+                                  {documentPanel(singlePanel)}
+                                </DocumentSidePanel>
                               </DocumentEditorLayout>
                             </CopyFromLanguageScope>
                           </SaveActionFormProvider>

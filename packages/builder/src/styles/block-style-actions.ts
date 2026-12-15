@@ -70,8 +70,6 @@ export interface BlockStyleActions {
 /** The Block styles section's words, as decided. */
 export const BLOCK_STYLE_WORDS = {
   heading: EDITOR_WORDS.blockStyles as "Block styles",
-  line: "Saved styles for one kind of block. ★ marks the default, the style a block has until you pick another.",
-  sharedLine: "Your own styles for any block.",
   setDefault: "Set as default",
   hidden: "Hidden",
   // How widely a style is used, on its card's tooltip and atop its ⋯ menu,

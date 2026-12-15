@@ -16,9 +16,15 @@ export function siteSettings(page: Page): Locator {
   return page.getByRole("dialog", { name: "Settings", exact: true });
 }
 
-/** A page's Details, drawn in place of the canvas. */
+/**
+ * A page's Details, drawn in place of the canvas. Found by the shell's own
+ * mark as well as its name: the form's side panel inside it has a section
+ * named "Details" of its own.
+ */
 export function pageDetails(page: Page): Locator {
-  return page.getByRole("region", { name: "Details" });
+  return page
+    .getByRole("region", { name: "Details" })
+    .and(page.locator("[data-builder-details]"));
 }
 
 /**

@@ -212,6 +212,9 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     // in `core/gallery`), where its columns are chosen.
     "- **Layout**: **Columns** (**2**, **3** or **4**)",
   ],
+  // A button's own name in the Design panel: it adds the first spacing and
+  // radius values, not a page.
+  "docs/page-builder/design-panel.mdx": ["Add the starter spacing and radius"],
 };
 
 function findingsIn(
