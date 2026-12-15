@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MAKE_TEMPLATE_CONTEXT } from "./entry-designs";
 import {
   addressHolderProblem,
+  collectionTemplatesReader,
   GUARDED_COLLECTIONS_CONTEXT,
   guardWrite,
   nameKeyOf,
@@ -747,5 +748,32 @@ describe("an own design made a template", () => {
       })
     );
     expect(refused.code).toBe("VALIDATION_ERROR");
+  });
+});
+
+describe("a collection's templates, as the guard reads them", () => {
+  it("are read a page at a time, so a name past the first page is still seen", async () => {
+    const rows = Array.from({ length: 700 }, (_, at) => ({
+      id: `a${String(at)}`,
+      title: `Jobs ${String(at)}`,
+      alternateOf: "posts",
+    }));
+    const listEntries = vi.fn(
+      async (
+        _slug: string,
+        options: { pagination: { limit: number; page?: number } }
+      ) => {
+        // Clamped to 500 rows, as core's own read clamps a page.
+        const size = Math.min(options.pagination.limit, 500);
+        const start = ((options.pagination.page ?? 1) - 1) * size;
+        return { data: rows.slice(start, start + size) };
+      }
+    );
+    const read = collectionTemplatesReader({ listEntries }, "templates");
+    const templates = await read("posts");
+    expect(templates).toHaveLength(700);
+    expect(templates.some(template => template.title === "Jobs 650")).toBe(
+      true
+    );
   });
 });

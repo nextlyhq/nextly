@@ -174,6 +174,9 @@ export async function readTemplatesPanel(
       : reads.publishedDocuments(published.map(row => row.id)),
     Promise.all(rows.map(row => useOf(reads, row, rows))),
   ]);
+  // An alternate is served where its collection is: the address its
+  // default stores, read in the same templates read.
+  const storedOf = storedAddresses(rows);
   const items: PanelTemplate[] = rows.map((row, index) => ({
     id: row.id,
     title: row.title,
@@ -186,7 +189,7 @@ export async function readTemplatesPanel(
     address: servedAddressOf(
       reads.declaredAddresses,
       row.collection,
-      row.address
+      row.alternate ? storedOf.get(row.collection) : row.address
     ),
   }));
   const drawn = items.flatMap(item =>
@@ -265,10 +268,7 @@ async function collectionsWithPages(
   collections: readonly PanelCollection[],
   rows: readonly TemplateRow[]
 ): Promise<CollectionWithPages[]> {
-  // The address is the default's: an alternate stores none.
-  const stored = new Map(
-    rows.flatMap(row => (row.alternate ? [] : [[row.collection, row.address]]))
-  );
+  const stored = storedAddresses(rows);
   const eligible = collections.filter(entry => entry.mayHaveTemplate);
   // Only a collection code and templates leave undecided is asked about.
   const served = await servedBySiteAmong(
@@ -295,6 +295,18 @@ async function collectionsWithPages(
         a.label.localeCompare(b.label) ||
         a.collection.localeCompare(b.collection)
     );
+}
+
+/**
+ * The address each collection's default stores, by collection: the one its
+ * alternates are served at too, since an alternate stores none.
+ */
+function storedAddresses(
+  rows: readonly TemplateRow[]
+): ReadonlyMap<string, unknown> {
+  return new Map(
+    rows.flatMap(row => (row.alternate ? [] : [[row.collection, row.address]]))
+  );
 }
 
 /** How many templates one page of the panel's read takes. */

@@ -108,7 +108,7 @@ import {
 } from "./entry-designs-contract";
 import { addressSegments } from "./template-addresses";
 import {
-  COLLECTION_TEMPLATES_MAX,
+  COLLECTION_TEMPLATES_PAGE,
   templateCollectionProblem,
   type TemplateGuardSetup,
 } from "./template-guard";
@@ -517,15 +517,11 @@ async function readPicking(
   mayPick: boolean;
 }> {
   const [rows, picks, mayPick] = await Promise.all([
-    reads.templates({
-      where: { [TEMPLATE_ALTERNATE_OF_FIELD]: { equals: ask.collection } },
-      limit: COLLECTION_TEMPLATES_MAX,
-      select: { id: true, title: true, status: true },
-    }),
+    readAlternates(ask.collection, reads),
     readablePicks(ask, reads),
     reads.mayPick(ask.collection, ask.entry),
   ]);
-  const alternates = alternatesOf(rows.rows);
+  const alternates = alternatesOf(rows);
   const listed = new Set(alternates.map(alternate => alternate.id));
   return {
     alternates,
@@ -554,6 +550,29 @@ function pickingMeta(
     mayPick: picking.mayPick && facts.hasDefault,
     mayMakeTemplate: facts.mayMake,
   };
+}
+
+/**
+ * Every alternate of `collection` the caller may read, a page at a time
+ * until the read says there are no more: a read answers at most a page, and
+ * a pick of an alternate past the first must still be answered.
+ */
+async function readAlternates(
+  collection: string,
+  reads: EntryDesignsReads
+): Promise<Record<string, unknown>[]> {
+  const rows: Record<string, unknown>[] = [];
+  for (let page = 1; ; page += 1) {
+    const found = await reads.templates({
+      where: { [TEMPLATE_ALTERNATE_OF_FIELD]: { equals: collection } },
+      limit: COLLECTION_TEMPLATES_PAGE,
+      page,
+      select: { id: true, title: true, status: true },
+      sort: ["id"],
+    });
+    rows.push(...found.rows);
+    if (!found.hasNext || found.rows.length === 0) return rows;
+  }
 }
 
 /**

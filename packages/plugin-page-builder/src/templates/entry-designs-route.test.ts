@@ -382,6 +382,38 @@ describe("readEntryDesigns", () => {
     );
   });
 
+  it("reads every alternate a page at a time, so a pick of one past the first page is still answered", async () => {
+    const { setup } = guard();
+    const alternates = Array.from({ length: 600 }, (_, at) => ({
+      id: `a${String(at).padStart(3, "0")}`,
+      title: `Jobs ${String(at).padStart(3, "0")}`,
+      status: "published",
+    }));
+    const { injected } = reads(ALL_RIGHTS, {
+      base: [{ id: 5, title: "Jobs", status: "published" }],
+      picks: { p1: "a550" },
+    });
+    // A read is clamped to 500 rows, as core's find clamps it.
+    const templates = vi.fn<EntryDesignsReads["templates"]>(args => {
+      if (!("alternateOf" in args.where)) {
+        return injected.templates(args);
+      }
+      const size = Math.min(args.limit, 500);
+      const start = ((args.page ?? 1) - 1) * size;
+      return Promise.resolve({
+        rows: alternates.slice(start, start + size),
+        hasNext: start + size < alternates.length,
+      });
+    });
+    const answer = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      setup,
+      { ...injected, templates }
+    );
+    expect(answer.meta.alternates).toHaveLength(600);
+    expect(answer.meta.picks).toEqual({ p1: "a550" });
+  });
+
   it("answers the asked entry's pick, only of an alternate listed, and none for the collection's list", async () => {
     const { setup } = guard();
     const rows = {

@@ -119,10 +119,10 @@ export type CollectionTemplatesRead = (
 ) => Promise<readonly NamedTemplate[]>;
 
 /**
- * The most templates one collection's read lists: far past what a picker
- * offers, and the bound Shopify keeps a whole theme to.
+ * How many of a collection's templates one read takes: the largest page a
+ * read answers, so a collection with more is read a page at a time.
  */
-export const COLLECTION_TEMPLATES_MAX = 1000;
+export const COLLECTION_TEMPLATES_PAGE = 500;
 
 /**
  * The reader of a collection's templates over the plugin's own reads, hook-free
@@ -135,17 +135,25 @@ export function collectionTemplatesReader(
   templatesCollection: string
 ): CollectionTemplatesRead {
   return async collection => {
-    const found = await own.listEntries(templatesCollection, {
-      where: {
-        or: [
-          { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
-          { [TEMPLATE_ALTERNATE_OF_FIELD]: { equals: collection } },
-        ],
-      },
-      pagination: { limit: COLLECTION_TEMPLATES_MAX },
-      depth: 0,
-    });
-    return found.data.flatMap(value => {
+    const rows: unknown[] = [];
+    // A page at a time, in one order, until a short page: a read answers at
+    // most a page, so a name past the first would otherwise go unseen.
+    for (let page = 1; ; page += 1) {
+      const found = await own.listEntries(templatesCollection, {
+        where: {
+          or: [
+            { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
+            { [TEMPLATE_ALTERNATE_OF_FIELD]: { equals: collection } },
+          ],
+        },
+        pagination: { limit: COLLECTION_TEMPLATES_PAGE, page },
+        sort: { field: "id", direction: "asc" },
+        depth: 0,
+      });
+      rows.push(...found.data);
+      if (found.data.length < COLLECTION_TEMPLATES_PAGE) break;
+    }
+    return rows.flatMap(value => {
       const row = recordOf(value);
       if (row === null || typeof row.id !== "string") return [];
       // Compared again exactly: a database may compare the text loosely.

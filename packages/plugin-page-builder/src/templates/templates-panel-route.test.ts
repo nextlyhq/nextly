@@ -157,6 +157,35 @@ describe("the Pages panel's templates read", () => {
     });
   });
 
+  it("serves an alternate at the address its collection's default stores", async () => {
+    const answer = await readTemplatesPanel(
+      reads({
+        templates: vi.fn(async () => [
+          {
+            id: "a1",
+            title: "Jobs · Featured",
+            collection: "posts",
+            status: "published",
+            address: null,
+            alternate: true,
+          },
+          {
+            id: "t1",
+            title: "Jobs",
+            collection: "posts",
+            status: "published",
+            address: "/jobs",
+            alternate: false,
+          },
+        ]),
+      })
+    );
+    expect(answer.items.map(item => [item.id, item.address])).toEqual([
+      ["t1", "/jobs"],
+      ["a1", "/jobs"],
+    ]);
+  });
+
   it("asks only for templates of the collections the caller may read, and only published documents", async () => {
     const given = reads();
     await readTemplatesPanel(given);
