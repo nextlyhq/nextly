@@ -385,6 +385,10 @@ export const PLUGIN_CODES = defineCodes({
     cause:
       "`nextly plugins add` was run with no one at a terminal to approve the plan, or with `--json`, and without `--yes`, so it changed nothing.",
   },
+  PLUGIN_ADD_NEEDS_CONSENT: {
+    cause:
+      "`nextly plugins add` refused a plugin that may reach the database directly or decide who is signed in: `nextly.config.ts` does not list it, and only you add that line. Nothing was changed.",
+  },
   PLUGIN_HAS_INSTALL_SCRIPT: {
     cause:
       "A plugin's own package declares an install script (`preinstall`, `install` or `postinstall`). `nextly plugins add` never runs a plugin's own scripts, so it refuses the plugin before installing anything.",
@@ -1278,6 +1282,31 @@ export function pluginAddNeedsApproval(
         : "There is no terminal to ask at."
     } Adding a plugin installs code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.`,
     next: `Read the plan, then run \`${command}\` to apply it.`,
+  });
+}
+
+/** What each kind of access only the app's config grants lets a plugin do, in words. */
+const CONSENT_KIND_WORDS = {
+  rawSql: "reach the database directly",
+  login: "decide who is signed in",
+} as const;
+
+/**
+ * The plugin asks for access only the app's own config grants, direct
+ * database access or deciding who is signed in, and the config does not list
+ * it: each kind with the exact line to add. The command never adds the line,
+ * so it changed nothing.
+ */
+export function pluginAddNeedsConsent(
+  name: string,
+  needs: readonly { kind: keyof typeof CONSENT_KIND_WORDS; line: string }[]
+): CliError {
+  const asks = needs.map(need => CONSENT_KIND_WORDS[need.kind]);
+  const lines = needs.map(need => `\`${need.line}\``);
+  return new CliError("PLUGIN_ADD_NEEDS_CONSENT", {
+    what: `${name} was not added: it asks to ${asks.join(" and ")}, which only your nextly.config.ts can grant.`,
+    why: "Nextly never grants that itself, with or without `--yes`: the line naming the plugin goes in your own config, where it is reviewed with your code. Nothing was installed or changed.",
+    next: `Review the plugin, add ${lines.length === 1 ? "this line" : "these lines"} to nextly.config.ts yourself: ${lines.join(" and ")}, then run the add again.`,
   });
 }
 

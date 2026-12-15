@@ -4,7 +4,8 @@
  *
  * The order: a copy of every project file the plan may touch, then the
  * install, the declaration checked against the plugin's own definition, the
- * config, the env vars, the project files, the build step, the types, the
+ * config, the env vars, the project files, the record of the access
+ * approved, the build step, the types, the
  * config loaded with the plugin in it, and only then the database, and the
  * health check last. Every file step
  * comes before the first database change, so most failures need no database
@@ -18,13 +19,21 @@
  *
  * @module cli/commands/plugins-add/apply
  */
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import type { PluginPackageDeclaration } from "../../../plugins/declaration/format";
 import type { CommandContext } from "../../context";
 import { environmentFolder } from "../../environment";
 
+import type { DeclaredAccess } from "./access";
+import {
+  accessRecordOf,
+  approvedByText,
+  whoApproves,
+  writeAccessRecord,
+  type ApproverSources,
+} from "./access-record";
 import { addEnvVars } from "./env-vars";
 import {
   takeFileSnapshot,
@@ -498,5 +507,66 @@ export async function runFilesStep(input: {
   return {
     outcome: added.length + wrapped.length > 0 ? "done" : "skipped",
     detail: parts.length === 0 ? "nothing to add" : parts.join("; "),
+  };
+}
+
+/**
+ * Refuses a record file that leads out of the project, or into `.git` or
+ * `node_modules`, before anything is written to it: the files writer's own
+ * check of the record, run with no files to add, so the access step holds
+ * the record to the same rule whether or not the plugin adds any.
+ */
+async function checkRecordDestination(
+  cwd: string,
+  recordFile: string
+): Promise<void> {
+  const { parse } = await import("@babel/parser");
+  await addProjectFiles({
+    cwd,
+    packageName: "",
+    packageDir: cwd,
+    declaration: {},
+    parser: parse,
+    recordFile,
+  });
+}
+
+/**
+ * The access step: what the plugin was approved to access, for the version
+ * installed, and who approved it, recorded beside the config in the record
+ * file the files step keeps. The file is in the copy the apply took, so a
+ * later failure puts it back as it was.
+ */
+export async function runAccessStep(input: {
+  cwd: string;
+  /** The config `--config` names, read for the database the person is looked up in. */
+  config?: string;
+  packageName: string;
+  /** The declaration the plan was made from; undefined for a package without one. */
+  declaration: DeclaredAccess | undefined;
+  /** The record file, from `pluginRecordFile`. */
+  recordFile: string;
+  /** Where who approved is read from: this machine's, unless a test stands in. */
+  sources?: ApproverSources;
+}): Promise<StepDone> {
+  await checkRecordDestination(input.cwd, input.recordFile);
+  const installed = await findInstalledPackage(input.cwd, input.packageName);
+  const version = installed?.manifest.version;
+  const by = await whoApproves(
+    { cwd: input.cwd, config: input.config },
+    input.sources
+  );
+  await writeAccessRecord(
+    input.recordFile,
+    input.packageName,
+    accessRecordOf(
+      typeof version === "string" ? version : null,
+      input.declaration,
+      by
+    )
+  );
+  return {
+    outcome: "done",
+    detail: `recorded in ${relative(input.cwd, input.recordFile)}, approved by ${approvedByText(by)}`,
   };
 }

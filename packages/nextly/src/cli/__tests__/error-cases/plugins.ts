@@ -44,6 +44,7 @@ import {
   pluginRegistryUnreachable,
   pluginAddOnSite,
   pluginAddNeedsApproval,
+  pluginAddNeedsConsent,
   pluginHasInstallScript,
   pluginDeclarationDisagrees,
   pluginAddFailed,
@@ -208,6 +209,10 @@ export const PLUGIN_CASES = {
       "nextly plugins add seo --yes",
       "no-terminal"
     ),
+  PLUGIN_ADD_NEEDS_CONSENT: () =>
+    pluginAddNeedsConsent("@acme/reports", [
+      { kind: "rawSql", line: 'db: { rawSqlPlugins: ["@acme/reports"] }' },
+    ]),
   PLUGIN_HAS_INSTALL_SCRIPT: () =>
     pluginHasInstallScript("@acme/seo", "1.0.0", ["postinstall"]),
   PLUGIN_DECLARATION_DISAGREES: () =>

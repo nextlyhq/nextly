@@ -96,6 +96,7 @@ import { packageInstallFailed } from "../errors/areas/commands";
 import {
   pluginAddFailed,
   pluginAddNeedsApproval,
+  pluginAddNeedsConsent,
   pluginAddOnSite,
   pluginConfigNotEditable,
   pluginDeclarationDisagrees,
@@ -118,10 +119,12 @@ import {
 } from "../utils/config-loader";
 import { answered } from "../utils/prompt-cancelled";
 
+import { appConsentFor } from "./plugins-add/access";
 import {
   ApplyStopped,
   applyPlan,
   HealthCheckFailed,
+  runAccessStep,
   runDatabaseStep,
   runEnvStep,
   runFilesStep,
@@ -149,6 +152,7 @@ import {
   differencesFromPlan,
   envAndFileNextSteps,
   lineDiff,
+  pluginAddApprovalQuestion,
   pluginAddPlan,
   pluginAddPlanText,
   pluginAddResultText,
@@ -876,6 +880,8 @@ export async function planAdd(
     config,
     env: await plannedEnvVars(cwd, declared.env ?? []),
     files: await plannedFiles(cwd, read.name, declared, parse),
+    // What the app lists plugins for, read only for one asking for such access.
+    consent: await appConsentFor(check.reading, cwd, options.config),
     build: await buildSection(read.name, cwd),
     alreadyAdded: added,
     newerVersion:
@@ -1353,7 +1359,7 @@ async function approved(
   }
   const answer = await answered(
     await clack.confirm({
-      message: `Apply this plan?`,
+      message: pluginAddApprovalQuestion(plan),
       initialValue: plan.tier !== "community",
     })
   );
@@ -1417,6 +1423,18 @@ export async function apply(
             cwd,
             packageName: name,
             declaration: declared,
+            recordFile: pluginRecordFile(cwd, configFileOf(cwd, options)),
+          }),
+      },
+      {
+        step: "access",
+        run: () =>
+          runAccessStep({
+            cwd,
+            config: options.config,
+            packageName: name,
+            declaration:
+              reading.kind === "declared" ? reading.declaration : undefined,
             recordFile: pluginRecordFile(cwd, configFileOf(cwd, options)),
           }),
       },
@@ -1503,6 +1521,15 @@ export async function runAdd(
   };
   print(pluginAddPlanText(planned.plan));
   if (planOnly) return { plan: planned.plan, exitCode: 0 };
+  // Access only the app's own config grants is never granted here, `--yes`
+  // or not: refused before the question, with the line for the person to add.
+  if (planned.plan.consent.length > 0) {
+    const error = pluginAddNeedsConsent(
+      planned.plan.plugin.package,
+      planned.plan.consent
+    );
+    return { plan: planned.plan, exitCode: exitCodeOf(error), error };
+  }
   let approval: boolean;
   try {
     approval = await approved(planned.plan, given, options);
@@ -1549,6 +1576,7 @@ export async function runAdd(
 const REFUSALS: ReadonlySet<string> = new Set([
   "PLUGIN_ADD_ON_SITE",
   "PLUGIN_ADD_NEEDS_APPROVAL",
+  "PLUGIN_ADD_NEEDS_CONSENT",
   "PLUGIN_DECLARATION_DISAGREES",
   "PLUGIN_HAS_INSTALL_SCRIPT",
   "PLUGIN_DOES_NOT_FIT",
