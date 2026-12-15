@@ -169,19 +169,28 @@ export function entryFor(collection, made, ownCollections = []) {
 }
 
 /**
- * One value as stored and read back, so a date string and a Date compare by instant and a
- * related entry read as an object compares by its id.
+ * A value as the comparison sees it: a date by its instant, an object's keys in order at every
+ * depth, since a database may return a JSON value's keys in another order (PostgreSQL's
+ * `jsonb` does), and a related entry read as an object by its id where an id was written.
  */
-function comparable(value) {
-  if (value instanceof Date) return JSON.stringify(value.toISOString());
+function comparable(value, written) {
+  if (value instanceof Date) return value.toISOString();
   if (
     typeof value === "string" &&
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value)
   )
-    return JSON.stringify(new Date(value).toISOString());
-  if (value !== null && typeof value === "object" && "id" in value)
-    return JSON.stringify(value.id);
-  return JSON.stringify(value);
+    return new Date(value).toISOString();
+  if (Array.isArray(value))
+    return value.map((item, at) => comparable(item, written?.[at]));
+  if (value !== null && typeof value === "object") {
+    if (typeof written !== "object" && "id" in value) return value.id;
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map(key => [key, comparable(value[key], written?.[key])])
+    );
+  }
+  return value;
 }
 
 /** The fields of `written` that `read` does not hold as written, named with both values. */
@@ -189,26 +198,14 @@ export function readBackDifferences(written, read) {
   const differences = [];
   for (const [name, value] of Object.entries(written)) {
     const got = read?.[name];
-    const same =
-      value !== null && typeof value === "object" && !Array.isArray(value)
-        ? JSON.stringify(sortedKeys(value)) === JSON.stringify(sortedKeys(got))
-        : comparable(value) === comparable(got);
-    if (!same)
+    if (
+      JSON.stringify(comparable(value)) !== JSON.stringify(comparable(got, value))
+    )
       differences.push(
         `${name}: wrote ${JSON.stringify(value)}, read ${JSON.stringify(got)}`
       );
   }
   return differences;
-}
-
-function sortedKeys(value) {
-  if (Array.isArray(value)) return value.map(sortedKeys);
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort()
-      .map(key => [key, sortedKeys(value[key])])
-  );
 }
 
 /**

@@ -106,6 +106,21 @@ describe("a read-back", () => {
     ).toEqual([]);
   });
 
+  it("compares a list of objects whatever order the database gives their keys", () => {
+    expect(
+      readBackDifferences(
+        { fields: [{ type: "text", name: "name" }] },
+        { fields: [{ name: "name", type: "text" }] }
+      )
+    ).toEqual([]);
+    expect(
+      readBackDifferences(
+        { fields: [{ type: "text", name: "name" }] },
+        { fields: [{ name: "other", type: "text" }] }
+      )
+    ).toHaveLength(1);
+  });
+
   it("names a field that reads back different, or not at all", () => {
     expect(readBackDifferences({ title: "x", n: 1 }, { title: "y" })).toEqual([
       'title: wrote "x", read "y"',
