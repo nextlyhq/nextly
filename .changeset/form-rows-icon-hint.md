@@ -29,4 +29,4 @@
 "@nextlyhq/plugin-ai": patch
 ---
 
-Page Builder: in a Form's field list, a field with a very long label keeps its drag handle and Remove button exactly where every other row has them; only the label is cut. The Icon's Decorative switch now describes the state it is in: on, it says how to name the icon (turn it off); off, it says screen readers read the icon out by the label below, instead of asking to turn off a switch that already is.
+Page Builder: in a Form's field list, a field with a very long label keeps its drag handle and Remove button exactly where every other row has them; only the label is cut. The Icon's Decorative switch now describes the state it is in: on, it says how to name the icon (turn it off); off, it says screen readers read out the label below, or the icon's name until one is given, instead of asking to turn off a switch that already is.
