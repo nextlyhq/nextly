@@ -14,8 +14,8 @@ import {
   failedRollbacksSinceApply,
   ledgerRecords,
   pluginModuleEntries,
-  summaryLine,
 } from "../migrate-status";
+import { summaryLine } from "../migrate-status-report";
 
 describe("buildMigrationStatuses", () => {
   it("reconciles a ledger filename (.sql) with the discovered file name (no ext)", () => {
