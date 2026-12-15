@@ -9,7 +9,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FieldConfig } from "nextly/config";
-import { FormProvider, useForm } from "react-hook-form";
+import { FormProvider, useForm, type Control } from "react-hook-form";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -22,6 +22,7 @@ import { versionTime } from "@admin/components/features/versions/history-story-t
 import { restoreIntoEditor } from "@admin/components/features/versions/restore-into-editor";
 import { useFormRestore } from "@admin/components/features/versions/useEditorRestoreSurface";
 
+import { EntryTitleInput } from "../EntryTitleInput";
 import { FieldRow } from "../FieldRow";
 import { ReadOnlyDocumentForm } from "../ReadOnlyDocumentForm";
 
@@ -56,7 +57,10 @@ afterEach(cleanup);
  */
 function renderForm(
   viewing: ViewedVersion | null = null,
-  { sourcePane = false }: { sourcePane?: boolean } = {}
+  {
+    sourcePane = false,
+    titleBlock = false,
+  }: { sourcePane?: boolean; titleBlock?: boolean } = {}
 ) {
   const handle: { restore?: EditorRestore } = {};
   function Harness() {
@@ -97,6 +101,22 @@ function renderForm(
         ) : null}
         <div data-testid="editor">
           <FormProvider {...form}>
+            {titleBlock ? (
+              // The entry editor's title block, which draws the title.
+              <div data-testid="title-block">
+                <EntryTitleInput
+                  name="title"
+                  control={
+                    form.control as unknown as Control<Record<string, unknown>>
+                  }
+                  label="Entry title"
+                  required={false}
+                  locked={false}
+                  submitting={false}
+                  rtl={false}
+                />
+              </div>
+            ) : null}
             <FieldRow fields={fields} />
           </FormProvider>
         </div>
@@ -126,6 +146,52 @@ function restoreLaunchCopy(restore: EditorRestore) {
 }
 
 describe("a restored field's mark", () => {
+  it("leaves the entry's title block unmarked, and the notice counts the title", () => {
+    const { restore } = renderForm(null, { titleBlock: true });
+    const row = (name: string, label: string) => ({
+      name,
+      label,
+      chosen: true,
+      replacesUnsaved: false,
+      shared: false,
+      value: "Then",
+    });
+
+    const handed: { notice?: ReturnType<typeof restoreIntoEditor> } = {};
+    act(() => {
+      handed.notice = restoreIntoEditor({
+        editor: {
+          restore: restore(),
+          fields,
+          currentValues: () => ({}),
+          dirtyFields: () => new Set<string>(),
+          canEdit: () => true,
+        },
+        rows: [row("title", "Title"), row("excerpt", "Excerpt")],
+        names: ["title", "excerpt"],
+        versionNo: 3,
+        label: "Launch copy",
+        notice: "caller",
+      });
+    });
+
+    // The title is put back and counted, though not marked.
+    expect(handed.notice?.message).toBe(
+      "2 fields restored from “Launch copy”. Not saved yet."
+    );
+    expect(screen.getByRole("textbox", { name: "Entry title" })).toHaveValue(
+      "Then"
+    );
+    const block = screen.getByTestId("title-block");
+    expect(block).not.toHaveTextContent(/Restored from/);
+    expect(document.querySelector('[data-restored-field="title"]')).toBeNull();
+    // Only the excerpt carries a mark.
+    expect(screen.getAllByText(LAUNCH_COPY)).toHaveLength(1);
+    expect(
+      document.querySelector('[data-restored-field="excerpt"]')
+    ).toHaveTextContent(LAUNCH_COPY);
+  });
+
   it("never marks the document's title, drawn as a field as a Single draws a title that is not plain text", () => {
     const { restore } = renderForm();
 
