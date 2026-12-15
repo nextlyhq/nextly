@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+/**
+ * A list's footer: the items a list keeps in view whatever its length.
+ *
+ * A long list scrolls inside its viewport. An item that must always be
+ * reachable, such as a "Custom…" that turns the picker into a field, sits in
+ * the footer: after every row and held at the viewport's foot while the rows
+ * scroll under it, and still one of the list's options, in its place, for
+ * the pointer, the keyboard and a screen reader. The scroll arrows, drawn
+ * over the list's ends, would cover it, so a list with a footer has none.
+ */
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../select";
+
+afterEach(cleanup);
+
+/** The drawing the picker's list observes that jsdom does not draw. */
+function stubDrawing(): void {
+  Element.prototype.scrollIntoView ??= () => {};
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.releasePointerCapture ??= () => {};
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+}
+
+const STEPS = Array.from({ length: 20 }, (_, index) => `Step ${index + 1}`);
+
+function List({
+  onValueChange,
+}: {
+  onValueChange?: (value: string) => void;
+}): React.JSX.Element {
+  return (
+    <Select open onValueChange={onValueChange}>
+      <SelectTrigger aria-label="Padding">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent footer={<SelectItem value="custom">Custom…</SelectItem>}>
+        {STEPS.map(step => (
+          <SelectItem key={step} value={step}>
+            {step}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+describe("a select list's footer", () => {
+  it("sits after every row, held at the list's foot, as its last option", () => {
+    stubDrawing();
+    render(<List />);
+    const viewport = document.querySelector("[data-radix-select-viewport]");
+    const custom = screen.getByRole("option", { name: "Custom…" });
+    const footer = custom.closest<HTMLElement>('[data-slot="select-footer"]');
+    expect(footer).not.toBeNull();
+    // In the viewport, its last child, where the list orders its options.
+    expect(footer?.parentElement).toBe(viewport);
+    expect(viewport?.lastElementChild).toBe(footer);
+    expect(footer?.className).toContain("sticky");
+    expect(screen.getAllByRole("option").at(-1)).toBe(custom);
+    // No arrow drawn over the list's foot to cover it.
+    expect(
+      document.querySelector('[data-slot="select-scroll-down-button"]')
+    ).toBeNull();
+  });
+
+  it("is chosen by a click", () => {
+    stubDrawing();
+    const chosen = vi.fn();
+    render(<List onValueChange={chosen} />);
+    const custom = screen.getByRole("option", { name: "Custom…" });
+    fireEvent.pointerUp(custom, { pointerType: "mouse" });
+    fireEvent.click(custom);
+    expect(chosen).toHaveBeenCalledWith("custom");
+  });
+
+  it("is reached by End from the keyboard, and chosen by Enter", async () => {
+    stubDrawing();
+    const chosen = vi.fn();
+    render(<List onValueChange={chosen} />);
+    // The list moves focus a tick after the key, as Radix does.
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "End" });
+    const custom = screen.getByRole("option", { name: "Custom…" });
+    await waitFor(() => expect(document.activeElement).toBe(custom));
+    fireEvent.keyDown(custom, { key: "Enter" });
+    expect(chosen).toHaveBeenCalledWith("custom");
+  });
+
+  it("draws no footer without one", () => {
+    stubDrawing();
+    render(
+      <Select open>
+        <SelectTrigger aria-label="Status" />
+        <SelectContent>
+          <SelectItem value="open">Open</SelectItem>
+        </SelectContent>
+      </Select>
+    );
+    expect(document.querySelector('[data-slot="select-footer"]')).toBeNull();
+  });
+});

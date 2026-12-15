@@ -326,6 +326,16 @@ describe("a row's steps", () => {
     expect(offered).toContain("Section padding (sides)");
   });
 
+  it("keeps Custom… at the list's foot, in view however many steps it offers", () => {
+    mount(SECTION());
+    fireEvent.click(picker("Padding", "Top & bottom"));
+    const custom = screen.getByRole("option", { name: /^Custom…/ });
+    // In the list's footer, which stays at its foot while the steps scroll,
+    // rather than last in a list a person scrolls to reach it.
+    expect(custom.closest('[data-slot="select-footer"]')).not.toBeNull();
+    expect(screen.getAllByRole("option").at(-1)).toBe(custom);
+  });
+
   it("writes a picked step to both sides of the row, as the site's variable", () => {
     mount(SECTION());
     choose("Padding", "Top & bottom", /^Roomy/);
@@ -780,5 +790,18 @@ describe("a side holding the variable the other side is in force from", () => {
     );
     expect(shown("Padding", "Top & bottom")).toBe("Normal");
     expect(dotted("Padding", "Top & bottom")).toBe(true);
+  });
+});
+
+describe("a row whose value in force is a site variable no step names", () => {
+  it("names the variable, never the CSS that reads it", () => {
+    // A Button's padding is its own site variables, which no padding list
+    // offers: "Button padding (top and bottom)", not var(--site-…).
+    mount(pageOf(nodeOf("b", "core/button")), "b");
+    expect(shown("Padding", "Top & bottom")).toMatch(
+      /^Button padding \(top and bottom\) · /
+    );
+    expect(shown("Padding", "Sides")).toMatch(/^Button padding \(sides\) · /);
+    expect(group("Padding").textContent).not.toContain("var(");
   });
 });

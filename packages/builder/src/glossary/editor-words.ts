@@ -343,6 +343,8 @@ export const SPACING_ROW_WORDS = {
   custom: "Custom…",
   // What "Custom…" is for, beside it in the list.
   typeANumber: "type a number",
+  // A value written as CSS that no step, variable or number names.
+  cssValue: "CSS value",
   // Two sides of one row that hold different values.
   mixed: "Mixed",
   // The dot inside a row's picker, for a value set where it is edited.
