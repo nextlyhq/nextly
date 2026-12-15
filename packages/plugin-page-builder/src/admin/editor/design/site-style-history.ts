@@ -54,12 +54,19 @@ import { useFocusKeptAcrossReplay } from "./style-replay-focus";
  */
 export interface StyleReplay {
   revision: number;
+  /**
+   * How many times the design values were rewritten behind the surfaces'
+   * back (waiting design changes discarded). Such a rewrite never touches
+   * the screen sizes, so a surface holding only those keeps its draft.
+   */
+  rewrites: number;
   settling: boolean;
 }
 
 export const StyleRevisionContext: Context<StyleReplay> =
   createContext<StyleReplay>({
     revision: 0,
+    rewrites: 0,
     settling: false,
   });
 
@@ -78,20 +85,28 @@ function again(current: SiteStyleReplay | null): SiteStyleReplay | null {
  * Design panel's tabs, and the breakpoint manager with its draft and the save
  * it holds the read against. A write made behind its back would otherwise be
  * overwritten by its next edit, or left looking stale for good.
+ *
+ * `keepOnRewrite` keeps a surface that holds no design value (Settings, with
+ * its screen-size draft and its other tabs' drafts) mounted through a
+ * discard of design changes, which rewrites only design values: remounting
+ * it would lose those drafts for nothing it shows.
  */
 export function RemountOnStyleReplay({
   children,
+  keepOnRewrite = false,
 }: {
   children: ReactNode;
+  keepOnRewrite?: boolean;
 }): JSX.Element {
-  const { revision, settling } = useContext(StyleRevisionContext);
+  const { revision, rewrites, settling } = useContext(StyleRevisionContext);
+  const key = keepOnRewrite ? String(revision) : `${revision}:${rewrites}`;
   // Inert while settling and then remounted, the surface would leave a
   // keyboard author's focus on the page itself: it is put back.
-  const keepFocus = useFocusKeptAcrossReplay(revision, settling);
+  const keepFocus = useFocusKeptAcrossReplay(key, settling);
   return createElement(
     "div",
     {
-      key: revision,
+      key,
       ref: keepFocus,
       className: "contents",
       inert: settling,
@@ -189,6 +204,7 @@ export function useSiteStyleHistory(): {
   preview: ReadonlyMap<SiteStyleSection, unknown>;
 } {
   const [revision, setRevision] = useState(0);
+  const [rewrites, setRewrites] = useState(0);
   const { shown, preview } = useHeldPreview();
   const { inFlight, waitForRead, settling } = useReadBack(setRevision);
   const settled = useRef(new Map<SiteStyleSection, SectionChain>()).current;
@@ -220,7 +236,7 @@ export function useSiteStyleHistory(): {
     return {
       settled,
       preview,
-      rewritten: () => setRevision(revision => revision + 1),
+      rewritten: () => setRewrites(count => count + 1),
       record: step =>
         recorder.current?.({
           undo: replay(step.undo, "undone"),
@@ -228,7 +244,10 @@ export function useSiteStyleHistory(): {
         }) ?? (() => {}),
     };
   }, [settled, inFlight, waitForRead, preview]);
-  const replay = useMemo(() => ({ revision, settling }), [revision, settling]);
+  const replay = useMemo(
+    () => ({ revision, rewrites, settling }),
+    [revision, rewrites, settling]
+  );
   useReleaseWhenDone(history);
   return { history, replay, connect, preview: shown };
 }
