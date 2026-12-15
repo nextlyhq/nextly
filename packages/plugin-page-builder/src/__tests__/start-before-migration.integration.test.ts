@@ -45,6 +45,10 @@ import {
   isCarriedRecord,
   SETS_CARRY_OVER_CONTEXT_KEY,
 } from "../default-layout/carry-over";
+import {
+  CARRY_OVER_PROBLEM_OPTION,
+  unfinishedCarryOver,
+} from "../default-layout/carry-over-problem";
 import { CARRY_OVER_UNFINISHED } from "../default-layout/sets-pass";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { readLayoutSettings } from "../default-layout/store";
@@ -175,6 +179,11 @@ describe.each(getConfiguredTestDialects())(
       return readSiteOption(probe.db, name);
     }
 
+    function probeDb(): PluginDatabase {
+      if (probe.db === undefined) throw new Error("the probe did not boot");
+      return probe.db;
+    }
+
     function mark() {
       if (probe.db === undefined || probe.dialect === undefined) {
         throw new Error("the probe did not boot");
@@ -291,6 +300,9 @@ describe.each(getConfiguredTestDialects())(
         )
       ).toBe(true);
       expect(isCarriedRecord(await mark().read())).toBe(false);
+      // What the admin tells those who manage the site: the reason by its
+      // code, which the notice says in fixed words, never the failure's text.
+      expect(await unfinishedCarryOver(probeDb())).toBe("database-behind");
       const sets = await current!.nextly.find({
         collection: LAYOUTS_SLUG,
         status: "all",
@@ -309,6 +321,9 @@ describe.each(getConfiguredTestDialects())(
         warnings.some(line => line.startsWith(CARRY_OVER_UNFINISHED))
       ).toBe(false);
       expect(isCarriedRecord(await mark().read())).toBe(true);
+      // The completed retry takes the notice away, and the reason with it.
+      expect(await unfinishedCarryOver(probeDb())).toBeNull();
+      expect(await siteOption(CARRY_OVER_PROBLEM_OPTION)).toBeNull();
     });
   }
 );

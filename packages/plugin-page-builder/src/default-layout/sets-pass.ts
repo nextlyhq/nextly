@@ -22,6 +22,11 @@ import {
   setsCarryOverHeld,
   type CarryOverOutcome,
 } from "./carry-over";
+import type { CarryOverProblem } from "./carry-over-notice-contract";
+import {
+  carryOverProblemOf,
+  type CarryOverProblemStore,
+} from "./carry-over-problem";
 import { moveEmptySeedPages } from "./empty-seed";
 import {
   DEFAULT_LAYOUT_JOB,
@@ -37,7 +42,9 @@ export const CARRY_OVER_UNFINISHED =
  * One pass, by the rule in the module docblock. Answers what the carry-over
  * did, or null where the run carries none (a run built without its parts, as
  * the repair's own tests build one). Says in the log when it stopped part
- * way, and rethrows a failure after saying so.
+ * way, and rethrows a failure after saying so; records why it stopped for
+ * the admin's notice (`carry-over-problem`), and forgets that once it
+ * finishes.
  */
 export async function setsPass(
   deps: EnsureDefaultDeps
@@ -75,6 +82,7 @@ export async function setsPass(
     deps.warn(CARRY_OVER_UNFINISHED, {
       error: error instanceof Error ? error.message : String(error),
     });
+    await recordProblem(carry.problem, carryOverProblemOf(error));
     throw error;
   }
   if (outcome.kind === "unfinished") {
@@ -82,14 +90,33 @@ export async function setsPass(
       carried: outcome.pages,
       waiting: outcome.waiting,
     });
+    // Pages, the settings or the sets were changed under it: what the
+    // pass left waiting is exactly that.
+    await recordProblem(carry.problem, "changed-meanwhile");
   }
   if (outcome.kind === "carried") {
+    // Finished: the admin's notice goes. A failure here leaves a reason the
+    // notice no longer reads, since the record now says done.
+    await carry.problem.clear().catch(() => undefined);
     carry.info(
       "[page-builder] header & footer sets are carried over: each page now chooses its own header and footer, and the site's default header and footer are set in Settings",
       { pages: outcome.pages, sets: outcome.sets }
     );
   }
   return outcome;
+}
+
+/**
+ * Record why the pass stopped, for the admin's notice. A reason that cannot
+ * be recorded (the database the pass failed on may be failing this too) is
+ * dropped: the log already says what happened, and the pass's own outcome or
+ * failure is what its caller acts on.
+ */
+async function recordProblem(
+  store: CarryOverProblemStore,
+  problem: CarryOverProblem
+): Promise<void> {
+  await store.record(problem).catch(() => undefined);
 }
 
 /**

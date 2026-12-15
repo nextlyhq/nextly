@@ -441,6 +441,55 @@ describe("what the Site tab reads", () => {
     }
   });
 
+  it("tells a caller who may manage the site why the header & footer conversion has not finished", async () => {
+    const read = await readSiteSettings(
+      route({ caller: holding("manage-page-builder-site").caller }),
+      siteData("main").nextly,
+      undefined,
+      undefined,
+      async () => "database-behind"
+    );
+    expect(read.carryOverProblem).toBe("database-behind");
+  });
+
+  it("never tells a caller without the site permission about the conversion, and never asks", async () => {
+    const asked = vi.fn(async () => "database-behind" as const);
+    for (const caller of [
+      holding("update-site_layouts", "publish-site_layouts", "update-pages")
+        .caller,
+      null,
+    ]) {
+      const read = await readSiteSettings(
+        route({ caller }),
+        siteData("main").nextly,
+        undefined,
+        undefined,
+        asked
+      );
+      expect(read).not.toHaveProperty("carryOverProblem");
+    }
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("says nothing about the conversion while nothing stopped it, or while that cannot be read", async () => {
+    for (const reader of [
+      async () => null,
+      async () => {
+        throw new Error("options table unreadable");
+      },
+    ]) {
+      const read = await readSiteSettings(
+        route({ caller: holding("manage-page-builder-site").caller }),
+        siteData("main").nextly,
+        undefined,
+        undefined,
+        reader
+      );
+      expect(read.mayManageSite).toBe(true);
+      expect(read).not.toHaveProperty("carryOverProblem");
+    }
+  });
+
   it("tells nobody nothing", async () => {
     const data = siteData("main");
     expect(

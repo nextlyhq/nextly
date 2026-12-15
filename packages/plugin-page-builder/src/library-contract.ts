@@ -31,6 +31,7 @@ import type { HookWarning } from "nextly/config";
 
 import type { RemovalDryRun } from "./breakpoint-removal/dry-run";
 import type { LayoutArea } from "./collections/areas";
+import type { CarryOverProblem } from "./default-layout/carry-over-notice-contract";
 import type { SharedStyleUsageKind } from "./shared-style-usage-contract";
 import type { CspAddition, CspCheck } from "./site-code/csp";
 
@@ -988,6 +989,16 @@ export interface SiteSettingsRead {
    * @experimental
    */
   readonly prefix?: SiteCssPrefixRead;
+  /**
+   * Why the header & footer conversion (each page's header & footer set
+   * carried over to its own header and footer) last stopped before it
+   * finished, as a fixed reason the admin says in plain words. Absent once it
+   * has finished, while nothing stopped it, and for a caller who may not
+   * manage the site.
+   *
+   * @experimental
+   */
+  readonly carryOverProblem?: CarryOverProblem;
 }
 
 /**

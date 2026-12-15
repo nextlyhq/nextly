@@ -32,6 +32,7 @@ import {
   carryOverMark,
   type CarryOverParts,
 } from "./carry-over";
+import { carryOverProblemStore } from "./carry-over-problem";
 import { registerDefaultLayoutGuard } from "./default-layout-guard";
 import { emptySeedMark, type EmptySeedParts } from "./empty-seed";
 import { registerEmptySeedWriteHook } from "./empty-seed-write";
@@ -124,6 +125,8 @@ export function installDefaultLayout(
       retirement: { carried: false },
       components: ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
       info: (message, meta) => ctx.logger.info(message, meta),
+      // Why the last pass stopped, which Settings' read tells site managers.
+      problem: carryOverProblemStore(ctx.db, ctx.dialect),
     },
     emptySeed: {
       mark: emptySeedMark(ctx.db, ctx.dialect),
