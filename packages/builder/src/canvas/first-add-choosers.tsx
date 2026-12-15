@@ -25,7 +25,7 @@ import type { Rect } from "../geometry";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 import type { EditorState } from "../store/editor-state";
 
-import { sameRect, shownRectOf } from "./block-shown-rect";
+import { closeRect, shownRectOf } from "./block-shown-rect";
 import { nodeElement } from "./canvas-addressing";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { returnFocusToCanvas } from "./canvas-escape";
@@ -173,6 +173,18 @@ function chooserHeight(body: HTMLDivElement | null): number {
 }
 
 /**
+ * Lay the plate out at `width` now, so the chooser's height read next is its
+ * height at that width. The render that follows sets the same width, so this
+ * changes nothing a render would not.
+ */
+function layPlateAt(body: HTMLDivElement | null, width: number): void {
+  const plate = body?.parentElement;
+  if (!isHTMLElement(plate) || width <= 0) return;
+  const wanted = `${String(width)}px`;
+  if (plate.style.width !== wanted) plate.style.width = wanted;
+}
+
+/**
  * Give the block the chooser's height as its minimum, as the page measures
  * it: the overlay is drawn at the canvas's zoom, the page at its own size.
  * What the block carried before is kept, to be put back.
@@ -271,6 +283,10 @@ export function FirstAddChoosers({
       setRect(current => (current === null ? current : null));
       return;
     }
+    // The chooser's height depends on its width, so the plate is laid out at
+    // the block's width before that height is read, here rather than by a
+    // render: one measure then gives the room and the place together.
+    layPlateAt(body.current, found.rect.width);
     reserveRoom(reserved, found, chooserHeight(body.current));
     revealOnce(revealedFor, id, found, {
       reserved: reserved.current,
@@ -278,13 +294,18 @@ export function FirstAddChoosers({
     });
     // Read again: the room just made moves what follows, and may grow it.
     const next = shownRectOf(element, id)?.rect ?? found.rect;
-    setRect(current => (sameRect(current, next) ? current : next));
+    setRect(current => (closeRect(current, next) ? current : next));
   }, []);
 
+  // Measured when what it measures may have changed: the page, the block and
+  // the frame here, everything else through `watchCanvasFor`. Never on the
+  // place it sets itself: a measure that answered each render with a box a
+  // fraction of a pixel off measured again without end, until React stopped it
+  // with "Maximum update depth exceeded" and the editor was mounted afresh.
   const canvasFrame = useCanvasFrame();
   React.useLayoutEffect(() => {
     measure();
-  }, [measure, editor.document, nodeId, rect, canvasFrame]);
+  }, [measure, editor.document, nodeId, canvasFrame]);
   React.useEffect(
     () => watchCanvasFor(() => layer.current, measure),
     [measure, nodeId, canvasFrame]
