@@ -1,7 +1,6 @@
 /*
- * Site settings: its tab, the screen sizes' removal and undo steps with their
- * status rows, the homepage choice, and the site default header & footer
- * line. Site code and the CSS variable prefix are in site-code.css, and the
+ * Settings: its tabs, General's choices and Save, the screen sizes' removal
+ * and undo steps with their status rows, and Code's "For developers". Site code and the CSS variable prefix are in site-code.css, and the
  * dialog itself is drawn as Page settings' (page-settings.css).
  *
  * Drawn in the Site settings dialog, which carries the builder's tokens.
@@ -54,32 +53,42 @@
   color: var(--nx-builder-danger);
 }
 
-/* The site default header & footer, and the way to change it. */
-.nx-pb-site-default {
+/* ------------------------------------------------------- the tabs' row */
+.nx-pb-settings-tabs__list {
+  margin-bottom: 1rem;
+}
+
+/* ------------------------------------------------------------- General */
+.nx-pb-settings-general {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.25rem 0.75rem;
+  flex-direction: column;
+  gap: 1.5rem;
+  max-width: 28rem;
+  padding-top: 0.5rem;
+}
+
+/* General's one Save, after its last choice. */
+.nx-pb-settings-general__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* ----------------------------------------------- Code: For developers */
+.nx-pb-settings-developers {
+  padding-top: 1rem;
+  border-top: 1px solid var(--nx-builder-border);
+}
+
+.nx-pb-settings-developers__summary {
+  cursor: pointer;
   font-size: var(--text-sm);
+  font-weight: 600;
   line-height: var(--text-sm--line-height);
 }
 
-.nx-pb-site-default__label {
-  color: var(--nx-builder-text-muted);
-}
-
-.nx-pb-site-default__name {
-  font-weight: 500;
-}
-
-.nx-pb-site-default__link {
-  font-size: var(--text-sm);
-  font-weight: 500;
-  line-height: var(--text-sm--line-height);
-  text-decoration-line: underline;
-  text-underline-offset: 4px;
-  color: var(--nx-builder-text);
+.nx-pb-settings-developers[open] > .nx-pb-settings-developers__summary {
+  margin-bottom: 1rem;
 }
 
 /* ------------------------------------------------------------ homepage */

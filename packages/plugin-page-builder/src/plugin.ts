@@ -42,6 +42,7 @@ import {
   installDefaultLayout,
   seedDefaultLayoutAtStart,
 } from "./default-layout/install";
+import { sitePartsRoutes } from "./default-layout/site-parts-route";
 import { embedThumbnailRoute } from "./embed-thumbnail/route";
 import { blocksFieldType } from "./fields/blocksField";
 import { editorFormsRoutes } from "./forms/editor-forms-route";
@@ -622,6 +623,8 @@ export const pageBuilder = (
         layouts.createInArea,
         pages.pageCollection,
         breakpoints.siteSettings,
+        // Settings' General tab: the site's default header and footer.
+        ...sitePartsRoutes(componentStoreOf(opts)),
         breakpoints.siteBreakpoints,
         breakpoints.siteCssPrefix,
         breakpoints.siteBreakpointRemoval,

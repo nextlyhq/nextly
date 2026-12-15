@@ -354,6 +354,10 @@ export const PLUGIN_CODES = defineCodes({
     cause:
       "`nextly plugins add` was given a package that does not say it is a Nextly plugin: it has neither the `nextly-plugin` keyword nor `nextly` among its peer dependencies.",
   },
+  PLUGIN_ARCHIVED: {
+    cause:
+      "`nextly plugins add` was given a Labs plugin that has been archived, so it is no longer added to sites.",
+  },
   PLUGIN_DOES_NOT_FIT: {
     cause:
       "The version of a plugin `nextly plugins add` would add does not fit this site: its Nextly versions, its databases, the plugins it requires, or the plugins it can't run beside.",
@@ -1096,6 +1100,18 @@ export function pluginNotANextlyPlugin(
     what: `${withVersion(pkg, version)} is not a Nextly plugin.`,
     why: "A Nextly plugin says so in its package.json, with the `nextly-plugin` keyword or `nextly` among its peer dependencies, and this package has neither. Nothing was installed or changed.",
     next: "Check the package name. If it is your own plugin, add the `nextly-plugin` keyword to its package.json, then run the command again.",
+  });
+}
+
+/**
+ * The plugin is a Labs plugin that has been archived: it is refused whatever
+ * the version, with the reason it was archived.
+ */
+export function pluginArchived(name: string, reason: string): CliError {
+  return new CliError("PLUGIN_ARCHIVED", {
+    what: `${name} is archived, so it can't be added.`,
+    why: `${reason} Nothing was installed or changed.`,
+    next: "Run `nextly plugins search` for a plugin that does what you need. A site that has it already keeps running; remove it before you upgrade Nextly past the versions it works with.",
   });
 }
 

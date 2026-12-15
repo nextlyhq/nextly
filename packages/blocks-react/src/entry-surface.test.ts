@@ -113,7 +113,9 @@ const SOURCE_MODULES: ReadonlyArray<{
     name: "blocks/form-fields",
     module: formFieldsModule,
     // The entry publishes the fields with their defaults applied, for the
-    // editor. The rest are the Form block's own, published from its entry.
+    // editor. The rest are the Form block's own, published from its entry;
+    // `withSentNames`, which writes each field's sent name in once, is read
+    // by the Form block alone.
     internal: [
       "FORM_CHOICE_TYPES",
       "MAX_FIELDS",
@@ -121,6 +123,7 @@ const SOURCE_MODULES: ReadonlyArray<{
       "formFieldDrawings",
       "receiverKeepsName",
       "sentNameOf",
+      "withSentNames",
     ],
   },
   {

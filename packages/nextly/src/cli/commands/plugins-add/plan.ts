@@ -3,7 +3,8 @@
  * document, made from the plugin's declaration and the site as they are now,
  * read by a person as text and by a script or an agent as data (`--json`).
  *
- * Its sections, in order: the tier, the fit check's result, every package with
+ * Its sections, in order: the tier (with, for a Labs plugin that graduated,
+ * the Official package it became), the fit check's result, every package with
  * its exact version, the change to `nextly.config.ts` as a diff, the env vars
  * to fill in, the project files, the tables and collections with their
  * migrations and a backup first, the install step the plugin runs on the
@@ -19,6 +20,10 @@
  */
 import { z } from "zod";
 
+import {
+  PLUGIN_CATALOGUE,
+  type PluginCatalogueEntry,
+} from "../../../plugins/catalogue/catalogue";
 import type { PluginLookAlike } from "../../../plugins/catalogue/look-alike";
 import {
   PLUGIN_TIER_LABELS,
@@ -233,6 +238,8 @@ export const PLUGIN_ADD_PLAN_SCHEMA = z.object({
   alreadyAdded: z.object({ version: z.string() }).nullable(),
   /** For a plugin already added: the newest version that is newer and fits. */
   newerVersion: z.string().nullable(),
+  /** For a Labs plugin that has graduated: the Official package it moved to. */
+  graduatedTo: z.string().nullable(),
   packages: z.array(PACKAGE),
   config: CONFIG,
   env: z.array(ENV_VAR),
@@ -465,11 +472,21 @@ function declaredOf(
   };
 }
 
-/** @experimental The plan for adding a plugin, as one document. */
-export function pluginAddPlan(input: PluginAddPlanInput): PluginAddPlan {
+/**
+ * @experimental The plan for adding a plugin, as one document. A Labs plugin
+ * that has graduated is named so from `catalogue`, the one this release ships
+ * unless a caller gives another.
+ */
+export function pluginAddPlan(
+  input: PluginAddPlanInput,
+  catalogue: readonly PluginCatalogueEntry[] = PLUGIN_CATALOGUE
+): PluginAddPlan {
   const declaration =
     input.reading.kind === "declared" ? input.reading.declaration : undefined;
   const added = input.alreadyAdded;
+  const graduatedTo = catalogue.find(
+    entry => entry.package === input.package
+  )?.graduatedTo;
   return {
     plugin: {
       package: input.package,
@@ -484,6 +501,7 @@ export function pluginAddPlan(input: PluginAddPlanInput): PluginAddPlan {
     fit: fitOf(input),
     alreadyAdded: added === undefined ? null : { version: added },
     newerVersion: input.newerVersion ?? null,
+    graduatedTo: graduatedTo ?? null,
     packages: [
       ...(input.version === undefined
         ? []
@@ -689,8 +707,17 @@ export function pluginAddPlanText(plan: PluginAddPlan): string[] {
             ? []
             : [`Version ${plan.newerVersion} is newer and fits this site.`]),
         ];
+  // A graduated plugin is named right under the heading, before anything is
+  // read about the package, so the Official one is seen first.
+  const graduated =
+    plan.graduatedTo === null
+      ? []
+      : [
+          `${plan.plugin.package} has graduated: it is now the Official plugin ${plan.graduatedTo}. Add that instead: nextly plugins add ${plan.graduatedTo}`,
+        ];
   return [
     heading,
+    ...graduated,
     ...communityLines(plan),
     checkingLine(plan),
     ...already,
