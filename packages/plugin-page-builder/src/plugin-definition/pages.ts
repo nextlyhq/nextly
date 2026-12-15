@@ -44,6 +44,7 @@ import {
   type RowsState,
 } from "../address-claims/start-pass";
 import { addressWaitingRoute } from "../address-claims/waiting-report-route";
+import { codedErrorIn } from "../coded-error";
 import { mayBeTemplated } from "../collection-reach";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { PAGES_SLUG } from "../collections/pages";
@@ -908,19 +909,7 @@ export function routesForPages(
   };
 }
 
-/**
- * The "not migrated" error in `error` or its causes, or null. Read
- * structurally (`NextlyError.isCode`), as an error crossing a package
- * boundary is another module's instance.
- */
+/** The "not migrated" error in `error` or its causes, or null. */
 function notMigratedIn(error: unknown): NextlyError | null {
-  let current: unknown = error;
-  for (let depth = 0; depth < 8 && current !== undefined; depth += 1) {
-    if (NextlyError.isCode(current, "ENTITY_NOT_MIGRATED")) return current;
-    current =
-      current instanceof Error
-        ? (current as Error & { cause?: unknown }).cause
-        : undefined;
-  }
-  return null;
+  return codedErrorIn(error, "ENTITY_NOT_MIGRATED");
 }
