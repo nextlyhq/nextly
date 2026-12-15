@@ -111,8 +111,9 @@ interface PanelRestoreNotice extends RestoreNotice {
 
 /**
  * The restore's notice at the panel's foot: how many fields came back and
- * from which version, not saved yet, with Undo. Its region is always there,
- * so what it says is announced as it changes. After Undo it says so, and
+ * from which version, not saved yet, with Undo. Its live region is always
+ * there, so what it says is announced as it changes; a region rather than a
+ * second status, so the panel's own loading status stays the one there is. After Undo it says so, and
  * focus goes to its dismiss, the Undo having gone.
  */
 function RestoreNoticeFoot({
@@ -130,7 +131,6 @@ function RestoreNoticeFoot({
 }): JSX.Element {
   return (
     <div
-      role="status"
       aria-live="polite"
       aria-atomic="true"
       data-restore-notice=""

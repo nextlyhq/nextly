@@ -288,11 +288,9 @@ function VersionPicker({
         align="start"
         className="w-[var(--radix-popover-trigger-width)] min-w-[18rem] max-w-[calc(100vw-2rem)] p-0"
       >
-        <Command>
-          <CommandInput
-            placeholder="Search versions"
-            aria-label="Search versions"
-          />
+        <Command label="Search versions">
+          {/* Named by the list's label, which the search box points at. */}
+          <CommandInput placeholder="Search versions" />
           <CommandList className="max-h-72">
             <CommandEmpty>No version matches.</CommandEmpty>
             {groups.map(group =>
