@@ -1,7 +1,7 @@
 /**
- * Settings, in a browser: the right panel's "All page settings…" opens Page
- * settings, the page's own fields and its search and sharing are on General,
- * Enter in a field saves nothing, and the site's breakpoints are edited in
+ * Settings, in a browser: the right panel's "All page settings…" opens the
+ * page's fields in Details, in place of the canvas, and the site's
+ * breakpoints are edited in
  * the site's Settings, opened from the left bar's gear, on Screen sizes,
  * where a breakpoint added shows as a device at once. The top bar no longer
  * edits breakpoints.
@@ -38,6 +38,8 @@ import { LOCK } from "./support/locks";
 import {
   openPageSettings,
   openSiteSettings,
+  pageDetails,
+  showPage,
   siteSettings,
 } from "./support/settings-doors";
 import { storeSiteBreakpoints } from "./support/site-breakpoints";
@@ -93,12 +95,12 @@ async function openEditor(
   });
 }
 
-/** Page settings, as its heading names it after the page. */
+/** The page's Details, which the right panel's "All page settings…" opens. */
 function pageSettings(page: Page): Locator {
-  return page.getByRole("dialog", { name: /^Page settings · / });
+  return pageDetails(page);
 }
 
-/** Open Page settings from the right panel, in the editor already on screen. */
+/** Open the page's Details from the right panel, in the editor on screen. */
 async function showSettings(page: Page): Promise<Locator> {
   return openPageSettings(page);
 }
@@ -116,11 +118,9 @@ async function closeSettings(page: Page): Promise<void> {
     await site.getByRole("button", { name: "Close", exact: true }).click();
     await expect(site).toBeHidden();
   }
-  const settings = pageSettings(page);
-  if (await settings.isVisible()) {
-    await settings.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(settings).toBeHidden();
-  }
+  // The page's Details steps aside for the canvas, whose left bar holds the
+  // gear.
+  if (await pageSettings(page).isVisible()) await showPage(page);
 }
 
 async function openSettings(page: Page, id: string): Promise<void> {
@@ -215,45 +215,32 @@ async function storedTextStyles(
 }
 
 test.describe("Settings", () => {
-  test("holds the page's fields and its search and sharing, and Enter saves nothing", async ({
+  test("opens the page's fields in Details, in place of the canvas, with no dialog", async ({
     page,
   }) => {
     const { id } = await createPage(page.request);
     await openSettings(page, id);
-    const dialog = pageSettings(page);
+    const details = pageSettings(page);
 
     // The top bar's breakpoint editor is gone: breakpoints live in Settings.
     await expect(
       page.getByRole("button", { name: /^Breakpoints:/ })
     ).toHaveCount(0);
-
-    await expect(dialog.getByRole("tab", { name: "General" })).toBeVisible();
-    // The playground's SEO plugin leaves Pages out: General says SEO is
-    // turned off for them, and draws no preview of its own beside it.
+    // The page's fields, the form's own, and no Page settings dialog.
     await expect(
-      dialog.getByText("SEO is turned off for Pages.")
+      details.getByRole("textbox", { name: "Title", exact: true })
     ).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // The canvas's tools step aside; the bar's own controls stay.
     await expect(
-      dialog.getByRole("figure", { name: "Share preview" })
-    ).toHaveCount(0);
-
-    let wrote = false;
-    page.on("request", request => {
-      if (
-        new URL(request.url()).pathname.endsWith(`/entries/${id}`) &&
-        ["PATCH", "PUT"].includes(request.method())
-      ) {
-        wrote = true;
-      }
-    });
-    const title = dialog.getByRole("textbox").first();
-    await title.click();
-    await title.press("Enter");
-    await page.waitForTimeout(1500);
-    expect(wrote, "Enter in a Settings field must not save the page").toBe(
-      false
-    );
-    await expect(dialog).toBeVisible();
+      page.getByRole("button", { name: /^Canvas zoom/ })
+    ).toBeHidden();
+    await expect(
+      page.getByRole("group", { name: "View" }).getByRole("button", {
+        name: "Details",
+        pressed: true,
+      })
+    ).toBeVisible();
   });
 
   test("adds a breakpoint in Settings, and it shows as a device at once", async ({
@@ -517,10 +504,12 @@ test.describe("Settings", () => {
     try {
       const authorPage = await author.context.newPage();
       await openSettings(authorPage, id);
-      const dialog = pageSettings(authorPage);
-      await expect(dialog.getByRole("tab", { name: "General" })).toBeVisible();
+      const details = pageSettings(authorPage);
       await expect(
-        dialog.getByRole("button", { name: "Edit screen sizes" })
+        details.getByRole("textbox", { name: "Title", exact: true })
+      ).toBeVisible();
+      await expect(
+        details.getByRole("button", { name: "Edit screen sizes" })
       ).toHaveCount(0);
       await closeSettings(authorPage);
       // The gear's Settings says why, and offers no tab to change.

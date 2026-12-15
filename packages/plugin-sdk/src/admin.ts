@@ -604,6 +604,32 @@ export type {
 export { useRevealField, type FieldReveal } from "@nextlyhq/admin/kit/document";
 
 /**
+ * Show the document's own form beside a document view's surface
+ * (@experimental). `useDocumentDetails()` answers `{ shown, show }`, or
+ * `null` where the editor gives the view no form body: `shown` is whether the
+ * address (`?view=details`) shows the form's body in place of the view's own
+ * surface, and `show(true | false, { tab })` moves between the two as a new
+ * history entry, never saving and never asking about unsaved work. Call it
+ * with `{ offer: true }` where the view offers the body to the author (where
+ * it draws the way to it): only then does a refused field's "Show me" open
+ * the body at the field.
+ * `<DocumentDetailsBody tabs={…} />` draws that body (its tabs, plugins'
+ * among them, and its fields) where the view places it; keep it drawn,
+ * hidden, while the surface shows, so the form keeps its place. `tabs` are
+ * the view's own place's tabs (`usePlaceTabs`), drawn after the form's in the
+ * same row; `unsaved` is the view's own field as it holds it, not yet in the
+ * form, which a tab in the body reads through `useDocumentViewUnsaved()` in
+ * place of the form's value (a preview worked out from the content).
+ */
+export {
+  DocumentDetailsBody,
+  useDocumentDetails,
+  useDocumentViewUnsaved,
+  type DocumentDetails,
+  type DocumentViewUnsaved,
+} from "@nextlyhq/admin/kit/document";
+
+/**
  * Edit this site's rich text from your own surface (@experimental).
  *
  * Returns the node classes and theme the admin's own rich-text field uses, so a

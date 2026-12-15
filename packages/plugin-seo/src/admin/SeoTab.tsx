@@ -14,6 +14,7 @@ import {
   MediaPickerDialog,
   navigateTo,
   useDocumentField,
+  useDocumentViewUnsaved,
   type DocumentTabProps,
 } from "@nextlyhq/plugin-sdk/admin";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -256,6 +257,19 @@ export function useTypedDocument(
 }
 
 /**
+ * The value the form does not hold yet that the tab reads in its place: what
+ * the tab is told where it is drawn elsewhere, else, drawn in the page
+ * editor's Details, the blocks as the canvas holds them. Either is what the
+ * preview and the automatic values are worked out from.
+ */
+export function useUnsavedOf(
+  elsewhere: SeoTabElsewhere
+): SeoTabElsewhere["unsaved"] {
+  const viewUnsaved = useDocumentViewUnsaved();
+  return elsewhere.unsaved ?? viewUnsaved ?? undefined;
+}
+
+/**
  * The SEO tab: the live document's, which edits it, or, while a past version
  * is on screen, that version's, which only reads it.
  */
@@ -359,7 +373,7 @@ function LiveSeoTab({
   setBadge,
   ...elsewhere
 }: LiveTabProps & SeoTabElsewhere): ReactNode {
-  const document = useTypedDocument(control, elsewhere.unsaved, entry);
+  const document = useTypedDocument(control, useUnsavedOf(elsewhere), entry);
   const fields = useSeoFields();
   const errors = useSeoErrors(control);
   const { target, documentKey } = useTabDocument(context, entry);
