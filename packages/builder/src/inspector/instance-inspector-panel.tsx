@@ -565,10 +565,9 @@ function useStyleChoice(row: ExposedRow): ReturnType<typeof styleChoiceOf> {
 }
 
 /**
- * A Style row's notes, as a colour's notes sit: in room kept for them under
- * the row across its whole width, so a note that appears after a choice
- * moves nothing below, and a sentence is not wrapped into a tall, narrow
- * block beside the label. The note is one line saying which style is
+ * A Style row's notes, as a colour's notes sit: under the row across its
+ * whole width, taking no room while they say nothing, so a sentence is not
+ * wrapped into a tall, narrow block beside the label. The note is one line saying which style is
  * shown, why in its tooltip and, for a screen reader reading on, after it.
  */
 function StyleNotes({
@@ -581,11 +580,7 @@ function StyleNotes({
   const choice = useStyleChoice(row);
   if (choice === undefined) return null;
   return (
-    <div
-      className="nx-style-inspector__colour-notes"
-      data-reserve="1"
-      role="status"
-    >
+    <div className="nx-style-inspector__colour-notes" role="status">
       {choice.gone === undefined ? null : (
         <p id={styleGoneId(id)} className="nx-inspector__note">
           <TooltipProvider delayDuration={300}>

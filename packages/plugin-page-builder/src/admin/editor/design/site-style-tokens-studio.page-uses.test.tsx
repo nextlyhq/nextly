@@ -22,9 +22,18 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { BuilderShell } from "@nextlyhq/builder/shell";
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+/** Each save the studio sends, as the site's save would receive it. */
+const saved = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+
+// "Publish design changes" reads the site style on its own, through a query
+// these studios are drawn without; its own tests draw it.
+vi.mock("./publish-design-changes", () => ({
+  PublishDesignChangesInHeader: () => null,
+}));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) => permission === "update-site-style",
 }));
@@ -33,7 +42,10 @@ vi.mock("../../site-style-client", async () => ({
   SiteStyleHistoryContext: (await import("react")).createContext(null),
   SiteStylePreviewContext: (await import("react")).createContext(new Map()),
   useSaveSiteStyle: () => ({
-    save: vi.fn(() => Promise.resolve({ saved: true, issues: [] })),
+    save: (...args: unknown[]) => {
+      saved.calls.push(args);
+      return Promise.resolve({ saved: true, issues: [] });
+    },
   }),
   useHeldSiteStyle: () => ({ extend: () => {}, release: async () => {} }),
   useFontCatalogueClient: () => ({
@@ -87,7 +99,10 @@ vi.mock("../../variables-client", async () => {
   };
 });
 
-import { STARTER_DESIGN_VALUES } from "../../../site-style-starter";
+import {
+  STARTER_DESIGN_VALUES,
+  STARTER_HEADING_SIZES,
+} from "../../../site-style-starter";
 
 import { DesignPanel } from "./design-panel";
 import {
@@ -147,9 +162,12 @@ function pageUsing(token: string): OpenPage {
 function Studio({
   page,
   spacing,
+  merged = FRESH,
 }: {
   page: OpenPage;
   spacing?: () => React.ReactNode;
+  /** The site's variables; a new site's unless given. */
+  merged?: SiteTokenSet;
 }): React.JSX.Element {
   const [current, choose] = React.useState<string | null>("spacing");
   return (
@@ -157,7 +175,7 @@ function Studio({
       view={{ current, choose }}
       frame={tabs => (
         <TokensStudio
-          merged={FRESH}
+          merged={merged}
           code={undefined}
           pending={false}
           importing={{ openPage: page }}
@@ -264,5 +282,176 @@ describe("the import's offer to remove the starter values", () => {
     render(<Studio page={pageUsing("space.4")} />);
     await importGutter();
     expect(screen.getByRole("checkbox", { name: OFFER })).toBeDefined();
+  });
+});
+
+/** The variables of the last save the studio sent, by name. */
+function lastSaved(): Map<string, unknown> {
+  const sent = saved.calls.at(-1)?.[1] as SiteTokenSet | undefined;
+  return new Map((sent?.tokens ?? []).map(token => [token.name, token]));
+}
+
+describe("a site's growing H1 to H3", () => {
+  /** A site holding the growing heading sizes a new site starts with. */
+  const withHeadings = (
+    starter: readonly SiteTokenSet["tokens"][number][]
+  ) => ({
+    tokens: [...defaultSiteTokens(), ...starter, ...STARTER_HEADING_SIZES],
+  });
+
+  it("are left as they were by a ticked import that removes the starter values", async () => {
+    saved.calls.length = 0;
+    render(
+      <Studio
+        page={pageUsing("space.4")}
+        merged={withHeadings(STARTER_DESIGN_VALUES)}
+      />
+    );
+    await importGutter();
+    fireEvent.click(screen.getByRole("checkbox", { name: OFFER }));
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+
+    await waitFor(() => expect(saved.calls.length).toBeGreaterThan(0));
+    const stored = lastSaved();
+    // CONTROL: the ticked import did remove the starter values.
+    expect(stored.has("space.gutter")).toBe(true);
+    expect(stored.has("space.m")).toBe(false);
+    for (const heading of STARTER_HEADING_SIZES) {
+      expect(stored.get(heading.name)).toEqual(heading);
+    }
+  });
+
+  it("are not added to an existing site by Add the starter spacing and radius", async () => {
+    saved.calls.length = 0;
+    // An existing site that never set its own heading sizes: it reads the
+    // built-in fixed ones, and the add must leave them so.
+    render(
+      <Studio
+        page={pageUsing("space.4")}
+        merged={{ tokens: defaultSiteTokens() }}
+      />
+    );
+    await openFoldedGroups();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Add the starter spacing and radius",
+      })
+    );
+
+    await waitFor(() => expect(saved.calls.length).toBeGreaterThan(0));
+    const stored = lastSaved();
+    // CONTROL: the add did add the starter values.
+    for (const value of STARTER_DESIGN_VALUES) {
+      expect(stored.get(value.name)).toEqual(value);
+    }
+    for (const heading of STARTER_HEADING_SIZES) {
+      expect(stored.has(heading.name)).toBe(false);
+    }
+  });
+});
+
+/** The editor's shell with the Design panel open on its Text tab. */
+function ShellOnText({
+  merged,
+  device,
+  onDevice,
+}: {
+  merged: SiteTokenSet;
+  /** The screen the canvas is asked to draw, as its device buttons ask. */
+  device: { readonly breakpoint: string | null; readonly count: number };
+  onDevice: (breakpoint: string | null) => void;
+}): React.JSX.Element {
+  const store = React.useMemo(() => {
+    let value: string | null = null;
+    return {
+      read: () => value,
+      write: (next: string) => {
+        value = next;
+      },
+    };
+  }, []);
+  return (
+    <BuilderShell
+      store={store}
+      openPanelRequest={{ panel: "design", view: "type", count: 1 }}
+      editingBreakpointRequest={device}
+      onEditingBreakpointChange={onDevice}
+      renderPanel={(panel, view) =>
+        panel === "design" ? (
+          <DesignPanel
+            view={view}
+            frame={tabs => (
+              <TokensStudio
+                merged={merged}
+                code={undefined}
+                pending={false}
+                importing={{ openPage: pageUsing("space.4") }}
+              >
+                {tabs}
+              </TokensStudio>
+            )}
+            tabs={{
+              colours: () => null,
+              type: () => <VariablesTab tab="type" />,
+              spacing: () => null,
+              styles: () => null,
+            }}
+          />
+        ) : null
+      }
+    />
+  );
+}
+
+describe("the canvas previewing another screen", () => {
+  it("writes no heading size while the Text tab is open on Tablet and then Mobile", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }))
+    );
+    try {
+      saved.calls.length = 0;
+      const merged = {
+        tokens: [...defaultSiteTokens(), ...STARTER_HEADING_SIZES],
+      };
+      const shown: (string | null)[] = [];
+      const onDevice = (breakpoint: string | null) => shown.push(breakpoint);
+      const view = render(
+        <ShellOnText
+          merged={merged}
+          device={{ breakpoint: null, count: 0 }}
+          onDevice={onDevice}
+        />
+      );
+      // The Text tab is open, listing H1 as the site's own size.
+      await openFoldedGroups();
+      await screen.findByRole("button", { name: /^H1/ });
+
+      for (const [count, breakpoint] of [
+        [1, "tablet"],
+        [2, "mobile"],
+      ] as const) {
+        view.rerender(
+          <ShellOnText
+            merged={merged}
+            device={{ breakpoint, count }}
+            onDevice={onDevice}
+          />
+        );
+        await countsRead();
+      }
+
+      // CONTROL: the canvas did move to each screen.
+      expect(shown).toEqual(expect.arrayContaining(["tablet", "mobile"]));
+      // And nothing was written: no size for either screen, H1 to H3 kept.
+      expect(saved.calls).toEqual([]);
+      expect(screen.getByRole("button", { name: /^H1/ })).toBeDefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

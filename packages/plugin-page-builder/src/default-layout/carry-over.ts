@@ -85,6 +85,7 @@ import { siteOptions } from "../schema/tables";
 import { readSiteOption } from "../site-option-read";
 import { isStaleVersion, retryOnStale } from "../stale-retry";
 
+import type { CarryOverProblemStore } from "./carry-over-problem";
 import { carriedPageParts, type CarriedParts } from "./carry-over-rule";
 import {
   publishedComponentIds,
@@ -121,7 +122,7 @@ export const SETS_CARRY_OVER_CONTEXT_KEY = "pageBuilder.setsCarryOver";
 
 /** Why each page changed, as its history keeps it. */
 export const CARRY_OVER_REASON =
-  "Header & footer sets were retired: this page now chooses its header and footer itself, drawing what it drew.";
+  "Headers and footers moved into components: this page now chooses its header and footer itself, drawing what it drew.";
 
 /** How many pages one listing read asks for. */
 const PAGE_SIZE = 100;
@@ -223,6 +224,8 @@ export interface CarryOverParts {
   /** The RESOLVED collection components are stored in. */
   readonly components: string;
   readonly info: (message: string, meta?: Record<string, unknown>) => void;
+  /** Where why the last pass stopped is kept, for the admin's notice. */
+  readonly problem: CarryOverProblemStore;
 }
 
 /** The Direct API surface the carry-over uses. */

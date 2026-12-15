@@ -145,12 +145,12 @@ function mount(
     remove: vi.fn(async () => undefined),
     ...options.access,
   } as unknown as SharedStylesAccess;
-  const section = (
+  const sectionOf = (shown: readonly NamedClass[]) => (
     <FontChoicesContext.Provider
       value={{ faces: options.faces ?? [], fromCode: [] }}
     >
       <TextStylesSection
-        library={library}
+        library={shown}
         tokens={
           options.unread === true
             ? undefined
@@ -172,6 +172,7 @@ function mount(
       />
     </FontChoicesContext.Provider>
   );
+  const section = sectionOf(library);
   const view = render(
     options.canvas === true ? (
       <CanvasInputsHost>
@@ -190,6 +191,11 @@ function mount(
     told,
     stored: () => library,
     view,
+    /** Draw the section again over `next`, as the host does after a write. */
+    redraw: (next: readonly NamedClass[]) => {
+      library = next;
+      view.rerender(sectionOf(next));
+    },
   };
 }
 
@@ -506,6 +512,28 @@ describe("a device's own size", () => {
     const after = written(writeStyles, withMobile.styles);
     expect(after?.base?.mobile?.fontSize).toBeUndefined();
     expect(after?.base?.[BASE_BREAKPOINT]).toMatchObject({ fontSize: "12px" });
+  });
+
+  it("is never written by looking: the Size switch's Tablet, then Mobile, each left by its field, writes nothing", () => {
+    // Each size field writes as it loses focus, so leaving one for the
+    // next device is where a size the author never set could be written.
+    // The Size switch is the panel's only device: it is never handed the
+    // canvas's previewed screen, so previewing Tablet or Phone can't reach
+    // it.
+    const { writeStyles, onTokens } = mount();
+    fireEvent.click(row(/^Text styles: Eyebrow/));
+    for (const device of ["Desktop", "Tablet", "Mobile"] as const) {
+      if (device !== "Desktop") pickDevice(device);
+      const field = screen.getByRole("textbox", { name: `Size on ${device}` });
+      fireEvent.focus(field);
+      fireEvent.blur(field);
+    }
+    pickDevice("Desktop");
+    expect(writeStyles).not.toHaveBeenCalled();
+    expect(onTokens).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Reset the size on Tablet" })
+    ).toBeNull();
   });
 
   it("offers no Reset where a device holds no size of its own, nor on Desktop", () => {
@@ -831,6 +859,40 @@ describe("a size made fluid", () => {
     });
     // The rest of the library is as it was.
     expect(stored().find(entry => entry.id === "c-card")).toBe(card);
+  });
+
+  it("made Fixed, then Fluid again after looking at another device, gets back its two sizes", async () => {
+    const fluid = madeFluid({ small: 16, large: 32 });
+    const { stored, writeStyles, redraw } = mount({ library: [fluid] });
+    openParts();
+    fireEvent.click(sizeChoice("Fixed"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Keep 32px" }));
+    });
+    // CONTROL: Fixed was written, at the large-screen end, and is drawn so.
+    expect(written(writeStyles)?.base?.[BASE_BREAKPOINT]).toMatchObject({
+      fontSize: "32px",
+    });
+    redraw([
+      {
+        ...fluid,
+        styles: {
+          base: { [BASE_BREAKPOINT]: { fontSize: "32px", lineHeight: 1.4 } },
+        } as NodeStyles,
+      },
+    ]);
+    expect(sizeChoice("Fixed").getAttribute("aria-checked")).toBe("true");
+    // Tablet looked at, then Desktop again, with the editor open throughout.
+    fireEvent.click(screen.getByRole("radio", { name: "Tablet" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Desktop" }));
+    expect(sizeChoice("Fixed").getAttribute("aria-checked")).toBe("true");
+    await act(async () => {
+      fireEvent.click(sizeChoice("Fluid"));
+    });
+    // Not 32px at both ends, which a Fixed 32px would grow from.
+    expect(
+      stored().find(entry => entry.id === "t-eyebrow")?.fluidSizes
+    ).toEqual({ [BASE_BREAKPOINT]: { small: 16, large: 32 } });
   });
 
   it("offers neither Fixed nor Fluid while the site's variables are being read", () => {

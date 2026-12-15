@@ -46,6 +46,7 @@ import {
   sizeShortcutWrites,
 } from "../code-hints";
 import { CssHint } from "../css-hint";
+import { FieldRow } from "../field-row";
 import { SegmentChoices } from "../segment-choices";
 import { SettingSlot } from "../settings-filter";
 
@@ -118,32 +119,29 @@ function ChoiceRow<T extends string>({
   const shown: readonly (T | typeof CUSTOM)[] = custom
     ? [...options, CUSTOM]
     : options;
+  // Labelled above at every width: four whole words don't fit beside a
+  // label in a narrow panel, and a row keeps its type.
   return (
-    <>
-      {/* Labelled above at every width: four whole words don't fit beside
-          a label in a narrow panel, and a row keeps its type. */}
-      <div
-        className="nx-inspector__field nx-inspector__field--choices"
-        data-row="above"
-      >
-        <span className="nx-inspector__field-name" id={labelId}>
-          {label}
-        </span>
-        <SegmentChoices<T | typeof CUSTOM>
-          options={shown}
-          on={custom ? CUSTOM : on}
-          labels={{ ...labels, custom: CUSTOM_LABEL }}
-          labelId={labelId}
-          // Custom is a reading, not a value to write.
-          onChoose={choice => {
-            if (choice !== CUSTOM) onChoose(choice);
-          }}
-          // "Custom" is drawn only while it reads, so it says nothing otherwise.
-          writes={{ ...writes, custom: custom ? holds : "" }}
-        />
-      </div>
-      {hint === undefined ? null : <p className="nx-inspector__note">{hint}</p>}
-    </>
+    <FieldRow
+      type="above"
+      className="nx-inspector__field--choices"
+      label={label}
+      labelId={labelId}
+      hint={hint}
+    >
+      <SegmentChoices<T | typeof CUSTOM>
+        options={shown}
+        on={custom ? CUSTOM : on}
+        labels={{ ...labels, custom: CUSTOM_LABEL }}
+        labelId={labelId}
+        // Custom is a reading, not a value to write.
+        onChoose={choice => {
+          if (choice !== CUSTOM) onChoose(choice);
+        }}
+        // "Custom" is drawn only while it reads, so it says nothing otherwise.
+        writes={{ ...writes, custom: custom ? holds : "" }}
+      />
+    </FieldRow>
   );
 }
 
@@ -191,10 +189,9 @@ export function FullScreenToggle({
   return (
     <div className="nx-block-shortcuts" data-control="section-height">
       <SettingSlot tab="style" ids={[SHORTCUT_IDS.fullScreen]}>
-        <div className="nx-inspector__field">
-          {/* The label column stays, so the choice lines up with the field
-              it presets, whose label names both. */}
-          <span className="nx-inspector__field-name" aria-hidden="true" />
+        {/* The label column stays, empty, so the choice lines up with the
+            field it presets, whose label names both. */}
+        <FieldRow label="">
           <div
             className="nx-style-inspector__toggle"
             role="group"
@@ -213,7 +210,7 @@ export function FullScreenToggle({
               </button>
             </CssHint>
           </div>
-        </div>
+        </FieldRow>
       </SettingSlot>
     </div>
   );
@@ -275,8 +272,7 @@ export function BlockShortcutsControl({
         </SettingSlot>
       ) : null}
       <SettingSlot tab="style" ids={[SHORTCUT_IDS.fullWidth]}>
-        <div className="nx-inspector__field">
-          <span className="nx-inspector__field-name">Full width</span>
+        <FieldRow label="Full width">
           <CssHint writes={fill?.writes ?? FULL_WIDTH_WRITES}>
             <Switch
               aria-label="Full width"
@@ -290,7 +286,7 @@ export function BlockShortcutsControl({
               }}
             />
           </CssHint>
-        </div>
+        </FieldRow>
         <p className="nx-inspector__note">
           As wide as its container, here and below.
         </p>

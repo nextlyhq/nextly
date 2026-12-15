@@ -34,8 +34,12 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { isInput } from "../../canvas/dom-kind";
-import { customFluidSizes, FLUID_WORDS } from "../../glossary/editor-words";
+import { isElement, isInput } from "../../canvas/dom-kind";
+import {
+  customFluidSizes,
+  FIXED_KEEPS_WORDS,
+  FLUID_WORDS,
+} from "../../glossary/editor-words";
 import { SegmentChoices } from "../../inspector/segment-choices";
 import { InheritedValue } from "../../inspector/style-inspector/inherited-value";
 import {
@@ -425,6 +429,26 @@ export function SizeValue(props: ValueFieldProps): React.JSX.Element {
  */
 type SizeMode = "fixed" | "fluid" | "custom";
 
+/**
+ * What the last Fixed size was made from, and the length it was given, so
+ * Fluid can bring it back while that length is unchanged (`SizeModes`).
+ */
+interface MadeFixed {
+  readonly fixed: string;
+  readonly from: string;
+  readonly mode: SizeMode;
+  readonly sizes: FluidSizes;
+}
+
+/**
+ * Where a size editor keeps its {@link MadeFixed}: its own by default, or a
+ * holder its parent keeps for longer, as a text style keeps one per device
+ * so looking at another device doesn't drop it.
+ */
+export interface MadeFixedHolder {
+  current: MadeFixed | undefined;
+}
+
 /** Which of the three a stored size is. */
 function sizeModeOf(value: string, sizes: FluidSizes | undefined): SizeMode {
   if (sizes !== undefined) return "fluid";
@@ -459,41 +483,105 @@ const SIZE_CHOICES = ["fixed", "fluid"] as const;
  * no editor made reads "Custom fluid size" with its smallest and largest
  * sizes, never its code, and neither choice is on until one is picked.
  *
- * A choice is written at once. Fluid starts from a length as it is, the
- * same at both ends, so nothing on the page moves until a size is changed;
- * a custom value becomes its nearest two sizes; a value no fluid size can
- * grow from (a zero, a negative, a percentage) starts at 16px, the sizes
- * then on screen to change. Fixed keeps the size on small screens, in px,
- * the unit the two sizes are in.
+ * Fluid is written at once. It starts from a length as it is, the same at
+ * both ends, so nothing on the page moves until a size is changed; a custom
+ * value becomes its nearest two sizes; a value no fluid size can grow from
+ * (a zero, a negative, a percentage) starts at 16px, the sizes then on
+ * screen to change. Fixed is not: it first says the one size it will keep,
+ * the large-screen end in px (the unit the two sizes are in), and applies it
+ * only on "Keep". Choosing Fluid again while that size is unchanged brings
+ * back what it was made from. The editor alone remembers that, so it works
+ * the same for a variable, a Default text row and a text style, and is gone
+ * once the editor closes.
  */
 export function SizeModes({
   heading,
   fluid,
+  remembered,
   ...field
 }: ValueFieldProps & {
   /** The words over the switch: "Size", or "Light" beside a dark value. */
   heading: string;
   fluid: FluidHook;
+  /** Where what Fixed replaced is kept; absent, the editor keeps its own. */
+  remembered?: MadeFixedHolder;
 }): React.JSX.Element {
   const headingId = React.useId();
+  // The sentence saying what Fixed keeps, which its two buttons answer.
+  const keepsId = React.useId();
   const range = fluid.range ?? DEFAULT_FLUID_RANGE;
   const mode = sizeModeOf(field.value, fluid.sizes);
   const custom =
     mode === "custom" ? customSizes(field.value, range) : undefined;
+  // A switch to Fixed waiting for "Keep": the stored value it was asked on,
+  // so a value changed meanwhile drops the offer rather than overwriting it.
+  const [asked, setAsked] = React.useState<string | undefined>(undefined);
+  // What the last Fixed size here was made from, so Fluid can bring it
+  // back: kept by the parent where it hands a holder, else here.
+  const own = React.useRef<MadeFixed | undefined>(undefined);
+  const madeFixed = remembered ?? own;
+  const keeping =
+    asked !== undefined && asked === field.value && mode !== "fixed"
+      ? startingSizes(fluid, range)
+      : undefined;
+  // The large-screen end: what the size is where most of a page is read,
+  // which a custom value's highest bound need not be.
+  const kept = keeping === undefined ? undefined : `${String(keeping.large)}px`;
   const choose = (next: (typeof SIZE_CHOICES)[number]): void => {
-    if (field.readOnly || next === mode) return;
-    if (next === "fluid") {
-      // A custom value becomes what it comes to at the range's two ends.
-      fluid.onFluid(startingSizes(fluid, range));
+    if (field.readOnly) return;
+    if (next === mode) {
+      setAsked(undefined);
       return;
     }
-    // What it is on the smallest screen, which a custom value's lowest
-    // bound need not be.
-    const small = startingSizes(fluid, range).small;
-    field.onCommit(`${String(small)}px`);
+    if (next === "fixed") {
+      setAsked(field.value);
+      return;
+    }
+    const before = madeFixed.current;
+    if (before !== undefined && before.fixed === field.value) {
+      // A custom value comes back as written, not as its nearest sizes.
+      if (before.mode === "custom") field.onCommit(before.from);
+      else fluid.onFluid(before.sizes);
+      return;
+    }
+    // A custom value becomes what it comes to at the range's two ends.
+    fluid.onFluid(startingSizes(fluid, range));
+  };
+  // While Fixed's question is asked, Escape anywhere in the field cancels
+  // it, as Cancel does: on its buttons, and on the Fixed choice, where a
+  // keyboard press leaves focus. Heard on the window as it starts down, so
+  // it goes no further: the popup the field is in hears Escape on its
+  // document on the way down too, and would close.
+  const fieldRef = React.useRef<HTMLDivElement>(null);
+  const asking = kept !== undefined;
+  React.useEffect(() => {
+    const field = fieldRef.current;
+    const view = field?.ownerDocument.defaultView;
+    if (!asking || field === null || view === null || view === undefined) {
+      return;
+    }
+    const cancel = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      if (!isElement(event.target) || !field.contains(event.target)) return;
+      event.stopPropagation();
+      setAsked(undefined);
+    };
+    view.addEventListener("keydown", cancel, { capture: true });
+    return () => view.removeEventListener("keydown", cancel, { capture: true });
+  }, [asking]);
+  const keep = (): void => {
+    if (keeping === undefined || kept === undefined) return;
+    madeFixed.current = {
+      fixed: kept,
+      from: field.value,
+      mode,
+      sizes: keeping,
+    };
+    setAsked(undefined);
+    field.onCommit(kept);
   };
   return (
-    <div className="nx-vars-editor__field nx-size-modes">
+    <div className="nx-vars-editor__field nx-size-modes" ref={fieldRef}>
       <div className="nx-size-modes__head">
         <span className="nx-vars-editor__label" id={headingId}>
           {heading}
@@ -516,6 +604,39 @@ export function SizeModes({
           />
         </fieldset>
       </div>
+      {kept === undefined ? null : (
+        // Escape is answered by the field around it (`fieldRef`).
+        <div className="nx-vars-editor__hint">
+          {/* Announced as it appears: pressing Fixed moves no focus, so a
+              screen reader learns of the question here. */}
+          <span id={keepsId} role="status">
+            {FIXED_KEEPS_WORDS.note(kept)}
+          </span>
+          <span>
+            {/* Keep acts; Cancel backs out, so it is the outline button at
+                Keep's height, as every builder popup's Cancel is. */}
+            <Button
+              type="button"
+              size="sm"
+              className="nx-vars-editor__button"
+              aria-describedby={keepsId}
+              onClick={keep}
+            >
+              {FIXED_KEEPS_WORDS.keep(kept)}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="nx-vars-editor__button"
+              aria-describedby={keepsId}
+              onClick={() => setAsked(undefined)}
+            >
+              {FIXED_KEEPS_WORDS.cancel}
+            </Button>
+          </span>
+        </div>
+      )}
       {mode === "fixed" ? (
         <SizeInput
           label={field.label}

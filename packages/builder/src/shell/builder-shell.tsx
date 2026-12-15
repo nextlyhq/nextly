@@ -10,7 +10,7 @@ import * as React from "react";
 
 import { CanvasFrameShortcuts } from "../canvas/canvas-frame-context";
 import { CanvasInputsHost } from "../canvas/canvas-inputs";
-import { FIT_ZOOM, type CanvasZoom } from "../canvas/canvas-zoom";
+import type { CanvasZoom } from "../canvas/canvas-zoom";
 import { HoveredBlockProvider } from "../canvas/hovered-block";
 import { InsertionPreviewProvider } from "../canvas/insertion-preview";
 import { CssNamesContext, type CssNames } from "../inspector/css-names-context";
@@ -285,6 +285,10 @@ export function BuilderShell({
    * once this store's own preferences have loaded, for the reasons the panel
    * request above waits: applied earlier it would write the defaults, or
    * another store's record, over the author's own.
+   *
+   * Only the device changes. The zoom is the author's view of the page and
+   * stays as they left it: fitting goes on fitting, now the new width, and a
+   * chosen scale stays that scale, as a design tool's zoom does.
    */
   const handledDeviceRequest = React.useRef<number | undefined>(undefined);
   React.useEffect(() => {
@@ -296,7 +300,7 @@ export function BuilderShell({
     update(current =>
       current.editingBreakpoint === breakpoint
         ? current
-        : { ...current, editingBreakpoint: breakpoint, zoom: FIT_ZOOM }
+        : { ...current, editingBreakpoint: breakpoint }
     );
   }, [editingBreakpointRequest, update, loadedFromCurrentStore]);
 

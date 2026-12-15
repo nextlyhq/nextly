@@ -135,8 +135,9 @@ builder opens.
 
 The Page Builder has its own item in the admin's rail, right after **Forms** (after
 **Media** on a site without the form builder). Its panel lists the libraries pages are
-built from, each with how many you can see: **Sections**, **Components**, **Header & footer** and
-**Collection templates**. Under **Checks**, **Connected fields to fix** shows a badge while any
+built from, each with how many you can see: **Sections**, **Components** and **Collection
+templates**. Headers and footers are components, so they are listed in **Components**. Under
+**Checks**, **Connected fields to fix** shows a badge while any
 connected field needs fixing.
 
 Clicking the item opens the **Page Builder** overview
@@ -226,7 +227,11 @@ const route = createPublicBlocksPage({
   // screen sizes, tokens and styles. The route reads the page builder's
   // remotePatterns, limits and maxQueries itself, so it states none of them.
   siteStyles: {
-    read: () => loadSiteStyle({ nextly: reader }),
+    // `drafts` is true in a preview opened from the editor, and on a route
+    // set to serve every draft (`draft: true`); there it shows the design
+    // changes still waiting to be published. Visitors of a public route
+    // never get them.
+    read: ({ drafts }) => loadSiteStyle({ nextly: reader, draft: drafts }),
     // Named so that saving the site style refreshes cached pages.
     singles: [SITE_STYLE_SLUG],
   },
@@ -461,7 +466,9 @@ The device is your choice alone. Opening or closing a panel, or a narrower windo
 only how far the canvas is zoomed to fit; the zoom menu reads "Fit · 72%" while it fits.
 Choose a fixed zoom from the menu, press <kbd>Ctrl</kbd>+<kbd>0</kbd> (<kbd>⌘</kbd>+<kbd>0</kbd>
 on a Mac) for actual size, or <kbd>Shift</kbd>+<kbd>1</kbd> to fit again. Choosing another
-device goes back to fitting. The editor remembers the device and the zoom you left, for you
+device keeps your zoom: fitting fits the new width, and a fixed zoom stays as it is. The block
+you selected and the part of the page you were looking at stay in view, and choosing a device
+is never a change to the page. The editor remembers the device and the zoom you left, for you
 rather than for the browser. If you remove the breakpoint you are styling, the editor moves to
 the next wider breakpoint that remains, or to Desktop when none is wider. A breakpoint removed
 while you were away is replaced by Desktop when you come back. If someone else removes a
@@ -529,7 +536,11 @@ const { ContentPage, generateMetadata } = createBlocksPage({
   field: "content",
   nextly: reader,
   siteStyles: {
-    read: () => loadSiteStyle({ nextly: reader }),
+    // `drafts` is true in a preview opened from the editor, and on a route
+    // set to serve every draft (`draft: true`); there it shows the design
+    // changes still waiting to be published. Visitors of a public route
+    // never get them.
+    read: ({ drafts }) => loadSiteStyle({ nextly: reader, draft: drafts }),
     // Named so that saving the site style refreshes cached pages.
     singles: [SITE_STYLE_SLUG],
   },
