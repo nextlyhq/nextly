@@ -15,7 +15,13 @@
  * @module admin/editor/page-settings/settings-door
  */
 import type { BuilderShellProps } from "@nextlyhq/builder/shell";
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type { SettingsTab } from "../../settings/settings-words";
 
@@ -43,6 +49,11 @@ function doorFor(
   return openedBy === "rail" ? "general" : "page";
 }
 
+/** The control that asked for the site's Settings, where one did. */
+function siteAskedFrom(request: SettingsTabRequest | null): HTMLElement | null {
+  return request?.siteAsked() === undefined ? null : request.siteAskedFrom();
+}
+
 /** What an ask made while the dialog is open moves it to, if anything. */
 function askedWhileOpen(
   door: Door,
@@ -61,21 +72,43 @@ export function SettingsDoor({
   dialog: SettingsDialogState;
   /** Page settings, open or not. */
   page: (open: boolean) => ReactNode;
-  /** The site's Settings, on the tab it opens on. */
-  site: (initialTab: SettingsTab) => ReactNode;
+  /**
+   * The site's Settings, on the tab it opens on, and where it hands focus
+   * back as it closes.
+   */
+  site: (
+    initialTab: SettingsTab,
+    returnFocus: () => HTMLElement | null
+  ) => ReactNode;
 }): ReactNode {
   const request = useContext(SettingsTabRequestContext);
   const [door, setDoor] = useState<Door>("page");
   const [wasOpen, setWasOpen] = useState(false);
+  // The control that asked for the site's Settings this time ("Manage
+  // fonts…"), which focus goes back to; none where the gear opened it.
+  const [askedFrom, setAskedFrom] = useState<HTMLElement | null>(null);
   // Decided while drawing, so the first frame is the right one; the asks are
   // only peeked here, and taken once the dialog shows them.
   if (dialog.open !== wasOpen) {
     setWasOpen(dialog.open);
-    if (dialog.open) setDoor(doorFor(dialog.openedBy, request));
+    if (dialog.open) {
+      setDoor(doorFor(dialog.openedBy, request));
+      setAskedFrom(siteAskedFrom(request));
+    }
   } else if (dialog.open) {
     const moved = askedWhileOpen(door, request);
-    if (moved !== null) setDoor(moved);
+    if (moved !== null) {
+      setDoor(moved);
+      setAskedFrom(siteAskedFrom(request));
+    }
   }
+  // Back to what asked while it is still on the screen; otherwise where the
+  // shell sends it (the button that opened Settings, or the gear).
+  const { returnFocus } = dialog;
+  const returnSiteFocus = useCallback(
+    () => (askedFrom?.isConnected === true ? askedFrom : returnFocus()),
+    [askedFrom, returnFocus]
+  );
   useEffect(() => {
     if (!dialog.open) return;
     request?.takeSite();
@@ -84,7 +117,7 @@ export function SettingsDoor({
   return (
     <>
       {page(door === "page" && dialog.open)}
-      {door === "page" ? null : site(door)}
+      {door === "page" ? null : site(door, returnSiteFocus)}
     </>
   );
 }

@@ -30,6 +30,11 @@ export interface SettingsTabRequest {
   /** The site's Settings tab asked for and not taken yet, if any. */
   readonly siteAsked: () => SettingsTab | undefined;
   /**
+   * The control that had focus when the site's Settings was asked for, until
+   * the ask is taken: where focus goes back to as it closes.
+   */
+  readonly siteAskedFrom: () => HTMLElement | null;
+  /**
    * The site's Settings tab asked for, once: taken as it opens, so a later
    * request opens Page settings again.
    */
@@ -59,6 +64,7 @@ export function useSettingsTabRequestState(
 ): SettingsTabRequest {
   const pending = useRef<string | undefined>(undefined);
   const pendingSite = useRef<SettingsTab | undefined>(undefined);
+  const pendingSiteFrom = useRef<HTMLElement | null>(null);
   const pendingPage = useRef(false);
   const [closed, setClosed] = useState(0);
   return useMemo(
@@ -74,12 +80,18 @@ export function useSettingsTabRequestState(
       },
       askSite: (tab = "screenSizes") => {
         pendingSite.current = tab;
+        // The control asking ("Manage fonts…"), focused as it is pressed.
+        const focused = document.activeElement;
+        pendingSiteFrom.current =
+          focused instanceof HTMLElement ? focused : null;
         openSettings();
       },
       siteAsked: () => pendingSite.current,
+      siteAskedFrom: () => pendingSiteFrom.current,
       takeSite: () => {
         const asked = pendingSite.current;
         pendingSite.current = undefined;
+        pendingSiteFrom.current = null;
         return asked;
       },
       askPage: () => {

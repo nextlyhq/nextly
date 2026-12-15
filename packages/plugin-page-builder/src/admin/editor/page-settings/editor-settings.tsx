@@ -204,10 +204,13 @@ export interface SettingsFor {
 function EditorSiteSettings({
   dialog,
   initialTab,
+  returnFocus,
   breakpoints,
 }: {
   dialog: SettingsDialogState;
   initialTab: SettingsTab;
+  /** Where focus goes back as it closes: what asked for it, or the shell's. */
+  returnFocus: () => HTMLElement | null;
   breakpoints: SettingsBreakpoints;
 }): JSX.Element {
   const site = usePluginRoute<SiteSettingsRead>({
@@ -220,7 +223,7 @@ function EditorSiteSettings({
     <SiteSettingsDialog
       open={dialog.open}
       onOpenChange={dialog.onOpenChange}
-      returnFocus={dialog.returnFocus}
+      returnFocus={returnFocus}
       site={site}
       breakpoints={breakpoints}
       initialTab={initialTab}
@@ -301,11 +304,12 @@ export function useEditorSettings(
       dialog => (
         <SettingsDoor
           dialog={dialog}
-          site={initialTab => (
+          site={(initialTab, returnFocus) => (
             <RemountOnStyleReplay>
               <EditorSiteSettings
                 dialog={dialog}
                 initialTab={initialTab}
+                returnFocus={returnFocus}
                 breakpoints={{
                   value: breakpoints,
                   onSave: saveBreakpoints,
