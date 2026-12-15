@@ -69,6 +69,7 @@ import {
 
 import { FACTS_PENDING, useComponentFacts } from "../../component-facts-client";
 import { sayFillNotices } from "../../filled-default-notice";
+import { useMayManageSite } from "../../may-manage-site";
 import { siteRegionName, type RegionCardFacts } from "../../page-layout";
 import { useComponentEditing } from "../../pattern-capability-client";
 import { usePublishQuestion, type PublishQuestion } from "../../publish-offer";
@@ -701,6 +702,7 @@ function useRegionStore({
   // The session as it is now, whose lock a publish asks about as it goes.
   const sessionNow = useRef(session);
   sessionNow.current = session;
+  const mayManageSite = useMayManageSite();
   const store = useCallback(
     async (intent: "save" | "publish"): Promise<boolean> => {
       if (area === undefined || field === undefined) return false;
@@ -786,7 +788,7 @@ function useRegionStore({
       // The regions are drawn from the published set and components: a
       // publish changes them, and a draft adds "Draft changes not live".
       rereadRegions();
-      if (intent === "publish") void sayFillNotices();
+      if (intent === "publish") void sayFillNotices(mayManageSite);
       return true;
     },
     [
@@ -800,6 +802,7 @@ function useRegionStore({
       rereadRegions,
       writeHeldSettings,
       setBusy,
+      mayManageSite,
     ]
   );
   latest.current = store;

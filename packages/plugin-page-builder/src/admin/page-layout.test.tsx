@@ -43,6 +43,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   TargetSlot: () => null,
 }));
 
+// The selected region's card asks it for its link to the site's Settings.
+vi.mock("@nextlyhq/plugin-sdk/client", () => ({ useCan: () => true }));
+
 /** The plugin's client config, as the site sets it. */
 let clientConfig: Record<string, unknown> | undefined;
 

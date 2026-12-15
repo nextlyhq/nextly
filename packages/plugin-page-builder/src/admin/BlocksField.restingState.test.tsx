@@ -100,6 +100,10 @@ vi.mock("./site-style-read", () => ({
   useStoredSiteStyle: () => ({ ...siteStyleRead, refetch: refetchStoredStyle }),
 }));
 
+// Asked for the link on the notice that a first header fills the default,
+// which no case here shows.
+vi.mock("@nextlyhq/plugin-sdk/client", () => ({ useCan: () => false }));
+
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   // No second view of the page: the editor draws no Details.
   useDocumentDetails: () => null,

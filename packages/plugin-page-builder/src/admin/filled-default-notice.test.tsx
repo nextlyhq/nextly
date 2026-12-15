@@ -37,6 +37,13 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   },
 }));
 
+/** Whether the person may manage the site, once their permissions are known. */
+let mayManageSite = true;
+vi.mock("@nextlyhq/plugin-sdk/client", () => ({
+  useCan: (permission: string) =>
+    permission === "manage-page-builder-site" && mayManageSite,
+}));
+
 // The toaster follows the system theme, which jsdom cannot answer.
 window.matchMedia = ((query: string) => ({
   matches: false,
@@ -73,6 +80,7 @@ beforeEach(() => {
   storedAt = new Date(1_000);
   writes.length = 0;
   answer = undefined;
+  mayManageSite = true;
   navigateTo.mockClear();
 });
 
@@ -92,7 +100,7 @@ afterEach(async () => {
 describe("the notice that a first header now fills the default", () => {
   it("says the header now shows on every page, that pages with their own keep theirs, and links to the site's Settings", async () => {
     render(<Toaster />);
-    act(() => showFillNotices(filled("header", "Acme header")));
+    act(() => showFillNotices(filled("header", "Acme header"), true));
     expect(
       await screen.findByText("Acme header now shows on every page.")
     ).toBeTruthy();
@@ -111,13 +119,44 @@ describe("the notice that a first header now fills the default", () => {
 
   it("says footer for a footer", async () => {
     render(<Toaster />);
-    act(() => showFillNotices(filled("footer", "Acme footer")));
+    act(() => showFillNotices(filled("footer", "Acme footer"), true));
     expect(
       await screen.findByText("Acme footer now shows on every page.")
     ).toBeTruthy();
     expect(
       screen.getByText("Pages that chose a different footer keep theirs.")
     ).toBeTruthy();
+  });
+
+  it("offers the way to Settings to those who may manage the site, as their permissions stand when the answer comes", async () => {
+    status = { status: "published", hasWorkingDraft: false };
+    const screenOf = () => (
+      <>
+        <Toaster />
+        <Screen isComponent />
+      </>
+    );
+    mayManageSite = false;
+    answer = { item: filled("header", "Acme header") };
+    const view = render(screenOf());
+    expect(
+      await screen.findByText("Acme header now shows on every page.")
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Change in Settings" })
+    ).toBeNull();
+
+    // Permissions arriving ask for nothing again; the next fill has the way.
+    mayManageSite = true;
+    view.rerender(screenOf());
+    expect(writes).toHaveLength(1);
+    answer = { item: filled("footer", "Acme footer") };
+    storedAt = new Date(2_000);
+    view.rerender(screenOf());
+    expect(
+      await screen.findByRole("button", { name: "Change in Settings" })
+    ).toBeTruthy();
+    expect(writes).toHaveLength(2);
   });
 
   it("asks once the component is live with nothing unpublished, and says what it is answered", async () => {

@@ -22,6 +22,7 @@ import { Button } from "@nextlyhq/ui";
 import { useId, type JSX, type ReactNode } from "react";
 
 import { useComponentFacts } from "../../component-facts-client";
+import { useMayManageSite } from "../../may-manage-site";
 import {
   siteRegionName,
   useMayOfferAnotherPart,
@@ -276,11 +277,15 @@ export function SelectedRegionCard({
   onOpenSettings: () => void;
   /** On a set's own screen: shows the set's settings, where it is chosen. */
   onShowSetSettings?: (() => void) | undefined;
-  /** Opens the site's Settings, for a Single's card. */
+  /**
+   * Opens the site's Settings, for a Single's card: a link for those who may
+   * change the site's header there, and the word alone for anyone else.
+   */
   onShowSiteSettings?: (() => void) | undefined;
 }): JSX.Element {
   const read = useComponentFacts(facts.componentId);
   const mayOffer = useMayOfferAnotherPart();
+  const mayManageSite = useMayManageSite();
   const offerAnother =
     mayOffer && facts.single !== true && onShowSetSettings === undefined;
   return (
@@ -290,7 +295,7 @@ export function SelectedRegionCard({
       onEdit={onEdit}
       onOpenSettings={onOpenSettings}
       onShowSetSettings={onShowSetSettings}
-      onShowSiteSettings={onShowSiteSettings}
+      onShowSiteSettings={mayManageSite ? onShowSiteSettings : undefined}
       // A page's own choice, offered where a page is being edited: not on a
       // Single, which always shows the site's, nor on a set's own screen.
       {...(offerAnother

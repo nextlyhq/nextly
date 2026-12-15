@@ -46,6 +46,8 @@ const hoisted = vi.hoisted(() => ({
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   fills: vi.fn(),
+  /** Whether the person may manage the site. */
+  mayManageSite: true,
   locale: null as null | { code: string | null },
   inline: undefined as
     | undefined
@@ -76,6 +78,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
   ) => {
     hoisted.beforeAction = handler;
   },
+}));
+vi.mock("@nextlyhq/plugin-sdk/client", () => ({
+  useCan: (permission: string) =>
+    permission === "manage-page-builder-site" && hoisted.mayManageSite,
 }));
 vi.mock("@nextlyhq/ui", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/ui")>()),
@@ -136,6 +142,7 @@ beforeEach(() => {
   hoisted.toastError.mockReset();
   hoisted.toastSuccess.mockReset();
   hoisted.fills.mockReset();
+  hoisted.mayManageSite = true;
   hoisted.locale = null;
   hoisted.inline = undefined;
   hoisted.hold.mockReset();
@@ -788,6 +795,26 @@ describe("saving the header", () => {
       content: expect.objectContaining({ kind: "component" }),
     });
     await waitFor(() => expect(hoisted.fills).toHaveBeenCalledTimes(1));
+    // With the way to change it, for someone who may.
+    expect(hoisted.fills).toHaveBeenCalledWith(true);
+  });
+
+  it("says a fill without the way to change it to someone who may not manage the site", async () => {
+    hoisted.mayManageSite = false;
+    hoisted.session = sessionWith({
+      publish: vi.fn(() => Promise.resolve(STORED)),
+    });
+    render(<Host />);
+    await enterHeader();
+    editHeader();
+
+    act(() => current().host.topBar?.publish());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Publish header" })
+    );
+
+    await waitFor(() => expect(hoisted.fills).toHaveBeenCalledTimes(1));
+    expect(hoisted.fills).toHaveBeenCalledWith(false);
   });
 
   it("holds the header's removed fields before publishing it", async () => {

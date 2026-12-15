@@ -15,6 +15,12 @@ vi.mock("../../component-facts-client", () => ({
   useComponentFacts: () => ({ pages: { count: 3, complete: true } }),
 }));
 
+/** What the person holds, as their session says. */
+const held = new Set<string>();
+vi.mock("@nextlyhq/plugin-sdk/client", () => ({
+  useCan: (permission: string) => held.has(permission),
+}));
+
 // The menu stands for itself: its reads and write are its own test.
 vi.mock("./use-a-component", () => ({
   UseAComponent: (props: { area: string; setId: string; current: string }) => (
@@ -36,7 +42,10 @@ vi.mock("../../page-layout", async importOriginal => ({
 
 import { RegionCard, regionRefusal, SelectedRegionCard } from "./region-card";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  held.clear();
+});
 
 const header: RegionCardFacts = {
   area: "header",
@@ -267,6 +276,35 @@ describe("the card on a Single, which always shows the site default", () => {
       "This page always shows the site's default footer. To change it, go to Settings."
     );
     expect(screen.getByRole("button", { name: "Edit footer" })).toBeTruthy();
+  });
+
+  it("links to Settings for those who may manage the site, and names it alone for anyone else", () => {
+    const onShowSiteSettings = vi.fn();
+    const shown = (...permissions: string[]): HTMLElement => {
+      cleanup();
+      held.clear();
+      for (const permission of permissions) held.add(permission);
+      render(
+        <SelectedRegionCard
+          facts={single}
+          onEdit={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onShowSiteSettings={onShowSiteSettings}
+        />
+      );
+      return screen.getByRole("region", { name: "Site header" });
+    };
+    // Someone who may change the design alone would reach Settings, and find
+    // no header to choose there.
+    for (const permissions of [[], ["update-site-style"]]) {
+      expect(shown(...permissions).textContent).toContain(
+        "To change it, go to Settings."
+      );
+      expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+    }
+    shown("manage-page-builder-site");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(onShowSiteSettings).toHaveBeenCalledTimes(1);
   });
 
   it("names Settings without a link where nothing opens it", () => {
