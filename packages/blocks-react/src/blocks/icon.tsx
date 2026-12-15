@@ -114,6 +114,12 @@ export function renderIconSvg(
   );
 }
 
+/**
+ * The props that link an icon: an address, or an entry, which is the
+ * collection and the entry together, as the renderer resolves one.
+ */
+const ICON_LINK_PROPS = ["href", ["entryCollection", "entryId"]] as const;
+
 /** The icon block's type, which a list reading its links ahead asks by. */
 export const ICON_TYPE = "core/icon";
 
@@ -219,22 +225,26 @@ export const icon: BlockDefinition<IconProps, PageContext> = defineBlock({
   props: {
     // Its size is in Style › Size, which the field points to.
     icon: { label: "Icon", role: "content", type: "icon", display: "sized" },
-    // Whether screen readers skip the icon or hear its name. Drawn with the
-    // name below as one choice ("decorative" and "named" in the editor).
+    // Whether screen readers skip the icon or hear its name. Not offered
+    // for a linked icon, which is always named: a link a screen reader
+    // cannot hear cannot be followed.
     decorative: {
       label: "Decorative",
       role: "content",
       type: "checkbox",
-      display: "icon-decorative",
+      hint: "Hidden from screen readers. Turn off to name it for what it means.",
+      onlyWithout: ICON_LINK_PROPS,
     },
+    // Offered while the icon is named, and always once it links somewhere.
     label: {
       label: "Screen reader label",
       role: "content",
       type: "text",
       // A name read out in place of the icon: a few words, in any language.
       maxLength: 200,
-      display: "icon-name",
-      hint: "Say what the icon means here, for screen readers.",
+      hint: "Say what the icon means here, or where its link goes, for screen readers.",
+      onlyWhen: { decorative: [false] },
+      alsoWhenSet: ICON_LINK_PROPS,
     },
     ...LINK_PROPS,
   },

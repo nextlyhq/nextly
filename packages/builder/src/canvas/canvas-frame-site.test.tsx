@@ -450,6 +450,30 @@ describe("the canvas frame on a page the site serves", () => {
     expect(alreadyInert?.hasAttribute("inert")).toBe(true);
   });
 
+  it("lets the page's own words decide its direction only where the site states none around it", async () => {
+    const source = siteSource();
+    const { container } = render(
+      <CanvasFrame width={1280} title="Home" source={source}>
+        <Page />
+      </CanvasFrame>
+    );
+    const frame = frameIn(container);
+    act(() => {
+      const doc = frameDocument(frame);
+      doc.replaceChildren(doc.createElement("html"));
+      // No direction on the root, but one on the wrapper around the mount.
+      doc.documentElement.innerHTML = `<head></head><body>${SITE_PAGE.replace(
+        '<main id="site-main">',
+        '<main id="site-main" dir="rtl">'
+      )}</body>`;
+      frame.dispatchEvent(new Event("load"));
+    });
+    await hydrate(frame);
+    const mount = frameDocument(frame).querySelector(`[${MOUNT}]`);
+    expect(mount?.closest("[dir]")?.getAttribute("dir")).toBe("rtl");
+    expect(mount?.hasAttribute("dir")).toBe(false);
+  });
+
   it("keeps the language and direction the site's own page states, unless the editor names them", async () => {
     document.documentElement.lang = "en";
     document.documentElement.dir = "ltr";

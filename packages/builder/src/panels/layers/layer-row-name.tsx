@@ -44,12 +44,13 @@ export function RowName({
 }): React.JSX.Element {
   const joined = copyText === undefined ? "" : ` · ${copyText}`;
   const chars = graphemesOf(label);
-  const cut =
-    joined !== "" && label.endsWith(joined)
-      ? label.length - joined.length
-      : chars.length > KEPT_END
-        ? label.length - chars.slice(-KEPT_END).join("").length
-        : -1;
+  // Cut where a copy's own text starts, when the name ends with it.
+  const atCopy = joined !== "" && label.endsWith(joined);
+  const cut = atCopy
+    ? label.length - joined.length
+    : chars.length > KEPT_END
+      ? label.length - chars.slice(-KEPT_END).join("").length
+      : -1;
   if (cut < 0) {
     return (
       <span
@@ -77,7 +78,7 @@ export function RowName({
         {label.slice(0, cut)}
       </span>
       <span className="nx-layer-row__label-end" aria-hidden="true">
-        {joined !== "" && cut === label.length - joined.length ? (
+        {atCopy ? (
           <>
             {" · "}
             <span dir="auto">{copyText}</span>

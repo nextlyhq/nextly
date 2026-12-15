@@ -7,14 +7,17 @@
  * - "Decorative", which hides the icon from screen readers, or, off, the
  *   name it is read out by;
  * - a linked icon offers no Decorative (a link is always named), and its
- *   name says where it goes;
- * - an icon stored before the choice existed shows the choice it reads as:
- *   decorative with an empty label, named with one.
+ *   Screen reader label is offered to say where it goes, a bound link too;
+ * - a row not offered leaves nothing behind, not even its bind button;
+ * - an icon stored before the choice existed shows the choice it reads as,
+ *   once upgraded as the editor reads every page: decorative with an empty
+ *   label, named with one.
  *
  * @module content-controls.icon-block.test
  */
 import {
   clearBlocks,
+  migrateDocument,
   registerBlocks,
   type BlockDocument,
   type BlockNode,
@@ -23,6 +26,7 @@ import { icon } from "@nextlyhq/blocks-react/blocks";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import type { ContentServices } from "./content-controls";
 import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 
@@ -63,16 +67,42 @@ afterEach(() => {
   clearBlocks();
 });
 
-/** A page holding one Icon with `props`, and an editor recording its writes. */
-function mount(props: Record<string, unknown>) {
+/**
+ * A page holding one Icon with `props` (stored at `version`, upgraded as the
+ * editor upgrades every page it reads), and an editor recording its writes.
+ */
+function mount(
+  props: Record<string, unknown>,
+  {
+    version = icon.version,
+    bindings,
+    services,
+  }: {
+    version?: number;
+    bindings?: Record<string, unknown>;
+    services?: ContentServices;
+  } = {}
+) {
   registerBlocks([icon] as never, { source: "icon-block-test" });
-  const document = {
+  const stored = {
     formatVersion: 1,
     kind: "page",
     nodes: [
-      { id: "i", type: icon.name, version: icon.version, props } as BlockNode,
+      {
+        id: "i",
+        type: icon.name,
+        version,
+        props,
+        ...(bindings === undefined ? {} : { bindings }),
+      } as BlockNode,
     ],
   } as BlockDocument;
+  const { doc: document } = migrateDocument(stored, {
+    get: name =>
+      name === icon.name
+        ? { version: icon.version, migrate: icon.migrate ?? {} }
+        : undefined,
+  });
   const editor = {
     document,
     selectedId: "i",
@@ -92,7 +122,12 @@ function mount(props: Record<string, unknown>) {
     apply: ReturnType<typeof vi.fn>;
     askSetting: ReturnType<typeof vi.fn>;
   };
-  render(<InspectorPanel editor={editor} />);
+  render(
+    <InspectorPanel
+      editor={editor}
+      {...(services === undefined ? {} : { contentServices: services })}
+    />
+  );
   return editor;
 }
 
@@ -143,7 +178,7 @@ describe("the Icon's Content tab", () => {
     expect(written(editor).label).toBe("Top rated");
   });
 
-  it("never offers a linked icon as decorative, and names it for where it goes", () => {
+  it("never offers a linked icon as decorative, and offers its name for where it goes", () => {
     mount({
       icon: "lucide:star",
       label: "",
@@ -151,18 +186,41 @@ describe("the Icon's Content tab", () => {
       href: "https://example.com/reviews",
     });
     expect(decorativeSwitch()).toBeNull();
-    const name = nameField();
-    expect(name).not.toBeNull();
-    expect(screen.getByText(/Say where the link goes/)).toBeDefined();
+    expect(nameField()).not.toBeNull();
+    expect(screen.getByText(/or where its link goes/)).toBeDefined();
+  });
+
+  it("treats a link a binding fills as a link", () => {
+    mount(
+      { icon: "lucide:star", label: "", decorative: true },
+      { bindings: { href: { $bind: "url" } } }
+    );
+    expect(decorativeSwitch()).toBeNull();
+    expect(nameField()).not.toBeNull();
+  });
+
+  it("leaves nothing of a row it does not offer, not even its bind button", () => {
+    mount(
+      { icon: "lucide:star", label: "", decorative: true },
+      {
+        services: {
+          listBindingFields: async () => [],
+        } as unknown as ContentServices,
+      }
+    );
+    expect(nameField()).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Screen reader label/ })
+    ).toBeNull();
   });
 
   it("shows an icon stored before the choice as it reads: decorative with no label, named with one", () => {
-    mount({ icon: "lucide:star", label: "" });
+    mount({ icon: "lucide:star", label: "" }, { version: 1 });
     expect(decorativeSwitch()?.getAttribute("aria-checked")).toBe("true");
     expect(nameField()).toBeNull();
     cleanup();
     clearBlocks();
-    mount({ icon: "lucide:star", label: "Rated" });
+    mount({ icon: "lucide:star", label: "Rated" }, { version: 1 });
     expect(decorativeSwitch()?.getAttribute("aria-checked")).toBe("false");
     expect((nameField() as HTMLInputElement).value).toBe("Rated");
   });

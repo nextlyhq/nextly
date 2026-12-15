@@ -1062,7 +1062,10 @@ function usePageMarkers(
     stateMarker(root, "lang", lang, editorRoot?.lang);
     stateMarker(root, "dir", dir);
     if (mountPoint !== null && mountPoint !== root) {
-      const stated = (root.getAttribute("dir") ?? "") !== "";
+      // A direction named, or stated by the site's page on any element
+      // around the content (its root, its body, a wrapper), is kept.
+      const stated =
+        mountPoint.parentElement?.closest("[dir]:not([dir=''])") != null;
       stateMarker(mountPoint, "dir", undefined, stated ? undefined : "auto");
     }
   }, [frame, page, mountPoint, theme, lang, dir]);

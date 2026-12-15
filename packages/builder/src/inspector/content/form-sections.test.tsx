@@ -178,17 +178,28 @@ describe("a Form's Fields", () => {
     ).toEqual(["email-2", "email"]);
   });
 
-  it("keeps a long unbroken label within its row, whole on hover, and every row reachable by Tab", () => {
+  it("keeps a long unbroken label whole on hover", () => {
     const long = "W".repeat(300);
     mount({ fields: [{ label: long, name: "long" }, { label: "Email" }] });
     const row = within(fieldsList()).getAllByRole("listitem")[0]!;
     const words = row.querySelector(".nx-form-fields__label");
     expect(words?.getAttribute("title")).toBe(long);
-    // Each row's handle, its title and its Remove are buttons in the tab
-    // order; none is taken out of it.
-    for (const button of within(row).getAllByRole("button")) {
-      expect(button.tabIndex).toBe(0);
-    }
+    // Cut within the row and reached by Tab: measured in the browser
+    // (`builder-form-long-words.spec.ts`), since jsdom lays nothing out.
+  });
+
+  it("writes the name a field is sent under where the one stored is taken, so a move cannot swap them", () => {
+    const editor = mount({
+      fields: [
+        { label: "Email", name: "email" },
+        { label: "Work email", name: "email" },
+      ],
+    });
+    const handle = screen.getByRole("button", { name: "Move Work email" });
+    fireEvent.keyDown(handle, { key: "ArrowUp" });
+    expect(
+      (written(editor).fields as { name: string }[]).map(field => field.name)
+    ).toEqual(["email-2", "email"]);
   });
 
   it("opens a field to edit its label, type and Required", () => {
@@ -335,7 +346,10 @@ describe("a Form's Fields", () => {
       ],
     });
     fireEvent.click(screen.getByRole("button", { name: /^Work email/ }));
-    expect(screen.getByText("Sent as email-2.")).toBeDefined();
+    expect(
+      (screen.getByLabelText("Name sent with the form") as HTMLInputElement)
+        .value
+    ).toBe("email-2");
   });
 
   it("adds no field past the most a form draws, and says why beside the button", () => {

@@ -22,9 +22,7 @@ opens it in the editor, with nothing to fill in or save first.
 A collection with two Page Builder fields names the one its entries open on:
 
 ```ts
-admin: {
-  mainField: "body";
-}
+admin: { mainField: "body" }
 ```
 
 Startup is refused, naming the collection and both fields, when it names none,
@@ -583,6 +581,14 @@ shows the CSS or HTML it sets: `min-height: 120px`, `<section>`, `id`. The toolt
 while your pointer is over it, and Escape closes it. If you'd rather always see them,
 turn on **Show CSS names** in the **⋯** menu: each control then prints its CSS property
 names in small type under its label. The editor remembers the choice in this browser.
+
+In the Style tab, the small choices are icons that fill their row, each as wide as the
+next: **Arrange**, **Width** and **Height**, **Overflow**, a border's **Style** and
+**Border radius** (**All** or **Corners**), a background's **Size**, **Text decoration**,
+**Letter case** and **Text align**. Each row keeps its name beside the icons. Point at an
+icon, or move to it with the keyboard, and its tooltip names it first ("Fill"), then says
+what it does and the CSS it writes; a screen reader reads the same name. The rarer values,
+such as a border's **Groove**, are in the **⋯** list at the row's end.
 
 **Find a setting**, under the tabs, finds a setting by its name, the CSS it writes or
 another common word for it: "colour" or "color", "z-index", "corners" for the corner

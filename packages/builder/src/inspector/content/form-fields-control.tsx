@@ -156,14 +156,17 @@ export function newFieldLabel(list: readonly FormFieldSpec[]): string {
 const NEW_FIELD = "New field";
 
 /**
- * `list` with the name each field is sent under written into every field
- * that has none of its own; a name the author wrote is left as written.
+ * `list` with the name each field is sent under written into it: one made
+ * from its label where it has none, and the name actually sent where the
+ * stored one is not (taken by another field, kept by the receiver, too
+ * long). Written, a field's key no longer depends on its label or its
+ * place, as the block's own upgrade writes it.
  */
 function withNames(list: readonly FormFieldSpec[]): FormFieldSpec[] {
   const sent = formFields({ fields: list });
   return list.map((field, index) => {
     const name = sent[index]?.name;
-    return name === undefined || (field.name ?? "").trim() !== ""
+    return name === undefined || field.name === name
       ? field
       : { ...field, name };
   });
@@ -406,11 +409,8 @@ function FieldEditor({
             onCommit={name => set({ name: name.trim() })}
           />
           <p className="nx-inspector__note">
-            {field.name !== undefined &&
-            field.name !== "" &&
-            field.name !== sentName
-              ? `Sent as ${sentName}.`
-              : "Answers are sent under this name. It stays the same when the label changes."}
+            Answers are sent under this name. It stays the same when the label
+            changes.
           </p>
         </FieldRow>
       </details>
