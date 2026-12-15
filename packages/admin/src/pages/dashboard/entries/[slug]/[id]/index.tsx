@@ -16,7 +16,10 @@ import type React from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { usePinAction } from "@admin/components/features/dashboard/pin-action";
-import { entryTitleValue } from "@admin/components/features/entries/entry-title";
+import {
+  entryDisplayTitle,
+  entryTitleValue,
+} from "@admin/components/features/entries/entry-title";
 import {
   DocumentLockBanner,
   EntryForm,
@@ -162,19 +165,15 @@ function EditEntryPageSkeleton() {
 // ============================================================================
 
 /**
- * Extract a display title from entry data.
- * Tries common title fields: title, name, label, subject, then falls back to ID.
+ * What the page calls the entry: its title by the shared order, so this
+ * heading and the version comparison's name the same document the same way,
+ * or "Untitled" for an entry saved before it was titled, as its editor says.
  */
 function getEntryTitle(
   entry: Record<string, unknown>,
-  id: string,
   useAsTitle?: string
 ): string {
-  // The shared order, so this heading and the version comparison's name the
-  // same document the same way. Only the last resort is decided here: a
-  // heading must produce text, and a shortened id is what identifies an entry
-  // that says nothing about itself.
-  return entryTitleValue(entry, useAsTitle) ?? `Entry ${id.substring(0, 8)}...`;
+  return entryDisplayTitle(entry, useAsTitle);
 }
 
 // ============================================================================
@@ -407,7 +406,7 @@ export default function EditEntryPage({
   // loading and error returns below, because it is a hook.
   useDocumentTitle(
     entry && collection && id
-      ? getEntryTitle(entry, id, collection.admin?.useAsTitle)
+      ? getEntryTitle(entry, collection.admin?.useAsTitle)
       : undefined
   );
 
@@ -696,7 +695,7 @@ export default function EditEntryPage({
   const listLabel = collection.labels?.plural || collectionLabel;
   // Cast entry to Record<string, unknown> for getEntryTitle helper
   const entryData = entry as unknown as Record<string, unknown>;
-  const entryTitle = getEntryTitle(entryData, id, collection.admin?.useAsTitle);
+  const entryTitle = getEntryTitle(entryData, collection.admin?.useAsTitle);
   // What a plugin is handed: the entry as the API populated it. A placeholder
   // for a link the editor cannot see is the default form's own representation,
   // not part of what a custom view or an injection slot is given.

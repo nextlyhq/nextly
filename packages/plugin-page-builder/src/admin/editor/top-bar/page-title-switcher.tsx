@@ -28,6 +28,7 @@ import {
 import { Check, ChevronDown, FileText } from "lucide-react";
 import * as React from "react";
 
+import { ENTRIES_UNTITLED } from "../../../entries-contract";
 import type { NewPageFacts } from "../../../pages-write-contract";
 import {
   useNewPageDialog,
@@ -87,7 +88,7 @@ export function PageTitleSwitcher({
     rememberPage(store, { collection, id, field, title: pageTitle });
   }, [store, collection, id, field, pageTitle]);
 
-  const title = formTitle.trim() === "" ? "Untitled" : formTitle.trim();
+  const title = formTitle.trim() === "" ? ENTRIES_UNTITLED : formTitle.trim();
   const menu = (newPage: (() => void) | undefined) => (
     <SwitcherMenu
       title={title}
@@ -247,7 +248,9 @@ function SwitcherMenu({
                   className="nx-pb-setting__icon nx-pb-setting__icon--muted"
                 />
                 <span className="nx-pb-top-bar__truncate" dir="auto">
-                  {page.title || "Untitled"}
+                  {/* A page saved before it was titled is "Untitled", a title of
+                      spaces too, as the top bar says for the page on screen. */}
+                  {page.title.trim() || ENTRIES_UNTITLED}
                 </span>
               </DropdownMenuItem>
             ))}

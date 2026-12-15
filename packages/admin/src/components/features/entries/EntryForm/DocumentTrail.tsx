@@ -20,6 +20,8 @@ import {
 } from "@admin/components/layout/header/HeaderTrail";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 
+import { UNTITLED } from "../entry-title";
+
 /** What a document's trail is built from. */
 type DocumentTrailInput =
   | {
@@ -55,7 +57,7 @@ function documentTrail(input: DocumentTrailInput): HeaderTrailValue {
         { label: "Content", href: ROUTES.CONTENT },
         { label: "Singles", href: ROUTES.SINGLES },
       ],
-      current: title ?? (input.label || "Untitled"),
+      current: title ?? (input.label || UNTITLED),
     };
   }
   return {
@@ -71,7 +73,7 @@ function documentTrail(input: DocumentTrailInput): HeaderTrailValue {
     current:
       input.mode === "create"
         ? `New ${input.singularLabel}`
-        : (title ?? "Untitled"),
+        : (title ?? UNTITLED),
   };
 }
 
