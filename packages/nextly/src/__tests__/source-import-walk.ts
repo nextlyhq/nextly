@@ -103,11 +103,15 @@ export function candidatesFor(
 
 /**
  * The source file a path names, of the candidates that exist. A JSON file
- * named as written is one too: the build bundles it as data, so it is
- * reached, and loads nothing of its own (`edgesOf`).
+ * named as written is one too, and comes first: the build bundles it as
+ * data, so it is reached, and loads nothing of its own (`edgesOf`). Where
+ * there is none, the path is read as any other, as a source or a folder.
  */
 export function sourceFile(base: string): string | undefined {
-  const candidates = base.endsWith(".json") ? [base] : candidatesFor(base);
+  const candidates = [
+    ...(base.endsWith(".json") ? [base] : []),
+    ...candidatesFor(base),
+  ];
   return candidates.find(file => existsSync(file) && statSync(file).isFile());
 }
 
