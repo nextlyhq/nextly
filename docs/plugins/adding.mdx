@@ -1,10 +1,11 @@
 ---
 title: Adding a plugin
-description: How nextly plugins add checks that a plugin fits your site before it installs anything, and the plan it shows first.
+description: How nextly plugins add checks that a plugin fits your site, shows the plan first, then applies it as one step and puts every file back if anything fails.
 ---
 
 `nextly plugins add` adds a plugin to your site in one command. Before it installs anything, it
-checks that the plugin fits your site and shows you one plan of everything it will do.
+checks that the plugin fits your site and shows you one plan of everything it will do. Once you
+approve the plan, it applies it as one step, and puts every file back as it was if any part fails.
 
 ```bash
 npx nextly plugins add seo
@@ -109,10 +110,64 @@ true when the command takes it over.
 `--plan` prints the plan and changes nothing. `--dry-run` means what it means on every command, and
 here shows the same plan. With `--json`, standard output holds one JSON document in the envelope every
 `nextly` command uses (`nextly.plugins.add/1`), with the plan as its `result`; everything else goes
-to standard error. `--json` needs `--plan` or `--dry-run`.
+to standard error.
 
-Without `--plan`, the command shows the plan, then installs the packages, registers the plugin in
-`nextly.config.ts`, adds the build step, generates types and applies the plugin's schema.
+## Applying the plan
+
+Without `--plan`, the command shows the plan, then asks once: `Apply this plan?`. The answer
+defaults to Yes for Nextly's own plugins, and to No for a Community package, so Enter alone
+changes nothing. With `--yes` it applies the plan without asking. With no terminal to ask at (a
+script, a CI runner, a coding agent), or with `--json`, it asks nothing: without `--yes` it is
+refused ([`PLUGIN_ADD_NEEDS_APPROVAL`](/docs/cli/errors/plugin-add-needs-approval)), with exit
+code 2, nothing changed, and the command that applies it.
+
+```bash
+npx nextly plugins add seo --plan --json   # an agent reads the plan
+npx nextly plugins add seo --yes --json    # then applies it on your machine
+```
+
+Once approved, the command takes a copy of every project file the plan may touch, then, in order:
+
+1. installs the packages at the versions the plan shows;
+2. reads the plugin's declaration again from the installed package and checks it against the
+   plugin's own definition: where they disagree it is refused, each difference named
+   ([`PLUGIN_DECLARATION_DISAGREES`](/docs/cli/errors/plugin-declaration-disagrees));
+3. registers it in `nextly.config.ts`;
+4. adds its step to the build script;
+5. generates the types;
+6. loads the config with the plugin in it;
+7. applies the plugin's schema and its install step to your database, as
+   `nextly plugins install` does, or leaves that to the build on a database `nextly migrate` has
+   not prepared yet;
+8. runs a health check: the config loads and registers the plugin and every plugin it requires,
+   the types are current, and, where it applied the plugin to the database, no migration is
+   pending there and the plugin is recorded installed.
+
+Every file step comes before the database. The run counts as done only when the health check
+passes. It then prints each step and how it ended, says where what it did differs from the plan,
+what to do next (the env vars to fill in, the files to add) and how to remove the plugin again.
+With `--json`, the document's `result` is the plan with `applied`, what was done.
+
+### Nothing hidden, and nothing left half done
+
+The package manager gets no input and writes to standard error: a script that asks a question
+reads the end of its input at once rather than waiting for an answer nobody can give, and with
+`--json` standard output holds only the one document.
+
+If any step fails, or you stop the run (Ctrl+C), every project file it changed or added is put
+back as it was: `package.json`, the lockfile, `nextly.config.ts`, the env files, the build script
+and the generated types. When the install had run, `node_modules` is installed again from the
+restored lockfile. The result names the step that failed and why. What the database step had
+already applied is not undone by the command yet.
+
+### Install scripts
+
+A plugin never runs its own install scripts. A plugin whose own `package.json` declares a
+`preinstall`, `install` or `postinstall` script is refused before anything is installed
+([`PLUGIN_HAS_INSTALL_SCRIPT`](/docs/cli/errors/plugin-has-install-script)). The plugin's
+dependencies follow your package manager's own rules, and the plan names each one with a build
+script and whether it runs: pnpm and Bun run only those their allow-lists name
+(pnpm's `allowBuilds` or `onlyBuiltDependencies`, Bun's `trustedDependencies`); npm and Yarn run them all.
 
 ## Plugins are added in code
 

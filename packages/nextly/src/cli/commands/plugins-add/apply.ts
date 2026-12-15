@@ -1,0 +1,337 @@
+/**
+ * The apply of `nextly plugins add`: the approved plan, made as one step, and
+ * the way back when any part of it fails or the run is stopped.
+ *
+ * The order: a copy of every project file the plan may touch, then the
+ * install, the declaration checked against the plugin's own definition, the
+ * config, the build step, the types, the config loaded with the plugin in
+ * it, and only then the database, and the health check last. Every file step
+ * comes before the first database change, so most failures need no database
+ * work at all.
+ *
+ * When a step fails, or the run is stopped (Ctrl+C, a request to end, a
+ * closed terminal), every file in the copy is put back as it was,
+ * `package.json` and the lockfile included, and `node_modules` is installed
+ * again from the restored lockfile. The result names the step and why. What
+ * the database step changed is undone by that step, not here.
+ *
+ * @module cli/commands/plugins-add/apply
+ */
+import { resolve } from "node:path";
+
+import type { CommandContext } from "../../context";
+import { environmentFolder } from "../../environment";
+
+import { takeFileSnapshot, type SnapshotPaths } from "./file-snapshot";
+import type { HealthCheckItem } from "./health-check";
+import {
+  PLUGIN_ADD_APPLY_STEPS,
+  type PluginAddApplied,
+  type PluginAddApplyStep,
+} from "./plan";
+
+/** How a step that did not fail ended. */
+export interface StepDone {
+  outcome: "done" | "skipped" | "left-to-build";
+  detail?: string;
+  /** The health check's items, for the health step. */
+  health?: HealthCheckItem[];
+}
+
+/** One step of the apply, and the work it does. */
+export interface ApplyStep {
+  step: PluginAddApplyStep;
+  run(): Promise<StepDone>;
+}
+
+/** A step that ended because the run was stopped while it ran. */
+export class ApplyStopped extends Error {
+  constructor() {
+    super("The run was stopped.");
+    this.name = "ApplyStopped";
+  }
+}
+
+/** A step whose failure carries items to report beside its reason, as the health check's. */
+export class HealthCheckFailed extends Error {
+  constructor(
+    message: string,
+    readonly health: HealthCheckItem[]
+  ) {
+    super(message);
+    this.name = "HealthCheckFailed";
+  }
+}
+
+/**
+ * A step's code that ended the process (`process.exit`), as the commands the
+ * steps reuse do on a failure. Caught as the step's failure, so the way back
+ * still runs; the run then ends with the same code.
+ */
+class StepEndedRun extends Error {
+  constructor(readonly code: number) {
+    super(`It ended with exit code ${code}, after the error printed above.`);
+    this.name = "StepEndedRun";
+  }
+}
+
+/** The exit code of an interrupt: 128 + SIGINT. */
+const STOPPED_EXIT = 130;
+
+/**
+ * `work`, with `process.exit` raising `StepEndedRun` instead of ending the
+ * process while it runs. The commands the steps reuse (type generation, the
+ * database step) end the run on their own failures; the apply must still put
+ * the files back first.
+ */
+async function withExitAsFailure<T>(work: () => Promise<T>): Promise<T> {
+  // The property as it was, put back as it was, whatever stands there now.
+  const exit = Object.getOwnPropertyDescriptor(process, "exit");
+  process.exit = (code?: string | number | null): never => {
+    throw new StepEndedRun(Number(code ?? process.exitCode ?? 0));
+  };
+  try {
+    return await work();
+  } finally {
+    if (exit !== undefined) Object.defineProperty(process, "exit", exit);
+  }
+}
+
+/** The signals that stop the run. */
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/**
+ * `work`, with a stop signal recorded rather than ending the process: the
+ * step under way finishes or is stopped (a package manager is passed the
+ * signal), and the apply then goes the way back. `work` is handed a check of
+ * whether one came.
+ */
+async function listeningForStop<T>(
+  work: (stopped: () => boolean) => Promise<T>
+): Promise<T> {
+  let stopped = false;
+  const onSignal = (): void => {
+    stopped = true;
+  };
+  for (const signal of STOP_SIGNALS) process.on(signal, onSignal);
+  try {
+    return await work(() => stopped);
+  } finally {
+    for (const signal of STOP_SIGNALS) process.off(signal, onSignal);
+  }
+}
+
+/** A failure's reason, in words. */
+function reasonOf(error: unknown): string {
+  if (error instanceof Error && "what" in error) {
+    const { what, why } = error as Error & { what?: unknown; why?: unknown };
+    return [what, why].filter(part => typeof part === "string").join(" ");
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+export interface ApplyInput {
+  cwd: string;
+  /** Every file and folder the plan may touch, kept before any step runs. */
+  touches: SnapshotPaths;
+  /** The steps, in the order `PLUGIN_ADD_APPLY_STEPS` gives. */
+  steps: readonly ApplyStep[];
+  /**
+   * Installs `node_modules` again from the restored lockfile, after a failure
+   * past the install's start: `ran` when it finished, `failed` when it did
+   * not, `not-needed` where the package manager never ran.
+   */
+  reinstall: () => Promise<"ran" | "failed" | "not-needed">;
+  /** Each planned package as `node_modules` has it after the run. */
+  installedPackages: () => Promise<PluginAddApplied["packages"]>;
+}
+
+/** What the apply did, and the exit code a failed or stopped run ends with. */
+export interface ApplyOutcome {
+  applied: Omit<PluginAddApplied, "differences" | "next" | "remove">;
+  /** 0 when done, 1 on a failure, 130 when stopped, or the code a step ended the run with. */
+  exitCode: number;
+  /** What the failed step threw. */
+  error?: unknown;
+}
+
+/** Why the apply stopped short: the step, the reason, the exit code and what it threw. */
+interface Failure {
+  step: PluginAddApplyStep;
+  reason: string;
+  exitCode: number;
+  error?: unknown;
+}
+
+/** The failure `error` at `step` makes, a stop counted as one. */
+function failureOf(
+  step: PluginAddApplyStep,
+  error: unknown,
+  stopped: boolean
+): Failure {
+  const stop =
+    stopped ||
+    error instanceof ApplyStopped ||
+    (error instanceof StepEndedRun && error.code === STOPPED_EXIT);
+  if (stop) {
+    return {
+      step,
+      reason: "The run was stopped.",
+      exitCode: STOPPED_EXIT,
+      error,
+    };
+  }
+  const ended = error instanceof StepEndedRun && error.code !== 0;
+  return {
+    step,
+    reason: reasonOf(error),
+    exitCode: ended ? error.code : 1,
+    error,
+  };
+}
+
+/** What the steps left: each step's outcome, the health check's items, and any failure. */
+interface StepsRun {
+  steps: PluginAddApplied["steps"];
+  health: HealthCheckItem[];
+  failure?: Failure;
+}
+
+/**
+ * Runs one step, recording how it ended in `at` and its health items in
+ * `run`; answers the failure it met, a stop during it included.
+ */
+async function runStep(
+  work: ApplyStep,
+  at: PluginAddApplied["steps"][number],
+  run: StepsRun,
+  stopped: () => boolean
+): Promise<Failure | undefined> {
+  try {
+    const done = await withExitAsFailure(() => work.run());
+    at.outcome = done.outcome;
+    at.detail = done.detail ?? null;
+    run.health = done.health ?? run.health;
+    if (stopped()) throw new ApplyStopped();
+    return undefined;
+  } catch (error) {
+    if (error instanceof HealthCheckFailed) run.health = error.health;
+    const failure = failureOf(work.step, error, stopped());
+    at.outcome = "failed";
+    at.detail = failure.exitCode === STOPPED_EXIT ? "stopped" : failure.reason;
+    return failure;
+  }
+}
+
+/** Runs each step in order until one fails or the run is stopped. */
+async function runSteps(
+  input: readonly ApplyStep[],
+  stopped: () => boolean
+): Promise<StepsRun> {
+  const run: StepsRun = {
+    steps: PLUGIN_ADD_APPLY_STEPS.filter(step =>
+      input.some(each => each.step === step)
+    ).map(step => ({ step, outcome: "not-run", detail: null })),
+    health: [],
+  };
+  for (const work of input) {
+    const at = run.steps.find(each => each.step === work.step);
+    if (at === undefined) continue;
+    run.failure = stopped()
+      ? failureOf(work.step, undefined, true)
+      : await runStep(work, at, run, stopped);
+    if (run.failure !== undefined) return run;
+  }
+  return run;
+}
+
+/**
+ * Applies the plan: takes the copy, runs each step in order, and on a
+ * failure or a stop puts every file back and installs again from the
+ * restored lockfile when the install had run.
+ */
+export async function applyPlan(input: ApplyInput): Promise<ApplyOutcome> {
+  const snapshot = await takeFileSnapshot(input.cwd, input.touches);
+  return listeningForStop(async stopped => {
+    const { steps, health, failure } = await runSteps(input.steps, stopped);
+    if (failure === undefined) {
+      return {
+        applied: {
+          status: "done",
+          steps,
+          failedStep: null,
+          reason: null,
+          packages: await input.installedPackages(),
+          health,
+          restored: [],
+          reinstalled: false,
+        },
+        exitCode: 0,
+      };
+    }
+    const restored = await snapshot.restore();
+    // After the restore, the lockfile says again what `node_modules` should
+    // hold; only an install that ran can have changed it.
+    const reinstall = await input.reinstall();
+    return {
+      applied: {
+        status: failure.exitCode === STOPPED_EXIT ? "stopped" : "failed",
+        steps,
+        failedStep: failure.step,
+        reason:
+          reinstall === "failed"
+            ? `${failure.reason} node_modules could not be installed again from the restored lockfile: run your package manager's install.`
+            : failure.reason,
+        packages: [],
+        health,
+        restored,
+        reinstalled: reinstall === "ran",
+      },
+      exitCode: failure.exitCode,
+      error: failure.error,
+    };
+  });
+}
+
+/**
+ * The database step: the plugin's schema and its install step, applied to
+ * the database the environment names, as `nextly plugins install <name>`
+ * applies them. The copy taken first, the site migration for what the plugin
+ * contributes, and undoing them on a failure belong to this step and are not
+ * made here yet.
+ *
+ * A database `nextly migrate` has not prepared yet, or environment files read
+ * from another folder than the project's, leave it to the build, which runs
+ * the step the build script now has.
+ */
+export async function runDatabaseStep(
+  pluginName: string,
+  options: { cwd?: string; config?: string },
+  context: CommandContext
+): Promise<StepDone> {
+  const project = options.cwd ?? process.cwd();
+  const environment = environmentFolder();
+  if (environment !== undefined && resolve(environment) !== resolve(project)) {
+    return {
+      outcome: "left-to-build",
+      detail: `the environment files were read from ${environment}, not this project, so its build applies it`,
+    };
+  }
+  const { isDatabaseNotMigrated, runPluginInstall } = await import(
+    "../plugin-lifecycle-runner"
+  );
+  try {
+    await runPluginInstall(
+      pluginName,
+      { config: options.config, cwd: options.cwd },
+      context
+    );
+    return { outcome: "done" };
+  } catch (error) {
+    if (!isDatabaseNotMigrated(error)) throw error;
+    return {
+      outcome: "left-to-build",
+      detail: `this database has not been migrated yet; run "nextly migrate", then "nextly plugins install ${pluginName}", or let the build apply it`,
+    };
+  }
+}

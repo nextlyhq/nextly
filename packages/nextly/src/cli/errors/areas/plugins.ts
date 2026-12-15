@@ -373,6 +373,25 @@ export const PLUGIN_CODES = defineCodes({
   PLUGIN_ADD_JSON_NEEDS_PLAN: {
     cause:
       "`nextly plugins add` was run with `--json` without `--plan` or `--dry-run`. With `--json` it gives the plan as one document and changes nothing.",
+    retired: {
+      why: "`nextly plugins add --json` now applies the plan too, with `--yes`, and writes what it did as one document, with the package manager's output on standard error.",
+    },
+  },
+  PLUGIN_ADD_NEEDS_APPROVAL: {
+    cause:
+      "`nextly plugins add` was run with no one at a terminal to approve the plan, or with `--json`, and without `--yes`, so it changed nothing.",
+  },
+  PLUGIN_HAS_INSTALL_SCRIPT: {
+    cause:
+      "A plugin's own package declares an install script (`preinstall`, `install` or `postinstall`). `nextly plugins add` never runs a plugin's own scripts, so it refuses the plugin before installing anything.",
+  },
+  PLUGIN_DECLARATION_DISAGREES: {
+    cause:
+      "Once installed, a plugin's own definition says something its declaration in package.json does not, so `nextly plugins add` put every project file back and refused it.",
+  },
+  PLUGIN_ADD_FAILED: {
+    cause:
+      "A step of `nextly plugins add` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile.",
   },
   PLUGIN_DECLARATION_INVALID: {
     cause:
@@ -1142,12 +1161,72 @@ export function pluginAddOnSite(site: string): CliError {
   });
 }
 
-/** `--json` given to add without `--plan` or `--dry-run`: it reads the plan and changes nothing. */
-export function pluginAddJsonNeedsPlan(given: string): CliError {
-  return new CliError("PLUGIN_ADD_JSON_NEEDS_PLAN", {
-    what: "`nextly plugins add --json` gives the plan and changes nothing, so it needs `--plan`.",
-    why: "With `--json` the command writes one document, and adding the plugin starts a package manager whose output would mix with it. Nothing was changed.",
-    next: `Run \`nextly plugins add ${given} --plan --json\` to read the plan, then \`nextly plugins add ${given}\` without \`--json\` to add it.`,
+/**
+ * The plan needs an approval nobody gave: no terminal to ask at, or `--json`,
+ * and no `--yes`. `command` is the one that applies it.
+ */
+export function pluginAddNeedsApproval(
+  name: string,
+  command: string,
+  reason: "no-terminal" | "json"
+): CliError {
+  return new CliError("PLUGIN_ADD_NEEDS_APPROVAL", {
+    what: `The plan to add ${name} was not applied: nobody approved it.`,
+    why: `${
+      reason === "json"
+        ? "With `--json` the command asks nothing."
+        : "There is no terminal to ask at."
+    } Adding a plugin installs code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.`,
+    next: `Read the plan above, then run \`${command}\` to apply it.`,
+  });
+}
+
+/** The plugin's own package declares install scripts, which are never run. */
+export function pluginHasInstallScript(
+  name: string,
+  version: string | undefined,
+  scripts: readonly string[]
+): CliError {
+  const named = scripts.map(script => `\`${script}\``).join(", ");
+  return new CliError("PLUGIN_HAS_INSTALL_SCRIPT", {
+    what: `${withVersion(name, version)} declares an install script (${named}).`,
+    why: "Nextly never runs a plugin's own install scripts: what a plugin needs is declared in its package.json and applied by `nextly plugins add`, with a plan first and a way back. Nothing was installed or changed.",
+    next: "Ask the plugin's author to remove the script and declare what it sets up instead; if it is your own plugin, remove it, then run the command again.",
+  });
+}
+
+/** The installed plugin's definition disagrees with its declaration, each difference named. */
+export function pluginDeclarationDisagrees(
+  name: string,
+  differences: readonly string[]
+): CliError {
+  return new CliError("PLUGIN_DECLARATION_DISAGREES", {
+    what: `The declaration of ${name} does not match the plugin's own definition.`,
+    why: `${differences.join(" ")} The plan was made from the declaration, so the plugin was not added. Every project file was put back.`,
+    next: "Tell the plugin's author: its own test suite can run `checkPluginPackageDeclaration` from `@nextlyhq/plugin-sdk` to find the same differences. If it is your own plugin, make the two agree, then run the command again.",
+  });
+}
+
+/** A step of the apply failed: the files were put back, and the step and its reason named. */
+export function pluginAddFailed(args: {
+  name: string;
+  step: string;
+  reason: string;
+  restored: readonly string[];
+  reinstalled: boolean;
+}): CliError {
+  const put =
+    args.restored.length === 0
+      ? "No project file had changed."
+      : `Put back as they were: ${args.restored.join(", ")}.`;
+  return new CliError("PLUGIN_ADD_FAILED", {
+    what: `Adding ${args.name} failed at its ${args.step} step.`,
+    why: `${closed(args.reason)} ${put}${
+      args.reinstalled
+        ? " node_modules was installed again from the restored lockfile."
+        : ""
+    }`,
+    next: "Fix what the reason names, then run the command again.",
   });
 }
 
