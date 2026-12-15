@@ -1,6 +1,7 @@
 /*
- * The Colours tab's usage filter: "All", "Unused" and "Used on this page" as
- * pills above the list, the chosen one filled. Each pill is a 24px target.
+ * The usage filter of the Colors and the Styles tab: "All", "Unused" and
+ * "Used on this page" as pills above the list, the chosen one filled, and the
+ * Styles tab's "Locked", filled while it is on. Each pill is a 24px target.
  */
 .nx-usage-filter {
   display: flex;
@@ -32,7 +33,8 @@
   color: var(--nx-foreground);
 }
 
-.nx-usage-filter__choice[aria-checked="true"] {
+.nx-usage-filter__choice[aria-checked="true"],
+.nx-usage-filter__choice[aria-pressed="true"] {
   border-color: var(--nx-foreground);
   background: var(--nx-foreground);
   color: var(--nx-background);
@@ -42,6 +44,11 @@
 .nx-colour-cleanup__open:focus-visible {
   outline: 2px solid var(--nx-ring);
   outline-offset: 1px;
+}
+
+/* How many rows a choice lists. */
+.nx-usage-filter__count {
+  font-variant-numeric: tabular-nums;
 }
 
 .nx-usage-filter__note {

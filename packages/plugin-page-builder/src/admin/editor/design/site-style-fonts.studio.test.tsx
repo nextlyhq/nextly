@@ -198,7 +198,7 @@ describe("the Fonts screen in the Variables studio", () => {
       await Promise.resolve();
     });
     // Its variable may be used somewhere, so it isn't called unused either.
-    expect(within(loraRow()).getByText("Not counted yet")).toBeTruthy();
+    expect(within(loraRow()).getByText("Still checking")).toBeTruthy();
   });
 
   it("says on the screen when a save of the studio's variables failed", async () => {

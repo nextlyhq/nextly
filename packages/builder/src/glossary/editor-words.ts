@@ -265,6 +265,63 @@ export const DESIGN_ORDER_WORDS = {
   noSpacingSteps: "No spacing steps yet.",
 } as const;
 
+/**
+ * The form every "+ Add …" of the Design panel opens: what it is titled, what
+ * its button says, the name it suggests, and what it says while it can't add.
+ */
+export const DESIGN_ADD_WORDS = {
+  name: "Name",
+  value: "Value",
+  size: "Size",
+  lineHeight: "Line height",
+  cancel: "Cancel",
+  another: "Add another",
+  added: (name: string): string => `${name} added`,
+  addedTo: (name: string, group: string): string => `${name} added to ${group}`,
+  /** A value the form has none of yet. */
+  noValue: "Type a value first.",
+  /** A field left showing a value that can't be used. */
+  markedValue: "Correct the marked value first.",
+  noFont: "Choose a font first.",
+  chooseFont: "Choose a font",
+  groupNeedsName: "Type a name for the group first.",
+  groupTaken: (name: string): string =>
+    `Another group is already called "${name}".`,
+  forms: {
+    colour: { title: "New color", add: "Add color", example: "Accent" },
+    "type size": {
+      title: "New type size",
+      add: "Add type size",
+      example: "Large",
+    },
+    spacing: { title: "New spacing", add: "Add spacing", example: "Gutter" },
+    radius: { title: "New radius", add: "Add radius", example: "Pill" },
+    shadow: { title: "New shadow", add: "Add shadow", example: "Soft" },
+    dimension: { title: "New size", add: "Add size", example: "Sidebar" },
+    number: { title: "New number", add: "Add number", example: "Columns" },
+    duration: { title: "New duration", add: "Add duration", example: "Quick" },
+    custom: {
+      title: "New custom value",
+      add: "Add custom value",
+      example: "Page grid",
+    },
+    // A font goes by its own family's name, so its form asks for none.
+    fontFamily: { title: "New font", add: "Add font", example: "" },
+    fontWeight: {
+      title: "New font weight",
+      add: "Add font weight",
+      example: "Strong",
+    },
+    group: { title: "New group", add: "Add group", example: "Accent" },
+    "text style": {
+      title: "New text style",
+      add: "Add text style",
+      example: "Intro",
+    },
+  },
+  example: (name: string): string => `For example, ${name}`,
+} as const;
+
 /** Several colours chosen on the Colors tab, and the bar that acts on them. */
 export const COLOUR_SELECTION_WORDS = {
   region: "Selected colors",
@@ -317,6 +374,27 @@ export const CONTRAST_DETAIL_WORDS: Readonly<Record<ContrastLevel, string>> = {
     "Meets AA for large text only (3:1 and up). Body text needs 4.5:1.",
   fail: "Below AA, even for large text, which needs 3:1.",
 };
+
+/**
+ * A new colour's contrast badge: the pair it checked, then a short verdict
+ * per mode. `large` and `low` are cut short to fit the badge, and their
+ * `Rest` is said after them by a screen reader, so both hear the whole words
+ * the table uses.
+ */
+export const CONTRAST_BADGE_WORDS = {
+  contrast: "Contrast",
+  onBackground: "Text on Page background",
+  underText: "Text on this color",
+  light: "Light",
+  dark: "Dark",
+  pass: "AA ✓",
+  large: "Large",
+  largeRest: " text only",
+  low: "Low",
+  lowRest: " contrast",
+  unmeasured: "Can't be measured",
+  close: "Close",
+} as const;
 
 /**
  * The note under a colour written as a value rather than through a variable:
@@ -719,9 +797,9 @@ export function fontRoleNamed(
 
 /**
  * The starter spacing steps and corner sizes a new site starts with: the
- * empty Radius group's one-click add for a site that has none, the import
- * preview's offer to drop them while they are unchanged and unused, and how
- * a corner large enough to round any block reads.
+ * empty Radius group's add for a site that has none, the import preview's
+ * offer to drop them while they are unchanged and unused, and how a corner
+ * large enough to round any block reads.
  */
 export const STARTER_VALUE_WORDS = {
   add: "Add the starter spacing and radius",
@@ -729,6 +807,10 @@ export const STARTER_VALUE_WORDS = {
   removeOnImportNote:
     "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
   startersHeading: "Starter values",
+  // Before they are added: what is left out, and the two ways on.
+  skipped: "Already on this site, left as they are",
+  cancel: "Cancel",
+  addCount: (n: number): string => `Add ${String(n)} value${plural(n)}`,
   pill: "pill",
 } as const;
 

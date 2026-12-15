@@ -80,7 +80,6 @@ function access(complete = true): VariablesAccess {
     usage: async ids => ({
       whole: complete,
       counting: !complete,
-      mayCount: false,
       variables: new Map(
         ids.map(id => [id, reach(id === "color.used" ? 1 : 0, complete)])
       ),
@@ -229,11 +228,47 @@ describe("Clean up unused…", () => {
       await screen.findByRole("button", { name: "Clean up unused…" })
     );
     const dialog = await screen.findByRole("dialog");
-    expect(await within(dialog).findByText("Counting usage…")).toBeDefined();
+    expect(await within(dialog).findByText("Still checking")).toBeDefined();
     expect(within(dialog).queryAllByRole("checkbox")).toHaveLength(0);
     expect(
       within(dialog).getByRole("button", { name: "Remove colors" })
     ).toHaveProperty("disabled", true);
+  });
+
+  it("removes nothing from a list still being checked, even the colours already shown unused", async () => {
+    // Spare's count is whole; Extra's is still under way. A press now would
+    // clean up half of what it names.
+    const whole = access();
+    const usage: VariablesAccess = {
+      ...whole,
+      usage: async (ids, signal) => {
+        const read = await whole.usage(ids, signal);
+        return {
+          ...read,
+          whole: false,
+          counting: true,
+          variables: new Map([
+            ...read.variables,
+            ["color.extra", reach(0, false)] as const,
+          ]),
+        };
+      },
+    };
+    const onCleanUp = vi.fn<CleanUp>(async ids => done(ids));
+    render(<Panel onCleanUp={onCleanUp} usage={usage} />);
+    const dialog = await openCleanUp();
+    expect(
+      within(dialog)
+        .getAllByRole("checkbox")
+        .map(box => box.getAttribute("aria-label"))
+    ).toEqual(["Spare"]);
+    expect(within(dialog).getByText("Still checking")).toBeDefined();
+    const remove = within(dialog).getByRole("button", {
+      name: "Remove 1 color",
+    });
+    expect(remove).toHaveProperty("disabled", true);
+    fireEvent.click(remove);
+    expect(onCleanUp).not.toHaveBeenCalled();
   });
 
   describe("on a site some of whose pages no count can cover", () => {
@@ -267,7 +302,7 @@ describe("Clean up unused…", () => {
           .getAllByRole("checkbox")
           .map(box => box.getAttribute("aria-label"))
       ).toEqual(["Spare"]);
-      expect(within(dialog).queryByText("Counting usage…")).toBeNull();
+      expect(within(dialog).queryByText("Still checking")).toBeNull();
       // The site's own colours no counted page uses, asked about together.
       expect(uncounted).toHaveBeenCalledTimes(1);
       expect([...(uncounted.mock.calls[0]?.[0] ?? [])].sort()).toEqual([
@@ -288,7 +323,7 @@ describe("Clean up unused…", () => {
       );
       const dialog = await screen.findByRole("dialog");
       expect(await within(dialog).findByText(UNSAFE)).toBeDefined();
-      expect(within(dialog).queryByText("Counting usage…")).toBeNull();
+      expect(within(dialog).queryByText("Still checking")).toBeNull();
       expect(within(dialog).queryAllByRole("checkbox")).toHaveLength(0);
       expect(
         within(dialog).getByRole("button", { name: "Remove colors" })
@@ -343,7 +378,7 @@ describe("Clean up unused…", () => {
       );
       const dialog = await screen.findByRole("dialog");
       expect(await within(dialog).findByText(UNSAFE)).toBeDefined();
-      expect(within(dialog).queryByText("Counting usage…")).toBeNull();
+      expect(within(dialog).queryByText("Still checking")).toBeNull();
     });
   });
 
@@ -353,7 +388,6 @@ describe("Clean up unused…", () => {
       usage: async ids => ({
         whole: true,
         counting: false,
-        mayCount: false,
         variables: new Map(ids.map(id => [id, reach(1)])),
       }),
     };
