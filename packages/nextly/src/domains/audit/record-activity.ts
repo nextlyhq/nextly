@@ -42,8 +42,9 @@ import {
 } from "./system-run";
 
 /**
- * What an entry's or a Single's row may say about its save, and, for a
- * review of its translation, which review it was (`translation`).
+ * What an entry's or a Single's row may say about its save; for a review of
+ * its translation, which review it was (`translation`); and for an entry
+ * removed from the trash for good, how it left (`trash`: `emptied`).
  */
 const CONTENT_ROW_FACTS = [
   "changedFields",
@@ -52,6 +53,7 @@ const CONTENT_ROW_FACTS = [
   "locales",
   "shared",
   "translation",
+  "trash",
 ] as const;
 
 /**
@@ -162,7 +164,22 @@ export interface RecordMutationActivityInput {
   actor?: RequestActor | null;
   /** What the write did to whether the entry is live, from a path that can publish. */
   publication?: PublicationFacts;
+  /**
+   * A delete that removed the entry from the trash for good: `emptied`. The
+   * row keeps it as its `trash` fact, so it reads apart from the delete that
+   * moved the entry into the trash.
+   */
+  trash?: TrashRemoval;
+  /**
+   * The heading to record where the write holds no document to head it
+   * from: an entry removed from the trash, by the label the trash kept.
+   * Absent, the heading is taken from `data`.
+   */
+  title?: string;
 }
+
+/** How an entry left the trash for good, as its delete's row says it. */
+export type TrashRemoval = "emptied";
 
 /**
  * The per-collection presentation facts an entry needs, derived from config.
@@ -422,6 +439,19 @@ function rowMetadata(
 }
 
 /**
+ * A row's metadata with how its entry left the trash, where it did: the one
+ * fact a removal adds to a delete's row. `undefined` when there is nothing to
+ * say.
+ */
+function withTrashRemoval(
+  metadata: Record<string, unknown> | undefined,
+  trash: TrashRemoval | undefined
+): Record<string, unknown> | undefined {
+  if (trash === undefined) return metadata;
+  return { ...metadata, trash };
+}
+
+/**
  * What a row says about publishing: that the write published, and whether its
  * request also edited the document, which makes it a save too. `undefined`
  * for a write that published nothing.
@@ -482,7 +512,7 @@ export async function recordMutationActivity(
 
   const metadata = contentRowFacts(
     "collection",
-    rowMetadata({ ...input, kind: "collection" })
+    withTrashRemoval(rowMetadata({ ...input, kind: "collection" }), input.trash)
   );
   // No name or email is passed: the write resolves both from the account under
   // the same lock that decides whether it still exists. The alternative — the
@@ -503,7 +533,7 @@ export async function recordMutationActivity(
     subjectKind: "collection" as const,
     ...(input.entryId !== undefined ? { entryId: input.entryId } : {}),
     ...(() => {
-      const heading = feedHeading(input.collection, input.data);
+      const heading = input.title ?? feedHeading(input.collection, input.data);
       return heading !== undefined ? { entryTitle: heading } : {};
     })(),
     ...(metadata !== undefined ? { metadata } : {}),
