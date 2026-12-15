@@ -480,8 +480,10 @@ function describeColumn(
   const notNull = deletion.madeNotNull === true;
   const what = `column ${deletion.table}.${deletion.column}${notNull ? " made NOT NULL" : ""}`;
   if (deletion.count === undefined) return what;
+  // The NULLs are counted before the run, so an earlier statement of it that fills them leaves
+  // fewer by the time the column is made NOT NULL: the count says when it was read.
   return notNull
-    ? `${what} (${plural(deletion.count, "NULL value", "NULL values")})`
+    ? `${what} (${plural(deletion.count, "NULL value", "NULL values")} before the run)`
     : `${what} (${plural(deletion.count, "non-empty value", "non-empty values")})`;
 }
 

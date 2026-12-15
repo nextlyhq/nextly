@@ -42,6 +42,7 @@ import {
   clearCachedSnapshot,
   clearLiveSnapshots,
 } from "../../../init/schema-snapshot-cache";
+import { computeMigrationHash } from "../../../domains/schema/migrate-create/snapshot-io";
 import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
 import {
   createTestNextly,
@@ -200,13 +201,21 @@ async function migrateCreate(config: unknown, name: string): Promise<string> {
  * said before it.
  */
 async function migrate(
-  config: unknown
+  config: unknown,
+  consent?: string
 ): Promise<{ refused: boolean; said: string }> {
   loaded.config = config;
   const { context, said } = command();
   setNonInteractive(true);
   try {
-    await runMigrate({ cwd: dir, throwOnFailure: true }, context);
+    await runMigrate(
+      {
+        cwd: dir,
+        throwOnFailure: true,
+        ...(consent === undefined ? {} : { acceptDataLoss: consent }),
+      },
+      context
+    );
     return { refused: false, said: said.join("\n") };
   } catch (error) {
     said.push(formatCliError(toCliError(error)));
@@ -219,19 +228,10 @@ async function migrate(
 /**
  * What a development start does before any migration runs: the schema of
  * `config` applied to the database itself (`nextly db:sync`, the same
- * apply), with nobody to ask.
- *
- * On MySQL a plugin's tables, the Page Builder's among them, are applied by
- * comparing the live columns with the desired ones, which moves the slug to
- * the exact collation as well; a collection's own table is applied from its
- * fields' changes, and here only its nullability changed. The slug is moved
- * the way a plugin table's start moves it, so the file meets the column a
- * development start leaves a Page Builder slug in: exact and nullable.
+ * apply), with nobody to ask. On MySQL it leaves the slug exact and
+ * nullable, as it leaves a Page Builder slug.
  */
-async function developmentStart(
-  dialect: TestDialect,
-  config: unknown
-): Promise<void> {
+async function developmentStart(config: unknown): Promise<void> {
   loaded.config = config;
   clearCachedSnapshot();
   clearLiveSnapshots();
@@ -249,11 +249,6 @@ async function developmentStart(
     setNonInteractive(false);
   }
   expect(failed, said.join("\n")).toBeUndefined();
-  if (dialect === "mysql") {
-    await instance!.adapter.executeQuery(
-      `ALTER TABLE \`${TABLE}\` MODIFY COLUMN \`slug\` varchar(255) COLLATE utf8mb4_0900_bin NULL`
-    );
-  }
 }
 
 const q = (dialect: TestDialect, name: string): string =>
@@ -401,7 +396,7 @@ describe.each(getConfiguredTestDialects())(
       // The order a project upgraded and started in development meets: the
       // start applies the new schema, an entry is saved without a slug, and
       // only then are the migration written and run.
-      await developmentStart(dialect, items(false));
+      await developmentStart(items(false));
       // The premise: the start left the slug as the upgrade will.
       expect(await slugColumn(dialect)).toEqual(upgraded);
       await insert(dialect, [{ id: "r3", slug: null }]);
@@ -417,5 +412,56 @@ describe.each(getConfiguredTestDialects())(
         r3: null,
       });
     });
+
+    it.runIf(dialect === "mysql")(
+      "a file an earlier release wrote, restating NOT NULL over a NULL a development start let in: consent is asked for the NULLs, and given, nothing runs",
+      async () => {
+        await developmentStart(items(false));
+        await insert(dialect, [{ id: "r3", slug: null }]);
+        const file = await migrateCreate(items(false), "upgrade");
+
+        // The collation step as 0.0.2-alpha.90 wrote it, the column's old NOT NULL restated, with
+        // the checksum its snapshot recorded then.
+        const sqlPath = join(dir, "migrations", file);
+        const written = readFileSync(sqlPath, "utf8");
+        const relaxed = `ALTER TABLE \`${TABLE}\` MODIFY COLUMN \`slug\` varchar(255) COLLATE utf8mb4_0900_bin;`;
+        expect(written).toContain(relaxed);
+        const earlier = written.replace(
+          relaxed,
+          relaxed.replace(";", " NOT NULL;")
+        );
+        writeFileSync(sqlPath, earlier);
+        const snapshotPath = join(
+          dir,
+          "migrations",
+          "meta",
+          file.replace(/\.sql$/, ".snapshot.json")
+        );
+        const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as {
+          migrationHash: string;
+        };
+        snapshot.migrationHash = computeMigrationHash(earlier);
+        writeFileSync(snapshotPath, JSON.stringify(snapshot, null, 2));
+
+        // Named for what it puts at stake, the column's NULLs, and not as the column deleted.
+        const unconsented = await migrate(items(false));
+        expect(unconsented.refused, unconsented.said).toBe(true);
+        expect(unconsented.said).toContain("DATA_LOSS_CONSENT_REQUIRED");
+        expect(unconsented.said).toContain(
+          `- column ${TABLE}.slug made NOT NULL`
+        );
+
+        // Given, the NULL row stops the run before any statement: no server blanks it.
+        const consented = await migrate(items(false), `${TABLE}.slug`);
+        expect(consented.refused, consented.said).toBe(true);
+        expect(consented.said).toContain("REQUIRED_COLUMN_HAS_NULLS");
+        expect(await slugColumn(dialect)).toEqual(upgraded);
+        expect(await slugs(dialect)).toEqual({
+          r1: "about",
+          r2: "café",
+          r3: null,
+        });
+      }
+    );
   }
 );
