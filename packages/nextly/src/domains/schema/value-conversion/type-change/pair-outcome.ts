@@ -307,8 +307,9 @@ function markOfValue(
 }
 
 /**
- * `value` as a container's JSON would hold it, which its old field reads back as it (`itemOf`); none
- * for a value JSON does not hold as written: no value, an infinity, or a number beyond a double.
+ * `value` as a container's JSON would hold it, which its old field reads back (`itemOf`). A number is
+ * held as the nearest double, so one written with more digits than a double keeps is judged rounded,
+ * as its JSON reads it. None for what JSON does not hold: no value, or an infinity.
  */
 function asHeldInJson(value: OldValue): unknown {
   switch (value.kind) {
