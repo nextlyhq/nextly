@@ -46,8 +46,8 @@ vi.mock("@admin/services/cliSignInApi", () => ({
   },
 }));
 
-import CliSignInPage from "../cli-sign-in";
-import CliSignInCodePage from "../cli-sign-in-code";
+import CliSignInPage from "../index";
+import CliSignInCodePage from "../code";
 
 const asking: CliSignInDetails = {
   flow: "browser",

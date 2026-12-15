@@ -27,7 +27,7 @@ import {
   CliSignInDecision,
   CliSignInFrame,
   type CliSignInPageState,
-} from "./cli-sign-in-details";
+} from "./details";
 
 interface CliSignInCodePageProps {
   searchParams?: Record<string, string | string[] | undefined>;
