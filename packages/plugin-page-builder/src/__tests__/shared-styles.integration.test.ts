@@ -735,6 +735,38 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    it("removes an unused style on a site with no scheduler, counting the pages first, and keeps a used one", async () => {
+      // No `tick`: only the removal itself can count the page.
+      const { t } = await boot();
+      await t.nextly.create({
+        collection: "pages",
+        data: { title: "Gated", slug: "gated", content: gatedUse("c-hero") },
+        overrideAccess: true,
+      });
+      const designer = await holding(t, ...DESIGN);
+      const usage = () =>
+        call("GET", `${route("usage")}?id=c-hero`, designer).then(
+          answer => answer.body
+        );
+      // CONTROL: nothing has counted the page yet.
+      expect(await usage()).toMatchObject({ whole: false, counting: true });
+
+      const unused = await call("POST", route("remove"), designer, {
+        ids: ["c-spare"],
+      });
+      expect(unused.status).toBe(200);
+      expect(await usage()).toMatchObject({ whole: true });
+
+      const used = await call("POST", route("remove"), designer, {
+        ids: ["c-hero"],
+      });
+      expect(used.status).toBe(400);
+      expect((await stored(t)).map(entry => entry.id)).toEqual([
+        "c-card",
+        "c-hero",
+      ]);
+    });
+
     it("names where a used style is in its removal's refusal, only as far as the caller may read", async () => {
       const { t, tick } = await boot();
       for (const [title, slug] of [

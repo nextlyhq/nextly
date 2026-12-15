@@ -231,3 +231,24 @@ export async function revealGapAdd(page: Page, add: Locator): Promise<void> {
 export function topBar(page: Page) {
   return page.locator('header[aria-label="Editor actions"]');
 }
+
+/**
+ * Open a section of the right panel's shown tab by its heading, unless it is
+ * open already. Only a tab's first section opens by itself: a section that
+ * holds values says so on its heading and stays closed until it is opened.
+ */
+export async function openPanelSection(
+  page: Page,
+  tab: "Content" | "Style" | "Advanced",
+  section: string
+): Promise<void> {
+  const heading = page
+    .getByRole("tabpanel", { name: tab })
+    .getByRole("button", {
+      name: new RegExp(`^${section}(\\s?has changes)?$`),
+    });
+  if ((await heading.getAttribute("aria-expanded")) !== "true") {
+    await heading.click();
+  }
+  await expect(heading).toHaveAttribute("aria-expanded", "true");
+}

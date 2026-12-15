@@ -76,6 +76,7 @@ import { IconChoiceField } from "./icon-choice-field";
 import { InheritedValue, useUnsetHint } from "./inherited-value";
 import { useLabelScrub } from "./label-scrub";
 import { SectionHeld } from "./section-held";
+import { InFieldSource, ValueWithSource } from "./source-tag";
 import {
   alignmentGroupFor,
   drawsIcons,
@@ -189,7 +190,10 @@ function SelectField({
           aria-describedby={described}
           aria-invalid={describedBy === undefined ? undefined : true}
         >
-          <SelectValue placeholder={hint} />
+          {/* Where an inherited value comes from, after it in the box. */}
+          <ValueWithSource>
+            <SelectValue placeholder={hint} />
+          </ValueWithSource>
         </SelectTrigger>
         <SelectContent>
           {/* In words, the CSS spelling in the tooltip; see style-keyword-labels. */}
@@ -279,6 +283,8 @@ function FoldedField({
           describedBy={describedBy}
           onCommit={onCommit}
         />
+        {/* Where an inherited value comes from, after it in the box. */}
+        <InFieldSource />
         <VariableChoice
           leaf={leaf}
           tokens={tokens}
@@ -362,7 +368,10 @@ function OptionSelect({
           aria-describedby={described}
           aria-invalid={describedBy === undefined ? undefined : true}
         >
-          <SelectValue placeholder={hint} />
+          {/* Where an inherited value comes from, after it in the box. */}
+          <ValueWithSource>
+            <SelectValue placeholder={hint} />
+          </ValueWithSource>
         </SelectTrigger>
         <SelectContent>
           <VariableSelectItems offered={variables} before />

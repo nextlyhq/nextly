@@ -24,11 +24,13 @@ import { EDITOR_WORDS } from "./editor-words";
  * How a variable's usage reads where the count is a floor: while the site's
  * pages are still being counted, or for good where some pages no count can
  * cover (a blocks field the usage index cannot address, or a page too large
- * to read whole). "Yet" only while counting goes on.
+ * to read whole). "Still checking" only while counting goes on.
  */
 export const USAGE_COUNT_WORDS = {
-  notCountedYet: "Not counted yet",
-  someNotCountedYet: "Some pages aren't counted yet.",
+  // Said of a count under way with nothing found so far: never "0", which
+  // reads as unused.
+  stillChecking: "Still checking",
+  stillCheckingOthers: "Still checking the other pages.",
   someCannotBeCounted: "Some pages can't be counted.",
   noUseFound: "No use found in the pages that can be counted",
   // The Colours tab's clean-up and its Unused filter, where the pages no
@@ -36,6 +38,19 @@ export const USAGE_COUNT_WORDS = {
   unusedNotListable:
     "Some pages can't be counted, so unused colors can't be listed safely.",
 } as const;
+
+/**
+ * Which rows the Design panel's Colors and Styles tabs list, by what uses
+ * them: the filter above each list.
+ */
+export const USAGE_FILTER_WORDS = {
+  all: "All",
+  unused: "Unused",
+  page: "Used on this page",
+} as const;
+
+/** A choice of the usage filter. */
+export type UsageFilter = keyof typeof USAGE_FILTER_WORDS;
 
 /** The space between a container's blocks, and how they spread. */
 export const GAP_WORDS = {

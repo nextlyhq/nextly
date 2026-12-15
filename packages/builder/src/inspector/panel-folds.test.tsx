@@ -45,39 +45,18 @@ import type { PreferenceStore } from "../shell-state";
 
 describe("whether a section is open", () => {
   const nothing = {};
-  it("opens the tab's first section and one holding a value, and closes the rest", () => {
-    expect(
-      sectionOpens(nothing, "style", "Layout", {
-        holdsValue: false,
-        first: true,
-      })
-    ).toBe(true);
-    expect(
-      sectionOpens(nothing, "style", "Spacing", {
-        holdsValue: true,
-        first: false,
-      })
-    ).toBe(true);
-    expect(
-      sectionOpens(nothing, "style", "Effects", {
-        holdsValue: false,
-        first: false,
-      })
-    ).toBe(false);
+  it("opens the tab's first section and closes the rest, holding a value or not", () => {
+    expect(sectionOpens(nothing, "style", "Layout", true)).toBe(true);
+    expect(sectionOpens(nothing, "style", "Effects", false)).toBe(false);
   });
 
   it("follows what the author left over that, per tab and section", () => {
     const folds = withSectionFold(nothing, "style", "Spacing", false);
-    expect(
-      sectionOpens(folds, "style", "Spacing", { holdsValue: true, first: true })
-    ).toBe(false);
+    expect(sectionOpens(folds, "style", "Spacing", true)).toBe(false);
+    const opened = withSectionFold(nothing, "style", "Spacing", true);
+    expect(sectionOpens(opened, "style", "Spacing", false)).toBe(true);
     // Another tab's section of the same name is its own.
-    expect(
-      sectionOpens(folds, "content", "Spacing", {
-        holdsValue: true,
-        first: false,
-      })
-    ).toBe(true);
+    expect(sectionOpens(opened, "content", "Spacing", false)).toBe(false);
   });
 
   it("follows Expand all and Collapse all for the tab, then a section folded after", () => {
@@ -88,26 +67,11 @@ describe("whether a section is open", () => {
     );
     // The tab's own entries give way to the whole tab's.
     expect(collapsed).toEqual({ "style:*": false });
-    expect(
-      sectionOpens(collapsed, "style", "Layout", {
-        holdsValue: true,
-        first: true,
-      })
-    ).toBe(false);
+    expect(sectionOpens(collapsed, "style", "Layout", true)).toBe(false);
     const reopened = withSectionFold(collapsed, "style", "Layout", true);
-    expect(
-      sectionOpens(reopened, "style", "Layout", {
-        holdsValue: false,
-        first: false,
-      })
-    ).toBe(true);
+    expect(sectionOpens(reopened, "style", "Layout", false)).toBe(true);
     // Another tab is untouched.
-    expect(
-      sectionOpens(collapsed, "advanced", "HTML", {
-        holdsValue: false,
-        first: true,
-      })
-    ).toBe(true);
+    expect(sectionOpens(collapsed, "advanced", "HTML", true)).toBe(true);
   });
 
   it("remembers at most a bounded number, dropping the oldest", () => {
@@ -172,7 +136,14 @@ const PAGE: BlockDocument = {
   kind: "page",
   nodes: [
     nodeOf("section", "core/section", {
-      styles: { base: { base: { padding: { blockStart: "40px" } } } },
+      styles: {
+        base: {
+          base: {
+            padding: { blockStart: "40px" },
+            margin: { blockEnd: "8px" },
+          },
+        },
+      },
     }),
     nodeOf("heading", "core/heading", { props: { text: "Hello" } }),
     nodeOf("button", "core/button", { props: { label: "Go" } }),
@@ -231,11 +202,44 @@ function header(name: string): HTMLElement {
 }
 
 describe("the panel's sections inside the shell", () => {
+  it("keeps a group holding values closed until the author opens it", () => {
+    render(shellWith("section", memoryStore()));
+    openTab("Style");
+    // Spacing holds the Section's padding and margin, and was never opened:
+    // holding values is no reason to open it.
+    expect(header("Spacing").getAttribute("aria-expanded")).toBe("false");
+    // CONTROL: the tab still opens on its first section, and on that alone.
+    const style = screen.getByRole("tabpanel", { name: "Style" });
+    const opened = within(style)
+      .getAllByRole("button", { expanded: true })
+      .filter(button => button.closest("[data-section]") !== null);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.closest("[data-section]")).toBe(
+      style.querySelector("[data-section]")
+    );
+  });
+
+  it("says how many values a group holds, with its dot, while it is closed", () => {
+    render(shellWith("section", memoryStore()));
+    openTab("Style");
+    const spacing = header("Spacing");
+    expect(spacing.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      spacing.querySelector(".nx-style-inspector__section-label")?.textContent
+    ).toBe("Spacing· 2 sethas changes");
+    expect(spacing.querySelector(".nx-style-inspector__dot")).not.toBe(null);
+    // A group holding nothing says nothing.
+    expect(
+      header("Layout").querySelector(".nx-style-inspector__section-count")
+    ).toBe(null);
+  });
+
   it("keeps a closed Spacing closed for the next block and after a reload", () => {
     const store = memoryStore();
     const view = render(shellWith("section", store));
     openTab("Style");
-    // Spacing holds the Section's padding, so it starts open.
+    // Opened by the author, then closed again.
+    fireEvent.click(header("Spacing"));
     expect(header("Spacing").getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(header("Spacing"));
     expect(header("Spacing").getAttribute("aria-expanded")).toBe("false");

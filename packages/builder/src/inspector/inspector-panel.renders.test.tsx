@@ -434,11 +434,7 @@ describe("what a Style section shows for the next block", () => {
     openTab("Style");
     const background = () =>
       screen.getByRole("button", { name: /^Background(has changes)?$/ });
-    // A section holding a value opens; closed by the author, it stays closed
-    // for the next block too.
-    expect(background().getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(background());
-    // The control: closed, and marked as holding values.
+    // The control: closed, though it holds a value, and marked as holding it.
     expect(background().getAttribute("aria-expanded")).toBe("false");
     expect(background().textContent).toContain("has changes");
     counted.sections.clear();

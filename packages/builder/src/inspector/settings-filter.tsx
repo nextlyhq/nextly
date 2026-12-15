@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * "Find a setting" and "Only changed" at the top of the block panel: the
+ * "Find a setting" and "Set here" at the top of the block panel: the
  * search and filter state, the row they are typed in, and what every tab asks
  * of them to draw only the settings that match.
  *
@@ -17,6 +17,7 @@ import { Search, X } from "lucide-react";
 import * as React from "react";
 
 import { isElement } from "../canvas/dom-kind";
+import { SET_HERE_WORDS } from "../glossary/editor-words";
 import type { ParentArrangement } from "../styles/plain-layout";
 
 import type { BlockFamily } from "./inspector-sections";
@@ -85,7 +86,7 @@ export function useFilterState(): FilterState {
 
 /** What the filter keeps for the selected block. */
 export interface SettingsMatch {
-  /** Whether anything is filtered: a query typed, or Only changed on. */
+  /** Whether anything is filtered: a query typed, or Set here on. */
   readonly active: boolean;
   /** The query, as typed, so a tab's opened sections follow it. */
   readonly query: string;
@@ -233,76 +234,113 @@ function useAnnouncement(match: SettingsMatch): string {
 }
 
 /**
- * The search row: "Find a setting", its clear button, and "Only changed".
- * Under the tabs, on every tab.
+ * The search row: "Find a setting", its clear button, and "Set here", which
+ * keeps only the values set on the block where it is edited. Under the tabs,
+ * on every tab.
  */
 export function SettingsSearchRow({
   field,
   end,
 }: {
   field: React.RefObject<HTMLInputElement | null>;
-  /** What ends the row, after "Only changed": the panel's options menu. */
+  /** What ends the row, after "Set here": the panel's options menu. */
   end?: React.ReactNode;
 }): React.JSX.Element {
   const { query, onlyChanged, setQuery, setOnlyChanged } = useFilterState();
   const match = useSettingsMatch();
   const announcement = useAnnouncement(match);
+  // Where "Show all settings" leaves focus once it is gone with the filter.
+  const toggle = React.useRef<HTMLButtonElement>(null);
   return (
-    <div className="nx-settings-search" role="search">
-      <div className="nx-settings-search__field">
-        <Search
-          size={14}
-          aria-hidden="true"
-          className="nx-settings-search__icon"
-        />
-        <input
-          ref={field}
-          type="search"
-          className="nx-settings-search__input"
-          aria-label="Find a setting"
-          placeholder="Find a setting"
-          autoComplete="off"
-          spellCheck={false}
-          value={query}
-          onChange={event => setQuery(event.target.value)}
-          onKeyDown={event => {
-            if (event.key !== "Escape" || query === "") return;
-            // Cleared here, and kept from the canvas, which would take
-            // Escape as leaving the block.
-            event.preventDefault();
-            event.stopPropagation();
-            setQuery("");
-          }}
-        />
-        {query === "" ? null : (
-          <button
-            type="button"
-            className="nx-settings-search__clear"
-            aria-label="Clear search"
-            onClick={() => {
+    <>
+      <div className="nx-settings-search" role="search">
+        <div className="nx-settings-search__field">
+          <Search
+            size={14}
+            aria-hidden="true"
+            className="nx-settings-search__icon"
+          />
+          <input
+            ref={field}
+            type="search"
+            className="nx-settings-search__input"
+            aria-label="Find a setting"
+            placeholder="Find a setting"
+            autoComplete="off"
+            spellCheck={false}
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key !== "Escape" || query === "") return;
+              // Cleared here, and kept from the canvas, which would take
+              // Escape as leaving the block.
+              event.preventDefault();
+              event.stopPropagation();
               setQuery("");
-              field.current?.focus();
             }}
-          >
-            <X size={14} aria-hidden="true" />
-          </button>
-        )}
+          />
+          {query === "" ? null : (
+            <button
+              type="button"
+              className="nx-settings-search__clear"
+              aria-label="Clear search"
+              onClick={() => {
+                setQuery("");
+                field.current?.focus();
+              }}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <button
+          ref={toggle}
+          type="button"
+          className="nx-settings-search__toggle"
+          aria-pressed={onlyChanged}
+          onClick={() => setOnlyChanged(!onlyChanged)}
+        >
+          {SET_HERE_WORDS.setHere}
+        </button>
+        {end}
+        {/* Polite, and a live region of its own rather than a status: the
+          panel's other status lines say what one control is doing. */}
+        <p className="nx-sr-only" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </p>
       </div>
+      <ShowAllSettings toggle={toggle} />
+    </>
+  );
+}
+
+/**
+ * The way back to every setting while "Set here" is on, under the search
+ * row on every tab: the filter hides every setting the block does not set,
+ * and an author who forgets it is on reads a panel with settings missing.
+ * Turns the filter off, and focus goes to "Set here", since the line goes
+ * with it; a typed search stays, since it has its own clear.
+ */
+function ShowAllSettings({
+  toggle,
+}: {
+  toggle: React.RefObject<HTMLButtonElement | null>;
+}): React.JSX.Element | null {
+  const { onlyChanged, setOnlyChanged } = useFilterState();
+  if (!onlyChanged) return null;
+  return (
+    <p className="nx-settings-note" data-show-all="">
       <button
         type="button"
-        className="nx-settings-search__toggle"
-        aria-pressed={onlyChanged}
-        onClick={() => setOnlyChanged(!onlyChanged)}
+        className="nx-settings-note__link"
+        onClick={() => {
+          setOnlyChanged(false);
+          toggle.current?.focus();
+        }}
       >
-        Only changed
+        {SET_HERE_WORDS.showAllSettings}
       </button>
-      {end}
-      {/* Polite, and a live region of its own rather than a status: the
-          panel's other status lines say what one control is doing. */}
-      <p className="nx-sr-only" aria-live="polite" aria-atomic="true">
-        {announcement}
-      </p>
-    </div>
+    </p>
   );
 }
 
@@ -328,7 +366,7 @@ export function FilterNote({
       <p className="nx-settings-note">
         {searching
           ? "No setting matches. Try another word."
-          : "Nothing changed on this block yet."}
+          : SET_HERE_WORDS.nothingSetHere}
       </p>
     );
   }
@@ -378,7 +416,7 @@ interface ElsewhereLink {
 }
 
 /**
- * "Also changed on Tablet (2) · Hover (1)": while Only changed is on in
+ * "Also set on Tablet (2) · Hover (1)": while Set here is on in
  * Style, where else the edited target holds values, each a link that shows
  * that device or state.
  */
@@ -419,7 +457,7 @@ export function ChangedElsewhere({
   ];
   return (
     <p className="nx-settings-note">
-      Also changed on{" "}
+      {SET_HERE_WORDS.alsoSetOn}{" "}
       {links.map((each, index) => (
         <React.Fragment key={index}>
           {index === 0 ? null : " · "}
@@ -438,7 +476,7 @@ export interface ReportedStyle {
   readonly shared: boolean;
   /**
    * The target's own styles at every state and device: a shared style's
-   * while one is edited, the block's otherwise. What "Also changed on" reads.
+   * while one is edited, the block's otherwise. What "Also set on" reads.
    */
   readonly styles: unknown;
   /** How the block's parent arranges it, which "Inside its parent" offers by. */
@@ -512,7 +550,7 @@ export function useReportStyle(
   const latest = React.useRef({ sections, styles, added, kept });
   latest.current = { sections, styles, added, kept };
   // The target's other states and devices count too: a value there changes
-  // "Also changed on" though no section shown here changes.
+  // "Also set on" though no section shown here changes.
   const signature =
     sections === undefined || !on
       ? ""

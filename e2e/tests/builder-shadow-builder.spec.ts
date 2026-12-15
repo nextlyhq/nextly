@@ -1,7 +1,8 @@
 /**
  * Shadows built with fields in the Design panel, in the browser.
  *
- * - "+ Add shadow" opens a shadow with Across, Down, Blur and Spread (each a
+ * - "+ Add shadow" opens a form that builds one, stored once it is added; its
+ *   row opens a shadow with Across, Down, Blur and Spread (each a
  *   slider beside its number), a Color with its opacity, and "Inside the
  *   block", and a preview; each field saves the stored CSS.
  * - A two-layer shadow whose colour variable is drawn at 10% saves it as a
@@ -106,7 +107,25 @@ test("a new shadow is built with fields and layers, and its preview follows a co
     await openSpacing(page);
     const panel = page.getByRole("region", { name: "Design panel" });
     await panel.getByRole("button", { name: "Add shadow" }).click();
-    const editor = page.getByRole("dialog", { name: "Edit New shadow" });
+    // The form builds it, and nothing is stored until its own "Add shadow".
+    const form = page.getByRole("dialog", { name: "New shadow" });
+    await form.getByLabel("Name", { exact: true }).fill("Glow");
+    const blur = form
+      .getByRole("group", { name: "Layer 1" })
+      .getByLabel("Blur", { exact: true });
+    await blur.fill("14");
+    await blur.press("Tab");
+    expect(await storedValue(page, "shadow.glow")).toBeUndefined();
+    await form.getByRole("button", { name: "Add shadow", exact: true }).click();
+    await expect(form).toBeHidden();
+    const row = panel.getByRole("button", { name: /^Glow,/ });
+    await expect(row).toBeFocused();
+    await expect
+      .poll(() => storedValue(page, "shadow.glow"))
+      .toBe("0 4px 14px rgba(0, 0, 0, 0.12)");
+
+    await row.click();
+    const editor = page.getByRole("dialog", { name: "Edit Glow" });
     const light = editor.getByRole("group", { name: "Light", exact: true });
     const first = light.getByRole("group", { name: "Layer 1" });
     for (const label of ["Across", "Down", "Blur", "Spread"]) {
@@ -118,7 +137,7 @@ test("a new shadow is built with fields and layers, and its preview follows a co
 
     await enter(first.getByLabel("Blur", { exact: true }), "16");
     await expect
-      .poll(() => storedValue(page, "shadow.new-shadow"))
+      .poll(() => storedValue(page, "shadow.glow"))
       .toBe("0 4px 16px rgba(0, 0, 0, 0.12)");
 
     // Coloured by a variable with a dark value: a dark preview joins.
@@ -128,7 +147,7 @@ test("a new shadow is built with fields and layers, and its preview follows a co
       .getByRole("option", { name: /^Text/ })
       .click();
     await expect
-      .poll(() => storedValue(page, "shadow.new-shadow"))
+      .poll(() => storedValue(page, "shadow.glow"))
       .toBe("0 4px 16px var(--site-color-text)");
     await expect(light.locator(".nx-shadow__card")).toHaveCount(2);
     await expect(light.locator('.nx-shadow__card[data-mode="dark"]')).toHaveCSS(
@@ -138,19 +157,19 @@ test("a new shadow is built with fields and layers, and its preview follows a co
 
     await editor.getByRole("button", { name: "+ Add layer" }).click();
     await expect
-      .poll(() => storedValue(page, "shadow.new-shadow"))
+      .poll(() => storedValue(page, "shadow.glow"))
       .toBe(
         "0 4px 16px var(--site-color-text), 0 4px 12px rgba(0, 0, 0, 0.12)"
       );
     await editor.getByRole("button", { name: "Move layer 2 up" }).click();
     await expect
-      .poll(() => storedValue(page, "shadow.new-shadow"))
+      .poll(() => storedValue(page, "shadow.glow"))
       .toBe(
         "0 4px 12px rgba(0, 0, 0, 0.12), 0 4px 16px var(--site-color-text)"
       );
     await editor.getByRole("button", { name: "Remove layer 1" }).click();
     await expect
-      .poll(() => storedValue(page, "shadow.new-shadow"))
+      .poll(() => storedValue(page, "shadow.glow"))
       .toBe("0 4px 16px var(--site-color-text)");
   } finally {
     await seed(page, before);

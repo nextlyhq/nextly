@@ -21,11 +21,11 @@ import * as React from "react";
 
 import { PASTE_COLOR_WORDS } from "../../glossary/editor-words";
 
-import { ColourAdd, type PinnedAdd } from "./colour-add";
+import type { AddedVariable, AddsHost, PinnedAdd } from "./adds-host";
+import { ColourAdd } from "./colour-add";
 import { NewGroupButton } from "./colour-group-ui";
 import { ColoursTabEnd } from "./colours-of-view";
 import type { ColoursShared } from "./paste-colours";
-import type { OnAddTo } from "./tokens-panel-open-variable";
 import type { VariableGroup } from "./tokens-studio";
 
 /** The foot, on the Colours tab only. */
@@ -119,27 +119,24 @@ function colourGroupOfFold(key: string): string | undefined {
     : undefined;
 }
 
-/** The commit key of a colour added from a group's own Add color. */
-const COLOUR_ADD_KEY = "pinned-colour-add";
+/** What a variable an add form made commits under: no row's editor. */
+const ADD_KEY = "add-form";
 
 /**
- * The view's side of the Add color form. Hands back the folds and the add
- * rows' add, each noting the group it opens or adds to, for Paste colors
- * and an import to start on; what a group's own add does: it commits the
- * colours, then notes and opens the colour's group, so focus finds its row
- * there; and what the pinned add does: the same, but the colour is opened
- * as an add row's new variable is, selected with its editor beside it,
- * since no group was known for it and its Move to group… is beside it.
+ * The view's side of the add forms. Hands back the folds, noting the group
+ * each opens, for Paste colors and an import to start on; what a group's own
+ * Add color does: it commits the colours, then notes and opens the colour's
+ * group, so focus finds its row there; what a list's own add does: the same,
+ * for a value; and what the pinned Add color does: the colour is opened,
+ * selected with its editor beside it, since no group was known for it and its
+ * Move to group… is beside it. With "Add another" the form is still open, so
+ * the pinned one's colour is only added, as a group's is.
  */
 export function usePinnedAdd<Folds extends FoldsHost>(
   hosted: Folds | undefined,
-  add: OnAddTo,
   commitFrom: (key: string) => (next: SiteTokenSet) => void,
   /** Writes an added variable and opens it, selected; see `useOpenVariable`. */
-  openAdded: (
-    made: { tokens: SiteTokenSet; at: number },
-    from: HTMLElement | null
-  ) => void,
+  openAdded: (made: AddedVariable, from: HTMLElement | null) => void,
   /**
    * The header's: the group last opened or added to, kept there so Paste
    * colors and an import start on it, and the group a paste added to.
@@ -147,15 +144,16 @@ export function usePinnedAdd<Folds extends FoldsHost>(
   colours: ColoursShared
 ): {
   readonly folds: FoldsHost | undefined;
-  readonly addTo: OnAddTo;
+  /** A list's own add of a value, opening the list kept under that fold. */
+  readonly onAddValue: AddsHost["onAddValue"];
   /** A group's own Add color. */
   readonly onAdd: (added: PinnedAdd) => void;
   /** The tab's pinned Add color. */
   readonly onPinnedAdd: (added: PinnedAdd) => void;
   /**
-   * The row a group's own Add color added last, drawn even past its list's
-   * page: added at the end of a long group, it would not mount, and focus
-   * would not find it.
+   * The row an add form added last, drawn even past its list's page: added
+   * at the end of a long list, it would not mount, and focus would not find
+   * it.
    */
   readonly added: string | null;
 } {
@@ -173,26 +171,37 @@ export function usePinnedAdd<Folds extends FoldsHost>(
     const now = latest.current.folds;
     if (now?.folded.has(key) === true) now.onFold(key, false);
   }, [pastes]);
-  // The group a colour is listed in, noted and opened, so its row is drawn.
+  // A folded list opened, so the row added to it is drawn.
+  const openList = (key: string): void => {
+    if (folds?.folded.has(key) === true) folds.onFold(key, false);
+  };
+  // The group a colour is listed in, noted and opened.
   const shown = (group: string | undefined): void => {
     if (group === undefined) return;
     setLast(group);
-    const key = colourGroupFoldKey(group);
-    if (folds?.folded.has(key) === true) folds.onFold(key, false);
+    openList(colourGroupFoldKey(group));
+  };
+  const write = (added: AddedVariable): void => {
+    const token = added.tokens.tokens[added.at];
+    commitFrom(ADD_KEY)(added.tokens);
+    if (token !== undefined) setKept(tokenIdentity(token));
+  };
+  const onAdd = (added: PinnedAdd): void => {
+    write(added);
+    shown(added.group);
   };
   return {
     folds,
-    addTo: (what, from, group) => {
-      if (group !== undefined) setLast(group);
-      add(what, from, group);
+    onAddValue: (added, fold) => {
+      write(added);
+      openList(fold);
     },
-    onAdd: added => {
-      const token = added.tokens.tokens[added.at];
-      commitFrom(COLOUR_ADD_KEY)(added.tokens);
-      if (token !== undefined) setKept(tokenIdentity(token));
-      shown(added.group);
-    },
+    onAdd,
     onPinnedAdd: added => {
+      if (added.another) {
+        onAdd(added);
+        return;
+      }
       openAdded(added, added.from);
       shown(added.group);
     },

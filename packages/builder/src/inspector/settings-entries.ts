@@ -283,7 +283,7 @@ export function advancedEntries(
   node: BlockNode | undefined,
   /**
    * Whether Advanced draws Custom CSS, for a person who may change site
-   * code: only then can a search find it or Only changed count it.
+   * code: only then can a search find it or Set here count it.
    */
   offersCustomCss = false
 ): SettingEntry[] {

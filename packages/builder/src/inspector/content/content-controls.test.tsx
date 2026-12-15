@@ -248,6 +248,29 @@ describe("what an author reads", () => {
     ).toBe("div");
   });
 
+  it("holds a chosen option's words apart from its value in the closed menu, so the words alone are cut", () => {
+    // Words and tag as one run of text: at the panel's narrowest the tag was
+    // laid out past the panel's edge, behind the field's clipped end.
+    registerWorded();
+    const document = documentOf();
+    (document.nodes[0] as BlockNode).props = { tag: "div" };
+    const { getByRole } = render(
+      <InspectorPanel editor={editorFor(document)} />
+    );
+    const closed = getByRole("combobox", { name: "HTML tag" });
+    // The whole of it is still the field's text, as a screen reader reads it.
+    expect(closed.textContent).toBe("Generic boxdiv");
+    const option = closed.querySelector(
+      '[data-slot="select-value"] > .nx-inspector__option'
+    );
+    expect(
+      option?.querySelector(":scope > .nx-inspector__option-words")?.textContent
+    ).toBe("Generic box");
+    expect(
+      option?.querySelector(":scope > .nx-inspector__option-value")?.textContent
+    ).toBe("div");
+  });
+
   it("names an option's code once, where its words already say it in other capitals", () => {
     // "Section section": a case-sensitive check printed the words and the tag.
     registerWorded();
