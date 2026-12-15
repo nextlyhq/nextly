@@ -174,8 +174,8 @@ describe("the admin entry's component registration", () => {
         .map(contribution =>
           "component" in contribution ? contribution.component : undefined
         );
-      // The Components list's tabs.
-      expect(blocks.length).toBe(1);
+      // The Components list's tabs, and its "New ▾".
+      expect(blocks.length).toBe(2);
       for (const path of blocks) {
         expect(registered[path ?? ""], path).toBeTypeOf("function");
       }

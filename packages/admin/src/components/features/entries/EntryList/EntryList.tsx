@@ -46,15 +46,15 @@ import {
 } from "@admin/hooks/queries";
 import { useCollection } from "@admin/hooks/queries/useCollections";
 import { useCan } from "@admin/hooks/useCan";
-import { useCollectionTrailRoot } from "@admin/hooks/useCollectionTrailRoot";
 import { useDefaultLanguageAsksTranslationStatus } from "@admin/hooks/useCanRequest";
+import { useCollectionTrailRoot } from "@admin/hooks/useCollectionTrailRoot";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
 import { useEntryListShortcuts } from "@admin/hooks/useKeyboardShortcuts";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import { useSearchParams } from "@admin/hooks/useSearchParams";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
-import { labelInSentence } from "@admin/lib/collection-label";
 import type { ListResponse } from "@admin/lib/api/response-types";
+import { labelInSentence } from "@admin/lib/collection-label";
 import { revsFor } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
 import {

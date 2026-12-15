@@ -11,7 +11,12 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { useForm, type FieldValues } from "react-hook-form";
+import {
+  FormProvider,
+  useForm,
+  type FieldValues,
+  type UseFormReturn,
+} from "react-hook-form";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { UseAsField } from "./UseAsField";
@@ -26,7 +31,10 @@ beforeAll(() => {
   proto.scrollIntoView = () => {};
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", "/");
+});
 
 function Form({
   area,
@@ -101,5 +109,50 @@ describe("a component's Use as", () => {
       (screen.getByRole("combobox", { name: "Use as" }) as HTMLButtonElement)
         .disabled
     ).toBe(true);
+  });
+});
+
+/** The entry form as the admin provides it, read back after the preset. */
+let form: UseFormReturn<FieldValues> | undefined;
+
+function ProvidedForm({ area }: { area: unknown }) {
+  const provided = useForm({ defaultValues: { area } });
+  form = provided;
+  return (
+    <FormProvider {...provided}>
+      <UseAsField
+        name="area"
+        control={provided.control}
+        field={{ label: "Use as" }}
+      />
+    </FormProvider>
+  );
+}
+
+describe("a new component's Use as, as the Components list's New menu asks", () => {
+  it("starts as a header where the create form's address asks for one, with nothing yet unsaved", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/admin/collections/components/create?use-as=header"
+    );
+    render(<ProvidedForm area="" />);
+    expect(form?.getValues().area).toBe("header");
+    expect(form?.formState.isDirty).toBe(false);
+    expect(screen.getByRole("combobox", { name: "Use as" }).textContent).toBe(
+      "Header"
+    );
+  });
+
+  it("keeps a value the component already has", () => {
+    window.history.replaceState(null, "", "/admin/x?use-as=header");
+    render(<ProvidedForm area="footer" />);
+    expect(form?.getValues().area).toBe("footer");
+  });
+
+  it("starts as Anywhere where the address asks for nothing it offers", () => {
+    window.history.replaceState(null, "", "/admin/x?use-as=sidebar");
+    render(<ProvidedForm area="" />);
+    expect(form?.getValues().area).toBe("");
   });
 });
