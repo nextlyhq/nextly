@@ -155,6 +155,10 @@ describe("buildInstallArgs", () => {
       "install",
       "@acme/p",
     ]);
+    expect(buildInstallArgs("bun", "@acme/p", false)).toEqual([
+      "add",
+      "@acme/p",
+    ]);
   });
 
   it("installs several packages in one run", () => {
@@ -355,6 +359,18 @@ describe("nextly plugins add", () => {
     expect(await build()).toBe(
       "nextly migrate && nextly plugins install @acme/p && next build"
     );
+  });
+
+  // A Bun project's lockfile names Bun, so the plugin lands in its lockfile
+  // rather than in a second, npm one beside it.
+  it("installs with Bun in a Bun project", async () => {
+    await rm(join(project, "pnpm-lock.yaml"));
+    await writeFile(join(project, "bun.lock"), "");
+    await installed(PLAIN);
+    expect(await add()).toBeUndefined();
+
+    // At the exact version the plan showed, as with every package manager.
+    expect(install.runs).toEqual([["bun", "add", "@acme/p@1.0.0"]]);
   });
 
   it("run again, changes no file, and installs the schema again", async () => {

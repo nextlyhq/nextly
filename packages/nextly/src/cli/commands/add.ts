@@ -44,7 +44,7 @@
  * ```
  */
 
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -132,8 +132,12 @@ import {
   type RegistryPackage,
 } from "./plugins-add/registry-read";
 import { runInstall } from "./plugins-add/run-install";
+import {
+  detectPackageManager,
+  type PackageManager,
+} from "./upgrade-packages/package-manager";
 
-export type PackageManager = "pnpm" | "yarn" | "npm";
+export type { PackageManager };
 
 export interface AddCommandOptions {
   /** Install as a dev dependency. @default false */
@@ -174,13 +178,6 @@ export interface AddOutcome {
   plan: PluginAddPlan;
 }
 
-/** Detect the project's package manager from its lockfile (defaults to npm). */
-export function detectPackageManager(cwd: string): PackageManager {
-  if (existsSync(join(cwd, "pnpm-lock.yaml"))) return "pnpm";
-  if (existsSync(join(cwd, "yarn.lock"))) return "yarn";
-  return "npm";
-}
-
 /** Build the install argv for the given package manager and packages (pure — unit-tested). */
 export function buildInstallArgs(
   pm: PackageManager,
@@ -193,6 +190,8 @@ export function buildInstallArgs(
     case "pnpm":
       return ["add", ...devFlag, ...specs];
     case "yarn":
+      return ["add", ...devFlag, ...specs];
+    case "bun":
       return ["add", ...devFlag, ...specs];
     case "npm":
       return ["install", ...devFlag, ...specs];
@@ -996,7 +995,9 @@ async function installStep(
     // read: never the bare name, which would install whatever is newest.
     .map(each => `${each.name}@${each.version}`);
   const specs = [read.install, ...companions];
-  const pm = detectPackageManager(cwd);
+  // The one detection the upgrade uses: lockfiles, Bun's included, then the
+  // manifest's packageManager field, up to the repository's root.
+  const pm = detectPackageManager(cwd).manager;
   const args = buildInstallArgs(pm, specs, options.dev ?? false);
   logger.info(`Installing ${pc.cyan(specs.join(" "))} with ${pc.yellow(pm)}…`);
   const code = await runInstall(pm, args, cwd);
