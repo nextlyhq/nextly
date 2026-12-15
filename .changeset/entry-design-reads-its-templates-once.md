@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-An entry's Design section reads less from the database on every load of the entry's screen. It finds the collection's default template and its named alternates in one query rather than one each, and it reads the entry to ask whether its template may be picked only where the collection has a default template, the one case where the picker can be offered. The page history note the header and footer carry-over leaves on each page now says "Headers and footers moved into components" rather than calling the old shared header and footer a set.
+An entry's Design section, and the entry list's Design column, read less from the database on every load. It finds the collection's default template and its named alternates in one query rather than one each, and it reads the entry to ask whether its template may be picked only where the collection has a default template, the one case where the picker can be offered. The page history note the header and footer carry-over leaves on each page now says "Headers and footers moved into components" rather than calling the old shared header and footer a set.
