@@ -12,5 +12,6 @@ export const PAGE_HISTORY_WORDS = {
   back: "Back to current draft",
   loading: "Loading this version…",
   failed: "This version couldn't be loaded.",
+  notInVersion: "This row isn't in this version.",
   cannotEdit: "You can't edit it.",
 } as const;

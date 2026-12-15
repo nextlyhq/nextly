@@ -162,6 +162,8 @@ export type DocumentViewHistoryInput = Omit<
 > & {
   /** Read the document back as the author's own change, after a restore. */
   takeOwnChange: () => Promise<void>;
+  /** The document's version (`_rev`) as the editor last read it. */
+  readVersion: string | undefined;
 };
 
 /**
@@ -903,7 +905,7 @@ function ViewHistory({
     />
   );
   if (history === undefined) return drawn;
-  const { takeOwnChange: _readBack, ...props } = history;
+  const { takeOwnChange: _readBack, readVersion: _read, ...props } = history;
   return (
     <DocumentViewHistoryProvider
       {...props}

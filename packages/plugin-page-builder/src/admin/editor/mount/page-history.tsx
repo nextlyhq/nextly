@@ -136,10 +136,14 @@ function VersionPage({
   field: VersionField;
 }): JSX.Element {
   const values = version.values;
+  // A field in a repeater's row is found by the row's id in the version, and
+  // is not there where the version holds no such row; never another row's.
   const path =
     values === undefined
       ? undefined
-      : (field.pathIn?.({ ...values }) ?? field.name);
+      : field.pathIn === undefined
+        ? field.name
+        : field.pathIn({ ...values });
   const document = useMemo(
     () =>
       documentFrom(
@@ -159,6 +163,13 @@ function VersionPage({
       </p>
     );
   }
+  if (values !== undefined && path === undefined) {
+    return (
+      <p className="nx-pb-history-version__note" role="status">
+        {PAGE_HISTORY_WORDS.notInVersion}
+      </p>
+    );
+  }
   if (values === undefined || page.styleState === "pending") {
     return (
       <p
@@ -174,6 +185,7 @@ function VersionPage({
     <div
       className="nx-pb-history-version"
       data-testid="page-history-version"
+      role="region"
       aria-label={`Version ${version.versionNo}, read-only`}
     >
       <PageMiniature
@@ -199,11 +211,14 @@ function HistoryFrame({
   history,
   details,
   page,
+  listBeside,
 }: {
   history: DocumentViewHistory | null;
   details: ReactNode;
   /** The version's page, while one is drawn in place of Details. */
   page: ReactNode;
+  /** Whether the list is drawn beside what the middle shows. */
+  listBeside: boolean;
 }): JSX.Element {
   const version = history?.version ?? null;
   return (
@@ -218,7 +233,7 @@ function HistoryFrame({
           </div>
           {page}
         </div>
-        {history?.open === true ? (
+        {listBeside ? (
           <aside
             className="nx-pb-history-frame__side"
             aria-label={PAGE_HISTORY_WORDS.history}
@@ -268,9 +283,16 @@ export function usePageHistoryView(
   const framed = useMemo(
     () =>
       content === undefined ? undefined : (
-        <HistoryFrame history={history} details={content} page={page} />
+        <HistoryFrame
+          history={history}
+          details={content}
+          page={page}
+          // The list is drawn here only while this view shows; otherwise it
+          // is in the right panel. Never both, so it has one place to be.
+          listBeside={open && (details?.shown === true || onPage)}
+        />
       ),
-    [history, content, page]
+    [history, content, page, open, details?.shown, onPage]
   );
   // The right panel's own content keeps one place in the tree whether the
   // list is drawn or not, so a block's settings are not drawn afresh.

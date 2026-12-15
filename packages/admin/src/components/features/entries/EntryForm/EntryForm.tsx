@@ -849,6 +849,7 @@ export function EntryForm({
     mayEdit,
     writesRefused: removedFromCode,
     expectOwnChange,
+    entry,
   });
   // What changing the entry needs is held with it: a recovery point and a
   // version's restore, for a reader, for a removed collection and while a

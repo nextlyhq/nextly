@@ -17,6 +17,7 @@ import {
   historyRetentionFrom,
 } from "@admin/components/features/versions/history-enabled";
 import { refreshAfterEntryChange } from "@admin/hooks/queries/entry-cache";
+import { DOCUMENT_VERSION_KEY } from "@admin/lib/document-version";
 
 import type { DocumentViewHistoryInput } from "./DocumentViewBody";
 import type { EntryFormMode } from "./useEntryForm";
@@ -41,6 +42,8 @@ export interface EntryViewHistoryFacts {
   writesRefused: boolean;
   /** The form expects the next copy read to be the author's own change. */
   expectOwnChange: () => void;
+  /** The entry as last read, whose version (`_rev`) a restore waits for. */
+  entry: Readonly<Record<string, unknown>> | null | undefined;
 }
 
 export function useEntryViewHistory(
@@ -81,5 +84,14 @@ export function useEntryViewHistory(
     mayName: facts.mayEdit,
     writesRefused: facts.writesRefused,
     takeOwnChange,
+    readVersion: versionOf(facts.entry),
   };
+}
+
+/** The version an entry was read at, where the read says. */
+function versionOf(
+  entry: Readonly<Record<string, unknown>> | null | undefined
+): string | undefined {
+  const version = entry?.[DOCUMENT_VERSION_KEY];
+  return typeof version === "string" ? version : undefined;
 }

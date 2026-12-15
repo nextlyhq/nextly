@@ -28,6 +28,7 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -223,15 +224,31 @@ function useRestoreQuestion(
   version: DocumentViewPastVersion | null,
   unsaved: () => boolean,
   restoreAsDraft: DocumentViewHistoryProviderProps["restoreAsDraft"],
-  close: () => void
+  close: () => void,
+  /**
+   * Whether a restore may run now, asked again as the author confirms: the
+   * question can be open when writes become held (a colleague's claim), and
+   * an open question must not restore past a refusal that came after it.
+   */
+  allowed: boolean
 ): RestoreQuestion {
   const [asking, setAsking] = useState<{ unsaved: boolean } | null>(null);
   const [restoring, setRestoring] = useState(false);
   const ask = useCallback(() => setAsking({ unsaved: unsaved() }), [unsaved]);
+  const allowedNow = useRef(allowed);
+  allowedNow.current = allowed;
   const dismiss = useCallback(() => setAsking(null), []);
   const run = useCallback(
     async (choice: RestoreAsDraftChoice | null) => {
       if (viewing === null || version === null) return;
+      if (!allowedNow.current) {
+        setAsking(null);
+        const refused =
+          "This document can't be changed right now, so nothing was restored.";
+        toast.error(refused);
+        announce(refused);
+        return;
+      }
       setRestoring(true);
       const outcome = await restoreAsDraft({
         versionNo: viewing.versionNo,
@@ -321,7 +338,8 @@ export function DocumentViewHistoryProvider({
     shown.version,
     unsaved,
     restoreAsDraft,
-    place.close
+    place.close,
+    mayRestore && !writesHeld
   );
   // Offered once the version is on screen: a restore is a choice made after
   // seeing what is chosen. Held, like every write, while writes are.

@@ -68,6 +68,7 @@ function setup(
         form.reset({ title: "Restored" });
         return Promise.resolve();
       },
+      readVersion: undefined,
     });
     return { form, restore };
   });
@@ -187,5 +188,52 @@ describe("restoring a version as the draft from a document view", () => {
     expect(hook.result.current.restore.withdrawn).toBe(false);
     expect(hook.result.current.restore.generation).toBe(before + 1);
     expect(hook.result.current.form.getValues("title")).toBe("Saved");
+  });
+
+  it("waits for the read of the restored version, not an earlier read landing meanwhile", async () => {
+    restoreMock.mockResolvedValue({
+      message: "",
+      restoredFrom: 3,
+      _rev: "rev-restored",
+    });
+    const hook = renderHook(
+      ({ readVersion }: { readVersion: string }) => {
+        const form = useForm<Record<string, unknown>>({
+          defaultValues: { title: "Saved" },
+        });
+        const restore = useViewVersionRestore({
+          form,
+          saveDraft: undefined,
+          versionFor: () => Promise.resolve("rev-saved"),
+          // A save's own read lands first: the form starts again from it.
+          takeOwnChange: () => {
+            form.reset({ title: "Saved" });
+            return Promise.resolve();
+          },
+          readVersion,
+        });
+        return { form, restore };
+      },
+      { initialProps: { readVersion: "rev-saved" } }
+    );
+    const before = hook.result.current.restore.generation;
+    await run(hook as never, {
+      scope,
+      versionNo: 3,
+      locale: null,
+      choice: null,
+    });
+
+    // Still away: the read that reached the form is not the restore's.
+    expect(hook.result.current.restore.withdrawn).toBe(true);
+    expect(hook.result.current.restore.generation).toBe(before);
+
+    // The restored version's read arrives: the view is drawn over it.
+    act(() => hook.result.current.form.reset({ title: "Restored" }));
+    hook.rerender({ readVersion: "rev-restored" });
+    await waitFor(() =>
+      expect(hook.result.current.restore.generation).toBe(before + 1)
+    );
+    expect(hook.result.current.restore.withdrawn).toBe(false);
   });
 });

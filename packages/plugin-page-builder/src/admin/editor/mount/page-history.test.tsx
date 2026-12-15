@@ -279,6 +279,52 @@ function Editor(): React.JSX.Element {
   );
 }
 
+describe("where the list is drawn", () => {
+  /** How many lists a render draws, the inspector's and the frame's together. */
+  function lists(shown: boolean, chosen: boolean): number {
+    sdk.history = history(chosen ? { version } : {});
+    const { result } = renderHook(() =>
+      usePageHistoryView(views(shown), field)
+    );
+    render(
+      <>
+        {result.current.inspector(<p>block settings</p>)}
+        {result.current.shell.details?.content}
+      </>
+    );
+    const count = screen.queryAllByRole("region", {
+      name: "History list",
+    }).length;
+    cleanup();
+    return count;
+  }
+
+  it.each([
+    ["Page, nothing chosen", false, false],
+    ["Page, a version chosen", false, true],
+    ["Details, nothing chosen", true, false],
+    ["Details, a version chosen", true, true],
+  ])("is drawn once, in %s", (_case, shown, chosen) => {
+    expect(lists(shown, chosen)).toBe(1);
+  });
+
+  it("says a repeater row is not in the version rather than drawing another row", () => {
+    sdk.history = history({
+      version: { ...version, values: { rows: [] } },
+    });
+    const { result } = renderHook(() =>
+      usePageHistoryView(views(false), {
+        ...field,
+        name: "rows.0.body",
+        pathIn: () => undefined,
+      })
+    );
+    render(<>{result.current.shell.details?.content}</>);
+    expect(screen.queryByTestId("version-page")).toBeNull();
+    expect(screen.getByText("This row isn't in this version.")).toBeTruthy();
+  });
+});
+
 describe("looking at a version and going back", () => {
   it("keeps the canvas mounted, with the author's unsaved work in it", () => {
     vi.stubGlobal("ResizeObserver", WideObserver);

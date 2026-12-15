@@ -9,11 +9,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   history: null as Record<string, unknown> | null,
+  details: null as { shown: boolean } | null,
   showInspector: vi.fn(),
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useDocumentViewHistory: () => state.history,
+  useDocumentDetails: () => state.details,
   DocumentHistoryPanel: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", () => ({
@@ -25,6 +27,7 @@ const { HistoryToggle } = await import("./history-toggle");
 afterEach(() => {
   cleanup();
   state.history = null;
+  state.details = null;
   state.showInspector.mockReset();
 });
 
@@ -56,6 +59,17 @@ describe("History in the page editor's bar", () => {
     expect(button.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(button);
     expect(setOpen).toHaveBeenCalledWith(false);
+    expect(state.showInspector).not.toHaveBeenCalled();
+  });
+
+  it("leaves the right panel as the author set it when opened from Details", () => {
+    const setOpen = vi.fn();
+    state.history = { offered: true, open: false, setOpen };
+    state.details = { shown: true };
+    render(<HistoryToggle />);
+
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(setOpen).toHaveBeenCalledWith(true);
     expect(state.showInspector).not.toHaveBeenCalled();
   });
 });

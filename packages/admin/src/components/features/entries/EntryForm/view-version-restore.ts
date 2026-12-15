@@ -32,6 +32,7 @@ import { useDocumentHistory } from "@admin/components/features/versions/document
 import type { RestoreAsDraftOutcome } from "@admin/components/features/versions/document-view-history";
 import type { RestoreAsDraftChoice } from "@admin/components/features/versions/RestoreAsDraftDialog";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import { DOCUMENT_VERSION_KEY } from "@admin/lib/document-version";
 import { versionApi, type VersionScope } from "@admin/services/versionApi";
 
 import { useHostedDocumentActions } from "./DocumentActionsContext";
@@ -50,6 +51,12 @@ export interface ViewVersionRestoreDeps {
     | undefined;
   /** Read the document back, as the author's own change. */
   takeOwnChange: (() => Promise<void>) | undefined;
+  /**
+   * The document's version as the editor last read it (`_rev`): the view is
+   * drawn again once the read-back of the restore's own version has reached
+   * the form, and not on an earlier read (a save's) landing meanwhile.
+   */
+  readVersion: string | undefined;
 }
 
 export interface ViewVersionRestore {
@@ -65,13 +72,30 @@ export interface ViewVersionRestore {
   }) => Promise<RestoreAsDraftOutcome>;
 }
 
+/**
+ * Whether the restored draft has reached the form: the form started again
+ * from a read, and that read is of the restore's own version, where the
+ * restore said which.
+ */
+function readBack(
+  awaiting: { before: unknown; version: string | undefined },
+  defaults: unknown,
+  readVersion: string | undefined
+): boolean {
+  if (defaults === awaiting.before) return false;
+  return awaiting.version === undefined || readVersion === awaiting.version;
+}
+
 export function useViewVersionRestore(
   deps: ViewVersionRestoreDeps
 ): ViewVersionRestore {
   const [withdrawn, setWithdrawn] = useState(false);
   const [generation, setGeneration] = useState(0);
   // The form's starting values the read-back replaces, while it is awaited.
-  const [awaiting, setAwaiting] = useState<{ before: unknown } | null>(null);
+  const [awaiting, setAwaiting] = useState<{
+    before: unknown;
+    version: string | undefined;
+  } | null>(null);
   const latest = useRef(deps);
   latest.current = deps;
   // Resolved once the view has gone, after the commit that withdrew it.
@@ -92,15 +116,16 @@ export function useViewVersionRestore(
   // The form takes the restored draft in on its own render; the view is drawn
   // again on the one after, so it reads the restored values.
   const defaults = deps.form.formState.defaultValues;
+  const { readVersion } = deps;
   useEffect(() => {
     if (awaiting === null) return;
-    if (defaults !== awaiting.before) {
+    if (readBack(awaiting, defaults, readVersion)) {
       drawAgain();
       return;
     }
     const timer = setTimeout(drawAgain, READ_BACK_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [awaiting, defaults, drawAgain]);
+  }, [awaiting, defaults, readVersion, drawAgain]);
 
   const restoreAsDraft = useCallback<ViewVersionRestore["restoreAsDraft"]>(
     async ({ scope, versionNo, locale, choice }) => {
@@ -126,9 +151,12 @@ export function useViewVersionRestore(
         setWithdrawn(true);
       });
       const { form, versionFor, takeOwnChange } = latest.current;
+      let restored: string | undefined;
       try {
         const version = await versionFor?.(locale);
-        await versionApi.restore(scope, versionNo, version);
+        restored = (await versionApi.restore(scope, versionNo, version))[
+          DOCUMENT_VERSION_KEY
+        ];
       } catch (error) {
         drawAgain();
         return {
@@ -138,7 +166,7 @@ export function useViewVersionRestore(
       }
       // Work the author chose not to keep goes, so the read-back replaces it.
       if (choice === "discard") form.reset();
-      setAwaiting({ before: form.formState.defaultValues });
+      setAwaiting({ before: form.formState.defaultValues, version: restored });
       await takeOwnChange?.();
       return { ok: true };
     },
@@ -157,7 +185,9 @@ export function useViewVersionRestore(
 export function useDocumentViewRestore(
   form: UseFormReturn<Record<string, unknown>>,
   /** How the restored draft is read back; absent, the view has no history. */
-  history: { takeOwnChange: () => Promise<void> } | undefined
+  history:
+    | { takeOwnChange: () => Promise<void>; readVersion: string | undefined }
+    | undefined
 ): ViewVersionRestore & { unsaved: () => boolean } {
   const actions = useHostedDocumentActions();
   const restore = useViewVersionRestore({
@@ -165,6 +195,7 @@ export function useDocumentViewRestore(
     saveDraft: actions.saveWithoutPublishing,
     versionFor: useDocumentHistory().versionFor,
     takeOwnChange: history?.takeOwnChange,
+    readVersion: history?.readVersion,
   });
   // Read when the restore asks, not when it was drawn.
   const dirty = useRef(actions.dirty);

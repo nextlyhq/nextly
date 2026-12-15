@@ -12,7 +12,10 @@
  * @module @nextlyhq/plugin-page-builder/admin/editor/top-bar/history-toggle
  */
 import { useShowInspector } from "@nextlyhq/builder/shell";
-import { useDocumentViewHistory } from "@nextlyhq/plugin-sdk/admin";
+import {
+  useDocumentDetails,
+  useDocumentViewHistory,
+} from "@nextlyhq/plugin-sdk/admin";
 import { Button } from "@nextlyhq/ui";
 import { History } from "lucide-react";
 import type { JSX } from "react";
@@ -21,8 +24,10 @@ import { PAGE_HISTORY_WORDS } from "../mount/page-history-words";
 
 export function HistoryToggle(): JSX.Element | null {
   const history = useDocumentViewHistory();
-  // The list opens in the right panel, so a hidden one is shown first.
+  // In Page the list opens in the right panel, so a hidden one is shown
+  // first; Details draws the list beside its fields and leaves it be.
   const showInspector = useShowInspector();
+  const inDetails = useDocumentDetails()?.shown === true;
   if (history === null || !history.offered) return null;
   const { open, setOpen } = history;
   return (
@@ -36,7 +41,7 @@ export function HistoryToggle(): JSX.Element | null {
       title={PAGE_HISTORY_WORDS.history}
       data-testid="page-history-toggle"
       onClick={() => {
-        if (!open) showInspector?.();
+        if (!open && !inDetails) showInspector?.();
         setOpen(!open);
       }}
     >

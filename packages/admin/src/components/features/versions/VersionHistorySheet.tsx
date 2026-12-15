@@ -184,6 +184,38 @@ export interface VersionHistorySheetProps {
 }
 
 /**
+ * A host moves the inline list between places of its layout (its right
+ * panel, and beside a version it draws over its canvas), which draws the
+ * list afresh in the new place. Where that left the focus nowhere, it goes
+ * to the chosen row, brought into view, so a keyboard user keeps their place
+ * in the list.
+ */
+function useFocusKeptOnMove(own: { current: HTMLElement | null }): void {
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      const lost =
+        active === null ||
+        active === document.body ||
+        active.closest("[inert]") !== null ||
+        // The region the host focuses as its view changes.
+        (active instanceof HTMLElement &&
+          active.tabIndex === -1 &&
+          own.current !== null &&
+          active.contains(own.current));
+      if (!lost) return;
+      const row = own.current?.querySelector<HTMLElement>(
+        "[aria-current='true']"
+      );
+      if (!row) return;
+      row.scrollIntoView({ block: "nearest" });
+      row.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [own]);
+}
+
+/**
  * The panel's frame where a host draws it inline: the same title and close
  * control as the sheet, as a region of the host's layout rather than a dialog.
  */
@@ -194,8 +226,11 @@ function InlinePanel({
   onClose: () => void;
   children: ReactNode;
 }): JSX.Element {
+  const own = useRef<HTMLElement | null>(null);
+  useFocusKeptOnMove(own);
   return (
     <section
+      ref={own}
       aria-labelledby="document-history-title"
       className="flex h-full min-h-0 flex-col bg-background"
       // Where the history panel is, for a check that reads it alone.
