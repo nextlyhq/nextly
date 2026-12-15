@@ -66,6 +66,8 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "plugins install",
   "plugins list",
   "plugins uninstall",
+  // Moves onto the list with `plugins add`, whose plan and apply it runs.
+  "plugins update",
   "prune",
   "repair-columns",
   "setup-token",
