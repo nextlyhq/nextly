@@ -655,48 +655,82 @@ test.describe("the block panel's rows", () => {
           await expect(tag, at).toContainText(`from ${SHARED_NAME}`);
           // The whole source in the field's accessible name.
           await expect(field, at).toHaveAccessibleName(new RegExp(SHARED_NAME));
-          const drawn = await tag.evaluate(element => {
-            const style = getComputedStyle(element);
-            const pen = document.createElement("canvas").getContext("2d")!;
-            pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-            const ink = pen.measureText("gypjq");
-            const tall = element.clientHeight;
-            // The baseline the line box puts the words on, and how far the
-            // letters reach above and below it.
-            const ascent = ink.fontBoundingBoxAscent;
-            const descent = ink.fontBoundingBoxDescent;
-            const baseline = (tall - (ascent + descent)) / 2 + ascent;
-            return {
-              cut: element.scrollWidth > element.clientWidth,
-              overflow: style.textOverflow,
-              below: tall - (baseline + ink.actualBoundingBoxDescent),
-              above:
-                baseline - pen.measureText("QAdfh").actualBoundingBoxAscent,
-            };
-          });
-          expect(drawn.cut, `${at}: too long to show whole`).toBe(true);
-          expect(drawn.overflow, at).toBe("ellipsis");
-          expect(drawn.below, `${at}: room under g and y`).toBeGreaterThan(0);
-          expect(drawn.above, `${at}: room over a capital`).toBeGreaterThan(0);
+          // In either theme: the letters of the small line whole, clear of
+          // the label's words over it.
+          for (const dark of [false, true]) {
+            await page.evaluate(on => {
+              for (const root of document.querySelectorAll(".nextly-admin")) {
+                root.classList.toggle("dark", on);
+              }
+            }, dark);
+            const drawn = await tag.evaluate(element => {
+              const pen = document.createElement("canvas").getContext("2d")!;
+              // Where a line's letters reach, from the box they are drawn in.
+              const inkOf = (of: Element) => {
+                const style = getComputedStyle(of);
+                pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+                const low = pen.measureText("gypjq");
+                const high = pen.measureText("QAdfh");
+                const box = of.getBoundingClientRect();
+                const ascent = low.fontBoundingBoxAscent;
+                const baseline =
+                  box.top +
+                  (box.height - (ascent + low.fontBoundingBoxDescent)) / 2 +
+                  ascent;
+                return {
+                  top: baseline - high.actualBoundingBoxAscent,
+                  bottom: baseline + low.actualBoundingBoxDescent,
+                };
+              };
+              const box = element.getBoundingClientRect();
+              const ink = inkOf(element);
+              const words = element
+                .closest("label")!
+                .querySelector(".nx-style-inspector__field-label-text")!;
+              return {
+                cut: element.scrollWidth > element.clientWidth,
+                overflow: getComputedStyle(element).textOverflow,
+                below: box.bottom - ink.bottom,
+                above: ink.top - box.top,
+                apart: ink.top - inkOf(words).bottom,
+              };
+            });
+            const then = `${at}, ${dark ? "dark" : "light"}`;
+            expect
+              .soft(drawn.cut, `${then}: too long to show whole`)
+              .toBe(true);
+            expect.soft(drawn.overflow, then).toBe("ellipsis");
+            expect
+              .soft(drawn.below, `${then}: room under g and y`)
+              .toBeGreaterThan(0);
+            expect
+              .soft(drawn.above, `${then}: room over a capital`)
+              .toBeGreaterThan(0);
+            expect
+              .soft(drawn.apart, `${then}: clear of the label's words`)
+              .toBeGreaterThan(0);
+          }
           await tag.hover();
-          await expect(
-            page.getByRole("tooltip").filter({ hasText: SHARED_NAME }),
-            at
-          ).toHaveCount(1);
+          await expect
+            .soft(
+              page.getByRole("tooltip").filter({ hasText: SHARED_NAME }),
+              at
+            )
+            .toHaveCount(1);
           await page.mouse.move(5, 5);
 
           const sourced = await line();
           await field.click();
           await field.pressSequentially(part);
-          await expect(tag, `${at}: typing`).toBeHidden();
-          expect(await line(), `${at}: typing`).toEqual(sourced);
+          await expect.soft(tag, `${at}: typing`).toBeHidden();
+          expect.soft(await line(), `${at}: typing`).toEqual(sourced);
           await field.fill(whole);
           await field.press("Enter");
-          await expect(tag, `${at}: set`).toHaveCount(0);
-          expect(await line(), `${at}: set here`).toEqual(sourced);
+          await expect.soft(tag, `${at}: set`).toHaveCount(0);
+          expect.soft(await line(), `${at}: set here`).toEqual(sourced);
           await row.locator('[data-action="reset"]').click();
           await expect(tag, `${at}: reset`).toBeVisible();
-          expect(await line(), `${at}: reset`).toEqual(sourced);
+          expect.soft(await line(), `${at}: reset`).toEqual(sourced);
         }
       }
     });
