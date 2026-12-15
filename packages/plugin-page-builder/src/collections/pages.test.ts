@@ -307,6 +307,8 @@ describe("a page's title is text, judged by the one title rule", () => {
       ["t".repeat(201), "Title must be 200 characters or less."],
       ["\u{1F680}".repeat(201), "Title must be 200 characters or less."],
       ["​⁠﻿", "Give the page a title."],
+      // A byte-order mark alone, which trim() drops as if it were a space.
+      ["\uFEFF", "Give the page a title."],
     ] as const;
     for (const [title, message] of cases) {
       for (const operation of ["create", "update"]) {

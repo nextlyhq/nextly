@@ -343,7 +343,10 @@ function refuseChangedTitleOutsideRule(hook: {
   const status = Object.hasOwn(data, "status")
     ? data.status
     : hook.originalData?.status;
-  if (title.trim() === "") {
+  // Empty, or spaces alone, is untitled. A byte-order mark is not a space,
+  // though trim() drops it: a title of one is judged as text that draws
+  // nothing, as a zero-width one is, on a draft too.
+  if (title.trim() === "" && !title.includes("\uFEFF")) {
     // Untitled: a draft keeps it; a published page is refused a blank one.
     if (status !== "published") return;
     throw titleRefusal(PAGE_TITLE_WORDS.needed);
