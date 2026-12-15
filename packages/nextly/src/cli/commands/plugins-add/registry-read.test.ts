@@ -160,6 +160,28 @@ describe("pluginRegistry", () => {
     });
   });
 
+  it("matches a credential's path in its own case: a token for /Private/ is not sent to /private/", async () => {
+    const project = withNpmrc(
+      [
+        "@acme:registry=https://REGISTRY.example/Private/",
+        "@other:registry=https://registry.example/private/",
+        "//registry.example/Private/:_authToken=fixture-token",
+      ].join("\n")
+    );
+    const npm = answering(404);
+    const registry = pluginRegistry({
+      env: {},
+      cwd: project,
+      home: join(tmpdir(), "nextly-no-npmrc"),
+      fetch: npm.fetch,
+    });
+    await registry.read("@acme/p");
+    await registry.read("@other/p");
+    // Compared, never printed: a failure shows true or false, not the value.
+    expect(npm.headers[0]?.authorization === "Bearer fixture-token").toBe(true);
+    expect(npm.headers[1]?.authorization === undefined).toBe(true);
+  });
+
   describe("a package inside a workspace", () => {
     /** A repository with a pnpm workspace at its root, `rootRc` its .npmrc, and a package in it. */
     function workspace(rootRc: string, packageRc?: string): string {
@@ -285,6 +307,32 @@ describe("versionToInstall", () => {
     expect(versionToInstall(two, undefined, "1.0.0")).toBe("1.0.0");
     expect(versionToInstall(two, undefined, "3.0.0")).toBeUndefined();
     expect(versionToInstall(two, "4.0.0", undefined)).toBeUndefined();
+  });
+});
+
+describe("prereleases", () => {
+  const beta = registryPackageOf({
+    name: "@acme/beta",
+    "dist-tags": { latest: "1.0.0", beta: "1.1.0-beta.1" },
+    versions: {
+      "1.0.0": { name: "@acme/beta", version: "1.0.0" },
+      "1.1.0-beta.1": { name: "@acme/beta", version: "1.1.0-beta.1" },
+    },
+  });
+
+  it("are left out of a range that names none, as npm leaves them out", () => {
+    expect(versionToInstall(beta, "^1.0.0", undefined)).toBe("1.0.0");
+    expect(newestInRange(beta, "^1.0.0")).toBe("1.0.0");
+  });
+
+  it("are taken when asked for exactly, by tag, or by a range that names one", () => {
+    expect(versionToInstall(beta, "1.1.0-beta.1", undefined)).toBe(
+      "1.1.0-beta.1"
+    );
+    expect(versionToInstall(beta, "beta", undefined)).toBe("1.1.0-beta.1");
+    expect(versionToInstall(beta, "^1.1.0-beta.0", undefined)).toBe(
+      "1.1.0-beta.1"
+    );
   });
 });
 

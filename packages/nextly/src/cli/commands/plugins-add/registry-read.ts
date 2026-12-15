@@ -205,6 +205,14 @@ function registryFor(settings: Record<string, string>, name: string): string {
   return withSlash(scoped ?? settings.registry ?? NPM_REGISTRY);
 }
 
+/** `//host/path` with its host in lower case and its path as it is. */
+function withHostInLowerCase(address: string): string {
+  const slash = address.indexOf("/", 2);
+  return slash === -1
+    ? address.toLowerCase()
+    : `${address.slice(0, slash).toLowerCase()}${address.slice(slash)}`;
+}
+
 /** The credential settings npm reads per registry, by the end of their key. */
 const CREDENTIAL_KEYS = ["_authtoken", "_auth", "username", "_password"];
 
@@ -219,18 +227,19 @@ function authorizationFor(
   settings: Record<string, string>,
   registry: string
 ): string | undefined {
-  const bare = registry.replace(/^[a-z]+:/i, "").toLowerCase();
-  // Each registry prefix's credentials, by key; keys from the environment
-  // come in lower case, so every key is read that way.
+  const bare = withHostInLowerCase(registry.replace(/^[a-z]+:/i, ""));
+  // Each registry prefix's credentials, by key. The setting's name is read in
+  // lower case (one set in the environment comes that way) and so is the
+  // host, which is never told apart by case; the path keeps its own case, so
+  // a credential for one path is never sent to another that differs only so.
   const byPrefix = new Map<string, Record<string, string>>();
   for (const [key, value] of Object.entries(settings)) {
-    const lower = key.toLowerCase();
-    const at = lower.lastIndexOf(":");
-    const name = lower.slice(at + 1);
-    if (at <= 0 || !lower.startsWith("//") || !CREDENTIAL_KEYS.includes(name)) {
+    const at = key.lastIndexOf(":");
+    const name = key.slice(at + 1).toLowerCase();
+    if (at <= 0 || !key.startsWith("//") || !CREDENTIAL_KEYS.includes(name)) {
       continue;
     }
-    const prefix = withSlash(lower.slice(0, at));
+    const prefix = withSlash(withHostInLowerCase(key.slice(0, at)));
     byPrefix.set(prefix, { ...byPrefix.get(prefix), [name]: value });
   }
   const prefix = [...byPrefix.keys()]
@@ -336,14 +345,10 @@ export function versionToInstall(
     const tagged = found.tags[wanted];
     if (tagged !== undefined) return published(tagged);
     if (valid(wanted) !== null) return published(wanted);
-    if (validRange(wanted, { includePrerelease: true }) === null) {
-      return undefined;
-    }
-    return (
-      maxSatisfying(Object.keys(found.versions), wanted, {
-        includePrerelease: true,
-      }) ?? undefined
-    );
+    if (validRange(wanted) === null) return undefined;
+    // semver's own range rule, as npm resolves one: a prerelease matches only
+    // a range that names a prerelease of the same version.
+    return maxSatisfying(Object.keys(found.versions), wanted) ?? undefined;
   }
   if (pinned !== undefined) return published(pinned);
   return published(found.tags.latest) ?? versionsNewestFirst(found)[0];
@@ -357,11 +362,8 @@ export function newestInRange(
   found: RegistryPackage,
   range: string
 ): string | undefined {
-  return (
-    maxSatisfying(Object.keys(found.versions), range, {
-      includePrerelease: true,
-    }) ?? undefined
-  );
+  // As for a range asked for: no prerelease unless the range names one.
+  return maxSatisfying(Object.keys(found.versions), range) ?? undefined;
 }
 
 /** Who published `version` of `found`, as the registry records it. */
