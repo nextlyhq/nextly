@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+
+import { pageBuilder } from "../plugin";
+
+import { BLOCKS_TYPE } from "./blocks-type";
+import { ROLE_RIGHT_DECLARATIONS, roleRightRefusal } from "./role-rights";
+
+describe("the Page Builder's page editor permissions", () => {
+  it("declares six, with these names and one-line descriptions, under one heading", () => {
+    expect(
+      ROLE_RIGHT_DECLARATIONS.map(({ action, resource, label, group }) => ({
+        slug: `${action}-${resource}`,
+        label,
+        group,
+      }))
+    ).toEqual([
+      {
+        slug: "edit-page-builder-content",
+        label: "Change words, images and links",
+        group: "Page editor",
+      },
+      {
+        slug: "edit-page-builder-structure",
+        label: "Build with approved sections and components",
+        group: "Page editor",
+      },
+      {
+        slug: "edit-page-builder-layout",
+        label: "Change layout and spacing",
+        group: "Page editor",
+      },
+      {
+        slug: "use-page-builder-custom-values",
+        label: "Use custom values",
+        group: "Page editor",
+      },
+      {
+        slug: "edit-page-builder-design-system",
+        label: "Edit the design system",
+        group: "Page editor",
+      },
+      {
+        slug: "edit-page-builder-code",
+        label: "Edit code",
+        group: "Page editor",
+      },
+    ]);
+    for (const declared of ROLE_RIGHT_DECLARATIONS) {
+      expect(declared.description, declared.label).toMatch(/^[A-Z].+\.$/);
+    }
+  });
+
+  it("gives each to the presets that edit, warns before granting code, and grants each on upgrade to whoever may update a Page Builder document", () => {
+    for (const declared of ROLE_RIGHT_DECLARATIONS) {
+      expect(declared.presets).toEqual(["admin", "editor", "author"]);
+      const editors = [
+        { action: "update", fieldType: BLOCKS_TYPE },
+        { action: "create", fieldType: BLOCKS_TYPE },
+      ];
+      // The design switch also goes to whoever may change the site's design.
+      expect(declared.grantOnCreationToHoldersOf).toEqual(
+        declared.resource === "page-builder-design-system"
+          ? [...editors, { action: "update", resource: "site-style" }]
+          : editors
+      );
+      // None is an action an Author's preset never takes.
+      expect(["manage", "publish", "delete"]).not.toContain(declared.action);
+    }
+    expect(
+      ROLE_RIGHT_DECLARATIONS.filter(declared => declared.danger === true).map(
+        declared => declared.label
+      )
+    ).toEqual(["Edit code"]);
+  });
+
+  it("is among the permissions the plugin declares", () => {
+    const declared = pageBuilder().contributes?.permissions ?? [];
+    for (const right of ROLE_RIGHT_DECLARATIONS) {
+      expect(declared).toContainEqual(right);
+    }
+  });
+
+  it("names each missing permission in a refusal, as the role editor names it", () => {
+    expect(roleRightRefusal("Content", ["layout", "customValues"])).toBe(
+      'Content: this change needs "Change layout and spacing" and "Use custom values", which your role doesn\'t have.'
+    );
+  });
+});

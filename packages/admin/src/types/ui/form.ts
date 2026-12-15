@@ -41,6 +41,13 @@ export interface Permission extends PermissionBase {
   owner?: string;
   /** True for a permission that hands out access or takes data off the site. */
   danger?: boolean;
+  /** The heading it sits under within its plugin's section, where one was set. */
+  group?: string;
+  /**
+   * The permissions, spelled `<action>-<resource>` as stored, whose giving
+   * turns this one on in the role editor (its declaration's holders).
+   */
+  turnsOnWith?: string[];
   isInUse?: boolean;
   roleCount?: number;
   isSystemPermission?: boolean;

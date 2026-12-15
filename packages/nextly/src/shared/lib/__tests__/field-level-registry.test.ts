@@ -30,7 +30,7 @@ const grant = (action: string, resource: string): GrantedPermission => ({
 });
 
 import type { GrantedPermission } from "../../../auth/authenticated-scope";
-import { validateEntryData } from "../entry-validation";
+import { NOT_AN_ENTRY_WRITE, validateEntryData } from "../entry-validation";
 import {
   applyFieldReadAccess,
   applyFieldWriteAccess,
@@ -935,6 +935,7 @@ describe("field-level registry", () => {
     );
     const issues = await validateEntryData({ code: "nope" }, fields, {
       mode: "create",
+      write: NOT_AN_ENTRY_WRITE,
     });
     expect(issues).toEqual([
       { path: "code", code: "CUSTOM", message: "Must start with X." },

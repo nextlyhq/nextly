@@ -88,7 +88,33 @@ export interface PluginPermission {
    * @experimental
    */
   presets?: readonly PresetRoleSlug[];
+  /**
+   * The roles that receive this permission when it first appears on a site:
+   * each role that then holds any of these. For a permission that narrows a
+   * power an existing one carried, so a site that upgrades keeps every
+   * ability it had until an administrator takes it away.
+   *
+   * Applied once, by the boot that creates the permission, in one transaction
+   * with it; a later boot finds it there and grants nothing, so a role an
+   * administrator has since taken it from keeps that choice. A fresh install
+   * creates it before any role holds the others, so there only `presets`
+   * decide. Super Admin receives every new permission anyway.
+   *
+   * @experimental
+   */
+  grantOnCreationToHoldersOf?: readonly PermissionHolding[];
 }
+
+/**
+ * @experimental One permission whose holders {@link
+ * PluginPermission.grantOnCreationToHoldersOf} names: one spelled out, or an
+ * action on every collection and Single that has a field of a type
+ * (`{ action: "update", fieldType: "blocks" }`), for a field type that can sit
+ * on an entity the plugin cannot name, such as one made in the Schema Builder.
+ */
+export type PermissionHolding =
+  | { readonly action: string; readonly resource: string }
+  | { readonly action: string; readonly fieldType: string };
 
 /**
  * @experimental A plugin-declared role bundle — a named set of permissions
@@ -622,11 +648,20 @@ export interface PluginFieldValidateArgs {
    * single-connection database it would queue behind the transaction it is
    * part of.
    *
-   * Absent where no entry write is behind the validation: a default value
-   * being judged, or a caller of `validateFieldValues`. A validator that needs
-   * it decides for itself what its absence means.
+   * Absent where no entry write is behind the validation, and then
+   * `notAnEntryWrite` says so.
    */
   write?: PluginFieldWrite;
+  /**
+   * @experimental Set where core validates a value no entry write makes: a
+   * default value being judged, a stored value judged again after a schema
+   * change, or a caller of `validateFieldValues`. Nobody changes a document,
+   * so a check on who writes has nothing to ask.
+   *
+   * A validation with neither `write` nor this is one core did not mean to
+   * make without a write, and a validator judging who writes should refuse it.
+   */
+  notAnEntryWrite?: true;
 }
 
 /**

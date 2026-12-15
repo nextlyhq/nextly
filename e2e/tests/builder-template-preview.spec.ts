@@ -28,7 +28,11 @@ import {
 
 import { gotoAdmin } from "./support/admin";
 import { canvasBlock } from "./support/canvas-frame";
-import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+  type LimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { fileAccount, freeDocumentAt, test } from "./support/test";
 
@@ -316,6 +320,7 @@ test.describe("previewing a template with a real entry", () => {
       author = await signInAsLimitedUser(browser, admin, baseURL, [
         "read-templates",
         "update-templates",
+        ...PAGE_EDITOR_PERMISSIONS,
         "read-components",
       ]);
     });
