@@ -1233,9 +1233,12 @@ some of the place's documents only calls `setLeftOut(true)` to leave the row,
 and `setLeftOut(false)` to come back; it stays mounted, hidden, meanwhile. On an edit page it
 receives `DocumentTabProps` (`@experimental`): those, the document form's
 `control`, and the `documentLock` a side panel section is told, on a saved
-entry, a new one and a Single alike. A tab reads what the author has typed and
-not saved, and what it writes through `control` is stored by the bar's Save
-and Publish with everything else. The open tab is kept in the address as
+entry, a new one and a Single alike. On the document as it is live, a tab
+reads what the author has typed and not saved, and what it writes through
+`control` is stored by the bar's Save and Publish with everything else. On a
+past version the props carry the version instead — `pastVersion.values`, with
+`loading` and `failed` — and no `control`: narrow the props and read the
+version, the way a tab that watches the live form shows below. The open tab is kept in the address as
 `?tab=<id>`, so a reload or a shared link opens it again.
 
 A tab on an edit page may take over fields of the document with `fields`
@@ -1265,7 +1268,14 @@ import { useEffect } from "react";
 import { useWatch } from "react-hook-form";
 import type { DocumentTabProps } from "@nextlyhq/plugin-sdk/admin";
 
-export function TitleCheckTab({ control, setBadge }: DocumentTabProps) {
+type LiveTabProps = Extract<DocumentTabProps, { control: unknown }>;
+
+export function TitleCheckTab(props: DocumentTabProps) {
+  // On a past version this tab draws nothing: it watches the live form.
+  return "control" in props ? <TitleCheckLive {...props} /> : null;
+}
+
+function TitleCheckLive({ control, setBadge }: LiveTabProps) {
   // What the author has typed, saved or not.
   const title = useWatch({ control, name: "title" });
   const tooLong = typeof title === "string" && title.length > 60;
