@@ -8,8 +8,12 @@
  * third: its restore list puts the second version's summary back as an
  * unsaved edit, and the save records where it came from. A note keeps no
  * pending changes, so the save is the live note's.
+ *
+ * The two version choices are the admin's own select, each option leading
+ * with when and by whom and ending with the number, worked by keyboard as by
+ * pointer.
  */
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
@@ -44,6 +48,20 @@ async function notePublishedThrice(
   return { id: item.id, second: 2 };
 }
 
+/**
+ * Moves through an open list with the arrows until `option` is the one on.
+ * The list opens on the option chosen, and the arrows do not wrap, so the
+ * walk starts from the top (Home) whichever option it opened on.
+ */
+async function arrowTo(page: Page, option: Locator): Promise<void> {
+  await page.keyboard.press("Home");
+  for (let step = 0; step < 20; step += 1) {
+    if (await option.evaluate(el => el === document.activeElement)) return;
+    await page.keyboard.press("ArrowDown");
+  }
+  throw new Error("the arrows never reached the option");
+}
+
 test.describe("the comparison page", () => {
   test("opens a shared address, compares with what is published, switches the view and restores", async ({
     page,
@@ -60,9 +78,11 @@ test.describe("the comparison page", () => {
     await expect(comparison).toBeVisible({ timeout: 30_000 });
 
     // Compared with what is published instead: the address says so.
+    await page.getByRole("combobox", { name: "Compare", exact: true }).click();
     await page
-      .getByRole("combobox", { name: "Compare", exact: true })
-      .selectOption("published");
+      .getByRole("listbox")
+      .getByRole("option", { name: "Currently published" })
+      .click();
     await expect(page).toHaveURL(/from=published/);
     await expect(
       comparison.getByText(/Compared with what is published \(version 3\)/)
@@ -80,9 +100,14 @@ test.describe("the comparison page", () => {
       .getByRole("button", { name: `Restore version ${second}…` })
       .click();
     const dialog = page.getByRole("alertdialog");
+    // Named by its time, as it has no name, its number secondary.
     await expect(
-      dialog.getByText(`Restore from version ${second}`)
+      dialog.getByRole("heading", { name: /^Restore from .+\?$/ })
     ).toBeVisible({ timeout: 30_000 });
+    await expect(dialog.getByRole("heading", { name: /version/i })).toHaveCount(
+      0
+    );
+    await expect(dialog.getByText(`Version ${second}`)).toBeVisible();
     await dialog.getByRole("button", { name: /^Restore \d+ fields?$/ }).click();
     await expect(
       page.getByRole("textbox", { name: "Summary", exact: true })
@@ -173,6 +198,48 @@ test.describe("the comparison page", () => {
     await expect(
       comparison.getByText("Changes from Version 2 to Version 4.")
     ).toBeVisible();
+    await expectNoAxeViolations(page);
+  });
+
+  test("chooses both versions by keyboard, each option leading with when and by whom", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { id } = await notePublishedThrice(page);
+    await gotoAdmin(
+      page,
+      `/collections/history-notes/${id}/versions?from=1&to=2`
+    );
+    await expect(page.getByRole("region", { name: "Comparison" })).toBeVisible({
+      timeout: 30_000,
+    });
+
+    // "with": opened from the keyboard, the next version chosen with the
+    // arrows and Enter.
+    const newer = page.getByRole("combobox", { name: "with", exact: true });
+    await newer.focus();
+    await page.keyboard.press("Enter");
+    const options = page.getByRole("listbox").getByRole("option");
+    // Each leads with its time and author and ends with its number.
+    await expect(options.first()).toHaveText(/^\S.*\d:\d\d.* · .+ · v\d+$/);
+    await arrowTo(
+      page,
+      page.getByRole("listbox").getByRole("option", { name: /· v3$/ })
+    );
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/to=3/);
+    await expect(newer).toBeFocused();
+
+    // "Compare": the same, its choice made with Space.
+    const older = page.getByRole("combobox", { name: "Compare", exact: true });
+    await older.focus();
+    await page.keyboard.press("Space");
+    await arrowTo(
+      page,
+      page.getByRole("listbox").getByRole("option", { name: /· v2$/ })
+    );
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/from=2/);
     await expectNoAxeViolations(page);
   });
 });
