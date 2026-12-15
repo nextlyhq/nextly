@@ -72,6 +72,19 @@ const holdingPageReads = definePlugin({
   },
 });
 
+/** A plugin whose start fails, after the page builder's has begun its passes. */
+const failingStart = definePlugin({
+  name: "@t/failing-start",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  onReady() {
+    throw new Error("This start fails on purpose.");
+  },
+});
+
+/** How long a failed start may take to give up before it counts as stuck. */
+const FAILED_START_MS = 30_000;
+
 describe.each(getConfiguredTestDialects())(
   "the address store's start-up passes at teardown (%s)",
   (dialect: TestDialect) => {
@@ -175,5 +188,30 @@ describe.each(getConfiguredTestDialects())(
       await startupSettled(t);
       expect(await held(t)).toEqual(settled);
     }, 300_000);
+
+    it("lets a start that fails after the passes began give up, rather than wait on itself", async () => {
+      const on = await siteDatabase(dialect, "pb_claims_failed_start");
+      database = on;
+      // A fresh site: its start's passes have everything to settle, and the
+      // pages' pass waits for the boot to finish before it reads a page. The
+      // boot's rollback tears the page builder down while it waits.
+      const started = createTestNextly({
+        adapter: await adapterOn(on),
+        plugins: [pageBuilder(), failingStart],
+        collections: [postsCollection()],
+      });
+      const outcome = await Promise.race([
+        started.then(
+          () => "started",
+          (error: unknown) =>
+            error instanceof Error ? error.message : String(error)
+        ),
+        new Promise<string>(resolve =>
+          setTimeout(() => resolve("stuck"), FAILED_START_MS)
+        ),
+      ]);
+      // Refused, with the boot's own error, rather than stuck or started.
+      expect(["started", "stuck"]).not.toContain(outcome);
+    }, 120_000);
   }
 );
