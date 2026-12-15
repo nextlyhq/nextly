@@ -115,5 +115,14 @@ describe("a select list's footer", () => {
       </Select>
     );
     expect(document.querySelector('[data-slot="select-footer"]')).toBeNull();
+    // Every other list is drawn as before: its viewport keeps the room for
+    // the scroll arrows and hides its own scrollbar, as Radix draws it.
+    const viewport = document.querySelector<HTMLElement>(
+      "[data-radix-select-viewport]"
+    );
+    expect(viewport?.className).toContain("scroll-py-7");
+    expect(viewport?.className).not.toContain("scrollbar-width");
+    expect(viewport?.className).not.toContain("scroll-pb-14");
+    expect(viewport?.lastElementChild?.getAttribute("role")).toBe("option");
   });
 });

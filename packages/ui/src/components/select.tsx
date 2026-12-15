@@ -190,13 +190,8 @@ function unhidePageAroundPicker(
   }
 }
 
-/**
- * The list's own props: Radix's, and a footer.
- * @public
- */
-export type SelectContentProps = ComponentProps<
-  typeof SelectPrimitive.Content
-> & {
+/** The list's own props: Radix's, and an optional footer. */
+type SelectContentProps = ComponentProps<typeof SelectPrimitive.Content> & {
   /**
    * Items kept in view however long the list is: drawn after the part that
    * scrolls, outside it, on a line of their own. For an item a person must
