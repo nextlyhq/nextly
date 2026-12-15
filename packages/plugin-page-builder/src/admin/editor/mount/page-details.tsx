@@ -2,8 +2,10 @@
 
 /**
  * A page's Details: the entry's own form body, drawn by the admin in place
- * of the canvas, with the tabs other plugins add to the editor's Settings
- * place after the form's own, in the same row, and the page's Code tab last.
+ * of the canvas with the document panel beside its fields, with the tabs
+ * other plugins add to the editor's Settings place after the form's own, in
+ * the same row, and the page's Code tab last. The field the canvas edits is
+ * drawn among the others as one line (`PageInDetails`).
  *
  * The page's fields are edited here rather than in a Settings dialog: the
  * same form, the same values and the same unsaved work as the canvas, so a
@@ -45,8 +47,9 @@ export function PageDetails({
   // The page's own code, last, for someone who may change the site's
   // settings, as Page settings had it.
   const code = usePageCodeTab(fieldName, place);
-  // The blocks as the canvas holds them, for a tab that works something out
-  // from them (the SEO tab's preview), without writing them to the form.
+  // The blocks as the canvas holds them, for the page's own line and for a
+  // tab that works something out from them (the SEO tab's preview), without
+  // writing them to the form.
   const design = place?.tabProps.design;
   const unsaved = useMemo(
     () =>
@@ -59,7 +62,9 @@ export function PageDetails({
     <div className="nx-pb-page-details" data-testid="page-details">
       <DocumentDetailsBody
         tabs={code === null ? tabs : [...tabs, code]}
-        {...(unsaved === undefined ? {} : { unsaved })}
+        // Only with the blocks to say it by: without them the field would
+        // draw its card, a second way into the page already open.
+        {...(unsaved === undefined ? {} : { unsaved, drawsField: true })}
       />
     </div>
   );

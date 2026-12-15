@@ -6,11 +6,11 @@
  * - From the Pages list, Tab reaches "+ New page", Enter opens the dialog
  *   with the title focused, and typing a title then Tab to "Create and open
  *   builder" and Enter makes a draft and opens it in the builder.
- * - In the builder, Tab reaches the top bar's ⋯, the arrow keys reach "Open
- *   as form", and Enter opens the page's form; there Tab reaches the
- *   document bar's main button's arrow, the arrow keys reach its "Open in
- *   builder", which opens the builder again, and its "Back to Pages" goes back
- *   to the list.
+ * - In the builder, Tab reaches the top bar's ⋯, the arrow keys reach "Copy
+ *   ID" in its menu, and Escape gives the focus back to the ⋯.
+ * - On the page's form, Tab reaches the document bar's main button's arrow and
+ *   the arrow keys reach its "Open in builder", which opens the builder, whose
+ *   "Back to Pages" goes back to the list.
  *
  * @module tests/entry-and-settings-keyboard.spec
  */
@@ -157,7 +157,7 @@ test("creates a page from the Pages list by keyboard alone", async ({
   expect(stored[0]?.status).toBe("draft");
 });
 
-test("opens a page as a form from the builder and back, by keyboard alone", async ({
+test("the builder's ⋯ menu, and the way from a page's form to the builder and the list, work by keyboard alone", async ({
   page,
 }) => {
   const id = await createEntry(page.request, "pages", {
@@ -182,21 +182,22 @@ test("opens a page as a form from the builder and back, by keyboard alone", asyn
     timeout: 60_000,
   });
 
-  // The top bar's ⋯, then down its menu to "Open in the content editor".
+  // The top bar's ⋯, then down its menu to one of the page's own actions.
   const more = page
     .locator('[data-topbar="end"]')
     .getByRole("button", { name: "More actions" });
   await tabTo(page, more);
   await page.keyboard.press("Enter");
-  const asForm = page.getByRole("menuitem", {
-    name: "Open in the content editor",
-  });
-  await expect(asForm).toBeVisible();
-  await pressUntilFocused(page, asForm, "ArrowDown", 20);
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(formAt(id));
+  const copyId = page.getByRole("menuitem", { name: "Copy ID" });
+  await expect(copyId).toBeVisible();
+  await pressUntilFocused(page, copyId, "ArrowDown", 20);
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
 
-  // The form's own way back, on its document bar's main button's menu.
+  // From the page's form, the way to the builder is on its document bar's
+  // main button's menu.
+  await gotoAdmin(page, `/collections/pages/${id}`);
+  await expect(page).toHaveURL(formAt(id));
   const arrow = page
     .getByTestId("document-bar")
     .getByRole("button", { name: MAIN_MENU });

@@ -112,6 +112,8 @@ vi.mock(
   })
 );
 
+import { DocumentDetailsBody } from "@admin/components/features/entries/EntryForm/DocumentViewBody";
+
 import { SingleForm } from "../SingleForm";
 
 // A Single with a publish lifecycle on a localized site: a preview is offered.
@@ -538,5 +540,59 @@ describe("the Single's Languages button, with a language named to translate from
     expect(row).toHaveAttribute("aria-current", "true");
     expect(row).not.toHaveAttribute("href");
     expect(row.textContent).not.toMatch(/Translate$/);
+  });
+});
+
+describe("a Single's document panel in a document view's Details", () => {
+  const VIEW = "@acme/pb/admin#Builder";
+  const keepsHistory = {
+    ...(schema as object),
+    versions: { enabled: true },
+  } as never;
+
+  afterEach(() => clearRegistry());
+
+  it("says what the form's panel says beside the fields, without the link to its history", () => {
+    // The form's own panel first, which offers History.
+    const form = render(
+      <SingleForm
+        schema={keepsHistory}
+        document={document}
+        onSubmit={vi.fn()}
+      />
+    );
+    const sectionsIn = (panel: HTMLElement) =>
+      [...panel.querySelectorAll("[data-panel-section]")].map(section =>
+        section.getAttribute("data-panel-section")
+      );
+    const onTheForm = sectionsIn(dockedPanel()!);
+    expect(onTheForm).toContain("Last changed");
+    expect(screen.getByRole("button", { name: "History" })).toBeVisible();
+    form.unmount();
+
+    registerComponent(VIEW, () => (
+      <div data-testid="details">
+        <DocumentDetailsBody />
+      </div>
+    ));
+    window.history.replaceState(null, "", "/?view=details");
+    render(
+      <SingleForm
+        schema={keepsHistory}
+        document={document}
+        onSubmit={vi.fn()}
+        documentView={{ component: VIEW, onExit: vi.fn() }}
+      />
+    );
+
+    const inDetails = within(screen.getByTestId("details"));
+    // The Single declares no title of its own, so its label is its title.
+    expect(inDetails.getByLabelText("Title")).toHaveValue("Landing Page");
+    const panel = inDetails.getByRole("complementary", {
+      name: "Document panel",
+    });
+    expect(sectionsIn(panel)).toEqual(onTheForm);
+    // History opens beside the form, which is not on screen here.
+    expect(within(panel).queryByRole("button", { name: "History" })).toBeNull();
   });
 });

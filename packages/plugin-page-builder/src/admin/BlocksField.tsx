@@ -27,6 +27,7 @@ import {
   useDocumentActions,
   useDocumentIdentity,
   useDocumentLocale,
+  useDocumentViewUnsaved,
   useFieldAddress,
   type DocumentActionOutcome,
   type DocumentIdentity,
@@ -64,6 +65,7 @@ import {
   SAVE_DRAFT_AND_OPEN_LABEL,
   type SaveAndOpen,
 } from "./PageBuilderCard";
+import { PageInDetails } from "./PageInDetails";
 import { useFormPublishOffer } from "./publish-offer";
 import { useRestingPageRender } from "./use-resting-page-render";
 
@@ -143,7 +145,31 @@ export function canEditBlocks(options: {
   return options.readOnly !== true && options.disabled !== true;
 }
 
-export function BlocksField<TFieldValues extends FieldValues = FieldValues>({
+/**
+ * The field's card on the form, or one line where the form's body is shown by
+ * the builder open on this very field: there the page is a switch away, and
+ * its blocks are the canvas's, which the form does not hold yet. Another
+ * blocks field of the same document keeps its card there.
+ */
+export function BlocksField<TFieldValues extends FieldValues = FieldValues>(
+  props: BlocksFieldProps<TFieldValues>
+): JSX.Element {
+  const open = useDocumentViewUnsaved();
+  if (open === null || open.path !== props.name) {
+    return <BlocksFieldCard {...props} />;
+  }
+  return (
+    <PageInDetails
+      value={open.value}
+      control={props.control}
+      readOnly={props.readOnly === true}
+      disabled={props.disabled === true}
+    />
+  );
+}
+
+/** The field at rest on the form: the page itself, small, and the way in. */
+function BlocksFieldCard<TFieldValues extends FieldValues = FieldValues>({
   name,
   control,
   readOnly = false,
