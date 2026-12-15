@@ -54,24 +54,71 @@ export async function targetsOf(
 /** Where a case's change is asked and made: the picker's route and the Builder's own save. */
 export interface Entity {
   kind: "collection" | "Single" | "field group";
-  create(field: Field): Promise<void>;
-  /** The picker's answer for `field` as saved. */
-  targets(field: Field): Promise<Target[]>;
-  save(field: Field): Promise<unknown>;
+  create(...fields: Field[]): Promise<void>;
+  /** The picker's answer for `field` as saved, or for `inside`, a field `field` holds. */
+  targets(field: Field, inside?: Field): Promise<Target[]>;
+  save(...fields: Field[]): Promise<unknown>;
+  /** Writes `data` in `locale` to the one entry a case keeps, made by its first write. */
+  write(locale: string, data: Field): Promise<void>;
+  /** The entry's values as `locale` reads them. */
+  read(locale: string): Promise<Field>;
+}
+
+/** What the picker is asked of `field`, or of `inside`, a field it holds: its path and its saved type. */
+function asked(field: Field, inside?: Field) {
+  return {
+    field: [field, ...(inside === undefined ? [] : [inside])].map(each =>
+      String(each.name)
+    ),
+    type: String((inside ?? field).type),
+  };
+}
+
+/** The one entry of the collection `slug`, made by its first write and read in each language. */
+function entryOf(t: TestNextly, slug: string): Pick<Entity, "write" | "read"> {
+  let id: string | undefined;
+  return {
+    write: async (locale, data) => {
+      if (id === undefined) {
+        const { item } = await t.nextly.create({
+          collection: slug,
+          locale,
+          data: { title: "A", slug: "a", ...data },
+        });
+        id = String(item.id);
+        return;
+      }
+      await t.nextly.update({
+        collection: slug,
+        id,
+        locale,
+        data: { ...data, _overwrite: true },
+      });
+    },
+    read: async locale =>
+      (await t.nextly.findByID({
+        collection: slug,
+        id: String(id),
+        locale,
+      })) as Field,
+  };
 }
 
 export const collection = (t: TestNextly): Entity => ({
   kind: "collection",
-  create: async field => {
+  create: async (...fields) => {
     await dispatchCollections(
       {} as ServiceContainer,
       "createCollection",
       {},
-      { name: "tct_agree", label: "Post", fields: [field] }
+      { name: "tct_agree", label: "Post", fields }
     );
   },
-  targets: field => targetsOf("tct_agree", ["v"], String(field.type)),
-  save: async field => {
+  targets: (field, inside) => {
+    const { field: path, type } = asked(field, inside);
+    return targetsOf("tct_agree", path, type);
+  },
+  save: async (...fields) => {
     const [row] = await (
       t.adapter as unknown as {
         executeQuery<R>(statement: string): Promise<R[]>;
@@ -83,29 +130,30 @@ export const collection = (t: TestNextly): Entity => ({
       {} as ServiceContainer,
       "applySchemaChanges",
       { collectionName: "tct_agree" },
-      { fields: [field], confirmed: true, schemaVersion: Number(row?.v ?? 1) }
+      { fields, confirmed: true, schemaVersion: Number(row?.v ?? 1) }
     );
   },
+  ...entryOf(t, "tct_agree"),
 });
 
 export const single = (t: TestNextly): Entity => ({
   kind: "Single",
-  create: async field => {
+  create: async (...fields) => {
     await dispatchSingles(
       "createSingle",
       {},
-      { slug: "tct_home", label: "Home", fields: [field] }
+      { slug: "tct_home", label: "Home", fields }
     );
   },
-  targets: async field =>
+  targets: async (field, inside) =>
     itemsOf(
       await dispatchSingles(
         "singleTypeChangeTargets",
         { slug: "tct_home" },
-        { field: ["v"], type: String(field.type) }
+        asked(field, inside)
       )
     ),
-  save: async field => {
+  save: async (...fields) => {
     const stored = await t
       .getService("singleRegistryService")
       .getSingleBySlug("tct_home");
@@ -113,39 +161,79 @@ export const single = (t: TestNextly): Entity => ({
       "applySingleSchemaChanges",
       { slug: "tct_home" },
       {
-        fields: [field],
+        fields,
         confirmed: true,
         schemaVersion: stored?.schemaVersion ?? 1,
       }
     );
   },
+  write: async (locale, data) => {
+    await t.nextly.updateSingle({
+      slug: "tct_home",
+      locale,
+      data: { ...data, _overwrite: true },
+      overrideAccess: true,
+    });
+  },
+  read: async locale =>
+    (await t.nextly.findSingle({
+      slug: "tct_home",
+      locale,
+      overrideAccess: true,
+    })) as Field,
 });
 
 export const fieldGroup = (t: TestNextly): Entity => ({
   kind: "field group",
-  create: async field => {
+  create: async (...fields) => {
     await dispatchComponents(
       "createComponent",
       {},
-      { slug: "tct_box", label: "Box", fields: [field] }
+      { slug: "tct_box", label: "Box", fields }
     );
   },
-  targets: async field =>
+  targets: async (field, inside) =>
     itemsOf(
       await dispatchComponents(
         "componentTypeChangeTargets",
         { slug: "tct_box" },
-        { field: ["v"], type: String(field.type) }
+        asked(field, inside)
       )
     ),
-  save: async field => {
+  save: async (...fields) => {
     const { schemaVersion } = await t
       .getService("fieldGroupRegistryService")
       .getComponent("tct_box");
     return dispatchComponents(
       "applyComponentSchemaChanges",
       { slug: "tct_box" },
-      { fields: [field], confirmed: true, schemaVersion }
+      { fields, confirmed: true, schemaVersion }
     );
   },
+  ...boxOf(t),
 });
+
+/** The one box of `tct_box`, held by the entry of a collection made to use it. */
+function boxOf(t: TestNextly): Pick<Entity, "write" | "read"> {
+  const entry = entryOf(t, "tct_uses");
+  let made = false;
+  return {
+    write: async (locale, data) => {
+      if (!made) {
+        await dispatchCollections(
+          {} as ServiceContainer,
+          "createCollection",
+          {},
+          {
+            name: "tct_uses",
+            label: "Use",
+            fields: [{ name: "box", type: "component", component: "tct_box" }],
+          }
+        );
+        made = true;
+      }
+      await entry.write(locale, { box: data });
+    },
+    read: async locale => (await entry.read(locale)).box as Field,
+  };
+}

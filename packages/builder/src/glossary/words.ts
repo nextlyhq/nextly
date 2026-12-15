@@ -78,6 +78,28 @@ export const GAP_WORDS = {
   gapBetweenColumns: "Gap between columns",
 } as const;
 
+/** How many blocks the gap's override line names before counting the rest. */
+const OVERRIDES_NAMED = 3;
+
+/**
+ * Said beside a container's gap where blocks inside it have a margin of their
+ * own, which wins over the gap, so the gap does not reach them: "Heading has
+ * its own margin, which overrides this gap." Three blocks are named, then the
+ * rest are counted.
+ */
+export function ownMarginOverridesGap(names: readonly string[]): string {
+  const named = names.slice(0, OVERRIDES_NAMED);
+  const rest = names.length - named.length;
+  const listed = rest > 0 ? [...named, `${String(rest)} more`] : named;
+  const who =
+    listed.length === 1
+      ? (listed[0] ?? "")
+      : `${listed.slice(0, -1).join(", ")} and ${listed.at(-1) ?? ""}`;
+  return names.length === 1
+    ? `${who} has its own margin, which overrides this gap.`
+    : `${who} have their own margins, which override this gap.`;
+}
+
 /** A block's size, set in one place. */
 export const SIZE_WORDS = {
   width: "Width",
@@ -129,6 +151,8 @@ export const SCREEN_SIZE_WORDS = {
   everyWidth: "every width",
   // The width field's label, read with its row: "Tablet · up to [1024] px".
   upTo: "up to",
+  // A device's width on the canvas, after its screen size: "previewed at 820px".
+  previewedAt: "previewed at",
   // The device buttons keep their names.
   desktop: "Desktop",
   tablet: "Tablet",
@@ -162,6 +186,18 @@ export function screenSizeUpTo(width: number): string {
  */
 export function describeScreenSize(label: string, range: string): string {
   return `${label} · ${range}`;
+}
+
+/**
+ * A device button's name and tooltip: its screen size, then the width the
+ * canvas previews it at, a sample inside that range rather than its edge:
+ * "Tablet · up to 1024px · previewed at 820px".
+ */
+export function describeDevicePreview(
+  screenSize: string,
+  width: number
+): string {
+  return `${screenSize} · ${SCREEN_SIZE_WORDS.previewedAt} ${String(width)}px`;
 }
 
 /**
@@ -253,7 +289,9 @@ export function styleCannotBeWornHere(
 export const CONNECT_WORDS = {
   connect: "Connect to a field",
   disconnect: "Disconnect",
-  toFix: "Connected fields to fix",
+  // The connections that no longer fit their field, named for what the
+  // author sees: the field the block showed is missing.
+  toFix: "Missing fields",
   // The note a disconnect leaves under the field, before what it kept.
   disconnected: "Disconnected.",
   // What a connection that no longer fits asks of the author.
@@ -567,8 +605,8 @@ export const REUSE_FAMILY_WORDS = {
   // The hover card's line beside the mark.
   linkedLine: "Edit it once and every page updates.",
   copyLine: "Added as a copy. Change it freely; nothing else changes.",
-  // The Components panel's line under its heading, and the list's.
-  componentsLine: "Linked: change one, and every page that uses it changes.",
+  // The Components panel's one line under its heading; its ⓘ says more.
+  componentsLine: "Change one, every page follows.",
   // The overview's two groups.
   linkedGroup: "Change it once, and every page that uses it changes.",
   copiesGroup:
@@ -653,6 +691,8 @@ export const COMPONENT_MENU_WORDS = {
   rename: "Rename",
   duplicate: "Duplicate",
   whereUsed: "Where it's used",
+  /** Where it's used, for a component every page was counted for and none uses. */
+  notUsed: "Not used",
   delete: "Delete",
   /** The ⋯ button's name, for one component. */
   more: (name: string) => `More actions for ${name}`,
@@ -772,6 +812,13 @@ export const MESSAGE_WORDS = {
     "Couldn't list the collections. Type the collection's name from its admin address, like “posts” in /admin/collections/posts, or reload the page to try again.",
   // A component's slot, where each copy adds its own blocks.
   slotWhereEachPageAdds: "Space where each page adds its own blocks",
+  // The mark in the editor's top bar for someone who may look at the page
+  // but not change it, and why, by cause.
+  viewOnly: "View only",
+  viewOnlyForAccess:
+    "Your access lets you view this page, but not change it. If you need to change it, ask an admin.",
+  viewOnlyRemovedFromCode:
+    "This page's collection or Single was removed from the site's code, so it can't be changed.",
 } as const;
 
 /**

@@ -36,6 +36,7 @@
 @import "./editor/templates.css";
 @import "./editor/site-settings.css";
 @import "./editor/top-bar.css";
+@import "./editor/page-history.css";
 
 /* ------------------------------------------------------------------ shell */
 .nx-pb-editor {

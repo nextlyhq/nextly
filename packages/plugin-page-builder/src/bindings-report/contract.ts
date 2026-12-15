@@ -41,6 +41,13 @@ export interface BindingsToFixRow extends BindingReportRow {
    * Builder edits, so no editor link reaches it.
    */
   readonly inAnotherLanguage?: true;
+  /**
+   * Whether each entry or list item shows its own value here (a template's
+   * block, or one inside a list, whose field is still there), so a
+   * Disconnect would have to name whose to keep. Not set for a field that is
+   * gone: every one of them shows the same.
+   */
+  readonly valueVaries?: true;
 }
 
 /** One document in the answer. */

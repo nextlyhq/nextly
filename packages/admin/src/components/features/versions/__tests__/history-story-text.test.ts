@@ -16,6 +16,9 @@ import {
   partsText,
   removedCount,
   retentionLine,
+  timeOfDay,
+  versionName,
+  versionTime,
 } from "../history-story-text";
 
 const names: Record<string, string> = { en: "English", es: "Spanish" };
@@ -242,5 +245,41 @@ describe("fieldLabels", () => {
         { name: "oldField", kind: "unknown", reason: "removed" },
       ])
     ).toEqual(["Summary", "oldField"]);
+  });
+});
+
+describe("versionName", () => {
+  const now = new Date("2026-10-20T12:00:00");
+
+  it("names a named version by its name, quoted", () => {
+    expect(
+      versionName(
+        {
+          versionNo: 3,
+          label: "Launch copy",
+          createdAt: "2026-10-02T14:02:00",
+        },
+        now
+      )
+    ).toBe("“Launch copy”");
+  });
+
+  it("names an unnamed version by its day and time, never its number", () => {
+    const name = versionName(
+      { versionNo: 3, label: null, createdAt: "2026-10-02T14:02:00" },
+      now
+    );
+    expect(name).toBe(versionTime("2026-10-02T14:02:00", now));
+    expect(name).toContain(timeOfDay("2026-10-02T14:02:00"));
+    expect(name).not.toMatch(/version|3\b/i);
+  });
+
+  it("adds the year only when it is not this one", () => {
+    expect(versionTime("2026-10-02T14:02:00", now)).not.toMatch(/2026/);
+    expect(versionTime("2025-10-02T14:02:00", now)).toMatch(/2025/);
+  });
+
+  it("falls back to the number when nothing else is known", () => {
+    expect(versionName({ versionNo: 3 })).toBe("version 3");
   });
 });

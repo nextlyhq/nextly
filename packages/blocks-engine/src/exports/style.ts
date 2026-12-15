@@ -538,6 +538,19 @@ export {
 } from "../style/breakpoint-set";
 
 /**
+ * The width a device is previewed at, a typical screen of its kind inside
+ * the widths it styles. Public because the editor's canvas and the admin's
+ * page preview (on the server) both offer a site's devices at a width, and
+ * must give one device the same one.
+ */
+export {
+  deviceKind,
+  type DeviceKind,
+  TYPICAL_PREVIEW_WIDTHS,
+  typicalPreviewWidth,
+} from "../style/device-preview-width";
+
+/**
  * The value a size made with Fluid… takes, for a site's fluid range. Public
  * because both the editor that writes it and a save that merges two authors'
  * edits must write the same value from the same sizes and range.

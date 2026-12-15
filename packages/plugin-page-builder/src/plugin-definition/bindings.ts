@@ -345,6 +345,7 @@ export function routesForBindings(
     unbindPlan: unbindPlanRoute({
       limits: () => opts.limits ?? DEFAULT_LIMITS,
       blocks: def.blocks,
+      namedQueries: def.namedQuerySource,
     }),
     // The documents whose bindings no longer fit, for those who edit
     // pages, each listed only when the caller may read it.

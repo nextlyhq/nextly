@@ -56,6 +56,7 @@ export {
   connectionNoLongerFits,
   connectToAField,
   contentThisPageLoads,
+  describeDevicePreview,
   describeScreenSize,
   disconnectKeeping,
   disconnectNamed,
