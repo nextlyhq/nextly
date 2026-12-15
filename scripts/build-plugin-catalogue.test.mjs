@@ -4,9 +4,12 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { PACKAGE_NAME as NEXTLY_PACKAGE_NAME } from "../packages/nextly/src/plugins/declaration/format.ts";
+
 import {
   buildPluginCatalogue,
   CATALOGUE_PATH,
+  PACKAGE_NAME,
   checkCommand,
   pluginCatalogueDifferences,
   writePluginCatalogue,
@@ -97,6 +100,153 @@ describe("building the plugin catalogue", () => {
     const { problems } = buildPluginCatalogue(base);
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain(problem);
+  });
+});
+
+/** One Labs plugin, `@nextly-labs/charts`, with what its source and package.json add. */
+function labsPlugin({ source = {}, pkg = {} } = {}) {
+  repository({
+    sources: [{ package: "@nextly-labs/charts", shortName: "charts", ...source }],
+    packages: { "labs-charts": { name: "@nextly-labs/charts", description: "Charts for Nextly", ...pkg } },
+  });
+}
+
+/** One Official plugin, SEO, with what its source adds. */
+function officialPlugin(source) {
+  repository({
+    sources: [{ package: "@nextlyhq/plugin-seo", shortName: "seo", ...source }],
+    packages: { "plugin-seo": { name: "@nextlyhq/plugin-seo", description: "SEO for Nextly" } },
+  });
+}
+
+const LABS_BLOCK = { owner: "Nextly Labs", nextReview: "2027-06-01" };
+
+describe("a Labs plugin's owner and next review", () => {
+  it("are read from the nextlyLabs block of its package.json", () => {
+    labsPlugin({ pkg: { nextlyLabs: LABS_BLOCK } });
+    expect(buildPluginCatalogue(base)).toEqual({
+      catalogue: {
+        format: 1,
+        plugins: [
+          {
+            package: "@nextly-labs/charts",
+            shortName: "charts",
+            description: "Charts for Nextly",
+            owner: "Nextly Labs",
+            nextReview: "2027-06-01",
+          },
+        ],
+      },
+      problems: [],
+    });
+  });
+
+  it("are left out for a Labs plugin without the block, which still gets its entry", () => {
+    labsPlugin();
+    expect(buildPluginCatalogue(base)).toEqual({
+      catalogue: {
+        format: 1,
+        plugins: [{ package: "@nextly-labs/charts", shortName: "charts", description: "Charts for Nextly" }],
+      },
+      problems: [],
+    });
+  });
+
+  it.each([
+    ["an owner other than Nextly Labs, such as a person's name", { owner: "Jane Doe", nextReview: "2027-06-01" }, 'its nextlyLabs owner is "Jane Doe"'],
+    ["no owner", { nextReview: "2027-06-01" }, "its nextlyLabs owner is nothing"],
+    ["a review date that is not a date", { owner: "Nextly Labs", nextReview: "June 2027" }, 'its nextlyLabs nextReview is "June 2027"'],
+    ["a review date no calendar has", { owner: "Nextly Labs", nextReview: "2027-02-30" }, 'its nextlyLabs nextReview is "2027-02-30"'],
+    ["a block that is not an object", "Nextly Labs", 'its nextlyLabs block is "Nextly Labs"'],
+  ])("refuse %s", (_, block, problem) => {
+    labsPlugin({ pkg: { nextlyLabs: block } });
+    const { problems } = buildPluginCatalogue(base);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(`@nextly-labs/charts: ${problem}`);
+  });
+
+  it("are not read for an Official plugin, which has no Labs owner", () => {
+    repository({
+      sources: [{ package: "@nextlyhq/plugin-seo", shortName: "seo" }],
+      packages: { "plugin-seo": { name: "@nextlyhq/plugin-seo", description: "SEO for Nextly", nextlyLabs: LABS_BLOCK } },
+    });
+    expect(buildPluginCatalogue(base).catalogue.plugins).toEqual([
+      { package: "@nextlyhq/plugin-seo", shortName: "seo", description: "SEO for Nextly" },
+    ]);
+  });
+
+  it("are checked: a review date moved in the package without a rebuild is named", async () => {
+    labsPlugin({ pkg: { nextlyLabs: LABS_BLOCK } });
+    await writePluginCatalogue(base);
+    editPackage("labs-charts", pkg => ({ ...pkg, nextlyLabs: { ...pkg.nextlyLabs, nextReview: "2027-12-01" } }));
+    expect(pluginCatalogueDifferences(base)).toEqual([
+      '@nextly-labs/charts: nextReview is "2027-06-01" in the catalogue, but its sources say "2027-12-01"',
+    ]);
+  });
+});
+
+describe("a Labs plugin archived or graduated, marked in the source list", () => {
+  it("carries the archived mark and its reason", () => {
+    labsPlugin({ source: { archived: { reason: "Nextly's own charts now do what it did." } } });
+    expect(buildPluginCatalogue(base).catalogue.plugins).toEqual([
+      {
+        package: "@nextly-labs/charts",
+        shortName: "charts",
+        description: "Charts for Nextly",
+        archived: { reason: "Nextly's own charts now do what it did." },
+      },
+    ]);
+  });
+
+  it("carries the Official package a graduated plugin moved to", () => {
+    labsPlugin({ source: { graduatedTo: "@nextlyhq/plugin-charts" } });
+    expect(buildPluginCatalogue(base).catalogue.plugins).toEqual([
+      {
+        package: "@nextly-labs/charts",
+        shortName: "charts",
+        description: "Charts for Nextly",
+        graduatedTo: "@nextlyhq/plugin-charts",
+      },
+    ]);
+  });
+
+  it.each([
+    ["an archived mark with no reason", { archived: {} }, "its archived mark gives no reason"],
+    ["an archived mark that is not an object", { archived: true }, "its archived mark gives no reason"],
+    ["a graduation to a package that is not Official", { graduatedTo: "@nextly-labs/other" }, 'graduatedTo is "@nextly-labs/other", which is not an Official plugin'],
+    // Each starts with the Official prefix but is no package name `nextly plugins add` reads.
+    ["a graduation to a path below an Official package", { graduatedTo: "@nextlyhq/plugin-charts/subpath" }, 'graduatedTo is "@nextlyhq/plugin-charts/subpath", which is not an Official plugin'],
+    ["a graduation to an Official package with a version", { graduatedTo: "@nextlyhq/plugin-charts@1.0.0" }, 'graduatedTo is "@nextlyhq/plugin-charts@1.0.0", which is not an Official plugin'],
+    ["a graduation to an upper-case name", { graduatedTo: "@nextlyhq/plugin-Charts" }, 'graduatedTo is "@nextlyhq/plugin-Charts", which is not an Official plugin'],
+    [
+      "a plugin both archived and graduated",
+      { archived: { reason: "Gone." }, graduatedTo: "@nextlyhq/plugin-charts" },
+      "is marked both archived and graduated",
+    ],
+  ])("refuses %s", (_, source, problem) => {
+    labsPlugin({ source });
+    const { problems } = buildPluginCatalogue(base);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(`@nextly-labs/charts: ${problem}`);
+  });
+
+  it.each([
+    ["archived", { archived: { reason: "Gone." } }],
+    ["graduated", { graduatedTo: "@nextlyhq/plugin-other" }],
+  ])("refuses an Official plugin marked %s: only a Labs plugin is", (_, source) => {
+    officialPlugin(source);
+    const { problems } = buildPluginCatalogue(base);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("@nextlyhq/plugin-seo: is an Official plugin, and only a Labs plugin is archived or graduated");
+  });
+});
+
+describe("the package names the catalogue build reads", () => {
+  it("are read as nextly reads them: the script, run with plain node, holds the same pattern", () => {
+    // nextly's pattern lives in TypeScript beside imports plain node cannot load,
+    // so the script keeps the same one, and this keeps the two the same.
+    expect(PACKAGE_NAME.source).toBe(NEXTLY_PACKAGE_NAME.source);
+    expect(PACKAGE_NAME.flags).toBe(NEXTLY_PACKAGE_NAME.flags);
   });
 });
 

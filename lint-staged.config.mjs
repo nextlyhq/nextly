@@ -12,8 +12,10 @@ export default {
   // CI runs on a pull request's changesets runs here on the staged ones, so
   // the refusal reaches the author at commit time rather than after a merge
   // that happened while CI was still queued. Two such files landed on main
-  // in one afternoon that way.
+  // in one afternoon that way. `--base HEAD` reads each staged changeset
+  // against the last commit, as CI reads it against the base branch, so the
+  // edit that takes a departed package out of every changeset passes here too.
   '.changeset/*.md': (files) => [
-    `node scripts/release/check-changesets.mjs ${files.map((f) => JSON.stringify(f)).join(' ')}`,
+    `node scripts/release/check-changesets.mjs --base HEAD ${files.map((f) => JSON.stringify(f)).join(' ')}`,
   ],
 }

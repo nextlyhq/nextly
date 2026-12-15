@@ -53,7 +53,7 @@
       "list": {
         "requests": 6,
         "rounds": 4,
-        "statements": 39,
+        "statements": 37,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -68,7 +68,7 @@
       "edit": {
         "requests": 15,
         "rounds": 6,
-        "statements": 73,
+        "statements": 70,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -205,7 +205,7 @@
       "list": {
         "requests": 6,
         "rounds": 4,
-        "statements": 37,
+        "statements": 35,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -220,7 +220,7 @@
       "edit": {
         "requests": 15,
         "rounds": 6,
-        "statements": 72,
+        "statements": 69,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -357,7 +357,7 @@
       "list": {
         "requests": 6,
         "rounds": 4,
-        "statements": 37,
+        "statements": 35,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -372,7 +372,7 @@
       "edit": {
         "requests": 15,
         "rounds": 6,
-        "statements": 72,
+        "statements": 69,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,

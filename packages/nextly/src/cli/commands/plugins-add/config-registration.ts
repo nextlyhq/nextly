@@ -96,8 +96,11 @@ function bindingsOf(
   return names;
 }
 
-/** Whether the file binds `name` in any way: a declaration or any import. */
-function bindsName(program: Program, name: string): boolean {
+/**
+ * Whether the file binds `name` in any way: a declaration or any import.
+ * Shared with the `next.config` wrap, which binds a name by the same rule.
+ */
+export function bindsName(program: Program, name: string): boolean {
   return program.body.some(node => {
     if (node.type === "ImportDeclaration") {
       return node.specifiers.some(binding => binding.local.name === name);

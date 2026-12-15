@@ -25,7 +25,13 @@
  */
 import { findNode } from "@nextlyhq/blocks-engine";
 import { TooltipProvider } from "@nextlyhq/ui";
-import { RotateCcw } from "lucide-react";
+import {
+  FoldHorizontal,
+  FoldVertical,
+  MoveHorizontal,
+  MoveVertical,
+  RotateCcw,
+} from "lucide-react";
 import * as React from "react";
 
 import { blockLabel } from "../../panels/add/inserter";
@@ -52,10 +58,12 @@ import {
 } from "../../styles/plain-layout";
 import { useChoiceLine } from "../choice-line";
 import { layoutWritesText } from "../code-hints";
+import { FieldRow } from "../field-row";
 import type { BlockFamily } from "../inspector-sections";
 import { SegmentChoices } from "../segment-choices";
 import { SettingSlot } from "../settings-filter";
 
+import { FixedAcross, FixedDown } from "./icon-choice-field";
 import { DraftInput, useApply, useLayoutTiers } from "./plain-layout-controls";
 import { RenderedLengths } from "./rendered-lengths";
 import {
@@ -217,6 +225,16 @@ const CHOICES = ["fill", "fit", "fixed"] as const;
 /** A line's Width choices: it has no content to fit. */
 const LINE_CHOICES = ["fill", "fixed"] as const;
 const CHOICE_LABELS = { fill: "Fill", fit: "Fit", fixed: "Fixed" } as const;
+
+/**
+ * Each choice drawn as a design tool draws a block's sizing, along its axis:
+ * Fill reaching out to the edges, Fit drawn in to its content, Fixed a span
+ * between two stops. Named by its words.
+ */
+const CHOICE_ICONS = {
+  Width: { fill: MoveHorizontal, fit: FoldHorizontal, fixed: FixedAcross },
+  Height: { fill: MoveVertical, fit: FoldVertical, fixed: FixedDown },
+} as const;
 
 /** The choices an axis offers a block of a family, as drawn. */
 function axisChoices(
@@ -522,14 +540,22 @@ function AxisRow({
   const explained = size.choice === "custom" || line.shown;
   return (
     <div className="nx-inside-parent__axis">
-      <div className="nx-inspector__field">
-        <span className="nx-inspector__field-name" id={labelId}>
-          {axis.name}
-        </span>
+      <FieldRow
+        label={axis.name}
+        labelId={labelId}
+        // The field carries its own reset while it is drawn: one reset per
+        // row, in the row's end slot.
+        end={
+          fieldShown || reset === undefined ? undefined : (
+            <AxisResetButton reset={reset} />
+          )
+        }
+      >
         <SegmentChoices
           options={axis.choices}
           on={size.choice === "custom" ? undefined : size.choice}
           labels={CHOICE_LABELS}
+          icons={CHOICE_ICONS[axis.name]}
           labelId={labelId}
           writes={writes}
           summaries={axis.lines}
@@ -543,10 +569,7 @@ function AxisRow({
             );
           }}
         />
-        {/* The field carries its own reset while it is drawn: one reset
-            per row. */}
-        {fieldShown ? null : <AxisResetButton reset={reset} />}
-      </div>
+      </FieldRow>
       {explained ? (
         <p className="nx-inspector__note" data-choice-line="">
           {axis.lines[size.choice]}
@@ -610,10 +633,7 @@ function FixedSizeBox({
   const sizeId = React.useId();
   if (fixed === undefined) return null;
   return (
-    <div className="nx-inspector__field">
-      <label className="nx-inspector__field-name" htmlFor={sizeId}>
-        {`${axis.name} set`}
-      </label>
+    <FieldRow label={`${axis.name} set`} htmlFor={sizeId}>
       <DraftInput
         id={sizeId}
         value={fixed}
@@ -623,7 +643,7 @@ function FixedSizeBox({
           if (typed !== "") apply(axis.plan("fixed", typed));
         }}
       />
-    </div>
+    </FieldRow>
   );
 }
 
@@ -662,10 +682,7 @@ function PlaceRow({
   // Its name above its four choices, which take the panel's whole width: the
   // parent's name ("Section's") beside the label column squeezed the label.
   return (
-    <div className="nx-inspector__field nx-inspector__field--stacked">
-      <span className="nx-inspector__field-name" id={labelId}>
-        {ALIGN_WORDS.name}
-      </span>
+    <FieldRow type="above" label={ALIGN_WORDS.name} labelId={labelId}>
       <SegmentChoices
         options={PLACES}
         on={place}
@@ -674,7 +691,7 @@ function PlaceRow({
         writes={writes}
         onChoose={onChoose}
       />
-    </div>
+    </FieldRow>
   );
 }
 

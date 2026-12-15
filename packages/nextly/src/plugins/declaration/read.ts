@@ -47,6 +47,66 @@ function problemsOf(error: z.ZodError, under: string): string[] {
   });
 }
 
+/**
+ * @experimental How a reading meets a key the format does not name:
+ *
+ * - `ignore`, the site's reader (the default): an optional key added after
+ *   this Nextly keeps the format number, so the reader reads the rest of the
+ *   declaration and leaves that key out of what it returns.
+ * - `refuse`, the author's check: a key the format does not name is a
+ *   problem, so a misspelt key fails where the author sees it.
+ *
+ * Only a plain object's keys are read past. An entry of a list that may take
+ * one of several shapes (a file, a content target) is held to its shapes.
+ */
+export interface ReadPluginPackageDeclarationOptions {
+  unknownKeys?: "ignore" | "refuse";
+}
+
+/**
+ * The value with the keys each `unrecognized_keys` issue names taken out, at
+ * the path the issue names: a copy, so the caller's value is left as given.
+ */
+function withoutUnknownKeys(value: unknown, error: z.ZodError): unknown {
+  const copy: unknown = structuredClone(value);
+  for (const issue of error.issues) {
+    if (issue.code !== "unrecognized_keys") continue;
+    const at = valueAt(copy, issue.path);
+    if (!isObject(at)) continue;
+    for (const key of issue.keys) delete at[key];
+  }
+  return copy;
+}
+
+/** The value at `path` in parsed JSON, or `undefined` where the path leads nowhere. */
+function valueAt(root: unknown, path: readonly PropertyKey[]): unknown {
+  return path.reduce<unknown>((at, step) => {
+    if (Array.isArray(at) && typeof step === "number") return at[step];
+    if (isObject(at) && typeof step === "string") return at[step];
+    return undefined;
+  }, root);
+}
+
+/**
+ * A declaration in a format this Nextly reads, parsed by the one strict
+ * schema. Read past unknown keys (`ignore`), it is parsed again without the
+ * keys the strict parse named, so the lenient reading is derived from the
+ * strict one rather than kept beside it: every other rule holds as written.
+ */
+function parseDeclaration(
+  nextly: Record<string, unknown>,
+  unknownKeys: "ignore" | "refuse"
+) {
+  const parsed = PLUGIN_PACKAGE_DECLARATION_SCHEMA.safeParse(nextly);
+  if (parsed.success || unknownKeys === "refuse") return parsed;
+  const named = parsed.error.issues.some(i => i.code === "unrecognized_keys");
+  return named
+    ? PLUGIN_PACKAGE_DECLARATION_SCHEMA.safeParse(
+        withoutUnknownKeys(nextly, parsed.error)
+      )
+    : parsed;
+}
+
 /** Whether `value` is a plain object, as JSON parses one. */
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -59,7 +119,8 @@ function isObject(value: unknown): value is Record<string, unknown> {
  * refuses in its own words.
  */
 export function readPluginPackageDeclaration(
-  manifest: unknown
+  manifest: unknown,
+  { unknownKeys = "ignore" }: ReadPluginPackageDeclarationOptions = {}
 ): PluginPackageDeclarationReading {
   const nextly = isObject(manifest) ? manifest.nextly : undefined;
   if (!isObject(nextly)) return { kind: "none" };
@@ -97,7 +158,7 @@ export function readPluginPackageDeclaration(
       : { kind: "newer-format", format, core };
   }
 
-  const parsed = PLUGIN_PACKAGE_DECLARATION_SCHEMA.safeParse(nextly);
+  const parsed = parseDeclaration(nextly, unknownKeys);
   return parsed.success
     ? { kind: "declared", declaration: parsed.data }
     : {

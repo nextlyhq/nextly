@@ -21,14 +21,6 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TokensPanel } from "./tokens-panel";
 import type { VariableReach, VariablesAccess } from "./variable-usage";
 
-/** The last colour group's own add row, which adds at the end of its list. */
-function lastAddRow(): HTMLElement {
-  const rows = screen.getAllByRole("button", { name: /^Add color to / });
-  const row = rows[rows.length - 1];
-  if (row === undefined) throw new Error("no colour add row");
-  return row;
-}
-
 afterEach(cleanup);
 
 beforeAll(() => {
@@ -219,15 +211,25 @@ describe("the Colours tab's usage filter", () => {
     expect(listed()).toEqual(["Brand", "Spare"]);
   });
 
-  it("keeps a colour just added listed while its editor is open, whatever the filter", async () => {
+  it("keeps a colour just made listed while its editor is open, whatever the filter", async () => {
+    // A copy, which opens its editor at once; a colour added with the Add
+    // color form opens none.
     render(<Panel usage={access()} />);
     fireEvent.click(option("Unused"));
     await waitFor(() => expect(listed()).toEqual(["Spare", "Button"]));
-    fireEvent.click(lastAddRow());
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "More actions for Spare" }),
+      { key: "Enter" }
+    );
+    fireEvent.click(
+      within(await screen.findByRole("menu")).getByRole("menuitem", {
+        name: "Duplicate",
+      })
+    );
     expect(
-      await screen.findByRole("dialog", { name: "Edit New colour" })
+      await screen.findByRole("dialog", { name: "Edit Spare copy" })
     ).toBeDefined();
-    expect(listed()).toContain("New colour");
+    expect(listed()).toContain("Spare copy");
   });
 
   it("reads the counts again once a colour changes, while Unused is chosen", async () => {

@@ -75,9 +75,9 @@ import { toSingularLabel, toPluralLabel } from "../../shared/lib/pluralization";
 import { carriedUserFieldOptions } from "../../shared/lib/user-field-plugin-options";
 import type { SingleConfig } from "../../singles/config/types";
 import type { UserFieldConfig } from "../../users/config/types";
+import { createContext, type CommandContext } from "../context";
 import { projectPath, reportDryRun, type DryRunChange } from "../dry-run";
 import { configDeclarationError, exitWithError } from "../errors/index";
-import { createContext, type CommandContext } from "../program";
 import { loadConfigOrExit } from "../utils/command-prerequisites";
 import type { LoadConfigResult } from "../utils/config-loader";
 import {
@@ -1029,5 +1029,3 @@ export async function generateTypesAction(
     exitWithError(context.logger, error);
   }
 }
-
-export { registerGenerateTypesCommand } from "./generate-types.command";

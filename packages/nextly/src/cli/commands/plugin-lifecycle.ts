@@ -46,9 +46,9 @@ import {
   type UninstallPlan,
 } from "../../domains/schema/ownership/uninstall-plan";
 import { NextlyError } from "../../errors/nextly-error";
+import type { CommandContext } from "../context";
 import type { DryRunChange, DryRunPlan } from "../dry-run";
 import { plannedOrRefused } from "../dry-run-refusal";
-import type { CommandContext } from "../program";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import {
   deletionChanges,

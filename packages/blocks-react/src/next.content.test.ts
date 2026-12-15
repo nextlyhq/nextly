@@ -854,6 +854,25 @@ describe("an entry's own design", () => {
     ]);
   });
 
+  it("tags an entry's design with each collection the provider says `readFor` reads, so a write to any of them refreshes it", async () => {
+    runtime.designCache = new Map();
+    const { options } = withOwnDesigns();
+    const route = createPublicContentPage({
+      ...options,
+      templates: {
+        ...options.templates,
+        readForCollections: ["template-picks"],
+      },
+    });
+    await served(route, ["blog", "hello"]);
+    const designReads = runtime.keys.flatMap((key, at) =>
+      key[0] === "nextly-content-design" ? [runtime.tags[at]] : []
+    );
+    expect(designReads).toEqual([
+      ["nextly:templates", "nextly:template-picks"],
+    ]);
+  });
+
   it("keeps the collection's template cache for a provider without `readFor`", async () => {
     await served(createPublicContentPage(config()), ["blog", "hello"]);
     expect(runtime.keys.map(key => key[0])).toContain(

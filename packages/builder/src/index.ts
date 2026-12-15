@@ -314,7 +314,11 @@ export { keyHint } from "./shell/key-hint";
  * the editor asks — a second reading of `node.locked` would miss that deleting
  * a container is refused by a lock anywhere inside it, while moving one is not.
  */
-export { isLocked, lockBlockingDelete, lockBlockingMove } from "./store/locking";
+export {
+  isLocked,
+  lockBlockingDelete,
+  lockBlockingMove,
+} from "./store/locking";
 
 /**
  * @experimental How a lock reads across a whole selection.
@@ -684,6 +688,7 @@ export {
   ADD_PANEL_WORDS,
   BOX_DESCRIPTION,
   CHOICE_WORDS,
+  CODE_VALUE_WORDS,
   CONNECT_WORDS,
   CONVERSION_WORDS,
   DESIGN_ACTION_WORDS,
@@ -695,6 +700,7 @@ export {
   LINK_WORDS,
   MESSAGE_WORDS,
   ONE_HEADER_WORDS,
+  PAGE_PART_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -707,6 +713,7 @@ export {
   changeForThis,
   connectedTo,
   contentThisPageLoads,
+  describeScreenSize,
   headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
@@ -717,7 +724,9 @@ export {
   propertiesCount,
   propertyCount,
   savedACopy,
+  screenSizeUpTo,
   turnedIntoComponent,
+  yourCodeSays,
   type EditorWord,
   type ReuseFamily,
 } from "./glossary";

@@ -90,7 +90,11 @@ export interface SiteCanvas {
    * refusal against it.
    */
   readonly retryCanvas: () => void;
-  /** The direction of the language being edited, for the frame's root. */
+  /**
+   * The direction of the language being edited, for the frame's root, where
+   * the page is in a language of its own; `undefined` for a page that is not
+   * translated, which the frame then writes in its own words' direction.
+   */
   readonly canvasDir: "ltr" | "rtl" | undefined;
   /** Where the site's own layout draws around the page, as the frame says. */
   readonly siteChrome: SiteChromeDrawn;
@@ -155,6 +159,21 @@ function useCanvasRouteSource(path: string | undefined): {
   };
 }
 
+/**
+ * The direction the canvas names for the page: the language being edited,
+ * where the page is translated and so written in that language. A page that
+ * is not translated has no language of its own (the site's default language
+ * says nothing of the words on it: an Urdu page on an English site is still
+ * Urdu), so none is named and the frame takes the direction from the page's
+ * own words. The admin's own language never decides it.
+ */
+function canvasDirOf(
+  locale: ReturnType<typeof useDocumentLocale>
+): "ltr" | "rtl" | undefined {
+  if (locale === null || !locale.documentLocalized) return undefined;
+  return locale.rtl ? "rtl" : "ltr";
+}
+
 /** The canvas's source, its fallback and its direction, for the editor. */
 export function useSiteCanvas(
   clientConfig: Record<string, unknown> | undefined
@@ -179,7 +198,7 @@ export function useSiteCanvas(
     canvasFallback: canvasSource === undefined ? null : refused,
     onCanvasFallback: setRefused,
     retryCanvas,
-    canvasDir: locale === null ? undefined : locale.rtl ? "rtl" : "ltr",
+    canvasDir: canvasDirOf(locale),
     // Only the site's own canvas route has a layout around the page; the
     // editor's blank page never does.
     siteChrome: canvasSource === undefined ? NO_SITE_CHROME : siteChrome,

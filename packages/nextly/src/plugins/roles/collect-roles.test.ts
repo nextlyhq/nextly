@@ -69,6 +69,59 @@ describe("collectRoles", () => {
     ).toThrow(/Public/);
   });
 
+  it("refuses a config's role that bundles Manage AI access, naming the role, the config and the permission", () => {
+    let thrown: unknown;
+    try {
+      collectRoles(
+        cfg([
+          {
+            slug: "ai-steward",
+            name: "AI steward",
+            permissionSlugs: ["read-posts", "manage-ai-access"],
+          },
+        ]),
+        []
+      );
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({
+      code: "CONFIGURATION_ERROR",
+      publicMessage:
+        'Role "ai-steward", declared by the Nextly config, bundles "manage-ai-access", which only an owner grants. Remove it from the role; an owner gives it to a role in the admin, on the Roles page.',
+    });
+  });
+
+  it("refuses a plugin's role that bundles Manage AI access, naming the plugin", () => {
+    expect(() =>
+      collectRoles(cfg(), [
+        plugin("@a/agents", [
+          {
+            slug: "agent-admin",
+            name: "Agent admin",
+            permissionSlugs: ["manage-ai-access"],
+          },
+        ]),
+      ])
+    ).toThrow(
+      'Role "agent-admin", declared by "@a/agents", bundles "manage-ai-access", which only an owner grants.'
+    );
+  });
+
+  it("takes a role on a resource whose name only ends like AI access's (control)", () => {
+    const out = collectRoles(
+      cfg([
+        {
+          slug: "notes",
+          name: "Notes",
+          permissionSlugs: ["manage-team-ai-access", "read-ai-accessories"],
+        },
+      ]),
+      []
+    );
+    expect(out.map(r => r.slug)).toEqual(["notes"]);
+  });
+
   it("returns [] when nothing declares roles", () => {
     expect(collectRoles(cfg(), [])).toEqual([]);
   });

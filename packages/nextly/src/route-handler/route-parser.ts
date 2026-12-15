@@ -108,6 +108,42 @@ const ALL_LOCALES_ENTRY_ROUTES: Record<string, string> = {
 };
 
 /**
+ * The environment routes (@experimental), by the path after `environment/`:
+ *
+ * - `held`: whether the site is held, for the admin's held banner;
+ * - `settings`: how the site behaves, for Settings › Environments;
+ * - `test-inbox`: the catch-all address a staging site sends email to;
+ * - `held-sends/:id/release` and `held-sends/:id/discard`: a held bulk send.
+ *
+ * Named by path, whatever the verb, so the handler answers a verb it does not
+ * serve as not allowed; any other tail is no route.
+ */
+function parseEnvironmentRoutes(
+  path: Array<string | undefined>,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  const [first, second, third, ...rest] = path;
+  if (rest.length > 0) return null;
+  const single = (method: string, operation: "single" | "update") =>
+    ({ service: "environment", operation, method, routeParams }) as const;
+  if (second === undefined) {
+    if (first === "held") return single("getHeldSite", "single");
+    if (first === "settings") return single("getEnvironmentSettings", "single");
+    if (first === "test-inbox") return single("updateTestInbox", "update");
+    return null;
+  }
+  if (first === "held-sends" && (third === "release" || third === "discard")) {
+    return {
+      service: "environment",
+      operation: "update",
+      method: third === "release" ? "releaseHeldSend" : "discardHeldSend",
+      routeParams: { ...routeParams, id: second },
+    };
+  }
+  return null;
+}
+
+/**
  * Map parsed route operation to permission action.
  *
  * More reliable than `getActionFromMethod()` for bulk operations where the
@@ -167,6 +203,29 @@ function parseMeRoutes(
       method: "getCurrentUserCapabilities",
       routeParams,
     };
+  }
+
+  // GET or PATCH /api/me/preferences → the signed-in person's own interface
+  // preferences. Its handler signs the person in, refuses an API key and
+  // reads its own body. Nothing may follow, as for capabilities.
+  if (
+    subresource === "preferences" &&
+    !hasMoreSegments &&
+    (httpMethod === "GET" || httpMethod === "PATCH")
+  ) {
+    return httpMethod === "GET"
+      ? {
+          service: "mePreferences",
+          operation: "single",
+          method: "getMyPreferences",
+          routeParams,
+        }
+      : {
+          service: "mePreferences",
+          operation: "update",
+          method: "patchMyPreferences",
+          routeParams,
+        };
   }
 
   // Sub-resource routes that don't match above → not found
@@ -2757,6 +2816,164 @@ function parseApiKeyRoutes(
 }
 
 /**
+ * The command line's sign-in routes and a person's list of their sign-ins
+ * (@experimental), as data: each row a verb, a path whose `:name` parts are
+ * read into the route's params, the handler's method and the dispatcher's
+ * operation word. Only a path of exactly a row's length matches, so a longer
+ * path is not mistaken for a shorter route.
+ *
+ * - `POST /cli-sign-in/browser` starts a browser sign-in (the command line);
+ *   `GET /cli-sign-in/browser/:requestId` shows it, and `POST …/approve` and
+ *   `…/deny` decide it (the signed-in person's page); `POST …/token`
+ *   exchanges its code (the command line).
+ * - `POST /cli-sign-in/phone` starts a phone sign-in (the command line);
+ *   `POST /cli-sign-in/phone/find`, `…/approve` and `…/deny` take the typed
+ *   code (the signed-in person's page); `POST …/token` polls (the command
+ *   line).
+ * - `POST /cli-sign-in/renew` renews the command line's sign-in with its
+ *   refresh token; `POST /cli-sign-in/sign-out` ends it;
+ *   `POST /cli-sign-in/agent-pass` makes an agent pass from it.
+ * - `GET /cli-sign-ins` lists the person's sign-ins and agent passes, and
+ *   `DELETE /cli-sign-ins/:credentialId` ends one.
+ */
+const CLI_SIGN_IN_ROUTES: ReadonlyArray<{
+  verb: string;
+  path: readonly string[];
+  method: string;
+  operation: OperationType;
+}> = [
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "browser"],
+    method: "startBrowserSignIn",
+    operation: "create",
+  },
+  {
+    verb: "GET",
+    path: ["cli-sign-in", "browser", ":requestId"],
+    method: "describeBrowserSignIn",
+    operation: "single",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "browser", ":requestId", "approve"],
+    method: "approveBrowserSignIn",
+    operation: "update",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "browser", ":requestId", "deny"],
+    method: "denyBrowserSignIn",
+    operation: "update",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "browser", ":requestId", "token"],
+    method: "exchangeBrowserSignIn",
+    operation: "create",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "phone"],
+    method: "startPhoneSignIn",
+    operation: "create",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "phone", "find"],
+    method: "findPhoneSignIn",
+    operation: "single",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "phone", "approve"],
+    method: "approvePhoneSignIn",
+    operation: "update",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "phone", "deny"],
+    method: "denyPhoneSignIn",
+    operation: "update",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "phone", "token"],
+    method: "pollPhoneSignIn",
+    operation: "create",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "sign-out"],
+    method: "signOutCli",
+    operation: "delete",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "renew"],
+    method: "renewCliSignIn",
+    operation: "update",
+  },
+  {
+    verb: "POST",
+    path: ["cli-sign-in", "agent-pass"],
+    method: "issueAgentPass",
+    operation: "create",
+  },
+  {
+    verb: "GET",
+    path: ["cli-sign-ins"],
+    method: "listCliSignIns",
+    operation: "list",
+  },
+  {
+    verb: "DELETE",
+    path: ["cli-sign-ins", ":credentialId"],
+    method: "revokeCliSignIn",
+    operation: "delete",
+  },
+];
+
+/** The `:name` parts of `path` read from `params`, or null when it does not match. */
+function matchRoutePath(
+  path: readonly string[],
+  params: readonly string[]
+): Record<string, string> | null {
+  if (path.length !== params.length) return null;
+  const named: Record<string, string> = {};
+  for (const [index, part] of path.entries()) {
+    const value = params[index];
+    if (part.startsWith(":") && value !== "") {
+      named[part.slice(1)] = value;
+    } else if (part !== value) {
+      return null;
+    }
+  }
+  return named;
+}
+
+function parseCliSignInRoutes(
+  params: readonly string[],
+  httpMethod: string,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  for (const route of CLI_SIGN_IN_ROUTES) {
+    if (route.verb !== httpMethod) continue;
+    const named = matchRoutePath(route.path, params);
+    if (named === null) continue;
+    // The path's own parts win over a query parameter of the same name.
+    Object.assign(routeParams, named);
+    return {
+      service: "cliSignIn",
+      operation: route.operation,
+      method: route.method,
+      routeParams,
+    };
+  }
+  return null;
+}
+
+/**
  * The `/api/releases` route table.
  *
  * Declared as data rather than as a branch per route. Eight routes written as
@@ -3945,6 +4162,35 @@ function parseSchemaRoutes(
  * - POST /api/collections/products/entries → create entry
  * - POST /api/forms/contact/submit → submit form
  */
+/**
+ * A request's search parameters as route params, which the route's own path
+ * parts are added to. Read in a function of its own so the route table below
+ * holds only route matching.
+ */
+function routeParamsFromSearch(
+  searchParams: URLSearchParams | undefined
+): Record<string, string> {
+  const routeParams: Record<string, string> = {};
+  if (!searchParams) return routeParams;
+  const bracketWhere = new URLSearchParams();
+
+  for (const [key, value] of searchParams.entries()) {
+    if (key.startsWith("where[")) {
+      bracketWhere.append(key, value);
+    } else {
+      routeParams[key] = value;
+    }
+  }
+
+  // Bracket notation where params (e.g. where[slug][equals]=value) travel
+  // to the dispatcher as written, and are parsed there by parseWhereParam()
+  // beside any JSON `where`. Parsing them here would put a refusal outside
+  // the dispatcher's error mapping, where it answers 500 instead of 400.
+  const brackets = bracketWhere.toString();
+  if (brackets) routeParams.whereBrackets = brackets;
+  return routeParams;
+}
+
 export function parseRestRoute(
   params: string[],
   httpMethod: string,
@@ -3953,27 +4199,7 @@ export function parseRestRoute(
   if (params.length === 0) return {};
 
   const [resource, id, subresource, subId, ...additionalParams] = params;
-  const routeParams: Record<string, string> = {};
-
-  // Add search parameters to routeParams
-  if (searchParams) {
-    const bracketWhere = new URLSearchParams();
-
-    for (const [key, value] of searchParams.entries()) {
-      if (key.startsWith("where[")) {
-        bracketWhere.append(key, value);
-      } else {
-        routeParams[key] = value;
-      }
-    }
-
-    // Bracket notation where params (e.g. where[slug][equals]=value) travel
-    // to the dispatcher as written, and are parsed there by parseWhereParam()
-    // beside any JSON `where`. Parsing them here would put a refusal outside
-    // the dispatcher's error mapping, where it answers 500 instead of 400.
-    const brackets = bracketWhere.toString();
-    if (brackets) routeParams.whereBrackets = brackets;
-  }
+  const routeParams = routeParamsFromSearch(searchParams);
 
   // Handle /api/me endpoint for current user
   // For /api/me/permissions, id = "permissions" (sub-resource)
@@ -4088,6 +4314,35 @@ export function parseRestRoute(
       method: "readScheduledWork",
       routeParams,
     };
+  }
+
+  // Deleted entries (`/trash`, `/trash/restore`, `/trash/empty`). Its handler
+  // authenticates; the trash service decides access.
+  if (resource === "trash" && !subresource) {
+    if (!id && httpMethod === "GET") {
+      return {
+        service: "trash",
+        operation: "list",
+        method: "listTrash",
+        routeParams,
+      };
+    }
+    if (id === "restore" && httpMethod === "POST") {
+      return {
+        service: "trash",
+        operation: "update",
+        method: "restoreFromTrash",
+        routeParams,
+      };
+    }
+    if (id === "empty" && httpMethod === "POST") {
+      return {
+        service: "trash",
+        operation: "delete",
+        method: "emptyTrash",
+        routeParams,
+      };
+    }
   }
 
   // Handle Collections endpoints
@@ -4234,6 +4489,12 @@ export function parseRestRoute(
     if (result) return result;
   }
 
+  // The command line's sign-in, and a person's list of their sign-ins.
+  if (resource === "cli-sign-in" || resource === "cli-sign-ins") {
+    const result = parseCliSignInRoutes(params, httpMethod, routeParams);
+    if (result) return result;
+  }
+
   // Review state, steps, assignments and settings under a workflow.
   if (resource === "workflows") {
     const result = parseWorkflowRoutes(
@@ -4373,6 +4634,15 @@ export function parseRestRoute(
     return { service: "usageData", operation, method, routeParams };
   }
 
+  // The site's AI access setting, for Settings (@experimental). Only the bare path, as for the
+  // usage-data switch: a trailing segment is another address, which answers not found. Named
+  // whatever the verb, so the handler answers a verb it does not serve as not allowed.
+  if (resource === "ai-access" && id === undefined) {
+    const method = httpMethod === "GET" ? "getAIAccess" : "updateAIAccess";
+    const operation = httpMethod === "GET" ? "single" : "update";
+    return { service: "aiAccess", operation, method, routeParams };
+  }
+
   // The usage data notice for the person asking (@experimental): `/notice` reads it and
   // `/notice/dismiss` keeps their dismissal. Named by path, whatever the verb, so the handler
   // answers a verb it does not serve as not allowed; any other tail is an unknown route.
@@ -4397,20 +4667,14 @@ export function parseRestRoute(
         };
   }
 
-  // Whether the site is held, for the admin's held banner (@experimental). Only this one path:
-  // any other tail is an unknown route. Named whatever the verb, so the handler answers a verb it
-  // does not serve as not allowed.
-  if (
-    resource === "environment" &&
-    id === "held" &&
-    subresource === undefined
-  ) {
-    return {
-      service: "environment",
-      operation: "single",
-      method: "getHeldSite",
-      routeParams,
-    };
+  // The site's environment (@experimental): the held banner's answer and Settings ›
+  // Environments. Any other tail is an unknown route.
+  if (resource === "environment") {
+    const environmentRoute = parseEnvironmentRoutes(
+      [id, subresource, subId, ...additionalParams],
+      routeParams
+    );
+    if (environmentRoute) return environmentRoute;
   }
 
   // Handle General Settings endpoint

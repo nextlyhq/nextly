@@ -47,6 +47,7 @@ import {
 import { entityPermissionSpelling } from "../../auth/services/entity-permission-spelling";
 import { DynamicCollectionRegistryService } from "../../dynamic-collections/services/dynamic-collection-registry-service";
 import { recordContentEvent } from "../../content-events/record";
+import { holdWrite } from "../../data/held-effects/held-writes";
 import { documentLockKey } from "../../document-lock/lock-key";
 import { fieldUnit, unitKey } from "../../i18n/pipeline/unit-address";
 import {
@@ -310,6 +311,15 @@ async function seedHistory(
       kind: "saved",
       actor: { kind: "person", id: ANA.id, name: ANA.name },
     });
+    // A data run's held write of the document, recorded as the restore write
+    // records one, so the rename has a held row to carry to the new slug.
+    await holdWrite(tx, randomUUID(), {
+      scopeKind: kind,
+      scopeSlug: slug,
+      entryId,
+      action: "updated",
+      expires: undefined,
+    });
   });
   const releases = new ReleasesRepository(adapter);
   const release = await releases.createRelease({ title: `Launch ${kind}` });
@@ -462,6 +472,23 @@ async function seedHistory(
     documentId: kind === "collection" ? entryId : "",
     fieldPath: "image",
     locale: "",
+  });
+  // A deleted entry of the entity, waiting in the trash under its slug.
+  await adapter.insert("nextly_trash", {
+    id: randomUUID(),
+    kind: "entry",
+    scopeSlug: slug,
+    itemId: randomUUID(),
+    label: "Deleted",
+    stored: { tables: [], links: [], document: {} },
+    storageKey: null,
+    madePrivate: false,
+    trashedByKind: "system",
+    trashedById: null,
+    trashedByName: null,
+    deletedEventId: null,
+    trashedAt: now,
+    purgeAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
   });
   return { releaseId: release.id };
 }

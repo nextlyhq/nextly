@@ -36,8 +36,8 @@ one. Core's are `entry.created`, `entry.updated`, `entry.deleted`, `entry.publis
 `single.unpublished`, `media.uploaded`, `media.updated`, `media.deleted`, `user.created`,
 `user.deleted`, `workflow.stage_changed` (a part of a document changed its workflow stage or lost
 its approval; see [Workflows: Events](/docs/workflows#events)), `release.scheduled`,
-`release.published`, `release.stopped`, `release.cancelled` and the form builder's
-`form.submission.created`. `*` is the only wildcard. `GET /admin/api/webhooks/event-types` lists every type an endpoint may
+`release.published`, `release.stopped`, `release.cancelled`, `data.imported` (see
+[Data import events](#data-import-events)) and the form builder's `form.submission.created`. `*` is the only wildcard. `GET /admin/api/webhooks/event-types` lists every type an endpoint may
 subscribe to, with the plugin or `core` that declares it, to anyone who may read, create or update
 webhooks.
 
@@ -243,6 +243,49 @@ is an entry of one of them; a Single in the release never matches, as a Single's
 Each document the release publishes or unpublishes still sends its own event (`entry.published`,
 `single.unpublished` and the rest) beside the release's. An endpoint subscribed to `*` receives the
 release events too. They are experimental: their payloads may change before they are marked stable.
+
+## Data import events
+
+An import, a restore, a pull or a push writes many entries at once, as one long run. While it
+runs, the entries it writes send no event of their own: no `entry.created`, `entry.updated`,
+`entry.published`, `single.updated` or any other per-entry event, however many it writes. When the
+run ends, one `data.imported` event is sent in their place, with the run's id and how many entries
+it wrote. It is sent when the run finishes, and also when someone cancels it part-way: then its
+counts are what it wrote before it stopped. A run that wrote nothing sends nothing.
+
+If your endpoint keeps another system in step entry by entry, handle `data.imported` too: read the
+collections it names and sync them in full, as nothing else tells you which of their entries
+changed.
+
+```json
+{
+  "type": "data.imported",
+  "resource": { "kind": "run", "id": "0b8d5f0e-2c4a-4a8e-9f1d-6c3b2a1e0f9d" },
+  "data": {
+    "runId": "0b8d5f0e-2c4a-4a8e-9f1d-6c3b2a1e0f9d",
+    "kind": "import",
+    "outcome": "finished",
+    "collections": {
+      "posts": { "created": 180, "updated": 20 }
+    },
+    "singles": {
+      "homepage": { "created": 0, "updated": 1 }
+    }
+  },
+  "actor": { "type": "user", "id": "…" }
+}
+```
+
+- `kind` says what kind of run it was, such as `import` or `restore`.
+- `outcome` is `finished`, or `cancelled` when it was stopped part-way.
+- `collections` and `singles` count, by slug, the entries the run made (`created`) and the ones it
+  wrote over (`updated`). They name no entry and carry no content.
+- `actor` is the person the run ran for, or `system` for a run that names no one.
+
+A collection or Single with `webhooks: false` is left out of the counts, as its entries' own events
+would have been; a run that wrote only those sends nothing. An endpoint limited to certain
+collections gets the event when the run wrote in at least one of them. The event is experimental:
+its payload may change before it is marked stable.
 
 ## Signing
 

@@ -62,7 +62,11 @@ export function checkPluginPackageDeclaration(
   definition: PluginDefinition,
   options: CheckPluginPackageDeclarationOptions = {}
 ): string[] {
-  const reading = readPluginPackageDeclaration(manifest);
+  // The author's check is strict: a key the format does not name is a
+  // problem here, where the author sees it, though a site reads past it.
+  const reading = readPluginPackageDeclaration(manifest, {
+    unknownKeys: "refuse",
+  });
   switch (reading.kind) {
     case "none":
     case "registration":

@@ -266,6 +266,38 @@ describe("a Quote's block styles", () => {
     }
   );
 
+  it("draws its line once when it names its source, the quotation inside drawing none", async () => {
+    const html = await markup(
+      page([
+        {
+          id: "q",
+          type: "core/quote",
+          version: 2,
+          props: { text: "Words", attribution: "Someone" },
+        },
+      ]),
+      { via: "siteStyles" }
+    );
+    const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)]
+      .map(match => match[1])
+      .join("\n");
+    // CONTROL: a quote's line on every blockquote, which the quotation inside
+    // the figure would also draw, beside the figure's own.
+    expect(css).toMatch(
+      /:where\(blockquote\) \{[^}]*border-inline-start-width: 4px/
+    );
+    const quotation = /<blockquote class="([^"]+)"/.exec(html)?.[1] ?? "";
+    expect(quotation).not.toBe("");
+    const own = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter(([, selector]) =>
+        quotation.split(" ").some(name => selector?.includes(`.${name}`))
+      )
+      .map(([, , body]) => body)
+      .join(";");
+    expect(own).toMatch(/border-inline-start-width: 0/);
+    expect(own).toMatch(/padding-inline-start: max\(0px,/);
+  });
+
   it("makes Large bigger and centred", async () => {
     const look = looks.find(each => each.id === "look:core/quote:large");
     const css = await sheet(look, "siteStyles");

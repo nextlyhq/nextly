@@ -33,14 +33,20 @@ import {
  * The keys a dashboard remembers, each owned by the feature that reads it:
  * the New type, and the setup card's (`domains/widgets/setup-reader`):
  * collapsed, dismissed, when it said "You're all set", and one key per
- * skippable step, so two skips never share a row.
+ * skippable step, so two skips never share a row. The admin's own keys follow
+ * the person to any device (`api/me-preferences`, which holds each one's
+ * shape and cap): the Content panel's folds that differ from their default,
+ * the list last opened from that panel, and whether editors show the panel.
  */
 export type DashboardPreferenceKey =
   | "new-type"
   | "setup-collapsed"
   | "setup-dismissed"
   | `setup-skipped-${SkippableSetupStepKind}`
-  | "setup-retired";
+  | "setup-retired"
+  | "content-folds"
+  | "content-last-list"
+  | "editor-panel";
 
 /** The reads and writes a preference takes, on the pool or in a transaction. */
 interface PreferenceStatements {
@@ -188,6 +194,27 @@ export class DashboardPreferences {
     heldValue(value);
     if (!(await this.present())) return;
     await storeValue(this.db, userId, key, value);
+  }
+
+  /**
+   * Set several of `userId`'s keys at once: every value is written, or none.
+   * For a change that is one fact kept in two keys, where one written without
+   * the other would leave the reader with a state nothing offers a way out of.
+   * One transaction, and no lock: each write replaces its key whatever it held,
+   * as {@link set} does. Skipped, as {@link set} is, until the table exists;
+   * refused before anything is written when any value is too long.
+   */
+  async setMany(
+    userId: string,
+    values: ReadonlyMap<DashboardPreferenceKey, string>
+  ): Promise<void> {
+    for (const value of values.values()) heldValue(value);
+    if (values.size === 0 || !(await this.present())) return;
+    await this.db.transaction(async tx => {
+      for (const [key, value] of values) {
+        await storeValue(tx, userId, key, value);
+      }
+    });
   }
 
   /**

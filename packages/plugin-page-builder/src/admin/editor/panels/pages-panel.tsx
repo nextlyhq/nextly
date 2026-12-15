@@ -22,6 +22,7 @@ import {
   useDocumentField,
   useDocumentIdentity,
   useDocumentStatus,
+  validationIssues,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
@@ -63,18 +64,12 @@ import {
   type PagesSearchResponse,
 } from "../../../pages-search-contract";
 import {
-  HEADER_FOOTER_IN_CODE_LINE,
-  useHeaderFooterInCode,
-} from "../../header-footer-in-code";
-import {
   useHomePage,
   useSetHomePage,
   type HomePageState,
 } from "../../home-page-client";
 import { useNewPageDialog } from "../../new-page/new-page-dialog";
 import { deletePage, duplicatePage, renamePage } from "../../pages-client";
-import { SITE_HEADER_FOOTER_DOCS_HREF } from "../header-footer/double-header-notice";
-import { HeaderFooterGroup } from "../header-footer/header-footer-group";
 import { builderAddress } from "../mount/builder-address";
 import { pagesFoldsStoreFor } from "../mount/editor-preference-stores";
 import { useGroupFolds } from "../shared/group-folds";
@@ -111,11 +106,6 @@ export interface PagesPanelMount {
   /** The page being edited, or null before it has been saved. */
   currentPage: PageReference | null;
   /**
-   * Asks the panel to show its Header & footer sets: the group unfolded and
-   * brought into view, as "Manage headers & footers" leads there.
-   */
-  revealSets: () => void;
-  /**
    * Asks the panel to show its Collection templates: the group unfolded,
    * brought into view and its heading focused, as the command search's
    * "Collection templates" leads there.
@@ -130,9 +120,7 @@ export interface PagesPanelMount {
  */
 export function usePagesPanel(
   /** Whether the document being edited is a page, not a component or pattern. */
-  editingPage: boolean,
-  /** The header & footer set whose own screen this is, by id, if it is one. */
-  currentSetId?: string
+  editingPage: boolean
 ): PagesPanelMount {
   const identity = useDocumentIdentity();
   const collection =
@@ -156,15 +144,9 @@ export function usePagesPanel(
     () => setSettingsRequest(earlier => ({ count: (earlier?.count ?? 0) + 1 })),
     []
   );
-  // Each request to show the sets, counted; the last one met is kept here,
-  // so a panel opened again later does not take an old request as new.
-  const [revealRequest, setRevealRequest] = React.useState(0);
-  const revealsMet = React.useRef(0);
-  const revealSets = React.useCallback(
-    () => setRevealRequest(count => count + 1),
-    []
-  );
-  // The same, for Collection templates.
+  // Each request to show Collection templates, counted; the last one met is
+  // kept here, so a panel opened again later does not take an old request as
+  // new.
   const [templatesRequest, setTemplatesRequest] = React.useState(0);
   const templatesMet = React.useRef(0);
   const revealTemplates = React.useCallback(
@@ -175,7 +157,6 @@ export function usePagesPanel(
     currentPage,
     settingsRequest,
     openSettings,
-    revealSets,
     revealTemplates,
     renderPagesPanel: ({ unsavedWork }) => (
       <PagesPanel
@@ -183,10 +164,8 @@ export function usePagesPanel(
         unsavedWork={unsavedWork}
         onOpenSettings={openSettings}
         reveals={{
-          sets: { count: revealRequest, met: revealsMet },
           templates: { count: templatesRequest, met: templatesMet },
         }}
-        {...(currentSetId === undefined ? {} : { currentSetId })}
       />
     ),
   };
@@ -223,22 +202,14 @@ function useRevealGroup(
 }
 
 /**
- * The panel's two reveals: the Header & footer sets ("Manage headers &
- * footers"), scrolled into view after the unfold is drawn; and Collection
- * templates (the command search's "Go to"), scrolled to and its heading
- * focused once drawn, which is once its read lands, so a keyboard author
- * lands on it. Answers the sets' element, which the sets are drawn in.
+ * The panel's reveal of Collection templates (the command search's "Go
+ * to"): scrolled to and its heading focused once drawn, which is once its
+ * read lands, so a keyboard author lands on it.
  */
 function usePanelReveals(
   reveals: PagesPanelProps["reveals"],
   folds: ReturnType<typeof useGroupFolds>
-): React.RefObject<HTMLDivElement | null> {
-  const setsRef = React.useRef<HTMLDivElement>(null);
-  useRevealGroup(reveals?.sets, folds, SETS_GROUP, () => {
-    requestAnimationFrame(() =>
-      setsRef.current?.scrollIntoView({ block: "start" })
-    );
-  });
+): void {
   useRevealGroup(reveals?.templates, folds, TEMPLATES_GROUP, () => {
     // Not stopped when the folds change, since the unfold changes them; a
     // panel gone has no group, so the look finds nothing and stops.
@@ -253,11 +224,7 @@ function usePanelReveals(
       }
     );
   });
-  return setsRef;
 }
-
-/** The Header & footer group's key in the panel's fold memory. */
-const SETS_GROUP = "header-footer";
 
 /** Whether this page was opened from another page's "Settings". */
 function arrivedForSettings(): boolean {
@@ -272,14 +239,10 @@ interface PagesPanelProps {
   unsavedWork: boolean;
   /** Opens this page's Settings dialog. */
   onOpenSettings: () => void;
-  /** Requests to show the Header & footer sets, and the last one met. */
+  /** Requests to show Collection templates, and the last one met. */
   reveals?: {
-    readonly sets?: RevealRequest;
-    /** Requests to show Collection templates, and the last one met. */
     readonly templates?: RevealRequest;
   };
-  /** The header & footer set whose own screen this is, by id, if any. */
-  currentSetId?: string;
 }
 
 function PagesPanel({
@@ -287,7 +250,6 @@ function PagesPanel({
   unsavedWork,
   onOpenSettings,
   reveals,
-  currentSetId,
 }: PagesPanelProps): React.JSX.Element {
   const [query, setQuery] = React.useState("");
   const list = usePagesList(query);
@@ -312,9 +274,8 @@ function PagesPanel({
   const foldStore = React.useMemo(() => pagesFoldsStoreFor(userId), [userId]);
   const folds = useGroupFolds(foldStore);
   const pagesOpen = !folds.folded.has(PAGES_GROUP);
-  const setsRef = usePanelReveals(reveals, folds);
-  // What the document open here is called: said by the New page dialog, and
-  // by Back on a set's own screen opened from here.
+  usePanelReveals(reveals, folds);
+  // What the document open here is called: said by the New page dialog.
   const onScreenTitle = useOnScreenTitle(list, current);
   const newPage = useNewPageDialog({ unsavedWork, title: onScreenTitle });
 
@@ -323,7 +284,6 @@ function PagesPanel({
     // The panel scrolls as one, so every group stays reachable however long
     // the one above it is.
     <div className="nx-pb-pages">
-      <HeaderFooterInCodeLine />
       <section aria-label="Pages" className="nx-pb-pages__group">
         <div className="nx-pb-pages__group-head">
           <GroupToggle
@@ -354,13 +314,6 @@ function PagesPanel({
           />
         ) : null}
       </section>
-      <HeaderFooterSets
-        setsRef={setsRef}
-        folds={folds}
-        currentPageId={current?.id ?? null}
-        here={onScreenTitle}
-        {...(currentSetId === undefined ? {} : { currentSetId })}
-      />
       <CollectionTemplatesGroup folds={folds} />
       {newPage.dialog}
       <RowQuestions
@@ -507,7 +460,11 @@ function usePagesList(query: string): PagesList {
 /** What a row's menu can do. */
 interface RowActions {
   open: (page: PageItem) => void;
-  rename: (page: PageItem, title: string) => Promise<void>;
+  /**
+   * Renames the page; answers the words a refused title was refused with,
+   * for the field to say, or undefined.
+   */
+  rename: (page: PageItem, title: string) => Promise<string | undefined>;
   duplicate: (page: PageItem) => Promise<void>;
   settings: (page: PageItem) => void;
   remove: (page: PageItem) => void;
@@ -583,11 +540,25 @@ function useActions({
     open: page => openPage(page),
     settings: page =>
       isCurrent(page, current) ? onOpenSettings() : openPage(page, true),
-    rename: (page, title) =>
-      attempt(`rename "${page.title}"`, async () => {
+    rename: async (page, title) => {
+      report(null);
+      try {
         await renamePage(page, title);
         list.reload();
-      }),
+        return undefined;
+      } catch (error) {
+        // A refused title is said on the field being typed in; anything
+        // else, as the other actions report it.
+        const onTitle = validationIssues(error).find(
+          issue => issue.path === "title"
+        )?.message;
+        if (onTitle !== undefined) return onTitle;
+        report(
+          `Couldn't rename "${page.title}". ${apiErrorMessage(error, "")}`.trim()
+        );
+        return undefined;
+      }
+    },
     duplicate: page =>
       attempt(`duplicate "${page.title}"`, async () => {
         openPage(await duplicatePage(page));
@@ -843,17 +814,25 @@ function PageRow({
       {renaming ? (
         <RenameField
           title={page.title}
-          onDone={next => {
-            setRenaming(false);
-            if (next !== null && next !== page.title) {
-              void actions.rename(page, next);
+          limited
+          onDone={async next => {
+            if (next === null || next === page.title) {
+              setRenaming(false);
+              return undefined;
             }
+            // Open until the rename is taken, so a refusal is said on it.
+            const refused = await actions.rename(page, next);
+            if (refused === undefined) setRenaming(false);
+            return refused;
           }}
         />
       ) : (
         <button
           type="button"
           className="nx-pb-pages__row-open"
+          // In the title's own writing direction, so an Urdu title reads
+          // right to left in a left-to-right list, its start kept in view.
+          dir="auto"
           onClick={() => {
             if (!editing) actions.open(page);
           }}
@@ -1274,48 +1253,5 @@ function DeletePageDialog({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  );
-}
-
-/**
- * The Header & footer group, in its place for a reveal to scroll to. None on a
- * site that draws its own in code: its sets would change nothing it shows.
- * They are kept, not removed.
- */
-function HeaderFooterSets({
-  setsRef,
-  ...group
-}: {
-  setsRef: React.RefObject<HTMLDivElement | null>;
-} & React.ComponentProps<typeof HeaderFooterGroup>): React.JSX.Element | null {
-  if (useHeaderFooterInCode()) return null;
-  return (
-    <div ref={setsRef}>
-      <HeaderFooterGroup {...group} />
-    </div>
-  );
-}
-
-/**
- * The line at the top of the Pages panel on a site that draws its header and
- * footer in code, saying why there is no Header & footer group, with the docs.
- * Nothing on any other site.
- */
-function HeaderFooterInCodeLine(): React.JSX.Element | null {
-  if (!useHeaderFooterInCode()) return null;
-  return (
-    <p className="nx-inspector__note" data-pages-note="header-footer-in-code">
-      {HEADER_FOOTER_IN_CODE_LINE}{" "}
-      <a
-        href={SITE_HEADER_FOOTER_DOCS_HREF}
-        target="_blank"
-        rel="noreferrer"
-        className="nx-pb-pages__note-link"
-        // The visible word first, so a voice user can say what they see.
-        aria-label="Details about a site that draws its header and footer in code (opens in a new tab)"
-      >
-        Details
-      </a>
-    </p>
   );
 }

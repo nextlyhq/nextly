@@ -43,24 +43,16 @@ describe("the shadow control's styles", () => {
     );
   });
 
-  it("stacks a block's shadow row in the Style tab at every width, its label above the builder", () => {
+  it("leaves the shadow's row to the shared row labelled above", () => {
     // Beside a label, each size's number kept its width and its slider shrank
-    // to nothing; stacked, the builder has the row.
-    const rule = (selector: string) =>
-      shadowRules().find(
-        each => each.selector.replace(/\s+/g, " ") === selector
-      );
-    const row =
-      ".nx-style-inspector .nx-inspector__field:has(.nx-shadow-field)";
-    expect(rule(row)?.body).toMatch(
-      /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+1\.5rem;/
-    );
-    expect(rule(`${row} > *`)?.body).toMatch(/grid-column:\s*1;/);
+    // to nothing; the row is labelled above (`data-row`, tested with the
+    // Style tab's rows), and the shadow's sheet lays out no row of its own.
+    expect(shadowRules().length).toBeGreaterThan(0);
     expect(
-      rule(
-        `${row} > .nx-style-inspector__breakpoint-action[data-action="reset"]`
-      )?.body
-    ).toMatch(/grid-column:\s*2;[\s\S]*grid-row:\s*2;/);
+      shadowRules()
+        .map(each => each.selector)
+        .filter(selector => selector.includes(".nx-inspector__field"))
+    ).toEqual([]);
   });
 
   it("writes no colour or corner of its own, only the admin's tokens", () => {

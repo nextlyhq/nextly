@@ -10,7 +10,7 @@
  * @module components/features/environments/held-banner-model
  */
 
-import { isRecord } from "../dashboard/answer-guards";
+import { isRecord, isText } from "../dashboard/answer-guards";
 
 import {
   askLine,
@@ -34,6 +34,8 @@ export interface HeldBannerModel {
   sentence: HeldWords;
   /** What waits, by kind. */
   waiting: string;
+  /** How many things wait in all: the mark's details count them. */
+  waitingTotal: number;
   /**
    * What the banner says of adopting: why this database can't be adopted, or
    * whom to ask, and where the live site moved, what that means.
@@ -52,9 +54,16 @@ function waitingOf(value: unknown): HeldWaiting[] {
     typeof item.count === "number" &&
     Number.isInteger(item.count) &&
     item.count >= 0
-      ? [{ kind: item.kind, count: item.count }]
+      ? [{ kind: item.kind, count: item.count, ...wordsOf(item.words) }]
       : []
   );
+}
+
+/** A declared kind's words, one and many, where the answer gives them as text. */
+function wordsOf(value: unknown): { words?: { one: string; other: string } } {
+  return isRecord(value) && isText(value.one) && isText(value.other)
+    ? { words: { one: value.one, other: value.other } }
+    : {};
 }
 
 /** How the site was started, where the answer says, read defensively. */
@@ -94,6 +103,11 @@ export function heldBannerModel(answer: unknown): HeldBannerModel | null {
   const adopt = isRecord(answer.adopt) ? answer.adopt : {};
   const mayAdopt = adopt.may === true;
   const notes: string[] = [];
+  const waiting = waitingOf(answer.waiting);
+  const counted = {
+    waiting: waitingLine(waiting),
+    waitingTotal: waiting.reduce((total, item) => total + item.count, 0),
+  };
   const shared = onStampedDatabase(reason, deploy);
   if (shared) {
     // It can't be adopted at all, so nobody is offered it or told to ask.
@@ -101,7 +115,7 @@ export function heldBannerModel(answer: unknown): HeldBannerModel | null {
     return {
       title: HELD_TITLE,
       sentence: heldSentence(reason, deploy),
-      waiting: waitingLine(waitingOf(answer.waiting)),
+      ...counted,
       notes,
       mayAdopt: false,
     };
@@ -116,7 +130,7 @@ export function heldBannerModel(answer: unknown): HeldBannerModel | null {
   return {
     title: HELD_TITLE,
     sentence: heldSentence(reason, deploy),
-    waiting: waitingLine(waitingOf(answer.waiting)),
+    ...counted,
     notes,
     mayAdopt,
   };

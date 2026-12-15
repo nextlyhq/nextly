@@ -116,7 +116,7 @@ describe("the review of each start", () => {
         "    Email                            Settings → Email, with a test send",
         "  Detected",
         "    Package manager                  pnpm                                Change",
-        "    Git repository                   Yes (set up in a later release)     Change",
+        "    Git repository                   Yes, with a first commit            Change",
         "    Usage data: off for a dry run",
         "",
         "  › Create project    Back    Save as preset",

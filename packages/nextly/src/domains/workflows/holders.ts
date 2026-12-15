@@ -159,12 +159,17 @@ export function holderKey(holder: ReviewAssignee): string {
  * at once: the roles holding it are walked once, and the people, their roles and the roles named
  * are each read a statement per 500, however many there are. A person who does not exist, or is
  * deactivated, holds nothing, and says which; a role that does not exist says so.
+ *
+ * `known` hands in the roles holding an action the caller has just walked
+ * ({@link rolesHolding} of the same action and resource), so they are not
+ * walked again: a notice's audience is found from those very roles.
  */
 export async function holderAnswers(
   adapter: DrizzleAdapter,
   holders: readonly ReviewAssignee[],
   action: string,
-  resource: string
+  resource: string,
+  known: ReadonlyMap<string, readonly string[]> = new Map()
 ): Promise<Map<string, HolderAnswer>> {
   const users = holders
     .filter(each => each.kind === "user")
@@ -178,7 +183,8 @@ export async function holderAnswers(
       adapter,
       users,
       action,
-      resource
+      resource,
+      known
     )) {
       answers.set(holderKey({ kind: "user", id }), answer);
     }
@@ -211,7 +217,8 @@ async function peopleAnswers(
   adapter: DrizzleAdapter,
   userIds: readonly string[],
   action: string,
-  resource: string
+  resource: string,
+  known: ReadonlyMap<string, readonly string[]>
 ): Promise<Map<string, HolderAnswer>> {
   const people = await readPersons(adapter, userIds);
   const assigned = await rolesInForceOf(
@@ -222,7 +229,10 @@ async function peopleAnswers(
     : [action];
   const holding = new Map<string, ReadonlySet<string>>();
   for (const each of asked) {
-    holding.set(each, new Set(await rolesHolding(adapter, each, resource)));
+    holding.set(
+      each,
+      new Set(known.get(each) ?? (await rolesHolding(adapter, each, resource)))
+    );
   }
   const answers = new Map<string, HolderAnswer>();
   for (const id of new Set(userIds)) {

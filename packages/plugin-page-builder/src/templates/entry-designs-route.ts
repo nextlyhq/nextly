@@ -41,18 +41,22 @@
  *
  * ## Three queries
  *
- * The collection's template is the one row naming the collection; its own
- * designs are the rows naming it as their entry's collection, an indexed
+ * The collection's template is the one row naming the collection, read in
+ * the same query as its alternates, the rows naming it as `alternateOf`; its
+ * own designs are the rows naming it as their entry's collection, an indexed
  * field, newest edit first, a page of {@link ENTRY_DESIGNS_MAX} at a time, or
  * the rows holding the unique keys of the entries asked about, in one read;
  * and, for each page, the entries those name that the caller may read, by
- * id. Each selects only the columns it needs.
+ * id. Each selects only the columns it needs. Whether the caller may pick the
+ * asked entry's template, which reads that entry, is asked only where the
+ * collection has a default for a pick to fall back to.
  *
  * @experimental Settles when collection templates ship.
  * @module templates/entry-designs-route
  */
 import {
   getCachedNextly,
+  mayWriteEntry,
   publicAddressOf,
   respondList,
   typesWithoutAddress,
@@ -78,6 +82,7 @@ import { labelOf, pluralLabelOf } from "../collection-labels";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import {
   entryDesignKey,
+  TEMPLATE_ALTERNATE_OF_FIELD,
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_ENTRY_COLLECTION_FIELD,
   TEMPLATE_ENTRY_FIELD,
@@ -93,6 +98,7 @@ import {
   servedBySiteAmong,
   type AddresslessType,
 } from "./collection-pages";
+import { isAlternate, templateCollectionOf } from "./entry-designs";
 import {
   ENTRY_DESIGNS_ENTRIES_MAX,
   ENTRY_DESIGNS_MAX,
@@ -105,9 +111,14 @@ import {
 } from "./entry-designs-contract";
 import { addressSegments } from "./template-addresses";
 import {
+  COLLECTION_TEMPLATES_PAGE,
   templateCollectionProblem,
   type TemplateGuardSetup,
 } from "./template-guard";
+import {
+  PICK_ENTRY_FIELD,
+  PICK_TEMPLATE_FIELD,
+} from "./template-picks-contract";
 import { servedAddressOf, TEMPLATE_ADDRESS_FIELD } from "./template-routing";
 
 /**
@@ -231,7 +242,22 @@ export interface EntryDesignsAsk {
 /** What the read needs to find templates, injected so it is tested alone. */
 export interface EntryDesignsReads {
   /** Whether the caller may `action` on `slug`, of any entry. */
-  can(action: "read" | "create", slug: string): Promise<boolean>;
+  can(action: "read" | "create" | "update", slug: string): Promise<boolean>;
+  /**
+   * Whether the caller may pick the template of `entry` of `collection`: may
+   * update that entry, its row filter included; without an entry, whether
+   * they may update the collection's entries at all.
+   */
+  mayPick(collection: string, entry?: string): Promise<boolean>;
+  /**
+   * Which alternate each of `entries` of `collection` picked, by entry id,
+   * read as the system: picks are closed to every reader, so the route asks
+   * which entries the caller may read itself.
+   */
+  picks(
+    collection: string,
+    entries: readonly string[]
+  ): Promise<ReadonlyMap<string, string>>;
   /** One template row by id, as the caller reads it, or null. */
   template(id: string): Promise<Record<string, unknown> | null>;
   /** Template rows matching `where`, as the caller reads them. */
@@ -347,7 +373,10 @@ function withheldAnswer(
       templateReadable: false,
       templateAllowed,
       mayCreateTemplate: false,
-      mayGiveDesign: false,
+      alternates: [],
+      picks: {},
+      mayPick: false,
+      mayMakeTemplate: false,
       servedBySite: null,
       // Withheld with the template, which is where a stored one is read.
       address: null,
@@ -372,8 +401,9 @@ export async function askOfTemplate(
   reads: EntryDesignsReads
 ): Promise<EntryDesignsAsk> {
   const row = await reads.template(id);
-  const base = row?.[TEMPLATE_COLLECTION_FIELD];
-  if (typeof base === "string" && base !== "") return { collection: base };
+  // A default or an alternate is about the collection it draws.
+  const base = templateCollectionOf(row);
+  if (base !== null) return { collection: base };
   const collection = row?.[TEMPLATE_ENTRY_COLLECTION_FIELD];
   const entry = row?.[TEMPLATE_ENTRY_ID_FIELD];
   return typeof collection === "string" && typeof entry === "string"
@@ -456,6 +486,162 @@ function templateOf(
     : { id, title: titleOf(row, id), status: stateOf(row) };
 }
 
+/**
+ * The collection's alternates as the surfaces name them, by name, then by
+ * id, so the picker's order is the same on every read.
+ */
+function alternatesOf(
+  rows: readonly Record<string, unknown>[]
+): CollectionTemplate[] {
+  return rows
+    .flatMap(row => {
+      const template = templateOf(row);
+      return template === null ? [] : [template];
+    })
+    .sort(
+      (a, b) =>
+        a.title.localeCompare(b.title, undefined, { sensitivity: "base" }) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    );
+}
+
+/**
+ * The collection's alternates the caller may read, by name; which of them
+ * each entry `ask` names picked, only a pick naming one listed (an alternate
+ * the caller may not read, or one deleted since, is no pick); and whether
+ * the caller may pick for the entry asked about.
+ */
+function pickingOf(
+  rows: readonly Record<string, unknown>[],
+  picks: Readonly<Record<string, string>>,
+  mayPick: boolean
+): {
+  alternates: CollectionTemplate[];
+  picks: Readonly<Record<string, string>>;
+  mayPick: boolean;
+} {
+  const alternates = alternatesOf(rows);
+  const listed = new Set(alternates.map(alternate => alternate.id));
+  return {
+    alternates,
+    picks: Object.fromEntries(
+      Object.entries(picks).filter(([, id]) => listed.has(id))
+    ),
+    mayPick,
+  };
+}
+
+/**
+ * What the read says of picking: the alternates, the picks, whether the
+ * caller may pick (only once there is a default, which every pick falls
+ * back to), and whether they may make an own design a template.
+ */
+function pickingMeta(
+  picking: ReturnType<typeof pickingOf>,
+  facts: { readonly hasDefault: boolean; readonly mayMake: boolean }
+): Pick<
+  EntryDesignsResponse["meta"],
+  "alternates" | "picks" | "mayPick" | "mayMakeTemplate"
+> {
+  return {
+    alternates: picking.alternates,
+    picks: picking.picks,
+    mayPick: picking.mayPick && facts.hasDefault,
+    mayMakeTemplate: facts.mayMake,
+  };
+}
+
+/**
+ * Whether the caller may pick the template of the entry `ask` names, asked
+ * only where the collection has a default, which every pick falls back to:
+ * without one the answer is no whatever the caller may do, and asking it of
+ * one entry reads that entry.
+ */
+function mayPickWhereDefault(
+  hasDefault: boolean,
+  ask: EntryDesignsAsk,
+  reads: EntryDesignsReads
+): Promise<boolean> {
+  return hasDefault
+    ? reads.mayPick(ask.collection, ask.entry)
+    : Promise.resolve(false);
+}
+
+/** A collection's templates as one read finds them: its default, its alternates. */
+interface CollectionTemplateRows {
+  /** The default's row, the one naming the collection, or undefined. */
+  readonly base: Record<string, unknown> | undefined;
+  /** Every alternate's row, in the read's order. */
+  readonly alternates: Record<string, unknown>[];
+}
+
+/**
+ * The collection's default template and every alternate of it the caller may
+ * read, in one query, a page at a time until the read says there are no
+ * more: a read answers at most a page, and a pick of an alternate past the
+ * first must still be answered. One query for both rather than one each, as
+ * each query is a page and its count, and the entry's Design section asks
+ * this on every load of the entry's screen. A row is the default where it
+ * names the collection, and an alternate where it names it as `alternateOf`.
+ */
+async function readCollectionTemplates(
+  collection: string,
+  reads: EntryDesignsReads
+): Promise<CollectionTemplateRows> {
+  const rows: Record<string, unknown>[] = [];
+  for (let page = 1; ; page += 1) {
+    const found = await reads.templates({
+      where: {
+        or: [
+          { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
+          { [TEMPLATE_ALTERNATE_OF_FIELD]: { equals: collection } },
+        ],
+      },
+      limit: COLLECTION_TEMPLATES_PAGE,
+      page,
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        [TEMPLATE_ADDRESS_FIELD]: true,
+        [TEMPLATE_COLLECTION_FIELD]: true,
+        [TEMPLATE_ALTERNATE_OF_FIELD]: true,
+      },
+      sort: ["id"],
+    });
+    rows.push(...found.rows);
+    if (!found.hasNext || found.rows.length === 0) break;
+  }
+  return {
+    base: rows.find(row => {
+      const named = row[TEMPLATE_COLLECTION_FIELD];
+      return typeof named === "string" && named !== "";
+    }),
+    alternates: rows.filter(row => isAlternate(row)),
+  };
+}
+
+/**
+ * Which alternate each entry `ask` names picked, for those the caller may
+ * read: none for the collection's list, which names no entry.
+ */
+async function readablePicks(
+  ask: EntryDesignsAsk,
+  reads: EntryDesignsReads
+): Promise<Readonly<Record<string, string>>> {
+  const ids = ask.entry !== undefined ? [ask.entry] : [...(ask.entries ?? [])];
+  if (ids.length === 0) return {};
+  const picked = await reads.picks(ask.collection, ids);
+  // Asked only of the entries with a pick: most pick none.
+  if (picked.size === 0) return {};
+  const readable = await reads.readableEntries(ask.collection, [
+    ...picked.keys(),
+  ]);
+  return Object.fromEntries(
+    [...picked].filter(([entry]) => readable.has(entry))
+  );
+}
+
 /** The own designs a read found that the caller may read, and if more may. */
 interface ReadableDesigns {
   readonly items: EntryDesignItem[];
@@ -524,34 +710,32 @@ export async function readEntryDesigns(
   }
   const record = await guard.readCollection(collection);
   const names = namesOf(record, collection);
-  const [problem, mayCreate] = await Promise.all([
+  const [problem, mayCreate, mayUpdate] = await Promise.all([
     templateCollectionProblem(
       collection,
       () => Promise.resolve(record),
       guard.ownCollections()
     ),
     reads.can("create", templates),
+    reads.can("update", templates),
   ]);
   const templateAllowed = problem === null;
   if (!mayReadTemplates) {
     return withheldAnswer(ask, templates, names, templateAllowed);
   }
 
-  const [base, designs] = await Promise.all([
-    reads.templates({
-      where: { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
-      limit: 1,
-      select: {
-        id: true,
-        title: true,
-        status: true,
-        [TEMPLATE_ADDRESS_FIELD]: true,
-      },
-    }),
+  const [rows, designs, picks] = await Promise.all([
+    readCollectionTemplates(collection, reads),
     // Only the own designs of entries the caller may read, page by page.
     readableDesigns(ask, reads),
+    readablePicks(ask, reads),
   ]);
-  const template = templateOf(base.rows[0]);
+  const template = templateOf(rows.base);
+  const picking = pickingOf(
+    rows.alternates,
+    picks,
+    await mayPickWhereDefault(template !== null, ask, reads)
+  );
   const { items } = designs;
   // The page builder serves the entries only at a template address, declared
   // in code (which wins) or stored on the template. Without one, a collection
@@ -560,7 +744,7 @@ export async function readEntryDesigns(
   const address = servedAddressOf(
     guard.declaredAddresses,
     collection,
-    base.rows[0]?.[TEMPLATE_ADDRESS_FIELD]
+    rows.base?.[TEMPLATE_ADDRESS_FIELD]
   );
   // Asked only where the page builder has no address for the entries, of
   // the one answer the Pages panel reads too.
@@ -631,7 +815,10 @@ export async function readEntryDesigns(
       templateReadable: true,
       templateAllowed,
       mayCreateTemplate: mayCreate && templateAllowed && template === null,
-      mayGiveDesign: mayCreate && template?.status === "published",
+      ...pickingMeta(picking, {
+        hasDefault: template !== null,
+        mayMake: mayCreate && mayUpdate && templateAllowed,
+      }),
       servedBySite,
       address,
       entryPage,
@@ -698,7 +885,8 @@ function rowsOf(found: unknown): {
 /** The reads the route binds: the caller's rights, and core's find as them. */
 function directEntryDesignsReads(
   ctx: EntryDesignsContext,
-  templates: string
+  templates: string,
+  picks: string
 ): EntryDesignsReads {
   // One entry as the caller reads it: their read rule decides, a filter
   // included, and anything they may not read is no row.
@@ -732,6 +920,38 @@ function directEntryDesignsReads(
       ctx.caller === null
         ? Promise.resolve(false)
         : ctx.caller.can(action, slug, { anyEntry: true }),
+    mayPick: async (collection, entry) => {
+      const caller = ctx.caller;
+      if (caller === null) return false;
+      if (entry === undefined) {
+        return caller.can("update", collection, { anyEntry: true });
+      }
+      return mayWriteEntry(await caller.identity(), {
+        collection,
+        id: entry,
+      }).catch(() => false);
+    },
+    picks: async (collection, entries) => {
+      const keys = new Map(
+        entries.map(entry => [entryDesignKey(collection, entry), entry])
+      );
+      const found = await ctx.services.ownCollections.listEntries(picks, {
+        where: { [PICK_ENTRY_FIELD]: { in: [...keys.keys()] } },
+        pagination: { limit: keys.size },
+        depth: 0,
+      });
+      const picked = new Map<string, string>();
+      for (const value of found.data) {
+        if (!isRecord(value)) continue;
+        // Compared again exactly: a database may compare the key loosely.
+        const entry = keys.get(String(value[PICK_ENTRY_FIELD]));
+        const template = value[PICK_TEMPLATE_FIELD];
+        if (entry !== undefined && typeof template === "string") {
+          picked.set(entry, template);
+        }
+      }
+      return picked;
+    },
     template: async id => {
       const found = await readOrNull(async () =>
         (await getCachedNextly()).findByID({
@@ -743,6 +963,7 @@ function directEntryDesignsReads(
           select: {
             id: true,
             [TEMPLATE_COLLECTION_FIELD]: true,
+            [TEMPLATE_ALTERNATE_OF_FIELD]: true,
             [TEMPLATE_ENTRY_COLLECTION_FIELD]: true,
             [TEMPLATE_ENTRY_ID_FIELD]: true,
           },
@@ -843,7 +1064,11 @@ export function entryDesignsRoute(setup: EntryDesignsSetup): {
     handler: async (req, ctx) => {
       const query = parseEntryDesignsQuery(req.url);
       const guard = setup.guard();
-      const reads = directEntryDesignsReads(ctx, guard.templatesCollection);
+      const reads = directEntryDesignsReads(
+        ctx,
+        guard.templatesCollection,
+        guard.picks.picks
+      );
       const collection = query[ENTRY_DESIGNS_PARAMS.collection];
       const entry = query[ENTRY_DESIGNS_PARAMS.entry];
       const entries = query[ENTRY_DESIGNS_PARAMS.entries];

@@ -1756,6 +1756,13 @@ export class DynamicCollectionService extends BaseService {
             requiredColumns: {
               db: this.adapter.getDrizzle(),
               entity: { kind: "collection", slug: collectionName },
+              // A collection with drafts keeps its required columns nullable.
+              keepsDrafts: {
+                before: (collection as { status?: boolean }).status === true,
+                after:
+                  (updates.status ??
+                    (collection as { status?: boolean }).status) === true,
+              },
             },
           });
       if (tableDeployed) {

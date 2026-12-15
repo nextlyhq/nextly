@@ -11,6 +11,7 @@ import {
   BUILDER_VIEW_COMPONENT,
   BUILDER_VIEW_PATH,
   COMPONENT_STORE_DELETE_HOST_COMPONENT,
+  COMPONENT_USE_AS_TABS_COMPONENT,
   COPY_MARK_CELL_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
   HOMEPAGE_BADGE_CELL_COMPONENT,
@@ -22,6 +23,7 @@ import {
   SET_BUILDER_VIEW_COMPONENT,
   SET_BUILDER_VIEW_PATH,
   SINGLE_SHOWN_ON_SECTION_COMPONENT,
+  SITE_DEFAULT_MARK_CELL_COMPONENT,
   TEMPLATE_DELETE_COMPONENT,
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
@@ -48,6 +50,7 @@ import {
   componentStoreOf,
   deleteComponentViews,
   hostStoreOf,
+  storeIsOwn,
 } from "./options";
 import type { Definition } from "./state";
 
@@ -57,6 +60,13 @@ import type { Definition } from "./state";
  * server, where the editor is not loaded; its test holds the two together.
  */
 export const REUSE_COLUMN_LABEL = "Reuse";
+
+/**
+ * The Components list's mark on the site's default header and footer, and
+ * its column's name: the builder glossary's `PAGE_PART_WORDS.siteDefault`,
+ * kept here for the same reason; its test holds the two together.
+ */
+export const SITE_DEFAULT_MARK_LABEL = "Site default";
 
 /** One contribution to an admin place, as the contributions list holds it. */
 type AdminContribution = NonNullable<
@@ -116,13 +126,15 @@ export function adminContributions(def: Definition): PluginAdminContributions {
     // blocks field is used — including collections the Schema Builder adds
     // later — and opened by the field's card at that address.
     //
-    // It opens first wherever a collection's main field is a blocks field
-    // (Pages, and any collection laid out the same way, the Schema Builder's
+    // It opens first on every collection and Single with a blocks field,
+    // wherever the field sits among the fields (first, last or inside an
+    // unnamed group; Pages, Posts-like collections and the Schema Builder's
     // included): a click on such an entry lands in the builder, on that
     // field, and the form is "Open as form" in the builder's menu and "Edit
-    // details" in the row's. A collection that says `opensIn: "form"` keeps
-    // the form. Where an entry opens elsewhere, the admin offers this view as
-    // "Open in builder".
+    // details" in the row's. One with several blocks fields names the one it
+    // opens on (`admin.mainField`), which boot holds it to. A collection that
+    // says `opensIn: "form"` keeps the form. Where an entry opens elsewhere,
+    // the admin offers this view as "Open in builder".
     documentViews: [
       {
         path: BUILDER_VIEW_PATH,
@@ -131,10 +143,11 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         label: "Page Builder",
         opensFirst: "mainField",
         openLabel: OPEN_IN_BUILDER,
-        // "+ New" on such a list opens the New page dialog: a title, an
-        // address made from it, the header & footer, then straight into the
-        // builder on the saved draft. A collection whose field holds no pages
-        // (only components or patterns) is handed to its create form.
+        // "+ New" on such a list opens the New page dialog: only a title,
+        // then straight into the builder on the saved draft, with no form to
+        // fill or save first, on every collection whose entries open here. A
+        // collection whose field holds no pages (only components or patterns)
+        // is handed to its create form.
         createDialog: NEW_PAGE_DIALOG_COMPONENT,
       },
     ],
@@ -207,6 +220,35 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         ],
         label: REUSE_COLUMN_LABEL,
         component: LINKED_MARK_CELL_COMPONENT,
+      },
+      // The Components list holds the site's headers and footers too:
+      // tabs above it filter it by "Use as" (All, Headers, Footers, Other,
+      // each with its count), and the site's default header and footer are
+      // marked "Site default" beside their names, on the component store
+      // wherever it is, as Delete component is. The tabs only on the
+      // plugin's own collection, the one that declares "Use as": a host's
+      // own store has no such field to filter by.
+      ...(storeIsOwn(componentStoreOf(opts))
+        ? [
+            {
+              id: "nextlyhq-plugin-page-builder.component-use-as-tabs",
+              kind: "block" as const,
+              place: "collection.list" as const,
+              collections: [COMPONENTS_SLUG],
+              component: COMPONENT_USE_AS_TABS_COMPONENT,
+              // Under the list's own header, above the list.
+              after: "toolbar",
+            },
+          ]
+        : []),
+      {
+        id: "nextlyhq-plugin-page-builder.site-default-mark",
+        kind: "column",
+        place: "collection.list",
+        collections: [hostStoreOf(componentStoreOf(opts)) ?? COMPONENTS_SLUG],
+        label: SITE_DEFAULT_MARK_LABEL,
+        component: SITE_DEFAULT_MARK_CELL_COMPONENT,
+        beside: "title",
       },
       {
         id: "nextlyhq-plugin-page-builder.reuse-copy",

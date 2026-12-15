@@ -31,12 +31,12 @@ import * as React from "react";
 
 import { FLUID_WORDS } from "../../glossary/editor-words";
 import { useCssNames } from "../../inspector/css-names-context";
-import { colourHexOf } from "../../styles/style-colour";
 
 import {
   ColourContrastTable,
   contrastPartnersOf,
 } from "./colour-contrast-table";
+import { NO_COLOUR, colourFieldState, isColour } from "./colour-field-state";
 import { ColourLargeSwatch, useLightDraft } from "./colour-large-swatch";
 import type { FluidHook } from "./fluid-popover";
 import { useRecentColours } from "./recent-colours";
@@ -932,6 +932,8 @@ export function ColourValue({
   onCommit,
   onPreview,
   mode = "light",
+  pickName,
+  end,
 }: {
   label: string;
   value: string;
@@ -941,8 +943,21 @@ export function ColourValue({
   onCommit: (value: string) => void;
   /** Draws a colour before it is written; `null` ends it. */
   onPreview?: ((text: string | null) => void) | undefined;
-  /** Which mode's value this is, drawn ☀ or ☾ beside the label. */
-  mode?: TokenMode | undefined;
+  /**
+   * Which mode's value this is, drawn ☀ or ☾ beside the label; `null` for a
+   * plain label, as the Add color form's one value has.
+   */
+  mode?: TokenMode | null | undefined;
+  /**
+   * The swatch button's name, where "Pick the <label> color" would not
+   * read well: a field labelled "Color" names it "Pick the color".
+   */
+  pickName?: string | undefined;
+  /**
+   * Drawn inside the value's box at its right end, as the Add color form's
+   * contrast badge is; nothing for every other field.
+   */
+  end?: React.ReactNode;
 }): React.JSX.Element {
   const id = React.useId();
   const [picking, setPicking] = React.useState(false);
@@ -996,10 +1011,36 @@ export function ColourValue({
     value,
     shown
   );
+  // The value's text field, drawn alone or with `end` beside it in its box.
+  const input = (
+    <Input
+      id={id}
+      className="nx-vars-editor__mono"
+      // A value, not words: no list of earlier entries over the field.
+      autoComplete="off"
+      aria-invalid={refusedBy === undefined && !invalid ? undefined : true}
+      aria-describedby={refusedBy}
+      value={text}
+      onChange={event => {
+        setText(event.currentTarget.value);
+        // Typing takes over from a picker gesture: its colour is no
+        // longer shown, and closing the picker writes nothing over the
+        // typed text.
+        draft.current = null;
+        setShown(null);
+        if (!readOnly) onPreview?.(event.currentTarget.value);
+      }}
+      readOnly={readOnly}
+      onBlur={event => commitTyped(event.currentTarget.value)}
+      onKeyDown={event => {
+        if (event.key === "Enter") commitTyped(event.currentTarget.value);
+      }}
+    />
+  );
   return (
     <div className="nx-vars-editor__field">
       <label className="nx-vars-editor__label" htmlFor={id}>
-        <ModeIcon mode={mode} />
+        {mode === null ? null : <ModeIcon mode={mode} />}
         {label}
       </label>
       <div className="nx-vars-editor__colour">
@@ -1015,7 +1056,7 @@ export function ColourValue({
             type="button"
             className="nx-vars__swatch nx-vars-editor__swatch"
             data-invalid={invalid ? "" : undefined}
-            aria-label={`Pick the ${label.toLowerCase()} color${said}`}
+            aria-label={`${pickName ?? `Pick the ${label.toLowerCase()} color`}${said}`}
             aria-expanded={picking}
             style={swatchStyle(paint)}
             onClick={() => {
@@ -1027,29 +1068,15 @@ export function ColourValue({
             }}
           />
         )}
-        <Input
-          id={id}
-          className="nx-vars-editor__mono"
-          // A value, not words: no list of earlier entries over the field.
-          autoComplete="off"
-          aria-invalid={refusedBy === undefined && !invalid ? undefined : true}
-          aria-describedby={refusedBy}
-          value={text}
-          onChange={event => {
-            setText(event.currentTarget.value);
-            // Typing takes over from a picker gesture: its colour is no
-            // longer shown, and closing the picker writes nothing over the
-            // typed text.
-            draft.current = null;
-            setShown(null);
-            if (!readOnly) onPreview?.(event.currentTarget.value);
-          }}
-          readOnly={readOnly}
-          onBlur={event => commitTyped(event.currentTarget.value)}
-          onKeyDown={event => {
-            if (event.key === "Enter") commitTyped(event.currentTarget.value);
-          }}
-        />
+        {end === undefined ? (
+          input
+        ) : (
+          // The value and what is drawn at its end share one box.
+          <div className="nx-vars-editor__colour-value">
+            {input}
+            <span className="nx-vars-editor__colour-end">{end}</span>
+          </div>
+        )}
       </div>
       {picking ? (
         <ColorPicker
@@ -1070,64 +1097,6 @@ export function ColourValue({
       ) : null}
     </div>
   );
-}
-
-/** Where the picker starts for a value it cannot read: white. */
-const NO_COLOUR = "#ffffff";
-
-/**
- * What a colour field shows for the text in it: the colour the picker reads,
- * what the swatch paints, and whether the text is no colour at all.
- *
- * The swatch follows what is typed, so a value that is not a colour shows as
- * one at once, rather than as the last colour or as black. It is painted only
- * with a colour resolved here (`colourHexOf`), as every swatch is: `var()`,
- * `currentcolor` or `inherit` painted in the panel would take the panel's
- * colours rather than the site's. A colour the browser reads but this package
- * cannot resolve (`oklch()`, a named colour, a variable) leaves the swatch
- * empty and unmarked; only text no browser reads as a colour is marked
- * invalid, and said so in the swatch button's name. While a picker gesture is
- * under way, the picker's colour is what is shown, and the text is not judged.
- */
-function colourFieldState(
-  typed: string,
-  value: string,
-  shown: string | null
-): {
-  hex: string | undefined;
-  paint: string | undefined;
-  invalid: boolean;
-  said: string;
-} {
-  const current = typed === "" ? value : typed;
-  const invalid = shown === null && typed !== "" && !isColour(current);
-  const hex = shown ?? colourHexOf(current, undefined);
-  return {
-    hex,
-    paint: hex,
-    invalid,
-    said: invalid ? " (not a valid color)" : "",
-  };
-}
-
-/**
- * Whether `text` is a colour: one this package reads, or the browser does.
- * The one answer both the field's invalid mark and Recent colours read.
- */
-function isColour(text: string): boolean {
-  return colourHexOf(text, undefined) !== undefined || isCssColour(text);
-}
-
-/**
- * Whether the browser reads `text` as a CSS colour: any colour a stylesheet
- * takes, beyond the hex and `rgb()` the picker reads. False where the
- * browser cannot say.
- */
-function isCssColour(text: string): boolean {
-  const css = globalThis.CSS as { supports?: unknown } | undefined;
-  return typeof css?.supports === "function"
-    ? CSS.supports("color", text)
-    : false;
 }
 
 /** The dark value: its field, or a line saying it follows light. */
@@ -1470,10 +1439,12 @@ function ConfirmRemove({
         page still renders.
       </p>
       <div className="nx-vars-editor__actions">
+        {/* Keep backs out, so it is the outline button at Remove's height,
+            as every builder popup's Cancel is. */}
         <Button
           ref={keep}
           type="button"
-          variant="ghost"
+          variant="outline"
           size="sm"
           className="nx-vars-editor__button"
           onClick={onKeep}

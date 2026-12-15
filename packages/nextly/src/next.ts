@@ -64,6 +64,10 @@ const NEXTLY_SERVER_EXTERNAL_PACKAGES = [
   "drizzle-kit",
   // Auth (jose is a pure ESM package, no native bindings)
   "jose",
+  // The command line's keychain: a native binding no bundler can place in a
+  // server chunk. No app graph reaches it (a test walks them); listed so a
+  // later reach loads it from node_modules instead of failing the bundle.
+  "@napi-rs/keyring",
 ];
 
 /**
@@ -75,7 +79,7 @@ const NEXTLY_SERVER_EXTERNAL_PACKAGES = [
  * Next.js, so a crawler Next.js adds is not silently dropped.
  */
 const NEXT_DEFAULT_HTML_LIMITED_BOTS =
-  "[\\w-]+-Google|Google-[\\w-]+|Chrome-Lighthouse|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight";
+  "[\\w-]-Google|Google-[\\w-]|Chrome-Lighthouse|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight";
 
 /**
  * The crawlers a Nextly site also waits for, besides Next.js's own list: the

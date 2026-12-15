@@ -24,12 +24,13 @@
  */
 
 import { listKindSortable } from "@nextlyhq/blocks-engine";
-import { Button, Label, Popover, PopoverTrigger } from "@nextlyhq/ui";
+import { Button, Popover, PopoverTrigger } from "@nextlyhq/ui";
 import { ArrowDown, ArrowUp, ChevronDown } from "lucide-react";
 import * as React from "react";
 
-import { BuilderPopoverContent } from "../../popups/builder-popover";
+import { BlockPopoverContent } from "../../popups/block-popover";
 import { ChoiceList, type ListedChoice } from "../../shared/choice-list";
+import { FieldRow } from "../field-row";
 import { propLabel } from "../inspector";
 
 import type {
@@ -221,7 +222,7 @@ export function LoopPicker<C extends ListedChoice>({
         </PopoverTrigger>
         {/* Aligned to the control's right edge, as the font list is: the list
             may be wider than the control, at the window's right edge. */}
-        <BuilderPopoverContent
+        <BlockPopoverContent
           align="end"
           sideOffset={4}
           className="nx-font-pick__popover"
@@ -244,7 +245,7 @@ export function LoopPicker<C extends ListedChoice>({
             />
             {around?.below}
           </div>
-        </BuilderPopoverContent>
+        </BlockPopoverContent>
       </Popover>
     </div>
   );
@@ -441,14 +442,13 @@ function CollectionField({
     })),
   ];
   return (
-    <div
-      className="nx-inspector__field"
+    <FieldRow
+      label={name}
+      htmlFor={id}
+      labelId={labelId}
       data-content-control={prop.schema.type}
       data-display="collection"
     >
-      <Label id={labelId} htmlFor={id}>
-        {name}
-      </Label>
       <LoopPicker
         id={id}
         labelId={labelId}
@@ -466,7 +466,7 @@ function CollectionField({
           if (choice.value !== stored) onCommit(prop.name, choice.value);
         }}
       />
-    </div>
+    </FieldRow>
   );
 }
 
@@ -654,14 +654,13 @@ function SortField({
     })),
   ];
   return (
-    <div
-      className="nx-inspector__field"
+    <FieldRow
+      label={name}
+      htmlFor={id}
+      labelId={labelId}
       data-content-control={prop.schema.type}
       data-display="sort"
     >
-      <Label id={labelId} htmlFor={id}>
-        {name}
-      </Label>
       <div className="nx-inspector__sort">
         <LoopPicker
           id={id}
@@ -702,7 +701,7 @@ function SortField({
         />
       </div>
       <FurtherKeys keys={restKeys(stored)} fields={fields} />
-    </div>
+    </FieldRow>
   );
 }
 

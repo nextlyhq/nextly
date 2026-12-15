@@ -91,6 +91,54 @@ export const GENERAL_CODES = defineCodes({
         code: "INVALID_INPUT",
         describe: refusedInput,
       },
+      // A deleted entry a restore refused to put back, its message saying why: the entry stays
+      // in the trash, and nothing was written.
+      ...[
+        "published-with-pending-edits",
+        "restore-collection-changed",
+        "restore-fields-changed",
+        "restore-id-taken",
+      ].map(reason => ({
+        code: "CONFLICT" as const,
+        reason,
+        describe: refusedInput,
+      })),
+      {
+        // A trash command named an entry, or a collection, the trash holds nothing of for this
+        // caller: one they may not read is answered as one that is not there.
+        code: "NOT_FOUND",
+        reason: "trash-item-not-found",
+        describe: () => ({
+          what: "The trash holds no deleted entry by that id, or none of that collection.",
+          why: "A deleted entry stays in the trash for 30 days, until it is restored or the trash is emptied.",
+          next: "Run `nextly trash list` to see what the trash holds.",
+        }),
+      },
+    ],
+  },
+  TRASH_PERMISSION_HELD_BY_ANOTHER: {
+    cause:
+      "A trash command was asked to restore or remove deleted entries of a collection whose trash permission's name another permission holds, one the trash did not make, so nothing was changed.",
+    from: [
+      {
+        // The trash service's refusal, naming the permission and its
+        // collection in `publicData`.
+        code: "TRASH_PERMISSION_HELD_BY_ANOTHER",
+        describe: error => {
+          const data = error.publicData as
+            | { permission?: unknown; collection?: unknown }
+            | undefined;
+          const permission =
+            typeof data?.permission === "string" ? data.permission : "";
+          const collection =
+            typeof data?.collection === "string" ? data.collection : "";
+          return {
+            what: `The permission \`${permission}\` was not made by the trash, so deleted entries of "${collection}" cannot be restored or removed for good. Nothing was changed.`,
+            why: "The trash asks for `restore-<collection>` and `empty-<collection>`, and uses only the ones it made. A permission of the same name was made another way (by hand through the permissions API, or by a review workflow's step before the trash existed), and its grants stay its own.",
+            next: "As a super admin, rename it with `PATCH /admin/api/permissions/{id}` (its grants go with it), or delete it with `DELETE /admin/api/permissions/{id}` once no role holds it. The next start makes the trash's own, which no role holds until it is granted.",
+          };
+        },
+      },
     ],
   },
   UNEXPECTED_ERROR: {

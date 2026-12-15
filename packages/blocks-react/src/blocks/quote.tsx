@@ -17,7 +17,11 @@
  *
  * @module blocks/quote
  */
-import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
+import {
+  type BlockDefinition,
+  defineBlock,
+  quoteLineStyles,
+} from "@nextlyhq/blocks-engine";
 import type { ReactElement, ReactNode } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
@@ -217,12 +221,12 @@ const QUOTE_RENAMES = { 1: { citeUrl: "href" } } as const;
  * recognises, and it follows writing direction rather than assuming
  * left-to-right.
  *
- * **No rule, no italics, no colour.** A vertical rule beside a quotation is the
- * commonest treatment and it is still a treatment: WordPress ships exactly that
- * border in its OPT-IN theme layer rather than its structural one, and italics
- * change how the words read rather than how the block is recognised. The line
- * this stops at is the one that separates a block that renders correctly from a
- * block that has been styled.
+ * **A line, and no italics.** The line beside the quotation is the block's
+ * own style, Line, in the site's accent colour; Plain and Large are the looks
+ * that take it away. The same line is every `<blockquote>`'s default in the
+ * site's text defaults, so a quote in rich text is told apart as this block
+ * is. Italics change how the words read rather than how the block is
+ * recognised, so neither draws them.
  *
  * `em` rather than `rem` for the same reason the typographic defaults use it:
  * the indent stays proportional to the quotation's own type size, so an author
@@ -234,38 +238,14 @@ const QUOTE_RENAMES = { 1: { citeUrl: "href" } } as const;
  */
 const QUOTE_BLOCK = "core/quote";
 
-const QUOTE_BASE_STYLES = {
-  base: {
-    base: {
-      // The inline sides are zeroed, not left alone. A user agent indents a
-      // `<blockquote>` and a `<figure>` by about 40px of its own, so in a host
-      // with no reset that margin ADDS to the padding below and the indent is
-      // whatever the browser happened to choose plus whatever this states.
-      // The block sides are zeroed too: the quote is spaced from its
-      // neighbours by the gap of whatever holds it, like every other block.
-      margin: {
-        blockStart: "0",
-        blockEnd: "0",
-        inlineStart: "0",
-        inlineEnd: "0",
-      },
-      padding: { inlineStart: "1.5em" },
-      // Line, the quote's own block style: a line on the inline start in the
-      // site's accent colour, following writing direction. Plain and Large
-      // are the looks that take it away.
-      border: {
-        width: {
-          blockStart: "0",
-          blockEnd: "0",
-          inlineStart: "4px",
-          inlineEnd: "0",
-        },
-        style: "solid",
-        color: { $token: "color.primary" },
-      },
-    },
-  },
-} as const;
+// The engine's quotation line, the same default every `blockquote` on a page
+// takes from the site's text defaults: margins zeroed on all four sides (a
+// user agent's own 40px would add to the indent, and the quote is spaced
+// from its neighbours by the gap of whatever holds it), the words indented
+// `1.5em`, and Line, the quote's own block style, a line on the inline start
+// in the site's accent colour. Plain and Large are the looks that take it
+// away.
+const QUOTE_BASE_STYLES = quoteLineStyles();
 
 /**
  * The elements the attributed branch renders inside its `<figure>`.
@@ -289,6 +269,20 @@ const QUOTE_PARTS = {
             blockEnd: "0",
             inlineStart: "0",
             inlineEnd: "0",
+          },
+          // And no line or indent of its own. Every `<blockquote>` on a page
+          // takes a quote's line from the site's text defaults, so a quote in
+          // rich text is drawn as this block is; here the figure around it
+          // already draws the block's line, and the quotation drawing a
+          // second would put two lines beside one quote.
+          padding: { inlineStart: "0" },
+          border: {
+            width: {
+              blockStart: "0",
+              blockEnd: "0",
+              inlineStart: "0",
+              inlineEnd: "0",
+            },
           },
         },
       },

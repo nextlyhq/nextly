@@ -2,19 +2,27 @@
  * `POST /templates/actions`: the actions an author takes on a collection's
  * template, offered to an API client one at a time, each with a dry run.
  *
- * - **create-template** gives a collection its template, always a draft,
+ * - **create-template** gives a collection a template, always a draft,
  *   from the start asked (Article by default where the collection has a
  *   title field, else Blank): Article is filled once with a layout connected
- *   to the collection's own fields (`article-start`), Blank is empty. It is
- *   made with the address asked where the caller
- *   may manage template routing, which is asked before anything else.
- *   Refused when the collection cannot have one, or already has one, naming
- *   it, or when the address is one the guard would refuse.
+ *   to the collection's own fields (`article-start`), Blank is empty. The
+ *   collection's first is its default, made with the address asked where
+ *   the caller may manage template routing, which is asked before anything
+ *   else; a later one is a named alternate, with no address of its own.
+ *   Refused when the collection cannot have one, when the name is one of its
+ *   templates' already, naming it, or when the address is one the guard
+ *   would refuse.
  * - **publish-template** publishes a template, its working draft included,
  *   as the editor's Publish does.
- * - **delete-template** deletes a template by id, a collection's or an
- *   entry's own design; its dry run answers which, so the admin can say what
- *   the delete means before it is confirmed.
+ * - **delete-template** deletes a template by id, a collection's default,
+ *   an alternate or an entry's own design; its dry run answers which, and
+ *   for an alternate how many entries picked it, so the admin can say what
+ *   the delete means before it is confirmed. A default is not deleted while
+ *   its collection has an alternate.
+ * - **pick-entry-template** records which of its collection's templates an
+ *   entry is drawn with, for a person who may update the entry.
+ * - **make-entry-design-a-template** turns an entry's existing own design
+ *   into a named alternate the entry then picks.
  * - **set-template-address** sets, changes or removes the address a
  *   collection's entries are served at, stored on its template. The routing
  *   permission is asked before anything else; the address is then judged in
@@ -43,7 +51,6 @@ import {
 import {
   getCachedNextly,
   NextlyError,
-  readableTitleText,
   respondMutation,
   type PluginCollectionTransaction,
   type PluginRouteContext,
@@ -51,13 +58,11 @@ import {
 import { z } from "nextly/zod";
 
 import {
-  entryDesignKey,
+  TEMPLATE_ALTERNATE_OF_FIELD,
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_CONTENT_FIELD,
   TEMPLATE_ENTRY_COLLECTION_FIELD,
-  TEMPLATE_ENTRY_FIELD,
   TEMPLATE_ENTRY_ID_FIELD,
-  TEMPLATE_FORKED_FROM_FIELD,
 } from "../collections/templates";
 import {
   actingCaller,
@@ -67,7 +72,6 @@ import {
   readOrNull,
   requestJsonSchema,
   type ActionAnswer,
-  type CompositionRouteContext,
 } from "../composition-route-kit";
 import { documentVersionOf, withVersionFrom } from "../document-version";
 import { titleFieldIn } from "../entries-route";
@@ -85,6 +89,23 @@ import {
   startReadsVisitorFields,
   type ArticleStart,
 } from "./article-start";
+import { isAlternate } from "./entry-designs";
+import {
+  cutToTitleLength,
+  deleteRefusals,
+  dryRunAnswer,
+  entryAsCaller,
+  everPublished,
+  idOf,
+  recordOf,
+  refusalMessages,
+  refusedAction,
+  stringOf,
+  summaryOf,
+  templateWhere,
+  TITLE_MAX,
+  type TemplateActionsContext,
+} from "./template-action-kit";
 import {
   TEMPLATE_ACTIONS_ROUTE_PATH,
   type TemplateAction,
@@ -94,14 +115,22 @@ import {
   type TemplateSummary,
 } from "./template-actions-contract";
 import {
+  makeEntryDesignATemplate,
+  pickEntryTemplate,
+  removeEntryDesign,
+} from "./template-entry-actions";
+import {
   addressCollectionProblem,
   addressHolderProblem,
-  ASKED_BEFORE_CONTEXT,
+  publishNameProblem,
+  sameNameProblem,
   secondTemplateRefusal,
   templateCollectionProblem,
   type MayReadTemplate,
   type TemplateGuardSetup,
 } from "./template-guard";
+import { defaultWithAlternates } from "./template-picks";
+import { PICK_TEMPLATE_FIELD } from "./template-picks-contract";
 import {
   publishReachOf,
   reachedEntries,
@@ -144,16 +173,6 @@ export function templateActionRequestOf(raw: unknown): TemplateActionRequest {
   };
 }
 
-/** The context the template actions run with. */
-export type TemplateActionsContext = CompositionRouteContext & {
-  services: {
-    collections: Pick<
-      PluginRouteContext["services"]["collections"],
-      "getCollection" | "deleteEntry" | "deleteEntryInTransaction"
-    >;
-  };
-};
-
 /**
  * What the template actions are built with: the guard's own lookups, so the
  * route asks the questions the write's guard asks with the same functions.
@@ -182,8 +201,10 @@ export async function runTemplateAction(
       return createTemplate(ctx, action, dryRun, guard);
     case "publish-template":
       return publishTemplate(ctx, action, dryRun, guard, setup);
-    case "give-entry-design":
-      return giveEntryDesign(ctx, action, dryRun, guard);
+    case "pick-entry-template":
+      return pickEntryTemplate(ctx, action, dryRun, guard);
+    case "make-entry-design-a-template":
+      return makeEntryDesignATemplate(ctx, action, dryRun, guard);
     case "remove-entry-design":
       return removeEntryDesign(ctx, action, dryRun, guard);
     case "delete-template":
@@ -194,307 +215,13 @@ export async function runTemplateAction(
 }
 
 /**
- * The where filter the Direct API's `find` takes, read off the plugin SDK's
- * own handle to it, so the plugin names no core query type.
- */
-type FindWhere = NonNullable<
-  Parameters<Awaited<ReturnType<typeof getCachedNextly>>["find"]>[0]["where"]
->;
-
-/** One stored template found as the system, in any state, or `null`. */
-async function templateWhere(
-  templates: string,
-  where: FindWhere,
-  status: "all" | "published"
-): Promise<Record<string, unknown> | null> {
-  const found = await (
-    await getCachedNextly()
-  ).find({
-    collection: templates,
-    where,
-    limit: 1,
-    overrideAccess: true,
-    status,
-    depth: 0,
-  });
-  return recordOf(found.items[0]);
-}
-
-/**
- * `give-entry-design`: copy the collection's published template into a new
- * draft that names the entry. The entry is read as the caller, so a caller
- * who may not see it learns nothing of it here.
- */
-async function giveEntryDesign(
-  ctx: TemplateActionsContext,
-  action: Extract<TemplateAction, { kind: "give-entry-design" }>,
-  dryRun: boolean,
-  guard: TemplateGuardSetup
-): Promise<ActionAnswer<TemplateActionResult>> {
-  const templates = guard.templatesCollection;
-  const by = await actingCaller(ctx, [["create", templates]], {
-    anyEntry: true,
-  });
-  const title = await designTitle(ctx, action);
-  const asked: TemplateSummary = {
-    title,
-    collection: action.collection,
-    entry: action.entry,
-    status: "draft",
-  };
-  const key = entryDesignKey(action.collection, action.entry);
-  const base = await designSource(action.collection, key, guard);
-  if (base instanceof NextlyError) {
-    if (!dryRun) throw base;
-    return dryRunAnswer("give-entry-design", asked, refusalMessages(base), by);
-  }
-  const data = {
-    title,
-    [TEMPLATE_ENTRY_FIELD]: key,
-    [TEMPLATE_ENTRY_COLLECTION_FIELD]: action.collection,
-    [TEMPLATE_ENTRY_ID_FIELD]: action.entry,
-    [TEMPLATE_FORKED_FROM_FIELD]: idOf(base) ?? null,
-    [TEMPLATE_CONTENT_FIELD]: base[TEMPLATE_CONTENT_FIELD],
-  };
-  if (dryRun) {
-    return dryRunCreate(ctx, "give-entry-design", data, asked, by, templates);
-  }
-  const created = await createDesign(ctx, action, data, key, guard);
-  return {
-    message: "The entry was given its own design.",
-    item: {
-      dryRun: false,
-      kind: "give-entry-design",
-      template: summaryOf(created, asked),
-      refusals: [],
-      by,
-    },
-  };
-}
-
-/**
- * The own design's name: the one the action gives, or its entry's title. The
- * entry is read as the caller, its id and title field alone, and a caller who
- * may not read it is answered not found.
- */
-async function designTitle(
-  ctx: TemplateActionsContext,
-  action: Extract<TemplateAction, { kind: "give-entry-design" }>
-): Promise<string> {
-  const titleField =
-    action.title === undefined
-      ? await titleFieldOf(ctx, action.collection)
-      : null;
-  const entry = await entryAsCaller(
-    ctx,
-    action.collection,
-    action.entry,
-    titleField
-  );
-  if (entry === null) {
-    throw NextlyError.notFound({
-      logContext: { reason: "entry-design-missing-entry" },
-    });
-  }
-  return action.title ?? entryTitle(entry, titleField, action.entry);
-}
-
-/**
- * The template an own design for the entry keyed `key` is copied from, its
- * published state, or the refusal of giving one: a collection that may not
- * have a template, an entry that already has its own design, or no published
- * template to copy.
- */
-async function designSource(
-  collection: string,
-  key: string,
-  guard: TemplateGuardSetup
-): Promise<Record<string, unknown> | NextlyError> {
-  const templates = guard.templatesCollection;
-  const problem = await templateCollectionProblem(
-    collection,
-    guard.readCollection,
-    guard.ownCollections()
-  );
-  if (problem !== null) return refusedAction([problem]);
-  const held = await templateWhere(
-    templates,
-    { [TEMPLATE_ENTRY_FIELD]: { equals: key } },
-    "all"
-  );
-  if (held !== null) return alreadyHasDesign(held);
-  // The copy is of the template as visitors see it: its published state.
-  const base = await templateWhere(
-    templates,
-    { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
-    "published"
-  );
-  return base ?? noPublishedTemplate(collection);
-}
-
-/** The refusal of an own design for a collection with no published template. */
-function noPublishedTemplate(collection: string): NextlyError {
-  return refusedAction([
-    `The collection "${collection}" has no published template to copy. Publish its template first.`,
-  ]);
-}
-
-/**
- * Create the own design with the entry's row held for share in the same
- * transaction, taken before the design is written: deleting the entry locks
- * that row for update before it removes it, and deletes the entry's own
- * design after, so the two take turns. A delete that held the row first has
- * committed by the time this hold is granted, which then finds the entry
- * gone and writes nothing; a delete that comes after waits for this one and
- * deletes the design with the entry. Held before the write rather than only
- * in the templates' in-transaction phase (which holds it again, for every
- * other path), so on MySQL a delete reading the new design's key never waits
- * on this transaction while it waits on the delete. Two gives meet at the
- * unique key; the one that loses is told the entry has one now.
- *
- * The template the design is copied from is held the same way, after the
- * entry and before the write: a delete of that template that held its row
- * first has committed by then, and the give is refused as one finding no
- * published template; a delete that comes after waits for this one and
- * empties the new design's link with the others it finds. Held before the
- * write for the same reason, so on MySQL the delete's walk of the copies
- * never waits on this transaction's new row while this one waits on the
- * delete.
- */
-async function createDesign(
-  ctx: TemplateActionsContext,
-  action: Extract<TemplateAction, { kind: "give-entry-design" }>,
-  data: Record<string, unknown>,
-  key: string,
-  guard: TemplateGuardSetup
-): Promise<unknown> {
-  const templates = guard.templatesCollection;
-  const collections = ctx.services.collections;
-  // An in-transaction write answers the stored entry itself, not the
-  // mutation envelope a write outside a transaction answers.
-  let created: unknown;
-  try {
-    created = await collections.withTransaction(async tx => {
-      if (!(await guard.holdEntry(tx, action.collection, action.entry))) {
-        throw NextlyError.notFound({
-          logContext: { reason: "entry-design-entry-deleted" },
-        });
-      }
-      const source = data[TEMPLATE_FORKED_FROM_FIELD];
-      if (
-        typeof source === "string" &&
-        !(await guard.holdEntry(tx, templates, source))
-      ) {
-        throw noPublishedTemplate(action.collection);
-      }
-      return collections.createEntryInTransaction(tx, templates, data, {
-        ...asCaller(ctx),
-        context: { [ASKED_BEFORE_CONTEXT]: true },
-      });
-    });
-  } catch (error) {
-    if (!NextlyError.isCode(error, "DUPLICATE")) throw error;
-    const winner = await templateWhere(
-      templates,
-      { [TEMPLATE_ENTRY_FIELD]: { equals: key } },
-      "all"
-    );
-    if (winner === null) throw error;
-    throw alreadyHasDesign(winner);
-  }
-  return created;
-}
-
-/** The refusal of a second own design for an entry, naming the first by id. */
-function alreadyHasDesign(held: Record<string, unknown>): NextlyError {
-  return NextlyError.conflict({
-    reason: "state",
-    message: `This entry already has its own design (${idOf(held) ?? "unknown"}). Edit that one, or remove it first.`,
-    logContext: { reason: "second-entry-design", holder: idOf(held) },
-  });
-}
-
-/**
- * `remove-entry-design`: delete the entry's own design, as the caller, so
- * the entry is drawn with its collection's template again.
- */
-async function removeEntryDesign(
-  ctx: TemplateActionsContext,
-  action: Extract<TemplateAction, { kind: "remove-entry-design" }>,
-  dryRun: boolean,
-  guard: TemplateGuardSetup
-): Promise<ActionAnswer<TemplateActionResult>> {
-  const templates = guard.templatesCollection;
-  const by = await actingCaller(ctx, [["delete", templates]], {
-    anyEntry: true,
-  });
-  // The entry read as the caller first, as giving one a design reads it: a
-  // caller who may not read the entry learns nothing of its design, and
-  // removes none.
-  if (
-    (await entryAsCaller(ctx, action.collection, action.entry, null)) === null
-  ) {
-    throw NextlyError.notFound({
-      logContext: { reason: "entry-design-missing-entry" },
-    });
-  }
-  const held = await templateWhere(
-    templates,
-    {
-      [TEMPLATE_ENTRY_FIELD]: {
-        equals: entryDesignKey(action.collection, action.entry),
-      },
-    },
-    "all"
-  );
-  const id = held === null ? undefined : idOf(held);
-  if (held === null || id === undefined) {
-    throw NextlyError.notFound({
-      logContext: { reason: "entry-design-missing" },
-    });
-  }
-  const asked = summaryOf(held, {
-    title: "",
-    collection: action.collection,
-    entry: action.entry,
-    status: "draft",
-  });
-  const collections = ctx.services.collections;
-  if (dryRun) {
-    const judged = await judgeInTransaction(
-      run => collections.withTransaction(run),
-      (tx: PluginCollectionTransaction) =>
-        collections.deleteEntryInTransaction(tx, templates, id, {
-          ...asCaller(ctx),
-          context: { [JUDGEMENT_CONTEXT]: true },
-        })
-    );
-    return dryRunAnswer(
-      "remove-entry-design",
-      asked,
-      judged.refusal === null ? [] : judged.refusal.messages,
-      by
-    );
-  }
-  await collections.deleteEntry(templates, id, asCaller(ctx));
-  return {
-    message: "The entry's own design was removed.",
-    item: {
-      dryRun: false,
-      kind: "remove-entry-design",
-      template: asked,
-      refusals: [],
-      by,
-    },
-  };
-}
-
-/**
  * `delete-template`: delete one template, as the caller. A collection's
- * template takes its collection's entries off the site, but for those with
- * their own design; an own design returns its entry to the template. The row
- * is read as the caller first, so a caller who may not see it learns nothing
- * of it, and its summary says which it is.
+ * default takes its collection's entries off the site, but for those with
+ * their own design, and is refused while the collection has an alternate;
+ * an alternate returns the entries that picked it to the default, and its
+ * answer says how many they are; an own design returns its entry to the
+ * template. The row is read as the caller first, so a caller who may not see
+ * it learns nothing of it, and its summary says which it is.
  */
 async function deleteTemplate(
   ctx: TemplateActionsContext,
@@ -546,25 +273,27 @@ async function deleteTemplate(
     collection: "",
     status: "draft",
   });
+  // What the delete means beside the row: how many entries an alternate
+  // draws, which fall back to the default, and whether a default still has
+  // alternates, which refuses it, asked up front so the refusal is in these
+  // words; the delete's own transaction asks it again.
+  const uses = isAlternate(row) ? await picksOf(guard, action.id) : undefined;
+  const fallback = await defaultRefusal(guard, row);
   const collections = ctx.services.collections;
+  const withUses = (
+    answer: ActionAnswer<TemplateActionResult>
+  ): ActionAnswer<TemplateActionResult> =>
+    uses === undefined ? answer : { ...answer, item: { ...answer.item, uses } };
   if (dryRun) {
-    const judged = await judgeInTransaction(
-      run => collections.withTransaction(run),
-      (tx: PluginCollectionTransaction) =>
-        collections.deleteEntryInTransaction(tx, templates, action.id, {
-          ...asCaller(ctx),
-          context: { [JUDGEMENT_CONTEXT]: true },
-        })
-    );
-    return dryRunAnswer(
-      "delete-template",
-      asked,
-      judged.refusal === null ? [] : judged.refusal.messages,
-      by
-    );
+    const refusals =
+      fallback === null
+        ? await deleteRefusals(ctx, templates, action.id)
+        : refusalMessages(fallback);
+    return withUses(dryRunAnswer("delete-template", asked, refusals, by));
   }
+  if (fallback !== null) throw fallback;
   await collections.deleteEntry(templates, action.id, asCaller(ctx));
-  return {
+  return withUses({
     message: "The template was deleted.",
     item: {
       dryRun: false,
@@ -573,74 +302,41 @@ async function deleteTemplate(
       refusals: [],
       by,
     },
-  };
+  });
 }
 
 /**
- * The entry `id` of `collection` as the caller may read it, with its id and
- * `titleField` alone, or null where the caller may not.
+ * How many entries picked alternate `id`, as stored: those its delete
+ * returns to the default. Counted as the system: the number says what the
+ * delete changes, not which entries.
  */
-async function entryAsCaller(
-  ctx: TemplateActionsContext,
-  collection: string,
-  id: string,
-  titleField: string | null
-): Promise<Record<string, unknown> | null> {
-  return recordOf(
-    await readOrNull(async () =>
-      (await getCachedNextly()).findByID({
-        collection,
-        id,
-        ...(await readingAsUser(ctx)),
-        status: "all",
-        depth: 0,
-        select:
-          titleField === null ? { id: true } : { id: true, [titleField]: true },
-      })
-    )
+async function picksOf(guard: TemplateGuardSetup, id: string): Promise<number> {
+  const counted = await (
+    await getCachedNextly()
+  ).count({
+    collection: guard.picks.picks,
+    where: { [PICK_TEMPLATE_FIELD]: { equals: id } },
+    overrideAccess: true,
+  });
+  return counted.total;
+}
+
+/**
+ * The refusal of deleting `row` where it is a collection's default and the
+ * collection has an alternate, or null: see `template-picks`.
+ */
+async function defaultRefusal(
+  guard: TemplateGuardSetup,
+  row: Record<string, unknown>
+): Promise<NextlyError | null> {
+  const collection = stringOf(row[TEMPLATE_COLLECTION_FIELD]);
+  if (collection === null) return null;
+  const alternate = await templateWhere(
+    guard.templatesCollection,
+    { [TEMPLATE_ALTERNATE_OF_FIELD]: { equals: collection } },
+    "all"
   );
-}
-
-/** The field `collection` names its entries by, or "title" where it says none. */
-async function titleFieldOf(
-  ctx: TemplateActionsContext,
-  collection: string
-): Promise<string> {
-  const record = recordOf(
-    await readOrNull(() =>
-      ctx.services.collections.getCollection(collection, undefined as never)
-    )
-  );
-  return record === null ? "title" : (titleFieldIn(record)?.name ?? "title");
-}
-
-/**
- * An own design's default name: its entry's title, read from `field`, or
- * the entry's id where it has none.
- */
-function entryTitle(
-  entry: Record<string, unknown>,
-  field: string | null,
-  id: string
-): string {
-  const title =
-    (field === null ? undefined : readableTitleText(entry[field])) ?? id;
-  return cutToTitleLength(title, TITLE_MAX).trimEnd();
-}
-
-/**
- * `text` cut to at most `max` UTF-16 code units, the length a text field's
- * `maxLength` counts (a string's `length`), so a derived title always passes
- * the title field's own check. A character outside the Basic Multilingual
- * Plane, an emoji, takes two units; a cut that would split one keeps neither
- * half, so the title never ends in half a character.
- */
-export function cutToTitleLength(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const last = text.charCodeAt(max - 1);
-  // A high surrogate as the last unit kept: its low half is past the cut.
-  const end = last >= 0xd800 && last <= 0xdbff ? max - 1 : max;
-  return text.slice(0, end);
+  return alternate === null ? null : defaultWithAlternates();
 }
 
 /** `create-template`, as the module docblock describes. */
@@ -681,19 +377,11 @@ async function createTemplate(
   // The guard's own questions, asked up front so an apply refuses before
   // writing, and a dry run answers them as refusals rather than as an error.
   const mayRead = mayReadAsCaller(ctx, templates);
-  const problem = await templateCollectionProblem(
+  const { alternate, refusal } = await createJudgement(
     action.collection,
-    guard.readCollection,
-    guard.ownCollections()
+    { title, address },
+    guard
   );
-  const held =
-    problem === null ? await guard.holderOf(action.collection) : null;
-  const refusal =
-    problem !== null
-      ? refusedAction([problem])
-      : held === null
-        ? null
-        : await secondTemplateRefusal(action.collection, held, mayRead);
   if (refusal !== null) {
     if (!dryRun) throw refusal;
     return createAnswer(
@@ -725,7 +413,8 @@ async function createTemplate(
 
   const data = {
     title,
-    [TEMPLATE_COLLECTION_FIELD]: action.collection,
+    [alternate ? TEMPLATE_ALTERNATE_OF_FIELD : TEMPLATE_COLLECTION_FIELD]:
+      action.collection,
     [TEMPLATE_CONTENT_FIELD]: startDocument(start, facts.article),
     ...(address === null ? {} : { [TEMPLATE_ADDRESS_FIELD]: address }),
   };
@@ -768,6 +457,66 @@ async function createTemplate(
     start,
     facts.article
   );
+}
+
+/**
+ * Whether a new template of `collection` would be an alternate, and why the
+ * site would refuse it, or null: a collection that may not have a template;
+ * else, where it has its default, what an alternate is refused for. A
+ * collection with its default gets an alternate: a template an entry may
+ * pick, under a name none of the collection's templates has, with no
+ * address of its own.
+ */
+async function createJudgement(
+  collection: string,
+  asked: { readonly title: string; readonly address: string | null },
+  guard: TemplateGuardSetup
+): Promise<{ alternate: boolean; refusal: NextlyError | null }> {
+  const problem = await templateCollectionProblem(
+    collection,
+    guard.readCollection,
+    guard.ownCollections()
+  );
+  if (problem !== null) {
+    return { alternate: false, refusal: refusedAction([problem]) };
+  }
+  if ((await guard.holderOf(collection)) === null) {
+    return { alternate: false, refusal: null };
+  }
+  return {
+    alternate: true,
+    refusal: await alternateRefusal(
+      collection,
+      asked.title,
+      asked.address,
+      guard
+    ),
+  };
+}
+
+/**
+ * The refusal of a new alternate of `collection` named `title`, or null: an
+ * address, which only the default stores, or a name one of the collection's
+ * templates already has.
+ */
+async function alternateRefusal(
+  collection: string,
+  title: string,
+  address: string | null,
+  guard: TemplateGuardSetup
+): Promise<NextlyError | null> {
+  if (address !== null) {
+    return addressRefusal(
+      addressHolderProblem({ [TEMPLATE_ALTERNATE_OF_FIELD]: collection }) ?? ""
+    );
+  }
+  const taken = sameNameProblem(
+    collection,
+    title,
+    await guard.templatesOf(collection),
+    null
+  );
+  return taken === null ? null : refusedAction([taken]);
 }
 
 /**
@@ -900,6 +649,12 @@ async function publishTemplate(
   const data = withVersionFrom({ status: "published" }, documentVersionOf(row));
   const collections = ctx.services.collections;
   if (dryRun) {
+    // The name the publish puts live, asked before the dry run's
+    // transaction, inside which the guard does not read it.
+    const taken = await publishNameProblem(guard, row);
+    if (taken !== null) {
+      return dryRunAnswer("publish-template", asked, [taken], by);
+    }
     // A collection's template, not an entry's own design: what its publish
     // reaches is read in the same transaction, after its write.
     const drawn = stringOf(row[TEMPLATE_COLLECTION_FIELD]);
@@ -1187,77 +942,6 @@ async function writeAddress(
   }
 }
 
-/** A dry run's answer: the template as it would be stored, or why not. */
-function dryRunAnswer(
-  kind: TemplateAction["kind"],
-  template: TemplateSummary,
-  refusals: readonly string[],
-  by: TemplateActionResult["by"]
-): ActionAnswer<TemplateActionResult> {
-  return {
-    message:
-      refusals.length === 0
-        ? "Nothing was written: this is what the action would do."
-        : "Nothing was written: the site would refuse this action.",
-    item: { dryRun: true, kind, template, refusals, by },
-  };
-}
-
-/** Every message a refusal carries, in the words it gave them. */
-function refusalMessages(error: NextlyError): string[] {
-  const listed = recordOf(error.publicData)?.errors;
-  const messages = Array.isArray(listed)
-    ? listed
-        .map(item => recordOf(item)?.message)
-        .filter((message): message is string => typeof message === "string")
-    : [];
-  return messages.length > 0 ? messages : [error.publicMessage];
-}
-
-/** A template's address as stored, or as asked where the row holds none. */
-function summaryAddress(
-  stored: Record<string, unknown> | null,
-  asked: TemplateSummary
-): string | null | undefined {
-  return stored !== null && TEMPLATE_ADDRESS_FIELD in stored
-    ? storedAddressOf(stored[TEMPLATE_ADDRESS_FIELD])
-    : asked.address;
-}
-
-/**
- * A template as the write stored it, or would have: its row's own values
- * where it has them, after every hook, and what was asked where it has not.
- */
-function summaryOf(row: unknown, asked: TemplateSummary): TemplateSummary {
-  const stored = recordOf(row);
-  const id = idOf(stored);
-  const title = stored?.title;
-  // An own design names no collection; it is reported under its entry's.
-  const collection =
-    stored?.[TEMPLATE_COLLECTION_FIELD] ??
-    stored?.[TEMPLATE_ENTRY_COLLECTION_FIELD];
-  const entry = stored?.[TEMPLATE_ENTRY_ID_FIELD];
-  const status = stored?.status;
-  const address = summaryAddress(stored, asked);
-  return {
-    ...(id === undefined
-      ? asked.id === undefined
-        ? {}
-        : { id: asked.id }
-      : { id }),
-    title: typeof title === "string" ? title : asked.title,
-    collection: typeof collection === "string" ? collection : asked.collection,
-    ...(typeof entry === "string"
-      ? { entry }
-      : asked.entry === undefined
-        ? {}
-        : { entry: asked.entry }),
-    status:
-      status === "published" || status === "draft" ? status : asked.status,
-    ...(address === undefined ? {} : { address }),
-  };
-}
-
 /**
  * Whether the caller may read template `id`, through core's read access as
  * the caller, so a refusal names a template by its title only to someone
@@ -1278,9 +962,6 @@ function mayReadAsCaller(
       })
     )) !== null;
 }
-
-/** The longest title a template action takes or makes. */
-const TITLE_MAX = 255;
 
 /** What a default title adds after the collection's name. */
 const TITLE_SUFFIX = " template";
@@ -1355,64 +1036,6 @@ async function visitorFieldsOf(
   return read(collection).catch(() => undefined);
 }
 
-/** A refusal of the action as a whole, with the reasons given. */
-function refusedAction(messages: readonly string[]): NextlyError {
-  return new NextlyError({
-    code: "BUSINESS_RULE_VIOLATION",
-    publicMessage:
-      "The action cannot be applied as it stands. Nothing was written.",
-    publicData: {
-      errors: messages.map(message => ({
-        path: "action",
-        code: "REFUSED",
-        message,
-      })),
-    },
-    logMessage: "Refused a template action",
-    logContext: { reason: "template-action-refused" },
-  });
-}
-
-function idOf(item: unknown): string | undefined {
-  const id = recordOf(item)?.id;
-  return typeof id === "string" || typeof id === "number"
-    ? String(id)
-    : undefined;
-}
-
-/** A non-empty text value, or null. */
-function stringOf(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-/**
- * Whether the template `id` of `templates` has a published version, read as
- * the system: a fact of the template the caller is publishing, which tells a
- * first publish from a later one.
- */
-async function everPublished(templates: string, id: string): Promise<boolean> {
-  return (
-    recordOf(
-      await readOrNull(async () =>
-        (await getCachedNextly()).findByID({
-          collection: templates,
-          id,
-          overrideAccess: true,
-          status: "published",
-          depth: 0,
-          select: { id: true },
-        })
-      )
-    ) !== null
-  );
-}
-
-function recordOf(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 /** The template actions route declaration. */
 export function templateActionsRoute(setup: TemplateActionsSetup): {
   method: "POST";
@@ -1439,8 +1062,13 @@ export function templateActionsRoute(setup: TemplateActionsSetup): {
   };
 }
 
-// The routing and retarget questions, split out for size and re-exported so
-// every importer keeps reading them from here.
+// The shared context and title rule, and the routing and retarget
+// questions, split out for size and re-exported so every importer keeps
+// reading them from here.
+export {
+  cutToTitleLength,
+  type TemplateActionsContext,
+} from "./template-action-kit";
 export {
   readTemplateCollectionRetarget,
   readTemplateRoutingAccess,

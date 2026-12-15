@@ -148,6 +148,27 @@ function fenced(at: RunFence): WhereClause {
   };
 }
 
+/** Where a page of runs ended: the last run's queue time and id. */
+export interface RunListCursor {
+  queuedAt: Date;
+  id: string;
+}
+
+/** The runs listed after `cursor`, newest first: queued earlier, or at that instant with a lower id. */
+function olderThan(cursor: RunListCursor): WhereClause {
+  return {
+    or: [
+      { column: "queuedAt", op: "<", value: cursor.queuedAt },
+      {
+        and: [
+          { column: "queuedAt", op: "=", value: cursor.queuedAt },
+          { column: "id", op: "<", value: cursor.id },
+        ],
+      },
+    ],
+  };
+}
+
 /** A running run at `step`, held by `runnerId`: a write only its runner may make. */
 function runnersFence(id: string, step: number, runnerId: string): WhereClause {
   return fenced({ id, step, states: ["running"], holder: runnerId });
@@ -205,12 +226,20 @@ export class RunsRepository {
     return rows[0] ?? null;
   }
 
-  /** Runs, newest first, optionally of some states or one kind. */
+  /**
+   * Runs, newest first (by when each was last queued, then by id, so two
+   * queued in the same instant keep one order), optionally of some states,
+   * of one kind or of any of some kinds, and after a run a page before ended
+   * on. An empty `kinds` matches no run.
+   */
   async list(input: {
     limit: number;
     states?: readonly DataRunState[];
     kind?: string;
+    kinds?: readonly string[];
+    after?: RunListCursor;
   }): Promise<DataRunRow[]> {
+    if (input.kinds !== undefined && input.kinds.length === 0) return [];
     const conditions: WhereClause["and"] = [];
     if (input.states !== undefined && input.states.length > 0) {
       conditions.push({ column: "state", op: "IN", value: [...input.states] });
@@ -218,11 +247,27 @@ export class RunsRepository {
     if (input.kind !== undefined) {
       conditions.push({ column: "kind", op: "=", value: input.kind });
     }
+    if (input.kinds !== undefined) {
+      conditions.push({ column: "kind", op: "IN", value: [...input.kinds] });
+    }
+    if (input.after !== undefined) conditions.push(olderThan(input.after));
     return this.db.select<DataRunRow>(DATA_RUNS_TABLE, {
       ...(conditions.length === 0 ? {} : { where: { and: conditions } }),
-      orderBy: [{ column: "queuedAt", direction: "desc" }],
+      orderBy: [
+        { column: "queuedAt", direction: "desc" },
+        { column: "id", direction: "desc" },
+      ],
       limit: input.limit,
     });
+  }
+
+  /** A run's kind, or `null` when there is no such run: the one fact a reader is judged by. */
+  async kindOf(id: string): Promise<string | null> {
+    const rows = await this.db.select<Pick<DataRunRow, "kind">>(
+      DATA_RUNS_TABLE,
+      { columns: ["kind"], where: { and: [byId(id)] }, limit: 1 }
+    );
+    return rows[0]?.kind ?? null;
   }
 
   /**

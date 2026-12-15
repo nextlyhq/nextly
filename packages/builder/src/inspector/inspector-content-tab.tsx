@@ -25,6 +25,7 @@ import {
   useVisitorUnreadable,
   VisitorUnreadableNote,
 } from "../shell/visitor-unreadable-context";
+import type { AskedSetting } from "../store/editor-asks";
 import type { EditorState } from "../store/editor-state";
 
 import {
@@ -34,7 +35,10 @@ import {
 import { offersFoldIcon } from "./content/accordion-icon";
 import { accordionContentSections } from "./content/accordion-icon-field";
 import { columnsContentSection } from "./content/columns-layout-field";
-import type { ContentServices } from "./content/content-controls";
+import {
+  AskSettingContext,
+  type ContentServices,
+} from "./content/content-controls";
 import { embedSectionBodies } from "./content/embed-sections";
 import { FORM_BLOCK } from "./content/form-picked";
 import { formSectionBodies, formSourceSections } from "./content/form-sections";
@@ -107,24 +111,36 @@ function DrawnContentTab({
     () => ({ nodeId: block.nodeId, sizes: around?.breakpoints }),
     [block.nodeId, around?.breakpoints]
   );
+  // The way a control takes the author to one of this block's settings on
+  // another tab (an Icon's size, in Style), where the editor can take them.
+  const askSetting = editor.askSetting;
+  const askHere = React.useMemo(
+    () =>
+      askSetting === undefined
+        ? undefined
+        : (setting: AskedSetting) => askSetting(block.nodeId, setting),
+    [askSetting, block.nodeId]
+  );
   return (
-    <MenuPanelContext.Provider value={menuPanel}>
-      <PropRefusalContext.Provider value={refusal}>
-        <ContentSurface
-          // Keyed by node, so a custom inspector holding local state does not
-          // carry one block's draft to the next, as the generated fields do not.
-          key={`${block.nodeId}:content`}
-          inspection={block}
-          editor={editor}
-          onCommit={commit}
-          inspectors={inspectors}
-          services={services}
-          reasonId={reasonId}
-          fields={fields}
-          around={around}
-        />
-      </PropRefusalContext.Provider>
-    </MenuPanelContext.Provider>
+    <AskSettingContext.Provider value={askHere}>
+      <MenuPanelContext.Provider value={menuPanel}>
+        <PropRefusalContext.Provider value={refusal}>
+          <ContentSurface
+            // Keyed by node, so a custom inspector holding local state does not
+            // carry one block's draft to the next, as the generated fields do not.
+            key={`${block.nodeId}:content`}
+            inspection={block}
+            editor={editor}
+            onCommit={commit}
+            inspectors={inspectors}
+            services={services}
+            reasonId={reasonId}
+            fields={fields}
+            around={around}
+          />
+        </PropRefusalContext.Provider>
+      </MenuPanelContext.Provider>
+    </AskSettingContext.Provider>
   );
 }
 

@@ -508,7 +508,6 @@ function EditorBody<TFieldValues extends FieldValues>({
     selection: panels.selectedRegion.selection,
     canvas: canvas.canvasElement,
     requestLayers: () => panels.requestPanel("layers"),
-    sets: panels,
     page: {
       rereadRegions: panels.rereadRegions,
       // A setting made on a placement in the header is made by its Save.
@@ -566,7 +565,7 @@ function EditorBody<TFieldValues extends FieldValues>({
     canvas.pageDataLimit
   );
   // A component published as the first header or footer: said once.
-  useFilledDefaultNotice(mount.initialDocument.kind, panels);
+  useFilledDefaultNotice(mount.initialDocument.kind);
   // The "Part of" toast offers the same Edit component the panel does.
   useOfferedEditComponent(
     mount.offerEditComponent,
@@ -777,8 +776,9 @@ function EditorBody<TFieldValues extends FieldValues>({
   } = view;
   // Page settings opened at a plugin check's tab, and heard closing.
   const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
-  // The command search's "Go to" places, Site settings among them where
-  // the editor draws Settings: a set's own screen draws none (below).
+  // The command search's "Go to" places, the site's Settings on Screen
+  // sizes among them where the editor draws Settings: a set's own screen
+  // draws none (below).
   const goTo = useGoToPlaces(
     view,
     set === undefined ? settingsTabs.askSite : undefined

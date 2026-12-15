@@ -1418,6 +1418,13 @@ export class CollectionEntryService extends BaseService {
     );
   }
 
+  /** See {@link CollectionMutationService.eventDocumentReader}. */
+  eventDocumentReader(
+    collectionName: string
+  ): ReturnType<CollectionMutationService["eventDocumentReader"]> {
+    return this.mutationService.eventDocumentReader(collectionName);
+  }
+
   /**
    * The restore write's seam, passed through to the mutation service with the
    * key its caller handed it; see `CollectionMutationService.restoreEntryOnTx`.

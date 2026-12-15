@@ -45,3 +45,24 @@ describe("a Recent entries row's link", () => {
     expect(model.hrefOf?.({ title: "A note" })).toBeUndefined();
   });
 });
+
+describe("a Recent entries row's title", () => {
+  const model = recentEntriesModel(
+    "notes",
+    "title",
+    [{ name: "title", label: "Title", type: "string" }],
+    Date.now(),
+    true,
+    addressOf
+  );
+
+  it("is the entry's title", () => {
+    expect(model.titleOf({ id: "n1", title: "A note" })).toBe("A note");
+  });
+
+  it('is "Untitled" for a draft saved with no title', () => {
+    expect(model.titleOf({ id: "n1", title: "", slug: "entry-1-abcdef" })).toBe(
+      "Untitled"
+    );
+  });
+});

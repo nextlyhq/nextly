@@ -15,13 +15,14 @@ import {
   type StyleState,
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
-import { Label, TooltipProvider } from "@nextlyhq/ui";
+import { TooltipProvider } from "@nextlyhq/ui";
 import { RotateCcw } from "lucide-react";
 import * as React from "react";
 
 import { InheritedFontVariable } from "../../panels/design/font-family-field";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import type { EditorState } from "../../store/editor-state";
+import { fluidReading } from "../../styles/fluid-size";
 import {
   activeTokenMode,
   contrastObscuredAbove,
@@ -36,6 +37,11 @@ import type {
 import type { StyleAddress, StylePolicy } from "../../styles/style-values";
 import { controlWrites } from "../code-hints";
 import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
+import {
+  FieldRow,
+  type FieldRowLabelProps,
+  type FieldRowType,
+} from "../field-row";
 
 import { FieldPathWrites } from "./field-path-writes";
 import {
@@ -48,7 +54,11 @@ import {
   type PlainInherited,
 } from "./inherited-value";
 import { inheritedVariable } from "./inherited-variable";
-import { LabelScrubRow, useLabelScrubProps } from "./label-scrub";
+import {
+  LabelScrubRow,
+  useLabelScrubProps,
+  type LabelScrubProps,
+} from "./label-scrub";
 import { useFrameFor } from "./position-controls";
 import {
   RENDERED_TEXT_SIZES,
@@ -56,8 +66,6 @@ import {
   type RenderedLengthsValue,
 } from "./rendered-lengths";
 import type { SourceTagWords } from "./source-tag";
-import { CompactSides, fieldDescribedBy, sideKeysFor } from "./spacing-box";
-import { SpacingSide } from "./spacing-side";
 import { commitsFor, partnerColour } from "./style-colour-field";
 import {
   ControlOrFont,
@@ -78,37 +86,45 @@ import {
   ProvenanceDot,
   sourceWords,
 } from "./style-provenance-indicators";
-import { editableText } from "./style-text-field";
-import { labelFocusOnly } from "./style-value-fields";
+import { labelFocusOnly, styleRowType } from "./style-value-fields";
 import { lineHeightPairFor, TypeSizeLineHint } from "./type-size-pair";
 
-/** One editable position, drawn as the control its leaf kind resolves to. */
 /**
- * A style field's label: its words, and the dot saying where the value came from.
+ * A style field's row, drawn by the panel's shared row parts: its label (the
+ * words, then the dot saying where the value came from, in the set mark's
+ * place), its control, its reset in the end slot and what reads under it.
  *
- * Its own component because the two parts are hidden INDEPENDENTLY. Inside a
- * box of logical sides the words are noise — position is saying which edge this
- * is — while the provenance dot says whether the side is authored or inherited,
- * which position cannot tell anyone. So the words are wrapped in an element the
- * stylesheet can clip on its own; clipping the label would take the dot and its
- * focus-revealed explanation with it.
+ * The words are wrapped in an element of their own because the two parts of
+ * the label are hidden INDEPENDENTLY. Inside a box of logical sides the words
+ * are noise — position is saying which edge this is — while the provenance
+ * dot says whether the side is authored or inherited, which position cannot
+ * tell anyone. So the stylesheet can clip the words alone; clipping the label
+ * would take the dot and its focus-revealed explanation with it.
  *
- * @param props - the label's identity, its words, and the provenance to show
- * @returns the label element
+ * A component of its own, inside the row's {@link LabelScrubRow}, because the
+ * label's drag handlers come from that row.
+ *
+ * @param props - the label's identity, its words, the provenance to show,
+ *   and the row's control, end slot and lines under it
+ * @returns the row
  */
-function StyleFieldLabel({
+function StyleFieldRow({
   id,
   htmlFor,
   readOnly,
   focusOnly,
-  title,
   label,
   answer,
   editing,
   descendant,
   variable,
   namedInField,
-}: {
+  type,
+  end,
+  after,
+  children,
+  ...row
+}: Omit<React.ComponentPropsWithRef<"div">, "children" | "id"> & {
   id: string;
   htmlFor: string;
   /**
@@ -125,7 +141,6 @@ function StyleFieldLabel({
    * the element the id names, the group's tab stop.
    */
   focusOnly: boolean;
-  title: string | undefined;
   label: string;
   answer: ProvenanceAnswer | undefined;
   editing: EditedAddress;
@@ -134,37 +149,98 @@ function StyleFieldLabel({
   variable: string | undefined;
   /** Whether the control names that variable itself, so its tag need not. */
   namedInField: boolean;
+  /** The row's type, where it names one. */
+  type: FieldRowType | undefined;
+  /** The reset, in the row's end slot, or nothing. */
+  end: React.ReactNode;
+  /** What reads under the row after its end slot. */
+  after: React.ReactNode;
+  /** The control and what describes it. */
+  children: React.ReactNode;
 }): React.JSX.Element {
-  const namedAbove = React.useContext(NamedAbove);
-  // Dragging the label to change a number field's value, while it can.
-  const scrub = useLabelScrubProps();
+  const labelProps = styleLabelProps({
+    namedAbove: React.useContext(NamedAbove),
+    // Dragging the label to change a number field's value, while it can.
+    scrub: useLabelScrubProps(),
+    readOnly,
+    focusOnly,
+    htmlFor,
+  });
   return (
-    <Label
-      id={id}
-      htmlFor={readOnly || focusOnly ? undefined : htmlFor}
-      title={title}
-      data-named-above={namedAbove ? "" : undefined}
-      // A read-only field's label names nothing, so it drags nothing either.
-      {...(readOnly ? {} : scrub)}
-      {...(focusOnly && !readOnly
-        ? {
-            onClick: (event: React.MouseEvent<HTMLLabelElement>) =>
-              tabStopOf(
-                event.currentTarget.ownerDocument.getElementById(htmlFor)
-              )?.focus(),
-          }
-        : {})}
+    <FieldRow
+      // The row element's own attributes (what it draws, which side it is)
+      // and the tooltip's handlers and ref, which the CSS hint gives it.
+      {...row}
+      type={type}
+      label={
+        <span className="nx-style-inspector__field-label-text">{label}</span>
+      }
+      labelId={id}
+      htmlFor={labelFor(readOnly, focusOnly, htmlFor)}
+      labelProps={labelProps}
+      mark={
+        <ProvenanceDot
+          answer={answer}
+          editing={editing}
+          descendant={descendant}
+          variable={variable}
+          namedInField={namedInField}
+        />
+      }
+      end={end}
+      after={after}
     >
-      <span className="nx-style-inspector__field-label-text">{label}</span>
-      <ProvenanceDot
-        answer={answer}
-        editing={editing}
-        descendant={descendant}
-        variable={variable}
-        namedInField={namedInField}
-      />
-    </Label>
+      {children}
+    </FieldRow>
   );
+}
+
+/**
+ * What a style row's label names: its control, or nothing where the control
+ * is read-only or a group of buttons (see {@link StyleFieldRow}).
+ */
+function labelFor(
+  readOnly: boolean,
+  focusOnly: boolean,
+  htmlFor: string
+): string | undefined {
+  return readOnly || focusOnly ? undefined : htmlFor;
+}
+
+/**
+ * A style row's label's own attributes: whether a form toggle above names it,
+ * and, while its field can be edited, the drag that changes a number and the
+ * click that moves focus to a group's tab stop. A read-only field's label
+ * names nothing, so it drags nothing either.
+ */
+function styleLabelProps({
+  namedAbove,
+  scrub,
+  readOnly,
+  focusOnly,
+  htmlFor,
+}: {
+  namedAbove: boolean;
+  scrub: LabelScrubProps | undefined;
+  readOnly: boolean;
+  focusOnly: boolean;
+  htmlFor: string;
+}): FieldRowLabelProps {
+  const named: FieldRowLabelProps = {
+    "data-named-above": namedAbove ? "" : undefined,
+  };
+  if (readOnly) return named;
+  return { ...named, ...scrub, ...(focusOnly ? focusesTabStop(htmlFor) : {}) };
+}
+
+/** A label's click, moving focus to the tab stop of the group `htmlFor` names. */
+function focusesTabStop(htmlFor: string): FieldRowLabelProps {
+  return {
+    onClick: (event: React.MouseEvent<HTMLLabelElement>) =>
+      tabStopOf(
+        event.currentTarget.ownerDocument.getElementById(htmlFor)
+      )?.focus(),
+  };
 }
 
 /**
@@ -390,27 +466,22 @@ export function StyleControlField({
   );
   const inherited = shownInBox(plain);
 
-  // A spacing-box side resets by key: see `sideKeysFor`.
-  const inBox = React.useContext(CompactSides);
-  const { asSide, readOnly } = fieldSurface(
-    inBox && side !== undefined,
-    control,
-    stored,
-    clearOnly
-  );
+  const readOnly = showsNoField(control, stored, clearOnly);
   // A site variable reaching the field, shown by its value, painted, and by
-  // its name on the tag, never as the code that reads it. A spacing-box side
-  // names the variable it shows itself.
-  const variable = asSide
-    ? undefined
-    : inheritedVariable(
-        inherited,
-        control.leaf,
-        tokens,
-        tokenPrefix,
-        activeTokenMode(prefersDark)
-      );
-  const inheritedValue = variable?.value ?? inherited;
+  // its name on the tag, never as the code that reads it.
+  const variable = inheritedVariable(
+    inherited,
+    control.leaf,
+    tokens,
+    tokenPrefix,
+    activeTokenMode(prefersDark)
+  );
+  // A variable that grows with the screen by its two ends ("16 → 20 px"),
+  // never the CSS it is written as; any other by its value.
+  const inheritedValue =
+    variable === undefined
+      ? inherited
+      : (fluidReading(variable.value)?.short ?? variable.value);
   // A colour field names the variable itself ("Primary", grayed, its swatch
   // painted), so its tag says only where the value comes from.
   const namedInField = variable !== undefined && control.leaf.kind === "color";
@@ -424,7 +495,6 @@ export function StyleControlField({
     tokenPrefix,
     variable?.label
   );
-  const sideKeys = sideKeysFor(side, inBox, stored, readOnly, id, commit);
   const labelId = `${id}-label`;
   // Computed once and used by both the control and its message: two spellings
   // of "is there an error" is the shape that drifts into a control described by
@@ -433,6 +503,16 @@ export function StyleControlField({
   // The refusal alone: whether the control is invalid is read from it. The
   // CSS names join the description through `FieldNamesId` below.
   const describedBy = issueId(issue, errorId);
+  // The reset goes in the row's end slot, the jump under its label.
+  const actions = breakpointActions({
+    answer,
+    label: actionName,
+    editing,
+    fieldId: id,
+    onReset: () => commit(null),
+    stored,
+    readOnly: clearsItself(readOnly, stored),
+  });
 
   if (!control.supported) {
     return (
@@ -449,40 +529,57 @@ export function StyleControlField({
   }
 
   return (
-    // What it writes, on hover or keyboard focus anywhere in the field.
-    // What each of its options writes, for an option's own tooltip.
-    <OptionWrites.Provider
-      value={option => controlWrites(control, option, tokenPrefix)}
-    >
-      <FieldNamesId.Provider value={namesId}>
-        <CssHint
-          summary={summary}
-          writes={plain?.written ?? controlWrites(control, stored, tokenPrefix)}
-        >
-          <div
-            className="nx-inspector__field"
-            data-control={control.kind}
-            // Absent when this is not a side: React omits an `undefined` attribute, so
-            // the value says whether the field is in a box without a branch here.
-            data-side={side}
-            onKeyDown={sideKeys.onKeyDown}
-            {...writes.caption}
+    // The label drags the value the number field in the row offers it.
+    <LabelScrubRow subject={`${nodeId} ${targetKey(writes.target)}`}>
+      {/* What it writes, on hover or keyboard focus anywhere in the field.
+          What each of its options writes, for an option's own tooltip. */}
+      <OptionWrites.Provider
+        value={option => controlWrites(control, option, tokenPrefix)}
+      >
+        <FieldNamesId.Provider value={namesId}>
+          <CssHint
+            summary={summary}
+            writes={
+              plain?.written ?? controlWrites(control, stored, tokenPrefix)
+            }
           >
-            {/* The label drags the value the number field below offers it. */}
-            <LabelScrubRow subject={`${nodeId} ${targetKey(writes.target)}`}>
-              <StyleFieldLabel
-                id={labelId}
-                htmlFor={id}
-                readOnly={readOnly}
-                focusOnly={labelFocusOnly(control.leaf, stored)}
-                title={undefined}
-                label={label}
-                answer={answer}
-                editing={editing}
-                descendant={control.leaf.descendant}
-                variable={variable?.label}
-                namedInField={namedInField}
-              />
+            <StyleFieldRow
+              id={labelId}
+              htmlFor={id}
+              readOnly={readOnly}
+              focusOnly={labelFocusOnly(control.leaf, stored)}
+              label={label}
+              answer={answer}
+              editing={editing}
+              descendant={control.leaf.descendant}
+              variable={variable?.label}
+              namedInField={namedInField}
+              // A wide field (a shadow, an image) under its label; any other
+              // beside it, or above in a cell of values side by side.
+              type={styleRowType(control.leaf, stored, readOnly)}
+              data-control={control.kind}
+              // Absent when this is not a side: React omits an `undefined`
+              // attribute, so the value says whether the field is in a box
+              // without a branch here.
+              data-side={side}
+              {...writes.caption}
+              end={actions.reset}
+              after={
+                <>
+                  {actions.jump}
+                  <SharedValueLine
+                    target={target}
+                    answer={answer}
+                    nodeStyles={nodeStyles}
+                    address={address}
+                    actionName={actionName}
+                    onResetBlock={writes.resetBlock}
+                    onMoveTo={writes.moveTo}
+                  />
+                  <FieldIssue id={errorId} issue={issue} />
+                </>
+              }
+            >
               <InheritedValue.Provider value={inheritedValue}>
                 <InheritedName.Provider
                   value={namedInField ? variable?.label : undefined}
@@ -496,13 +593,11 @@ export function StyleControlField({
                         {/* Several paths in one edit, for a control that sets more than its own. */}
                         <InheritedFontVariable.Provider value={variable}>
                           <FieldPathWrites.Provider value={writes.commitPaths}>
-                            <FieldValue
-                              asSide={asSide}
+                            <ControlOrFont
                               id={id}
                               labelledBy={labelId}
                               control={control}
                               stored={stored}
-                              inherited={inheritedValue}
                               actionName={actionName}
                               clearOnly={clearOnly}
                               tokens={tokens}
@@ -511,8 +606,6 @@ export function StyleControlField({
                               obscuredBy={obscuredBy}
                               describedBy={describedBy}
                               onCommit={commit}
-                              onCommitSides={writes.commitSides}
-                              refusal={issue}
                             />
                           </FieldPathWrites.Provider>
                         </InheritedFontVariable.Provider>
@@ -521,118 +614,32 @@ export function StyleControlField({
                   </InheritedSource.Provider>
                 </InheritedName.Provider>
               </InheritedValue.Provider>
-            </LabelScrubRow>
-            <InheritedNote plain={plain} id={noteIdOf(plain, id)} />
-            {/* With an inherited variable's code name, which shows only
-                while CSS names do: the field and its tag name it in words. */}
-            <CssNamesLine
-              id={namesId}
-              names={cssNamesOf(control, plain, variable, tokenPrefix)}
-            />
-            <TypeSizeLineHint
-              address={address}
-              styles={nodeStyles}
-              tokens={tokens}
-              // A shared style's line height is the style's own: the hint
-              // speaks of a block's.
-              onBlock={target.kind !== "shared"}
-              // A held variable draws no typed field, so the field's own
-              // read-only answer is not this one: only a withdrawn property
-              // is, and a lock refuses the write itself.
-              readOnly={clearOnly}
-              onCommit={commit}
-            />
-            <BreakpointAction
-              answer={answer}
-              label={actionName}
-              editing={editing}
-              fieldId={id}
-              onReset={() => commit(null)}
-              stored={stored}
-              readOnly={clearsItself(readOnly, stored)}
-              resetByKey={sideKeys.resetByKey}
-            />
-            {sideKeys.hint}
-            <SharedValueLine
-              target={target}
-              answer={answer}
-              nodeStyles={nodeStyles}
-              address={address}
-              actionName={actionName}
-              onResetBlock={writes.resetBlock}
-              onMoveTo={writes.moveTo}
-            />
-            <FieldIssue id={errorId} issue={issue} />
-          </div>
-        </CssHint>
-      </FieldNamesId.Provider>
-    </OptionWrites.Provider>
+              <InheritedNote plain={plain} id={noteIdOf(plain, id)} />
+              {/* With an inherited variable's code name, which shows only
+                  while CSS names do: the field and its tag name it in words. */}
+              <CssNamesLine
+                id={namesId}
+                names={cssNamesOf(control, plain, variable, tokenPrefix)}
+              />
+              <TypeSizeLineHint
+                address={address}
+                styles={nodeStyles}
+                tokens={tokens}
+                // A shared style's line height is the style's own: the hint
+                // speaks of a block's.
+                onBlock={target.kind !== "shared"}
+                // A held variable draws no typed field, so the field's own
+                // read-only answer is not this one: only a withdrawn property
+                // is, and a lock refuses the write itself.
+                readOnly={clearOnly}
+                onCommit={commit}
+              />
+            </StyleFieldRow>
+          </CssHint>
+        </FieldNamesId.Provider>
+      </OptionWrites.Provider>
+    </LabelScrubRow>
   );
-}
-
-/**
- * A field's value: a spacing-box side's button, or the control its leaf
- * resolves to.
- */
-function FieldValue({
-  asSide,
-  inherited,
-  refusal,
-  onCommitSides,
-  ...control
-}: Parameters<typeof ControlOrFont>[0] & {
-  refusal: string | null;
-  /** Drawn as a side of the spacing box: see {@link drawnAsSide}. */
-  asSide: boolean;
-  inherited: string | undefined;
-  onCommitSides: React.ComponentProps<typeof SpacingSide>["onCommitSides"];
-}): React.JSX.Element {
-  if (!asSide) return <ControlOrFont {...control} />;
-  return (
-    <SpacingSide
-      id={control.id}
-      labelledBy={control.labelledBy}
-      name={control.actionName}
-      control={control.control}
-      stored={control.stored}
-      inherited={inherited}
-      tokens={control.tokens}
-      describedBy={fieldDescribedBy(control.describedBy, true, control.id)}
-      onCommit={control.onCommit}
-      onCommitSides={onCommitSides}
-      refusal={refusal}
-    />
-  );
-}
-
-/**
- * How a field is drawn: in the spacing box, a side whose value it can show is
- * a button that opens the side's popover, which edits a variable it holds as
- * readily as a number; otherwise read-only where no field can show its value.
- */
-function fieldSurface(
-  inSpacingBox: boolean,
-  control: StyleControl,
-  stored: StyleValue | undefined,
-  clearOnly: boolean
-): { asSide: boolean; readOnly: boolean } {
-  if (inSpacingBox && drawnAsSide(control, stored, clearOnly)) {
-    return { asSide: true, readOnly: false };
-  }
-  return { asSide: false, readOnly: showsNoField(control, stored, clearOnly) };
-}
-
-/**
- * Whether a spacing-box side is drawn as its button: a length it can show,
- * a number or a variable. A value it can only remove keeps its own surface.
- */
-function drawnAsSide(
-  control: StyleControl,
-  stored: StyleValue | undefined,
-  clearOnly: boolean
-): boolean {
-  if (clearOnly || control.leaf.kind !== "dimension") return false;
-  return isTokenRef(stored) || editableText(control, stored) !== undefined;
 }
 
 /**
@@ -723,7 +730,8 @@ function FieldIssue({
 }
 
 /**
- * The action a control's breakpoint provenance earns, or nothing.
+ * The actions a control's breakpoint provenance earns: a reset for the row's
+ * end slot, a jump for under its label, or nothing.
  *
  * Rendered ONLY where it means something: a Reset for a value authored at the
  * tier being edited, a Jump for a value that arrived from another tier, and
@@ -744,7 +752,7 @@ function FieldIssue({
  * otherwise offer a button that does nothing, which is worse than a missing
  * affordance because it reads as a broken one.
  */
-function BreakpointAction({
+function breakpointActions({
   answer,
   label,
   editing,
@@ -752,7 +760,6 @@ function BreakpointAction({
   onReset,
   stored,
   readOnly,
-  resetByKey = false,
 }: {
   answer: ProvenanceAnswer | undefined;
   /**
@@ -773,9 +780,12 @@ function BreakpointAction({
   stored: StyleValue | undefined;
   /** A field drawn as a retained value, whose own Clear already resets it. */
   readOnly: boolean;
-  /** A field that resets by a key of its own: its reset leaves the Tab order. */
-  resetByKey?: boolean;
-}): React.JSX.Element | null {
+}): {
+  /** The reset, for the row's end slot, or `null`. */
+  readonly reset: React.JSX.Element | null;
+  /** The jump to the tier the value comes from, under the label, or `null`. */
+  readonly jump: React.JSX.Element | null;
+} {
   /*
    * The row's one way back, so a list or an icon group needs no Clear of its
    * own. With a cascade it follows the cascade's answer: a value authored at
@@ -790,35 +800,39 @@ function BreakpointAction({
    */
   const badge = answer?.badge;
   if (badge === undefined || badge.kind === "none") {
-    if (stored === undefined || readOnly) return null;
-    return (
-      <ResetAction
-        revealed="unknown"
-        label={label}
-        editing={editing}
-        fieldId={fieldId}
-        onReset={onReset}
-        outOfTabOrder={resetByKey}
-      />
-    );
+    if (stored === undefined || readOnly) return { reset: null, jump: null };
+    return {
+      reset: (
+        <ResetAction
+          revealed="unknown"
+          label={label}
+          editing={editing}
+          fieldId={fieldId}
+          onReset={onReset}
+        />
+      ),
+      jump: null,
+    };
   }
   if (badge.kind === "authored") {
-    return (
-      <ResetAction
-        revealed={revealedBy(badge)}
-        label={label}
-        editing={editing}
-        fieldId={fieldId}
-        onReset={onReset}
-        outOfTabOrder={resetByKey}
-      />
-    );
+    return {
+      reset: (
+        <ResetAction
+          revealed={revealedBy(badge)}
+          label={label}
+          editing={editing}
+          fieldId={fieldId}
+          onReset={onReset}
+        />
+      ),
+      jump: null,
+    };
   }
   /*
    * The value showing came from another tier. A value stored HERE as well is
-   * shadowed by it, and is still this row's to remove: the reset stays beside
-   * the jump, naming nothing it reveals, since what shows here once it is
-   * gone is the winning tier's business.
+   * shadowed by it, and is still this row's to remove: the reset stays in
+   * its slot beside the jump, naming nothing it reveals, since what shows
+   * here once it is gone is the winning tier's business.
    */
   const reset =
     stored === undefined || readOnly ? null : (
@@ -828,16 +842,15 @@ function BreakpointAction({
         editing={editing}
         fieldId={fieldId}
         onReset={onReset}
-        outOfTabOrder={resetByKey}
       />
     );
-  if (answer?.jump === undefined) return reset;
-  return (
-    <>
-      {reset}
+  if (answer?.jump === undefined) return { reset, jump: null };
+  return {
+    reset,
+    jump: (
       <JumpAction source={badge.source} label={label} onJump={answer.jump} />
-    </>
-  );
+    ),
+  };
 }
 
 /**
@@ -881,10 +894,7 @@ function ResetAction({
   editing,
   fieldId,
   onReset,
-  outOfTabOrder = false,
 }: {
-  /** Out of the Tab order (still clickable): its field resets by key. */
-  outOfTabOrder?: boolean;
   /**
    * What shows once this value is gone: another tier's value, nothing, or
    * `"unknown"` where no ranking of the cascade covers this tier, which the
@@ -919,7 +929,6 @@ function ResetAction({
           data-action="reset"
           {...commitsFor(fieldId)}
           onClick={onReset}
-          tabIndex={outOfTabOrder ? -1 : undefined}
           aria-label={named}
         >
           {/* An icon at the row's end, where a "Reset to unset" line under

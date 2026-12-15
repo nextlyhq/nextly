@@ -1,8 +1,9 @@
 /**
  * What the System health card draws, read from its `load` answer: one status
  * line, then its facts (Nextly, Environment, Database, Connection,
- * Migrations, Storage, Email, Search off production, Background jobs,
- * Scheduled work), each with its value, a status
+ * Migrations, Storage, Email, Webhooks where the site's config changed their
+ * default, Search off production, Background jobs, Scheduled work), each with
+ * its value, a status
  * chip where it has one, and what to do about a problem; and, for Details, the
  * runtime and the plugins.
  *
@@ -20,7 +21,8 @@
  * password resets and invitations, and off production a site whose pages
  * don't ask search engines to stay away (its Proxy isn't installed). An
  * available update, a slow database, queued jobs and a fact that could not be
- * read or is still being checked are shown and never counted.
+ * read or is still being checked are shown and never counted, and so is a
+ * safety default the site's config changed ("changed in config").
  *
  * Every fact is read from the answer defensively: the answer reaches the
  * browser as plain JSON, and a fact this admin cannot read says "Couldn't
@@ -30,10 +32,16 @@
 import { adminHref } from "@admin/constants/routes";
 import { formatRelativeTime } from "@admin/lib/dashboard";
 
+// Where setting up a runner is explained, kept with the scheduled-work
+// actions that link to it too, so they need not import this model for it.
+import { SCHEDULED_WORK_DOCS } from "../background-jobs/scheduled-work-docs";
+import type { EnvironmentMark } from "../environments/environment-mark-model";
+import { markName } from "../environments/environment-mark-words";
 import {
   heldHealthDetail,
   isHeldEnvironment,
   parseHeldReason,
+  type HeldReason,
 } from "../environments/held-words";
 
 import { isRecord, isText } from "./answer-guards";
@@ -60,6 +68,7 @@ export type HealthFactId =
   | "migrations"
   | "storage"
   | "email"
+  | "webhooks"
   | "search"
   | "jobs"
   | "scheduledWork";
@@ -71,6 +80,8 @@ export interface HealthFact {
   value: string;
   /** The value could not be read: drawn quietly, and never counted. */
   unread?: true;
+  /** The Environment fact's value, drawn as the environment's tag. */
+  environment?: EnvironmentMark;
   /** A status chip after the value: a word with a dot in its status's colour. */
   chip?: { label: string; tone: HealthTone };
   /** A quiet note after the value, such as "Couldn't check for updates". */
@@ -98,10 +109,6 @@ export const MIGRATIONS_DOCS =
 /** Where encrypting the database connection is explained. */
 export const ENCRYPTION_DOCS =
   "https://nextlyhq.com/docs/database/encrypted-connections";
-
-/** Where setting up a runner, and the two levels, are explained. */
-export const SCHEDULED_WORK_DOCS =
-  "https://nextlyhq.com/docs/jobs#when-scheduled-work-stops";
 
 /** Where adding the site's Proxy is explained. */
 export const PROXY_DOCS =
@@ -177,32 +184,71 @@ function production(data: Record<string, unknown>): boolean {
 }
 
 /**
- * The environment: the site's own name for it, else production or
- * development. While the site is held, a problem: a red "Held" chip and why,
- * in the held banner's own words.
+ * The site's environment as the mark names it, where the answer says it: its
+ * name ("No environment" where `NEXTLY_ENV` held a value that isn't one), the
+ * site's own label, and whether it is held. Undefined where the server could
+ * not read the environment.
+ */
+function environmentMarkOf(
+  environment: Record<string, unknown>,
+  reason: HeldReason | null
+): EnvironmentMark | undefined {
+  if (!isHeldEnvironment(environment.site)) return undefined;
+  return {
+    environment:
+      reason?.kind === "unknown-environment-value" ? null : environment.site,
+    label: isText(environment.label) ? environment.label : null,
+    held: reason !== null,
+  };
+}
+
+/**
+ * The Environment fact's words, which the report a copy takes says too: the
+ * mark's name and the site's label beside it; where the server could not
+ * read the environment, the label, else production or development.
+ */
+function environmentWords(
+  environment: Record<string, unknown>,
+  mark: EnvironmentMark | undefined
+): string {
+  if (mark !== undefined) {
+    return mark.label === null
+      ? markName(mark)
+      : `${markName(mark)} · ${mark.label}`;
+  }
+  if (isText(environment.label)) return environment.label;
+  return environment.production === true ? "Production" : "Development";
+}
+
+/**
+ * The environment: named in words as the mark names it (Local, Staging, Live)
+ * with the site's own label beside it, drawn as the environment's tag. Where
+ * the server could not read the environment, the site's label, else
+ * production or development from the run mode. While the site is held, a
+ * problem: a red "Held" chip and why, in the held banner's own words.
  */
 function environmentFact(data: Record<string, unknown>): HealthFact {
   const environment = data.environment;
   if (!isRecord(environment) || typeof environment.production !== "boolean") {
     return unread("environment", "Environment");
   }
-  const named = isText(environment.label)
-    ? environment.label
-    : environment.production
-      ? "Production"
-      : "Development";
-  // Held mode that could not be read is said so, never read as not held.
-  if (data.held === null) {
-    return fact("environment", "Environment", named, {
-      note: HELD_UNREAD,
-    });
-  }
   const reason =
     isRecord(data.held) && data.held.held === true
       ? parseHeldReason(data.held.reason)
       : null;
-  if (reason === null) return fact("environment", "Environment", named);
+  const mark = environmentMarkOf(environment, reason);
+  const named = environmentWords(environment, mark);
+  const shown = mark === undefined ? {} : { environment: mark };
+  // Held mode that could not be read is said so, never read as not held.
+  if (data.held === null) {
+    return fact("environment", "Environment", named, {
+      ...shown,
+      note: HELD_UNREAD,
+    });
+  }
+  if (reason === null) return fact("environment", "Environment", named, shown);
   return fact("environment", "Environment", named, {
+    ...shown,
     chip: { label: "Held", tone: "destructive" },
     detail: heldHealthDetail(reason),
     problems: 1,
@@ -353,7 +399,6 @@ const STORAGE_NAME: Readonly<Record<string, string>> = {
   local: "Local disk",
   s3: "S3",
   "vercel-blob": "Vercel Blob",
-  uploadthing: "UploadThing",
 };
 
 /** A storage adapter's type as people name it, or the type itself. */
@@ -386,17 +431,95 @@ function storageFact(data: Record<string, unknown>, now: number): HealthFact {
   });
 }
 
+/** The defaults a safety default's change is said on. */
+type ChangeableDefault = "email" | "webhooks";
+
+/**
+ * The environment whose defaults the site's config changed, where it changed
+ * `kind`'s: off production only, since production's can't change. Read
+ * defensively; an answer without it changes nothing.
+ */
+function changedIn(
+  data: Record<string, unknown>,
+  kind: ChangeableDefault
+): "local" | "staging" | undefined {
+  const changed = data.changedDefaults;
+  if (!isRecord(changed) || !Array.isArray(changed.changed)) return undefined;
+  const { environment } = changed;
+  return (environment === "local" || environment === "staging") &&
+    changed.changed.includes(kind)
+    ? environment
+    : undefined;
+}
+
+/** What a changed default replaced, in its environment's words. */
+const REPLACED_DEFAULT: Readonly<
+  Record<ChangeableDefault, Readonly<Record<"local" | "staging", string>>>
+> = {
+  email: {
+    staging:
+      "A staging site sends all email, staff email included, to the test inbox unless its config says otherwise.",
+    local:
+      "A local site writes email to the log unless its config says otherwise.",
+  },
+  webhooks: {
+    staging:
+      "A staging site sends a webhook only where it is switched on unless its config says otherwise.",
+    local: "A local site sends no webhooks unless its config says otherwise.",
+  },
+};
+
+/** The chip of a default the site's config changed: said, never counted. */
+const CHANGED_CHIP = { label: "Changed", tone: "info" } as const;
+
+/**
+ * The Webhooks line, drawn only where the site's config changed their
+ * default: sent normally, changed in config, and the default it replaced.
+ */
+function webhooksFact(data: Record<string, unknown>): HealthFact | undefined {
+  const environment = changedIn(data, "webhooks");
+  if (environment === undefined) return undefined;
+  return fact("webhooks", "Webhooks", "Sent normally (changed in config)", {
+    chip: CHANGED_CHIP,
+    detail: REPLACED_DEFAULT.webhooks[environment],
+  });
+}
+
+/**
+ * The chip and the replaced default of an email default the site's config
+ * changed; undefined where it changed none.
+ */
+function changedEmailDefault(
+  data: Record<string, unknown>
+): Pick<HealthFact, "chip" | "detail"> | undefined {
+  const changed = changedIn(data, "email");
+  return changed === undefined
+    ? undefined
+    : { chip: CHANGED_CHIP, detail: REPLACED_DEFAULT.email[changed] };
+}
+
 /**
  * The email line: the provider by its label, or none set up, which is a
  * warning in production; in development, where mail is written to the
- * server's log, it is only said.
+ * server's log, it is only said. Where the site's config changed the email
+ * default, a provider's line says email is sent normally, changed in config,
+ * and the default it replaced; with no provider, the change and the default
+ * it replaced are said beside "Not set up", since nothing is sent yet.
  */
 function emailFact(data: Record<string, unknown>): HealthFact {
   const email = data.email;
   if (!isRecord(email) || !("provider" in email))
     return unread("email", "Email");
   if (isText(email.provider)) {
-    return fact("email", "Email", email.provider, { chip: OK_CHIP });
+    const changed = changedEmailDefault(data);
+    return changed === undefined
+      ? fact("email", "Email", email.provider, { chip: OK_CHIP })
+      : fact(
+          "email",
+          "Email",
+          `${email.provider} · sent normally (changed in config)`,
+          changed
+        );
   }
   if (email.provider !== null) return unread("email", "Email");
   return production(data)
@@ -407,6 +530,7 @@ function emailFact(data: Record<string, unknown>): HealthFact {
       })
     : fact("email", "Email", "Not set up", {
         note: "Written to the server log",
+        ...changedEmailDefault(data),
       });
 }
 
@@ -564,6 +688,7 @@ export function systemHealthFacts(
   const database = isRecord(answer.database) ? answer.database : {};
   const connection = connectionFact(database);
   const searched = searchFact(answer, search);
+  const webhooks = webhooksFact(answer);
   return [
     versionFact(answer),
     environmentFact(answer),
@@ -572,6 +697,7 @@ export function systemHealthFacts(
     migrationsFact(answer),
     storageFact(answer, now),
     emailFact(answer),
+    ...(webhooks === undefined ? [] : [webhooks]),
     ...(searched === undefined ? [] : [searched]),
     jobsFact(answer),
     scheduledWorkFact(answer, now),

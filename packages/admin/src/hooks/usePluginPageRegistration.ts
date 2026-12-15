@@ -27,26 +27,27 @@ function routeSignature(routes: string[]): string {
 function registerPluginRoutes(plugin: PluginMetadata, slug: string): string[] {
   if (!plugin.pages || plugin.pages.length === 0) return [];
 
-  registerPluginPages(
-    slug,
-    plugin.pages.map(page => ({
-      path: page.path,
-      component: page.component,
-      requiredPermission: page.requiredPermission,
-      section: pluginSurfaceSection(page.section, plugin.placement, slug),
-    }))
-  );
+  const routes = plugin.pages.map(page => ({
+    path: page.path,
+    component: page.component,
+    requiredPermission: page.requiredPermission,
+    section: pluginSurfaceSection(page.section, plugin.placement, slug),
+  }));
+  registerPluginPages(slug, routes);
 
   // Key on the resolved route (the registry strips leading slashes, so
   // "/reports" and "reports" are one route) and encode the tuple as JSON,
   // since component and permission values can themselves contain the
   // delimiter — `posts:read` style permissions being the common case — which
-  // a flat join would render ambiguous.
-  return plugin.pages.map(page =>
+  // a flat join would render ambiguous. The resolved section is part of it:
+  // it decides the rail entry lit while the page is open, so a page that moves
+  // re-resolves the open route as a new one would.
+  return routes.map(route =>
     JSON.stringify([
-      pluginPagePath(slug, page.path),
-      page.component,
-      page.requiredPermission ?? "",
+      pluginPagePath(slug, route.path),
+      route.component,
+      route.requiredPermission ?? "",
+      route.section ?? "",
     ])
   );
 }

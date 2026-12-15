@@ -11,6 +11,11 @@ import { gotoAdmin } from "../support/admin";
 import { settleTransitions } from "../support/axe-scan.mjs";
 import { test } from "../support/visible";
 import { signIn } from "../support/production-sign-in";
+import {
+  component as siteComponent,
+  readSiteParts,
+  setSiteParts,
+} from "../support/site-parts";
 
 /**
  * Delete component, against a PRODUCTION build: the one way a component is
@@ -21,13 +26,15 @@ import { signIn } from "../support/production-sign-in";
  * Covered here: the dialog's offer for a used component (focus on Cancel, the
  * documents named, WCAG AA in both schemes), the whole delete to its end with
  * the page's copy turned into plain blocks, a component nothing uses, a
- * component a Layout uses (refused, nothing to confirm), and the list's row
+ * component the site uses as its default header (refused, nothing to
+ * confirm), and the list's row
  * action. The other states (someone else's delete, a partly done delete, no
  * permission) are the unit suite's, against the route's answers, and the
  * route's behaviour is the integration suite's.
  *
- * Every component, page and Layout is made here under a unique name, so
- * nothing reads or writes what another spec owns.
+ * Every component and page is made here under a unique name, so nothing
+ * reads or writes what another spec owns; the site's default header, which
+ * one test changes, is put back as it was.
  *
  * @module tests/production/builder-component-delete
  */
@@ -35,7 +42,6 @@ import { signIn } from "../support/production-sign-in";
 const API = "/admin/api";
 const COMPONENTS = `${API}/collections/components/entries`;
 const PAGES = `${API}/collections/pages/entries`;
-const LAYOUTS = `${API}/collections/layouts/entries`;
 const INSTANCE = "nextly/component-instance";
 
 /** The WCAG 2.2 AA rule tags, as the other accessibility scans name them. */
@@ -268,41 +274,36 @@ test.describe("Delete component", () => {
     expect(gone.status()).toBe(404);
   });
 
-  test("refuses a component a Layout uses, naming the Layout, with nothing to confirm", async ({
+  test("refuses a component the site uses as its default header, saying so, with nothing to confirm", async ({
     page,
   }) => {
     const api = await signIn(page);
     const header = await component(api, `Header ${stamp()}`);
-    const tag = stamp();
-    const layoutTitle = `Uses the header ${tag}`;
-    const layoutId = await idOf(
-      await api.post(LAYOUTS, {
-        data: {
-          title: layoutTitle,
-          slug: `uses-the-header-${tag}`,
-          areas: [{ area: "header", component: header.id }],
-          status: "published",
-        },
-      }),
-      "creating the Layout"
-    );
+    const previous = await readSiteParts(api);
+    await setSiteParts(page, { header: siteComponent(header.id) });
 
-    await openDelete(page, header.id);
-    const refused = page.getByRole("alertdialog", {
-      name: "This component can't be deleted yet",
-    });
-    await expect(refused).toContainText(
-      "A header & footer uses this component"
-    );
-    await expect(
-      refused.getByRole("link", { name: layoutTitle })
-    ).toHaveAttribute("href", `/admin/collections/layouts/${layoutId}`);
-    await expect(refused.getByRole("button", { name: CONVERT })).toHaveCount(0);
-    await expect(
-      refused.getByRole("button", { name: "Delete component" })
-    ).toHaveCount(0);
-    const still = await api.get(`${COMPONENTS}/${header.id}`);
-    expect(still.status()).toBe(200);
+    try {
+      await openDelete(page, header.id);
+      const refused = page.getByRole("alertdialog", {
+        name: "This component can't be deleted yet",
+      });
+      await expect(
+        refused.getByRole("list", { name: "Documents that stop the delete" })
+      ).toContainText(
+        "The site uses the component as its default header or footer."
+      );
+      await expect(refused.getByRole("button", { name: CONVERT })).toHaveCount(
+        0
+      );
+      await expect(
+        refused.getByRole("button", { name: "Delete component" })
+      ).toHaveCount(0);
+      const still = await api.get(`${COMPONENTS}/${header.id}`);
+      expect(still.status()).toBe(200);
+    } finally {
+      // The site's default header as it was, so a later test reads its own.
+      await setSiteParts(page, previous);
+    }
   });
 
   test("is offered on each row of the Components list, which offers no Delete of its own", async ({

@@ -67,6 +67,10 @@ export const OVERVIEW_PAGE_COMPONENT =
 export const FONTS_PAGE_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#FontsPage";
 
+/** The Settings page: the site's homepage, header, footer, sizes and code. */
+export const SETTINGS_PAGE_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#PageBuilderSettingsPage";
+
 /** The "Bindings to fix" dashboard card. */
 export const BINDINGS_TO_FIX_CARD_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#BindingsToFixCard";
@@ -144,6 +148,20 @@ export const LINKED_MARK_CELL_COMPONENT =
 /** The mark each row of the Saved sections list carries, the same way. */
 export const COPY_MARK_CELL_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#CopyMarkCell";
+
+/**
+ * The tabs above the Components list, All, Headers, Footers and Other, each
+ * with its count. Declared here for the same reason.
+ */
+export const COMPONENT_USE_AS_TABS_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#ComponentUseAsTabs";
+
+/**
+ * "Site default" beside the name of the site's default header and footer on
+ * the Components list. Declared here for the same reason.
+ */
+export const SITE_DEFAULT_MARK_CELL_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#SiteDefaultMark";
 
 /** The "Homepage" badge on the homepage's row of the Pages list. */
 export const HOMEPAGE_BADGE_CELL_COMPONENT =

@@ -14,6 +14,7 @@ import {
   isErrorResponse,
 } from "../../auth/middleware";
 import { toNextlyAuthError } from "../../auth/middleware/to-nextly-error";
+import { getService } from "../../di/service-access";
 import { NextlyError } from "../../errors/nextly-error";
 import { registeredAITask } from "../../plugins/ai-tasks/registry";
 import {
@@ -21,6 +22,7 @@ import {
   capabilityProvider,
   permissionKey,
 } from "../../plugins/capabilities";
+import { wrapCollectionsForPlugin } from "../../plugins/service-opts";
 import { buildPluginServicesNamespace } from "../../plugins/services/plugin-services-registry";
 
 import {
@@ -30,7 +32,7 @@ import {
   type AIRunTarget,
 } from "./ai-contract";
 import { createAIService, type AIService } from "./ai-service";
-import { aiTurnedOff } from "./ai-switch";
+import { aiQuietPluginsOfBoot, aiTurnedOff } from "./ai-switch";
 import { recordedAITasks } from "./ai-task-list";
 import { emitAIUsage } from "./ai-usage-events";
 
@@ -121,6 +123,8 @@ export function aiService(): AIService {
   service ??= createAIService({
     provider: startedProvider,
     turnedOff: () => aiTurnedOff(),
+    // The boot's record, beside the lock it was judged by.
+    quietPlugins: () => aiQuietPluginsOfBoot(),
     tasks: recordedAITasks,
     // The grant alone, as the any-of gates ask: the three AI permissions sit
     // on system resources, which no entity's access rule speaks for.
@@ -146,6 +150,14 @@ export function aiService(): AIService {
     now: () => new Date(),
     // The shapes the task registry recorded for the task, checked at the run.
     declaration: task => registeredAITask(task.owner, task.name),
+    // The collection service as every plugin is handed it, so a run's reads
+    // pass the gate a plugin's reads as a person pass, and the Singles
+    // service, resolved on a run's first Single read. Asked per run, so a
+    // process that has restarted its services reads through the new ones.
+    contentSources: () => ({
+      content: wrapCollectionsForPlugin(getService("collectionService")),
+      singles: () => getService("singleEntryService"),
+    }),
   });
   return service;
 }

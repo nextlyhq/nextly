@@ -25,6 +25,9 @@
  * - **Held mode:** whether the site is held and why, from the environment
  *   service and the held gate (`environments/held`): a danger item on the
  *   card and a problem of its own while it is.
+ * - **Changed defaults:** the safety defaults the site's config changed, from
+ *   the environment service's answer (`environments/defaults`), each drawn
+ *   as sent normally, "changed in config".
  * - **Search:** the site's environment and its search default, from the
  *   environment service, so the card can say off production whether the
  *   site's pages ask search engines to stay away. Whether they do is read by
@@ -70,6 +73,7 @@ import {
 } from "../../auth/entity-read-access";
 import { container } from "../../di/container";
 import type { NextlyServiceConfig } from "../../di/register";
+import type { SiteEnvironment } from "../../domains/environments/environments";
 import {
   connectionAttention,
   readDatabaseHealth,
@@ -99,7 +103,7 @@ import type { WidgetScope } from "../../domains/widgets/widget-scope";
 import { NextlyError } from "../../errors/nextly-error";
 import { assertBootMigrationsSettled } from "../../init/boot-migrations-gate";
 import { getCoreVersion } from "../../plugins/core-version";
-import { getHandlerConfig } from "../../route-handler/handler-config";
+import { siteEnvironmentLabel } from "../../route-handler/environment-label";
 import { isProductionRuntime } from "../../shared/builder-refusal";
 import { lastStorageWriteFailure } from "../../storage/last-write-failure";
 
@@ -182,7 +186,7 @@ function migrationsLine(
 
 /**
  * The collection the media library's uploads are routed by: storage picks a
- * collection's own adapter (S3, Vercel Blob, UploadThing) by it, and falls back
+ * collection's own adapter (S3, Vercel Blob) by it, and falls back
  * to local disk for any other.
  */
 const MEDIA_COLLECTION = "media";
@@ -227,14 +231,26 @@ async function orNull<T>(read: () => Promise<T>): Promise<T | null> {
 
 /**
  * The site's own name for the deployment (`admin.environment.label`), when it
- * gives one. Read from the route handler's config store, imported on its own,
- * so this module does not load the route handler.
+ * gives one: the one reading the environment mark takes too.
  */
 function environmentLabel(): { label?: string } {
+  const label = siteEnvironmentLabel();
+  return label === null ? {} : { label };
+}
+
+/**
+ * The site's environment, from the environment service's one answer, loaded
+ * on the first read as every reader of the environment loads it.
+ */
+async function readSiteEnvironment(): Promise<{ site?: SiteEnvironment }> {
   try {
-    const label = getHandlerConfig()?.admin?.environment?.label;
-    return typeof label === "string" && label.trim() !== "" ? { label } : {};
+    const { currentSiteEnvironment } = await import(
+      "../../domains/environments/current"
+    );
+    return { site: (await currentSiteEnvironment()).environment };
   } catch {
+    // An environment that could not be read is left out: the fact then says
+    // what the run mode says, never a guessed environment.
     return {};
   }
 }
@@ -276,6 +292,30 @@ async function readSearch(): Promise<SearchFact> {
   );
   const state = await currentSiteEnvironment();
   return { environment: state.environment, indexing: state.defaults.search };
+}
+
+/** The defaults the site's config changed, as System health reports them. */
+type ChangedDefaultsFact = Exclude<
+  SystemHealthData["changedDefaults"],
+  undefined
+>;
+
+/**
+ * The safety defaults the site's config changed, derived from the
+ * environment service's one answer, so the card says what the features
+ * follow.
+ */
+async function readChangedDefaults(): Promise<ChangedDefaultsFact> {
+  const [{ currentSiteEnvironment }, { changedSafetyDefaults }] =
+    await Promise.all([
+      import("../../domains/environments/current"),
+      import("../../domains/environments/defaults"),
+    ]);
+  const state = await currentSiteEnvironment();
+  return {
+    environment: state.environment,
+    changed: changedSafetyDefaults(state.environment, state.defaults),
+  };
 }
 
 /** The facts the attention kind counts: each problem System health reports. */
@@ -337,8 +377,8 @@ function readScheduledWork(
 /**
  * The install's health, as System health draws it: the problem facts, and
  * the version's channel, the environment, held mode, what search engines are
- * told, email, jobs, scheduled work, runtime and plugins, each read on its own
- * beside them.
+ * told, the defaults the config changed, email, jobs, scheduled work, runtime
+ * and plugins, each read on its own beside them.
  */
 async function readSystemHealth(
   context: ProblemReadContext
@@ -347,30 +387,46 @@ async function readSystemHealth(
   const config = container.get<NextlyServiceConfig>("config");
   const version = getCoreVersion();
   const label = environmentLabel();
-  const [facts, latest, email, jobs, scheduledWork, held, search] =
-    await Promise.all([
-      readProblemFacts(),
-      readLatestVersion(version),
-      orNull(() =>
-        readEmailHealth(
-          adapter.getDrizzle(),
-          adapter.dialect,
-          config.email?.providerConfig?.provider
-        )
-      ),
-      orNull(() =>
-        readJobsHealth(adapter.getDrizzle(), adapter.dialect, new Date())
-      ),
-      orNull(() => readScheduledWork(context)),
-      orNull(readHeld),
-      orNull(readSearch),
-    ]);
+  const [
+    facts,
+    latest,
+    email,
+    jobs,
+    scheduledWork,
+    held,
+    search,
+    changed,
+    site,
+  ] = await Promise.all([
+    readProblemFacts(),
+    readLatestVersion(version),
+    orNull(() =>
+      readEmailHealth(
+        adapter.getDrizzle(),
+        adapter.dialect,
+        config.email?.providerConfig?.provider
+      )
+    ),
+    orNull(() =>
+      readJobsHealth(adapter.getDrizzle(), adapter.dialect, new Date())
+    ),
+    orNull(() => readScheduledWork(context)),
+    orNull(readHeld),
+    orNull(readSearch),
+    orNull(readChangedDefaults),
+    readSiteEnvironment(),
+  ]);
   return {
     version,
     latest,
-    environment: { production: isProductionRuntime(), ...label },
+    environment: { production: isProductionRuntime(), ...label, ...site },
     held,
     search,
+    // Only where the config changed one: an install that changed none
+    // answers as it did before.
+    ...(changed !== null && changed.changed.length > 0
+      ? { changedDefaults: changed }
+      : {}),
     ...facts,
     email,
     jobs,

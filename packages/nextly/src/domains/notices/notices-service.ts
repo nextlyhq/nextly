@@ -53,9 +53,12 @@ import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { canonicalJson } from "../../shared/lib/canonical-json";
 import { uuidV7 } from "../../utils/uuid-v7";
 import type { VersionsWhere, VersionsWhereCondition } from "../versions/db-api";
+import { createWorkScope } from "../widgets/batch-scope";
+import type { WidgetScope } from "../widgets/widget-scope";
 
 import { holdsAudience } from "./notice-audience";
 import {
+  ALERT_CHECK_FRESH_MS,
   isCriticalItem,
   noticeKindSource,
   registeredNoticeKind,
@@ -393,7 +396,9 @@ function identityOf(
  */
 export async function kindVisibleTo(
   kind: NoticeKind<unknown>,
-  userId: string
+  userId: string,
+  // The notice being recorded, when one is: see the kind's `visible`.
+  recording?: { subjectId: string; data: unknown }
 ): Promise<boolean> {
   if (
     kind.audience !== undefined &&
@@ -401,7 +406,19 @@ export async function kindVisibleTo(
   ) {
     return false;
   }
-  return kind.visible === undefined || kind.visible(userId);
+  return kind.visible === undefined || kind.visible(userId, recording);
+}
+
+/** How long a check answers for here: {@link ALERT_CHECK_FRESH_MS}, or 0 in a test. */
+let alertCheckFreshMs = ALERT_CHECK_FRESH_MS;
+
+/**
+ * For a test that changes what a check finds and reads the Inbox again at
+ * once, as the alerts' own tests do: on, every read checks, as one more than
+ * {@link ALERT_CHECK_FRESH_MS} later would; off, the product's interval again.
+ */
+export function checkAlertsOnEveryReadForTests(on: boolean): void {
+  alertCheckFreshMs = on ? 0 : ALERT_CHECK_FRESH_MS;
 }
 
 export class NoticesService {
@@ -411,6 +428,16 @@ export class NoticesService {
 
   /** Each person's notification settings, read and written on the same db. */
   private readonly settings: NoticeSettings;
+
+  /**
+   * Each alert kind's check, by its key: when the last one ended well, and
+   * the one under way ({@link checkWhenDue}). Kept per install, so a check
+   * of one site never answers for another's.
+   */
+  private readonly checks = new Map<
+    string,
+    { endedAt?: number; running?: Promise<void> }
+  >();
 
   constructor(
     private readonly deps: {
@@ -811,10 +838,13 @@ export class NoticesService {
     const page = query.page ?? 1;
     const limit = query.limit ?? DEFAULT_NOTICE_PAGE_SIZE;
     assertPaging(page, limit);
-    const reads = await this.queryFor(query.userId, query, query.kind);
+    assertGroupWithKind(query, query.kind);
     // Before the answer that shows nothing, which also stands for every
-    // kind turned off, so the person's read still closes fixed alerts.
+    // kind turned off, so the person's read still closes fixed alerts. And
+    // before the kinds are read: a check may record the person's first alert
+    // of a kind, which only then counts among the kinds they hold.
     await this.settleIfAlertsShown(query);
+    const reads = await this.queryFor(query.userId, query, query.kind);
     if (reads === null) return { rows: [], total: 0, page, limit };
     if (
       query.group !== undefined &&
@@ -853,8 +883,10 @@ export class NoticesService {
   async count(
     query: { userId: string } & NoticeFilter & NoticeKindScope
   ): Promise<number> {
-    const reads = await this.queryFor(query.userId, query, query.kind);
+    assertGroupWithKind(query, query.kind);
+    // Settled before the kinds are read, as `find` does.
     await this.settleIfAlertsShown(query);
+    const reads = await this.queryFor(query.userId, query, query.kind);
     if (reads === null) return 0;
     return reads.query.count();
   }
@@ -1222,9 +1254,22 @@ export class NoticesService {
     // Run before a read knows it has anything to show, so it waits for the
     // table itself.
     if (!(await this.tablePresent())) return;
+    // This read's shared work, a view of its own for each kind, handed to
+    // the kind's check and to its fixed-check below, so a kind asking its
+    // store in both reads it once in this read. Never one view for all: a
+    // key one kind chooses, a plugin's among them, never meets another's.
+    const views = new Map<string, WidgetScope>();
+    const read = (key: string): WidgetScope => {
+      let view = views.get(key);
+      if (view === undefined) {
+        view = createWorkScope();
+        views.set(key, view);
+      }
+      return view;
+    };
     // First, the problems only a read finds: their alerts are recorded or
     // fixed now, so this read already shows them as they stand.
-    await this.checkProblemsFoundByReading();
+    await this.checkProblemsFoundByReading(read);
     const asked: OperationalNoticeKind<unknown>[] = [];
     for (const kind of registeredNoticeKinds()) {
       if (
@@ -1258,32 +1303,69 @@ export class NoticesService {
         ),
       ];
       for (let at = 0; at < subjects.length; at += ID_CHUNK) {
-        await this.settleSubjects(kind, subjects.slice(at, at + ID_CHUNK));
+        await this.settleSubjects(
+          kind,
+          subjects.slice(at, at + ID_CHUNK),
+          read(kind.key)
+        );
       }
     }
   }
 
   /**
    * Ask each alert kind with a `check` to record or fix its alerts as its
-   * problem stands now. One that fails is logged, and the read goes on with
-   * its alerts as they stand, so one unhealthy kind never takes the Inbox
-   * down with it.
+   * problem stands now, once it is due ({@link checkWhenDue}). One that
+   * fails is logged, and the read goes on with its alerts as they stand, so
+   * one unhealthy kind never takes the Inbox down with it.
    */
-  private async checkProblemsFoundByReading(): Promise<void> {
+  private async checkProblemsFoundByReading(
+    read: (key: string) => WidgetScope
+  ): Promise<void> {
     for (const kind of registeredNoticeKinds()) {
       if (kind.intent !== "operational" || kind.check === undefined) continue;
+      await this.checkWhenDue(kind.key, kind.check, read(kind.key));
+    }
+  }
+
+  /**
+   * Run a kind's check when its last one ended at least
+   * {@link ALERT_CHECK_FRESH_MS} ago, or never ended well: every screen of
+   * the admin reads the Inbox's counts, and a check reads its store each
+   * time it runs, while the problems it finds are minutes in the making. A
+   * read arriving while the check runs waits for that one rather than
+   * starting its own. A check that fails is logged, and forgotten, so the
+   * next read checks again rather than trusting nothing for half a minute.
+   */
+  private async checkWhenDue(
+    key: string,
+    check: (read?: WidgetScope) => Promise<void>,
+    read: WidgetScope
+  ): Promise<void> {
+    const last = this.checks.get(key);
+    if (last?.running !== undefined) return last.running;
+    if (
+      last?.endedAt !== undefined &&
+      Date.now() - last.endedAt < alertCheckFreshMs
+    ) {
+      return;
+    }
+    const running = (async () => {
       try {
-        await kind.check();
+        await check(read);
+        this.checks.set(key, { endedAt: Date.now() });
       } catch (error) {
+        this.checks.delete(key);
         this.deps.logger?.warn(
-          `Could not check whether "${kind.key}" alerts stand; they are shown as they were.`,
+          `Could not check whether "${key}" alerts stand; they are shown as they were.`,
           {
-            kind: kind.key,
+            kind: key,
             error: error instanceof Error ? error.message : String(error),
           }
         );
       }
-    }
+    })();
+    this.checks.set(key, { ...last, running });
+    await running;
   }
 
   /**
@@ -1296,13 +1378,16 @@ export class NoticesService {
    */
   private async settleSubjects(
     kind: OperationalNoticeKind<unknown>,
-    subjects: readonly string[]
+    subjects: readonly string[],
+    read: WidgetScope
   ): Promise<void> {
     const open = await this.openAlerts(kind, subjects);
     if (open.length === 0) return;
-    const fixed = await this.subjectsFixedOrNone(kind, [
-      ...new Set(open.map(row => row.subjectId)),
-    ]);
+    const fixed = await this.subjectsFixedOrNone(
+      kind,
+      [...new Set(open.map(row => row.subjectId))],
+      read
+    );
     await this.resolveIfUnchanged(open.filter(row => fixed.has(row.subjectId)));
   }
 
@@ -1314,10 +1399,11 @@ export class NoticesService {
    */
   private async subjectsFixedOrNone<TData>(
     kind: OperationalNoticeKind<TData>,
-    ids: readonly string[]
+    ids: readonly string[],
+    read: WidgetScope
   ): Promise<ReadonlySet<string>> {
     try {
-      return await subjectsFixed(kind, ids);
+      return await subjectsFixed(kind, ids, read);
     } catch (error) {
       this.deps.logger?.warn(
         `Could not check whether "${kind.key}" alerts are fixed; they stay open.`,
@@ -1360,13 +1446,7 @@ export class NoticesService {
     filter: NoticeFilter,
     kind?: string
   ): Promise<{ kinds: string[]; query: NoticeQuery } | null> {
-    // A group is one kind's: its key alone could name another kind's group.
-    if (filter.group !== undefined && kind === undefined) {
-      throw NextlyError.invalidInput({
-        message: "A group is read with its kind.",
-        logContext: { reason: "notice-group-without-kind" },
-      });
-    }
+    assertGroupWithKind(filter, kind);
     const visible = await this.kindsFor(userId);
     if (visible === null) return null;
     const kinds =
@@ -1386,10 +1466,14 @@ export class NoticesService {
     if (!(await this.tablePresent())) return null;
     // Those they receive, less those they turned off in the app: hidden from
     // their Inbox, counts and marks, though still recorded (and emailed,
-    // where their Email is on).
-    const kinds = (
-      await this.settings.shownInApp(userId, await visibleKinds(userId))
-    ).map(kind => kind.key);
+    // where their Email is on). A kind they hold nothing of adds nothing
+    // here, so its own check is not asked (see visibleKinds).
+    const seen = await visibleKinds(userId, keys =>
+      NoticeQuery.kindsHeld(this.deps.db, userId, keys)
+    );
+    const kinds = (await this.settings.shownInApp(userId, seen)).map(
+      kind => kind.key
+    );
     return kinds.length === 0 ? null : kinds;
   }
 
@@ -1654,9 +1738,10 @@ export function checkedNoticeData<TData>(
  */
 async function subjectsFixed<TData>(
   kind: OperationalNoticeKind<TData>,
-  ids: readonly string[]
+  ids: readonly string[],
+  read: WidgetScope
 ): Promise<ReadonlySet<string>> {
-  if (kind.resolve !== undefined) return kind.resolve(ids);
+  if (kind.resolve !== undefined) return kind.resolve(ids, read);
   if (kind.link === undefined) return new Set();
   const links = await kind.link(ids);
   return new Set(ids.filter(id => !links.has(id)));
@@ -1875,13 +1960,47 @@ function idIn(ids: string[]): VersionsWhereCondition {
 const UNSHOWN_NOTICE_TITLE = "This notice can no longer be shown.";
 
 /**
+ * Refuse a group read without its kind: a group is one kind's, and its key
+ * alone could name another kind's group. Asked before a read settles any
+ * alert, so a request refused writes nothing.
+ */
+function assertGroupWithKind(filter: NoticeFilter, kind?: string): void {
+  if (filter.group !== undefined && kind === undefined) {
+    throw NextlyError.invalidInput({
+      message: "A group is read with its kind.",
+      logContext: { reason: "notice-group-without-kind" },
+    });
+  }
+}
+
+/**
  * The registered kinds a person may see now ({@link kindVisibleTo}), in the
  * order they were registered: what every read and mark covers, and what the
  * kind filter offers.
+ *
+ * `heldOf`, when given, answers which kinds the person holds a notice of, and
+ * a kind with a `visible` of its own that they hold none of is left out
+ * without asking it. A read, a count or a mark finds nothing of such a kind
+ * whatever `visible` would say, and the kind's check can cost several reads
+ * of its own (a plugin's, read as the person), on every Inbox read. The kind
+ * filter and the notification settings pass none: they offer a kind before
+ * any item of it exists.
  */
-async function visibleKinds(userId: string): Promise<NoticeKind<unknown>[]> {
+async function visibleKinds(
+  userId: string,
+  heldOf?: (kinds: string[]) => Promise<ReadonlySet<string>>
+): Promise<NoticeKind<unknown>[]> {
+  const registered = registeredNoticeKinds();
+  const checked = registered
+    .filter(kind => kind.visible !== undefined)
+    .map(kind => kind.key);
+  const held =
+    heldOf === undefined || checked.length === 0 ? null : await heldOf(checked);
   const kinds: NoticeKind<unknown>[] = [];
-  for (const kind of registeredNoticeKinds()) {
+  for (const kind of registered) {
+    if (held !== null && kind.visible !== undefined && !held.has(kind.key)) {
+      continue;
+    }
     if (await kindVisibleTo(kind, userId)) kinds.push(kind);
   }
   return kinds;

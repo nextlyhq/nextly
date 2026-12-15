@@ -16,7 +16,10 @@ import type React from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { usePinAction } from "@admin/components/features/dashboard/pin-action";
-import { entryTitleValue } from "@admin/components/features/entries/entry-title";
+import {
+  entryDisplayTitle,
+  entryTitleValue,
+} from "@admin/components/features/entries/entry-title";
 import {
   DocumentLockBanner,
   EntryForm,
@@ -53,7 +56,10 @@ import {
 } from "@admin/components/layout/content-measure";
 import { MeasuredPageFrame } from "@admin/components/layout/MeasuredPageFrame";
 import { PageContainer } from "@admin/components/layout/page-container";
-import { useCollectionFoldedPanel } from "@admin/components/layout/PanelFold";
+import {
+  useCollectionFoldedPanel,
+  useEditorFoldablePanel,
+} from "@admin/components/layout/PanelFold";
 import { Breadcrumbs } from "@admin/components/shared";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
@@ -162,19 +168,15 @@ function EditEntryPageSkeleton() {
 // ============================================================================
 
 /**
- * Extract a display title from entry data.
- * Tries common title fields: title, name, label, subject, then falls back to ID.
+ * What the page calls the entry: its title by the shared order, so this
+ * heading and the version comparison's name the same document the same way,
+ * or "Untitled" for an entry saved before it was titled, as its editor says.
  */
 function getEntryTitle(
   entry: Record<string, unknown>,
-  id: string,
   useAsTitle?: string
 ): string {
-  // The shared order, so this heading and the version comparison's name the
-  // same document the same way. Only the last resort is decided here: a
-  // heading must produce text, and a shortened id is what identifies an entry
-  // that says nothing about itself.
-  return entryTitleValue(entry, useAsTitle) ?? `Entry ${id.substring(0, 8)}...`;
+  return entryDisplayTitle(entry, useAsTitle);
 }
 
 // ============================================================================
@@ -221,10 +223,9 @@ export default function EditEntryPage({
   // Above every return, as a hook, so the loading outline is folded too.
   useCollectionFoldedPanel(slug);
 
-  // The panel folded, where the collection's plugin says its document
-  // screens start so, as the frame's outline of this address was drawn.
-  // Above every return, as a hook, so the loading outline is folded too.
-  useCollectionFoldedPanel(slug);
+  // The panel folds away as the person last left an editor, from the
+  // toggle at the bar's left end, unless the plugin's fold above holds.
+  useEditorFoldablePanel(slug);
 
   // Active content language for this editor. `undefined` = the app's default locale
   // (the backend resolves it). Switching triggers a refetch (useEntry is keyed by locale) and
@@ -407,7 +408,7 @@ export default function EditEntryPage({
   // loading and error returns below, because it is a hook.
   useDocumentTitle(
     entry && collection && id
-      ? getEntryTitle(entry, id, collection.admin?.useAsTitle)
+      ? getEntryTitle(entry, collection.admin?.useAsTitle)
       : undefined
   );
 
@@ -696,7 +697,7 @@ export default function EditEntryPage({
   const listLabel = collection.labels?.plural || collectionLabel;
   // Cast entry to Record<string, unknown> for getEntryTitle helper
   const entryData = entry as unknown as Record<string, unknown>;
-  const entryTitle = getEntryTitle(entryData, id, collection.admin?.useAsTitle);
+  const entryTitle = getEntryTitle(entryData, collection.admin?.useAsTitle);
   // What a plugin is handed: the entry as the API populated it. A placeholder
   // for a link the editor cannot see is the default form's own representation,
   // not part of what a custom view or an injection slot is given.

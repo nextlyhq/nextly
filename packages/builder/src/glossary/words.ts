@@ -84,19 +84,81 @@ export function changeForThis(blockName: string): string {
   return `Change for this ${blockName.toLowerCase()}`;
 }
 
+/**
+ * A setting the site's code sets that an admin can change too: the mark
+ * beside one changed here, the way back to the code's value, and what a
+ * setting the code locks says instead of offering a change.
+ */
+export const CODE_VALUE_WORDS = {
+  changedHere: "Changed here",
+  useCodeValue: "Use the code value",
+  setByDeveloper: "Set by your developer",
+} as const;
+
+/** "Your code says 1024px": the code's value beside the one changed here. */
+export function yourCodeSays(value: string): string {
+  return `Your code says ${value}`;
+}
+
 /** The width ranges a page is designed at. "Breakpoint" is a search word only. */
 export const SCREEN_SIZE_WORDS = {
   screenSizes: "Screen sizes",
   screenSize: "Screen size",
+  // Under the Screen sizes heading in Settings, in one sentence.
+  intro: "The widths at which your styles can change.",
   edit: "Edit screen sizes",
   add: "Add screen size",
   save: "Save screen sizes",
   needsLargestWidth: "Give this screen size a largest width.",
+  // Desktop's range on a site with no other screen size.
+  everyWidth: "every width",
+  // The width field's label, read with its row: "Tablet · up to [1024] px".
+  upTo: "up to",
   // The device buttons keep their names.
   desktop: "Desktop",
   tablet: "Tablet",
   mobile: "Mobile",
 } as const;
+
+/**
+ * The widths a block's own box answers to, apart from the screen's: their
+ * editor says "container width" wherever it would say "screen size".
+ */
+export const CONTAINER_WIDTH_WORDS = {
+  containerWidths: "Container widths",
+  containerWidth: "Container width",
+  add: "Add container width",
+  namePlaceholder: "Container width name",
+} as const;
+
+/** Desktop's range, from just above the widest other screen size: "1025px and wider". */
+export function screenSizeFrom(from: number): string {
+  return `${String(from)}px and wider`;
+}
+
+/** Every other screen size's range, from its own width down: "up to 1024px". */
+export function screenSizeUpTo(width: number): string {
+  return `${SCREEN_SIZE_WORDS.upTo} ${String(width)}px`;
+}
+
+/**
+ * A screen size described the one way every surface says it: "Desktop ·
+ * 1025px and wider", "Tablet · up to 1024px".
+ */
+export function describeScreenSize(label: string, range: string): string {
+  return `${label} · ${range}`;
+}
+
+/**
+ * The one limit the screen size editor states, for both lists: "A site can
+ * have up to 7 screen sizes and 7 container widths."
+ */
+export function screenSizeLimits(
+  screenSizes: number,
+  containerWidths: number
+): string {
+  return `A site can have up to ${String(screenSizes)} ${SCREEN_SIZE_WORDS.screenSizes.toLowerCase()} and ${String(containerWidths)} ${CONTAINER_WIDTH_WORDS.containerWidths.toLowerCase()}.`;
+}
 
 /**
  * What each copy of a component may change. "Field" means a content field
@@ -319,6 +381,15 @@ export const IMAGE_FIT_WORDS = {
 } as const;
 
 /**
+ * The Advanced tab's switch that marks a container `data-nosnippet`, said as
+ * what it does: Google leaves the text out of its search snippets, and the
+ * page stays in search.
+ */
+export const SEARCH_SNIPPET_WORDS = {
+  leaveOut: "Leave this text out of Google's search snippets",
+} as const;
+
+/**
  * Where a click goes, against a page's own web address. "URL" is said only in
  * hints.
  */
@@ -358,8 +429,8 @@ export function offerAsTheLink(href: string): string {
 /** One verb per act; adding anything is "Add" (`EDITOR_WORDS`). */
 export const VERB_WORDS = {
   saveDraft: "Save draft",
-  addSavedSection: "Add a saved section",
-  browseAll: "Browse all blocks and saved sections →",
+  addSavedSection: "Add a section",
+  browseAll: "Browse all blocks and sections →",
 } as const;
 
 /** How much of a page a saved section is. "Section" means the Section block. */
@@ -383,6 +454,19 @@ export const HEADER_FOOTER_WORDS = {
   // The two pickers of a header & footer's form, and its parts' names.
   header: "Header",
   footer: "Footer",
+} as const;
+
+/**
+ * A page's own header and footer, each chosen on its own: the rows in Page
+ * settings and the offer on a header selected on the canvas.
+ */
+export const PAGE_PART_WORDS = {
+  header: "Header",
+  footer: "Footer",
+  siteDefault: "Site default",
+  none: "None",
+  useAnotherHeader: "Use another header on this page",
+  useAnotherFooter: "Use another footer on this page",
 } as const;
 
 /** "Header & footer: Landing", for any but the site default. */
@@ -525,6 +609,39 @@ export const ADD_PANEL_WORDS = {
   collectionTemplates: "Collection templates",
 } as const;
 
+/**
+ * The Components panel's tabs, by the part of the page a component is made
+ * for ("Use as"), as the admin's Components list names them; the tab list's
+ * own name; and what a tab holding none says.
+ */
+export const COMPONENT_TAB_WORDS = {
+  all: "All",
+  headers: "Headers",
+  footers: "Footers",
+  other: "Other",
+  tabsName: "Components by use",
+  none: {
+    all: "No components yet.",
+    headers: "No headers yet.",
+    footers: "No footers yet.",
+    other: "No other components yet.",
+  },
+} as const;
+
+/**
+ * The Add panel's line under a search that matches components, which Add no
+ * longer lists: how many match, and the link that opens Components on that
+ * search. "1 component matches", "2 components match".
+ */
+export const ADD_COMPONENTS_LINE_WORDS: { readonly open: string } = {
+  open: `Open ${EDITOR_WORDS.components}`,
+};
+
+/** "1 component matches" / "3 components match". */
+export function componentsMatch(count: number): string {
+  return count === 1 ? "1 component matches" : `${count} components match`;
+}
+
 /** The Box block's description. */
 export const BOX_DESCRIPTION = "An empty box that holds other blocks.";
 
@@ -629,10 +746,14 @@ export const INDUSTRY_KEYWORDS: Readonly<
   [ADD_PANEL_WORDS.collectionTemplates]: { keywords: ["template"] },
   [EDITOR_WORDS.variables]: { keywords: ["token"] },
   [EDITOR_WORDS.add]: { keywords: ["insert"] },
+  // Google's own name for the mark, and the switch's earlier words.
+  [SEARCH_SNIPPET_WORDS.leaveOut]: {
+    keywords: ["nosnippet", "search preview"],
+  },
 };
 
 /**
- * A Menu's words in the right panel and Layers. "Show ☰ menu on", "Never" and
+ * A Menu's words in the right panel and Layers. "Collapse at", "Never" and
  * "All screen sizes" are the Menu's own setting and choice labels, read from
  * its block; a screen size is called by the site's own name for it.
  */
@@ -644,10 +765,57 @@ export const MENU_WORDS = {
   closed: "Closed",
   open: "Open",
   noLinks: "No links",
+  // The style groups for the link to the page a visitor is on, and for the
+  // link to the part of the site that page is in.
+  currentLink: "Current link",
+  currentPageLink: "Current page link",
 } as const;
 
 /** "5 links", "1 link", "No links": how many links a Menu holds. */
 export function menuLinkCount(count: number): string {
   if (count === 0) return MENU_WORDS.noLinks;
   return count === 1 ? "1 link" : `${String(count)} links`;
+}
+
+/**
+ * What a Layers row's eye and padlock say they do, in the words of what
+ * happens on the live site: the eye hides a block from the visitors on one
+ * screen size, and the padlock keeps everyone from changing or moving it.
+ * Each tooltip also says the way back, in the same plain words.
+ */
+export const LAYERS_ROW_WORDS = {
+  lock: "Lock · nobody can change or move it",
+  unlock: "Unlock · it can be changed and moved again",
+  // The row menu's item that takes a name away, so the row is named by what
+  // it holds again.
+  resetName: "Reset name",
+  // The row's ⋯ button, which opens the menu a right-click opens.
+  moreActions: "More actions",
+} as const;
+
+/**
+ * Who a screen size's visitors are, by the name the device buttons give it.
+ * A size a site names for itself reads as its own screens.
+ */
+function visitorsOn(screenSize: string): string {
+  switch (screenSize) {
+    case SCREEN_SIZE_WORDS.mobile:
+      return "visitors on phones";
+    case SCREEN_SIZE_WORDS.tablet:
+      return "visitors on tablets";
+    case SCREEN_SIZE_WORDS.desktop:
+      return "visitors on computers";
+    default:
+      return `visitors on ${screenSize} screens`;
+  }
+}
+
+/** "Hide on Mobile · visitors on phones won't see it". */
+export function hideOnScreenSize(screenSize: string): string {
+  return `Hide on ${screenSize} · ${visitorsOn(screenSize)} won't see it`;
+}
+
+/** "Show on Mobile · visitors on phones will see it again". */
+export function showOnScreenSize(screenSize: string): string {
+  return `Show on ${screenSize} · ${visitorsOn(screenSize)} will see it again`;
 }
