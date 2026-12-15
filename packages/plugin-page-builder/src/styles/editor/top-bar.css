@@ -97,16 +97,19 @@
   display: inline-flex;
   flex-shrink: 0;
   align-items: stretch;
-  height: var(--nx-builder-control-height);
-  padding: 2px;
+  min-height: var(--nx-builder-control-height);
+  padding: 1px;
   gap: 2px;
   border: 1px solid var(--nx-builder-border, var(--nx-border));
   border-radius: calc(var(--radius) - 2px);
 }
 
+/* Each option at least 24 px square, the smallest target WCAG 2.2 allows. */
 .nx-pb-view-switch__option {
   display: inline-flex;
   align-items: center;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
   padding-inline: 0.625rem;
   border-radius: calc(var(--radius) - 4px);
   font-size: var(--text-sm);

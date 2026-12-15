@@ -64,4 +64,22 @@ describe("the Code tab kept in Details", () => {
     rerender({ code, css: { ...css, value: "c{}" } });
     expect(result.current.generation).toBe(before + 1);
   });
+
+  it("refuses a write from boxes an outside change has since drawn afresh", () => {
+    const { state, code, css } = page({ css: "a{}" });
+    const { result, rerender } = renderHook(
+      props => useRedrawnOnOutsideChange(props.code, props.css),
+      { initialProps: { code, css } }
+    );
+    // A check started in the boxes as drawn now, still on its way.
+    const stale = result.current.css.set;
+
+    rerender({ code, css: { ...css, value: undefined } });
+    let made = true;
+    act(() => {
+      made = stale("b{}");
+    });
+    expect(made).toBe(false);
+    expect(state.css).toBe("a{}");
+  });
 });

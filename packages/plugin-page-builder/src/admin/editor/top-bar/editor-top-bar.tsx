@@ -195,8 +195,9 @@ export function useEditorTopBar(
             inline={inline}
             pageData={pageData}
             // A page's own fields are its second view; a component's or a
-            // design's stay in their Settings.
-            views={edited.document.kind === "page"}
+            // design's stay in their Settings. Read from the page, not from
+            // what is edited, so a header edited in place keeps the switch.
+            views={pageEditor.document.kind === "page"}
           />
         )}
       </>

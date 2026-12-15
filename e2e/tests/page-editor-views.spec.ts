@@ -110,12 +110,24 @@ test.describe("Page | Details", () => {
     const scrolled = await canvasScroll(page);
     expect(scrolled).toBeGreaterThan(0);
 
+    // The bar's own controls stay where they are in both views.
+    const publish = page
+      .locator('[data-topbar="end"]')
+      .getByRole("button", { name: "Publish", exact: true });
+    const where = async (): Promise<number[]> => {
+      const switchBox = await viewSwitch(page, "Page").boundingBox();
+      const publishBox = await publish.boundingBox();
+      return [switchBox?.x ?? -1, publishBox?.x ?? -1];
+    };
+    const inPage = await where();
+
     // Details: the fields, with only the canvas's tools gone from the bar.
     await viewSwitch(page, "Details").click();
     const details = pageDetails(page);
     await expect(details).toBeVisible();
     await expect(new URL(page.url()).searchParams.get("view")).toBe("details");
     await expect(zoom(page)).toBeHidden();
+    expect(await where()).toEqual(inPage);
     await expect(
       page.getByRole("button", { name: "Right panel" })
     ).toBeHidden();

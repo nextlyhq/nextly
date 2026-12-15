@@ -82,7 +82,7 @@ vi.mock("../page-checks/page-read-meter", () => ({ PageReadMeter: nothing }));
 function view(of: "page" | "set"): EditorView {
   return {
     editor: { document: { kind: of === "page" ? "page" : "header-footer" } },
-    page: {},
+    page: { document: { kind: of === "page" ? "page" : "header-footer" } },
     requestPanel: () => {},
     search: { setOpen: () => {} },
     chooseDevice: () => {},

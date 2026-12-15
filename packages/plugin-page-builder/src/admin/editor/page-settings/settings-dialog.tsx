@@ -746,6 +746,8 @@ export function useRedrawnOnOutsideChange(
   const own = useRef(false);
   const seen = useRef({ code: pageCode.value, css: pageCss.value });
   const [generation, setGeneration] = useState(0);
+  const current = useRef(generation);
+  current.current = generation;
   const now = { code: pageCode.value, css: pageCss.value };
   if (now.code !== seen.current.code || now.css !== seen.current.css) {
     seen.current = now;
@@ -754,28 +756,30 @@ export function useRedrawnOnOutsideChange(
   }
   const { set: setCode } = pageCode;
   const { set: setCss } = pageCss;
-  const code = useCallback(
-    (next: Parameters<typeof setCode>[0]) => {
+  // A write from boxes drawn for an earlier generation (a check still on its
+  // way when an outside change redrew them) is refused: it would put back
+  // what the outside change took away.
+  const written = useCallback(
+    <T,>(at: number, write: (next: T) => boolean, next: T): boolean => {
+      if (current.current !== at) return false;
       own.current = true;
-      const made = setCode(next);
+      const made = write(next);
       // A refused write changes nothing, so nothing of it is awaited.
       if (!made) own.current = false;
       return made;
     },
-    [setCode]
+    []
+  );
+  const code = useCallback(
+    (next: Parameters<typeof setCode>[0]) => written(generation, setCode, next),
+    [written, generation, setCode]
   );
   const css = useMemo(
     () => ({
       value: pageCss.value,
-      set: (next: string | null) => {
-        own.current = true;
-        const made = setCss(next);
-        // A refused write changes nothing, so nothing of it is awaited.
-        if (!made) own.current = false;
-        return made;
-      },
+      set: (next: string | null) => written(generation, setCss, next),
     }),
-    [pageCss.value, setCss]
+    [written, generation, pageCss.value, setCss]
   );
   return { generation, code, css };
 }

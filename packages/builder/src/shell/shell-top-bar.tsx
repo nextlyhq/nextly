@@ -222,9 +222,10 @@ const KeptTopBar = React.memo(function TopBar({
 });
 
 /**
- * The bar's centre: the devices and the zoom. Hidden, not removed, with the
- * canvas: its column then takes no width, and the start and end columns stay
- * where they were.
+ * The bar's centre: the devices and the zoom. While the host's second view
+ * shows, invisible and inert rather than removed: its column keeps its place
+ * in the bar's grid, so the end column stays at the bar's end and nothing in
+ * the bar moves.
  */
 function CentreColumn({
   children,
@@ -235,8 +236,9 @@ function CentreColumn({
   return (
     <div
       data-topbar="centre"
-      hidden={hidden}
-      className={cn("items-center gap-2", hidden ? "hidden" : "flex")}
+      inert={hidden}
+      aria-hidden={hidden || undefined}
+      className={cn("flex items-center gap-2", hidden && "invisible")}
     >
       {children}
     </div>

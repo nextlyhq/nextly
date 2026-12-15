@@ -68,11 +68,17 @@ vi.mock("../page-checks/page-read-meter", () => ({
   PageReadMeter: mark("read-meter"),
 }));
 
-/** The editor's view, as much of it as the bar reads, for a document kind. */
-function view(kind: "page" | "component" | "template"): EditorView {
+/**
+ * The editor's view, as much of it as the bar reads, for a document kind; and
+ * what is edited, where a header is edited in place on the page.
+ */
+function view(
+  kind: "page" | "component" | "template",
+  edited: "page" | "component" | "template" = kind
+): EditorView {
   return {
-    editor: { document: { kind } },
-    page: {},
+    editor: { document: { kind: edited } },
+    page: { document: { kind } },
     requestPanel: () => {},
     search: { setOpen: () => {} },
     chooseDevice: () => {},
@@ -116,10 +122,15 @@ const PAGE = {
 
 function Bar({
   kind = "page",
+  edited,
 }: {
   kind?: "page" | "component" | "template";
+  edited?: "page" | "component" | "template";
 }): React.JSX.Element {
-  const { topBar, topBarCenter, topBarEnd } = useEditorTopBar(view(kind), PAGE);
+  const { topBar, topBarCenter, topBarEnd } = useEditorTopBar(
+    view(kind, edited),
+    PAGE
+  );
   return (
     <header>
       <div data-testid="start">{topBar}</div>
@@ -234,5 +245,11 @@ describe("Page | Details in the page editor's bar", () => {
     render(<Bar />);
     expect(column("start")).toContain("title");
     expect(column("start")).not.toContain("switch");
+  });
+
+  it("stays offered while a header is edited in place on the page", () => {
+    details.current = { shown: true, show };
+    render(<Bar kind="page" edited="component" />);
+    expect(column("start")).toContain("switch");
   });
 });
