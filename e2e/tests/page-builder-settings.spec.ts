@@ -11,7 +11,10 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
-import { signInAsLimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { openSiteSettings } from "./support/settings-doors";
 import { storeSiteBreakpoints } from "./support/site-breakpoints";
@@ -121,6 +124,7 @@ test("someone who may change only the design reaches Settings from the menu, see
   const designer = await signInAsLimitedUser(browser, page.request, baseURL, [
     "read-pages",
     "update-pages",
+    ...PAGE_EDITOR_PERMISSIONS,
     "read-site-style",
     "update-site-style",
   ]);

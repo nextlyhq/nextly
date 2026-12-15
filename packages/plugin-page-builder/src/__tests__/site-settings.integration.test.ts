@@ -515,8 +515,9 @@ describe.each(getConfiguredTestDialects())(
         ["GET", plugin("site", "fonts", "catalogue")],
       ] as const;
       // Edits and publishes pages and components. So the refusals below aren't
-      // of someone with no role, nor of the second permission the homepage and
-      // the site's header and footer ask for.
+      // of someone with no role, nor of the second permission some of these ask
+      // for: the homepage's and the header and footer's publishing, and the
+      // design system switch beside the design's own permission.
       const CONTENT = [
         "read-pages",
         "update-pages",
@@ -524,6 +525,7 @@ describe.each(getConfiguredTestDialects())(
         "read-components",
         "update-components",
         "publish-components",
+        ...PAGE_EDITOR_PERMISSIONS,
       ];
       const editor = await holding(t, ...CONTENT);
       const manager = await holding(t, ...CONTENT, "manage-page-builder-site");
