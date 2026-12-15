@@ -113,12 +113,6 @@ import {
   type RegionEditingHost,
 } from "./header-footer/region-editing";
 import type { SelectedRegion } from "./header-footer/selected-region";
-import type { SetMode } from "./header-footer/set-regions";
-import {
-  SET_HAS_NO_PAGE,
-  SET_TRAIL_ROOT,
-  setRegionRefusal,
-} from "./header-footer/set-words";
 import { useTwoRegionsNotice } from "./header-footer/two-regions-notice";
 import { useBlockCustomCss } from "./inspector/block-custom-css";
 import { editorInspector } from "./inspector/editor-inspector";
@@ -240,13 +234,6 @@ interface BlocksEditorProps<TFieldValues extends FieldValues> {
   pathIn?:
     | ((values: Record<string, unknown>) => string | undefined)
     | undefined;
-  /**
-   * The header & footer set whose own screen this is: the page is a
-   * placeholder no edit reaches, the regions drawn around it are the set
-   * form's working areas, and with nothing selected the inspector shows the
-   * set's settings. Absent, the editor edits the field's page.
-   */
-  set?: SetMode | undefined;
   /**
    * Why the page may only be looked at, for as long as the editor is open:
    * the editor draws it with no tool that edits, marked "View only", and
@@ -471,7 +458,6 @@ function EditorBody<TFieldValues extends FieldValues>({
   control,
   openAt,
   place,
-  set,
 }: BlocksEditorProps<TFieldValues> & { place: FieldPlace }): JSX.Element {
   // A save hands the document to the form, and the form takes the entry in
   // again from the save's answer and the read after it, each a new object
@@ -485,8 +471,7 @@ function EditorBody<TFieldValues extends FieldValues>({
     useEditorMount(
       readBack.kept("opened", initialValue),
       kinds,
-      readBack.kept("stored", useStoredFieldValue(control, name, place.pathIn)),
-      set === undefined ? undefined : SET_HAS_NO_PAGE
+      readBack.kept("stored", useStoredFieldValue(control, name, place.pathIn))
     )
   );
   // `editor` is the state of what is being edited: a header or footer while
@@ -525,7 +510,6 @@ function EditorBody<TFieldValues extends FieldValues>({
       style.siteStylePending,
       style.siteStyleError
     ),
-    set,
   });
   // The Settings dialog's place for other plugins' tabs, for a page or a
   // design: what is being edited, and its own metadata as one undoable edit.
@@ -739,7 +723,6 @@ function EditorBody<TFieldValues extends FieldValues>({
   const blockCustomCss = useBlockCustomCss();
   const view: EditorView = {
     ...mount,
-    set,
     regionEditing,
     ...style,
     ...canvas,
@@ -824,13 +807,12 @@ function EditorBody<TFieldValues extends FieldValues>({
     [name, place.pathIn, kinds]
   );
   const views = usePageHistoryView(
-    usePageDetailsView(mount, set, settingsPlace, view),
+    usePageDetailsView(mount, settingsPlace, view),
     versionField
   );
   const { settingsTabs } = views;
-  // The site's Settings, asked for on a tab, where the editor draws them: a
-  // set's own screen draws none (below).
-  const siteAsk = set === undefined ? settingsTabs.askSite : undefined;
+  // The site's Settings, asked for on a tab, where the editor draws them.
+  const siteAsk = settingsTabs.askSite;
   // The command search's "Go to" places, the site's Settings on Screen
   // sizes among them.
   const goTo = useGoToPlaces(view, siteAsk);
@@ -935,11 +917,7 @@ function EditorBody<TFieldValues extends FieldValues>({
               regionStrip(regionEditing, editing, twoRegions)
             )}
             openSettingsRequest={view.pages.settingsRequest}
-            // A set's screen has no page, so no Page settings: its own
-            // settings are the inspector's with nothing selected.
-            {...(set === undefined
-              ? whileEditing(readOnly, { renderSettings }, {})
-              : {})}
+            {...whileEditing(readOnly, { renderSettings }, {})}
             // The shell owns the region; this fills it. Rendered unconditionally
             // rather than only when something is selected, because with nothing
             // selected the panel shows the document's own settings: a region
@@ -979,11 +957,7 @@ function EditorBody<TFieldValues extends FieldValues>({
             // The hint names Enter, Escape and the palette's key because this
             // editor binds all three: inline editing and the block keyboard
             // actions below, and the palette it mounts.
-            breadcrumb={editorBreadcrumb(
-              view,
-              // On a set's screen the trail starts at the set, not a page.
-              set === undefined ? place.location : SET_TRAIL_ROOT
-            )}
+            breadcrumb={editorBreadcrumb(view, place.location)}
             checklist={editorChecklist(view)}
             renderPanel={editorPanelRenderer({ ...view, manageFonts })}
           >
@@ -1000,7 +974,7 @@ function EditorBody<TFieldValues extends FieldValues>({
               // or else leaves a look edited on its own.
               // Esc with nothing selected, and a selected header or footer's
               // Delete; inside a header edited in place, Esc is Done.
-              {...regionKeys(regionEditing, editing, panels, set)}
+              {...regionKeys(regionEditing, editing, panels)}
               onEditText={componentView.preview.onEditText}
               onSaveAsPattern={savePattern.open}
               /*
@@ -1135,20 +1109,15 @@ function escapeWithoutSelection(
 }
 
 /** What the block keys are told of a selected header or footer. */
-function selectedRegionKeys(
-  region: SelectedRegion,
-  set: SetMode | undefined
-): {
+function selectedRegionKeys(region: SelectedRegion): {
   selectedRegion?: { readonly refusal: string };
 } {
   const area = region.selection.area;
   if (area === null) return {};
-  // On a set's own screen, the header is the set's to change, not a page's;
-  // on a Single, which always shows the default, the list of sets'.
-  const refusal =
-    set === undefined
-      ? regionRefusal(area, { single: region.card?.single === true })
-      : setRegionRefusal(area);
+  // On a Single, which always shows the default, the site's Settings'.
+  const refusal = regionRefusal(area, {
+    single: region.card?.single === true,
+  });
   return { selectedRegion: { refusal } };
 }
 
@@ -1288,8 +1257,7 @@ function regionStrip(
 function regionKeys(
   region: Pick<RegionEditingHost, "area" | "done">,
   editing: EditorMount["editing"],
-  panels: Pick<EditorPanels, "selectedRegion" | "lookEditing">,
-  set: SetMode | undefined
+  panels: Pick<EditorPanels, "selectedRegion" | "lookEditing">
 ): {
   onEscapeWithoutSelection: () => void;
   selectedRegion?: { readonly refusal: string };
@@ -1301,7 +1269,7 @@ function regionKeys(
   return region.area === undefined
     ? {
         onEscapeWithoutSelection,
-        ...selectedRegionKeys(panels.selectedRegion, set),
+        ...selectedRegionKeys(panels.selectedRegion),
       }
     : { onEscapeWithoutSelection };
 }

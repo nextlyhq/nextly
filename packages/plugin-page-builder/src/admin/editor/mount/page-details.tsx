@@ -84,8 +84,7 @@ export interface PageDetailsView {
 
 /**
  * The page's Details in the editor: offered for a page the editor edits as
- * a page (not a header and footer set's own screen, a component or a
- * design), where the admin gives the view the form's body. The shell draws
+ * a page (not a component or a design), where the admin gives the view the form's body. The shell draws
  * it in place of the canvas, Page settings' doors open it, and the block
  * keys, which act on a canvas then out of sight, are off while it shows, so
  * Delete never removes a hidden block. The canvas's blocks stay the
@@ -95,13 +94,11 @@ export interface PageDetailsView {
  */
 export function usePageDetailsView(
   mount: { initialDocument: { kind: DocumentKind } },
-  /** The header and footer set whose own screen this is, if it is one. */
-  set: unknown,
   place: SettingsPlace | null,
   view: DetailsEditorView
 ): PageDetailsView {
   const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
-  const page = mount.initialDocument.kind === "page" && set === undefined;
+  const page = mount.initialDocument.kind === "page";
   // Offered on a page: a refused field's "Show me" opens it at the field.
   const offered = useDocumentDetails({ offer: page });
   const details = page ? offered : null;

@@ -30,10 +30,7 @@ const SET = {
 
 const READ: SiteSettingsRead = {
   mayManageSite: true,
-  mayChooseDefaultLayout: true,
-  defaultLayout: null,
   breakpoints: SET,
-  layouts: [],
   prefix: { current: "--site-" },
 };
 

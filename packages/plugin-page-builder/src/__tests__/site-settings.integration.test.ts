@@ -480,33 +480,18 @@ describe.each(getConfiguredTestDialects())(
       expect(await storedTokens(t)).not.toHaveProperty("prefix");
     });
 
-    it("tells the Site tab what each role may change", async () => {
+    it("tells the Site tab whether each role may manage the site", async () => {
       const t = await boot();
       const nobody = await holding(t);
       const site = await holding(t, "manage-page-builder-site");
-      const chooser = await holding(
-        t,
-        "manage-page-builder-site",
-        "update-layouts",
-        ...PAGE_EDITOR_PERMISSIONS,
-        "publish-layouts"
-      );
       const read = async (cookie: string) =>
         (await call("GET", plugin("site", "settings"), cookie)).body;
 
-      expect(await read(nobody)).toMatchObject({
+      expect(await read(nobody)).toEqual({
         mayManageSite: false,
-        mayChooseDefaultLayout: false,
-        layouts: [],
+        breakpoints: null,
       });
-      expect(await read(site)).toMatchObject({
-        mayManageSite: true,
-        mayChooseDefaultLayout: false,
-      });
-      expect(await read(chooser)).toMatchObject({
-        mayManageSite: true,
-        mayChooseDefaultLayout: true,
-      });
+      expect(await read(site)).toMatchObject({ mayManageSite: true });
     });
 
     describe("settings the site's code sets", () => {

@@ -15,17 +15,18 @@ vi.mock("../../component-facts-client", () => ({
   useComponentFacts: () => ({ pages: { count: 3, complete: true } }),
 }));
 
-// The menu stands for itself: its reads and write are its own test.
-vi.mock("./use-a-component", () => ({
-  UseAComponent: (props: { area: string; setId: string; current: string }) => (
-    <button
-      type="button"
-      data-testid="use-a-component"
-      data-props={JSON.stringify(props)}
-    >
-      Use a component
-    </button>
-  ),
+// A list of headers the caller may choose from, as the area read answers
+// it: what a control replacing the starter would be drawn from.
+vi.mock("../../layout-area-client", () => ({
+  useAreaComponents: () => ({
+    data: {
+      items: [{ id: "ridgeline", title: "Ridgeline" }],
+      meta: { area: "header", more: false, mayChoose: true, definitions: {} },
+    },
+    error: null,
+    refetch: () => {},
+  }),
+  putComponentInArea: vi.fn(),
 }));
 
 // Outside a page's form: the page's own choice is the page-layout tests'.
@@ -170,42 +171,14 @@ describe("a header the page or the site chose on its own", () => {
     expect(actions?.textContent).toContain("Use another header on this page");
     expect(shown.textContent).not.toContain("change it in Page settings");
   });
-
-  it("offers no starter replacement where the part comes from no set", () => {
-    render(
-      <SelectedRegionCard
-        facts={{ ...header, starter: true, from: "site", setId: "h" }}
-        onEdit={vi.fn()}
-        onOpenSettings={vi.fn()}
-      />
-    );
-    expect(screen.queryByTestId("use-a-component")).toBeNull();
-  });
 });
 
+/**
+ * The starter's card offers no control that writes into a header & footer
+ * set: the sets' write routes are gone, so such a control would lead nowhere.
+ */
 describe("the starter's card", () => {
-  it("offers a way to replace it beside Edit header, and keeps the rest of the card", () => {
-    const shown = card({
-      replace: <button type="button">Use a component</button>,
-    });
-    const edit = screen.getByRole("button", { name: "Edit header" });
-    const replace = screen.getByRole("button", { name: "Use a component" });
-    expect(edit.parentElement).toBe(replace.parentElement);
-    expect(shown.textContent).toContain("It shows on 11 pages");
-  });
-
-  it("offers it even to someone who may not edit components, whose set rights the menu asks", () => {
-    card({
-      onEdit: undefined,
-      replace: <button type="button">Use a component</button>,
-    });
-    expect(screen.queryByRole("button", { name: "Edit header" })).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Use a component" })
-    ).toBeTruthy();
-  });
-
-  it("is offered on the selected region's card while it shows the starter, for the set it comes from", () => {
+  it("offers no way to replace it in a set, on a page still drawn from one", () => {
     render(
       <SelectedRegionCard
         facts={{ ...header, starter: true, componentId: "starter-h" }}
@@ -213,23 +186,23 @@ describe("the starter's card", () => {
         onOpenSettings={vi.fn()}
       />
     );
+    expect(screen.getByRole("button", { name: "Edit header" })).toBeTruthy();
     expect(
-      JSON.parse(
-        screen.getByTestId("use-a-component").getAttribute("data-props") ?? ""
-      )
-    ).toEqual({ area: "header", setId: "main", current: "starter-h" });
+      screen.queryByRole("button", { name: /Use a component/ })
+    ).toBeNull();
   });
 
-  it("is not offered for a header that is not the starter", () => {
+  it("offers none where the part is the site's own default", () => {
     render(
       <SelectedRegionCard
-        facts={header}
+        facts={{ ...header, starter: true, from: "site", setId: "h" }}
         onEdit={vi.fn()}
         onOpenSettings={vi.fn()}
       />
     );
-    expect(screen.queryByTestId("use-a-component")).toBeNull();
-    expect(screen.getByRole("button", { name: "Edit header" })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /Use a component/ })
+    ).toBeNull();
   });
 });
 
