@@ -323,3 +323,26 @@ describe("the boxes, kept drawn while the page changes under them", () => {
     );
   });
 });
+
+describe("Head and End of body, each on its own", () => {
+  it("lets Head follow an Undo while End of body holds a draft, which it keeps", () => {
+    const tab = (value: { head?: string; body?: string }) => (
+      <PageCodeTab
+        value={value}
+        set={set}
+        css={{ value: undefined, set: setCss }}
+        writable
+      />
+    );
+    const { rerender } = render(tab({ head: "<meta kept>", body: "" }));
+    const endOfBody = () =>
+      screen.getByRole("textbox", { name: "End of body" });
+    fireEvent.change(endOfBody(), { target: { value: "<p>draft</p>" } });
+
+    // Undo in the bar takes the kept Head back.
+    rerender(tab({ head: "", body: "" }));
+
+    expect(head()).toHaveProperty("value", "");
+    expect(endOfBody()).toHaveProperty("value", "<p>draft</p>");
+  });
+});
