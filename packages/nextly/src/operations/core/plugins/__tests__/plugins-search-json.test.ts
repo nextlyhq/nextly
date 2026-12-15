@@ -2,8 +2,9 @@
  * The shape of `nextly plugins search --json`, stated here a second time and independently of the
  * operation's own output schema: one document named `nextly.plugins.search/1`, whose result holds
  * the plugins listed and how many were left out. Each plugin carries its package, short name,
- * tier, one line, whether it fits, why not where it doesn't (and only there), and the command that
- * adds it. A field renamed, dropped or added fails here.
+ * tier, one line, whether it fits, why not where it doesn't (and only there), the command that
+ * adds it, and on an archived Labs plugin (and only there) why it was archived. A field renamed,
+ * dropped or added fails here.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -47,6 +48,8 @@ const FITS = z.strictObject({
   description: z.string(),
   fits: z.literal(true),
   add: z.string(),
+  // Only on an archived Labs plugin, with why it was archived.
+  archived: z.strictObject({ reason: z.string().min(1) }).optional(),
 });
 
 /** A plugin that doesn't fit: at least one reason why. */

@@ -330,14 +330,8 @@ export function mismatchedRows(text: string, file: string): string[] {
   return found;
 }
 
-/**
- * Rows the rule knows of and leaves, each with why. The Settings screen's
- * CSS prefix row is a field on a page, not a popup or a dialog: its Cancel
- * puts the field back, beside the field's own button.
- */
-const LEFT_AS_THEY_ARE: readonly string[] = [
-  "plugin-page-builder/src/admin/editor/site-settings/site-css-prefix-setting.tsx",
-];
+/** Rows the rule knows of and leaves, each with why: none now. */
+const LEFT_AS_THEY_ARE: readonly string[] = [];
 
 /** The shipped modules under a directory, by the shared rule. */
 function productFiles(dir: string): string[] {

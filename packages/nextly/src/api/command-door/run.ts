@@ -24,8 +24,9 @@
  *   run, which changes nothing.
  *
  * The outcome is answered in the canonical envelopes: a run that went ahead
- * or a dry run's plan as an action's answer (`{ message, ... }`), and every
- * other ending as the error it ended with.
+ * or a dry run's plan as an action's answer (`{ message, ... }`), a held run
+ * and a long operation's started background run as accepted (`job` carries
+ * the run's ID), and every other ending as the error it ended with.
  *
  * @module api/command-door/run
  * @experimental
@@ -42,6 +43,7 @@ import {
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 import type { ListedOperation, OperationList } from "../../operations/list";
+import type { OperationRunRecord } from "../../operations/long/runs";
 import type { OperationRunActivity } from "../../operations/run/activity";
 import type {
   ApprovalAnswer,
@@ -96,6 +98,11 @@ export interface CommandDoorRunDeps {
   operations: () => Promise<OperationList>;
   /** Who an admitted caller runs as. */
   actorFor: (caller: CommandDoorCaller) => Promise<CommandDoorActor>;
+  /**
+   * The site's one run record, asked for once a call is admitted: a long operation's run is
+   * recorded on it, and the jobs operations read and steer it.
+   */
+  runs: () => OperationRunRecord;
 }
 
 /**
@@ -208,6 +215,10 @@ function answerOf(op: ListedOperation, outcome: OperationRunOutcome): Response {
       return respondAction(`Ran ${words}.`, {
         ...ended,
         result: outcome.result,
+        // A list's page, so the command line can ask for the next one as it does on this machine.
+        ...(outcome.page === undefined ? {} : { page: outcome.page }),
+        // The run a jobs command read or steered, as this machine's document carries it.
+        ...(outcome.job === undefined ? {} : { job: outcome.job }),
       });
     case "planned":
       return respondAction(`Planned ${words}. Nothing was changed.`, ended);
@@ -216,6 +227,12 @@ function answerOf(op: ListedOperation, outcome: OperationRunOutcome): Response {
       return respondAccepted(`${words} waits for a person's approval.`, {
         ...ended,
         approval: outcome.approval,
+      });
+    case "started":
+      // Accepted and under way: a long operation's background run, followed by its ID.
+      return respondAccepted(`${words} runs in the background.`, {
+        ...ended,
+        job: outcome.job,
       });
     case "refused":
       throw refusalOf(outcome.error);
@@ -256,6 +273,7 @@ export async function runAtCommandDoor(
       approval: commandDoorApprovals(actor.credential, setting),
       activity: actor.activity,
       site: actor.site,
+      runs: { record: deps.runs(), operations: list.operations },
     }
   );
   return answerOf(op, outcome);

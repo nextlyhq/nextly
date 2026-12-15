@@ -7,11 +7,11 @@
       "description": "First-party SEO plugin for Nextly: adds an SEO meta field group to content collections",
       "nextly": {
         "format": 1,
-        "core": ">=0.0.2-alpha.88",
+        "core": ">=0.0.2-alpha.89",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "seoPlugin", "call": true },
         "plugins": {
-          "worksWith": { "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.88" }
+          "worksWith": { "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.89" }
         },
         "access": {
           "outbound": [
@@ -100,7 +100,7 @@
       "description": "Visual page builder plugin for Nextly (blocks, drag-and-drop, server-first rendering)",
       "nextly": {
         "format": 1,
-        "core": ">=0.0.2-alpha.88",
+        "core": ">=0.0.2-alpha.89",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "pageBuilder", "call": true },
         "access": { "outbound": ["api.fontsource.org", "cdn.jsdelivr.net"] },
@@ -143,9 +143,11 @@
           "pages": [
             { "path": "overview", "place": "standalone" },
             { "path": "bindings-to-fix", "place": "standalone" },
-            { "path": "fonts", "place": "standalone" }
+            { "path": "fonts", "place": "standalone" },
+            { "path": "settings", "place": "standalone" }
           ],
           "main": "overview",
+          "settings": "settings",
           "icon": "Layout",
           "tint": "violet"
         }
@@ -170,7 +172,7 @@
       "nextly": {
         "format": 1,
         "displayName": "AI",
-        "core": ">=0.0.2-alpha.88",
+        "core": ">=0.0.2-alpha.89",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "ai", "call": true },
         "access": {

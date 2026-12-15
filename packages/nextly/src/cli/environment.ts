@@ -353,8 +353,12 @@ function inDeployPipeline(): boolean {
   return detectIsCi(process.env);
 }
 
-/** Whether the run's line goes to a terminal that takes color. */
-function inColor(): boolean {
+/**
+ * Whether the run's line goes to a terminal that takes color: off under
+ * `NO_COLOR` and `--no-color`, and where standard error is not a terminal.
+ * Every line printed through `announceStart` is colored by this one answer.
+ */
+export function runLineInColor(): boolean {
   return pc.isColorSupported && process.stderr.isTTY === true;
 }
 
@@ -365,7 +369,7 @@ function inColor(): boolean {
  * log and a test read the words alone.
  */
 function colored(line: string, place: DatabasePlace | undefined): string {
-  if (!inColor()) return line;
+  if (!runLineInColor()) return line;
   if (place === "local") return line.replace(/^●/, pc.green("●"));
   return place === "live" && line.startsWith("● LIVE")
     ? pc.red(pc.bold(line))
@@ -414,6 +418,6 @@ export function announceMode(): void {
   writeModeLine(colored(line, place));
   if (place === "live" && !inDeployPipeline()) {
     const hint = `  ${LIVE_HINT}`;
-    writeModeLine(inColor() ? pc.dim(hint) : hint);
+    writeModeLine(runLineInColor() ? pc.dim(hint) : hint);
   }
 }

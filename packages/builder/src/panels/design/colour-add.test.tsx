@@ -12,6 +12,7 @@
  */
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -26,6 +27,7 @@ import { heightClass, variantOf } from "../../shared/button-pair.fixture";
 
 import { colourGroups } from "./colour-groups";
 import { TokensPanel } from "./tokens-panel";
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 afterEach(cleanup);
 
@@ -222,7 +224,7 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, filed, listedIn) => {
           key: "Escape",
         }),
     ],
-    ["a click outside", () => fireEvent.pointerDown(document.body)],
+    ["a click outside", () => pressOutside()],
   ] as const)("adds nothing on %s", async (_how, close) => {
     const onChange = vi.fn();
     render(<Host onChange={onChange} />);
@@ -230,7 +232,7 @@ describe.each(ENTRY_POINTS)("%s", (_where, button, filed, listedIn) => {
     fireEvent.change(within(form).getByLabelText("Name"), {
       target: { value: "Accent" },
     });
-    close(form);
+    await act(async () => close(form));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(onChange).not.toHaveBeenCalled();
     expect(listed()).toEqual(["Brand", "Text", "Background"]);

@@ -261,6 +261,61 @@ test.describe("the style guide", () => {
     );
   });
 
+  test("draws a white color's swatch with an edge that shows on a white page", async ({
+    page,
+  }) => {
+    // A white color on the site's white ground: only the swatch's edge
+    // tells where it is, and the color filling it must not paint that over.
+    await store(page.request, {
+      tokens: {
+        ...TOKENS,
+        tokens: [
+          ...TOKENS.tokens,
+          {
+            name: "color.e2e-paper",
+            label: "Paper",
+            kind: "color",
+            group: "Guide colors",
+            values: { light: "#FFFFFF" },
+          },
+        ],
+      },
+    });
+    await page.reload();
+    await openGuide(page);
+    const swatch = item(page, "Paper ").locator(".nx-guide__swatch");
+    await expect(swatch).toBeVisible();
+    // The browser's own drawing, read back pixel by pixel: the swatch's
+    // left edge at half its height, beside the white in its middle.
+    const shot = (await swatch.screenshot()).toString("base64");
+    const { edge, middle } = await page.evaluate(async png => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      if (context === null) throw new Error("no 2d context");
+      context.drawImage(image, 0, 0);
+      const at = (x: number, y: number): number[] =>
+        Array.from(context.getImageData(x, y, 1, 1).data.slice(0, 3));
+      const y = Math.floor(image.naturalHeight / 2);
+      return {
+        edge: [at(0, y), at(1, y)],
+        middle: at(Math.floor(image.naturalWidth / 2), y),
+      };
+    }, shot);
+    expect(middle).toEqual([255, 255, 255]);
+    // At least one of the two outer columns is the edge's line, not white.
+    const apart = (pixel: number[]): number =>
+      pixel.reduce(
+        (sum, value, index) => sum + Math.abs(value - (middle[index] ?? 0)),
+        0
+      );
+    expect(Math.max(...edge.map(apart))).toBeGreaterThan(24);
+  });
+
   test("shows a color changed in Design while it is open, and follows the preview into Dark", async ({
     page,
   }) => {

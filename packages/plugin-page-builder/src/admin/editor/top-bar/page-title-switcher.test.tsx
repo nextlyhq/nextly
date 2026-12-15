@@ -165,6 +165,28 @@ describe("the title switcher", () => {
     expect(screen.queryByRole("menuitem", { name: "Home" })).toBeNull();
   });
 
+  it("keeps each page's title in its own writing direction", async () => {
+    visit(page("a", "ہمارے بارے میں"));
+    render(
+      <PageTitleSwitcher
+        title="About us"
+        current={page("c", "About us")}
+        userId="u1"
+        unsavedWork={false}
+        onAllPages={() => {}}
+      />
+    );
+    const trigger = screen.getByRole("button", {
+      name: "About us: switch page",
+    });
+    expect(trigger.querySelector("[dir]")?.getAttribute("dir")).toBe("auto");
+    await userEvent.click(trigger);
+    for (const title of ["About us", "ہمارے بارے میں"]) {
+      const item = screen.getByRole("menuitem", { name: title });
+      expect(item.querySelector("[dir]")?.getAttribute("dir")).toBe("auto");
+    }
+  });
+
   it("opens the Pages panel from All pages…", async () => {
     const onAllPages = vi.fn();
     render(

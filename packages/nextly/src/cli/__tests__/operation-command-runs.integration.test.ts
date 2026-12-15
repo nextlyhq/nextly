@@ -22,7 +22,10 @@
  *   exit 1, with no file or folder made for it;
  * - the command line's own gate refusing the run (no administrator yet, for work on the site's
  *   data): exit 2, its code in the one JSON document, nothing called;
- * - the default program builds its commands from core's list.
+ * - the default program builds its commands from core's list;
+ * - once connected, a run names the environment its database is stamped with, on a line of its
+ *   own and in the document, with `HELD` and `held: true` where the run's settings disagree with
+ *   the stamp, as a site started with them would be held.
  *
  * Core's list is empty, so the operations are the run path's fixtures, handed to the program
  * through its one test option and, for the last case, put in core's list.
@@ -46,6 +49,9 @@ import { recordStatements } from "../../__tests__/helpers/record-statements";
 import { defineConfig } from "../../collections/config/define-config";
 import { defineCollection, text } from "../../config";
 import { createAdapter } from "../../database/factory";
+import type { SiteEnvironment } from "../../domains/environments/environments";
+import { writeFirstStamp } from "../../domains/environments/stamp/store";
+import { MetaService } from "../../domains/meta/services/meta-service";
 import {
   giveRole,
   partOf,
@@ -72,6 +78,7 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { _resetEnvCache } from "../../shared/lib/env";
+import { consoleLogger } from "../../shared/types";
 import { loadCliEnvironment } from "../environment";
 import {
   databaseIn,
@@ -526,6 +533,65 @@ describe.each(getConfiguredTestDialects())(
         { title: "Spring menu", state: "featured" },
         { title: "Summer", state: null },
       ]);
+    });
+
+    it("names the environment its database is stamped with, HELD where its settings disagree", async () => {
+      await install(dialect);
+      await choose("ada");
+      // The stamp the boot wrote, or a staging one where it wrote none.
+      const adapter = await ownConnection(dialect);
+      let stamped: SiteEnvironment;
+      try {
+        const found = await writeFirstStamp(
+          new MetaService(adapter, consoleLogger),
+          {
+            environment: "staging",
+            environmentSource: "config",
+            siteId: null,
+            stampedAt: "2026-12-01T00:00:00.000Z",
+            stampedBy: "start",
+            hostProject: null,
+            storageFingerprint: null,
+            databaseFingerprint: null,
+            adoptedFrom: null,
+          }
+        );
+        if (found.kind !== "present" || found.record.stamp === null) {
+          throw new Error("no stamp stored");
+        }
+        stamped = found.record.stamp.environment;
+      } finally {
+        await adapter.disconnect();
+      }
+      const other: SiteEnvironment =
+        stamped === "staging" ? "production" : "staging";
+      const line = `● ${stamped.toUpperCase()} · this database's environment stamp`;
+
+      vi.stubEnv("NEXTLY_ENV", stamped);
+      const agrees = await nextly(
+        ["fixture-posts", "list", "--json"],
+        operations
+      );
+      expect(agrees.code, agrees.out).toBe(0);
+      expect(agrees.out.split("\n")).toContain(line);
+      expect(agrees.document).toMatchObject({
+        environment: stamped,
+        held: false,
+      });
+
+      vi.stubEnv("NEXTLY_ENV", other);
+      const differs = await nextly(
+        ["fixture-posts", "list", "--json"],
+        operations
+      );
+      expect(differs.code, differs.out).toBe(0);
+      expect(differs.out.split("\n")).toContain(
+        `● ${stamped.toUpperCase()} HELD · this database's environment stamp`
+      );
+      expect(differs.document).toMatchObject({
+        environment: stamped,
+        held: true,
+      });
     });
 
     it("answers a dry run with the plan, writing nothing from its first connection to its last", async () => {

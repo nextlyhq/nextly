@@ -24,7 +24,6 @@ import * as React from "react";
 
 import { FieldRow } from "../field-row";
 
-import { SegmentedChoice } from "./content-controls";
 import type { ContentServices } from "./content-services";
 import { pickedFormOf, type PickedForm } from "./form-picked";
 
@@ -111,38 +110,28 @@ export function AfterSendingControl({
     option === "form" ? ownSettingWords(own) : CHOICE_WORDS[option];
   return (
     <div className="nx-form-after" data-content-control="after-sending">
-      {/* Its own name, not the section's title again right above it; a
-          choice, so beside it as every choice is. */}
+      {/* Its own name, not the section's title again right above it. A
+          menu beside it, whether two choices or a picked form's three: the
+          choices' words don't fit side by side beside a label in the panel
+          at its default width, where buttons wrapped "Show a message" onto
+          two lines and cut it. */}
       <FieldRow label="Then" labelId={`${id}-label`}>
-        {picked === undefined ? (
-          <SegmentedChoice
-            id={id}
-            labelledBy={`${id}-label`}
-            options={options}
-            labels={options.map(words)}
-            value={chosen}
-            disabled={disabled("afterSending")}
-            onChoose={next => onCommit("afterSending", next)}
-          />
-        ) : (
-          // Three choices, one of them long: a menu.
-          <Select
-            value={chosen}
-            disabled={disabled("afterSending")}
-            onValueChange={next => onCommit("afterSending", next)}
-          >
-            <SelectTrigger id={id} aria-labelledby={`${id}-label`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {options.map(option => (
-                <SelectItem key={option} value={option}>
-                  {words(option)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
+        <Select
+          value={chosen}
+          disabled={disabled("afterSending")}
+          onValueChange={next => onCommit("afterSending", next)}
+        >
+          <SelectTrigger id={id} aria-labelledby={`${id}-label`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {options.map(option => (
+              <SelectItem key={option} value={option}>
+                {words(option)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </FieldRow>
       {chosen === "message" ? message : null}
       {chosen === "page" ? page : null}

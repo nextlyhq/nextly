@@ -49,7 +49,7 @@
   ],
   "nextly": {
     "format": 1,
-    "core": ">=0.0.2-alpha.88",
+    "core": ">=0.0.2-alpha.89",
     "databases": [
       "postgresql",
       "mysql",
@@ -116,9 +116,14 @@
         {
           "path": "fonts",
           "place": "standalone"
+        },
+        {
+          "path": "settings",
+          "place": "standalone"
         }
       ],
       "main": "overview",
+      "settings": "settings",
       "icon": "Layout",
       "tint": "violet"
     }

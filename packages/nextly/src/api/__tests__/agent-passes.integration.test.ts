@@ -96,6 +96,7 @@ import {
   PROTOCOL_VERSION_HEADER,
 } from "../command-door/discovery/protocol";
 import { siteActorFor } from "../command-door/site-actor";
+import { commandDoorSiteReads } from "../command-door/site-state";
 import { createCommandDoor } from "../command-door/route";
 
 const SITE = "http://localhost";
@@ -356,6 +357,10 @@ for (const dialect of getConfiguredTestDialects()) {
           }),
           operations: () => Promise.resolve(list),
           actorFor: siteActorFor(t.adapter),
+          // The site's own run record, as the live door is handed it.
+          runs: () => t.getService("dataRuns"),
+          // The site's environment, held state and schema version, as the live door reads them.
+          siteState: commandDoorSiteReads,
           phoneSignInAllowed: () => true,
         })
       );
