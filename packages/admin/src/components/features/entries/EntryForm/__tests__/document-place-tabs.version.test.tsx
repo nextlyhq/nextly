@@ -89,6 +89,8 @@ const drawn = vi.hoisted(() => ({
         values: Readonly<Record<string, unknown>> | null;
         field: { value: unknown; writable: boolean } | null;
         wrote: boolean | undefined;
+        /** The document's text fields, as `useDocumentFieldsOfType` finds them. */
+        textFields: { path: string; value: unknown }[] | null;
       }
     | undefined,
 }));
@@ -214,7 +216,11 @@ vi.mock(
   })
 );
 
-import { useDocumentField, useDocumentValues } from "../document-values";
+import {
+  useDocumentField,
+  useDocumentFieldsOfType,
+  useDocumentValues,
+} from "../document-values";
 import { EntryForm } from "../EntryForm";
 
 function Providers({ children }: { children: ReactNode }): ReactElement {
@@ -259,7 +265,12 @@ registerComponent(SEO_TAB, ((props: Record<string, unknown>) => {
   // them: what they answer here is what the tab is told the document holds.
   const values = useDocumentValues(["seo"]);
   const field = useDocumentField("seo");
+  const textFieldsOf = useDocumentFieldsOfType("text");
   drawn.seoHooks = {
+    textFields:
+      textFieldsOf === null
+        ? null
+        : textFieldsOf().map(({ path, value }) => ({ path, value })),
     values,
     field:
       field === null ? null : { value: field.value, writable: field.writable },
@@ -483,6 +494,18 @@ describe("the place tabs on a past version of a document", () => {
       screen.getByTestId("seo-tab").click();
     });
     expect(drawn.seoHooks?.wrote).toBe(false);
+  });
+
+  it("finds the version's fields of a type, among the document's own declarations", () => {
+    renderOnVersion();
+
+    // Every text field the document declares, holding what the version
+    // stored: the version's form knows the fields, not only their values.
+    expect(drawn.seoHooks?.textFields).toEqual([
+      { path: "title", value: "Old title" },
+      { path: "seo", value: "Old seo" },
+      { path: "body", value: "Old body" },
+    ]);
   });
 
   it("tells a tab while the version is still being read", () => {

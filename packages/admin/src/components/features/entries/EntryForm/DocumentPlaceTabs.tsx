@@ -30,6 +30,7 @@
  *
  * @module components/entries/EntryForm/DocumentPlaceTabs
  */
+import type { FieldConfig } from "nextly/config";
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useForm, type FieldValues, type UseFormReturn } from "react-hook-form";
 
@@ -141,6 +142,9 @@ type PastVersionDocumentTab = Extract<
  * version's values, its content held, so the document hooks a tab calls
  * (`useDocumentValues`, `useDocumentField`) answer with the version and
  * write nothing, never with the live form the editor's own content edits.
+ * It is told the document's own field declarations and whether the document
+ * is translated, as the live form's source is, so a tab finding the fields
+ * of a type (`useDocumentFieldsOfType`) finds the version's.
  * The panel is also wrapped in the version's own locale, as the content
  * view is, so a tab's preview describes the version's language rather than
  * the live editor's. Made whatever the editor shows, as hooks must be;
@@ -148,7 +152,9 @@ type PastVersionDocumentTab = Extract<
  */
 function usePastVersionFrame(
   values: Readonly<Record<string, unknown>> | undefined,
-  versionLocale: string | null
+  versionLocale: string | null,
+  documentFields: readonly FieldConfig[],
+  localized: boolean
 ): (panel: ReactNode) => ReactNode {
   const form = useForm<Record<string, unknown>>({
     values: { ...(values ?? {}) },
@@ -169,12 +175,25 @@ function usePastVersionFrame(
               )
         }
       >
-        <DocumentFormSource form={form} contentHeld>
+        <DocumentFormSource
+          form={form}
+          contentHeld
+          fields={documentFields}
+          localized={localized}
+        >
           {panel}
         </DocumentFormSource>
       </EntryLocaleProvider>
     ),
-    [form, versionLocale, outerLocale, defaultLocale, getLocale]
+    [
+      form,
+      versionLocale,
+      outerLocale,
+      defaultLocale,
+      getLocale,
+      documentFields,
+      localized,
+    ]
   );
 }
 
@@ -307,6 +326,8 @@ export function DocumentPlaceTabs({
   form,
   documentLock,
   fieldNames,
+  documentFields,
+  localized,
   viewingPastVersion,
   versionValues,
   versionChanges,
@@ -323,6 +344,13 @@ export function DocumentPlaceTabs({
    * edits fields of the document is drawn.
    */
   fieldNames: readonly string[];
+  /**
+   * The document's own field declarations, as its live form's source is
+   * told them: a past version's tabs find its fields of a type among these.
+   */
+  documentFields: readonly FieldConfig[];
+  /** Whether the document is translated, as its live form's source says. */
+  localized: boolean;
   /**
    * Whether a past version is on screen: then the tabs show, each told the
    * version's values rather than the live form, and each carrying its own
@@ -374,7 +402,9 @@ export function DocumentPlaceTabs({
   const versionFailed = viewing !== null && viewing.error !== null;
   const pastVersionFrame = usePastVersionFrame(
     versionValues,
-    viewing?.locale ?? null
+    viewing?.locale ?? null,
+    documentFields,
+    localized
   );
   const tabProps = useMemo(
     () =>

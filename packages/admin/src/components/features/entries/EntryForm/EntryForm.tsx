@@ -1870,6 +1870,11 @@ export function EntryForm({
                                       form={form}
                                       documentLock={pluginLock}
                                       fieldNames={fieldNames}
+                                      // A past version's tabs find its fields
+                                      // among the same declarations the live
+                                      // form's source holds.
+                                      documentFields={allFields}
+                                      localized={collection.localized === true}
                                       viewingPastVersion={
                                         viewingVersion !== null
                                       }

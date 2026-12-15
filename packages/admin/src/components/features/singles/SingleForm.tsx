@@ -2163,6 +2163,11 @@ export function SingleForm({
                                       removedFromCode,
                                     })}
                                     fieldNames={fieldNames}
+                                    // A past version's tabs find its fields
+                                    // among the same declarations the live
+                                    // form's source holds.
+                                    documentFields={allFields}
+                                    localized={schema.localized === true}
                                     viewingPastVersion={viewingVersion !== null}
                                     // A tab shown on a past version reads the
                                     // version's values, not the live form's.

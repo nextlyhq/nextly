@@ -15,6 +15,7 @@ import type { AdminContributionsMeta } from "nextly/config";
 import { useDocumentHistory } from "@admin/components/features/versions/document-history-context";
 import type { ViewedVersion } from "@admin/components/features/versions/document-history-context";
 import { useDocumentLocale } from "@admin/components/features/entries/EntryForm/EntryFormContext";
+import { useDocumentFieldsOfType } from "@admin/components/features/entries/EntryForm/document-values";
 import {
   registerComponent,
   unregisterComponent,
@@ -94,8 +95,16 @@ const SEO = "@acme/seo/admin#SingleSeoTab";
 /** The language the tab's panel is drawn in, as the panel itself reads it. */
 function LocaleSeoTab(props: DocumentTabProps): JSX.Element {
   const locale = useDocumentLocale();
+  const textFieldsOf = useDocumentFieldsOfType("text");
   return "pastVersion" in props ? (
-    <p data-testid="tab-locale">{locale === null ? "none" : locale.code}</p>
+    <>
+      <p data-testid="tab-locale">{locale === null ? "none" : locale.code}</p>
+      {/* The version's text fields, as the tab finds them: each one's path,
+          value and whether it keeps a value per language. */}
+      <p data-testid="tab-text-fields">
+        {JSON.stringify(textFieldsOf?.() ?? null)}
+      </p>
+    </>
   ) : (
     <></>
   );
@@ -170,5 +179,37 @@ describe("a plugin's tab panel on a past version", () => {
     await user.click(screen.getByRole("tab", { name: "SEO" }));
 
     expect(screen.getByTestId("tab-locale")).toHaveTextContent("es");
+  });
+
+  it("finds the version's fields of a type, each per language as the translated Single keeps it", async () => {
+    viewed.current = {
+      versionNo: 3,
+      snapshot: { title: "Old home", heroTitle: "as it was" },
+      locale: "es",
+      withheld: [],
+      isLoading: false,
+      error: null,
+      scope: { kind: "single", slug: "homepage", documentId: "s1" },
+      comparedWith: { kind: "first" },
+      about: null,
+    };
+    const user = userEvent.setup();
+    render(
+      <SingleForm
+        schema={schema}
+        document={single}
+        onSubmit={vi.fn()}
+        locale="en"
+      />
+    );
+
+    await user.click(screen.getByRole("tab", { name: "SEO" }));
+
+    expect(
+      JSON.parse(screen.getByTestId("tab-text-fields").textContent ?? "null")
+    ).toEqual([
+      { path: "title", value: "Old home", perLanguage: true },
+      { path: "heroTitle", value: "as it was", perLanguage: true },
+    ]);
   });
 });
