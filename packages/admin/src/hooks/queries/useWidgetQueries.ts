@@ -778,7 +778,7 @@ function asList({
   if (!rows.every(isObject)) return undefined;
   const described = asResultFields(fields);
   // The list's whole count travels with its rows, so a card says the number the server counted
-  // (a list's "View all (N)", the Content card's subtitle). Kept only as a count can be: a whole
+  // (a list's "View all (N)", a subtitle naming each kind). Kept only as a count can be: a whole
   // number of at least zero; anything else is left out, and a card falls back to saying more
   // exist as a floor. How it divides by kind is kept by the same rule, each part a count, or
   // left out whole.

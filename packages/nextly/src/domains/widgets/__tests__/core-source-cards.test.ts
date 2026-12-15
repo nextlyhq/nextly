@@ -16,7 +16,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetWidgetRegistries } from "../../../di/registrations/register-widgets";
 import * as loggerModule from "../../../observability/logger";
 import type { ReadCaller } from "../../../services/dashboard/readable-resources";
-import { contentTableWidget } from "../core-widgets/content-table";
 import { continueWidget } from "../core-widgets/continue";
 import { teamWidget } from "../core-widgets/team";
 import { teamActivityWidget } from "../core-widgets/team-activity";
@@ -30,7 +29,6 @@ import type { WidgetResult } from "../result";
 import { clearSources } from "../sources";
 import {
   ACTIVITY_SOURCE_ID,
-  CONTENT_SOURCE_ID,
   CONTINUE_SOURCE_ID,
   RELEASES_SOURCE_ID,
   TEAM_PEOPLE_SOURCE_ID,
@@ -55,7 +53,6 @@ function standInSources(): void {
   clearSources();
   clearSystemResolvers();
   for (const id of [
-    CONTENT_SOURCE_ID,
     TEAM_PEOPLE_SOURCE_ID,
     CONTINUE_SOURCE_ID,
     RELEASES_SOURCE_ID,
@@ -106,7 +103,6 @@ const KEY: ReadCaller = {
 const FIVE_ROWS = { w: 6, h: 5, tier: "medium" } as const;
 
 const CARDS = [
-  contentTableWidget,
   teamWidget,
   continueWidget,
   upcomingReleasesWidget,
@@ -122,13 +118,11 @@ describe("core's cards answered by a system source", () => {
   );
 
   it("each asks its source as the caller its services were bound for", async () => {
-    await loadCard(contentTableWidget, {}, KEY, { size: FIVE_ROWS });
     await loadCard(teamWidget, {}, KEY, { size: FIVE_ROWS });
     await loadCard(continueWidget, {}, KEY, { size: FIVE_ROWS });
     await loadCard(upcomingReleasesWidget, {}, KEY, { size: FIVE_ROWS });
     await loadCard(teamActivityWidget, {}, KEY, { size: FIVE_ROWS });
     expect(asked.map(each => each.query.source)).toEqual([
-      CONTENT_SOURCE_ID,
       TEAM_PEOPLE_SOURCE_ID,
       CONTINUE_SOURCE_ID,
       RELEASES_SOURCE_ID,
@@ -141,12 +135,7 @@ describe("core's cards answered by a system source", () => {
 
 describe("the rows each list card asks for", () => {
   /** Core's list cards answered by a system source: each offers a "Number of entries". */
-  const LISTS = [
-    contentTableWidget,
-    continueWidget,
-    upcomingReleasesWidget,
-    teamActivityWidget,
-  ];
+  const LISTS = [continueWidget, upcomingReleasesWidget, teamActivityWidget];
 
   it("are its number of entries, and one more", async () => {
     await loadCard(continueWidget, { limit: 3 }, KEY, { size: FIVE_ROWS });
@@ -287,9 +276,9 @@ describe("what each card makes of its answer", () => {
   });
 
   it("refuses an answer of another op, as the batch refuses one", async () => {
-    answers[CONTENT_SOURCE_ID] = { op: "count", total: 3 };
+    answers[CONTINUE_SOURCE_ID] = { op: "count", total: 3 };
     await expect(
-      loadCard(contentTableWidget, {}, KEY, { size: FIVE_ROWS })
+      loadCard(continueWidget, {}, KEY, { size: FIVE_ROWS })
     ).rejects.toThrow();
   });
 });
@@ -307,12 +296,6 @@ describe("as core publishes them", () => {
         published?.visibleWhen,
       ];
     };
-    expect(offered("core/content-table")).toEqual([
-      "core/content-table",
-      true,
-      "conditional",
-      "content:present",
-    ]);
     expect(offered("core/continue")).toEqual([
       "core/continue",
       true,

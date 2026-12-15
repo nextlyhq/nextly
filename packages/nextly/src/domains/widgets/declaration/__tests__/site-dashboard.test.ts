@@ -710,8 +710,8 @@ describe("the default the site config asks for", () => {
     expect(placed).not.toContain("form-builder/new-submissions");
     // The control: the rest of the default resolved, in order around the missing card.
     expect(placed.slice(-3)).toEqual([
+      "core/upcoming-releases",
       "core/continue",
-      "core/content-table",
       "core/team-activity",
     ]);
   });
@@ -731,6 +731,25 @@ describe("the default the site config asks for", () => {
     expect(message).toContain(
       'the site config, widget "core/team": defaultLayout optional must be true or false, got "yes"'
     );
+  });
+
+  it("refuses the Content card in defaultLayout, as an id no widget declares", () => {
+    // Core no longer has the card, and keeps no alias or note for it: a site
+    // default naming it is refused as any id nothing declares is.
+    const message = refusal(() =>
+      resetWidgetRegistries([], {
+        defaultLayout: [{ widget: "core/content-table" }],
+      })
+    );
+    expect(message).toContain(
+      'the site config, widget "core/content-table": defaultLayout names "core/content-table", which no widget declares'
+    );
+    // The control: Continue, a card core still has, is accepted in its place.
+    expect(() =>
+      resetWidgetRegistries([], {
+        defaultLayout: [{ widget: "core/continue" }],
+      })
+    ).not.toThrow();
   });
 
   it("still checks an optional card's size when its widget is installed", () => {
@@ -762,8 +781,8 @@ describe("a list with an empty slot", () => {
   it("is refused in each list of the site config, naming the list", () => {
     const message = refusal(() =>
       resetWidgetRegistries([shop], {
-        hide: holed(3, { 0: "core/team", 2: "core/content-table" }),
-        defaultLayout: holed(3, { 0: "core/content-table", 2: "core/team" }),
+        hide: holed(3, { 0: "core/team", 2: "core/continue" }),
+        defaultLayout: holed(3, { 0: "core/continue", 2: "core/team" }),
         widgets: holed(2, { 0: { ...revenue, id: "site/revenue" } }),
       })
     );

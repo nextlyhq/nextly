@@ -1,12 +1,11 @@
 /**
- * Recent entries, Over time and the Content table in a browser, each placed by the test through
- * the layout, the first two set to posts.
+ * Recent entries and Over time in a browser, each placed by the test through the layout and set
+ * to posts.
  *
  * Recent entries: a row opens its entry, and "View all (N)", drawn while the collection holds
- * more than the card draws, opens the collection's list holding the card's rows. Over time: its Date range, the card's one quick setting, is on the card's header
- * at each reference width, and choosing a range redraws the card over it. Content: one table of
- * the collections and Singles the reader may see, a collection's + opening a new entry and its
- * Drafts opening its list under the Draft filter they were counted by.
+ * more than the card draws, opens the collection's list holding the card's rows. Over time: its
+ * Date range, the card's one quick setting, is on the card's header at each reference width, and
+ * choosing a range redraws the card over it.
  */
 import { expect, type Page } from "@playwright/test";
 
@@ -99,54 +98,6 @@ test("a Recent entries row opens its entry, and View all (N) opens the collectio
   await expect(page).toHaveURL(/\/admin\/collections\/posts\?sort=-updatedAt/);
   await expect(
     page.getByText(title, { exact: false }).filter({ visible: true }).first()
-  ).toBeVisible();
-});
-
-test("the Content table draws its columns, and a row's + and Drafts open the posts it counts", async ({
-  page,
-}) => {
-  // A draft saved now: posts is then the most recently saved, so its row is drawn first, and it
-  // holds at least one draft to link to.
-  const stamp = Date.now().toString(36);
-  await ok(
-    await page.request.post(`${API}/collections/posts/entries`, {
-      data: {
-        title: `Content e2e ${stamp}`,
-        slug: `content-e2e-${stamp}`,
-        status: "draft",
-      },
-    })
-  );
-  await gotoAdmin(page, "/");
-  await place(page, "core/content-table", {});
-  await gotoAdmin(page, "/");
-
-  const card = page.getByTestId("widget-cell-core/content-table");
-  const table = card.getByTestId("content-table");
-  // Placed at its widest, the card is large and draws its rows as a table.
-  await expect(table.getByRole("columnheader")).toHaveText([
-    "Name",
-    "Entries",
-    "Drafts",
-    "Updated",
-    "Actions",
-  ]);
-  await expect(
-    table.getByRole("link", { name: "Posts", exact: true })
-  ).toHaveAttribute("href", /\/admin\/collections\/posts$/);
-
-  await table.getByRole("link", { name: "New entry in Posts" }).click();
-  await expect(page).toHaveURL(/\/admin\/collections\/posts\/create$/);
-
-  await gotoAdmin(page, "/");
-  await card.getByRole("link", { name: /drafts in Posts$/ }).click();
-  await expect(page).toHaveURL(/\/admin\/collections\/posts\?status=draft$/);
-  // The filtered list holds the draft the card counted.
-  await expect(
-    page
-      .getByText(`Content e2e ${stamp}`, { exact: false })
-      .filter({ visible: true })
-      .first()
   ).toBeVisible();
 });
 

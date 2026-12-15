@@ -265,7 +265,7 @@ async function resolveTeamPeople(
 }
 
 /**
- * Answer the Content card: the rows of the Content table this reader may see, at most the
+ * Answer the content source: the rows of the Content table this reader may see, at most the
  * query's limit, and how many rows it could show in all.
  */
 async function resolveContent(

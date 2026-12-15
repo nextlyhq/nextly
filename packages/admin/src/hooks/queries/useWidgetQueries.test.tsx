@@ -740,7 +740,7 @@ describe("useWidgetQueries", () => {
      * boundary.
      */
     /*
-     * 🔴 The same loss one property over: the Content card's subtitle reads how the list's total
+     * 🔴 The same loss one property over: a card's subtitle may read how the list's total
      * divides by kind, and a renderer test hands that straight to the card without crossing this
      * boundary.
      */

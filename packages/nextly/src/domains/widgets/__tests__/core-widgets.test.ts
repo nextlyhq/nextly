@@ -186,12 +186,18 @@ describe("core widget definitions", () => {
     expect(ids).not.toContain("core/onboarding-checklist");
   });
 
-  it("offers the Content card only while there is a collection or a Single to list", () => {
-    // One card for both: a reader with Singles and no collections still has
-    // something it lists, which `collections:present` alone would hide.
-    const content = card("core/content-table");
-    expect(content.lifecycle).toBe("conditional");
-    expect(content.visibleWhen).toBe("content:present");
+  it("no longer declares the Content card, whose list the Content menu holds", () => {
+    // Removed outright: no core id, no widget and no place in core's default
+    // names it, and nothing stands in for it.
+    expect(getWidget("core/content-table")).toBeUndefined();
+    expect(CORE_WIDGET_IDS).not.toContain("core/content-table");
+    expect(CORE_DEFAULT_LAYOUT.map(card => card.widget)).not.toContain(
+      "core/content-table"
+    );
+    // The control: Continue, which keeps the dashboard's place for the
+    // person's own work, is declared, so the absence above is the card's.
+    expect(getWidget("core/continue")).toBeDefined();
+    expect(CORE_WIDGET_IDS).toContain("core/continue");
   });
 
   it("offers Upcoming releases on what it needs", () => {
@@ -213,8 +219,8 @@ describe("core widget definitions", () => {
     expect(CORE_DEFAULT_LAYOUT.map(card => card.widget)).not.toContain(
       "core/content"
     );
-    // The control: the table is declared, so the absence above is the old id's.
-    expect(CORE_WIDGET_IDS).toContain("core/content-table");
+    // The control: Continue is declared, so the absence above is the old id's.
+    expect(CORE_WIDGET_IDS).toContain("core/continue");
   });
 
   it("offers Continue and Team activity only while there is a collection or a Single to read", () => {
@@ -246,7 +252,6 @@ describe("core widget definitions", () => {
       .filter(w => w.lifecycle === "conditional")
       .map(w => w.id);
     expect(conditional).toEqual([
-      "core/content-table",
       "core/continue",
       "core/upcoming-releases",
       "core/team-activity",
@@ -304,7 +309,6 @@ describe("the list cards' Number of entries", () => {
     "core/continue",
     "core/team-activity",
     "core/upcoming-releases",
-    "core/content-table",
   ])("%s offers five rows to start, from one to twenty", id => {
     expect(card(id).settings?.find(s => s.name === "limit")).toMatchObject({
       type: "number",
@@ -363,19 +367,6 @@ describe("a new card's defaults, before its reader touches a setting", () => {
         setting => setting.name === "tab"
       )?.section
     ).toBe("data");
-  });
-});
-
-describe("the content card", () => {
-  it("is the table, drawn by its own component from what its load reads", () => {
-    // How many rows its load asks is `core-source-cards.test.ts`'s to show.
-    expect(card("core/content-table")).toMatchObject({
-      archetype: "custom",
-      component: "core#ContentTable",
-    });
-    // Answered from core's declaration, so it is published with no query.
-    expect(keptByCore("core/content-table")).toBe(true);
-    expect(card("core/content-table")).not.toHaveProperty("query");
   });
 });
 
@@ -454,14 +445,13 @@ describe("the team card's description", () => {
 
 describe("the default dashboard", () => {
   // The cards on it, in grid order, each at its size in grid units: [id, w, h]. Twelve columns to
-  // a row: the onboarding card; Needs attention beside Upcoming releases; Continue beside
-  // Content; New form submissions, the form-builder plugin's, beside Team activity.
+  // a row: the onboarding card beside Needs attention; Upcoming releases beside Continue; New
+  // form submissions, the form-builder plugin's, beside Team activity.
   const DEFAULT = [
     ["core/setup", 6, 4],
     ["core/needs-attention", 6, 4],
     ["core/upcoming-releases", 6, 4],
     ["core/continue", 6, 4],
-    ["core/content-table", 6, 4],
     ["form-builder/new-submissions", 6, 4],
     ["core/team-activity", 6, 4],
   ] as const;
@@ -476,7 +466,6 @@ describe("the default dashboard", () => {
     // default.
     ["core/continue", [6, 5], [4, 4], [12, 8]],
     ["core/team-activity", [6, 5], [4, 4], [12, 8]],
-    ["core/content-table", [12, 4], [6, 3], [12, 6]],
     // Up to the full row, so the dashboard may widen it to 12 when it shows alone in its row.
     ["core/upcoming-releases", [4, 4], [4, 4], [12, 8]],
   ] as const;
@@ -491,7 +480,6 @@ describe("the default dashboard", () => {
       { widget: "core/needs-attention", w: 6, h: 4 },
       { widget: "core/upcoming-releases", w: 6, h: 4 },
       { widget: "core/continue", w: 6, h: 4 },
-      { widget: "core/content-table", w: 6, h: 4 },
       { widget: "form-builder/new-submissions", w: 6, h: 4, optional: true },
       { widget: "core/team-activity", w: 6, h: 4 },
     ]);
@@ -582,8 +570,8 @@ describe("the default dashboard", () => {
       "core/upcoming-releases",
       FORM_SUBMISSIONS,
     ];
-    // The control: the default as written is the agreed four rows.
-    expect(rowWidths(CORE_DEFAULT_LAYOUT)).toEqual([12, 12, 12, 6]);
+    // The control: the default as written is the agreed three full rows.
+    expect(rowWidths(CORE_DEFAULT_LAYOUT)).toEqual([12, 12, 12]);
     for (let mask = 0; mask < 1 << mayBeLeftOut.length; mask += 1) {
       const out = new Set(mayBeLeftOut.filter((_, bit) => mask & (1 << bit)));
       const rows = rowWidths(
@@ -605,7 +593,6 @@ describe("the default dashboard", () => {
       "core/needs-attention",
       "core/upcoming-releases",
       "core/continue",
-      "core/content-table",
       "core/team-activity",
       // Offered from the add panel only; System health to super-admins alone.
       "core/count",

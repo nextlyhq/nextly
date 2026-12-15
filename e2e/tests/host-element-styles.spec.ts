@@ -22,13 +22,54 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { defaultSizeOf } from "./support/dashboard-sizes";
 import { LOCK } from "./support/locks";
+import { ok } from "./support/releases-api";
 import { test } from "./support/test";
 import { canvasFrame } from "./support/canvas-frame";
 
-// The canvas test writes the homepage's layout, which other specs share; see
+// The canvas test writes the homepage's layout, and the dashboard test places a
+// card on the reader's dashboard, both shared with other specs; see
 // support/locks.ts. A lock holds for the whole file.
-test.describe.configure({ lock: [LOCK.homepage] });
+test.describe.configure({ lock: [LOCK.homepage, LOCK.dashboard] });
+
+/** The card whose header line the paragraph is read from. */
+const SUBTITLED_CARD = "core/count";
+
+/**
+ * Put a Count card for posts on the reader's dashboard, replacing any other
+ * Count card. A card set to a collection is titled by it, with its widget's name
+ * on the line beneath, so its header draws that paragraph whatever its data
+ * holds: on every dashboard, in both reads, the same element.
+ */
+async function placeSubtitledCard(page: Page): Promise<void> {
+  const layout = await ok<{
+    version: number;
+    scope: string;
+    placements: Array<{ widgetId: string }>;
+  }>(await page.request.get("/admin/api/dashboard/layout"));
+  const others = layout.placements.filter(
+    placement => placement.widgetId !== SUBTITLED_CARD
+  );
+  await ok(
+    await page.request.put("/admin/api/dashboard/layout", {
+      data: {
+        placements: [
+          {
+            id: "e2e-host-styles-count",
+            widgetId: SUBTITLED_CARD,
+            ...(await defaultSizeOf(page, SUBTITLED_CARD)),
+            removed: false,
+            config: { collection: "posts" },
+          },
+          ...others,
+        ],
+        version: layout.version,
+        scope: layout.scope,
+      },
+    })
+  );
+}
 
 /**
  * Rules a site's own stylesheet commonly carries, written to differ from the
@@ -109,14 +150,15 @@ async function dashboardStyles(page: Page): Promise<Styles> {
   const main = page.locator("#nextly-main-content:visible");
   const styles: Styles = {
     heading: await stylesOf(main.getByRole("heading", { level: 1 })),
-    // The Content card's summary line: a card on every dashboard, and the
-    // same element in both reads. The first paragraph on the page is not:
-    // another spec finishing a setup step takes the setup card's away.
+    // The placed Count card's header line, the widget's name beneath the
+    // collection it counts: the same element in both reads. The first
+    // paragraph on the page is not: another spec finishing a setup step takes
+    // the setup card's away. A missing line fails the read rather than leaving
+    // the paragraph uncompared.
     paragraph: await stylesOf(
       main
-        .getByRole("region", { name: "Content", exact: true })
-        .locator("p")
-        .first()
+        .getByTestId(`widget-cell-${SUBTITLED_CARD}`)
+        .getByTestId("widget-card-subtitle")
     ),
     button: await stylesOf(
       page.getByRole("button", { name: "Customize dashboard" })
@@ -136,6 +178,8 @@ test("the admin's dashboard looks the same in a site that styles bare elements",
   page,
 }) => {
   // The admin with no site rule in the document: what it should look like.
+  await gotoAdmin(page, "");
+  await placeSubtitledCard(page);
   await gotoAdmin(page, "");
   const alone = await dashboardStyles(page);
 

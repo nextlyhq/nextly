@@ -40,7 +40,7 @@ export const TEAM_SOURCE_ID = "system:team";
  */
 export const TEAM_PEOPLE_SOURCE_ID = "system:team-people";
 
-/** The Content card's collections, each with its entries and how many are drafts. */
+/** The collections and Singles a reader may see, each with its entries and how many are drafts. */
 export const CONTENT_SOURCE_ID = "system:content";
 
 /**

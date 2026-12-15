@@ -248,22 +248,16 @@ async function clickLink(page: Page, href: string): Promise<void> {
 }
 
 /**
- * The first collection's list the dashboard links to (`/admin/collections/<slug>`), whichever the
- * Content card happens to list first: which collections it lists depends on what the site has
- * seeded and edited last, so no one slug is certain to be among them.
+ * Where the rail's Content link goes from the dashboard: a page away from it that every reader
+ * with content has, whatever the site seeded. Read from the rail's own link, which is in the page
+ * at every width (hidden on a phone, behind the drawer), so following it is an in-app visit.
  */
-async function firstCollectionLink(page: Page): Promise<string> {
+async function contentLink(page: Page): Promise<string> {
   return page.evaluate(() => {
-    const link = [
-      ...document.querySelectorAll<HTMLAnchorElement>(
-        'main a[href^="/admin/collections/"]'
-      ),
-    ].find(anchor =>
-      /^\/admin\/collections\/[^/]+$/.test(anchor.getAttribute("href") ?? "")
-    );
-    const href = link?.getAttribute("href");
-    if (!href)
-      throw new Error("no link to a collection's list on the dashboard");
+    const href = document
+      .querySelector<HTMLAnchorElement>('a[aria-label="Content"]')
+      ?.getAttribute("href");
+    if (!href) throw new Error("no Content link in the rail");
     return href;
   });
 }
@@ -357,9 +351,9 @@ for (const site of SITES) {
         await gotoAdmin(page, "/");
         await waitForSettled(page);
         // Away and back within the session: the arrangement and the answers are cached.
-        const collection = await firstCollectionLink(page);
-        await followLink(page, collection);
-        await page.waitForURL(url => url.pathname === collection);
+        const content = await contentLink(page);
+        await followLink(page, content);
+        await page.waitForURL(url => url.pathname === content);
         await forgetShifts(page);
         await followLink(page, "/admin");
         await page.waitForURL(/\/admin\/?$/);
