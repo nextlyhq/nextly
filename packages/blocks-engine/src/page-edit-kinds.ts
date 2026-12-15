@@ -37,6 +37,7 @@
 import type { BlockDocument, BlockNode } from "./document";
 import { COMPONENT_INSTANCE_TYPE } from "./document";
 import { isTokenRef } from "./document-styles";
+import { sameValueInAnyKeyOrder } from "./ops-values";
 import { isPlainRecord } from "./plain-record";
 import { getStyleProperty } from "./style/catalog";
 import type { StyleGroup } from "./style/catalog-types";
@@ -183,22 +184,12 @@ function copyIndex(documents: readonly BlockDocument[]): ReadonlySet<string> {
   return keys;
 }
 
-/** Deep equality of stored values, with an absent key equal to `undefined`. */
-function same(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((item, index) => same(item, b[index]))
-    );
-  }
-  if (!isPlainRecord(a) || !isPlainRecord(b)) return false;
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  for (const key of keys) if (!same(a[key], b[key])) return false;
-  return true;
-}
+/**
+ * Whether two stored values hold the same data, whatever order their keys
+ * were written in: a database's JSON column reorders keys, so a page sent back
+ * untouched must not read as changed.
+ */
+const same = sameValueInAnyKeyOrder;
 
 function kindsAgainst(
   written: BlockDocument | null,
@@ -209,27 +200,39 @@ function kindsAgainst(
   const kinds = new Set<PageEditKind>();
   const before = placements(baseline?.nodes ?? []);
   const after = placements(written?.nodes ?? []);
-  // A block the write copies whole, and everything inside it, asks only for
-  // the placing.
-  const copied = new Set<string>();
-  for (const [id, { node, at }] of after) {
-    const old = before.get(id);
-    if (old === undefined) {
-      kinds.add("structure");
-      if (copies.has(copyKey(node))) {
-        for (const inner of placements([node]).keys()) copied.add(inner);
-      }
-      continue;
-    }
-    if (old.at !== at) kinds.add("structure");
-  }
-  for (const id of before.keys()) if (!after.has(id)) kinds.add("structure");
+  const copied = placementKinds(before, after, copies, kinds);
   for (const [id, { node }] of after) {
     if (copied.has(id)) continue;
     nodeKinds(before.get(id)?.node, node, definitions, kinds);
   }
   documentKinds(baseline, written, kinds);
   return kinds;
+}
+
+/**
+ * Into `kinds`, a structure change for every block added, removed or moved;
+ * answers the ids of the blocks a write copies whole, and everything inside
+ * them, which ask only for the placing.
+ */
+function placementKinds(
+  before: ReadonlyMap<string, Placed>,
+  after: ReadonlyMap<string, Placed>,
+  copies: ReadonlySet<string>,
+  kinds: Set<PageEditKind>
+): Set<string> {
+  const copied = new Set<string>();
+  for (const [id, { node, at }] of after) {
+    const old = before.get(id);
+    if (old !== undefined) {
+      if (old.at !== at) kinds.add("structure");
+      continue;
+    }
+    kinds.add("structure");
+    if (!copies.has(copyKey(node))) continue;
+    for (const inner of placements([node]).keys()) copied.add(inner);
+  }
+  for (const id of before.keys()) if (!after.has(id)) kinds.add("structure");
+  return copied;
 }
 
 /** Every kind: the answer for a change nothing here recognises. */
@@ -243,22 +246,32 @@ function documentKinds(
   after: BlockDocument | null,
   kinds: Set<PageEditKind>
 ): void {
-  if (before !== null && after !== null) {
-    if (before.formatVersion !== after.formatVersion) everyKind(kinds);
-    if (before.kind !== after.kind) everyKind(kinds);
-  }
+  const reformatted =
+    before !== null &&
+    after !== null &&
+    (before.formatVersion !== after.formatVersion ||
+      before.kind !== after.kind);
+  if (reformatted) everyKind(kinds);
   const old = isPlainRecord(before?.settings) ? before.settings : {};
   const next = isPlainRecord(after?.settings) ? after.settings : {};
   for (const key of new Set([...Object.keys(old), ...Object.keys(next)])) {
-    const a = old[key];
-    const b = next[key];
-    if (same(a, b)) continue;
-    // A page's code and CSS are judged by their own checks.
-    if (key === "code" || key === "customCss") continue;
-    if (key === "seo") kinds.add("content");
-    else if (key === "styles") styleKinds(a, b, kinds);
-    else everyKind(kinds);
+    if (!same(old[key], next[key]))
+      settingKinds(key, old[key], next[key], kinds);
   }
+}
+
+/** What changing one of the page's settings is. */
+function settingKinds(
+  key: string,
+  before: unknown,
+  after: unknown,
+  kinds: Set<PageEditKind>
+): void {
+  // A page's code and CSS are judged by their own checks.
+  if (key === "code" || key === "customCss") return;
+  if (key === "seo") kinds.add("content");
+  else if (key === "styles") styleKinds(before, after, kinds);
+  else everyKind(kinds);
 }
 
 /** What changing one node's own keys is, from `before` (absent: a new block). */

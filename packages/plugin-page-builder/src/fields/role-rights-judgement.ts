@@ -138,7 +138,7 @@ function rightsFor(kinds: ReadonlySet<PageEditKind>): RoleRightName[] {
  * a create copies, and, where blocks it placed would otherwise count as more
  * than placing, the library they came from.
  */
-export async function kindsOfChange(
+async function kindsOfChange(
   value: unknown,
   args: JudgedField,
   stored: () => Promise<StoredForms>,

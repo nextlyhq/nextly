@@ -66,7 +66,7 @@ export async function heldPermissionsOf(
  * as JSON text (SQLite) or as parsed values; text that does not parse holds
  * none.
  */
-export function hasFieldOfType(fields: unknown, type: string): boolean {
+function hasFieldOfType(fields: unknown, type: string): boolean {
   let value = fields;
   if (typeof value === "string") {
     try {

@@ -42,7 +42,7 @@ import {
 import { pageCodeOf } from "../site-code/page-code";
 import { siteBreakpoints } from "../site-style";
 
-import { storedFormsFor } from "./added-undefined-ids";
+import { storedFormsFor, type StoredForms } from "./added-undefined-ids";
 import { newBindingIssues } from "./binding-judgement";
 import {
   compositionIssues,
@@ -603,28 +603,56 @@ function withRoleRightsJudged(
   blocks: BlockRegistryReader | undefined,
   type: PluginFieldType
 ): PluginFieldType {
+  return judgedOnTop(
+    type,
+    // No write behind the value: no page is changed, nothing to ask.
+    (_value, args) => args.write === undefined,
+    (value, args, label, stored) => {
+      const setup = composition?.();
+      return roleRightIssues(value, args, label, stored, {
+        definitions: blocks?.blockSource() ?? NO_BLOCKS,
+        ...(blocks === undefined
+          ? {}
+          : { migration: blocks.migrationSource() }),
+        library: { patterns: setup?.patterns, components: setup?.store },
+      });
+    }
+  );
+}
+
+/**
+ * A field type with more issues judged on top of its own rules, whatever
+ * they answered, so one round names every problem, from one read of the
+ * stored forms the write changes. `skips` answers the type's own verdict
+ * alone, for a value there is nothing more to judge in.
+ */
+function judgedOnTop(
+  type: PluginFieldType,
+  skips: (value: unknown, args: PluginFieldValidateArgs) => boolean,
+  judge: (
+    value: unknown,
+    args: PluginFieldValidateArgs,
+    label: string,
+    stored: () => Promise<StoredForms>
+  ) => Promise<readonly PluginFieldIssue[]>
+): PluginFieldType {
   const judged = type.validate;
   if (judged === undefined) return type;
   return {
     ...type,
     validate: (value, args) => {
       const answered = judged(value, args);
-      // No write behind the value: no page is changed, nothing to ask.
-      if (args.write === undefined) return answered;
+      if (skips(value, args)) return answered;
       const label =
         typeof args.field.label === "string" ? args.field.label : args.path;
       const stored = onceAsked(changedFormsBaseline(args));
-      return Promise.resolve(answered).then(async verdict => {
-        const setup = composition?.();
-        const rights = await roleRightIssues(value, args, label, stored, {
-          definitions: blocks?.blockSource() ?? NO_BLOCKS,
-          ...(blocks === undefined
-            ? {}
-            : { migration: blocks.migrationSource() }),
-          library: { patterns: setup?.patterns, components: setup?.store },
-        });
-        return withLockIssues(verdict, rights, args.path);
-      });
+      return Promise.resolve(answered).then(async verdict =>
+        withLockIssues(
+          verdict,
+          await judge(value, args, label, stored),
+          args.path
+        )
+      );
     },
   };
 }
@@ -665,46 +693,33 @@ function withPageCodeJudged(
   pageCode: PageCodeJudgeDeps | undefined,
   type: PluginFieldType
 ): PluginFieldType {
-  const judged = type.validate;
-  if (judged === undefined) return type;
-  return {
-    ...type,
+  // The caps the site's pages are drawn under, so the CSS of every block a
+  // page draws is read; the engine's defaults where it is not set up.
+  const limitsNow = () => composition?.()?.limits;
+  return judgedOnTop(
+    type,
     // Run on every write, whatever else is set up: with no write behind the
-    // value, code and CSS are refused as from nobody.
-    validate: (value, args) => {
-      const answered = judged(value, args);
-      // The caps the site's pages are drawn under, so the CSS of every block
-      // a page draws is read; the engine's defaults where it is not set up.
-      const limits = composition?.()?.limits;
-      // No write, and neither code nor CSS: nothing of either to judge.
-      if (
-        args.write === undefined &&
-        pageCodeOf(value) === null &&
-        !holdsCustomCss(value, limits)
-      ) {
-        return answered;
-      }
-      const label =
-        typeof args.field.label === "string" ? args.field.label : args.path;
-      // One read of the stored forms the write changes, for both.
-      const stored = onceAsked(changedFormsBaseline(args));
-      return Promise.resolve(answered).then(async verdict => {
-        const code = await pageCodeIssues(value, args, label, pageCode, stored);
-        const css = await customCssIssues(
-          value,
-          args,
-          label,
-          stored,
-          // Where saved sections and components are kept, once the setup
-          // is installed.
-          {
-            patterns: composition?.()?.patterns,
-            components: composition?.()?.store,
-          },
-          limits
-        );
-        return withLockIssues(verdict, [...code, ...css], args.path);
-      });
-    },
-  };
+    // value, code and CSS are refused as from nobody. No write, and neither
+    // code nor CSS: nothing of either to judge.
+    (value, args) =>
+      args.write === undefined &&
+      pageCodeOf(value) === null &&
+      !holdsCustomCss(value, limitsNow()),
+    async (value, args, label, stored) => [
+      ...(await pageCodeIssues(value, args, label, pageCode, stored)),
+      ...(await customCssIssues(
+        value,
+        args,
+        label,
+        stored,
+        // Where saved sections and components are kept, once the setup is
+        // installed.
+        {
+          patterns: composition?.()?.patterns,
+          components: composition?.()?.store,
+        },
+        limitsNow()
+      )),
+    ]
+  );
 }
