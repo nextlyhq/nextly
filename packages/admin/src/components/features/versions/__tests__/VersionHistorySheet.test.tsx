@@ -947,9 +947,7 @@ describe("VersionHistorySheet", () => {
     act(() => published()!.request());
 
     expect(apply).not.toHaveBeenCalled();
-    expect(
-      await screen.findByText(/Restore from version 3/)
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/^Restore from /)).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /Title/ })).toBeChecked();
   });
 
@@ -971,9 +969,7 @@ describe("VersionHistorySheet", () => {
 
     renderPublishing({ canRestore: true }, editor);
 
-    expect(
-      await screen.findByText(/Restore from version 3/)
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/^Restore from /)).toBeInTheDocument();
     // Asked once: the address no longer says to restore.
     expect(window.location.search).not.toContain("restore=");
     expect(apply).not.toHaveBeenCalled();
@@ -1072,7 +1068,12 @@ describe("VersionHistorySheet", () => {
     await userEvent.click(
       screen.getByRole("button", { name: /Restore 1 field/ })
     );
-    expect(apply).toHaveBeenCalledWith({ price: 5 }, 3, expect.any(Function));
+    expect(apply).toHaveBeenCalledWith(
+      { price: 5 },
+      3,
+      expect.any(Function),
+      expect.any(String)
+    );
     window.history.pushState({}, "", "/");
   });
 
@@ -1086,7 +1087,7 @@ describe("VersionHistorySheet", () => {
     ).toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
-      expect(screen.queryByText(/Restore from version 3/)).toBeNull()
+      expect(screen.queryByText(/^Restore from /)).toBeNull()
     );
 
     // The document's "Restore…" stays, and asks again for the same field.
@@ -1108,11 +1109,14 @@ describe("VersionHistorySheet", () => {
     await waitFor(() =>
       expect(window.location.search).not.toContain("restore=")
     );
-    expect(screen.queryByText(/Restore from version 3/)).toBeNull();
+    expect(screen.queryByText(/^Restore from /)).toBeNull();
     window.history.pushState({}, "", "/");
   });
 
   it("puts the chosen values into the editor, never writing, and offers Undo", async () => {
+    // Over the document, as a page: the panel steps away and the notice is a
+    // toast.
+    answerMediaQueries(false);
     useVersionsMock.mockReturnValue(
       listState({
         data: { pages: [{ items: [version(3)], meta: { hasNext: false } }] },
@@ -1132,10 +1136,12 @@ describe("VersionHistorySheet", () => {
     );
 
     // With each field's type, which the restore compares the field by.
+    // And the version's name for the field's mark: its time, as it has none.
     expect(apply).toHaveBeenCalledWith(
       { title: "Then" },
       3,
-      expect.any(Function)
+      expect.any(Function),
+      expect.stringMatching(/\d:\d\d/)
     );
     // Nothing goes to the server: the person's save is the only write.
     expect(mutateMock).not.toHaveBeenCalled();
@@ -1150,6 +1156,119 @@ describe("VersionHistorySheet", () => {
     };
     options.action.onClick();
     expect(undo).toHaveBeenCalled();
+  });
+
+  it("stays open beside the document after a restore, with its notice and Undo at its foot", async () => {
+    answerMediaQueries(true);
+    useVersionsMock.mockReturnValue(
+      listState({
+        data: {
+          pages: [
+            {
+              items: [{ ...version(3), label: "Launch copy" }],
+              meta: { hasNext: false },
+            },
+          ],
+        },
+      })
+    );
+    useVersionMock.mockReturnValue(
+      detailState({ data: { snapshot: { title: "Then", excerpt: "Then" } } })
+    );
+    const { editor, apply, undo } = fakeEditor();
+    editor.fields = [
+      { name: "title", type: "text", label: "Title" } as FieldConfig,
+      { name: "excerpt", type: "text", label: "Excerpt" } as FieldConfig,
+    ];
+    editor.currentValues = () => ({ title: "Now", excerpt: "Now" });
+    const onOpenChange = vi.fn();
+
+    const { published } = renderPublishing(
+      { canRestore: true, onOpenChange },
+      editor
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Version 3/ }));
+    await waitFor(() => expect(published()).toBeDefined());
+    act(() => published()!.request());
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Restore 2 fields/ })
+    );
+
+    expect(apply).toHaveBeenCalledWith(
+      { title: "Then", excerpt: "Then" },
+      3,
+      expect.any(Function),
+      "“Launch copy”"
+    );
+    // The panel is not closed: it is back on the list, beside the document.
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(screen.getByRole("heading", { name: "History" })).toBeVisible();
+    // The notice is at the panel's foot, in a live region, and is no toast.
+    const foot = document.querySelector<HTMLElement>("[data-restore-notice]");
+    expect(foot).not.toBeNull();
+    expect(foot!.closest("[data-history-panel]")).not.toBeNull();
+    expect(foot).toHaveAttribute("aria-live", "polite");
+    expect(foot).toHaveTextContent(
+      "2 fields restored from “Launch copy”. Not saved yet."
+    );
+    expect(toastSuccessMock).not.toHaveBeenCalled();
+
+    await userEvent.click(within(foot!).getByRole("button", { name: "Undo" }));
+
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(foot).toHaveTextContent(
+      "Restore undone. Your earlier values are back."
+    );
+    expect(within(foot!).queryByRole("button", { name: "Undo" })).toBeNull();
+    // Focus stays in the notice, its Undo gone.
+    await waitFor(() =>
+      expect(
+        within(foot!).getByRole("button", { name: "Dismiss" })
+      ).toHaveFocus()
+    );
+  });
+
+  it("takes the restore's notice away once its fields are saved", async () => {
+    answerMediaQueries(true);
+    useVersionsMock.mockReturnValue(
+      listState({
+        data: { pages: [{ items: [version(3)], meta: { hasNext: false } }] },
+      })
+    );
+    useVersionMock.mockReturnValue(
+      detailState({ data: { snapshot: { title: "Then" } } })
+    );
+    const { editor } = fakeEditor();
+    // What is restored, as the editor's restore tells it.
+    const listeners = new Set<() => void>();
+    let marked = true;
+    editor.restore = {
+      ...editor.restore,
+      markOf: () => (marked ? "a time" : undefined),
+      subscribe: listener => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+
+    const { published } = renderPublishing({ canRestore: true }, editor);
+    await userEvent.click(screen.getByRole("button", { name: /Version 3/ }));
+    await waitFor(() => expect(published()).toBeDefined());
+    act(() => published()!.request());
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Restore 1 field/ })
+    );
+    const foot = document.querySelector<HTMLElement>("[data-restore-notice]");
+    expect(foot).toHaveTextContent(/^1 field restored from .*Not saved yet\./);
+
+    // The document is saved.
+    act(() => {
+      marked = false;
+      for (const listener of listeners) listener();
+    });
+
+    expect(foot).toBeEmptyDOMElement();
+    expect(foot).toHaveAttribute("aria-live", "polite");
   });
 
   it("does not query while closed", () => {
