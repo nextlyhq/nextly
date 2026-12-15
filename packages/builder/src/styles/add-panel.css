@@ -303,6 +303,38 @@
   background: color-mix(in oklch, var(--nx-primary) 10%, transparent);
 }
 
+/*
+ * The line with "End of page" beside it: the line keeps its pill and takes
+ * the room, and the link sits after it at the line's own size, wrapping
+ * under it where the panel is too narrow for both.
+ */
+.nx-insert-panel__place-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin: 0.5rem 0.75rem;
+}
+
+.nx-insert-panel__place-row > .nx-insert-panel__placement {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.nx-insert-panel__end-of-page {
+  flex: none;
+  font-size: 0.71875rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.nx-insert-panel__end-of-page:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 2px;
+  border-radius: 0.125rem;
+}
+
 .nx-insert-panel__placement svg {
   flex: none;
   color: var(--nx-primary);

@@ -637,6 +637,16 @@ export const ADD_COMPONENTS_LINE_WORDS: { readonly open: string } = {
   open: `Open ${EDITOR_WORDS.components}`,
 };
 
+/**
+ * The Add panel's place line, while it names a place other than the end of
+ * the page: the link that sends the next block to the end of the page, and
+ * what it does, for a screen reader.
+ */
+export const ADD_PLACE_LINE_WORDS = {
+  endOfPage: "End of page",
+  endOfPageDoes: "Adds the next block at the end of the page.",
+} as const;
+
 /** "1 component matches" / "3 components match". */
 export function componentsMatch(count: number): string {
   return count === 1 ? "1 component matches" : `${count} components match`;

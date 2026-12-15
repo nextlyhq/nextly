@@ -84,6 +84,7 @@ import * as React from "react";
 import { isElement } from "../../canvas/dom-kind";
 import { entryContentRefusal } from "../../canvas/entry-content-rules";
 import { usePreviewedCollection } from "../../canvas/previewed-entry";
+import { EMPTY_SELECTION } from "../../canvas/selection";
 import { EDITOR_WORDS } from "../../glossary/editor-words";
 import {
   ADD_COMPONENTS_LINE_WORDS,
@@ -259,6 +260,7 @@ export function InsertPanel({
     setChoice,
     add,
     alt,
+    endOfPage,
   } = usePanelOffers(offerInputs, root);
   // The field a dragged Entry content block draws, as a click places it,
   // and whether it can be known yet.
@@ -399,6 +401,7 @@ export function InsertPanel({
         choice={choice}
         altHeld={alt.held}
         onChoose={setChoice}
+        onEndOfPage={endOfPage}
       />
       <TabNotices library={library} tab={tab} />
       <SliderNotice shown={searched.sliderAsked} />
@@ -997,17 +1000,79 @@ function usePanelOffers(
   offerInputs: Parameters<typeof useInsertOffers>[0],
   root: React.RefObject<HTMLElement | null>
 ) {
+  const [atEnd, setAtEnd] = useEndOfPageChoice(offerInputs);
+  const placeInputs = useEndOfPageInputs(offerInputs, atEnd);
   // The Inside / After offers are judged for this panel only, the one
   // surface with the switch.
-  const offered = useInsertOffers({ ...offerInputs, choices: true });
+  const offered = useInsertOffers({ ...placeInputs, choices: true });
+  // "End of page" holds for the next add only, like the switch's flip, and
+  // stays chosen when nothing was added.
+  const insert = (offer: EntryOffer | undefined): boolean => {
+    const added = offered.insert(offer);
+    if (added) setAtEnd(false);
+    return added;
+  };
   const placing = usePlaceChoice({
-    selectedId: offerInputs.editor.selectedId,
+    selectedId: placeInputs.editor.selectedId,
     offersAtRest: offered.offers,
     switchable: offered.switchable,
-    insert: offered.insert,
+    insert,
     root,
   });
-  return { ...offered, offersAtRest: offered.offers, ...placing };
+  // The link leaves with the choice it made, so focus moves on to the
+  // search, where the author picks the block, rather than being lost.
+  const endOfPage = (): void => {
+    setAtEnd(true);
+    root.current?.querySelector<HTMLElement>("[cmdk-input]")?.focus();
+  };
+  return { ...offered, offersAtRest: offered.offers, ...placing, endOfPage };
+}
+
+/**
+ * Whether the author chose "End of page" on the place line: until the next
+ * add, a new selection, or a new place chosen on the canvas (a "+").
+ */
+function useEndOfPageChoice(
+  inputs: Parameters<typeof useInsertOffers>[0]
+): readonly [boolean, (atEnd: boolean) => void] {
+  const [atEnd, setAtEnd] = React.useState(false);
+  const placedBy = JSON.stringify([
+    inputs.editor.selectedId,
+    inputs.inside,
+    inputs.after,
+    inputs.at,
+  ]);
+  const [chosenFor, setChosenFor] = React.useState(placedBy);
+  if (chosenFor !== placedBy) {
+    setChosenFor(placedBy);
+    setAtEnd(false);
+  }
+  return [atEnd, setAtEnd];
+}
+
+/**
+ * The inputs the offers are judged from with "End of page" chosen: the page
+ * as if nothing were selected and no place chosen on the canvas, which is
+ * exactly where the end of the page is the one place. The selection itself
+ * stays as it is (the inspector keeps showing it); only where the next block
+ * goes changes. The editor's stand-in is kept while the editor is, so the
+ * offers judged against it are kept too.
+ */
+function useEndOfPageInputs(
+  inputs: Parameters<typeof useInsertOffers>[0],
+  atEnd: boolean
+): Parameters<typeof useInsertOffers>[0] {
+  const { editor } = inputs;
+  const unselected = React.useMemo(
+    () => ({ ...editor, selectedId: null, selection: EMPTY_SELECTION }),
+    [editor]
+  );
+  if (!atEnd) return inputs;
+  const atPageEnd = { ...inputs, editor: unselected };
+  delete atPageEnd.inside;
+  delete atPageEnd.after;
+  delete atPageEnd.at;
+  return atPageEnd;
 }
 
 /**
