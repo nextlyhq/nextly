@@ -9923,7 +9923,13 @@ export class CollectionMutationService extends BaseService {
       args.collectionName
     );
     if (args.judge !== undefined) {
-      await this.assertEntryValid({ ...args.judge, data: { slug } });
+      // Only the address is judged, with the whole save beside it, so a
+      // validator reading a sibling (the title) sees what the save holds.
+      await this.assertEntryValid({
+        ...args.judge,
+        fields: args.judge.fields.filter(field => field.name === "slug"),
+        data: { ...args.data, slug },
+      });
     }
     args.data.slug = slug;
     return true;

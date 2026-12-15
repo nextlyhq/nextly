@@ -147,6 +147,34 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           ],
         },
       }),
+      // Drafts, with an address field whose own rule reads the title beside
+      // it, and a hook that titles an untitled entry.
+      defineCollection({
+        slug: "checked",
+        status: true,
+        fields: [
+          text({
+            name: "slug",
+            required: true,
+            unique: true,
+            validate: (value, { data }) =>
+              value === null ||
+              value === undefined ||
+              (typeof data.title === "string" && data.title !== "")
+                ? true
+                : "An address needs a title beside it.",
+          }),
+          text({ name: "body" }),
+        ],
+        hooks: {
+          beforeChange: [
+            ({ data }: { data?: Record<string, unknown> }) =>
+              data?.body === "name me" && !data.title
+                ? { ...data, title: "Spring launch" }
+                : data,
+          ],
+        },
+      }),
       // Drafts, with a title the collection makes optional.
       defineCollection({
         slug: "optionals",
@@ -404,6 +432,16 @@ describe.each(getConfiguredTestDialects())(
         save(t, "patterned", id, { body: "name me" })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
       expect((await storedRow(t, "dc_patterned", id)).slug).toBeNull();
+    });
+
+    it("judges an address made from a hook's title with the rest of the save beside it", async () => {
+      const t = await boot(dialect);
+      const id = await createdId(t, "checked", { title: "", body: "x" });
+      await save(t, "checked", id, { body: "name me" });
+      expect(await read(t, "checked", id)).toMatchObject({
+        title: "Spring launch",
+        slug: "spring-launch",
+      });
     });
 
     it("keeps an address a person typed, even one shaped like a generated one", async () => {
