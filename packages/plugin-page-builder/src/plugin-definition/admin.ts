@@ -11,6 +11,7 @@ import {
   BUILDER_VIEW_COMPONENT,
   BUILDER_VIEW_PATH,
   COMPONENT_STORE_DELETE_HOST_COMPONENT,
+  COMPONENT_USE_AS_TABS_COMPONENT,
   COPY_MARK_CELL_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
   HOMEPAGE_BADGE_CELL_COMPONENT,
@@ -22,6 +23,7 @@ import {
   SET_BUILDER_VIEW_COMPONENT,
   SET_BUILDER_VIEW_PATH,
   SINGLE_SHOWN_ON_SECTION_COMPONENT,
+  SITE_DEFAULT_MARK_CELL_COMPONENT,
   TEMPLATE_DELETE_COMPONENT,
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
@@ -48,6 +50,7 @@ import {
   componentStoreOf,
   deleteComponentViews,
   hostStoreOf,
+  storeIsOwn,
 } from "./options";
 import type { Definition } from "./state";
 
@@ -57,6 +60,13 @@ import type { Definition } from "./state";
  * server, where the editor is not loaded; its test holds the two together.
  */
 export const REUSE_COLUMN_LABEL = "Reuse";
+
+/**
+ * The Components list's mark on the site's default header and footer, and
+ * its column's name: the builder glossary's `PAGE_PART_WORDS.siteDefault`,
+ * kept here for the same reason; its test holds the two together.
+ */
+export const SITE_DEFAULT_MARK_LABEL = "Site default";
 
 /** One contribution to an admin place, as the contributions list holds it. */
 type AdminContribution = NonNullable<
@@ -210,6 +220,35 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         ],
         label: REUSE_COLUMN_LABEL,
         component: LINKED_MARK_CELL_COMPONENT,
+      },
+      // The Components list holds the site's headers and footers too:
+      // tabs above it filter it by "Use as" (All, Headers, Footers, Other,
+      // each with its count), and the site's default header and footer are
+      // marked "Site default" beside their names, on the component store
+      // wherever it is, as Delete component is. The tabs only on the
+      // plugin's own collection, the one that declares "Use as": a host's
+      // own store has no such field to filter by.
+      ...(storeIsOwn(componentStoreOf(opts))
+        ? [
+            {
+              id: "nextlyhq-plugin-page-builder.component-use-as-tabs",
+              kind: "block" as const,
+              place: "collection.list" as const,
+              collections: [COMPONENTS_SLUG],
+              component: COMPONENT_USE_AS_TABS_COMPONENT,
+              // Under the list's own header, above the list.
+              after: "toolbar",
+            },
+          ]
+        : []),
+      {
+        id: "nextlyhq-plugin-page-builder.site-default-mark",
+        kind: "column",
+        place: "collection.list",
+        collections: [hostStoreOf(componentStoreOf(opts)) ?? COMPONENTS_SLUG],
+        label: SITE_DEFAULT_MARK_LABEL,
+        component: SITE_DEFAULT_MARK_CELL_COMPONENT,
+        beside: "title",
       },
       {
         id: "nextlyhq-plugin-page-builder.reuse-copy",
