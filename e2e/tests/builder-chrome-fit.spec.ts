@@ -19,11 +19,10 @@
  *   whole.
  * - At 1280, 1366 and 1440 with the bar at its fullest (a published page, an
  *   unsaved change, and the last visit's changes on offer beside Save), and
- *   at 1280 with Retry save and twelve checks besides, and with a control the
- *   size of History added to that, no two controls overlap, each is what a
- *   pointer at its centre lands on, and Undo and Redo act on a real click. A
- *   bar whose start column cannot shrink enough spills Undo and Redo under
- *   the screen sizes beside it.
+ *   at 1280 with Retry save and twelve checks besides, History among them,
+ *   no two controls overlap, each is what a pointer at its centre lands on,
+ *   and Undo and Redo act on a real click. A bar whose start column cannot
+ *   shrink enough spills Undo and Redo under the screen sizes beside it.
  * - At 1280×800 on an empty page, the canvas is at least 480px wide and the
  *   start area is wholly inside it; the picker opened from "＋ Add a block"
  *   is wholly inside it too; and the line naming where a highlighted block
@@ -448,27 +447,13 @@ test.describe("the top bar on a laptop", () => {
     ).toBeVisible();
     await expectEveryControlReachable(page, "1280, Retry save and 12 checks");
 
-    // Room for one more control at the bar's end, the size of an icon
-    // button and its gap, as the page's History button will take: the bar
-    // still fits, tight, with every control whole and reachable.
-    await topBar(page).evaluate(bar => {
-      const save = bar.querySelector('[data-action="save"]');
-      const end = bar.querySelector('[data-topbar="end"]');
-      const beside = [...(end?.children ?? [])].find(
-        child => save !== null && child.contains(save)
-      );
-      const slot = document.createElement("button");
-      slot.type = "button";
-      slot.disabled = true;
-      slot.setAttribute("aria-label", "A control the size of History");
-      slot.style.cssText = "width: 28px; height: 28px; flex-shrink: 0";
-      end?.insertBefore(slot, beside ?? null);
-    });
+    // History is in the bar beside Save in this fullest state too: the
+    // check above already counted it among the controls that fit, so its
+    // being there is asserted rather than assumed.
+    await expect(
+      topBar(page).getByRole("button", { name: "History", exact: true })
+    ).toBeVisible();
     await expect(topBar(page)).toHaveAttribute("data-tight", "");
-    await expectEveryControlReachable(
-      page,
-      "1280, Retry save, 12 checks and a History-sized control"
-    );
     // Tight, the canvas tools that gave way keep what they did: the zoom's
     // menu with its name and tooltip, the dark preview as one toggle.
     const zoom = topBar(page).getByRole("button", { name: /^Canvas zoom: / });
