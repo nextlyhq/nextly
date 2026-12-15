@@ -61,7 +61,7 @@ const PLACE_ROWS: ReadonlyArray<{
   {
     place: "screen-sizes",
     label: SCREEN_SIZE_WORDS.screenSizes,
-    where: "Site settings",
+    where: "Settings",
   },
   {
     place: "collection-templates",

@@ -209,10 +209,11 @@ export const infoOperation = defineOperation({
     const manager =
       project === undefined
         ? null
-        : (
-            await import(
-              "../../../cli/commands/upgrade-packages/package-manager"
-            )
+        : // shared/lib, not the CLI's package-manager module: this operation
+          // is in a running site's graph through the command door, and the
+          // CLI module carries helpers that end the process.
+          (
+            await import("../../../shared/lib/project-package-manager")
           ).detectPackageManager(folder).manager;
     return {
       nextly: { version: getCoreVersion() },

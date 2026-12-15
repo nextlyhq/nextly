@@ -1,0 +1,120 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the next steps > an existing app: the deploy step names nextly migrate before its build 1`] = `
+"  pnpm dev
+
+  Your database (SQLite) is stored at ./data/nextly.db
+  pnpm dev will create system tables on first run.
+  Visit http://localhost:3000/admin/setup to create your admin account.
+
+  While you develop, pnpm dev applies schema changes to your database at once; pnpm exec nextly migrate:check lists the changes not yet in a migration.
+  Before you deploy, capture them with pnpm exec nextly migrate:create <name>, and commit the src/db/migrations folder with your config.
+  To deploy, run pnpm exec nextly migrate against the production database before next build, in your build script or deploy step.
+
+  Storage: Using local disk (./.nextly/uploads) by default.
+  See docs to configure S3, Vercel Blob, or other providers."
+`;
+
+exports[`the next steps > blank on PostgreSQL to set up later: cover the development loop and the deploy 1`] = `
+"  cd my-app
+  pnpm dev
+
+  Make sure your PostgreSQL server is running before starting.
+  Set DATABASE_URL in .env to your PostgreSQL connection string first.
+  pnpm dev will create system tables on first run.
+  Visit http://localhost:3000/admin/setup to create your admin account.
+
+  While you develop, pnpm dev applies schema changes to your database at once; pnpm exec nextly migrate:check lists the changes not yet in a migration.
+  Before you deploy, capture them with pnpm exec nextly migrate:create <name>, and commit the src/db/migrations folder with your config.
+  To deploy, pnpm build runs nextly migrate against the production database first, then next build.
+
+  Storage: Using local disk (./.nextly/uploads) by default.
+  See docs to configure S3, Vercel Blob, or other providers."
+`;
+
+exports[`the next steps > blank on PostgreSQL with a connection string: cover the development loop and the deploy 1`] = `
+"  cd my-app
+  pnpm dev
+
+  Make sure your PostgreSQL server is running before starting.
+  pnpm dev will create system tables on first run.
+  Visit http://localhost:3000/admin/setup to create your admin account.
+
+  While you develop, pnpm dev applies schema changes to your database at once; pnpm exec nextly migrate:check lists the changes not yet in a migration.
+  Before you deploy, capture them with pnpm exec nextly migrate:create <name>, and commit the src/db/migrations folder with your config.
+  To deploy, pnpm build runs nextly migrate against the production database first, then next build.
+
+  Storage: Using local disk (./.nextly/uploads) by default.
+  See docs to configure S3, Vercel Blob, or other providers."
+`;
+
+exports[`the next steps > blank on SQLite with --skip-install and SEO: cover the development loop and the deploy 1`] = `
+"  cd my-app
+  Install the dependencies, then finish the project, in order:
+  pnpm install
+  pnpm exec nextly plugins add @nextlyhq/plugin-seo
+  pnpm exec nextly generate:types
+  pnpm exec nextly migrate:create initial
+  git init
+  git add -A
+  git commit -m "Initial commit from create-nextly-app"
+
+  pnpm dev
+
+  Your database (SQLite) is stored at ./data/nextly.db
+  pnpm dev will create system tables on first run.
+  Visit http://localhost:3000/admin/setup to create your admin account.
+
+  While you develop, pnpm dev applies schema changes to your database at once; pnpm exec nextly migrate:check lists the changes not yet in a migration.
+  Before you deploy, capture them with pnpm exec nextly migrate:create <name>, and commit the src/db/migrations folder with your config.
+  To deploy, pnpm build runs nextly migrate against the production database first, then next build.
+
+  Storage: Using local disk (./.nextly/uploads) by default.
+  See docs to configure S3, Vercel Blob, or other providers."
+`;
+
+exports[`the next steps > blank on SQLite: cover the development loop and the deploy 1`] = `
+"  cd my-app
+  pnpm dev
+
+  Your database (SQLite) is stored at ./data/nextly.db
+  pnpm dev will create system tables on first run.
+  Visit http://localhost:3000/admin/setup to create your admin account.
+
+  While you develop, pnpm dev applies schema changes to your database at once; pnpm exec nextly migrate:check lists the changes not yet in a migration.
+  Before you deploy, capture them with pnpm exec nextly migrate:create <name>, and commit the src/db/migrations folder with your config.
+  To deploy, pnpm build runs nextly migrate against the production database first, then next build.
+
+  Storage: Using local disk (./.nextly/uploads) by default.
+  See docs to configure S3, Vercel Blob, or other providers."
+`;
+
+exports[`the next steps > plugin: the playground, the tests and the publish 1`] = `
+"  cd my-app
+  pnpm dev
+  → runs the embedded /dev playground (SQLite, hot-reload)
+
+  Open http://localhost:3000/admin — signed in as the dev user, your plugin registered.
+  Edit your plugin in src/; the dev/ app is never published.
+
+  pnpm test runs the in-memory integration harness.
+  pnpm run build, then npm publish to ship.
+
+  Use it in an app: add myPlugin() to plugins in nextly.config.ts."
+`;
+
+exports[`the next steps > website on SQLite: cover the development loop and the deploy 1`] = `
+"  cd my-app
+  pnpm dev
+
+  Your database (SQLite) is stored at ./data/nextly.db
+  pnpm dev will create system tables on first run.
+  Visit http://localhost:3000/admin/setup to create your admin account.
+
+  While you develop, pnpm dev applies schema changes to your database at once; pnpm exec nextly migrate:check lists the changes not yet in a migration.
+  Before you deploy, capture them with pnpm exec nextly migrate:create <name>, and commit the src/db/migrations folder with your config.
+  To deploy, pnpm build runs nextly migrate against the production database first, then next build.
+
+  Storage: Using local disk (./.nextly/uploads) by default.
+  See docs to configure S3, Vercel Blob, or other providers."
+`;
