@@ -237,9 +237,9 @@ describe("removing a font", () => {
       )
     );
     await waitFor(() => expect(onRemoveFamily).toHaveBeenCalledTimes(1));
-    expect(onRemoveFamily.mock.calls[0]?.[0]).toMatchObject({
-      family: "Heebo",
-    });
+    expect(onRemoveFamily).toHaveBeenCalledWith(
+      expect.objectContaining({ family: "Heebo" })
+    );
   });
 
   it("asks before removing a font nothing uses too, keeping the files", async () => {
