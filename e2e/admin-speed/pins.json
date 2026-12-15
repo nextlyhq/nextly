@@ -19,7 +19,7 @@
       "signin": {
         "requests": 9,
         "rounds": 6,
-        "statements": 140,
+        "statements": 138,
         "kinds": {
           "GET /admin/api/auth/csrf": 1,
           "POST /admin/api/auth/login": 1,
@@ -37,7 +37,7 @@
       "dashboard": {
         "requests": 7,
         "rounds": 4,
-        "statements": 129,
+        "statements": 127,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -68,7 +68,7 @@
       "edit": {
         "requests": 15,
         "rounds": 6,
-        "statements": 75,
+        "statements": 73,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -220,7 +220,7 @@
       "edit": {
         "requests": 15,
         "rounds": 6,
-        "statements": 75,
+        "statements": 71,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -323,7 +323,7 @@
       "signin": {
         "requests": 9,
         "rounds": 5,
-        "statements": 137,
+        "statements": 139,
         "kinds": {
           "GET /admin/api/auth/csrf": 1,
           "POST /admin/api/auth/login": 1,
@@ -341,7 +341,7 @@
       "dashboard": {
         "requests": 7,
         "rounds": 3,
-        "statements": 125,
+        "statements": 127,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -372,7 +372,7 @@
       "edit": {
         "requests": 15,
         "rounds": 6,
-        "statements": 75,
+        "statements": 70,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
