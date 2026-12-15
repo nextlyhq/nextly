@@ -37,7 +37,7 @@ import { SETTINGS_INTRO, SETTINGS_TITLE } from "./settings-words";
 
 /**
  * Which tabs hold a draft or are saving, as the tabs tell it: the page's
- * leave guard asks while one holds a draft, and not while one saves.
+ * leave guard asks while any does.
  */
 function useUnsavedTabs(): {
   unsaved: boolean;
@@ -83,9 +83,9 @@ export function PageBuilderSettingsPage(): JSX.Element {
   return (
     // A link inside the admin, Back or Forward, or closing the tab asks the
     // admin's own unsaved-changes question while a tab holds a draft.
-    // Not while a save is in flight: it reaches the site whatever a discard
-    // says, so the page offers none until it answers.
-    <LeaveGuard isDirty={unsaved} disabled={saving}>
+    // While a save is in flight too: a move away then asks rather than
+    // passing unasked, and a draft on another tab stays guarded meanwhile.
+    <LeaveGuard isDirty={unsaved || saving}>
       <div className="min-h-[calc(100vh-4rem)] w-full max-w-full px-4 py-6 @sm/content:px-6 @sm/content:py-8 @2xl/content:px-8">
         <PageBuilderBreadcrumb page={SETTINGS_TITLE} />
         <div className="mb-6">

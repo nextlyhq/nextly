@@ -53,11 +53,11 @@ import { DEFAULT_COMPONENT_STORE, type ComponentStore } from "../library-route";
 import { hostStoreOf, storeIsOwn } from "../plugin-definition/options";
 import { MANAGE_SITE_PERMISSION } from "../site-settings";
 
-import { SITE_PART_FIELDS } from "./part-fields";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./settings-single";
 import {
   readLayoutSettings,
   relationId,
+  sitePartFields,
   writeLayoutSettings,
   type DefaultLayoutDirectApi,
   type DefaultLayoutSlugs,
@@ -289,18 +289,6 @@ function withChosen(
   return [{ id: choice.id, title: titles.get(choice.id) ?? "" }, ...options];
 }
 
-/** The settings fields one part's choice is written to. */
-function fieldsFor(
-  part: PagePart,
-  choice: SitePartChoice | null
-): Record<string, string | boolean | null> {
-  const fields = SITE_PART_FIELDS[part];
-  return {
-    [fields.component]: choice?.kind === "component" ? choice.id : null,
-    [fields.none]: choice?.kind === "none",
-  };
-}
-
 /** The parts a save names, in the order the site lists them. */
 function namedParts(body: SitePartsBodyValue): PagePart[] {
   return PAGE_PARTS.filter(part => body[part] !== undefined);
@@ -363,7 +351,7 @@ export async function saveSiteParts(
   const before = await readLayoutSettings(nextly, slugs);
   const data = Object.assign(
     {},
-    ...namedParts(body).map(part => fieldsFor(part, body[part] ?? null))
+    ...namedParts(body).map(part => sitePartFields(part, body[part] ?? null))
   ) as Record<string, string | boolean | null>;
   // From the version the screen read, where it sent one, so a change saved
   // since it read refuses this write.
@@ -441,7 +429,7 @@ async function putBack(
       latest,
       Object.assign(
         {},
-        ...parts.map(part => fieldsFor(part, storedChoice(before, part)))
+        ...parts.map(part => sitePartFields(part, storedChoice(before, part)))
       ) as Record<string, string | boolean | null>
     );
     return true;

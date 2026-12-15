@@ -67,14 +67,19 @@ describe("the admin's Settings page", () => {
     expect(dirty.at(-1)).toBe(false);
   });
 
-  it("offers no discard while a save is in flight, which would still reach the site", () => {
+  it("keeps asking while a save is in flight, and guards another tab's draft meanwhile", () => {
     render(<PageBuilderSettingsPage />);
+    act(() => guard?.setEditingCode(true));
     act(() => guard?.setEditingGeneral(true));
     act(() => guard?.setSavingGeneral(true));
-    expect(held.at(-1)).toBe(true);
-    act(() => guard?.setSavingGeneral(false));
+    act(() => guard?.setEditingGeneral(false));
+    // Code's draft is still there, and General's save still running.
+    expect(dirty.at(-1)).toBe(true);
     expect(held.at(-1)).toBe(false);
-    act(() => guard?.setSaving(true));
-    expect(held.at(-1)).toBe(true);
+    act(() => guard?.setEditingCode(false));
+    // A save alone still asks, rather than letting a move pass unasked.
+    expect(dirty.at(-1)).toBe(true);
+    act(() => guard?.setSavingGeneral(false));
+    expect(dirty.at(-1)).toBe(false);
   });
 });
