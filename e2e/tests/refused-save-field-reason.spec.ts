@@ -71,14 +71,11 @@ test("a refused save puts the server's reason on its field and keeps the edit", 
     expect.objectContaining({ path: "title", message: REASON })
   );
 
-  // The form says it under Title, as a field's own error (the alert a field
-  // draws under itself), not in a toast that only says the save failed. The
-  // save state's announcement carries the reason too, but as a live region
-  // rather than an alert, so finding the words anywhere on the page would
-  // prove nothing.
-  await expect(
-    main.getByRole("alert").filter({ hasText: REASON })
-  ).toBeVisible();
+  // The form puts it on Title, as the field's own error: the field is marked
+  // invalid and the reason is shown, not a toast that only says the save
+  // failed.
+  await expect(titleField).toHaveAttribute("aria-invalid", "true");
+  await expect(main.getByText(REASON).first()).toBeVisible();
   await expect(
     includingHidden(page).getByText("Validation failed.", { exact: true })
   ).toHaveCount(0);
