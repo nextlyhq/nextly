@@ -18,7 +18,6 @@ import {
   within,
 } from "@testing-library/react";
 import * as React from "react";
-import type { Control, FieldValues } from "react-hook-form";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const sdk = vi.hoisted(() => ({
@@ -37,18 +36,26 @@ vi.mock("../../use-resting-page-render", () => ({
     render: {},
   }),
 }));
-vi.mock("../../page-layout", () => ({
-  usePageLayoutRegions: () => ({ canvas: undefined }),
-}));
+// The regions as the layout choice of the form it is handed names them.
+vi.mock("../../page-layout", async () => {
+  const { useWatch } = await import("react-hook-form");
+  return {
+    usePageLayoutRegions: (control: never) => ({
+      canvas: { layout: useWatch({ control, name: "layout" }) },
+    }),
+  };
+});
 // The page as the miniature would draw it: its sections' ids, enough to say
 // which document it was handed.
 vi.mock("../../PageMiniature", () => ({
   PageMiniature: ({
     document,
+    regions,
   }: {
     document: { nodes: readonly { id: string }[] };
+    regions?: { layout?: unknown };
   }) => (
-    <p data-testid="version-page">
+    <p data-testid="version-page" data-layout={String(regions?.layout ?? "")}>
       {document.nodes.map(node => node.id).join(",")}
     </p>
   ),
@@ -96,7 +103,6 @@ const field = {
   name: "content",
   pathIn: undefined,
   kinds: undefined,
-  control: {} as Control<FieldValues>,
 };
 
 function views(shown: boolean) {
@@ -322,6 +328,21 @@ describe("where the list is drawn", () => {
     render(<>{result.current.shell.details?.content}</>);
     expect(screen.queryByTestId("version-page")).toBeNull();
     expect(screen.getByText("This row isn't in this version.")).toBeTruthy();
+  });
+});
+
+describe("the version's header and footer", () => {
+  it("are the ones the version chose, not the current draft's", () => {
+    sdk.history = history({
+      version: { ...version, values: { content: THEN, layout: "no-header" } },
+    });
+    const { result } = renderHook(() =>
+      usePageHistoryView(views(false), field)
+    );
+    render(<>{result.current.shell.details?.content}</>);
+    expect(screen.getByTestId("version-page").getAttribute("data-layout")).toBe(
+      "no-header"
+    );
   });
 });
 

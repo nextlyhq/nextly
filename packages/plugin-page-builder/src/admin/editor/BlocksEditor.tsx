@@ -783,9 +783,8 @@ function EditorBody<TFieldValues extends FieldValues>({
       name,
       pathIn: place.pathIn,
       kinds,
-      control: control as unknown as Control<FieldValues>,
     }),
-    [name, place.pathIn, kinds, control]
+    [name, place.pathIn, kinds]
   );
   const views = usePageHistoryView(
     usePageDetailsView(mount, set, settingsPlace, view),

@@ -14,6 +14,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { pageDetails } from "./support/settings-doors";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -84,12 +85,18 @@ const canvas = (page: Page): Locator =>
 const strip = (page: Page): Locator =>
   page.getByRole("region", { name: "Version on screen" });
 
-/** The list's row of the version that holds `text`, by its place in the list. */
+/** The list's rows, and the row of version `versionNo`. */
 function rows(page: Page): Locator {
   return page
     .locator("[data-history-panel]")
     .getByRole("button", { name: /Version \d+/ });
 }
+
+const row = (page: Page, versionNo: number): Locator =>
+  page
+    .locator("[data-history-panel]")
+    .getByRole("button", { name: new RegExp(`Version ${versionNo}\\b`) })
+    .first();
 
 test.describe("History in the page editor", () => {
   test("views, compares and restores a version as the draft, keeping the live page", async ({
@@ -107,8 +114,9 @@ test.describe("History in the page editor", () => {
     await expect(rows(page).first()).toBeVisible({ timeout: 30_000 });
     expect(new URL(page.url()).searchParams.get("history")).toBe("1");
 
-    // The version holding "Draft one": the second newest.
-    await rows(page).nth(1).click();
+    // The version holding "Draft one": the second save, after the
+    // published first.
+    await row(page, 2).click();
     await expect(strip(page)).toContainText("Viewing the version");
     await expect(strip(page)).toContainText("You can't edit it.");
     const version = page.getByTestId("page-history-version");
@@ -136,7 +144,7 @@ test.describe("History in the page editor", () => {
     await expect(canvas(page).getByText("Draft two")).toBeVisible();
 
     // Restore as draft, asked first.
-    await rows(page).nth(1).click();
+    await row(page, 2).click();
     await expect(version.getByText("Draft one")).toBeVisible({
       timeout: 30_000,
     });
@@ -164,6 +172,69 @@ test.describe("History in the page editor", () => {
     // Stored: the restored content is the draft, and the live page is as it
     // was published.
     await expect.poll(() => storedHeading(page, id, true)).toBe("Draft one");
+    expect(await storedHeading(page, id, false)).toBe("Live heading");
+  });
+
+  test("asks about unsaved work, and Save and restore keeps it as Before restore", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const id = await pageWithDrafts(page);
+    await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+    await expect(canvas(page).getByText("Draft two")).toBeVisible({
+      timeout: 60_000,
+    });
+
+    // An unsaved change, made in Details.
+    await page
+      .getByRole("group", { name: "View" })
+      .getByRole("button", { name: "Details" })
+      .click();
+    const unsaved = `Typed, not saved ${STAMP}`;
+    await pageDetails(page)
+      .getByRole("textbox", { name: "Summary" })
+      .fill(unsaved);
+    await page
+      .getByRole("group", { name: "View" })
+      .getByRole("button", { name: "Page" })
+      .click();
+
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await row(page, 2).click();
+    await expect(
+      page.getByTestId("page-history-version").getByText("Draft one")
+    ).toBeVisible({ timeout: 30_000 });
+    await strip(page).getByRole("button", { name: "Restore as draft" }).click();
+    const ask = page.getByRole("alertdialog");
+    await expect(ask).toContainText(
+      "You have unsaved changes. Save them as a draft first?"
+    );
+    await ask.getByRole("button", { name: "Save and restore" }).click();
+
+    await expect(canvas(page).getByText("Draft one")).toBeVisible({
+      timeout: 30_000,
+    });
+    // The unsaved change was saved first, and is what "Before restore" keeps.
+    await expect
+      .poll(async () => {
+        const list = await page.request.get(`${ENTRIES}/${id}/versions`);
+        const items = (
+          (await list.json()) as {
+            items: { versionNo: number; label: string | null }[];
+          }
+        ).items;
+        const kept = items.find(item => item.label === "Before restore");
+        if (kept === undefined) return undefined;
+        const read = await page.request.get(
+          `${ENTRIES}/${id}/versions/${kept.versionNo}`
+        );
+        const body = (await read.json()) as {
+          item?: { snapshot?: { summary?: string } };
+          snapshot?: { summary?: string };
+        };
+        return (body.item?.snapshot ?? body.snapshot)?.summary;
+      })
+      .toBe(unsaved);
     expect(await storedHeading(page, id, false)).toBe("Live heading");
   });
 });

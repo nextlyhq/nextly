@@ -27,6 +27,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -204,10 +205,19 @@ function useComparison(
   return { comparing, onCompare, close };
 }
 
+/** The version a restore was asked for, kept from the moment it was asked. */
+interface RestoreTarget {
+  versionNo: number;
+  locale: string | null;
+  savedAt: string;
+  /** Whether the editor held unsaved work when it was asked. */
+  unsaved: boolean;
+}
+
 /** What the restore's question needs, and its answer. */
 interface RestoreQuestion {
-  /** The question is open, and whether it asks about unsaved work. */
-  asking: { unsaved: boolean } | null;
+  /** The question is open, for this version. */
+  asking: RestoreTarget | null;
   restoring: boolean;
   ask: () => void;
   dismiss: () => void;
@@ -215,9 +225,34 @@ interface RestoreQuestion {
 }
 
 /**
+ * A promise for the next commit: what a state change asked for has been
+ * drawn by then, and what the editor reads at its render is up to date.
+ */
+function useNextCommit(): () => Promise<void> {
+  const [count, setCount] = useState(0);
+  const waiting = useRef<(() => void)[]>([]);
+  useEffect(() => {
+    for (const resolve of waiting.current.splice(0)) resolve();
+  }, [count]);
+  return useCallback(
+    () =>
+      new Promise<void>(resolve => {
+        waiting.current.push(resolve);
+        setCount(value => value + 1);
+      }),
+    []
+  );
+}
+
+/**
  * Restore as draft: asked first, then run, and said: a refusal with its
  * reason; a restore with what was kept, and History steps aside with it,
  * since the restored draft is what the view now shows.
+ *
+ * The version on screen is left before anything is written: the editor holds
+ * every write while a past version is shown, the save of unsaved work among
+ * them, so the restore keeps its target and returns to the current draft
+ * first.
  */
 function useRestoreQuestion(
   viewing: ViewedVersion | null,
@@ -225,6 +260,7 @@ function useRestoreQuestion(
   unsaved: () => boolean,
   restoreAsDraft: DocumentViewHistoryProviderProps["restoreAsDraft"],
   close: () => void,
+  backToCurrent: () => void,
   /**
    * Whether a restore may run now, asked again as the author confirms: the
    * question can be open when writes become held (a colleague's claim), and
@@ -232,15 +268,24 @@ function useRestoreQuestion(
    */
   allowed: boolean
 ): RestoreQuestion {
-  const [asking, setAsking] = useState<{ unsaved: boolean } | null>(null);
+  const [asking, setAsking] = useState<RestoreTarget | null>(null);
   const [restoring, setRestoring] = useState(false);
-  const ask = useCallback(() => setAsking({ unsaved: unsaved() }), [unsaved]);
+  const nextCommit = useNextCommit();
+  const ask = useCallback(() => {
+    if (viewing === null || version === null) return;
+    setAsking({
+      versionNo: viewing.versionNo,
+      locale: viewing.locale,
+      savedAt: version.savedAt,
+      unsaved: unsaved(),
+    });
+  }, [viewing, version, unsaved]);
   const allowedNow = useRef(allowed);
   allowedNow.current = allowed;
   const dismiss = useCallback(() => setAsking(null), []);
   const run = useCallback(
     async (choice: RestoreAsDraftChoice | null) => {
-      if (viewing === null || version === null) return;
+      if (asking === null) return;
       if (!allowedNow.current) {
         setAsking(null);
         const refused =
@@ -250,15 +295,17 @@ function useRestoreQuestion(
         return;
       }
       setRestoring(true);
+      backToCurrent();
+      await nextCommit();
       const outcome = await restoreAsDraft({
-        versionNo: viewing.versionNo,
-        locale: viewing.locale,
+        versionNo: asking.versionNo,
+        locale: asking.locale,
         choice,
       }).catch(refusalOf);
       setRestoring(false);
       setAsking(null);
       const message = outcome.ok
-        ? `Restored as draft from ${version.savedAt}. Your previous draft is in History as "Before restore".`
+        ? `Restored as draft from ${asking.savedAt}. Your previous draft is in History as "Before restore".`
         : outcome.message;
       if (outcome.ok) {
         close();
@@ -269,7 +316,7 @@ function useRestoreQuestion(
       // Said aloud too: a toast alone may never reach a screen reader.
       announce(message);
     },
-    [viewing, version, restoreAsDraft, close]
+    [asking, backToCurrent, nextCommit, restoreAsDraft, close]
   );
   const confirm = useCallback(
     (choice: RestoreAsDraftChoice | null) => void run(choice),
@@ -339,6 +386,7 @@ export function DocumentViewHistoryProvider({
     unsaved,
     restoreAsDraft,
     place.close,
+    shown.backToCurrent,
     mayRestore && !writesHeld
   );
   // Offered once the version is on screen: a restore is a choice made after
@@ -382,7 +430,7 @@ export function DocumentViewHistoryProvider({
           comparison={comparison}
         />
       ) : null}
-      <RestoreQuestionDialog version={shown.version} question={question} />
+      <RestoreQuestionDialog question={question} />
     </DocumentViewHistoryContext.Provider>
   );
 }
@@ -435,23 +483,22 @@ function HistoryList({
   );
 }
 
-/** Restore as draft's one question, for the version on screen. */
+/** Restore as draft's one question, for the version it was asked for. */
 function RestoreQuestionDialog({
-  version,
   question,
 }: {
-  version: DocumentViewPastVersion | null;
   question: RestoreQuestion;
 }): JSX.Element | null {
-  if (version === null) return null;
+  const target = question.asking;
+  if (target === null) return null;
   return (
     <RestoreAsDraftDialog
-      open={question.asking !== null}
+      open
       onOpenChange={next => {
         if (!next) question.dismiss();
       }}
-      savedAt={version.savedAt}
-      unsaved={question.asking?.unsaved === true}
+      savedAt={target.savedAt}
+      unsaved={target.unsaved}
       busy={question.restoring}
       onConfirm={question.confirm}
     />

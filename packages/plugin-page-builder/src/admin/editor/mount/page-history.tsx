@@ -35,7 +35,7 @@ import {
 } from "@nextlyhq/plugin-sdk/admin";
 import { Button } from "@nextlyhq/ui";
 import { useMemo, type JSX, type ReactNode } from "react";
-import type { Control, FieldValues } from "react-hook-form";
+import { useForm, type FieldValues } from "react-hook-form";
 
 import { usePageLayoutRegions } from "../../page-layout";
 import { PageMiniature } from "../../PageMiniature";
@@ -44,6 +44,9 @@ import { useRestingPageRender } from "../../use-resting-page-render";
 import type { PageDetailsView } from "./page-details";
 import { PAGE_HISTORY_WORDS } from "./page-history-words";
 import { documentFrom, PLUGIN_SOURCE } from "./stored-document";
+
+/** No values, one object, so a version still read gives its form none. */
+const EMPTY_VALUES: FieldValues = {};
 
 /** The width the version's page is drawn at before it is fitted to the middle. */
 const VERSION_RENDER_WIDTH = 1280;
@@ -123,8 +126,6 @@ export interface VersionField {
   /** Finds a repeater row's field by its id in a copy of the values. */
   pathIn: ((values: Record<string, unknown>) => string | undefined) | undefined;
   kinds: readonly DocumentKind[] | undefined;
-  /** The document form, whose header and footer choice the page is drawn in. */
-  control: Control<FieldValues>;
 }
 
 /** The version's blocks, drawn read-only at the middle's width. */
@@ -155,7 +156,13 @@ function VersionPage({
     [values, path, field.kinds]
   );
   const page = useRestingPageRender(PLUGIN_SOURCE, document);
-  const regions = usePageLayoutRegions(field.control, null).canvas;
+  // The header and footer the version chose, read from its own values in a
+  // form of their own, never the live draft's choice: a version saved with no
+  // header is drawn with none.
+  const chosen = useForm<FieldValues>({
+    values: values === undefined ? EMPTY_VALUES : { ...values },
+  });
+  const regions = usePageLayoutRegions(chosen.control, null).canvas;
   if (version.failed) {
     return (
       <p className="nx-pb-history-version__note" role="alert">

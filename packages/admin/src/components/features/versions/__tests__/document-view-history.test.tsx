@@ -256,4 +256,25 @@ describe("a document view's history", () => {
     );
     expect(seen?.open).toBe(true);
   });
+
+  it("leaves the version on screen before saving or restoring, since the editor holds writes while one is shown", async () => {
+    const order: string[] = [];
+    const restoreAsDraft = vi.fn(() => {
+      order.push("restore");
+      return Promise.resolve({ ok: true as const });
+    });
+    const { returnToCurrent } = setup({ unsaved: () => true, restoreAsDraft });
+    returnToCurrent.mockImplementation(() => order.push("back"));
+    act(() => seen?.restore?.());
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Save and restore" })
+    );
+
+    await waitFor(() => expect(order).toEqual(["back", "restore"]));
+    expect(restoreAsDraft).toHaveBeenCalledWith({
+      versionNo: 3,
+      locale: null,
+      choice: "save",
+    });
+  });
 });
