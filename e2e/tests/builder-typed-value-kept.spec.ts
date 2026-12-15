@@ -24,7 +24,7 @@ import {
 
 import { block, clickBlock, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { storedPageNodes } from "./support/stored-page";
+import { storedPageNodes, storedWords } from "./support/stored-page";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -145,7 +145,10 @@ function wordsOf(nodes: readonly Record<string, unknown>[]): {
       unknown
     >;
   const fields = props(FORM).fields as { label?: unknown }[] | undefined;
-  return { heading: props(HEADING).text, label: fields?.[0]?.label };
+  return {
+    heading: storedWords(props(HEADING).text),
+    label: fields?.[0]?.label,
+  };
 }
 
 /** What the page holds as saved, its working draft laid over it. */

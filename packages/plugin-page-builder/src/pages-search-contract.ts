@@ -74,6 +74,7 @@ export const PAGES_SEARCH_PARAMS = {
   before: "before",
   order: "order",
   locale: "locale",
+  collection: "collection",
 } as const;
 
 /**
@@ -189,7 +190,52 @@ export interface PageItem {
  */
 export interface PagesSearchResponse {
   readonly items: readonly PageItem[];
-  readonly meta: PaginationMeta;
+  readonly meta: PagesSearchMeta;
+}
+
+/**
+ * One page collection a search read, as a list grouped by collection heads
+ * it: its name, how many of its pages match, and whether more of them follow
+ * the ones this answer gave.
+ */
+export interface PagesSearchCollection {
+  /** The collection's slug, as each of its items names it. */
+  readonly slug: string;
+  /** The collection's display name. */
+  readonly label: string;
+  /** The collection's plural name, where it names one. */
+  readonly pluralLabel?: string;
+  /**
+   * Present on the plugin's own Pages collection, the one the builder's
+   * "New page" makes a page in; absent on every other.
+   */
+  readonly primary?: true;
+  /**
+   * How many of its pages match that this caller may open: an UPPER BOUND,
+   * exact once the search read the collection to its end, read as
+   * `meta.total` is (see {@link PagesSearchResponse}).
+   */
+  readonly total: number;
+  /**
+   * Whether it holds matching pages after the ones this answer gave, which
+   * `meta.nextBefore` continues from.
+   */
+  readonly hasNext: boolean;
+}
+
+/**
+ * The search's list meta: the canonical pagination, and each page collection
+ * it read.
+ */
+export interface PagesSearchMeta extends PaginationMeta {
+  /**
+   * Every page collection this search read, in the order a listing by
+   * collection gives them (the plugin's own Pages first, the others by
+   * name), each with its own count: a collection core refuses this caller,
+   * or one whose read failed, is left out. Present on every answer of this
+   * route; optional so an answer from an older server still reads.
+   */
+  readonly collections?: readonly PagesSearchCollection[];
 }
 
 /** One page, named the way `exclude` names it. */
@@ -228,6 +274,12 @@ export interface PagesSearchQuery {
    * localized title reads as the author sees it. The default locale when absent.
    */
   readonly locale?: string;
+  /**
+   * Only this page collection's pages, by its slug: how a list grouped by
+   * collection pages one group on its own. A slug that names no page
+   * collection is refused. Every page collection when absent.
+   */
+  readonly collection?: string;
 }
 
 /**
@@ -269,6 +321,9 @@ export function pagesSearchPath(query: PagesSearchQuery = {}): string {
   }
   if (query.locale !== undefined && query.locale !== "") {
     params.set(PAGES_SEARCH_PARAMS.locale, query.locale);
+  }
+  if (query.collection !== undefined && query.collection !== "") {
+    params.set(PAGES_SEARCH_PARAMS.collection, query.collection);
   }
   const search = params.toString();
   return search === ""

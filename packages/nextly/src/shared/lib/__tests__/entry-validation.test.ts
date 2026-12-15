@@ -66,6 +66,29 @@ describe("validateEntryData", () => {
     ]);
   });
 
+  it("names only the title when an entry's title and address are both empty", async () => {
+    // The address is made from the title once there is one, so the title is
+    // the field to fill; the address is named where the title is present.
+    const fields: ValidatableField[] = [
+      { name: "title", type: "text", required: true },
+      { name: "slug", type: "text", required: true, unique: true },
+    ];
+    expect(
+      await validateEntryData({ title: "", slug: null }, fields, {
+        mode: "create",
+      })
+    ).toEqual([
+      { path: "title", code: "REQUIRED", message: "title is required." },
+    ]);
+    expect(
+      await validateEntryData({ title: "Spring", slug: null }, fields, {
+        mode: "create",
+      })
+    ).toEqual([
+      { path: "slug", code: "REQUIRED", message: "slug is required." },
+    ]);
+  });
+
   it("enforces length, range, format, options, and pattern", async () => {
     const issues = await issuesFor({
       title: "ab",

@@ -29,3 +29,25 @@ export async function storedPageNodes(
     ? (document.nodes as Record<string, unknown>[])
     : [];
 }
+
+/**
+ * The words a stored text prop holds, a line each: a plain string as it is,
+ * or one paragraph of editor content (a Text's or a Heading's words with
+ * bold, italic and links) with each line break a new line. Anything else
+ * reads as no words.
+ */
+export function storedWords(text: unknown): string {
+  if (typeof text === "string") return text;
+  type Part = { type?: string; text?: string; children?: Part[] };
+  const words = (parts: readonly Part[]): string =>
+    parts
+      .map(part =>
+        part.type === "linebreak"
+          ? "\n"
+          : (part.text ?? words(part.children ?? []))
+      )
+      .join("");
+  const root = (text as { root?: { children?: Part[] } } | null | undefined)
+    ?.root;
+  return root === undefined ? "" : words(root.children ?? []);
+}

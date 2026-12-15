@@ -41,6 +41,12 @@ vi.mock("@nextlyhq/plugin-sdk/client", () => ({
     permission === "update-site-style" ? can.update : false,
 }));
 
+// "Publish design changes" reads the site style on its own, through a query
+// this page is drawn without here; its own tests draw it, on this page too.
+vi.mock("../editor/design/publish-design-changes", () => ({
+  PublishDesignChangesInHeader: () => null,
+}));
+
 vi.mock("../site-style-client", async () => ({
   // Outside an editor: no history, and nothing drawn over the read.
   SiteStyleHistoryContext: (await import("react")).createContext(null),
@@ -114,7 +120,9 @@ describe("the Fonts page", () => {
       screen.getByRole("heading", { name: "Fonts", level: 1 })
     ).toBeTruthy();
     const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(trail.textContent).toBe("DashboardPage BuilderFonts");
+    // The admin's trail, starting at the plugin as its lists' and
+    // documents' trails do.
+    expect(trail.textContent).toBe("Page BuilderFonts");
     // One region, the screen, named by the page's own heading: no second
     // title and no way back, which a page of its own has no use for.
     const region = screen.getByRole("region", { name: "Fonts" });

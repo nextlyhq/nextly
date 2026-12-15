@@ -57,6 +57,7 @@ vi.mock("./page-title-switcher", () => ({
   PageTitleSwitcher: () => <p data-testid="title" />,
 }));
 vi.mock("./editor-more-menu", () => ({ EditorMoreMenu: nothing }));
+vi.mock("./design-changes-offer", () => ({ DesignChangesOffer: nothing }));
 vi.mock("./editor-search", () => ({ SearchButton: nothing }));
 vi.mock("./preview-button", () => ({ PreviewButton: nothing }));
 vi.mock("../../bindings-report/BindingsToFixChip", () => ({
