@@ -676,6 +676,7 @@ import {
   generateSlug,
 } from "./collection-utils";
 import type { SourceReadCopy } from "./copied-from";
+import { declaresUniqueTitleIndex } from "./declared-collection-fields";
 import {
   entryStillReferenced,
   referrersHolding,
@@ -9687,7 +9688,14 @@ export class CollectionMutationService extends BaseService {
    * defineCollection injects a required, unique `slug` and a NOT NULL `title`
    * into every collection. When the caller omits them we derive them here: the
    * slug from the title (or name, or a unique fallback token), the title from
-   * the name or the slug.
+   * the name, or else the slug.
+   *
+   * Where the collection has Draft/Published (`keepsEmptyTitle`, from
+   * {@link keepsEmptyTitle}), an empty title stays empty (stored as `""`)
+   * rather than taking the slug: the slug's fallback is a generated token that
+   * names nothing, and a draft may wait for its title, as for any required
+   * field, until it is published, which refuses an empty title by its
+   * `required` rule. Screens call such an entry "Untitled".
    *
    * A GENERATED slug is deduped so a repeated title auto-increments (`hello`,
    * `hello-2`, …) — the WordPress/Ghost convention. An EXPLICITLY provided slug
@@ -9703,7 +9711,8 @@ export class CollectionMutationService extends BaseService {
   private async applyGeneratedSlugAndTitle(
     finalData: Record<string, unknown>,
     isSlugTaken: (slug: string) => Promise<boolean>,
-    collectionName: string
+    collectionName: string,
+    keepsEmptyTitle: boolean
   ): Promise<void> {
     const provided =
       typeof finalData.slug === "string" && finalData.slug.trim() !== "";
@@ -9734,14 +9743,40 @@ export class CollectionMutationService extends BaseService {
       );
     }
 
-    // The `title` column is NOT NULL: fall back to the name, then the slug.
+    // The `title` column is NOT NULL: fall back to the name, then the slug,
+    // except in a collection with drafts, where an empty title is stored as
+    // `""` and left to publishing to refuse.
     if (typeof finalData.title !== "string" || finalData.title.trim() === "") {
       const nameValue = finalData.name;
       finalData.title =
         typeof nameValue === "string" && nameValue.trim()
           ? nameValue.trim()
-          : finalData.slug;
+          : keepsEmptyTitle
+            ? ""
+            : finalData.slug;
     }
+  }
+
+  /**
+   * Whether a create stores an empty title empty rather than filling it from
+   * the slug (`applyGeneratedSlugAndTitle`): where the collection has
+   * Draft/Published, so publishing refuses the empty title, and its title is
+   * not unique, by its field or by a unique index the configuration declares
+   * (`declaresUniqueTitleIndex`), where every untitled draft would hold the
+   * same `""`.
+   */
+  private keepsEmptyTitle(
+    // The registry row as each create path holds it, typed or not.
+    collection: unknown,
+    fields: readonly { name?: unknown; unique?: unknown }[],
+    collectionName: string
+  ): boolean {
+    const row = typeof collection === "object" ? collection : null;
+    return (
+      this.keepsStatus(row) &&
+      !fields.some(field => field.name === "title" && field.unique === true) &&
+      !declaresUniqueTitleIndex(collectionName)
+    );
   }
 
   /**
@@ -9759,7 +9794,11 @@ export class CollectionMutationService extends BaseService {
     collectionName: string
   ): Promise<string> {
     const options = collectionDbOptions(collectionName);
-    const titleValue = finalData.title ?? finalData.name ?? "";
+    // The first of title and name that holds text: an empty title (a draft
+    // saved without one) does not hide a name the entry has.
+    const titleValue = [finalData.title, finalData.name].find(
+      value => typeof value === "string" && value.trim() !== ""
+    );
     const derived =
       typeof titleValue === "string" && titleValue.trim()
         ? slugify(titleValue, {
@@ -9903,12 +9942,14 @@ export class CollectionMutationService extends BaseService {
     sharedContext: Record<string, unknown>;
     requestFacts: ReturnType<typeof resolveRequestFacts>;
     isSlugTaken: (slug: string) => Promise<boolean>;
+    /** Whether an empty title is stored empty (`keepsEmptyTitle`). */
+    keepsEmptyTitle: boolean;
   }): Promise<{
     data: Record<string, unknown>;
     defaults: Record<string, unknown>;
   }> {
     const { params, body, fields, storedHooks } = args;
-    const { sharedContext, requestFacts, isSlugTaken } = args;
+    const { sharedContext, requestFacts, isSlugTaken, keepsEmptyTitle } = args;
     // Execute beforeOperation hooks FIRST (before operation-specific hooks)
     // Can modify operation arguments or throw to abort
     // Declared defaults are seeded before the first hook phase, so every hook
@@ -10062,7 +10103,8 @@ export class CollectionMutationService extends BaseService {
     await this.applyGeneratedSlugAndTitle(
       finalData,
       isSlugTaken,
-      params.collectionName
+      params.collectionName,
+      keepsEmptyTitle
     );
 
     // Field-level access: fields the caller may not create are stripped
@@ -10276,6 +10318,11 @@ export class CollectionMutationService extends BaseService {
             sharedContext,
             requestFacts,
             isSlugTaken,
+            keepsEmptyTitle: this.keepsEmptyTitle(
+              collection,
+              fields,
+              params.collectionName
+            ),
           })
       );
       // Kept data, with its defaults as the definition has them now.
@@ -24901,7 +24948,8 @@ export class CollectionMutationService extends BaseService {
       await this.applyGeneratedSlugAndTitle(
         finalData,
         isSlugTaken,
-        params.collectionName
+        params.collectionName,
+        this.keepsEmptyTitle(collection, fields, params.collectionName)
       );
 
       // Field-level write access: fields the caller may not create are

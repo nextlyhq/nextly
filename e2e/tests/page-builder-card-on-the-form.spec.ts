@@ -9,8 +9,9 @@
  * - Its list of sections is folded under "Sections (N)", and opens a section
  *   in the builder from the keyboard alone.
  * - On an entry never saved it offers "Save draft and open builder", which
- *   saves the draft under the form's own rules and then opens the builder, or
- *   leaves the author on the form with the errors when the rules refuse it.
+ *   saves the draft under the form's own rules and then opens the builder. A
+ *   draft may wait for its title: one saved without it is called "Untitled"
+ *   and keeps its title empty, and publishing it is refused, naming the title.
  *
  * Every entry is made here, through the admin API, with its own stamp, so the
  * spec shares no document with any other.
@@ -392,21 +393,63 @@ test("a new post saves its draft and opens the builder", async ({ page }) => {
   expect([stored.title, stored.status]).toEqual([name, "draft"]);
 });
 
-test("a new post the form's rules refuse stays on the form, with the errors shown", async ({
+test("a new post saved with no title stays untitled, and Publish refuses it, naming the title", async ({
   page,
 }) => {
   const action = await newPostWithTheCard(page);
-  // The title is required, and left empty.
+  // The title is required to publish, and a draft may wait for it: left
+  // empty, the draft saves and the builder opens.
   await action.click();
+  await expect(page).toHaveURL(
+    /\/admin\/collections\/posts\/(?!create)[^/?#]+\/builder\?field=sections$/,
+    { timeout: 30_000 }
+  );
+  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+    timeout: 30_000,
+  });
+  // The builder calls it "Untitled", never by its generated address.
+  await expect(
+    page.getByRole("button", { name: "Untitled: switch page" })
+  ).toBeVisible();
 
-  const title = page
-    .locator("main")
-    .getByRole("textbox", { name: "Title", exact: true });
-  // The form's own refusal, naming the field.
-  await expect(page.getByText("Please fix the following errors")).toBeVisible();
-  await expect(page.getByText("Title is required.").first()).toBeVisible();
-  await expect(title).toHaveValue("");
-  await expect(page).toHaveURL(/\/admin\/collections\/posts\/create$/);
-  // Still the form, still offering the way in.
-  await expect(action).toBeEnabled();
+  // Stored with its title empty; only the address was generated.
+  const id = /\/posts\/([^/?#]+)\/builder/.exec(page.url())?.[1];
+  const read = await page.request.get(
+    `${API}/collections/posts/entries/${id}?status=all`
+  );
+  expect(read.ok(), `reading the post: ${read.status()}`).toBe(true);
+  const body = (await read.json()) as {
+    item?: { title?: string | null; slug?: string; status?: string };
+  } & { title?: string | null; slug?: string; status?: string };
+  const stored = body.item ?? body;
+  expect([stored.title ?? "", stored.status]).toEqual(["", "draft"]);
+  expect(stored.slug ?? "").not.toBe("");
+
+  // The list calls it "Untitled" too.
+  await gotoAdmin(page, "/collections/posts");
+  const row = page
+    .getByRole("row")
+    .filter({ has: page.locator(`a[href*="/collections/posts/${id}"]`) });
+  // Its title cell says "Untitled"; the address shows only in its own column.
+  await expect(
+    row.first().getByRole("cell", { name: "Untitled", exact: true })
+  ).toBeVisible({ timeout: 30_000 });
+
+  // Publishing it is refused, naming the title, and it stays a draft.
+  const publish = await page.request.patch(
+    `${API}/collections/posts/entries/${id}`,
+    { data: { status: "published", _overwrite: true } }
+  );
+  expect(publish.status(), "publishing an untitled post").toBe(400);
+  // The refusal names the title as the field that is missing.
+  expect(JSON.stringify(await publish.json())).toMatch(
+    /"path":"title","code":"REQUIRED"|"code":"REQUIRED"[^}]*"path":"title"/
+  );
+  const after = await page.request.get(
+    `${API}/collections/posts/entries/${id}?status=all`
+  );
+  const kept = (await after.json()) as {
+    item?: { status?: string };
+  } & { status?: string };
+  expect((kept.item ?? kept).status).toBe("draft");
 });
