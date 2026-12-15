@@ -425,7 +425,7 @@ const SOURCE_MODULES: ReadonlyArray<{
     name: "resolver",
     module: resolverModule,
     // Read by `next.ts`'s routes alone, through the instance.
-    internal: ["offeredSitePageDataLimit"],
+    internal: ["offeredSitePageDataLimit", "offeredSiteRenderOptions"],
   },
   {
     name: "sanitize",
