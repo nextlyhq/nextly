@@ -824,9 +824,9 @@
  * Above is for the values that need the width (long text, links, media,
  * lists, code), where a control beside a label would show a few letters.
  *
- * ONE label column for the rows drawn by these parts, so the controls start
- * at one place and read as a column. (The Style tab's own rows keep their
- * 7.5rem column until they are drawn by these parts too.) It is fixed rather
+ * ONE label column for the rows drawn by these parts, on every tab, the
+ * Style tab's included, so the controls start at one place and read as a
+ * column. It is fixed rather
  * than sized to the longest label, and never gives its room to a control: a
  * long label takes a second line instead of being cut, so it reads whole.
  *

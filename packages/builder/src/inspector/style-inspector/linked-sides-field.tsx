@@ -38,6 +38,7 @@ import {
   type LinkedSides,
 } from "../../styles/style-sides";
 import { readStyleValue } from "../../styles/style-values";
+import { FieldRow } from "../field-row";
 import { fieldLabel } from "../inspector";
 
 import {
@@ -159,8 +160,7 @@ export function LinkedSidesField({
   }
   return (
     <div className="nx-linked-sides" data-linked="false">
-      <div className="nx-inspector__field nx-linked-sides__head">
-        <span className="nx-inspector__field-name">{label}</span>
+      <FieldRow className="nx-linked-sides__head" label={label}>
         {/* The row's control: what the sides do, and the toggle at its end. */}
         <span className="nx-linked-sides__state">
           <span className="nx-linked-sides__differ">
@@ -168,7 +168,7 @@ export function LinkedSidesField({
           </span>
           {toggle}
         </span>
-      </div>
+      </FieldRow>
       {sides.map(control => (
         <React.Fragment key={control.path.join(".")}>
           {field(control, sideLabel(control))}

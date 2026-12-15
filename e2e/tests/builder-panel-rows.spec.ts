@@ -211,6 +211,42 @@ async function drawnRows(inspector: Locator): Promise<Record<string, string>> {
 
 const TABS = ["Content", "Style", "Advanced"] as const;
 
+/**
+ * Where each visible beside row of the tab shown starts its control,
+ * measured from the row's own start, so a row in an indented group reads
+ * the same as any: the label column and the gap after it. Keyed by the
+ * row's place and label words.
+ */
+async function controlStarts(
+  inspector: Locator
+): Promise<Record<string, number>> {
+  return inspector.evaluate(root => {
+    const starts: Record<string, number> = {};
+    const rows = root.querySelectorAll<HTMLElement>(
+      '[role=tabpanel] .nx-inspector__field[data-row="beside"]'
+    );
+    rows.forEach((row, index) => {
+      if (row.getClientRects().length === 0) return;
+      const label = row.querySelector<HTMLElement>(
+        ":scope > label, :scope > .nx-inspector__field-name"
+      );
+      const control = [...row.children].find(
+        child =>
+          child !== label &&
+          child.getClientRects().length > 0 &&
+          !child.classList.contains("nx-inspector__note")
+      );
+      if (label === null || control === undefined) return;
+      const words = (label.textContent ?? "").trim();
+      if (words === "") return;
+      starts[`${index}:${words}`] = Math.round(
+        control.getBoundingClientRect().left - row.getBoundingClientRect().left
+      );
+    });
+    return starts;
+  });
+}
+
 test.describe("the block panel's rows", () => {
   test.setTimeout(240_000);
 
@@ -238,6 +274,43 @@ test.describe("the block panel's rows", () => {
             (key.endsWith(":beside") && kind !== "beside")
         );
         expect(moved, `${name} › ${tab}`).toEqual([]);
+        // Every row is one of the row types, the Style tab's included.
+        const untyped = Object.keys(tight).filter(key => key.endsWith(":"));
+        expect(untyped, `${name} › ${tab}`).toEqual([]);
+      }
+    }
+  });
+
+  test("start the Style tab's controls in the other tabs' label column, at the narrowest and widest", async ({
+    page,
+  }) => {
+    const inspector = await openBuilder(page);
+    for (const width of [300, 520]) {
+      await setInspectorWidth(page, inspector, width);
+      for (const name of ["section", "button", "heading"] as const) {
+        await select(page, inspector, name);
+        const starts: Record<string, Record<string, number>> = {};
+        for (const tab of ["Content", "Advanced", "Style"] as const) {
+          const handle = inspector.getByRole("tab", { name: tab, exact: true });
+          if ((await handle.count()) === 0) continue;
+          await handle.click();
+          await openSections(inspector);
+          starts[tab] = await controlStarts(inspector);
+        }
+        const style = Object.values(starts.Style ?? {});
+        // The Style tab has beside rows to measure, and the Content and
+        // Advanced tabs' one column to measure them against.
+        expect(style.length, `${name} at ${width}`).toBeGreaterThan(3);
+        const shared = new Set([
+          ...Object.values(starts.Content ?? {}),
+          ...Object.values(starts.Advanced ?? {}),
+        ]);
+        expect([...shared], `${name} at ${width}`).toHaveLength(1);
+        const column = [...shared][0];
+        const elsewhere = Object.entries(starts.Style ?? {}).filter(
+          ([, start]) => start !== column
+        );
+        expect(elsewhere, `${name} at ${width}`).toEqual([]);
       }
     }
   });

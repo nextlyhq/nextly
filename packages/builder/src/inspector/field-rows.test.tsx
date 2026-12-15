@@ -121,6 +121,34 @@ describe("each core block's Content and Advanced rows", () => {
   });
 });
 
+/** Open every folded group of the tab shown, by its header. */
+function openGroups(tab: string): void {
+  const panel = screen.getByRole("tabpanel", { name: tab });
+  for (let pass = 0; pass < 40; pass++) {
+    const closed = panel.querySelector<HTMLElement>(
+      '[data-slot="accordion-trigger"][aria-expanded="false"]'
+    );
+    if (closed === null) return;
+    fireEvent.click(closed);
+  }
+}
+
+describe("each core block's Style rows", () => {
+  it.each(BLOCKS)("are drawn in the row types for %s", type => {
+    render(<InspectorPanel editor={editorFor(type)} />);
+    const tabs = screen.getAllByRole("tab").map(tab => tab.textContent ?? "");
+    if (!tabs.includes("Style")) return;
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    openGroups("Style");
+    const rows = screen
+      .getByRole("tabpanel", { name: "Style" })
+      .querySelectorAll(".nx-inspector__field");
+    // The tab draws rows at all: an empty tab has no untyped row either.
+    expect(rows.length).toBeGreaterThan(0);
+    expect(untypedRows("Style")).toEqual([]);
+  });
+});
+
 describe("a row", () => {
   it("puts its label, control, help line and end slot in that order", () => {
     const { container } = render(

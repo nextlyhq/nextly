@@ -112,23 +112,28 @@ describe("a shortcut's choices under its label", () => {
   const ROW =
     ".nx-style-inspector .nx-inspector__field.nx-inspector__field--choices";
 
-  it("is a row labelled above, with no wrap that depends on the width", () => {
-    const row = ruleBody(ROW);
-    expect(row).toContain("grid-template-columns: minmax(0, 1fr) 1.5rem");
-    expect(row).not.toContain("flex-wrap");
-    expect(row).not.toContain("display: flex");
+  it("is laid out by the shared row labelled above, with no grid of its own", () => {
+    // The row says it is labelled above (`data-row`, from `FieldRow`); a
+    // grid of its own would be a second answer to the shared row's question.
+    expect(() => ruleBody(ROW)).toThrow();
+    expect(() => ruleBody(`${ROW} > .nx-inspector__field-name`)).toThrow();
+    expect(() => ruleBody(`${ROW} > .nx-segment`)).toThrow();
+    const above = ruleBody('.nx-inspector__field[data-row="above"]');
+    expect(above).toContain(
+      "grid-template-columns: minmax(0, 1fr) var(--nx-field-end-slot)"
+    );
+    expect(above).not.toContain("flex-wrap");
   });
 
-  it("puts the label on its own line across the row", () => {
-    const label = ruleBody(`${ROW} > .nx-inspector__field-name`);
-    expect(label).toContain("grid-column: 1 / -1");
-    expect(label).toContain("grid-row: 1");
-  });
-
-  it("puts the choices under it, ending where a reset's slot begins", () => {
-    const choices = ruleBody(`${ROW} > .nx-segment`);
-    expect(choices).toContain("grid-column: 1");
-    expect(choices).toContain("grid-row: 2");
+  it("puts the label on its own line across the row, the choices under it", () => {
+    expect(
+      ruleBody(
+        '.nx-inspector__field[data-row="above"] > label, .nx-inspector__field[data-row="above"] > .nx-inspector__field-name'
+      )
+    ).toContain("grid-column: 1 / -1");
+    expect(ruleBody('.nx-inspector__field[data-row="above"] > *')).toContain(
+      "grid-column: 1"
+    );
   });
 
   it("keeps four whole words in the row at the panel's narrowest", () => {
