@@ -258,7 +258,7 @@ describe.each(getConfiguredTestDialects())(
       expect(row.content).toMatchObject({ kind: "template", nodes: [] });
     });
 
-    it("refuses a second template for the collection, naming the first, by the route and the Direct API", async () => {
+    it("makes a second template an alternate through the route, and refuses a second default on the Direct API, naming the first", async () => {
       const t = await boot();
       const { cookie } = await holding(t, TEMPLATE_AUTHOR);
       const first = await act(cookie, {
@@ -277,14 +277,19 @@ describe.each(getConfiguredTestDialects())(
           title: "Another",
         },
       });
-      expect(second.status).toBe(409);
-      expect(errorOf(second.body).message).toBe(
-        `The collection "posts" already has a template: "Post page" (${String(firstId)}). ` +
-          "A collection has one template; change that one, or delete it first."
-      );
+      expect(second.status).toBe(200);
+      const alternate = (second.body.item as TemplateActionResult).template;
+      expect(alternate).toMatchObject({
+        title: "Another",
+        collection: "posts",
+        alternate: true,
+      });
+      expect(
+        (await stored(t, alternate?.id ?? "")).collection ?? null
+      ).toBeNull();
 
-      // The guard sits on the write, not on the route: a create the route
-      // never sees is refused the same way.
+      // A second default, which the route never writes, is refused on the
+      // write itself, naming the first.
       let thrown: unknown;
       try {
         await t.nextly.create({
@@ -297,7 +302,7 @@ describe.each(getConfiguredTestDialects())(
       }
       expect(NextlyError.isConflict(thrown)).toBe(true);
       expect((thrown as NextlyError).publicMessage).toContain(String(firstId));
-      expect(await templateCount(t)).toBe(1);
+      expect(await templateCount(t)).toBe(2);
     });
 
     it("lets exactly one of two racing creates through, and names it to the other", async () => {
@@ -339,7 +344,8 @@ describe.each(getConfiguredTestDialects())(
       await act(cookie, { action: { kind: "publish-template", id: firstId } });
       expect((await stored(t, firstId)).status).toBe("published");
 
-      // Unpublished, it is still the collection's template: a second is refused.
+      // Unpublished, it is still the collection's default: a second create
+      // under the same name is refused, the name being taken.
       await t.nextly.update({
         collection: TEMPLATES_SLUG,
         id: firstId,
@@ -349,7 +355,8 @@ describe.each(getConfiguredTestDialects())(
       const refused = await act(cookie, {
         action: { kind: "create-template", collection: "posts" },
       });
-      expect(refused.status).toBe(409);
+      expect(refused.status).toBe(422);
+      expect(await templateCount(t)).toBe(1);
 
       // The collection it draws cannot be moved while that collection exists.
       let thrown: unknown;

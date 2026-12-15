@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { readPluginCatalogue } from "../../../plugins/catalogue/catalogue";
 import type { PluginSiteFacts } from "../../../plugins/declaration/fits-site";
 import { createContext } from "../../context";
 import { runAdd } from "../add";
@@ -21,8 +22,10 @@ import {
   accessPhrases,
   lineDiff,
   PLUGIN_ADD_PLAN_SCHEMA,
+  pluginAddPlan,
   pluginAddPlanText,
   type PluginAddPlan,
+  type PluginAddPlanInput,
 } from "./plan";
 
 const CONFIG = `import { defineConfig } from "nextly/config";
@@ -69,7 +72,11 @@ async function planFor(
     createContext({ noColor: true, quiet: true }),
     { registry: fixtureRegistry(), site: async () => siteOn(database) }
   );
-  return plan;
+  // The project's folder is a new one each run; the snapshots name it so.
+  return {
+    ...plan,
+    applyCommand: plan.applyCommand?.replace(project, "<project>") ?? null,
+  };
 }
 
 describe("the plan for a plugin declared like SEO", () => {
@@ -90,6 +97,7 @@ describe("the plan for a plugin declared like SEO", () => {
         "  + agent tools  seo.audit",
         "    access       reads every collection and single; adds /sitemap.xml and /robots.txt",
         "  + build        nextly plugins install @nextlyhq/plugin-seo, after nextly migrate",
+        "Agents: nextly plugins add @nextlyhq/plugin-seo@0.0.2-alpha.81 --cwd <project> --json --yes applies exactly this plan.",
         "--plan shows this plan and changes nothing.",
       ]
     `);
@@ -139,6 +147,7 @@ describe("the plan of each tier", () => {
           "  + collections  notes → migrations; back up your database first",
           "    access       declares no access beyond its own data",
           "  + build        nextly plugins install @nextly-labs/notes, after nextly migrate",
+          "Agents: nextly plugins add @nextly-labs/notes@0.1.0 --cwd <project> --json --yes applies exactly this plan.",
           "--plan shows this plan and changes nothing.",
         ]
       `);
@@ -168,6 +177,7 @@ describe("the plan of each tier", () => {
         "      +   plugins: [seo],",
         "    access       calls collect.example.com",
         "  + build        nextly plugins install nextly-plugin-seo, after nextly migrate",
+        "Agents: nextly plugins add nextly-plugin-seo@1.0.0 --cwd <project> --json --yes applies exactly this plan.",
         "--plan shows this plan and changes nothing.",
       ]
     `);
@@ -178,6 +188,75 @@ describe("the plan of each tier", () => {
     expect(plan.tierLabel).toBe("Official");
     expect(plan.community).toBeNull();
     expect(plan.lookAlike).toBeNull();
+  });
+});
+
+describe("the plan for a Labs plugin that has graduated", () => {
+  /** Notes graduated to the Official @nextlyhq/plugin-notes; Maps is still in Labs. */
+  const catalogue = readPluginCatalogue({
+    format: 1,
+    plugins: [
+      {
+        package: "@nextly-labs/notes",
+        shortName: "notes",
+        description: "Notes on a page",
+        graduatedTo: "@nextlyhq/plugin-notes",
+      },
+      {
+        package: "@nextly-labs/maps",
+        shortName: "maps",
+        description: "Maps on a page",
+      },
+    ],
+  });
+
+  /** What the command would plan for `name`, a Labs package that declares no needs. */
+  const inputFor = (name: string): PluginAddPlanInput => ({
+    package: name,
+    version: "0.1.0",
+    readFrom: "registry",
+    tier: "labs",
+    lookAlike: undefined,
+    community: null,
+    reading: { kind: "none" },
+    fit: "unchecked",
+    site: siteOn("postgresql"),
+    companions: [],
+    config: {
+      file: "nextly.config.ts",
+      change: "listed",
+      entry: null,
+      diff: [],
+      byHand: [],
+      reason: null,
+    },
+    build: {
+      file: "package.json",
+      change: "present",
+      step: `nextly plugins install ${name}`,
+      reason: null,
+    },
+    alreadyAdded: undefined,
+    newerVersion: undefined,
+    notes: [],
+  });
+
+  it("names the Official package it moved to, and the command that adds that instead", () => {
+    const plan = pluginAddPlan(inputFor("@nextly-labs/notes"), catalogue);
+    expect(plan.graduatedTo).toBe("@nextlyhq/plugin-notes");
+    expect(PLUGIN_ADD_PLAN_SCHEMA.parse(plan)).toEqual(plan);
+    expect(pluginAddPlanText(plan).slice(0, 2)).toEqual([
+      "Labs · Experimental",
+      "@nextly-labs/notes has graduated: it is now the Official plugin @nextlyhq/plugin-notes. Add that instead: nextly plugins add @nextlyhq/plugin-notes",
+    ]);
+  });
+
+  it("says nothing of graduating for a Labs plugin that hasn't", () => {
+    const plan = pluginAddPlan(inputFor("@nextly-labs/maps"), catalogue);
+    expect(plan.graduatedTo).toBeNull();
+    expect(
+      pluginAddPlanText(plan).filter(line => line.includes("graduated"))
+    ).toEqual([]);
   });
 });
 

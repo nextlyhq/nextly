@@ -13,6 +13,7 @@ import {
   BOX_DESCRIPTION,
   CHOICE_WORDS,
   CONNECT_WORDS,
+  CONTAINER_WIDTH_WORDS,
   DESIGN_ACTION_WORDS,
   EDITOR_WORDS,
   GAP_WORDS,
@@ -38,6 +39,7 @@ import {
   connectionNoLongerFits,
   connectToAField,
   contentThisPageLoads,
+  describeScreenSize,
   pageLoadsParts,
   disconnectKeeping,
   disconnectNamed,
@@ -53,6 +55,9 @@ import {
   propertiesCount,
   propertyCount,
   savedACopy,
+  screenSizeFrom,
+  screenSizeLimits,
+  screenSizeUpTo,
   settingConnectedTo,
   turnedIntoComponent,
 } from "./index";
@@ -76,6 +81,7 @@ const GROUPS = {
   ADD_PANEL_WORDS,
   CHOICE_WORDS,
   CONNECT_WORDS,
+  CONTAINER_WIDTH_WORDS,
   GAP_WORDS,
   HEADER_FOOTER_WORDS,
   IMAGE_FIT_WORDS,
@@ -127,6 +133,9 @@ function glossaryTexts(): string[] {
     styleShownInstead("Dark"),
     menuLinkCount(5),
     menuLinkCount(1),
+    describeScreenSize("Desktop", screenSizeFrom(1025)),
+    describeScreenSize("Tablet", screenSizeUpTo(1024)),
+    screenSizeLimits(7, 7),
   ];
 }
 
@@ -155,14 +164,38 @@ describe("the glossary", () => {
     expect(SCREEN_SIZE_WORDS).toEqual({
       screenSizes: "Screen sizes",
       screenSize: "Screen size",
+      intro: "The widths at which your styles can change.",
       edit: "Edit screen sizes",
       add: "Add screen size",
       save: "Save screen sizes",
       needsLargestWidth: "Give this screen size a largest width.",
+      everyWidth: "every width",
+      upTo: "up to",
       desktop: "Desktop",
       tablet: "Tablet",
       mobile: "Mobile",
     });
+  });
+
+  it("describes each screen size one way: Desktop from its width up, the others up to theirs", () => {
+    expect(describeScreenSize("Desktop", screenSizeFrom(1025))).toBe(
+      "Desktop · 1025px and wider"
+    );
+    expect(describeScreenSize("Tablet", screenSizeUpTo(1024))).toBe(
+      "Tablet · up to 1024px"
+    );
+  });
+
+  it("says container width where the container's editor would say screen size, and states one limit", () => {
+    expect(CONTAINER_WIDTH_WORDS).toEqual({
+      containerWidths: "Container widths",
+      containerWidth: "Container width",
+      add: "Add container width",
+      namePlaceholder: "Container width name",
+    });
+    expect(screenSizeLimits(7, 7)).toBe(
+      "A site can have up to 7 screen sizes and 7 container widths."
+    );
   });
 
   it("names Position's choices by their standard names, and Overlap order", () => {

@@ -89,7 +89,7 @@ describe("nextly add --dry-run", () => {
       );
       writeFileSync(
         join(bin, "pnpm-stand-in.cjs"),
-        'require("node:fs").writeFileSync(require("node:path").join(process.cwd(), "pnpm-ran.txt"), process.argv.slice(2).join(" ") + "\\n");\n'
+        'require("node:fs").appendFileSync(require("node:path").join(process.cwd(), "pnpm-ran.txt"), process.argv.slice(2).join(" ") + "\\n");\n'
       );
       const node = JSON.stringify(process.execPath);
       writeFileSync(
@@ -127,10 +127,11 @@ describe("nextly add --dry-run", () => {
       expect(folderSnapshot(cwd)).toEqual(before);
 
       // A package the stand-in does not put in node_modules, so the real run
-      // starts the package manager and then stops, changing nothing else.
-      const real = await runNextly(["add", "@acme/q"], cwd, env);
+      // starts the package manager and then stops, puts every file back and
+      // installs again from the restored lockfile.
+      const real = await runNextly(["add", "@acme/q", "--yes"], cwd, env);
       expect(readFileSync(join(cwd, "pnpm-ran.txt"), "utf8")).toBe(
-        "add @acme/q@1.0.0\n"
+        "add @acme/q@1.0.0\ninstall --no-frozen-lockfile\n"
       );
       expect(real.status).toBe(1);
       expect(real.stderr + real.stdout).toContain(

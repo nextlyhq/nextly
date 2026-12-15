@@ -12,7 +12,9 @@
  *    `pageBuilder({ siteStyle })` factory. A site whose design lives in the
  *    repository states it here and needs no database row.
  * 2. The stored Site Style document — what admins write through the API or,
- *    later, the style studios. Stored values override config defaults.
+ *    later, the style studios. Stored values override config defaults,
+ *    except a setting the code locks (`{ value, locked: true }`), which the
+ *    code's value always gives ({@link siteSetting}).
  *
  * `resolveSiteStyle` is the one implementation of that layering. The engine
  * applies a third, lower tier on its own — `resolveSiteTokens` layers the
@@ -38,6 +40,7 @@ import {
   authoredBreakpoints,
   breakpointsOrBuiltIn,
   classesAcrossFluidRange,
+  fluidValue,
   isLook,
   resolveTokenPrefix,
   sameJsonValue,
@@ -46,6 +49,9 @@ import {
 } from "@nextlyhq/blocks-engine";
 import type {
   BreakpointSet,
+  DarkModeStrategy,
+  FluidRangeWidths,
+  FluidSizes,
   FontFaceDef,
   NamedClass,
   SiteSheetInput,
@@ -77,6 +83,284 @@ export interface SiteStyleData {
   classes?: readonly NamedClass[];
   /** The site's breakpoints, on both axes. */
   breakpoints?: BreakpointSet;
+  /**
+   * The settings the site's code locks, worked out from the
+   * `{ value, locked: true }` a host writes next to each value
+   * ({@link codeSiteStyle}). Read from the code tier only: a stored record
+   * never locks anything.
+   */
+  locked?: readonly SiteSettingKey[];
+}
+
+/**
+ * The site-wide settings the site's code can set and an admin can change
+ * too: the screen sizes, the CSS variable prefix, the screen sizes fluid
+ * text grows between, and how dark mode is switched on. Each is one value,
+ * read as three ({@link siteSetting}): the code's, the admin's saved change
+ * if any, and whether the code locks it.
+ */
+export const SITE_SETTING_KEYS = [
+  "breakpoints",
+  "prefix",
+  "fluidRange",
+  "darkMode",
+] as const;
+
+/** One of the settings the code and the admin share. */
+export type SiteSettingKey = (typeof SITE_SETTING_KEYS)[number];
+
+/** Each shared setting's value. */
+export interface SiteSettingValues {
+  breakpoints: BreakpointSet;
+  prefix: string;
+  fluidRange: FluidRangeWidths;
+  darkMode: DarkModeStrategy;
+}
+
+/**
+ * A value the site's code sets, with whether it is locked: written next to
+ * the value in `pageBuilder({ siteStyle })`, in place of the value alone.
+ *
+ * ```ts
+ * siteStyle: { tokens: { tokens: [], prefix: { value: "--brand-", locked: true } } }
+ * ```
+ *
+ * Locked, the site always uses the code's value: the admin shows it
+ * read-only, "Set by your developer", and every write of it is refused.
+ * `locked: false` is the same as the value alone, a starting value the
+ * admin can change.
+ */
+export interface Locked<T> {
+  readonly value: T;
+  readonly locked: boolean;
+}
+
+/** A shared setting as the site's code may write it: the value, or locked. */
+export type Lockable<T> = T | Locked<T>;
+
+/**
+ * The site's tokens as the site's code writes them: the engine's own set,
+ * with each shared setting lockable.
+ */
+export type SiteTokenOptions = Omit<
+  SiteTokenSet,
+  "prefix" | "fluidRange" | "darkMode"
+> & {
+  /** The CSS variable prefix (`--site-` unless set). Lockable. */
+  prefix?: Lockable<string>;
+  /** The screen widths in px fluid text grows between. Lockable. */
+  fluidRange?: Lockable<FluidRangeWidths>;
+  /** How dark mode is switched on. Lockable. */
+  darkMode?: Lockable<DarkModeStrategy>;
+};
+
+/**
+ * The site style as `pageBuilder({ siteStyle })` and `loadSiteStyle`'s
+ * `defaults` take it: a {@link SiteStyleData}, where each shared setting
+ * may be written `{ value, locked: true }` to lock it.
+ */
+export type SiteStyleOptions = Omit<
+  SiteStyleData,
+  "tokens" | "breakpoints" | "locked"
+> & {
+  tokens?: SiteTokenOptions;
+  /** The site's screen sizes, on both axes. Lockable. */
+  breakpoints?: Lockable<BreakpointSet>;
+};
+
+/**
+ * Whether `value` is a setting written with its lock: exactly `value` and a
+ * boolean `locked`, which no shared setting's own value is.
+ */
+function isLocked(value: unknown): value is Locked<unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  if (Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return (
+    keys.length === 2 &&
+    Object.hasOwn(value, "value") &&
+    typeof (value as { locked?: unknown }).locked === "boolean"
+  );
+}
+
+/**
+ * The code tier as the plugin reads it: each `{ value, locked }` a host
+ * wrote replaced by its value, and the settings it locks listed in
+ * `locked`. A style holding no lock comes back as the same object, so a
+ * reader keeping it by identity keeps it; read again, a code tier comes
+ * back as it is.
+ */
+export function codeSiteStyle(options: SiteStyleOptions): SiteStyleData;
+export function codeSiteStyle(
+  options: SiteStyleOptions | undefined
+): SiteStyleData | undefined;
+export function codeSiteStyle(
+  options: SiteStyleOptions | undefined
+): SiteStyleData | undefined {
+  if (options === undefined) return undefined;
+  const tokens = options.tokens;
+  const wrapped =
+    isLocked(options.breakpoints) ||
+    (tokens !== undefined &&
+      (isLocked(tokens.prefix) ||
+        isLocked(tokens.fluidRange) ||
+        isLocked(tokens.darkMode)));
+  if (!wrapped) return options as SiteStyleData;
+  // A code tier read before keeps the locks it lists.
+  const locked = new Set<SiteSettingKey>(
+    (options as Pick<SiteStyleData, "locked">).locked ?? []
+  );
+  const take = <T>(
+    key: SiteSettingKey,
+    value: Lockable<T> | undefined
+  ): T | undefined => {
+    if (!isLocked(value)) return value;
+    if (value.locked) locked.add(key);
+    return value.value;
+  };
+  const {
+    tokens: _tokens,
+    breakpoints,
+    locked: _locked,
+    ...rest
+  } = options as SiteStyleOptions & Pick<SiteStyleData, "locked">;
+  const breakpointSet = take("breakpoints", breakpoints);
+  let codeTokens: SiteTokenSet | undefined;
+  if (tokens !== undefined) {
+    const { prefix, fluidRange, darkMode, ...own } = tokens;
+    const values = {
+      prefix: take("prefix", prefix),
+      fluidRange: take("fluidRange", fluidRange),
+      darkMode: take("darkMode", darkMode),
+    };
+    codeTokens = {
+      ...own,
+      ...Object.fromEntries(
+        Object.entries(values).filter(([, value]) => value !== undefined)
+      ),
+    };
+  }
+  return {
+    ...rest,
+    ...(codeTokens === undefined ? {} : { tokens: codeTokens }),
+    ...(breakpointSet === undefined ? {} : { breakpoints: breakpointSet }),
+    ...(locked.size === 0 ? {} : { locked: [...locked] }),
+  };
+}
+
+/**
+ * A shared setting read as its three values, the answer every screen and
+ * every write takes it from ({@link siteSetting}).
+ */
+export interface SiteSettingLayers<T> {
+  /**
+   * What the site uses: the code's value when it locks it, otherwise the
+   * admin's change where there is one, otherwise the code's.
+   */
+  readonly value: T | undefined;
+  /** The value the site's code sets; absent when it sets none. */
+  readonly code: T | undefined;
+  /**
+   * The admin's saved change; absent when there is none. Kept while the
+   * code locks the setting, though then the site does not use it.
+   */
+  readonly stored: T | undefined;
+  /**
+   * The site uses an admin's change in place of a value its code sets: the
+   * screen says "Changed here", shows the code's value, and offers "Use the
+   * code value", which removes the change.
+   */
+  readonly changed: boolean;
+  /**
+   * The code locks it: the screen shows it read-only, "Set by your
+   * developer", and every write of another value is refused.
+   */
+  readonly locked: boolean;
+}
+
+/**
+ * The setting `key` as one tier states it: a stored set of screen sizes
+ * only where it defines one (an empty set means nothing is stored), and a
+ * token setting as the tier's `tokens` hold it.
+ */
+function settingIn<K extends SiteSettingKey>(
+  key: K,
+  tier: SiteStyleData | undefined
+): SiteSettingValues[K] | undefined {
+  if (key === "breakpoints") {
+    const set = tier?.breakpoints;
+    return (hasBreakpoints(set) ? set : undefined) as
+      | SiteSettingValues[K]
+      | undefined;
+  }
+  // Read as the record of settings it is, so one key reads any of them.
+  const tokens: Partial<Record<SiteSettingKey, unknown>> | undefined =
+    tier?.tokens;
+  return tokens?.[key] as SiteSettingValues[K] | undefined;
+}
+
+/**
+ * Whether two values of the setting `key` are the same: screen sizes by
+ * what they define (the built-in base row is no difference), the others as
+ * JSON values.
+ */
+export function sameSettingValue(
+  key: SiteSettingKey,
+  a: unknown,
+  b: unknown
+): boolean {
+  if (key !== "breakpoints") return sameJsonValue(a, b);
+  if (a === undefined || b === undefined) return a === b;
+  return sameJsonValue(
+    authoredBreakpoints(a as BreakpointSet),
+    authoredBreakpoints(b as BreakpointSet)
+  );
+}
+
+/** Whether the site's code locks `key`. */
+export function codeLocks(
+  defaults: Pick<SiteStyleData, "locked"> | undefined,
+  key: SiteSettingKey
+): boolean {
+  return defaults?.locked?.includes(key) === true;
+}
+
+/**
+ * The one answer to "what does this setting come to, and where from", for
+ * every setting the code and the admin share: the code's value when the
+ * code locks it, otherwise the admin's change if present, otherwise the
+ * code's. The merge ({@link resolveSiteStyle}), the screens' marks and
+ * every write's refusal read it here, so they cannot disagree.
+ *
+ * `defaults` is the code tier ({@link codeSiteStyle}), `stored` the admin's
+ * saved record. A change equal to the code's value is not "changed": it
+ * draws the same, and a save of it stores nothing where a write can say so.
+ */
+export function siteSetting<K extends SiteSettingKey>(
+  key: K,
+  defaults: SiteStyleData | undefined,
+  stored: SiteStyleData | undefined
+): SiteSettingLayers<SiteSettingValues[K]> {
+  // The code's screen sizes as it states them, an empty set included, which
+  // is what the site draws with when nothing is stored.
+  const raw =
+    key === "breakpoints"
+      ? (defaults?.breakpoints as SiteSettingValues[K] | undefined)
+      : settingIn(key, defaults);
+  const code = key === "breakpoints" ? settingIn(key, defaults) : raw;
+  const saved = settingIn(key, stored);
+  const locked = codeLocks(defaults, key);
+  return {
+    value: locked ? raw : (saved ?? raw),
+    code,
+    stored: saved,
+    changed:
+      !locked &&
+      saved !== undefined &&
+      code !== undefined &&
+      !sameSettingValue(key, saved, code),
+    locked,
+  };
 }
 
 /**
@@ -126,12 +410,17 @@ export function removedSiteStyleOption(siteStyle: unknown): string | undefined {
  *   cascade; splicing half of one set into half of another produces at-rules
  *   nobody chose. A stored set that defines any breakpoint wins outright; an
  *   empty stored set means "not configured" and leaves the defaults standing.
+ *
+ * Screen sizes, the prefix, the fluid range and the dark mode switch are
+ * read through {@link siteSetting}, so a setting the code locks is the
+ * code's whatever is stored.
  */
 export function resolveSiteStyle(
   defaults?: SiteStyleData,
-  stored?: SiteStyleData
+  storedTier?: SiteStyleData
 ): SiteStyleData {
-  const tokens = mergeTokens(defaults?.tokens, stored?.tokens);
+  const stored = storedOnLockedRange(defaults, storedTier);
+  const tokens = mergeTokens(defaults, stored);
   return siteStyleOf({
     tokens,
     fonts: mergeByKey(defaults?.fonts, stored?.fonts, faceIdentity),
@@ -140,10 +429,99 @@ export function resolveSiteStyle(
       withBuiltInNames(defaults?.classes, stored?.classes),
       c => c.id
     ),
-    breakpoints: hasBreakpoints(stored?.breakpoints)
-      ? stored?.breakpoints
-      : defaults?.breakpoints,
+    breakpoints: siteSetting("breakpoints", defaults, stored).value,
+    // The code's locks go with the style it locks, so a style merged again
+    // over another record keeps them.
+    ...(defaults?.locked === undefined ? {} : { locked: defaults.locked }),
   });
+}
+
+/**
+ * The stored tier as it draws across the fluid range the site's code locks:
+ * each size it made with "Fluid…" (a variable's, a Site text row's, a text
+ * style's) made again from its two sizes across the code's range, whatever
+ * range it was saved across: one stored before the lock, or an earlier lock's.
+ * The tier as it is where the code locks no range; each entry the same object
+ * where nothing about it changes.
+ */
+function storedOnLockedRange(
+  defaults: SiteStyleData | undefined,
+  stored: SiteStyleData | undefined
+): SiteStyleData | undefined {
+  if (stored === undefined || !codeLocks(defaults, "fluidRange")) {
+    return stored;
+  }
+  const to = siteFluidRange(undefined, defaults?.tokens);
+  if (to === undefined) return stored;
+  const tokens = stored.tokens;
+  return siteStyleOf({
+    ...stored,
+    ...(tokens === undefined ? {} : { tokens: tokensOnRange(tokens, to) }),
+    ...(stored.classes === undefined
+      ? {}
+      : { classes: stored.classes.map(entry => classOnRange(entry, to)) }),
+  });
+}
+
+/** A token set with each size made with "Fluid…" made again across `to`. */
+function tokensOnRange(tokens: SiteTokenSet, to: FluidRangeWidths): SiteTokenSet {
+  return {
+    ...tokens,
+    tokens: tokens.tokens.map(token => {
+      if (token.fluid === undefined) return token;
+      const light = fluidValue(token.fluid, to);
+      return token.values.light === light
+        ? token
+        : { ...token, values: { ...token.values, light } };
+    }),
+    ...(tokens.siteText === undefined
+      ? {}
+      : {
+          siteText: Object.fromEntries(
+            Object.entries(tokens.siteText).map(([role, row]) => [
+              role,
+              row?.fluid === undefined
+                ? row
+                : { ...row, fontSize: fluidValue(row.fluid, to) },
+            ])
+          ),
+        }),
+  };
+}
+
+/**
+ * Whether `size` is a value "Fluid…" made from `made` across some range: a
+ * clamp between the two sizes. Any range, since the one it was made across
+ * may be an earlier lock's, which nothing records.
+ */
+function madeFluidFrom(size: unknown, made: FluidSizes): boolean {
+  if (typeof size !== "string") return false;
+  const sample = fluidValue(made, DEFAULT_FLUID_RANGE);
+  const head = sample.slice(0, sample.indexOf(", ") + 2);
+  const tail = sample.slice(sample.lastIndexOf(", "));
+  return size.startsWith(head) && size.endsWith(tail);
+}
+
+/**
+ * A text style with each size it made with "Fluid…" made again across `to`;
+ * a size typed since is the author's and is left. The same class where
+ * nothing changes.
+ */
+function classOnRange(entry: NamedClass, to: FluidRangeWidths): NamedClass {
+  const sizes = entry.fluidSizes;
+  const atRest = entry.styles.base;
+  if (sizes === undefined || atRest === undefined) return entry;
+  let base = atRest;
+  for (const [device, made] of Object.entries(sizes)) {
+    const values = atRest[device];
+    if (made === undefined || values === undefined) continue;
+    if (!madeFluidFrom(values.fontSize, made)) continue;
+    const fontSize = fluidValue(made, to);
+    if (fontSize === values.fontSize) continue;
+    if (base === atRest) base = { ...atRest };
+    base[device] = { ...values, fontSize };
+  }
+  return base === atRest ? entry : { ...entry, styles: { ...entry.styles, base } };
 }
 
 /**
@@ -166,13 +544,18 @@ export function resolveSiteStyle(
  * stored as an override on the next save.
  */
 export function configuredClassesAt(
-  defaults: Pick<SiteStyleData, "classes" | "tokens"> | undefined,
+  defaults: Pick<SiteStyleData, "classes" | "tokens" | "locked"> | undefined,
   tokens: Pick<SiteTokenSet, "fluidRange"> | undefined
 ): readonly NamedClass[] | undefined {
   const classes = defaults?.classes;
   if (classes === undefined) return undefined;
   const from = siteFluidRange(defaults?.tokens, undefined);
-  const to = siteFluidRange(tokens, defaults?.tokens);
+  // The code's own range where it locks it, whatever a stored tier holds.
+  const to = siteFluidRange(
+    tokens,
+    defaults?.tokens,
+    codeLocks(defaults, "fluidRange")
+  );
   if (from === undefined || to === undefined) return classes;
   if (from.min === to.min && from.max === to.max) return classes;
   return classesAcrossFluidRange(classes, from, to);
@@ -504,6 +887,9 @@ export function siteStyleOf(sections: SiteStyleData): SiteStyleData {
     ...(sections.breakpoints === undefined
       ? {}
       : { breakpoints: sections.breakpoints }),
+    ...(sections.locked === undefined || sections.locked.length === 0
+      ? {}
+      : { locked: sections.locked }),
   };
 }
 
@@ -549,23 +935,39 @@ function mergeByKey<T>(
   return [...byKey.values()];
 }
 
-/** The set's site-wide settings, each the stored tier's over the code's. */
-const SITE_WIDE_SETTINGS = [
+/**
+ * The set's site-wide settings the code and the admin share, each read by
+ * {@link siteSetting}: the code's where it locks it, else the stored tier's
+ * over the code's.
+ */
+const SHARED_TOKEN_SETTINGS = [
   "prefix",
   "darkMode",
   "fluidRange",
+] as const satisfies readonly SiteSettingKey[];
+
+/** The set's other site-wide settings, each the stored tier's over the code's. */
+const SITE_WIDE_SETTINGS = [
   "order",
   "builtInColoursShown",
 ] as const satisfies readonly (keyof SiteTokenSet)[];
 
-/** Each site-wide setting the stored tier or the code sets, the stored first. */
+/** Each site-wide setting the stored tier or the code sets, as the site uses it. */
 function siteWideSettings(
-  defaults: SiteTokenSet | undefined,
-  stored: SiteTokenSet | undefined
-): Pick<SiteTokenSet, (typeof SITE_WIDE_SETTINGS)[number]> {
+  defaults: SiteStyleData | undefined,
+  stored: SiteStyleData | undefined
+): Pick<
+  SiteTokenSet,
+  | (typeof SITE_WIDE_SETTINGS)[number]
+  | (typeof SHARED_TOKEN_SETTINGS)[number]
+> {
   const settings: Partial<SiteTokenSet> = {};
+  for (const key of SHARED_TOKEN_SETTINGS) {
+    const { value } = siteSetting(key, defaults, stored);
+    if (value !== undefined) Object.assign(settings, { [key]: value });
+  }
   for (const key of SITE_WIDE_SETTINGS) {
-    const value = stored?.[key] ?? defaults?.[key];
+    const value = stored?.tokens?.[key] ?? defaults?.tokens?.[key];
     if (value !== undefined) Object.assign(settings, { [key]: value });
   }
   return settings;
@@ -573,9 +975,11 @@ function siteWideSettings(
 
 /** Token sets merged by token identity; the site-wide settings from the override. */
 function mergeTokens(
-  defaults: SiteTokenSet | undefined,
-  stored: SiteTokenSet | undefined
+  codeTier: SiteStyleData | undefined,
+  storedTier: SiteStyleData | undefined
 ): SiteTokenSet | undefined {
+  const defaults = codeTier?.tokens;
+  const stored = storedTier?.tokens;
   if (defaults === undefined && stored === undefined) return undefined;
   // `tokenIdentity`, not the name, and imported rather than restated. The
   // engine names three things that have to agree by construction — the custom
@@ -595,7 +999,7 @@ function mergeTokens(
   );
   return {
     tokens: tokens === undefined ? [] : [...tokens],
-    ...siteWideSettings(defaults, stored),
+    ...siteWideSettings(codeTier, storedTier),
     ...mergedSiteText(defaults?.siteText, stored?.siteText),
   };
 }
@@ -721,21 +1125,22 @@ const NO_STYLE_SHEET: SiteSheetInput = sheetOf();
 /**
  * The site's CSS variable prefix, and which tier sets it: the one the pages
  * are written under now, the one the site's code sets and the one saved in
- * Settings. `current` is read off the merged style rather than restated, so
- * it is the prefix the compiler writes under whichever tier wins (the saved
- * one replaces the code's) and whatever the engine refuses.
+ * Settings, with whether the saved one is in use over the code's
+ * (`changed`) and whether the code locks it. Read through
+ * {@link siteSetting}, so `current` is the prefix the compiler writes under
+ * whichever tier wins (the saved one over the code's, unless the code locks
+ * it) and whatever the engine refuses.
  */
 export function siteCssPrefix(
   defaults: SiteStyleData | undefined,
   stored: SiteStyleData | undefined
 ): SiteCssPrefixRead {
-  const code = defaults?.tokens?.prefix;
-  const saved = stored?.tokens?.prefix;
+  const layers = siteSetting("prefix", defaults, stored);
   return {
-    current: resolveTokenPrefix(
-      resolveSiteStyle(defaults, stored).tokens?.prefix
-    ).prefix,
-    ...(code === undefined ? {} : { code }),
-    ...(saved === undefined ? {} : { stored: saved }),
+    current: resolveTokenPrefix(layers.value).prefix,
+    ...(layers.code === undefined ? {} : { code: layers.code }),
+    ...(layers.stored === undefined ? {} : { stored: layers.stored }),
+    ...(layers.changed ? { changed: true } : {}),
+    ...(layers.locked ? { locked: true } : {}),
   };
 }

@@ -405,10 +405,18 @@ export type AITaskSinglesSource = () => Pick<SingleEntryService, "get">;
  * `singles` is where a Single read goes. Optional, so a context that reads
  * no Single needs none; without it a Single read is refused.
  *
+ * `recheckCaller` asks again whether the caller the person, scope and claims
+ * were captured from still stands (their key not revoked, expired or changed,
+ * their account active), and rejects when they don't. Asked before every
+ * read, after the read's options are copied and before anything is read, so
+ * a caller who stopped standing mid-run reads nothing more with what was
+ * captured. Required: a context that can't ask would read on authority that
+ * may already be gone.
+ *
  * @throws NextlyError (`AUTH_REQUIRED`) with no person: a read with no person
  *   would run as the system.
- * @throws NextlyError (`INTERNAL_ERROR`) when the scope or the claims aren't
- *   stated.
+ * @throws NextlyError (`INTERNAL_ERROR`) when the scope, the claims or the
+ *   recheck aren't stated.
  */
 export function createAITaskContext(sources: {
   content: PluginCollectionService;
@@ -416,11 +424,20 @@ export function createAITaskContext(sources: {
   person: AITaskPerson;
   scope: AuthenticatedScope | null;
   claims: AITaskClaims;
+  recheckCaller: () => Promise<void>;
 }): AITaskContext {
-  const { content, singles, person, scope, claims } = sources;
+  const { content, singles, person, scope, claims, recheckCaller } = sources;
   if (person?.id === undefined || person.id === null || person.id === "") {
     throw NextlyError.authRequired({
       logContext: { reason: "ai-task-context-without-person" },
+    });
+  }
+  // Fail closed for a caller (plain JavaScript, past the type) that leaves
+  // the recheck out: reading without it would carry the captured authority
+  // past a revocation or a deactivation.
+  if (typeof recheckCaller !== "function") {
+    throw NextlyError.internal({
+      logContext: { reason: "ai-task-context-without-recheck" },
     });
   }
   // Fail closed for a caller (plain JavaScript, past the type) that leaves
@@ -452,25 +469,32 @@ export function createAITaskContext(sources: {
   // Only the read: the code that follows it runs in the request as it was.
   // The task's options are copied first, while still in the request, so no
   // getter or proxy of the task's runs in the read's frame.
+  // The caller is asked again before each read, after the options are
+  // copied: a refusal reads nothing.
   const reader: AITaskContentReader = Object.freeze({
     listEntries: async (collection: string, options?: AITaskListOptions) => {
       const copied = copiedOptions(options);
+      await recheckCaller();
       return runDetachedFromRequest(() =>
         content.listEntries(collection, copied, asPerson)
       );
     },
-    findEntryById: async (collection: string, id: string) =>
-      runDetachedFromRequest(() =>
+    findEntryById: async (collection: string, id: string) => {
+      await recheckCaller();
+      return runDetachedFromRequest(() =>
         content.findEntryById(collection, id, asPerson)
-      ),
+      );
+    },
     count: async (collection: string, options?: AITaskCountOptions) => {
       const copied = copiedOptions(options);
+      await recheckCaller();
       return runDetachedFromRequest(() =>
         content.count(collection, copied, asPerson)
       );
     },
     findSingle: async (slug: string, options?: AITaskReadOptions) => {
       const depth = depthOf(options);
+      await recheckCaller();
       return runDetachedFromRequest(() =>
         readSingleAs(singles, slug, depth, asPerson)
       );

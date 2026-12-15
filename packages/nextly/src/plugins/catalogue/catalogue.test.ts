@@ -87,6 +87,75 @@ describe("reading the catalogue file", () => {
   });
 });
 
+describe("a Labs plugin in the catalogue file", () => {
+  const labs = {
+    package: "@nextly-labs/charts",
+    shortName: "charts",
+    description: "Charts for Nextly",
+  };
+
+  it("carries its owner and next review, from its nextlyLabs block", () => {
+    const [entry] = readPluginCatalogue({
+      format: 1,
+      plugins: [{ ...labs, owner: "Nextly Labs", nextReview: "2027-06-01" }],
+    });
+    expect(entry).toMatchObject({
+      tier: "labs",
+      owner: "Nextly Labs",
+      nextReview: "2027-06-01",
+    });
+    expect(entry.archived).toBeUndefined();
+    expect(entry.graduatedTo).toBeUndefined();
+  });
+
+  it("has no owner or next review when its package gives none", () => {
+    const [entry] = readPluginCatalogue({ format: 1, plugins: [labs] });
+    expect(entry.tier).toBe("labs");
+    expect(entry).not.toHaveProperty("owner");
+    expect(entry).not.toHaveProperty("nextReview");
+  });
+
+  it("carries the archived mark and its reason, and the Official package a graduated one moved to", () => {
+    const [archived, graduated] = readPluginCatalogue({
+      format: 1,
+      plugins: [
+        { ...labs, archived: { reason: "Nextly's own charts do this now." } },
+        {
+          ...labs,
+          package: "@nextly-labs/maps",
+          shortName: "maps",
+          graduatedTo: "@nextlyhq/plugin-maps",
+        },
+      ],
+    });
+    expect(archived.archived).toEqual({
+      reason: "Nextly's own charts do this now.",
+    });
+    expect(graduated.graduatedTo).toBe("@nextlyhq/plugin-maps");
+  });
+
+  it("gives an Official plugin none of the Labs fields, even where its record holds them", () => {
+    const [entry] = readPluginCatalogue({
+      format: 1,
+      plugins: [
+        {
+          package: "@nextlyhq/plugin-seo",
+          shortName: "seo",
+          description: "SEO for Nextly",
+          owner: "Nextly Labs",
+          nextReview: "2027-06-01",
+          archived: { reason: "Gone." },
+          graduatedTo: "@nextlyhq/plugin-other",
+        },
+      ],
+    });
+    expect(entry.tier).toBe("official");
+    for (const field of ["owner", "nextReview", "archived", "graduatedTo"]) {
+      expect(entry).not.toHaveProperty(field);
+    }
+  });
+});
+
 describe("the plugin catalogue", () => {
   it("holds Nextly's five plugins, each by its short name", () => {
     expect(

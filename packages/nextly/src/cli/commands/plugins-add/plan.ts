@@ -3,7 +3,8 @@
  * document, made from the plugin's declaration and the site as they are now,
  * read by a person as text and by a script or an agent as data (`--json`).
  *
- * Its sections, in order: the tier, the fit check's result, every package with
+ * Its sections, in order: the tier (with, for a Labs plugin that graduated,
+ * the Official package it became), the fit check's result, every package with
  * its exact version, the change to `nextly.config.ts` as a diff, the env vars
  * to fill in, the project files, the tables and collections with their
  * migrations and a backup first, the install step the plugin runs on the
@@ -19,6 +20,10 @@
  */
 import { z } from "zod";
 
+import {
+  PLUGIN_CATALOGUE,
+  type PluginCatalogueEntry,
+} from "../../../plugins/catalogue/catalogue";
 import type { PluginLookAlike } from "../../../plugins/catalogue/look-alike";
 import {
   PLUGIN_TIER_LABELS,
@@ -127,9 +132,76 @@ const BUILD = z.object({
 });
 
 /**
+ * The steps of the apply, in the order it takes them: the install, the
+ * declaration checked against the installed plugin, the config, the build
+ * step, the types, the config loaded with the plugin in it, the database, and
+ * the health check.
+ */
+export const PLUGIN_ADD_APPLY_STEPS = [
+  "install",
+  "declaration",
+  "config",
+  "build",
+  "types",
+  "load",
+  "database",
+  "health",
+] as const;
+
+/** @experimental One step of the apply. */
+export type PluginAddApplyStep = (typeof PLUGIN_ADD_APPLY_STEPS)[number];
+
+const APPLIED_STEP = z.object({
+  step: z.enum(PLUGIN_ADD_APPLY_STEPS),
+  /**
+   * `done`; `skipped` where there was nothing to do; `left-to-build` for the
+   * database where the build applies it; `failed`; `not-run` after a failure
+   * or a stop.
+   */
+  outcome: z.enum(["done", "skipped", "left-to-build", "failed", "not-run"]),
+  detail: z.string().nullable(),
+});
+
+const HEALTH_ITEM = z.object({
+  check: z.string(),
+  outcome: z.enum(["passed", "failed", "left-to-build", "not-run"]),
+  detail: z.string().nullable(),
+});
+
+/**
+ * What the apply did, in the plan's own terms: each step and how it ended,
+ * the packages as installed, the health check, the files put back after a
+ * failure or a stop, where what was done differs from the plan shown, what to
+ * do next, and how to remove the plugin again.
+ */
+const APPLIED = z.object({
+  status: z.enum(["done", "failed", "stopped"]),
+  steps: z.array(APPLIED_STEP),
+  /** The step that failed or was stopped, or null when the run is done. */
+  failedStep: z.enum(PLUGIN_ADD_APPLY_STEPS).nullable(),
+  reason: z.string().nullable(),
+  /** Each package as the install left it in `node_modules`. */
+  packages: z.array(z.object({ name: z.string(), version: z.string() })),
+  health: z.array(HEALTH_ITEM),
+  /** Each project file put back as it was, after a failure or a stop. */
+  restored: z.array(z.string()),
+  /** Whether `node_modules` was installed again from the restored lockfile. */
+  reinstalled: z.boolean(),
+  /** Each way what was done differs from the plan shown, in words. */
+  differences: z.array(z.string()),
+  /** What to do next, once the run is done. */
+  next: z.array(z.string()),
+  /** How to remove the plugin again, once the run is done. */
+  remove: z.string().nullable(),
+});
+
+/** @experimental What the apply did, in the plan's terms. */
+export type PluginAddApplied = z.infer<typeof APPLIED>;
+
+/**
  * @experimental The plan document: what `nextly plugins add` will do, read
  * before it does any of it. `--json` gives it as the result of
- * `nextly.plugins.add/1`.
+ * `nextly.plugins.add/1`; a run that applies it adds `applied`, what it did.
  */
 export const PLUGIN_ADD_PLAN_SCHEMA = z.object({
   plugin: z.object({
@@ -166,6 +238,8 @@ export const PLUGIN_ADD_PLAN_SCHEMA = z.object({
   alreadyAdded: z.object({ version: z.string() }).nullable(),
   /** For a plugin already added: the newest version that is newer and fits. */
   newerVersion: z.string().nullable(),
+  /** For a Labs plugin that has graduated: the Official package it moved to. */
+  graduatedTo: z.string().nullable(),
   packages: z.array(PACKAGE),
   config: CONFIG,
   env: z.array(ENV_VAR),
@@ -181,6 +255,15 @@ export const PLUGIN_ADD_PLAN_SCHEMA = z.object({
   /** Which of the backup, the files and the env vars Nextly does itself, and which the person does. */
   byNextly: BY_NEXTLY,
   notes: z.array(z.string()),
+  /**
+   * The command that applies exactly this plan without a question: the
+   * package pinned to the exact version shown where it was read from the
+   * registry or the catalogue, so it installs that version or is refused; a
+   * folder, or a package read from node_modules, as it was given.
+   */
+  applyCommand: z.string().nullable(),
+  /** What the apply did; absent from a plan that was only shown. */
+  applied: APPLIED.optional(),
 });
 
 /** @experimental The plan document. */
@@ -310,6 +393,12 @@ export interface PluginAddPlanInput {
   alreadyAdded: string | undefined;
   newerVersion: string | undefined;
   notes: readonly string[];
+  /**
+   * The command that applies exactly this plan without a question: the
+   * package at the exact version shown, so a run that applies it later
+   * installs what was read, or is refused. None where no version is pinned.
+   */
+  applyCommand?: string;
 }
 
 /** The schema section: what the declaration creates and extends, and whether migrations make it. */
@@ -396,11 +485,21 @@ function declaredOf(
   };
 }
 
-/** @experimental The plan for adding a plugin, as one document. */
-export function pluginAddPlan(input: PluginAddPlanInput): PluginAddPlan {
+/**
+ * @experimental The plan for adding a plugin, as one document. A Labs plugin
+ * that has graduated is named so from `catalogue`, the one this release ships
+ * unless a caller gives another.
+ */
+export function pluginAddPlan(
+  input: PluginAddPlanInput,
+  catalogue: readonly PluginCatalogueEntry[] = PLUGIN_CATALOGUE
+): PluginAddPlan {
   const declaration =
     input.reading.kind === "declared" ? input.reading.declaration : undefined;
   const added = input.alreadyAdded;
+  const graduatedTo = catalogue.find(
+    entry => entry.package === input.package
+  )?.graduatedTo;
   return {
     plugin: {
       package: input.package,
@@ -415,6 +514,7 @@ export function pluginAddPlan(input: PluginAddPlanInput): PluginAddPlan {
     fit: fitOf(input),
     alreadyAdded: added === undefined ? null : { version: added },
     newerVersion: input.newerVersion ?? null,
+    graduatedTo: graduatedTo ?? null,
     packages: [
       ...(input.version === undefined
         ? []
@@ -426,6 +526,7 @@ export function pluginAddPlan(input: PluginAddPlanInput): PluginAddPlan {
     build: input.build,
     byNextly: { ...BY_NEXTLY_TODAY },
     notes: [...input.notes],
+    applyCommand: input.applyCommand ?? null,
   };
 }
 
@@ -620,8 +721,17 @@ export function pluginAddPlanText(plan: PluginAddPlan): string[] {
             ? []
             : [`Version ${plan.newerVersion} is newer and fits this site.`]),
         ];
+  // A graduated plugin is named right under the heading, before anything is
+  // read about the package, so the Official one is seen first.
+  const graduated =
+    plan.graduatedTo === null
+      ? []
+      : [
+          `${plan.plugin.package} has graduated: it is now the Official plugin ${plan.graduatedTo}. Add that instead: nextly plugins add ${plan.graduatedTo}`,
+        ];
   return [
     heading,
+    ...graduated,
     ...communityLines(plan),
     checkingLine(plan),
     ...already,
@@ -645,6 +755,130 @@ export function pluginAddPlanText(plan: PluginAddPlan): string[] {
       : []),
     buildLine(plan.build),
     ...plan.notes,
+    ...(plan.applyCommand === null
+      ? []
+      : [`Agents: ${plan.applyCommand} applies exactly this plan.`]),
     PLAN_CLOSING_LINE,
+  ];
+}
+
+/** Each step of the apply by the word its line starts with. */
+const STEP_LABELS: Readonly<Record<PluginAddApplyStep, string>> = {
+  install: "install",
+  declaration: "declaration",
+  config: "config",
+  build: "build",
+  types: "types",
+  load: "load",
+  database: "database",
+  health: "health",
+};
+
+/** The mark a step's line starts with, by how it ended. */
+const OUTCOME_MARKS: Readonly<
+  Record<PluginAddApplied["steps"][number]["outcome"], string>
+> = {
+  done: "✓",
+  skipped: "·",
+  "left-to-build": "→",
+  failed: "✗",
+  "not-run": " ",
+};
+
+/** What a step did, in words, where its detail says nothing more. */
+const OUTCOME_WORDS: Readonly<
+  Record<PluginAddApplied["steps"][number]["outcome"], string>
+> = {
+  done: "done",
+  skipped: "nothing to do",
+  "left-to-build": "left to the build",
+  failed: "failed",
+  "not-run": "not run",
+};
+
+/**
+ * Where what the run did differs from the plan shown: a package installed at
+ * another version, a config the plan showed changing that was left as it
+ * was, a build step not added, the database left to the build.
+ */
+export function differencesFromPlan(
+  plan: PluginAddPlan,
+  applied: Pick<PluginAddApplied, "packages" | "steps">
+): string[] {
+  const differences: string[] = [];
+  for (const planned of plan.packages) {
+    const got = applied.packages.find(each => each.name === planned.name);
+    if (got !== undefined && got.version !== planned.version) {
+      differences.push(
+        `${planned.name} was installed at ${got.version}; the plan showed ${planned.version}.`
+      );
+    }
+  }
+  const outcome = (step: PluginAddApplyStep) =>
+    applied.steps.find(each => each.step === step)?.outcome;
+  if (plan.config.change === "add" && outcome("config") === "skipped") {
+    differences.push(
+      `${plan.config.file ?? "nextly.config.ts"} registers the plugin already, so it was left as it was.`
+    );
+  }
+  if (plan.build.change === "add" && outcome("build") === "skipped") {
+    differences.push(
+      "The build script was not changed: it runs the step already, or can't be edited."
+    );
+  }
+  if (
+    (plan.schema.migrations || plan.steps.install) &&
+    outcome("database") === "left-to-build"
+  ) {
+    differences.push(
+      "The database was left to the build, which applies the plugin's schema and install step."
+    );
+  }
+  return differences;
+}
+
+/**
+ * @experimental The result as a person reads it, after the plan: each step
+ * and how it ended, where it differs from the plan, then on success what to
+ * do next and how to remove the plugin again, or on a failure or a stop the
+ * step and why, and the files put back.
+ */
+export function pluginAddResultText(applied: PluginAddApplied): string[] {
+  const steps = applied.steps.map(each => {
+    const label = STEP_LABELS[each.step];
+    const gap = " ".repeat(Math.max(2, LABEL_WIDTH - label.length));
+    return `  ${OUTCOME_MARKS[each.outcome]} ${label}${gap}${each.detail ?? OUTCOME_WORDS[each.outcome]}`;
+  });
+  const differences =
+    applied.differences.length === 0
+      ? []
+      : ["Differs from the plan", ...applied.differences.map(d => `  ${d}`)];
+  if (applied.status === "done") {
+    return [
+      "Applied",
+      ...steps,
+      ...differences,
+      "Done.",
+      ...(applied.next.length === 0
+        ? []
+        : ["Next", ...applied.next.map(line => `  ${line}`)]),
+      ...(applied.remove === null ? [] : [`To remove it: ${applied.remove}`]),
+    ];
+  }
+  const restored =
+    applied.restored.length === 0
+      ? ["No project file had changed."]
+      : [`Put back as they were: ${applied.restored.join(", ")}.`];
+  return [
+    "Applied",
+    ...steps,
+    ...differences,
+    applied.status === "stopped"
+      ? `Stopped at ${STEP_LABELS[applied.failedStep ?? "install"]}.`
+      : `Failed at ${STEP_LABELS[applied.failedStep ?? "install"]}: ${applied.reason ?? "it did not finish"}`,
+    ...restored,
+    ...(applied.reinstalled
+      ? ["node_modules was installed again from the restored lockfile."]
+      : []),
   ];
 }
