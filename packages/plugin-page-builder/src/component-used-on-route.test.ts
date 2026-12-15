@@ -8,9 +8,23 @@
  * floor said as a whole number, and an unbounded or malformed list of ids
  * reaching the reads.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+const finds = vi.hoisted(() => ({
+  calls: [] as Record<string, unknown>[],
+  items: [] as unknown[],
+}));
+vi.mock("nextly/runtime", () => ({
+  requireNextly: () => ({
+    find: async (args: Record<string, unknown>) => {
+      finds.calls.push(args);
+      return { items: finds.items };
+    },
+  }),
+}));
 
 import {
+  readableBy,
   readComponentsUsedOn,
   usedOnIds,
 } from "./component-used-on-route";
@@ -112,5 +126,26 @@ describe("usedOnIds", () => {
 
   it("refuses an id longer than any component's", () => {
     expect(() => usedOnIds(url("x".repeat(257)))).toThrow();
+  });
+});
+
+describe("readableBy", () => {
+  it("asks as the caller, never as the system, and answers only the ids that read returned", async () => {
+    finds.calls = [];
+    finds.items = [{ id: "a" }, { id: "" }, { id: 7 }, null];
+    const user = { id: "u1" };
+    const readable = await readableBy(
+      { caller: { identity: async () => ({ user }) } } as never,
+      "components"
+    )(["a", "b", "a"]);
+    expect([...readable]).toEqual(["a"]);
+    expect(finds.calls).toHaveLength(1);
+    expect(finds.calls[0]).toMatchObject({
+      collection: "components",
+      where: { id: { in: ["a", "b"] } },
+      overrideAccess: false,
+      user,
+      status: "all",
+    });
   });
 });

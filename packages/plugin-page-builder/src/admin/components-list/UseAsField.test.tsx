@@ -145,13 +145,31 @@ describe("a new component's Use as, as the Components list's New menu asks", () 
   });
 
   it("keeps a value the component already has", () => {
-    window.history.replaceState(null, "", "/admin/x?use-as=header");
+    window.history.replaceState(
+      null,
+      "",
+      "/admin/collections/components/create?use-as=header"
+    );
     render(<ProvidedForm area="footer" />);
     expect(form?.getValues().area).toBe("footer");
   });
 
+  it("leaves a saved component's form alone, whatever its address asks", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/admin/collections/components/c1?use-as=header"
+    );
+    render(<ProvidedForm area="" />);
+    expect(form?.getValues().area).toBe("");
+  });
+
   it("starts as Anywhere where the address asks for nothing it offers", () => {
-    window.history.replaceState(null, "", "/admin/x?use-as=sidebar");
+    window.history.replaceState(
+      null,
+      "",
+      "/admin/collections/components/create?use-as=sidebar"
+    );
     render(<ProvidedForm area="" />);
     expect(form?.getValues().area).toBe("");
   });

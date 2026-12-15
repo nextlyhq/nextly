@@ -100,7 +100,10 @@ export function UseAsField<TFieldValues extends FieldValues = FieldValues>({
   useEffect(() => {
     if (presetAsked.current) return;
     presetAsked.current = true;
-    const preset = presetUseAsFrom(window.location.search);
+    const preset = presetUseAsFrom(
+      window.location.search,
+      window.location.pathname
+    );
     if (preset === null || choiceOf(field.value) !== ANYWHERE_CHOICE) return;
     const value = preset as TFieldValues[typeof name];
     if (form === null) field.onChange(value);

@@ -27,9 +27,16 @@ export function componentCreateHref(
 /**
  * The "Use as" an address's query asks a new component to start with: one of
  * the field's own areas, or null for anything else, so an address cannot set
- * a value the field does not offer.
+ * a value the field does not offer; null too where `pathname` is given and is
+ * not a create form's.
  */
-export function presetUseAsFrom(search: string): LayoutArea | null {
+export function presetUseAsFrom(
+  search: string,
+  pathname?: string
+): LayoutArea | null {
+  // Only a new component's form, the one the menu opens: a saved
+  // component's address never presets its value.
+  if (pathname !== undefined && !pathname.endsWith("/create")) return null;
   const asked = new URLSearchParams(search).get(USE_AS_PARAM);
   return LAYOUT_AREAS.find(area => area === asked) ?? null;
 }

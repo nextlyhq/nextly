@@ -30,10 +30,13 @@ vi.mock("@admin/context/providers/BrandingProvider", () => ({
   }),
 }));
 // Answered, so the controls beside the menu are settled and shown.
-vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/useCurrentUserPermissions")
+  >()),
   useCurrentUserPermissions: () => ({
     isLoading: false,
-    capabilities: {},
+    capabilities: { collections: { forms: { canRead: true } } },
     hasPermission: () => true,
   }),
 }));
@@ -172,6 +175,39 @@ describe("the top bar's trail", () => {
         "href",
         "/admin/plugins/acme-builder/overview"
       );
+    } finally {
+      branding.plugins = [];
+    }
+  });
+
+  it("links the plugin's step to the first of its collections the reader may read, where it names no landing", () => {
+    branding.plugins = [
+      {
+        name: "@acme/forms",
+        placement: "standalone",
+        collections: ["forms", "form-submissions"],
+        appearance: { label: "Forms" },
+      },
+    ];
+    try {
+      renderHeader(
+        <Editor
+          trail={{
+            kind: "entry",
+            collectionSlug: "form-submissions",
+            pluralLabel: "Submissions",
+            singularLabel: "Submission",
+            mode: "edit",
+          }}
+          title="From Ada"
+        />
+      );
+      const links = within(trail()).getAllByRole("link");
+      expect(links.map(link => link.textContent)).toEqual([
+        "Forms",
+        "Submissions",
+      ]);
+      expect(links[0]).toHaveAttribute("href", "/admin/collections/forms");
     } finally {
       branding.plugins = [];
     }

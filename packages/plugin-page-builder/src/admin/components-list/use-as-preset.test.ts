@@ -26,3 +26,14 @@ describe("the Use as a new component starts with", () => {
     expect(presetUseAsFrom("")).toBeNull();
   });
 });
+
+describe("where the Use as a new component starts with is read", () => {
+  it("is the create form alone", () => {
+    expect(
+      presetUseAsFrom("?use-as=header", "/admin/collections/components/create")
+    ).toBe("header");
+    expect(
+      presetUseAsFrom("?use-as=header", "/admin/collections/components/c1")
+    ).toBeNull();
+  });
+});
