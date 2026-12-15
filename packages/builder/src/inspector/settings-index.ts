@@ -18,7 +18,6 @@
  *
  * @module settings-index
  */
-import { SET_HERE_WORDS } from "../glossary/editor-words";
 import { industryWordsFor, saysWord } from "../glossary/industry-words";
 
 /** The panel's three tabs. */
@@ -269,14 +268,4 @@ export function changedElsewhere(
       .map(state => ({ ...state, count: heldAt(styles, state.id, at.device) }))
       .filter(state => state.count > 0),
   };
-}
-
-/** "Also set on Tablet (2) · Hover (1)", or nothing where none is. */
-export function elsewhereLine(counts: ElsewhereCounts): string | undefined {
-  const parts = [...counts.devices, ...counts.states].map(
-    each => `${each.label} (${String(each.count)})`
-  );
-  return parts.length === 0
-    ? undefined
-    : `${SET_HERE_WORDS.alsoSetOn} ${parts.join(" · ")}`;
 }

@@ -29,8 +29,8 @@ import {
 import type { SettingTab } from "./settings-index";
 
 /**
- * A section's header: its name, how many values are set in it, the dot when
- * it holds a value, the chevron.
+ * A section's header: its name, how many values are set in it, the dot while
+ * it holds any, the chevron.
  *
  * The count is what a closed section says of itself, so an author sees what
  * a section holds without opening it ("Spacing · 2 set"); it stays while the
@@ -43,33 +43,33 @@ import type { SettingTab } from "./settings-index";
  */
 export function SectionHeading({
   label,
-  holdsValues,
-  setCount,
+  holds,
 }: {
   label: string;
-  holdsValues: boolean;
   /**
-   * How many of the section's values are set where they are edited, where
-   * the section counts them; absent, the heading draws the dot alone.
+   * What the section holds where it is edited: how many of its values are
+   * set, or, for a section that doesn't count them, only whether any is. One
+   * answer for the count and the dot, so the two can't disagree.
    */
-  setCount?: number;
+  holds: number | boolean;
 }): React.JSX.Element {
+  const holdsAny = holds !== false && holds !== 0;
   return (
     // The panel's own class sets the heading's height and turns the shared
     // chevron to point right while closed and down while open.
     <AccordionTrigger className="nx-style-inspector__section-trigger">
       <span className="nx-style-inspector__section-label">
         {label}
-        {holdsValues && setCount !== undefined && setCount > 0 ? (
+        {holdsAny && typeof holds === "number" ? (
           <span
             className="nx-style-inspector__section-count"
             aria-hidden="true"
-            data-set-count={setCount}
+            data-set-count={holds}
           >
-            {SET_HERE_WORDS.sectionCount(setCount)}
+            {SET_HERE_WORDS.sectionCount(holds)}
           </span>
         ) : null}
-        {holdsValues ? (
+        {holdsAny ? (
           <span className="nx-style-inspector__section-dot" data-has-values="">
             <span aria-hidden="true" className="nx-style-inspector__dot" />
             <span className="nx-sr-only">has changes</span>
@@ -124,10 +124,7 @@ export function PanelSections({
             // A section the filter keeps nothing in is not drawn while it is on.
             hidden={!sectionShown(match, tab, section.key)}
           >
-            <SectionHeading
-              label={section.label}
-              holdsValues={section.holdsValue}
-            />
+            <SectionHeading label={section.label} holds={section.holdsValue} />
             {/* Kept mounted but hidden while closed: forced present, the
               accordion would otherwise leave a closed section's controls
               on screen and in the Tab order. */}

@@ -430,6 +430,42 @@ describe("removing an added property", () => {
   });
 });
 
+describe("the CSS properties heading", () => {
+  /** The heading's own words, its dot's included. */
+  const heading = (): string | undefined =>
+    document.querySelector(
+      '[data-section="css-properties"] .nx-style-inspector__section-label'
+    )?.textContent;
+  const dot = (): Element | null =>
+    document.querySelector(
+      '[data-section="css-properties"] .nx-style-inspector__section-dot'
+    );
+
+  it("counts the values it holds and draws its dot with them", () => {
+    mount(
+      pageOf(
+        at({
+          display: "block",
+          mixBlendMode: "multiply",
+          position: { zIndex: 3 },
+        }),
+        STACK
+      )
+    );
+    expect(heading()).toBe("CSS properties· 2 sethas changes");
+    expect(dot()).not.toBeNull();
+  });
+
+  it("says neither for a property added with no value yet", () => {
+    mount();
+    pick("z-index");
+    // CONTROL: the row is there; only its value isn't.
+    expect(rowOf("position.zIndex")).not.toBeNull();
+    expect(heading()).toBe("CSS properties");
+    expect(dot()).toBeNull();
+  });
+});
+
 describe("Find a setting offers to add", () => {
   it("lists a CSS property the block can use but hasn't added, with Add", () => {
     mount();

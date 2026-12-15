@@ -72,7 +72,11 @@ import {
 } from "./style-field-surroundings";
 import { fieldStyles } from "./style-field-target";
 import { StyleIconFields } from "./style-icon-fields";
-import type { InspectedStyleProperty, StyleSection } from "./style-inspector";
+import {
+  setCount,
+  type InspectedStyleProperty,
+  type StyleSection,
+} from "./style-inspector";
 import { StylePropertyFields } from "./style-property-fields";
 import type { StyleTarget } from "./style-target";
 import { TextStylePicker } from "./text-style-picker";
@@ -290,11 +294,6 @@ type StyleSectionItemProps = {
   readOnlyReason: string | undefined;
 } & StyleFieldSurroundings;
 
-/** How many of a section's properties hold a value where they are edited. */
-function setCount(section: StyleSection): number {
-  return section.properties.filter(property => property.set).length;
-}
-
 /**
  * Whether a section draws nothing new: closed both times, it draws only its
  * heading, so it is drawn again only when what the heading says changes. An
@@ -309,7 +308,7 @@ function sameClosedSection(
     before.hidden === after.hidden &&
     before.section.key === after.section.key &&
     before.section.label === after.section.label &&
-    setCount(before.section) === setCount(after.section)
+    setCount(before.section.properties) === setCount(after.section.properties)
   );
 }
 
@@ -341,8 +340,7 @@ const StyleSectionItem: React.NamedExoticComponent<StyleSectionItemProps> =
       >
         <SectionHeading
           label={section.label}
-          holdsValues={setCount(section) > 0}
-          setCount={setCount(section)}
+          holds={setCount(section.properties)}
         />
         <AccordionContent>
           <SectionBody

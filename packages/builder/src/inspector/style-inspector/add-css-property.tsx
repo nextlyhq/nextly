@@ -35,6 +35,7 @@ import {
 import { SectionHeld } from "./section-held";
 import type { StyleFieldSurroundings } from "./style-field-surroundings";
 import { useFieldTarget } from "./style-field-target";
+import { setCount } from "./style-inspector";
 import { StylePropertyFields } from "./style-property-fields";
 
 /**
@@ -99,8 +100,7 @@ export function CssPropertiesSection({
     >
       <SectionHeading
         label={label}
-        holdsValues={extras.some(each => each.row.set)}
-        setCount={extras.filter(each => each.row.set).length}
+        holds={setCount(extras.map(each => each.row))}
       />
       <AccordionContent>
         <CssPropertiesBody
