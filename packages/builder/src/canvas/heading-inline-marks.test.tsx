@@ -152,10 +152,19 @@ function editorFor(doc: BlockDocument): EditorState {
   } as unknown as EditorState;
 }
 
-async function openHeading() {
+async function openHeading(
+  options: { typed?: string; refused?: boolean } = {}
+) {
   registerHeading();
   document.body.innerHTML = `<div data-nx-node="h"><h2 data-nx-prop="text">Business Growth</h2></div>`;
   const live = session();
+  if (options.typed !== undefined) {
+    // Opened with the stored words, read back with the typed ones after.
+    const typed = paragraph(words(options.typed));
+    live.read
+      .mockReturnValueOnce(paragraph(words("Business Growth")))
+      .mockReturnValue(typed);
+  }
   const attach = vi.fn(
     (element: HTMLElement, _value: unknown, _options?: unknown) => {
       // The editor's own key handling on the passage, as Lexical's is: it
@@ -167,12 +176,14 @@ async function openHeading() {
   const editorKeys = vi.fn();
   const load = vi.fn(() => Promise.resolve({ attach }));
   const editor = editorFor(documentWith("Business Growth"));
+  // A write the page refuses (a size cap, a lock that arrived).
+  if (options.refused === true) vi.mocked(editor.apply).mockReturnValue(null);
   const hook = renderHook(() => useInlineEditing(editor, load as never));
   const element = document.querySelector<HTMLElement>("[data-nx-prop]");
   await act(async () => {
     hook.result.current.onDoubleClick({ target: element });
   });
-  return { hook, attach, live, element, editorKeys };
+  return { hook, attach, live, element, editorKeys, editor };
 }
 
 function press(element: HTMLElement | null, shiftKey: boolean): KeyboardEvent {
@@ -225,6 +236,20 @@ describe("a heading opened on the canvas", () => {
     expect(editorKeys).not.toHaveBeenCalled();
     expect(live.detach).toHaveBeenCalled();
     expect(formatBar.get().target).toBeNull();
+  });
+
+  it("keeps the typed words open when the write is refused, however often Enter is pressed", async () => {
+    // Enter only finishes: it tries the write again, and never lets the
+    // words go. Escape stays the one deliberate way out of a refused write.
+    const { element, live, editor } = await openHeading({
+      typed: "Business Growth, typed",
+      refused: true,
+    });
+    press(element, false);
+    press(element, false);
+    expect(editor.apply).toHaveBeenCalledTimes(2);
+    expect(live.detach).not.toHaveBeenCalled();
+    expect(formatBar.get().target?.element).toBe(element);
   });
 
   it("leaves Shift+Enter to the editor, which types the line break, and the edit goes on", async () => {

@@ -1074,7 +1074,9 @@ export function useInlineRichText(
      * turns Enter into a line break in one paragraph. Whether the value
      * takes breaks is read from its schema at the press, as the plain-text
      * editor reads it. Not while an input method is composing, whose Enter
-     * picks a word.
+     * picks a word. Enter only finishes: where the write is refused it tries
+     * again, and never lets the typed words go, which only a second Escape
+     * does.
      */
     const onEnterKey = (event: KeyboardEvent) => {
       if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
@@ -1082,7 +1084,7 @@ export function useInlineRichText(
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat) return;
-      leave();
+      commit();
     };
 
     /*

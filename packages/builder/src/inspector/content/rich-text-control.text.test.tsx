@@ -189,7 +189,19 @@ describe("a heading's words in the panel", () => {
     expect(calls[0]?.options?.paragraph).toBeDefined();
   });
 
-  async function openHeadingField() {
+  /** The words "Hi" as the editor reads them back, with its own fields. */
+  const READ_HI = () =>
+    one({
+      type: "text",
+      text: "Hi",
+      format: 0,
+      detail: 0,
+      mode: "normal",
+      style: "",
+      version: 1,
+    });
+
+  async function openHeadingField(read: () => unknown = READ_HI) {
     const editorKeys = vi.fn();
     const attach = vi.fn((element: HTMLElement) => {
       // The editor's own key handling on the field, as Lexical's is: it
@@ -199,7 +211,7 @@ describe("a heading's words in the panel", () => {
         status: "attached",
         session: {
           focus: vi.fn(),
-          read: () => one({ type: "text", text: "Hi", format: 0 }),
+          read,
           detach: vi.fn(),
           hold: vi.fn(),
         },
@@ -229,7 +241,7 @@ describe("a heading's words in the panel", () => {
       box.focus();
       fireEvent.focus(box);
     });
-    return { box, editorKeys };
+    return { box, editorKeys, committed };
   }
 
   it("ends the edit on Enter, before the editor can type it as a line break", async () => {
@@ -237,6 +249,30 @@ describe("a heading's words in the panel", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     expect(editorKeys).not.toHaveBeenCalled();
     expect(document.activeElement).not.toBe(box);
+  });
+
+  it("writes nothing for a heading saved as plain words and left as it was", async () => {
+    // Stored as the string "Hi", as every heading was before it took
+    // formatting; the editor reads the same words back as one paragraph.
+    const { box, committed } = await openHeadingField();
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(document.activeElement).not.toBe(box);
+    expect(committed).not.toHaveBeenCalled();
+  });
+
+  it("writes the words of a heading saved as plain words once they change", async () => {
+    const { box, committed } = await openHeadingField(() =>
+      one({ type: "text", text: "Hi there", format: 0 })
+    );
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(committed).toHaveBeenCalledTimes(1);
+    expect(committed.mock.calls[0]?.[0]).toEqual(
+      one({ type: "text", text: "Hi there", format: 0 })
+    );
   });
 
   it("leaves Shift+Enter to the editor, which types the line break", async () => {

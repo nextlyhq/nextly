@@ -123,6 +123,26 @@ function passageToWrite(
   return toOneParagraph(read).value;
 }
 
+/**
+ * Whether the passage left in the editor differs from the one stored. A
+ * one-paragraph value is compared as the restriction reads both: a heading
+ * saved as plain words, as every heading was before it took formatting, is
+ * the same words as the paragraph the editor reads back, and leaving it
+ * untouched writes nothing (writing would turn the string into a paragraph
+ * and mark the page changed with no edit made).
+ */
+function passageChanged(
+  stored: unknown,
+  left: unknown,
+  oneParagraph: boolean
+): boolean {
+  if (!oneParagraph) return richTextChanged(stored, left);
+  return richTextChanged(
+    toOneParagraph(stored).value,
+    toOneParagraph(left).value
+  );
+}
+
 /** The nodes of `text` as runs of one paragraph: each `\n` a line break. */
 function runsOf(text: string): RichTextNode[] {
   return toOneParagraph(text).value.root.children[0]?.children ?? [];
@@ -636,7 +656,7 @@ export function RichTextField({
     // or the passage was not changed. Written again, the edit changes nothing,
     // which the page refuses, and that refusal is not one: the words are on
     // the page. The canvas's own passages are let go the same way.
-    if (!richTextChanged(storedNow.current, next)) {
+    if (!passageChanged(storedNow.current, next, oneParagraph)) {
       letGo(live);
       return undefined;
     }
