@@ -228,7 +228,7 @@ test.describe("the back arrow on a Single", () => {
   });
 });
 
-test("a reader who may only read the Homepage opens its form, read-only", async ({
+test("a reader who may only read the Homepage opens it in the page editor, View only, taking no lock", async ({
   browser,
   playwright,
 }, testInfo) => {
@@ -248,21 +248,45 @@ test("a reader who may only read the Homepage opens its form, read-only", async 
   }
   try {
     const page = await reader.context.newPage();
+    // Every claim of the document's lock the reader's page asks for, from
+    // the first request.
+    const claims: string[] = [];
+    page.on("request", request => {
+      const { pathname } = new URL(request.url());
+      if (
+        request.method() === "POST" &&
+        pathname === "/admin/api/document-lock"
+      ) {
+        claims.push(request.url());
+      }
+    });
     await page.setViewportSize({ width: 1440, height: 900 });
     // A reader of Singles alone is sent to the Singles table, beside the
-    // same Content panel.
+    // same Content panel; the Homepage opens in the page editor, as for
+    // everyone, marked View only.
     await gotoAdmin(page, "/singles");
     await waitForShellAnswers(page);
     const link = contentList(page).getByRole("link", {
       name: "Homepage",
       exact: true,
     });
-    await expect(link).toHaveAttribute("href", FORM_URL);
+    await expect(link).toHaveAttribute("href", BUILDER_URL);
     await link.click();
-    await expect(page).toHaveURL(FORM_URL);
-    await expect(page.getByTestId("document-lock-banner")).toHaveText(
-      "Your access lets you view this, but not change it. If you need to change it, ask an admin."
-    );
+    await expect(page).toHaveURL(BUILDER_URL);
+    await builderOpen(page);
+    const mark = page.getByTestId("builder-view-only");
+    await expect(mark).toBeVisible({ timeout: 60_000 });
+    await expect(mark).toContainText("View only");
+    // No tool that edits the page.
+    const bar = page.locator('header[aria-label="Editor actions"]');
+    for (const name of [/^Undo/, /^Redo/, /^Search/, /^Save/, /^Publish/]) {
+      await expect(bar.getByRole("button", { name })).toHaveCount(0);
+    }
+    await expect(
+      page.getByRole("navigation", { name: "Editor panels" })
+    ).toHaveCount(0);
+    // And no lock taken.
+    expect(claims).toEqual([]);
   } finally {
     await reader.context.close();
   }
