@@ -40,11 +40,13 @@ import { afterCommit } from "../../../shared/lib/run-adapter-transaction";
 import { API_KEYS_TABLE } from "../../auth/api-key-expiry-notice";
 import type { NoticesService } from "../../notices/notices-service";
 import { appLocalization } from "../configured-locales";
+import { publishesPerLanguage } from "../per-language-storage";
 import {
   mayUpdateIn,
   readDocumentIn,
   type TranslatedDocument,
 } from "../pipeline/document-access";
+import { registeredEntity } from "../pipeline/source-review";
 import {
   TRANSLATION_OUT_OF_DATE_NOTICE,
   TRANSLATION_OUT_OF_DATE_OCCURRENCE,
@@ -53,6 +55,7 @@ import {
 } from "../translation-out-of-date-notice";
 
 import { outOfDateRecordsOf, type OutOfDateRecord } from "./field-status";
+import { languagePublished } from "./language-published";
 import type { SourceDocument } from "./source-text";
 
 /** What changed: one language of one document, and who changed it, where a person or key did. */
@@ -456,16 +459,16 @@ async function translationOverviewOf(
 }
 
 /**
- * Whether a change put its language live for readers: published, by the language's own status
- * where it keeps one, else by the document's where the document publishes as one, or saved where
- * there are no draft and published states at all (each save is its publish). A save of a document
- * never published also writes live values, but they are a draft to everyone: it tells nobody.
+ * Whether each language of the document keeps its own Draft/Published status, by its collection's
+ * or Single's setting as registered: one read of the registry row. A document whose entity is no
+ * longer registered keeps none.
  */
-function isPublished(locale: string, overview: TranslationOverview): boolean {
-  if (!overview.languages.has(locale)) return false;
-  const status = overview.languages.get(locale)?.status ?? overview.status;
-  // A status kept but empty is not published, as `languagesGoingLiveFrom` reads it.
-  return status === undefined || status === "published";
+async function publishesEachLanguage(
+  document: SourceDocument
+): Promise<boolean> {
+  return publishesPerLanguage(
+    await registeredEntity(translatedDocument(document))
+  );
 }
 
 /** The codes of the languages the site has now. */
@@ -790,8 +793,9 @@ async function translatorsBehind(
     return null;
   }
   const overview = await translationOverviewOf(told.document, told.locales[0]);
+  const perLanguage = await publishesEachLanguage(told.document);
   const published = told.locales.filter(locale =>
-    isPublished(locale, overview)
+    languagePublished(locale, { ...overview, perLanguage })
   );
   const behind = translatorsByLanguage(new Set(published), records);
   if (behind.size === 0) return null;
