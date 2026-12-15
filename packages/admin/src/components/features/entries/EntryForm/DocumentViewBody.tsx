@@ -94,6 +94,18 @@ import {
 import type { KeepOutcome, PendingRecovery } from "./useDocumentActionBindings";
 import type { DocumentLockSurface } from "./useDocumentLockSurface";
 
+/** How the form's body, shown by a view, treats the field the view edits. */
+export interface ViewFieldInDetails {
+  /** The view's own field, where it is a top-level one. */
+  readonly omitted: string | undefined;
+  /**
+   * Whether the body draws that field all the same: the view says so where
+   * the field's editor has something to show there (a line, with the way back
+   * to the view). A past version's fields leave it out either way.
+   */
+  readonly drawn: boolean;
+}
+
 /** The view the route names, as the page hands it to the editor. */
 export interface DocumentViewMount {
   /** Component path of the view, resolved through the component registry. */
@@ -103,13 +115,12 @@ export interface DocumentViewMount {
   /** For a view offered on a field type: that type, whose field it edits. */
   fieldType?: string;
   /**
-   * The document's own form body (its tabs, plugins' among them, and its
-   * fields), for the view to show in place of its own surface: what the
-   * editor draws on its edit screen, built for the field the view edits,
-   * which it leaves out where that field is a top-level one (`omitted`), as
-   * the view draws it. Absent, the view has no second view to show.
+   * The document's own form body (its tabs, plugins' among them, its fields,
+   * and the document panel beside them), for the view to show in place of its
+   * own surface: what the editor draws on its edit screen, built for the
+   * field the view edits. Absent, the view has no second view to show.
    */
-  details?: (omitted: string | undefined) => ReactNode;
+  details?: (field: ViewFieldInDetails) => ReactNode;
 }
 
 /** Which document the view is of, in the props the view receives. */
@@ -165,8 +176,13 @@ export interface DocumentDetails {
 /** The second view's state, for every part of the view that offers it. */
 const DocumentDetailsContext = createContext<DocumentDetails | null>(null);
 
-/** The form's body, drawn where the view places it. */
-const DocumentDetailsBodyContext = createContext<ReactNode>(null);
+/**
+ * The form's body, drawn where the view places it: with the view's own field
+ * among the others, or without it.
+ */
+const DocumentDetailsBodyContext = createContext<
+  ((drawsField: boolean) => ReactNode) | null
+>(null);
 
 /** The attribute on the element the form's body is drawn in. */
 const DETAILS_BODY_ATTRIBUTE = "data-document-details";
@@ -207,13 +223,19 @@ export function useDocumentDetails(options?: {
  * the form keeps its place, its open tab and whatever its fields hold.
  * `tabs` are the view's own place's tabs (`usePlaceTabs`), drawn after the
  * form's in the same row; one the form's place already has is drawn once.
- * Draws nothing outside a view given a body.
+ * The view's own field is left out, as the view draws it; `drawsField` draws
+ * it in its place among the others, for a field whose editor knows it is
+ * inside its own view (`useDocumentViewUnsaved`) and shows no second editor
+ * there. Draws nothing outside a view given a body.
  */
 export function DocumentDetailsBody({
   tabs,
   unsaved,
+  drawsField = false,
 }: {
   tabs?: readonly PlaceTabEntry[];
+  /** Draws the view's own field too, in its place among the others. */
+  drawsField?: boolean;
   /**
    * The view's own field as the view holds it, not yet in the form: read by
    * the body's tabs in place of the form's value (`useDocumentViewUnsaved`),
@@ -226,7 +248,7 @@ export function DocumentDetailsBody({
     <DocumentPlaceExtraTabs.Provider value={tabs}>
       <DocumentViewUnsavedContext.Provider value={unsaved ?? null}>
         {/* Where "Show me" looks for the field it focuses. */}
-        <div {...{ [DETAILS_BODY_ATTRIBUTE]: "" }}>{body}</div>
+        <div {...{ [DETAILS_BODY_ATTRIBUTE]: "" }}>{body?.(drawsField)}</div>
       </DocumentViewUnsavedContext.Provider>
     </DocumentPlaceExtraTabs.Provider>
   );
@@ -275,7 +297,7 @@ function useDetailsAddress(available: boolean): DocumentDetails | null {
 }
 
 /**
- * The view's own field, as the form's body leaves it out: a top-level field
+ * The view's own field, as the form's body can leave it out: a top-level field
  * only, since one inside a group or a row is drawn among others the body
  * keeps. `undefined` where the view edits no field or one below the top.
  */
@@ -290,15 +312,15 @@ function omittedField(
 
 /**
  * The view's second view, where the editor gives one: its state, the form's
- * body built without the view's own field, and "Show me" for the fields the
- * body draws.
+ * body, built with the view's own field or without it, and "Show me" for the
+ * other fields, which the body draws.
  */
 function useSecondView(
   details: DocumentViewMount["details"],
   editing: ViewFieldResolution<FieldConfig>
 ): {
   state: DocumentDetails | null;
-  body: ReactNode;
+  body: (drawsField: boolean) => ReactNode;
   reveal: FieldReveal | undefined;
   offer: () => () => void;
 } {
@@ -312,7 +334,8 @@ function useSecondView(
     return () => setOffers(count => count - 1);
   }, []);
   const reveal = useDetailsReveal(offers > 0 ? state : null, omitted);
-  return { state, body: details?.(omitted), reveal, offer };
+  const body = (drawn: boolean) => details?.({ omitted, drawn });
+  return { state, body, reveal, offer };
 }
 
 /**
@@ -330,7 +353,7 @@ function DetailsProviders({
   children,
 }: {
   state: DocumentDetails | null;
-  body: ReactNode;
+  body: (drawsField: boolean) => ReactNode;
   offer: () => () => void;
   form: UseFormReturn<Record<string, unknown>>;
   recovering: boolean;
@@ -341,11 +364,15 @@ function DetailsProviders({
       <DocumentDetailsContext.Provider value={state}>
         <DocumentDetailsBodyContext.Provider
           value={
-            state === null ? null : (
-              <SaveActionFormProvider form={form} recovering={recovering}>
-                <CopyFromLanguageScope>{body}</CopyFromLanguageScope>
-              </SaveActionFormProvider>
-            )
+            state === null
+              ? null
+              : drawsField => (
+                  <SaveActionFormProvider form={form} recovering={recovering}>
+                    <CopyFromLanguageScope>
+                      {body(drawsField)}
+                    </CopyFromLanguageScope>
+                  </SaveActionFormProvider>
+                )
           }
         >
           {children}
@@ -393,8 +420,9 @@ function focusDetailsField(path: string): boolean {
 /**
  * "Show me" for a field the form's body draws: the body is shown, at the tab
  * holding the field, and the field is brought into view and focused once it
- * is drawn there. The view's own field, which the body leaves out, and a
- * field the form does not draw, are not answered here.
+ * is drawn there. The view's own field, which is edited in the view whether
+ * or not the body draws it, and a field the form does not draw, are not
+ * answered here.
  */
 function useDetailsReveal(
   details: DocumentDetails | null,
