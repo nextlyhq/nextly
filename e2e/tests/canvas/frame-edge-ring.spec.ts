@@ -94,5 +94,8 @@ for (const width of [1440, 1280]) {
     expect(marked.x + marked.width).toBeLessThanOrEqual(
       around.x + around.width + 0.5
     );
+    expect(marked.y + marked.height).toBeLessThanOrEqual(
+      around.y + around.height + 0.5
+    );
   });
 }
