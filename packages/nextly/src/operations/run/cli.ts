@@ -72,6 +72,7 @@ import {
   backgroundRunStopped,
   operationDoorNotAvailable,
   operationDoorRefused,
+  productionDatabaseOnSite,
   operationLiveDatabaseRefused,
   operationOutsideProject,
 } from "../../cli/errors/areas/operations";
@@ -581,7 +582,8 @@ async function siteOutcome(
         // The approval rules weigh the stamp read from the database itself,
         // and this one run's leave to run on production's database.
         approval: localAndDeployApprovals({
-          stamp: here.environment,
+          // A stamp that couldn't be read is unknown, never taken for none.
+          stamp: here.stampUnreadable ? "unreadable" : here.environment,
           productionDatabase:
             command.opts<{ productionDatabase?: boolean }>()
               .productionDatabase === true,
@@ -728,6 +730,17 @@ async function savedSiteOutcome(
       "site",
       RUN_EXIT_CODES.refused,
       operationDoorRefused(operation.command, "site", doors)
+    );
+  }
+  if (
+    command.opts<{ productionDatabase?: boolean }>().productionDatabase === true
+  ) {
+    // Leave for a production-stamped database on this machine does nothing through a site's
+    // door, so it is refused rather than silently ignored, before anything is sent.
+    return endedEarly(
+      "site",
+      RUN_EXIT_CODES.refused,
+      productionDatabaseOnSite(operation.command, name)
     );
   }
   const target: DocumentTarget = {

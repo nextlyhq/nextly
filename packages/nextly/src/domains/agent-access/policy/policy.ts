@@ -19,10 +19,10 @@
  *    other target it refuses. A database's address can look local and still
  *    be production's, reached through a tunnel, a proxy or a forwarded port,
  *    so the stamp the database itself carries is asked too: on a database
- *    stamped `production`, a `critical` run or one that removes data for
- *    good is refused unless this one run was given leave
- *    (`productionDatabase`, the command line's `--production-database`).
- *    A database with no stamp runs as before.
+ *    stamped `production`, or whose stamp couldn't be read, a `critical`
+ *    run or one that removes data for good is refused unless this one run
+ *    was given leave (`productionDatabase`, the command line's
+ *    `--production-database`). A database with no stamp runs as before.
  * 4. With AI access Off, or held at Off by the AI lock, the site's command
  *    door and the AI apps' door are shut to every caller, ordinary API keys
  *    and command-line sign-ins included.
@@ -122,6 +122,14 @@ export type PolicyCaller = (typeof POLICY_CALLERS)[number];
  */
 export type PolicyEnvironment = SiteEnvironment | "unknown";
 
+/**
+ * A database's own stamp as the policy reads it: an environment, none
+ * (null), or `unreadable` where it couldn't be read.
+ *
+ * @experimental
+ */
+export type PolicyDatabaseStamp = SiteEnvironment | "unreadable" | null;
+
 /** The doors whose callers the AI access setting reaches. */
 const AI_ACCESS_DOORS: ReadonlySet<Door> = new Set(["site", "chat"]);
 
@@ -172,11 +180,13 @@ export interface PolicyInput {
   readonly locked: boolean;
   /**
    * The environment the database itself is stamped with, read from the
-   * database (never from its address), or null where it carries no stamp.
-   * Asked on the person's own machine, where an address can look local and
-   * still reach production. Left out, it counts as no stamp.
+   * database (never from its address); null where it carries no stamp, and
+   * `unreadable` where the read failed or found a stamp this release can't
+   * read, which may be production's. Asked on the person's own machine,
+   * where an address can look local and still reach production. Left out,
+   * it counts as no stamp.
    */
-  readonly databaseStamp?: SiteEnvironment | null;
+  readonly databaseStamp?: PolicyDatabaseStamp;
   /**
    * Whether this one run was given leave to run on a database stamped
    * `production`, by the person who started it (the command line's
@@ -316,8 +326,8 @@ interface Settled {
   /** The AI access level in force: Off under the lock. */
   readonly setting: AIAccessLevel;
   readonly locked: boolean;
-  /** The database's own stamp, or null for none. */
-  readonly databaseStamp: SiteEnvironment | null;
+  /** The database's own stamp, null for none, or `unreadable`. */
+  readonly databaseStamp: PolicyDatabaseStamp;
   readonly productionDatabase: boolean;
 }
 
@@ -376,11 +386,12 @@ function settle(input: PolicyInput): Settled | null {
 
 /**
  * The database's stamp as the rules read it: none where none was given, and
- * production for a value that names no environment, which can only come
- * from a caller outside the types (fail closed).
+ * production for a value that names no environment and isn't `unreadable`,
+ * which can only come from a caller outside the types (fail closed).
  */
-function stampOf(stamp: unknown): SiteEnvironment | null {
+function stampOf(stamp: unknown): PolicyDatabaseStamp {
   if (stamp === undefined || stamp === null) return null;
+  if (stamp === "unreadable") return "unreadable";
   return isOneOf(SITE_ENVIRONMENTS, stamp) ? stamp : "production";
 }
 
@@ -416,9 +427,10 @@ const localMachine: Rule = question => {
 
 /**
  * A database stamped production, reached as if it were on this machine (an
- * SSH tunnel, a cloud SQL proxy or a forwarded port at 127.0.0.1): a
- * critical run, or one that removes data for good, is refused without this
- * run's leave. Reads and ordinary writes go ahead.
+ * SSH tunnel, a cloud SQL proxy or a forwarded port at 127.0.0.1), or one
+ * whose stamp couldn't be read and so may be production's: a critical run,
+ * or one that removes data for good, is refused without this run's leave.
+ * Reads and ordinary writes go ahead.
  */
 function productionStamp({
   databaseStamp,
@@ -427,13 +439,19 @@ function productionStamp({
   plan,
   operation,
 }: Settled): PolicyAnswer | null {
-  if (databaseStamp !== "production" || productionDatabase) return null;
+  const unread = databaseStamp === "unreadable";
+  if ((databaseStamp !== "production" && !unread) || productionDatabase) {
+    return null;
+  }
   if (level !== "critical" && !removesForGood(plan, operation.effects)) {
     return null;
   }
+  const what = level === "critical" ? "is critical" : "removes data for good";
   return refuse(
     "PRODUCTION_DATABASE_REFUSED",
-    `This database is stamped production, though its address is on this machine, and this run ${level === "critical" ? "is critical" : "removes data for good"}, so nothing was changed. If you mean to run it on production's database, run the same command again with --production-database.`
+    unread
+      ? `This database's environment stamp couldn't be read, so it may be production's though its address is on this machine, and this run ${what}, so nothing was changed. If you mean to run it anyway, run the same command again with --production-database.`
+      : `This database is stamped production, though its address is on this machine, and this run ${what}, so nothing was changed. If you mean to run it on production's database, run the same command again with --production-database.`
   );
 }
 

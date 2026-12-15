@@ -21,9 +21,9 @@ import type { CliError } from "../../cli/errors/cli-error";
 import { approvalAnswerOf } from "../../domains/agent-access/policy/approval-answer";
 import {
   decide,
+  type PolicyDatabaseStamp,
   type PolicyPlan,
 } from "../../domains/agent-access/policy/policy";
-import type { SiteEnvironment } from "../../domains/environments/environments";
 import type {
   Door,
   OperationEffects,
@@ -103,14 +103,15 @@ export interface ApprovalDecider {
 /**
  * What the command line on the person's machine knows of the database a run
  * reaches, for the approval policy: the environment the database itself is
- * stamped with (null where it carries none), and whether this one run was
+ * stamped with (null where it carries none, `unreadable` where it couldn't
+ * be read), and whether this one run was
  * given leave to run on a database stamped production
  * (`--production-database`).
  *
  * @experimental
  */
 export interface ThisMachineDatabase {
-  readonly stamp: SiteEnvironment | null;
+  readonly stamp: PolicyDatabaseStamp;
   readonly productionDatabase: boolean;
 }
 

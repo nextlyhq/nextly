@@ -16,6 +16,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SiteEnvironment } from "../../../environments/environments";
+import type { PolicyDatabaseStamp } from "../policy";
 import type {
   OperationEffects,
   RiskLevel,
@@ -32,7 +33,7 @@ const DESTROYS: OperationEffects = { ...PLAIN, destroys: true };
 
 /** A run of the command line on this machine, on a database stamped `stamp`. */
 function onThisMachine(
-  stamp: SiteEnvironment | null | undefined,
+  stamp: PolicyDatabaseStamp | undefined,
   level: RiskLevel,
   effects: OperationEffects = PLAIN,
   extra: Partial<PolicyInput> & { plan?: PolicyPlan | null } = {}
@@ -113,6 +114,32 @@ describe("a database stamped production, reached as if it were on this machine",
     expect(
       decide(
         onThisMachine("production", "change", DESTROYS, {
+          productionDatabase: true,
+        })
+      )
+    ).toEqual(RUN);
+  });
+});
+
+describe("a database whose stamp couldn't be read, on this machine", () => {
+  it("refuses a critical run and one that removes data, naming that the stamp couldn't be read and the leave", () => {
+    const critical = decide(onThisMachine("unreadable", "critical"));
+    expect(critical).toMatchObject(REFUSED);
+    expect(critical.kind === "refuse" ? critical.reason : "").toBe(
+      "This database's environment stamp couldn't be read, so it may be production's though its address is on this machine, and this run is critical, so nothing was changed. If you mean to run it anyway, run the same command again with --production-database."
+    );
+    expect(
+      decide(onThisMachine("unreadable", "change", DESTROYS))
+    ).toMatchObject(REFUSED);
+  });
+
+  it("runs reads and ordinary writes, and the critical run with this run's leave", () => {
+    for (const level of ["read", "draft", "change"] as const) {
+      expect(decide(onThisMachine("unreadable", level)), level).toEqual(RUN);
+    }
+    expect(
+      decide(
+        onThisMachine("unreadable", "critical", PLAIN, {
           productionDatabase: true,
         })
       )

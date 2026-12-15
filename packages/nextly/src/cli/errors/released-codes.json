@@ -332,5 +332,5 @@
   "CALLER_NOT_ON_DOOR": "The approval rules were asked about a caller through a door it never comes through, so the run was refused before anything was changed.",
   "NOT_A_LOCAL_DATABASE": "The command line was asked to run without asking against a database that is not on this machine, so the run was refused before anything was changed.",
   "UNKNOWN_CALLER": "The approval rules were asked about a caller of a kind they don't know, so the run was refused before anything was changed.",
-  "PRODUCTION_DATABASE_REFUSED": "The command line on this machine was asked for a critical run, or one that removes data for good, on a database stamped production, without that run's own leave, so nothing was changed."
+  "PRODUCTION_DATABASE_REFUSED": "This machine's command line was asked for a critical or data-losing run on a database stamped production, or whose stamp couldn't be read, without that run's leave, so nothing was changed."
 }

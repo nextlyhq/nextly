@@ -199,7 +199,7 @@ describe("the approval rules for this machine, on a database with a stamp", () =
     spendsAi: false,
   };
   const codeFor = async (
-    stamp: "local" | "production" | null,
+    stamp: "local" | "production" | "unreadable" | null,
     q: ApprovalQuestion,
     productionDatabase = false
   ) => {
@@ -239,6 +239,18 @@ describe("the approval rules for this machine, on a database with a stamp", () =
     }
     expect(
       await codeFor("production", question("local", "critical"), true)
+    ).toBe("run");
+  });
+
+  it("refuse a critical run on a stamp that couldn't be read, and run it with the leave", async () => {
+    expect(await codeFor("unreadable", question("local", "critical"))).toBe(
+      "PRODUCTION_DATABASE_REFUSED"
+    );
+    expect(await codeFor("unreadable", question("local", "change"))).toBe(
+      "run"
+    );
+    expect(
+      await codeFor("unreadable", question("local", "critical"), true)
     ).toBe("run");
   });
 

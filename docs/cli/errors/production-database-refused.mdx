@@ -1,13 +1,13 @@
 ---
 title: PRODUCTION_DATABASE_REFUSED
-description: "The command line on this machine was asked for a critical run, or one that removes data for good, on a database stamped production, without that run's own leave, so nothing was changed."
+description: "This machine's command line was asked for a critical or data-losing run on a database stamped production, or whose stamp couldn't be read, without that run's leave, so nothing was changed."
 ---
 
 ## Cause
 
-The command line on this machine was asked for a critical run, or one that removes data for good, on a database stamped production, without that run's own leave, so nothing was changed.
+This machine's command line was asked for a critical or data-losing run on a database stamped production, or whose stamp couldn't be read, without that run's leave, so nothing was changed.
 
-On the machine the database is on, the command line runs every operation without asking. Whether a database is on this machine is read from its address, and an address can look local and still reach production's database: an SSH tunnel, a cloud SQL proxy or a forwarded port all answer at `127.0.0.1`. So the command line also reads the environment stamp the database itself carries, which a site's first start or a deploy's first `nextly migrate` writes and which no command changes (see [Environments](/docs/environments#the-stamp)). On a database stamped `production`, a critical run, or one that removes data for good, is refused unless that one run is given leave with `--production-database`. Reads and ordinary writes still run, and a database with no stamp, or one stamped `local`, runs everything as before. The leave is a flag on the one command, never a setting, so nothing can give it for every run.
+On the machine the database is on, the command line runs every operation without asking. Whether a database is on this machine is read from its address, and an address can look local and still reach production's database: an SSH tunnel, a cloud SQL proxy or a forwarded port all answer at `127.0.0.1`. So the command line also reads the environment stamp the database itself carries, which a site's first start or a deploy's first `nextly migrate` writes and which no command changes (see [Environments](/docs/environments#the-stamp)). On a database stamped `production`, a critical run, or one that removes data for good, is refused unless that one run is given leave with `--production-database`. The same holds where the stamp couldn't be read (the read failed, or the stamp is in a form this release can't read): it may be production's, so it is never taken for no stamp. A database with no table for the stamp, or no stamp in it, has none. Reads and ordinary writes still run, and a database with no stamp, or one stamped `local`, runs everything as before. The leave is a flag on the one command, never a setting, so nothing can give it for every run.
 
 ## Fix
 

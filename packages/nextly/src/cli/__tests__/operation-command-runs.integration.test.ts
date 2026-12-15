@@ -29,7 +29,9 @@
  * - a database stamped production, reached at a local address (127.0.0.1 for a server), refuses
  *   a critical run and one that removes data, exit 2, naming the stamp and the leave, their code
  *   never called; reads and ordinary writes still run; `--production-database` runs the critical
- *   one; a database stamped local, or with no stamp, runs it as before.
+ *   one; a database stamped local, or with no stamp (none in its record, or no record at all),
+ *   runs it as before; a stamp whose read throws is unknown, and refuses the critical run, naming
+ *   that it couldn't be read.
  *
  * Core's list is empty, so the operations are the run path's fixtures, handed to the program
  * through its one test option and, for the last case, put in core's list.
@@ -103,7 +105,28 @@ const state = vi.hoisted(() => ({
   core: [] as unknown[],
   /** The mode the commands run in (`--mode`); the environment's own unless set. */
   mode: undefined as string | undefined,
+  /** How many of the next reads of the site's record throw, as a query that errors does. */
+  stampReadsThatThrow: 0,
 }));
+
+// The site's record as stored, but for a read a test makes throw: the first read a run makes is
+// the runner's own, of its database's stamp.
+vi.mock("../../domains/environments/stamp/store", async importOriginal => {
+  const original =
+    await importOriginal<
+      typeof import("../../domains/environments/stamp/store")
+    >();
+  return {
+    ...original,
+    readSiteRecord: (...args: Parameters<typeof original.readSiteRecord>) => {
+      if (state.stampReadsThatThrow > 0) {
+        state.stampReadsThatThrow -= 1;
+        return Promise.reject(new Error("the stamp's query failed"));
+      }
+      return original.readSiteRecord(...args);
+    },
+  };
+});
 
 // The project's configuration is the test's own; a real load reads it from a file.
 vi.mock("../utils/config-loader", async importOriginal => {
@@ -169,6 +192,7 @@ beforeEach(() => {
   state.config = defineConfig({ collections: FIXTURE_COLLECTIONS });
   state.core = [];
   state.mode = undefined;
+  state.stampReadsThatThrow = 0;
 });
 
 afterEach(async () => {
@@ -367,6 +391,16 @@ async function stampAs(
             },
       developmentMark: null,
     });
+  } finally {
+    await adapter.disconnect();
+  }
+}
+
+/** Takes the site's record away from the commands' database: no stamp, as a new database has. */
+async function withoutRecord(dialect: TestDialect): Promise<void> {
+  const adapter = await ownConnection(dialect);
+  try {
+    await new MetaService(adapter, consoleLogger).delete("site.stamp");
   } finally {
     await adapter.disconnect();
   }
@@ -709,7 +743,22 @@ describe.each(getConfiguredTestDialects())(
         const ran = await run([FIXTURE_POSTS, "purge", "--id", postId]);
         expect(ran.code, `${String(stamp)}: ${ran.out}`).toBe(0);
       }
-      expect(purge.run).toHaveBeenCalledTimes(3);
+      // No record of the site at all: no stamp, so it runs as before.
+      await withoutRecord(dialect);
+      const unrecorded = await run([FIXTURE_POSTS, "purge", "--id", postId]);
+      expect(unrecorded.code, unrecorded.out).toBe(0);
+      expect(purge.run).toHaveBeenCalledTimes(4);
+
+      // A read of the stamp that throws: unknown, never taken for none, so it refuses.
+      state.stampReadsThatThrow = 1;
+      const unread = await run([FIXTURE_POSTS, "purge", "--id", postId]);
+      expect(state.stampReadsThatThrow).toBe(0);
+      expect(unread.code, unread.out).toBe(2);
+      expect(unread.document?.errors).toMatchObject([
+        { code: "PRODUCTION_DATABASE_REFUSED" },
+      ]);
+      expect(unread.out).toContain("environment stamp couldn't be read");
+      expect(purge.run).toHaveBeenCalledTimes(4);
     });
 
     it("answers a dry run with the plan, writing nothing from its first connection to its last", async () => {

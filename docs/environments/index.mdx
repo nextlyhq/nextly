@@ -90,9 +90,12 @@ the stamp the database itself carries. On a database stamped `production`:
   code 2 and nothing changed;
 - reads and ordinary writes still run;
 - `--production-database` on that one command lets it run. It is never read from a file or a
-  setting, so it can't be given for every run.
+  setting, so it can't be given for every run. It acts only on a database reached on this
+  machine: with `--site` it is refused, since a site's own rules decide there.
 
-A database with no stamp, or one stamped `local`, runs everything as before. A production site's
+A stamp that couldn't be read (the read failed, or the stamp is in a form this release can't read)
+is treated the same way, since it may be production's. A database with no table for the stamp, no
+stamp, or one stamped `local` or `staging`, runs everything as before. A production site's
 database is stamped by the site's first `next start` with nothing else set, or by a deploy's first
 `nextly migrate` where `NEXTLY_ENV` or the host names the environment, as above. See
 [`PRODUCTION_DATABASE_REFUSED`](/docs/cli/errors/production-database-refused).
