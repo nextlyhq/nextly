@@ -162,7 +162,7 @@ describe("the shell's second view", () => {
     expect(steppedAside(rail)).toBe(true);
     expect(steppedAside(screen.getByText("the canvas"))).toBe(true);
     expect(steppedAside(screen.getByText("right panel"))).toBe(true);
-    expect(screen.getByText("Body").closest("footer")?.hidden).toBe(true);
+    expect(steppedAside(screen.getByText("Body"))).toBe(true);
     expect(steppedAside(screen.getByLabelText("Summary"))).toBe(false);
   });
 

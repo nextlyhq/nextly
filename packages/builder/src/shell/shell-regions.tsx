@@ -370,8 +370,8 @@ export function ShellRegions({
 }
 
 /**
- * The host's second view, over the canvas's row (under the top bar, whose
- * height it starts below; the bottom bar is hidden meanwhile) while shown,
+ * The host's second view, over the canvas's row and the bottom bar (under
+ * the top bar, whose height it starts below) while shown,
  * and invisible and inert otherwise: drawn from the first time it is shown, and kept after, so
  * it keeps its place, its scroll and what its fields hold across a switch.
  */
@@ -469,7 +469,7 @@ function canvasSideProps(aside: boolean): {
  * The bottom bar with the trail. No `aria-label`: a `<footer>` nested inside a
  * section is `generic`, and `aria-label` is prohibited on that role; the
  * breadcrumb inside names itself ("Current location"). The trail names blocks
- * on the canvas, so it is hidden with it.
+ * on the canvas, so it steps aside with it.
  */
 function ShellFooter({
   hidden,
@@ -480,10 +480,13 @@ function ShellFooter({
 }): React.JSX.Element {
   return (
     <footer
-      hidden={hidden}
+      // Invisible and inert rather than removed, keeping its height, so the
+      // canvas's room, and so its scroll, is the same when it comes back.
+      inert={hidden}
+      aria-hidden={hidden || undefined}
       className={cn(
-        "border-[color:var(--nx-builder-divider)] text-[color:var(--nx-builder-text-muted)] h-8 shrink-0 items-center gap-2 border-t px-3 text-xs",
-        hidden ? "hidden" : "flex"
+        "border-[color:var(--nx-builder-divider)] text-[color:var(--nx-builder-text-muted)] flex h-8 shrink-0 items-center gap-2 border-t px-3 text-xs",
+        hidden && "invisible"
       )}
     >
       {children}

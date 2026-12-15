@@ -333,14 +333,17 @@ function SidePanelToggles({
   onLeft: (() => void) | undefined;
   onInspector: () => void;
 }): React.JSX.Element {
-  // Hidden with the canvas, while the host's second view shows.
+  // Stepped aside with the canvas while the host's second view shows:
+  // invisible and inert, keeping their width, so nothing else in the bar
+  // moves, the title's room included.
   const hidden = React.useContext(CanvasToolsHiddenContext);
   return (
     <div
-      hidden={hidden}
+      inert={hidden}
+      aria-hidden={hidden || undefined}
       className={cn(
-        "shrink-0 items-center gap-0.5",
-        hidden ? "hidden" : "flex"
+        "flex shrink-0 items-center gap-0.5",
+        hidden && "invisible"
       )}
     >
       {onLeft === undefined ? null : (

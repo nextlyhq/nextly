@@ -11,9 +11,8 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { clickBlock, selection, structure } from "./canvas/editor-driver";
+import { block, clickBlock, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { canvasLayer } from "./support/canvas-frame";
 import { pageDetails } from "./support/settings-doors";
 import { test } from "./support/test";
 
@@ -103,19 +102,25 @@ test.describe("Page | Details", () => {
       }
     });
 
-    // In Page: duplicate a block (one edit), zoom in, scroll.
+    // In Page: edit a block's text from the right panel (one edit), zoom
+    // in, scroll.
     await clickBlock(page, "h1");
     await expect.poll(() => selection(page)).toEqual(["h1"]);
-    await canvasLayer(page)
-      .getByRole("toolbar", { name: "Block actions" })
-      .getByRole("button", { name: "Duplicate", exact: true })
-      .click();
-    await expect.poll(() => structure(page)).toHaveLength(25);
     const selected = await selection(page);
-    expect(selected).toHaveLength(1);
+    const text = page
+      .getByRole("complementary", { name: "Right panel" })
+      .getByRole("textbox", { name: "Text", exact: true });
+    // Typed as an author types into the field, which is a text editor.
+    await text.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type(`Edited in Page ${STAMP}`);
+    await page.keyboard.press("Tab");
+    await expect(await block(page, "h1")).toContainText(
+      `Edited in Page ${STAMP}`
+    );
     await page.getByRole("button", { name: "Zoom in" }).click();
     const zoomed = await zoom(page).getAttribute("aria-label");
-    await scrollCanvas(page, 600);
+    await scrollCanvas(page, 300);
     const scrolled = await canvasScroll(page);
     expect(scrolled).toBeGreaterThan(0);
 
@@ -136,7 +141,11 @@ test.describe("Page | Details", () => {
     await expect(details).toBeVisible();
     await expect(new URL(page.url()).searchParams.get("view")).toBe("details");
     await expect(zoom(page)).toBeHidden();
-    expect(await where()).toEqual(inPage);
+    // To within a pixel: the title's cut-off is measured afresh.
+    const inDetails = await where();
+    inDetails.forEach((x, index) =>
+      expect(Math.abs(x - (inPage[index] ?? 0))).toBeLessThanOrEqual(1)
+    );
     await expect(
       page.getByRole("button", { name: "Right panel" })
     ).toBeHidden();
@@ -144,9 +153,9 @@ test.describe("Page | Details", () => {
       page.getByRole("navigation", { name: "Editor panels" })
     ).toBeHidden();
     await expect(
-      page.locator('[data-topbar="end"]').getByRole("button", {
-        name: "Preview",
-      })
+      page
+        .locator('[data-topbar="end"]')
+        .getByRole("button", { name: "Preview", exact: true })
     ).toBeVisible();
     const summary = details.getByRole("textbox", { name: "Summary" });
     await summary.fill(`Changed in Details ${STAMP}`);
@@ -156,7 +165,9 @@ test.describe("Page | Details", () => {
     // Back to Page: the edit, the selection, the zoom and the scroll kept.
     await viewSwitch(page, "Page").click();
     await expect(canvas(page)).toBeVisible();
-    await expect.poll(() => structure(page)).toHaveLength(25);
+    await expect(await block(page, "h1")).toContainText(
+      `Edited in Page ${STAMP}`
+    );
     expect(await selection(page)).toEqual(selected);
     await expect(zoom(page)).toHaveAttribute("aria-label", zoomed ?? "");
     expect(await canvasScroll(page)).toBe(scrolled);
@@ -171,7 +182,8 @@ test.describe("Page | Details", () => {
     // Undo, from the bar, still takes the block edit back.
     await viewSwitch(page, "Page").click();
     await page.getByRole("button", { name: /^Undo/ }).click();
-    await expect.poll(() => structure(page)).toHaveLength(24);
+    await expect(await block(page, "h1")).toContainText("Heading 1");
+    await expect(await block(page, "h1")).not.toContainText("Edited in Page");
 
     // Nothing was saved, and nothing asked.
     expect(writes).toEqual([]);
