@@ -311,6 +311,54 @@ describe("a paste into a whole passage keeps its structure and drops its looks",
     session.detach();
   });
 
+  it("starts a pasted heading on a line of its own after the words typed", async () => {
+    const { session, element } = await attach({
+      root: {
+        type: "root",
+        children: [
+          {
+            type: "paragraph",
+            children: [{ type: "text", text: "Start", format: 0 }],
+          },
+        ],
+      },
+    });
+    session.focus(5);
+    await settle();
+
+    await paste(element, GOOGLE_DOCS);
+
+    expect(outline(session).slice(0, 2)).toEqual([
+      "p: Start",
+      "h1: Privacy policy",
+    ]);
+    session.detach();
+  });
+
+  it("splits the words around a heading pasted in their middle", async () => {
+    const { session, element } = await attach({
+      root: {
+        type: "root",
+        children: [
+          {
+            type: "paragraph",
+            children: [{ type: "text", text: "Before after", format: 0 }],
+          },
+        ],
+      },
+    });
+    session.focus(7);
+    await settle();
+
+    await paste(element, {
+      "text/html": "<h2>Title</h2>",
+      "text/plain": "Title",
+    });
+
+    expect(outline(session)).toEqual(["p: Before ", "h2: Title", "p: after"]);
+    session.detach();
+  });
+
   it("keeps a pasted run inside the line the caret is in", async () => {
     // Words copied from within a line come as inline HTML: they join the
     // author's line rather than starting a paragraph of their own.

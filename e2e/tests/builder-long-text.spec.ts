@@ -91,8 +91,13 @@ async function openBuilder(page: Page, id: string, first: string) {
 
 /** The editable words of a block while it is typed in. */
 function typing(page: Page, id: string): Locator {
-  return canvasBlock(page, id).locator(
-    '[data-nx-prop][contenteditable="true"]'
+  // The block's own element when it carries its words (a Rich text's), or
+  // the element inside it that does (a Text's).
+  return canvasFrame(page).locator(
+    [
+      `.nx-canvas [data-nx-node="${id}"][data-nx-prop][contenteditable="true"]`,
+      `.nx-canvas [data-nx-node="${id}"] [data-nx-prop][contenteditable="true"]`,
+    ].join(", ")
   );
 }
 
@@ -156,6 +161,13 @@ function valuesOf(node: unknown, key: string): unknown[] {
       found.push(...valuesOf(value, key));
   }
   return found;
+}
+
+/** A stored node's words: every text run's, in order. */
+function wordsOf(node: unknown): string {
+  return valuesOf(node, "text")
+    .filter((text): text is string => typeof text === "string")
+    .join("");
 }
 
 /** The stored node with this id. */
@@ -254,11 +266,19 @@ test.describe("long text on the page", () => {
       expect.arrayContaining(["heading", "list"])
     );
 
-    // One undo turns it back into the Text it was.
-    await page.keyboard.press("ControlOrMeta+z");
+    // The words typed after the paste are one undo step, and the paste's
+    // turn is ONE more: two undos give back the Text it was.
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    await undo.click();
+    await expect(canvasBlock(page, "words").locator("li").last()).toHaveText(
+      "Report"
+    );
+    await undo.click();
     await expect(canvasBlock(page, "words").locator("h2")).toHaveCount(0);
     await expect(
-      canvasBlock(page, "words").locator('[data-nx-prop="text"]')
+      canvasFrame(page).locator(
+        '.nx-canvas [data-nx-node="words"][data-nx-prop="text"], .nx-canvas [data-nx-node="words"] [data-nx-prop="text"]'
+      )
     ).toHaveText("Start");
   });
 
@@ -295,7 +315,7 @@ test.describe("long text on the page", () => {
 
     await save(page);
     const stored = await storedNode(page, id, "words");
-    expect(valuesOf(stored, "text").join("")).toBe("ہمارے بارے ہیں");
+    expect(wordsOf(stored)).toBe("ہمارے بارے ہیں");
   });
 
   test("the arrow keys alone move between text blocks and through them", async ({
@@ -359,7 +379,7 @@ test.describe("long text on the page", () => {
     // Each block keeps what was typed in it.
     await save(page);
     const words = async (node: string) =>
-      valuesOf(await storedNode(page, id, node), "text").join("");
+      wordsOf(await storedNode(page, id, node));
     expect(await words("one")).toBe("One?");
     expect(await words("two")).toBe("A Two!");
     expect(await words("three")).toBe("B Three");

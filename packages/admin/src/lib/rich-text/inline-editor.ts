@@ -1117,6 +1117,43 @@ async function build(): Promise<InlineRichTextEditor> {
     return kept;
   };
 
+  /** Whether a pasted node is a block other than a paragraph. */
+  const $startsALine = (node: LexicalNode | undefined): boolean =>
+    $isElementNode(node) && !node.isInline() && !lexical.$isParagraphNode(node);
+
+  /**
+   * Inside an update: an empty line at the caret for pasted blocks to start
+   * on, where the caret is among words: before the block when the caret is
+   * at its start, else the words split at the caret with an empty line
+   * between their halves (or after them, at their end). The selection is
+   * left on that line. Answers whether it made one; a selection that is not
+   * a caret, or a caret in an empty line, is left as it is.
+   */
+  const $emptyLineAtCaret = (
+    selection: ReturnType<typeof lexical.$getSelection>
+  ): boolean => {
+    if (!lexical.$isRangeSelection(selection) || !selection.isCollapsed())
+      return false;
+    const anchor = selection.anchor.getNode();
+    const block = $isRootNode(anchor) ? null : anchor.getTopLevelElement();
+    if (block === null || block.getTextContentSize() === 0) return false;
+    const first = block.getFirstDescendant();
+    const atStart =
+      selection.anchor.offset === 0 &&
+      (anchor.is(block) || first === null || anchor.is(first));
+    if (!atStart) selection.insertParagraph();
+    const now = lexical.$getSelection();
+    const line = lexical.$isRangeSelection(now)
+      ? now.anchor.getNode().getTopLevelElement()
+      : null;
+    if (line !== null && line.getTextContentSize() > 0) {
+      const empty = lexical.$createParagraphNode();
+      line.insertBefore(empty);
+      empty.select();
+    }
+    return true;
+  };
+
   /**
    * Registers what a paste keeps, returning what takes it off again: Word's
    * list paragraphs read as lists before Lexical's own import runs, and the
@@ -1131,13 +1168,20 @@ async function build(): Promise<InlineRichTextEditor> {
     const words = editor.registerCommand(
       lexical.SELECTION_INSERT_CLIPBOARD_NODES_COMMAND,
       payload => {
+        const kept = $keptFromPaste(payload.nodes);
+        // A paste starting with a heading, a list or a quote starts it on a
+        // line of its own, rather than merging its words into the line the
+        // caret is in and losing what it is.
+        if ($startsALine(kept[0]) && $emptyLineAtCaret(payload.selection)) {
+          const now = lexical.$getSelection();
+          if (lexical.$isRangeSelection(now)) {
+            now.insertNodes(kept);
+            return true;
+          }
+        }
         // Replaced where they stand, so Lexical's own insertion, and the
         // caret it places after it, carry on with what is kept.
-        payload.nodes.splice(
-          0,
-          payload.nodes.length,
-          ...$keptFromPaste(payload.nodes)
-        );
+        payload.nodes.splice(0, payload.nodes.length, ...kept);
         return false;
       },
       lexical.COMMAND_PRIORITY_CRITICAL
