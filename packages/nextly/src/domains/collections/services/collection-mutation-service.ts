@@ -10058,12 +10058,18 @@ export class CollectionMutationService extends BaseService {
       finalData.slug = sanitized;
       return;
     }
-    const made = await this.slugOrNone(
+    const derived = await this.slugOrNone(
       finalData,
       isSlugTaken,
       collectionName,
       waitsForAddress
     );
+    // Stored by the collection's own rule, as a sent address is: a path the
+    // collection cannot store (one reserved for the site) is refused here.
+    const made =
+      derived === null
+        ? null
+        : this.slugAsStored(collectionName, derived, true);
     if (current === null && made !== null && judge !== undefined) {
       // Only the address is judged, with the whole create beside it.
       await this.assertEntryValid({

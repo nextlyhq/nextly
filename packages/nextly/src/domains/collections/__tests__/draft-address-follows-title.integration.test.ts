@@ -598,6 +598,17 @@ describe.each(getConfiguredTestDialects())(
       expect((await storedRow(t, "dc_nested", id)).slug).toBeNull();
     });
 
+    it("refuses an address a create makes from a hook's title that the collection cannot store", async () => {
+      const t = await boot(dialect);
+      await expect(
+        t.nextly.create({
+          collection: "nested",
+          data: { title: "", body: "name me" },
+          overrideAccess: true,
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
     it("keeps an address a person typed, even one shaped like a generated one", async () => {
       const t = await boot(dialect);
       const typed = "entry-1797311722158-4hehf5";
