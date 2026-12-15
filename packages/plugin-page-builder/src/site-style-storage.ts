@@ -35,7 +35,7 @@ import {
   type OpenWork,
 } from "./breakpoint-removal/lock-acceptance";
 import { restoreClasses } from "./breakpoint-removal/restore";
-import { splitClass, stripClass } from "./breakpoint-removal/strip";
+import { stripClass } from "./breakpoint-removal/strip";
 import { documentVersionOf } from "./document-version";
 import {
   SHARED_STYLE_IN_USE_CODE,
@@ -55,9 +55,6 @@ import {
 import {
   DESIGN_CHANGES_FIELD,
   designChangesIssues,
-  designValues,
-  type DesignSections,
-  type PendingDesignChange,
   designSectionsAfter,
   designSectionsOf,
   draftedChanges,
@@ -984,121 +981,44 @@ function breakpointIdsOf(raw: unknown): Set<string> {
   );
 }
 
-/** The screen sizes a write takes out of the site, and those it adds. */
-function breakpointMoves(
-  before: unknown,
-  data: Readonly<Record<string, unknown>>
-): { removed: ReadonlySet<string>; added: ReadonlySet<string> } {
-  if (!Object.hasOwn(data, "breakpoints")) {
-    return { removed: new Set(), added: new Set() };
-  }
-  const was = breakpointIdsOf(before);
-  const now = breakpointIdsOf(data.breakpoints);
-  return {
-    removed: new Set([...was].filter(id => !now.has(id))),
-    added: new Set([...now].filter(id => !was.has(id))),
-  };
-}
-
-/** Two removals' takings as one: the later one's values over the earlier's. */
-function mergedRemoved(
-  held: PendingDesignChange["removed"],
-  taken: Readonly<Record<string, Readonly<Record<string, unknown>>>>
-): Record<string, Record<string, unknown>> {
-  const merged: Record<string, Record<string, unknown>> = {};
-  for (const source of [held ?? {}, taken]) {
-    for (const [state, values] of Object.entries(source)) {
-      merged[state] = { ...(merged[state] ?? {}), ...values };
-    }
-  }
-  return merged;
-}
+/** What a refused change of the screen sizes is told while styles wait. */
+const SIZES_WHILE_STYLES_WAIT =
+  "Some shared style changes aren't published yet. Publish or discard them in the builder's Design panel first, then change the screen sizes: removing one, or undoing a removal, changes those styles too.";
 
 /**
- * The waiting changes as a write that moves the site's screen sizes leaves
- * them, for each shared style that waits:
+ * Refuse a caller's write that moves the site's screen sizes and rewrites the
+ * shared styles with them (a removal stripping the sizes' values, an undo
+ * putting them back) while a shared style's change waits for Publish.
  *
- * - a size the write removes has its values taken out of the style's live
- *   copy too (`before`), as the write takes them out of the style as edited,
- *   and kept beside it (`removed`), so they cannot come back live just
- *   because a size of that id is added again;
- * - a size the write adds back while putting the style's own values back
- *   under it (a removal's undo) gets the kept values back in the live copy
- *   too. A size added afresh, its values not put back, brings none back.
+ * Such a write changes the styles as edited, while the published value of a
+ * waiting style is kept apart; the two could no longer be told apart from
+ * one change, so a removal or its undo would reach the live site for some
+ * styles and not for others. One rule closes that whole case: those changes
+ * are published or discarded first. A write that moves the sizes without
+ * touching the styles (no style holds values under them), or a style change
+ * when none waits, passes. Server code acting as nobody is trusted.
  */
-function withLiveBreakpoints(
-  changes: StoredDesignChanges,
-  moves: { removed: ReadonlySet<string>; added: ReadonlySet<string> },
-  edited: DesignSections
-): StoredDesignChanges {
-  if (moves.removed.size === 0 && moves.added.size === 0) return changes;
-  const now = designValues(edited);
-  const pending = Object.fromEntries(
-    Object.entries(changes.pending).map(([key, change]) => {
-      if (!key.startsWith("style:") || !change.had) return [key, change];
-      let next: PendingDesignChange = change;
-      if (moves.removed.size > 0) {
-        const split = splitClass(next.before, moves.removed);
-        if (split.removed !== undefined) {
-          next = {
-            ...next,
-            before: split.entry,
-            removed: mergedRemoved(next.removed, split.removed),
-          };
-        }
-      }
-      const restoring = [...moves.added].filter(id =>
-        heldUnder(next.removed, id)
-      );
-      if (restoring.length > 0) {
-        const backIn = new Set(
-          restoring.filter(
-            id => splitClass(now.get(key), new Set([id])).removed !== undefined
-          )
-        );
-        if (backIn.size > 0) next = restoredLive(key.slice(6), next, backIn);
-      }
-      return [key, next];
-    })
-  );
-  return { ...changes, pending };
-}
-
-/** Whether the kept takings hold values under screen size `id`. */
-function heldUnder(
-  removed: PendingDesignChange["removed"],
-  id: string
-): boolean {
-  return Object.values(removed ?? {}).some(values => Object.hasOwn(values, id));
-}
-
-/** A waiting style's live copy with the kept values under `ids` put back. */
-function restoredLive(
-  id: string,
-  change: PendingDesignChange,
-  ids: ReadonlySet<string>
-): PendingDesignChange {
-  const kept = change.removed ?? {};
-  const back: Record<string, Record<string, unknown>> = {};
-  const rest: Record<string, Record<string, unknown>> = {};
-  for (const [state, values] of Object.entries(kept)) {
-    for (const [size, value] of Object.entries(values)) {
-      const into = ids.has(size) ? back : rest;
-      into[state] = { ...(into[state] ?? {}), [size]: value };
-    }
+function refuseSizesWhileStylesWait(hook: DesignWriteHook): void {
+  const data = hook.data;
+  if (data === undefined || !madeByCaller(hook)) return;
+  if (!Object.hasOwn(data, "breakpoints") || !Object.hasOwn(data, "classes")) {
+    return;
   }
-  const [before] = restoreClasses(
-    [change.before],
-    [],
-    { classes: { [id]: back }, overridden: [] },
-    ids
-  ).value;
-  const { removed: _kept, ...without } = change;
-  return {
-    ...without,
-    before,
-    ...(Object.keys(rest).length === 0 ? {} : { removed: rest }),
-  };
+  const was = breakpointIdsOf(hook.originalData?.breakpoints);
+  const now = breakpointIdsOf(data.breakpoints);
+  const moved = was.size !== now.size || [...was].some(id => !now.has(id));
+  if (!moved || sameStoredValue(data.classes, hook.originalData?.classes)) {
+    return;
+  }
+  const waiting = readDesignChanges(
+    hook.originalData?.[DESIGN_CHANGES_FIELD]
+  ).pending;
+  if (!Object.keys(waiting).some(key => key.startsWith("style:"))) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message: SIZES_WHILE_STYLES_WAIT,
+    logContext: { reason: "screen-sizes-while-styles-wait" },
+  });
 }
 
 /**
@@ -1116,8 +1036,8 @@ function recordDesignChanges(
     if (data === undefined || hook.context?.[DESIGN_CHANGES_WRITE] === true) {
       return undefined;
     }
-    const touches = ["tokens", "fonts", "classes", "breakpoints"].some(
-      section => Object.hasOwn(data, section)
+    const touches = ["tokens", "fonts", "classes"].some(section =>
+      Object.hasOwn(data, section)
     );
     if (!touches) return undefined;
     const stored = readDesignChanges(hook.originalData?.[DESIGN_CHANGES_FIELD]);
@@ -1131,16 +1051,12 @@ function recordDesignChanges(
           ...(hook.user === undefined ? {} : { by: hook.user.id }),
           at: now().toISOString(),
         })
-      : withLiveBreakpoints(
-          touchedChanges(withoutSettledChanges(stored, after), {
-            before: designSectionsOf(hook.originalData),
-            after,
-            ...(hook.user === undefined ? {} : { by: hook.user.id }),
-            at: now().toISOString(),
-          }),
-          breakpointMoves(hook.originalData?.breakpoints, data),
-          after
-        );
+      : touchedChanges(withoutSettledChanges(stored, after), {
+          before: designSectionsOf(hook.originalData),
+          after,
+          ...(hook.user === undefined ? {} : { by: hook.user.id }),
+          at: now().toISOString(),
+        });
     if (sameStoredValue(next, stored)) return undefined;
     return { ...data, [DESIGN_CHANGES_FIELD]: next };
   };
@@ -1203,6 +1119,9 @@ export function siteStyleSingle(
         sharedStyleVariableGuard(policy.defaults),
         // What waits for Publish moves only through its routes.
         ignoreDesignChangesOutsideTheirRoutes,
+        // A removal of a screen size, or its undo, waits for the shared
+        // style changes to be published or discarded first.
+        refuseSizesWhileStylesWait,
       ],
       // Last, on the sections every guard above has judged: an author's
       // change of a design value waits for Publish.

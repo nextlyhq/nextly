@@ -216,86 +216,92 @@ describe("the published read", () => {
   });
 });
 
-describe("a screen size removed in Settings while a style's change waits", () => {
-  it("takes the removed size's values out of the live copy too", async () => {
-    const card = (color: string, withTablet: boolean) => ({
-      id: "card",
-      slug: "card",
-      label: "Card",
-      orderIndex: 0,
-      styles: {
-        base: {
-          base: { color },
-          ...(withTablet ? { tablet: { color: "#999" } } : {}),
-        },
+describe("a screen size removed or put back in Settings while a style's change waits", () => {
+  const card = (color: string, withTablet: boolean) => ({
+    id: "card",
+    slug: "card",
+    label: "Card",
+    orderIndex: 0,
+    styles: {
+      base: {
+        base: { color },
+        ...(withTablet ? { tablet: { color: "#999" } } : {}),
       },
-    });
-    const breakpoints = (tablet: boolean) => ({
-      viewport: [
-        { id: "base", label: "Desktop" },
-        ...(tablet ? [{ id: "tablet", label: "Tablet", maxWidth: 1024 }] : []),
-      ],
-      container: [],
-    });
-    const original = {
-      ...stored,
-      classes: [card("#222", true)],
-      breakpoints: breakpoints(true),
-      designChanges: {
-        pending: {
-          "style:card": {
-            had: true,
-            before: card("#111", true),
-            by: "user-1",
-            at: "2026-12-15T05:00:00.000Z",
-          },
-        },
-        settled: {},
+    },
+  });
+  const breakpoints = (tablet: boolean) => ({
+    viewport: [
+      { id: "base", label: "Desktop" },
+      ...(tablet ? [{ id: "tablet", label: "Tablet", maxWidth: 1024 }] : []),
+    ],
+    container: [],
+  });
+  const waitingStyle = {
+    pending: {
+      "style:card": {
+        had: true,
+        before: card("#111", true),
+        by: "user-1",
+        at: "2026-12-15T05:00:00.000Z",
       },
-    };
+    },
+    settled: {},
+  };
+  const original = (designChanges: unknown, tablet = true) => ({
+    ...stored,
+    classes: [card("#222", tablet)],
+    breakpoints: breakpoints(tablet),
+    designChanges,
+  });
+  const settings = {
+    user: author,
+    context: { ...SITE_SETTINGS_WRITE_CONTEXT },
+  };
+
+  it("refuses a removal that strips a style, saying to publish or discard first", async () => {
+    await expect(
+      written({
+        data: {
+          breakpoints: breakpoints(false),
+          classes: [card("#222", false)],
+        },
+        originalData: original(waitingStyle),
+        ...settings,
+      })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      publicMessage: expect.stringContaining(
+        "Publish or discard them in the builder's Design panel first"
+      ),
+    });
+  });
+
+  it("refuses an undo that puts a style's values back", async () => {
+    await expect(
+      written({
+        data: { breakpoints: breakpoints(true), classes: [card("#222", true)] },
+        originalData: original(waitingStyle, false),
+        ...settings,
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("lets the same removal through while no style change waits", async () => {
     const data = await written({
       data: { breakpoints: breakpoints(false), classes: [card("#222", false)] },
-      originalData: original,
-      user: author,
-      context: { ...SITE_SETTINGS_WRITE_CONTEXT },
+      originalData: original({ pending: {}, settled: {} }),
+      ...settings,
     });
-    const pending = readDesignChanges(data.designChanges).pending["style:card"];
-    expect(pending?.before).toEqual(card("#111", false));
+    expect(data.breakpoints).toEqual(breakpoints(false));
+  });
 
-    // The removal undone: the size comes back and the style as edited gets
-    // its values back; so does the live copy, so visitors get them again.
-    const undone = await written({
-      data: { breakpoints: breakpoints(true), classes: [card("#222", true)] },
-      originalData: {
-        ...original,
-        classes: [card("#222", false)],
-        breakpoints: breakpoints(false),
-        designChanges: data.designChanges,
-      },
-      user: author,
-      context: { ...SITE_SETTINGS_WRITE_CONTEXT },
+  it("lets a removal through that touches no style", async () => {
+    const data = await written({
+      data: { breakpoints: breakpoints(false) },
+      originalData: original(waitingStyle),
+      ...settings,
     });
-    expect(
-      readDesignChanges(undone.designChanges).pending["style:card"]?.before
-    ).toEqual(card("#111", true));
-
-    // A size of that id added afresh, its values not put back in the style
-    // as edited, brings none back into the live copy either.
-    const fresh = await written({
-      data: { breakpoints: breakpoints(true) },
-      originalData: {
-        ...original,
-        classes: [card("#222", false)],
-        breakpoints: breakpoints(false),
-        designChanges: data.designChanges,
-      },
-      user: author,
-      context: { ...SITE_SETTINGS_WRITE_CONTEXT },
-    });
-    const kept = fresh.designChanges ?? data.designChanges;
-    expect(readDesignChanges(kept).pending["style:card"]?.before).toEqual(
-      card("#111", false)
-    );
+    expect(data.breakpoints).toEqual(breakpoints(false));
   });
 });
 

@@ -256,6 +256,10 @@ A publish is refused when it would leave the live site using something it no
 longer has, such as a shared style that still uses a variable the publish
 removes; publish the change to the style with it.
 
+While a change to a shared style waits, removing a screen size in
+**Settings**, or undoing a removal, is refused until that change is published
+or discarded: both change the shared styles too.
+
 A site that upgrades keeps the design it had as published, with nothing
 waiting.
 
