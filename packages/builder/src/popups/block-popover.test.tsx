@@ -18,7 +18,15 @@ import {
   screen,
 } from "@testing-library/react";
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
-import { Popover, PopoverTrigger } from "@nextlyhq/ui";
+import {
+  Popover,
+  PopoverTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@nextlyhq/ui";
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -28,6 +36,11 @@ import { BlockPopoverContent, BlockPopupSteps } from "./block-popover";
 import { pressOutside } from "../shared/press-outside.fixture";
 
 beforeAll(() => {
+  // Radix's select measures and scrolls, which jsdom does not do.
+  const element = Element.prototype as unknown as Record<string, unknown>;
+  element.scrollIntoView = function scrollIntoView(): void {};
+  element.hasPointerCapture = () => false;
+  element.releasePointerCapture = () => undefined;
   (window as unknown as Record<string, unknown>).ResizeObserver =
     class ResizeObserver {
       observe(): void {}
@@ -110,6 +123,9 @@ function Harness(): React.JSX.Element {
   return (
     <BlockPopupSteps.Provider value={state.steps}>
       <button type="button">Elsewhere</button>
+      <button type="button" onClick={() => state.apply(write("120"))}>
+        Set 120
+      </button>
       <Popover open={open} onOpenChange={setOpen} modal={false}>
         <PopoverTrigger asChild>
           <button type="button">Open padding</button>
@@ -123,6 +139,20 @@ function Harness(): React.JSX.Element {
             onWrite={value => state.apply(write(value))}
           />
           <Search />
+          {/* A choice drawn in a layer of its own, outside the popup's
+              element but inside its React tree. */}
+          <Select
+            value={stored}
+            onValueChange={value => state.apply(write(value))}
+          >
+            <SelectTrigger aria-label="Padding step">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="40">40</SelectItem>
+              <SelectItem value="48">48</SelectItem>
+            </SelectContent>
+          </Select>
           <button
             type="button"
             aria-label="Close"
@@ -222,6 +252,148 @@ describe("a popup that edits a block", () => {
       void current().redo();
     });
     expect(padding(current())).toBe("120");
+  });
+
+  it("leaves a control's write outside it a step of its own, after the popup's", async () => {
+    // The popup closes on the click that ends a press outside it, and the
+    // control pressed runs its own click first. Its write is the author's
+    // next step, not part of the popup's: one undo takes it back alone.
+    render(<Harness />);
+    await openPopup();
+    fireEvent.click(screen.getByRole("button", { name: "Preset 80" }));
+    const other = screen.getByRole("button", { name: "Set 120" });
+    await act(async () => pressOutside(other));
+    expect(isOpen()).toBe(false);
+    expect(padding(current())).toBe("120");
+    act(() => {
+      void current().undo();
+    });
+    expect(padding(current())).toBe("80");
+    act(() => {
+      void current().undo();
+    });
+    expect(padding(current())).toBe("64");
+  });
+
+  it("writes a value still being typed before a control outside it writes", async () => {
+    // A control that keeps focus where it is (as a toolbar button does)
+    // moves no focus to blur the field, so the press itself finishes the
+    // typing, before the control's own click.
+    render(<Harness />);
+    await openPopup();
+    typeIn(field(), "96");
+    const other = screen.getByRole("button", { name: "Set 120" });
+    await act(async () => pressOutside(other));
+    expect(isOpen()).toBe(false);
+    expect(padding(current())).toBe("120");
+    act(() => {
+      void current().undo();
+    });
+    expect(padding(current())).toBe("96");
+  });
+
+  it("leaves a control's write outside it a step of its own after a choice from its list", async () => {
+    render(<Harness />);
+    await openPopup();
+    fireEvent.click(screen.getByRole("combobox", { name: "Padding step" }));
+    fireEvent.click(screen.getByRole("option", { name: "48" }));
+    // A choice in the list, drawn in a layer of its own, is a press inside.
+    expect(isOpen()).toBe(true);
+    // The list's layer is gone on the next turn, as the popup's own outside
+    // press is armed on one.
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(padding(current())).toBe("48");
+    const other = screen.getByRole("button", { name: "Set 120" });
+    await act(async () => pressOutside(other));
+    expect(isOpen()).toBe(false);
+    expect(padding(current())).toBe("120");
+    act(() => {
+      void current().undo();
+    });
+    expect(padding(current())).toBe("48");
+    act(() => {
+      void current().undo();
+    });
+    expect(padding(current())).toBe("64");
+  });
+
+  it.each([
+    ["Escape", () => pressEscape(field())],
+    [
+      "the close button",
+      () => fireEvent.click(screen.getByRole("button", { name: "Close" })),
+    ],
+    ["a press on nothing", () => pressOutside()],
+  ])("joins its steps once when it closes by %s", async (_way, close) => {
+    render(<Harness />);
+    await openPopup();
+    fireEvent.click(screen.getByRole("button", { name: "Preset 80" }));
+    typeIn(field(), "96");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => close());
+    expect(isOpen()).toBe(false);
+    expect(padding(current())).toBe("96");
+    expect(current().undoDepth).toBe(1);
+    act(() => {
+      void current().undo();
+    });
+    expect(padding(current())).toBe("64");
+  });
+
+  it("records nothing when a press on nothing closes it unchanged", async () => {
+    render(<Harness />);
+    await openPopup();
+    await act(async () => pressOutside());
+    expect(isOpen()).toBe(false);
+    expect(current().undoDepth).toBe(0);
+    expect(current().canUndo).toBe(false);
+  });
+
+  it("stays open through a press outside that ends in no click, and stays one step", async () => {
+    // A press that starts outside and is let go elsewhere, a touch that
+    // scrolls, or a press something above the page stops, does not close
+    // the popup, which closes only on the click that ends a press outside.
+    // Nor does it end the popup's change: closed later, it is still one step.
+    render(<Harness />);
+    await openPopup();
+    fireEvent.click(screen.getByRole("button", { name: "Preset 80" }));
+    await act(async () => {
+      fireEvent.pointerDown(document.body, { button: 0 });
+    });
+    expect(isOpen()).toBe(true);
+    typeIn(field(), "96");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => pressEscape(field()));
+    expect(isOpen()).toBe(false);
+    expect(padding(current())).toBe("96");
+    expect(current().undoDepth).toBe(1);
+    act(() => {
+      void current().undo();
+    });
+    expect(padding(current())).toBe("64");
+  });
+
+  it("does not end its change for a press outside that something above the page stops", async () => {
+    // As an extension's overlay does: the press reaches the page, and its
+    // release does not. The popup stays open, as it does for such a press,
+    // and its change is still one step when it closes.
+    render(<Harness />);
+    await openPopup();
+    fireEvent.click(screen.getByRole("button", { name: "Preset 80" }));
+    const overlay = document.createElement("div");
+    document.body.append(overlay);
+    overlay.addEventListener("mouseup", event => event.stopPropagation());
+    await act(async () => {
+      fireEvent.pointerDown(overlay, { button: 0 });
+      fireEvent.mouseUp(overlay);
+      fireEvent.click(overlay);
+    });
+    overlay.remove();
+    expect(isOpen()).toBe(true);
+    typeIn(field(), "96");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => pressEscape(field()));
+    expect(current().undoDepth).toBe(1);
   });
 
   it("is one step again when reopened during its closing animation, as the same element", async () => {
