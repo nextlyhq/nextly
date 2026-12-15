@@ -754,9 +754,7 @@ export function resolveSiteTokens(override?: SiteTokenSet): SiteTokenSet {
       ? {}
       : { siteText: override.siteText }),
     // And its word styles, which the site sheet writes as classes.
-    ...(override?.wordStyles === undefined
-      ? {}
-      : { wordStyles: override.wordStyles }),
+    ...(override?.wordStyles && { wordStyles: override.wordStyles }),
     // Site-wide as well: the order the site's colours are listed in.
     ...(override?.order === undefined ? {} : { order: override.order }),
     // And whether the built-in colours it does not use are listed.
