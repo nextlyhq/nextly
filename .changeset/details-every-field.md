@@ -31,4 +31,6 @@
 
 The page editor's **Details** now shows everything the entry's form does. Beside the fields is the form's own side panel, with its sections in the same order: the status, the schedule and review where the entry has them, its details, and every section a plugin adds to the edit page. The Page Builder field is among the fields as one line, "Page content and layout · 12 sections", with **Edit on page**, which goes back to the page; the page's header and footer choice stays under it. A Single that opens in the page editor has the same Details. Plugins need no change.
 
+A page's **⋯** menu in the page editor no longer lists **Open in the content editor**, as Details now has all of the form. The form still opens from **Edit details** in the Pages list. A Single keeps the row while the page editor has no history for it.
+
 For plugin authors, `<DocumentDetailsBody>` in `@nextlyhq/plugin-sdk/admin` (experimental) takes `drawsField`, which draws the view's own field among the others instead of leaving it out, for a field whose editor draws something other than a second editor there (`useDocumentViewUnsaved()` says which field the view holds). `EDITOR_WORDS` in `@nextlyhq/builder` gains `pageContent` and `editOnPage`.
