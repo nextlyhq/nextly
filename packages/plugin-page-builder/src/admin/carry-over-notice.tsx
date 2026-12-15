@@ -7,10 +7,12 @@
  * didn't finish: <reason>. Pages keep their current header and footer. It
  * retries at the next start."
  *
- * The reason comes from the site's settings read (`site-settings-read`),
- * which answers it only to a caller with the site permission and only while
- * the conversion has not finished; so the notice shows to nobody else, and
- * goes once a later pass finishes. The words are the contract's, one fixed
+ * The reason comes from the carry-over notice route
+ * (`default-layout/carry-over-notice-route`), which answers it only to a
+ * caller with the site permission and only while the conversion has not
+ * finished; so the notice shows to nobody else, and goes once a later pass
+ * finishes. It reads nothing but the plugin's own options table, so it still
+ * answers when a database behind the release refuses the site's other reads. The words are the contract's, one fixed
  * sentence per reason, never the failure's own text.
  *
  * Two places say it, each in the surface it already has for news: the Page
@@ -30,19 +32,17 @@ import { AlertTriangle } from "lucide-react";
 import { useEffect, type JSX } from "react";
 
 import {
+  CARRY_OVER_NOTICE_ROUTE_PATH,
   carryOverNotice,
   isCarryOverProblem,
+  type CarryOverNoticeRead,
   type CarryOverProblem,
 } from "../default-layout/carry-over-notice-contract";
-import {
-  PAGE_BUILDER_PLUGIN_NAME,
-  SITE_SETTINGS_ROUTE_PATH,
-  type SiteSettingsRead,
-} from "../library-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
 /**
- * How long the read is reused before it is asked again: Settings, the
- * builder and the overview share it, and a notice a minute late is fine.
+ * How long the read is reused before it is asked again: the builder and the
+ * overview share it, and a notice a minute late is fine.
  */
 const READ_STALE_MS = 60_000;
 
@@ -50,17 +50,17 @@ const READ_STALE_MS = 60_000;
 const BUILDER_NOTICE_KEY = "header-footer-carry-over";
 
 /**
- * Why the conversion has not finished, as the site's settings read answers
- * the signed-in person; undefined while it is being read, when it cannot be,
- * for anyone without the site permission, and once it has finished.
+ * Why the conversion has not finished, as the route answers the signed-in
+ * person; undefined while it is being read, when it cannot be, for anyone
+ * without the site permission, and once it has finished.
  */
 function useCarryOverProblem(): CarryOverProblem | undefined {
-  const read = usePluginRoute<SiteSettingsRead>({
+  const read = usePluginRoute<CarryOverNoticeRead>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
-    path: SITE_SETTINGS_ROUTE_PATH,
+    path: CARRY_OVER_NOTICE_ROUTE_PATH,
     staleTime: READ_STALE_MS,
   });
-  const problem = read.data?.carryOverProblem;
+  const problem = read.data?.problem;
   // Only a reason this code knows the words for: a newer server's other
   // reason says nothing rather than something wrong.
   return isCarryOverProblem(problem) ? problem : undefined;

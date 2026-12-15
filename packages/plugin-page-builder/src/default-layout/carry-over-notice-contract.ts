@@ -3,7 +3,7 @@
  * finished, as the server records it and the admin says it.
  *
  * Its own module, free of server imports, so the admin's notice takes the
- * reasons and their words without the store's reads.
+ * route's address, its answer and the words without the store's reads.
  *
  * A reason is one of a fixed set of codes, never an error's own text: what a
  * failure says can name tables, columns or SQL, and the people the notice is
@@ -33,6 +33,18 @@ export type CarryOverProblem = (typeof CARRY_OVER_PROBLEMS)[number];
 /** Whether a stored value is a reason this code writes. */
 export function isCarryOverProblem(value: unknown): value is CarryOverProblem {
   return (CARRY_OVER_PROBLEMS as readonly unknown[]).includes(value);
+}
+
+/** Where the admin asks why the conversion has not finished. */
+export const CARRY_OVER_NOTICE_ROUTE_PATH = "/default-layout/carry-over-notice";
+
+/**
+ * The route's answer: why the conversion has not finished, or null. Null too,
+ * in the same shape, for a caller who may not manage the site, so the answer
+ * tells them nothing.
+ */
+export interface CarryOverNoticeRead {
+  readonly problem: CarryOverProblem | null;
 }
 
 /** Each reason in plain words, as the notice's sentence carries it. */

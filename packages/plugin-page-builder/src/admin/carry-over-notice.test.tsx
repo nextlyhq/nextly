@@ -2,9 +2,9 @@
 
 /**
  * The notice that the header & footer conversion has not finished: shown,
- * with its reason in plain words, while the site's settings read names a
- * reason; nothing while it names none, which is also what a caller without
- * the site permission is answered; and raised once in the builder, withdrawn
+ * with its reason in plain words, while the route names a reason; nothing
+ * while it names none, which is also what a caller without the site
+ * permission is answered; and raised once in the builder, withdrawn
  * when the builder closes or the reason goes.
  *
  * @module admin/carry-over-notice.test
@@ -12,9 +12,9 @@
 import { cleanup, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { SiteSettingsRead } from "../library-contract";
+import type { CarryOverNoticeRead } from "../default-layout/carry-over-notice-contract";
 
-let answer: Partial<SiteSettingsRead> | undefined;
+let answer: CarryOverNoticeRead | undefined;
 const asked: string[] = [];
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -39,45 +39,35 @@ afterEach(() => {
   asked.length = 0;
 });
 
-/** What a caller with the site permission is answered, with `extra`. */
-function manager(extra: Partial<SiteSettingsRead> = {}) {
-  return {
-    mayManageSite: true,
-    mayChooseDefaultLayout: false,
-    defaultLayout: null,
-    breakpoints: null,
-    layouts: [],
-    ...extra,
-  } satisfies SiteSettingsRead;
+/** A manager's answer while the conversion stopped for `problem`. */
+function stopped(problem: CarryOverNoticeRead["problem"]): CarryOverNoticeRead {
+  return { problem };
 }
 
-/** What a caller without the site permission is answered: nothing about it. */
-const NOT_A_MANAGER: SiteSettingsRead = {
-  mayManageSite: false,
-  mayChooseDefaultLayout: false,
-  defaultLayout: null,
-  breakpoints: null,
-  layouts: [],
-};
+/**
+ * What a caller without the site permission is answered, which is also a
+ * manager's answer on a healthy site: nothing.
+ */
+const NOTHING: CarryOverNoticeRead = { problem: null };
 
 describe("the overview's notice", () => {
   it("names the reason in plain words while the conversion has not finished", () => {
-    answer = manager({ carryOverProblem: "database-behind" });
+    answer = stopped("database-behind");
     render(<CarryOverNotice />);
     expect(screen.getByTestId("overview-carry-over").textContent).toBe(
       "Header and footer conversion didn't finish: the database hasn't been updated for this release yet. Pages keep their current header and footer. It retries at the next start."
     );
-    expect(asked).toEqual(["/site/settings"]);
+    expect(asked).toEqual(["/default-layout/carry-over-notice"]);
   });
 
   it("says each reason in its own fixed words", () => {
-    answer = manager({ carryOverProblem: "changed-meanwhile" });
+    answer = stopped("changed-meanwhile");
     render(<CarryOverNotice />);
     expect(screen.getByRole("status").textContent).toContain(
       "some pages or settings were being changed while it ran."
     );
     cleanup();
-    answer = manager({ carryOverProblem: "failed" });
+    answer = stopped("failed");
     render(<CarryOverNotice />);
     expect(screen.getByRole("status").textContent).toContain(
       "an unexpected error stopped it (the server log has the details)."
@@ -85,13 +75,13 @@ describe("the overview's notice", () => {
   });
 
   it("shows nothing while no reason is recorded, which is once the conversion finishes", () => {
-    answer = manager();
+    answer = NOTHING;
     render(<CarryOverNotice />);
     expect(screen.queryByTestId("overview-carry-over")).toBeNull();
   });
 
   it("shows nothing to someone without the site permission", () => {
-    answer = NOT_A_MANAGER;
+    answer = NOTHING;
     render(<CarryOverNotice />);
     expect(screen.queryByTestId("overview-carry-over")).toBeNull();
   });
@@ -101,9 +91,8 @@ describe("the overview's notice", () => {
     expect(screen.queryByTestId("overview-carry-over")).toBeNull();
     cleanup();
     answer = {
-      ...manager(),
-      carryOverProblem: "SQLITE_ERROR: no such column: header",
-    } as unknown as SiteSettingsRead;
+      problem: "SQLITE_ERROR: no such column: header",
+    } as unknown as CarryOverNoticeRead;
     render(<CarryOverNotice />);
     expect(screen.queryByTestId("overview-carry-over")).toBeNull();
   });
@@ -111,7 +100,7 @@ describe("the overview's notice", () => {
 
 describe("the builder's notice", () => {
   it("is raised once, under one key, and withdrawn when the builder closes", () => {
-    answer = manager({ carryOverProblem: "database-behind" });
+    answer = stopped("database-behind");
     const raise = vi.fn();
     const { rerender, unmount } = renderHook(() =>
       useCarryOverBuilderNotice(raise)
@@ -130,21 +119,21 @@ describe("the builder's notice", () => {
   });
 
   it("is withdrawn once the conversion finishes", () => {
-    answer = manager({ carryOverProblem: "changed-meanwhile" });
+    answer = stopped("changed-meanwhile");
     const raise = vi.fn();
     const { rerender } = renderHook(() => useCarryOverBuilderNotice(raise));
     const [, options] = raise.mock.calls[0] as [
       string,
       { signal: AbortSignal },
     ];
-    answer = manager();
+    answer = NOTHING;
     rerender();
     expect(options.signal.aborted).toBe(true);
     expect(raise).toHaveBeenCalledTimes(1);
   });
 
   it("is never raised for someone without the site permission", () => {
-    answer = NOT_A_MANAGER;
+    answer = NOTHING;
     const raise = vi.fn();
     renderHook(() => useCarryOverBuilderNotice(raise));
     expect(raise).not.toHaveBeenCalled();

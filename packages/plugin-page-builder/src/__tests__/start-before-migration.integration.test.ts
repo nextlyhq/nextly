@@ -46,9 +46,10 @@ import {
   SETS_CARRY_OVER_CONTEXT_KEY,
 } from "../default-layout/carry-over";
 import {
-  CARRY_OVER_PROBLEM_OPTION,
-  unfinishedCarryOver,
-} from "../default-layout/carry-over-problem";
+  carryOverNoticeRoute,
+  type CarryOverNoticeContext,
+} from "../default-layout/carry-over-notice-route";
+import { CARRY_OVER_PROBLEM_OPTION } from "../default-layout/carry-over-problem";
 import { CARRY_OVER_UNFINISHED } from "../default-layout/sets-pass";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { readLayoutSettings } from "../default-layout/store";
@@ -85,6 +86,21 @@ vi.mock("../address-claims/start-pass", async importOriginal => {
     },
   };
 });
+
+/** The settings Single's table, where the site's default header is kept. */
+const SETTINGS_TABLE = "single_page_builder_settings";
+
+/** A caller the site permission admits. */
+const MANAGER = {
+  can: async (action: string, resource: string) =>
+    `${action}-${resource}` === "manage-page-builder-site",
+};
+
+/** A caller who edits pages but may not manage the site. */
+const AUTHOR = {
+  can: async (action: string, resource: string) =>
+    `${action}-${resource}` === "update-pages",
+};
 
 /** The warning a start gives when it could not read the stored addresses. */
 const NOT_CHECKED = "template addresses set in the admin were not checked";
@@ -179,9 +195,16 @@ describe.each(getConfiguredTestDialects())(
       return readSiteOption(probe.db, name);
     }
 
-    function probeDb(): PluginDatabase {
+    /** The carry-over notice route's answer to `caller`, as mounted. */
+    async function noticeFor(
+      caller: CarryOverNoticeContext["caller"]
+    ): Promise<unknown> {
       if (probe.db === undefined) throw new Error("the probe did not boot");
-      return probe.db;
+      const response = await carryOverNoticeRoute().handler(
+        new Request("http://localhost/default-layout/carry-over-notice"),
+        { caller, db: probe.db }
+      );
+      return response.json();
     }
 
     function mark() {
@@ -302,7 +325,7 @@ describe.each(getConfiguredTestDialects())(
       expect(isCarriedRecord(await mark().read())).toBe(false);
       // What the admin tells those who manage the site: the reason by its
       // code, which the notice says in fixed words, never the failure's text.
-      expect(await unfinishedCarryOver(probeDb())).toBe("database-behind");
+      expect(await noticeFor(MANAGER)).toEqual({ problem: "database-behind" });
       const sets = await current!.nextly.find({
         collection: LAYOUTS_SLUG,
         status: "all",
@@ -322,8 +345,54 @@ describe.each(getConfiguredTestDialects())(
       ).toBe(false);
       expect(isCarriedRecord(await mark().read())).toBe(true);
       // The completed retry takes the notice away, and the reason with it.
-      expect(await unfinishedCarryOver(probeDb())).toBeNull();
+      expect(await noticeFor(MANAGER)).toEqual({ problem: null });
       expect(await siteOption(CARRY_OVER_PROBLEM_OPTION)).toBeNull();
+    });
+
+    it("tells a site manager, and only them, why the conversion stopped while the settings Single is behind too", async () => {
+      database = await siteDatabase(dialect, "start_before_settings");
+      await startOn(database, "held");
+      await current?.destroy();
+      current = undefined;
+
+      // The settings Single as a site from before the site chose its own
+      // default header: every read of the Single is refused, the site's
+      // settings read among them, and the carry-over with it.
+      await renameColumn(
+        database,
+        SETTINGS_TABLE,
+        "default_header",
+        "default_header_later"
+      );
+      await startOn(database, "released");
+      expect(isCarriedRecord(await mark().read())).toBe(false);
+      const settingsRead = await readLayoutSettings(current!.nextly, {
+        layouts: LAYOUTS_SLUG,
+        settings: PAGE_BUILDER_SETTINGS_SLUG,
+      }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      expect(NextlyError.isCode(settingsRead, "ENTITY_NOT_MIGRATED")).toBe(
+        true
+      );
+      // The notice's own route reads only the options table, so it answers.
+      expect(await noticeFor(MANAGER)).toEqual({ problem: "database-behind" });
+      // Anyone else is told what a manager is told on a healthy site.
+      expect(await noticeFor(AUTHOR)).toEqual({ problem: null });
+      expect(await noticeFor(null)).toEqual({ problem: null });
+      await current?.destroy();
+      current = undefined;
+
+      await renameColumn(
+        database,
+        SETTINGS_TABLE,
+        "default_header_later",
+        "default_header"
+      );
+      await startOn(database, "released");
+      expect(isCarriedRecord(await mark().read())).toBe(true);
+      expect(await noticeFor(MANAGER)).toEqual({ problem: null });
     });
   }
 );

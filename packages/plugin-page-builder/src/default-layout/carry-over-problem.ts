@@ -1,6 +1,6 @@
 /**
  * Why the header & footer carry-over last stopped before it finished, kept so
- * the admin can tell the people who manage the site (`site-settings-read`),
+ * the admin can tell the people who manage the site (`carry-over-notice-route`),
  * not only the server log.
  *
  * ## Where it is kept

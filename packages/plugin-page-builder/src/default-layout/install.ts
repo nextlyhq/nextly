@@ -125,7 +125,7 @@ export function installDefaultLayout(
       retirement: { carried: false },
       components: ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
       info: (message, meta) => ctx.logger.info(message, meta),
-      // Why the last pass stopped, which Settings' read tells site managers.
+      // Why the last pass stopped, which the notice route tells site managers.
       problem: carryOverProblemStore(ctx.db, ctx.dialect),
     },
     emptySeed: {

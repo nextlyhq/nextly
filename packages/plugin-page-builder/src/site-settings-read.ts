@@ -2,9 +2,8 @@
  * What Settings reads before it draws: whether the caller may change the
  * site's settings, its homepage, header and footer default, its screen sizes
  * (and where they come from: the site's code, a change saved here, or a lock
- * in code), its CSS variable prefix, the breakpoint removals still holding
- * what they removed, and why the header & footer conversion has not finished,
- * when it has not.
+ * in code), its CSS variable prefix, and the breakpoint removals still
+ * holding what they removed.
  *
  * Its own module, apart from the breakpoint writes in `site-settings`, which
  * it reads the removals through.
@@ -12,11 +11,8 @@
  * @module site-settings-read
  */
 import { getCachedNextly } from "@nextlyhq/plugin-sdk";
-import type { PluginDatabase } from "@nextlyhq/plugin-sdk/schema";
 
 import { LAYOUTS_SLUG } from "./collections/layouts";
-import type { CarryOverProblem } from "./default-layout/carry-over-notice-contract";
-import { unfinishedCarryOver } from "./default-layout/carry-over-problem";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
 import {
   readLayoutSettings,
@@ -69,12 +65,7 @@ export async function readSiteSettings(
   /** The configured site style, which the stored breakpoints sit over. */
   defaults?: SiteStyleData,
   /** How the installed plugin carries removals out, to report the open ones. */
-  removal?: BreakpointRemoval,
-  /**
-   * Why the header & footer conversion has not finished, or null; asked only
-   * for a caller the site permission admits.
-   */
-  carryOver?: () => Promise<CarryOverProblem | null>
+  removal?: BreakpointRemoval
 ): Promise<SiteSettingsRead> {
   const { caller } = ctx;
   if (caller === null) return NOTHING;
@@ -106,7 +97,6 @@ export async function readSiteSettings(
   const breakpoints = siteBreakpoints(resolveSiteStyle(defaults, record));
   const fromCode = siteSetting("breakpoints", defaults, record);
   const read = await removalStatuses(removal);
-  const carryOverProblem = await carryOverProblemOf(carryOver);
   return {
     mayManageSite: true,
     breakpoints,
@@ -122,23 +112,7 @@ export async function readSiteSettings(
     ...(read === undefined
       ? {}
       : { removals: read.removals, undoable: read.undoable }),
-    ...(carryOverProblem === null ? {} : { carryOverProblem }),
   };
-}
-
-/**
- * Why the header & footer conversion has not finished, or null: also when it
- * cannot be read, since a notice is not worth failing Settings over.
- */
-async function carryOverProblemOf(
-  carryOver: (() => Promise<CarryOverProblem | null>) | undefined
-): Promise<CarryOverProblem | null> {
-  if (carryOver === undefined) return null;
-  try {
-    return await carryOver();
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -184,12 +158,7 @@ export function siteSettingsRoute(
   method: "GET";
   checksAccess: true;
   path: string;
-  handler: (
-    req: Request,
-    ctx: SiteSettingsRouteContext & {
-      db: Pick<PluginDatabase, "select" | "table">;
-    }
-  ) => Promise<Response>;
+  handler: (req: Request, ctx: SiteSettingsRouteContext) => Promise<Response>;
 } {
   return {
     method: "GET",
@@ -197,14 +166,7 @@ export function siteSettingsRoute(
     checksAccess: true, // The handler judges each caller.
     handler: async (_req, ctx) =>
       Response.json(
-        await readSiteSettings(
-          ctx,
-          await getCachedNextly(),
-          defaults,
-          removal,
-          // From the plugin's own options table, where each pass records it.
-          () => unfinishedCarryOver(ctx.db)
-        )
+        await readSiteSettings(ctx, await getCachedNextly(), defaults, removal)
       ),
   };
 }
