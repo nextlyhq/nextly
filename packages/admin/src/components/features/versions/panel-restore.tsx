@@ -17,7 +17,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@admin/components/ui";
 import { setSearchParams } from "@admin/lib/navigation";
 
-import { useDocumentHistory } from "./document-history-context";
+import {
+  useDocumentHistory,
+  type EditorRestoreSurface,
+} from "./document-history-context";
 import type { EditorRestore } from "./editor-restore";
 import { RESTORE_PARAM, restoreAsked } from "./history-address";
 import { restoreIntoEditor, type RestoreNotice } from "./restore-into-editor";
@@ -181,6 +184,61 @@ export interface HandedOver {
   name: string;
 }
 
+/** The ask the address names for a restore list: every field, or one by name. */
+type AddressAsk = NonNullable<ReturnType<typeof restoreAsked>>;
+
+/** The version an ask can be answered for, or none: the panel is closed, nothing is chosen, or the chosen read is not in. */
+function askableVersion(input: {
+  open: boolean;
+  selected: number | null;
+  versionLoaded: boolean;
+}): number | null {
+  return input.open && input.selected !== null && input.versionLoaded
+    ? input.selected
+    : null;
+}
+
+/** The ask the address names for a restore list, or none. */
+function askInAddress(): AddressAsk | null {
+  return restoreAsked(
+    new URLSearchParams(window.location.search).get(RESTORE_PARAM)
+  );
+}
+
+/**
+ * Whether a shared-field ask is answered here even though a whole restore is
+ * not offered: the field changes every language, so it is restored here; its
+ * translated fields stay listed and can't be chosen.
+ */
+function sharedHandOff(
+  asked: AddressAsk,
+  canRestore: boolean,
+  editor: EditorRestoreSurface | undefined
+): boolean {
+  return (
+    canRestore &&
+    editor !== undefined &&
+    asked.kind === "field" &&
+    !editor.translatable?.has(asked.name)
+  );
+}
+
+/** The field an ask names, when it names one. */
+function askedField(asked: AddressAsk): string | undefined {
+  return asked.kind === "field" ? asked.name : undefined;
+}
+
+/** The hand-off an ask stands up: the shared field it named, for the version it asks about, when no whole restore is on offer for it. */
+function askedHandOver(
+  asked: AddressAsk,
+  offersRestore: boolean,
+  versionNo: number
+): HandedOver | undefined {
+  return !offersRestore && asked.kind === "field"
+    ? { versionNo, name: asked.name }
+    : undefined;
+}
+
 /**
  * What a restore is offered for, and the field a hand-off asked for.
  *
@@ -234,31 +292,20 @@ export function useRestoreOffer(input: {
     canRestore &&
     editor !== undefined &&
     restoresInEditor(about?.locale, editor.locale);
+  const forVersion = askableVersion({ open, selected, versionLoaded });
   useEffect(() => {
-    if (!open || selected === null || !versionLoaded) return;
-    const asked = restoreAsked(
-      new URLSearchParams(window.location.search).get(RESTORE_PARAM)
-    );
+    if (forVersion === null) return;
+    const asked = askInAddress();
     if (!asked) return;
     setSearchParams({ [RESTORE_PARAM]: null }, { replace: true });
-    // A translation page hands over another language's version for one shared
-    // field, which changes every language and so is restored here; its
-    // translated fields stay listed and can't be chosen.
-    const sharedHandOff =
-      canRestore &&
-      editor !== undefined &&
-      asked.kind === "field" &&
-      !editor.translatable?.has(asked.name);
-    if (!offersRestore && !sharedHandOff) return;
-    if (!offersRestore && asked.kind === "field") {
-      setHandedOver({ versionNo: selected, name: asked.name });
-    }
-    onAskedField(asked.kind === "field" ? asked.name : undefined);
+    const offered = offersRestore || sharedHandOff(asked, canRestore, editor);
+    if (!offered) return;
+    const handOver = askedHandOver(asked, offersRestore, forVersion);
+    if (handOver) setHandedOver(handOver);
+    onAskedField(askedField(asked));
     onConfirming(true);
   }, [
-    open,
-    selected,
-    versionLoaded,
+    forVersion,
     offersRestore,
     canRestore,
     editor,
