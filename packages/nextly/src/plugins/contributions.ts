@@ -118,23 +118,65 @@ export type PermissionHolding =
 
 /**
  * @experimental A plugin-declared role bundle — a named set of permissions
- * an admin can grant as a unit. Seeded on boot (idempotent by slug), tagged
- * `isSystem: false`, and **never auto-assigned** to users (D36 — define, don't
- * grant). Reference permissions by their `${action}-${resource}` slug.
+ * an admin can grant as a unit, and **never auto-assigned** to users (D36 —
+ * define, don't grant). Reference permissions by their `${action}-${resource}`
+ * slug; a plugin names its own collections and Singles by the slugs it
+ * declares them under, and a host's rename is followed.
+ *
+ * Without `basedOn`, the role is made once (idempotent by slug), tagged
+ * `isSystem: false`, and left to the administrators to change. With
+ * `basedOn`, it is a built-in role kept in step with that preset: see
+ * {@link PluginRole.basedOn}.
  */
 export interface PluginRole {
   /**
    * Unique role slug (e.g. `'content-reviewer'`). `'super-admin'` and
-   * `'public'` are reserved for the built-in roles.
+   * `'public'` are reserved for the built-in roles, and a role `basedOn` a
+   * preset may not take a preset's slug either.
    */
   slug: string;
   /** Human-readable name (e.g. `'Content Reviewer'`). */
   name: string;
   description?: string;
-  /** Permission slugs this role bundles, e.g. `['read-posts', 'approve-posts']`. */
+  /**
+   * Permission slugs this role bundles, e.g. `['read-posts', 'approve-posts']`.
+   * With `basedOn`, the ones it holds beyond the preset's, after `without`.
+   */
   permissionSlugs: string[];
   /** Authority level (higher = more senior); default 0. */
   level?: number;
+  /**
+   * The built-in preset this role is a narrower version of. The role then
+   * holds what the preset holds on the site, less {@link PluginRole.without},
+   * plus `permissionSlugs`, and is brought back to that at every development
+   * start and every `nextly migrate`, as the presets are: it reaches a
+   * collection the preset reaches, one added later included. It is a
+   * built-in role, so administrators change it by copying it.
+   *
+   * A role of the site's own already under the slug or the name is never
+   * touched: this role is not made, and each start says so. A role kept so
+   * whose plugin is removed becomes an ordinary role, holding what it held.
+   *
+   * @experimental
+   */
+  basedOn?: PresetRoleSlug;
+  /**
+   * What a role {@link PluginRole.basedOn} a preset does not take from it:
+   * every action on `resource`, or only `actions`.
+   *
+   * @experimental
+   */
+  without?: readonly PluginRoleExclusion[];
+}
+
+/**
+ * @experimental Permissions a role based on a preset leaves out: every action
+ * on `resource` (a collection, Single or permission resource), or only
+ * `actions`.
+ */
+export interface PluginRoleExclusion {
+  readonly resource: string;
+  readonly actions?: readonly string[];
 }
 
 /**
