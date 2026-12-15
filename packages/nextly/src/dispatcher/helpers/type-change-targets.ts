@@ -31,7 +31,10 @@ import {
   type LeavingTranslationRefusal,
 } from "../../domains/i18n/migration/field-leaves-translation-rules";
 import { retypedCompanionColumns } from "../../domains/i18n/migration/plan-companion-type-change";
-import { fieldsLeavingTranslation } from "../../domains/i18n/migration/reconcile-companion";
+import {
+  fieldsLeavingTranslation,
+  overlaysLeftBehind,
+} from "../../domains/i18n/migration/reconcile-companion";
 import type { I18nTransitionKind } from "../../domains/i18n/migration/transition-state";
 import {
   fieldsTurningTranslatedInside,
@@ -135,6 +138,11 @@ export interface TranslationLayout {
 
 function wordsOf(refusal: LeavingTranslationRefusal): TypeChangeRefusalWords {
   return { code: refusal.code, reason: refusal.reason, steps: refusal.steps };
+}
+
+/** The words of a refusal the save throws whole: its message names the way on itself. */
+function wordsOfError(error: NextlyError): TypeChangeRefusalWords {
+  return { code: error.code, reason: error.publicMessage, steps: [] };
 }
 
 /**
@@ -590,9 +598,11 @@ export interface TypeChangeEntity {
 /**
  * Why changing the field at `path` among `fields` into `candidate` is blocked by the rules of the
  * container keeping it, on an entity stored per language, or null where none is. The save's own rules
- * first, over the save's own reading of the change, in its own words: a translated text there that
- * would stop being translated (`textHeldPerLanguageRefusals`), and a shared value there that would
- * become translated (`fieldsTurningTranslatedInside`). Then one the save does not refuse, where the
+ * first, over the save's own reading of the change, in its own words: a container left keeping no text
+ * (`overlaysLeftBehind`), which the save asks before any change of type, over the entity's definition
+ * alone, since no table is read here; a translated text there that would stop being translated
+ * (`textHeldPerLanguageRefusals`); and a shared value there that would become translated
+ * (`fieldsTurningTranslatedInside`). Then one the save does not refuse, where the
  * value may be lost all the same: the container's first text. Whether its new translations are filled
  * from the structure depends on the rest of the save, which is not seen here; left empty, the first
  * later save in one language takes the value from the others.
@@ -611,6 +621,20 @@ function containerRefusal(
 ): Blocked | null {
   const at = args.path.join(".");
   const next = withFieldAt(args.fields, args.path, candidate);
+  const leftBehind = overlaysLeftBehind({
+    slug: args.entity.slug,
+    kind: args.entity.kind,
+    oldFields: args.fields,
+    newFields: next,
+    dialect: args.dialect,
+    builtBy: args.builtBy,
+  });
+  if (leftBehind !== undefined) {
+    return {
+      blocked: "leaves-translation-inside",
+      refusal: wordsOfError(leftBehind),
+    };
+  }
   const [held] = textHeldPerLanguageRefusals(
     {
       label: entityLabel(args.entity.kind, args.entity.slug),
@@ -647,11 +671,7 @@ function containerRefusal(
   if (turning !== undefined) {
     return {
       blocked: "joins-translation-inside",
-      refusal: {
-        code: turning.code,
-        reason: turning.publicMessage,
-        steps: [],
-      },
+      refusal: wordsOfError(turning),
     };
   }
   const firstText =

@@ -235,7 +235,6 @@ describe.each(["postgresql", "mysql", "sqlite"] as const)(
 
     it.each([
       ["a group of two texts", holding(TWO), ["meta", "note"]],
-      ["a group of one text", holding([text("note")]), ["meta", "note"]],
       ["repeating rows", holding(TWO, { type: "repeater" }), ["meta", "note"]],
       [
         "a group inside repeating rows",
@@ -255,6 +254,53 @@ describe.each(["postgresql", "mysql", "sqlite"] as const)(
         expect(await inside(fields, path, "number")).toMatchObject(
           leaves(path.join("."))
         );
+      }
+    );
+
+    /**
+     * Unavailable in the save's own words, where its container would keep no text any more
+     * (`overlaysLeftBehind`), which the save asks before the change of type itself.
+     */
+    const leavesNone = (entity = 'collection "posts"') => ({
+      blocked: "leaves-translation-inside",
+      outcome: null,
+      refusal: {
+        code: "INVALID_INPUT",
+        steps: [],
+        reason: expect.stringMatching(
+          new RegExp(
+            `^This change to the ${entity} isn't supported yet: its repeaters and groups "meta" keep their text per language, and with nothing inside them translated any more`
+          )
+        ),
+      },
+    });
+
+    it.each([
+      ["a group", holding([text("note")]), ["meta", "note"]],
+      [
+        "repeating rows",
+        holding([text("note")], { type: "repeater" }),
+        ["meta", "note"],
+      ],
+      [
+        "a group inside a group",
+        holding([{ name: "inner", type: "group", fields: [text("note")] }]),
+        ["meta", "inner", "note"],
+      ],
+    ])(
+      "the only text in %s becoming a number, or shared with its type: unavailable, in the words the save gives first",
+      async (_where, fields, path) => {
+        expect(await inside(fields, path, "number")).toMatchObject(
+          leavesNone()
+        );
+        expect(
+          await inside(fields, path, "textarea", { as: { localized: false } })
+        ).toMatchObject(leavesNone());
+        // Still translated, it leaves nothing behind.
+        expect(await inside(fields, path, "textarea")).toMatchObject({
+          blocked: null,
+          outcome: "keeps",
+        });
       }
     );
 

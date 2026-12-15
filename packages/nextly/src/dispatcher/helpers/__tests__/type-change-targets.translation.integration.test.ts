@@ -213,18 +213,19 @@ describe.each(getConfiguredTestDialects())(
             fields: [ONE, TWO],
           }
         );
-        const marked = async (path: string[], to: string) =>
-          (await targetsOf("tct_inside", path, "text")).find(
+        const marked = async (path: readonly string[], to: string) =>
+          (await targetsOf("tct_inside", [...path], "text")).find(
             target => target.type === to
           );
-        for (const path of [
-          ["one", "note"],
-          ["two", "note"],
-        ]) {
+        for (const [path, code] of [
+          // A group's only text leaves the group keeping none, which the save refuses first.
+          [["one", "note"], "INVALID_INPUT"],
+          [["two", "note"], "TYPE_CHANGE_BLOCKED"],
+        ] as const) {
           expect(await marked(path, "number"), path.join(".")).toMatchObject({
             blocked: "leaves-translation-inside",
             outcome: null,
-            refusal: { code: "TYPE_CHANGE_BLOCKED", steps: [] },
+            refusal: { code, steps: [] },
           });
           expect(await marked(path, "email"), path.join(".")).toMatchObject({
             blocked: "unjudged-inside",
@@ -236,7 +237,9 @@ describe.each(getConfiguredTestDialects())(
           });
         }
 
-        // What the picker marks unavailable for a group's only text, the save refuses too.
+        // What the picker marks unavailable for a group's only text, the save refuses too, in the
+        // same words.
+        const only = await marked(["one", "note"], "number");
         const [row] = (await (
           instance.adapter as unknown as {
             executeQuery<R>(statement: string): Promise<R[]>;
@@ -258,6 +261,7 @@ describe.each(getConfiguredTestDialects())(
           await saving([group("one", [{ name: "note", type: "number" }]), TWO])
         ).toMatchObject({
           code: "INVALID_INPUT",
+          publicMessage: only?.refusal?.reason,
           logContext: { reason: "container-overlay-left-behind" },
         });
         // Where the group keeps another text, the save refuses the change itself, in the words the
@@ -275,6 +279,78 @@ describe.each(getConfiguredTestDialects())(
                 path: "fields.two.note",
                 code: shown?.refusal?.code,
                 message: shown?.refusal?.reason,
+              },
+            ],
+          },
+        });
+      },
+      300_000
+    );
+  }
+);
+
+// Where a container's only text would stop being translated, two rules refuse the change: the container
+// would keep no text, and the text would stay behind in its old form. Each kind of entity's save gives
+// the first of them, and the picker the same one.
+describe.each(getConfiguredTestDialects())(
+  "a translated text in a container, becoming a number (%s)",
+  dialect => {
+    const NOTE: Field = { name: "note", type: "text" };
+    const SUBTITLE: Field = { name: "subtitle", type: "text" };
+
+    it.each([collection, single, fieldGroup].map(of => ({ of })))(
+      "$of.name: the picker's words are the save's, for a container's only text and for one of two",
+      async ({ of }) => {
+        const basePath = await mkdtemp(join(tmpdir(), "nextly-type-targets-"));
+        folders.push(basePath);
+        vi.stubEnv("NODE_ENV", "development");
+        instance = await createTestNextly({
+          dialect: dialect as TestDialect,
+          basePath,
+          db: DB,
+          localization: LOCALIZATION,
+        });
+        const entity = of(instance);
+        const holding = (name: string, ...fields: Field[]): Field => ({
+          name,
+          type: "group",
+          fields,
+        });
+        const ONE = holding("one", NOTE);
+        const TWO = holding("two", NOTE, SUBTITLE);
+        const NUMBER: Field = { ...NOTE, type: "number" };
+        await entity.create(ONE, TWO);
+        const shownIn = async (group: Field) =>
+          (await entity.targets(group, NOTE)).find(t => t.type === "number")
+            ?.refusal;
+        const refusalOf = (...fields: Field[]) =>
+          entity.save(...fields).then(
+            () => undefined,
+            (error: unknown) => error
+          );
+
+        const only = await shownIn(ONE);
+        expect(only).toMatchObject({ code: "INVALID_INPUT", steps: [] });
+        expect(await refusalOf(holding("one", NUMBER), TWO)).toMatchObject({
+          code: only?.code,
+          publicMessage: only?.reason,
+          logContext: { reason: "container-overlay-left-behind" },
+        });
+
+        const oneOfTwo = await shownIn(TWO);
+        expect(oneOfTwo).toMatchObject({
+          code: "TYPE_CHANGE_BLOCKED",
+          steps: [],
+        });
+        expect(
+          await refusalOf(ONE, holding("two", NUMBER, SUBTITLE))
+        ).toMatchObject({
+          publicData: {
+            errors: [
+              {
+                path: "fields.two.note",
+                code: oneOfTwo?.code,
+                message: oneOfTwo?.reason,
               },
             ],
           },
