@@ -1068,7 +1068,12 @@ describe("VersionHistorySheet", () => {
     await userEvent.click(
       screen.getByRole("button", { name: /Restore 1 field/ })
     );
-    expect(apply).toHaveBeenCalledWith({ price: 5 }, 3, expect.any(Function));
+    expect(apply).toHaveBeenCalledWith(
+      { price: 5 },
+      3,
+      expect.any(Function),
+      expect.any(String)
+    );
     window.history.pushState({}, "", "/");
   });
 
@@ -1202,7 +1207,6 @@ describe("VersionHistorySheet", () => {
     const foot = document.querySelector<HTMLElement>("[data-restore-notice]");
     expect(foot).not.toBeNull();
     expect(foot!.closest("[data-history-panel]")).not.toBeNull();
-    expect(foot).toHaveAttribute("role", "status");
     expect(foot).toHaveAttribute("aria-live", "polite");
     expect(foot).toHaveTextContent(
       "2 fields restored from “Launch copy”. Not saved yet."
@@ -1255,7 +1259,7 @@ describe("VersionHistorySheet", () => {
       await screen.findByRole("button", { name: /Restore 1 field/ })
     );
     const foot = document.querySelector<HTMLElement>("[data-restore-notice]");
-    expect(foot).toHaveTextContent(/^1 field restored from .*Not saved yet\.$/);
+    expect(foot).toHaveTextContent(/^1 field restored from .*Not saved yet\./);
 
     // The document is saved.
     act(() => {
@@ -1264,7 +1268,7 @@ describe("VersionHistorySheet", () => {
     });
 
     expect(foot).toBeEmptyDOMElement();
-    expect(foot).toHaveAttribute("role", "status");
+    expect(foot).toHaveAttribute("aria-live", "polite");
   });
 
   it("does not query while closed", () => {

@@ -117,7 +117,7 @@ test.describe("restoring a version into the editor", () => {
     await expect(notice).toHaveText(
       /^2 fields restored from .+\. Not saved yet\.\s*Undo/
     );
-    await expect(notice).toHaveAttribute("role", "status");
+    await expect(notice).toHaveAttribute("aria-live", "polite");
     await expect(summaryBox(page)).toHaveValue("first summary");
 
     // Undo puts the current values back, and says so where it was said.
