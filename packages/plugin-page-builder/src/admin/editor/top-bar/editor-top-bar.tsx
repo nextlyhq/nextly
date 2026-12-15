@@ -41,6 +41,7 @@ import { SearchButton } from "./editor-search";
 import { HistoryButtons } from "./history-buttons";
 import { PageTitleSwitcher } from "./page-title-switcher";
 import { PreviewButton, type VisitorPreview } from "./preview-button";
+import { ViewSwitch } from "./view-switch";
 
 /**
  * Which field of the page the editor is open on, beside the page's title, for
@@ -193,6 +194,9 @@ export function useEditorTopBar(
             history={edited}
             inline={inline}
             pageData={pageData}
+            // A page's own fields are its second view; a component's or a
+            // design's stay in their Settings.
+            views={edited.document.kind === "page"}
           />
         )}
       </>
@@ -305,7 +309,7 @@ type SwitcherProps = React.ComponentProps<typeof BreakpointSwitcher>;
 
 /**
  * The start of a page's bar, as the agreed bar has it: the title as a
- * switcher, the status, then undo and redo.
+ * switcher, the status, then undo and redo, and "Page | Details" last.
  */
 const PageBarStart = React.memo(function PageBarStart({
   title,
@@ -321,6 +325,7 @@ const PageBarStart = React.memo(function PageBarStart({
   history,
   inline,
   pageData,
+  views,
 }: {
   title: string;
   current: React.ComponentProps<typeof PageTitleSwitcher>["current"];
@@ -335,6 +340,8 @@ const PageBarStart = React.memo(function PageBarStart({
   history: HistoryProps["editor"];
   inline: HistoryProps["inline"];
   pageData: PageDataCount | null;
+  /** Whether the bar offers "Page | Details", on a page. */
+  views: boolean;
 }): React.JSX.Element {
   return (
     <>
@@ -369,6 +376,9 @@ const PageBarStart = React.memo(function PageBarStart({
           limit, and only on a page, since a component is read as part of
           each page placing it. */}
       <PageReadMeter count={pageData} />
+      {/* Last in the start, as the agreed bar has it: "Page | Details",
+          which swaps only what is under the bar. */}
+      {views ? <ViewSwitch /> : null}
     </>
   );
 });

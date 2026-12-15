@@ -86,6 +86,15 @@ type TopBarProps = Pick<
   onInspector: () => void;
 };
 
+/**
+ * Whether the host's second view shows in place of the canvas: the canvas's
+ * tools (the centre column with the zoom, and the side-panel toggles) are
+ * hidden then, kept mounted, and nothing else in the bar moves. Provided by
+ * the shell's regions, read by the two parts it hides.
+ */
+export const CanvasToolsHiddenContext: React.Context<boolean> =
+  React.createContext(false);
+
 /** The bar itself, memoised, so it draws again only for a prop that changed. */
 const KeptTopBar = React.memo(function TopBar({
   headerRef,
@@ -172,7 +181,7 @@ const KeptTopBar = React.memo(function TopBar({
         ) : null}
         {topBar}
       </div>
-      <div data-topbar="centre" className="flex items-center gap-2">
+      <CentreColumn>
         {topBarCenter}
         {/*
           Rendered by the shell, not handed to the host as a slot, because the
@@ -192,7 +201,7 @@ const KeptTopBar = React.memo(function TopBar({
           appliedScale={appliedScale}
           onChange={onZoomPick}
         />
-      </div>
+      </CentreColumn>
       <div
         data-topbar="end"
         className="flex min-w-0 items-center justify-end gap-2"
@@ -211,6 +220,28 @@ const KeptTopBar = React.memo(function TopBar({
     </header>
   );
 });
+
+/**
+ * The bar's centre: the devices and the zoom. Hidden, not removed, with the
+ * canvas: its column then takes no width, and the start and end columns stay
+ * where they were.
+ */
+function CentreColumn({
+  children,
+}: {
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const hidden = React.useContext(CanvasToolsHiddenContext);
+  return (
+    <div
+      data-topbar="centre"
+      hidden={hidden}
+      className={cn("items-center gap-2", hidden ? "hidden" : "flex")}
+    >
+      {children}
+    </div>
+  );
+}
 
 /**
  * The host's controls at the bar's end, after a thin rule. `null` and
@@ -300,8 +331,16 @@ function SidePanelToggles({
   onLeft: (() => void) | undefined;
   onInspector: () => void;
 }): React.JSX.Element {
+  // Hidden with the canvas, while the host's second view shows.
+  const hidden = React.useContext(CanvasToolsHiddenContext);
   return (
-    <div className="flex shrink-0 items-center gap-0.5">
+    <div
+      hidden={hidden}
+      className={cn(
+        "shrink-0 items-center gap-0.5",
+        hidden ? "hidden" : "flex"
+      )}
+    >
       {onLeft === undefined ? null : (
         <PanelToggleButton
           label="Left panel"

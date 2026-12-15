@@ -25,6 +25,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   DocumentLanguages: () => <p data-testid="languages" />,
   DocumentSaveAndPublish: () => null,
   EnvironmentBarMark: () => null,
+  // No second view of the page here: the bar draws no Page | Details.
+  useDocumentDetails: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", () => ({
   BreakpointSwitcher: () => null,

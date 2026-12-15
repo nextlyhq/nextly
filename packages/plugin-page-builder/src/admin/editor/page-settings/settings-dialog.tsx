@@ -409,10 +409,10 @@ function contentTabOf(page: boolean, showsFields: boolean): string | null {
 
 /**
  * What the place's tabs are read with: the document's context, and the
- * page's props with a way back to General; none for a document that offers
- * no place.
+ * page's props with a way back to General (the dialog's, or Details' own
+ * fields); none for a document that offers no place.
  */
-function placeTabsOf(
+export function placeTabsOf(
   place: SettingsPlace | null,
   openGeneral: () => void
 ): Parameters<typeof usePlaceTabs>[0] {
@@ -423,6 +423,30 @@ function placeTabsOf(
     place: PAGE_BUILDER_SETTINGS_PLACE,
     context: place.context,
     tabProps: { ...place.tabProps, openGeneral },
+  };
+}
+
+/** The Code tab's label, in Page settings and in Details. */
+const CODE_TAB_LABEL = "Code";
+
+/**
+ * The page's Code tab as a tab of the page's Details, for someone who may
+ * change the site's settings; null for anyone else, and while that is not
+ * known yet. The same tab Page settings drew last in its row.
+ */
+export function usePageCodeTab(
+  fieldName: string,
+  place: SettingsPlace | null
+): PlaceTabEntry | null {
+  const site = useSiteSettingsRead(true);
+  const code = usePageCode(true, fieldName, place, site);
+  if (!code.showsCode) return null;
+  return {
+    id: CODE_TAB,
+    label: CODE_TAB_LABEL,
+    trigger: CODE_TAB_LABEL,
+    leftOut: false,
+    panel: code.codeBody,
   };
 }
 
@@ -560,7 +584,9 @@ function TabRow({
               {tab.trigger}
             </TabsTrigger>
           ))}
-          {showsCode ? <TabsTrigger value={CODE_TAB}>Code</TabsTrigger> : null}
+          {showsCode ? (
+            <TabsTrigger value={CODE_TAB}>{CODE_TAB_LABEL}</TabsTrigger>
+          ) : null}
         </TabsList>
       </div>
     </div>

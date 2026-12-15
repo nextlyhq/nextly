@@ -26,6 +26,12 @@
   min-height: 0;
 }
 
+/* A page's Details, in place of the canvas: the page's ground, scrolled. */
+.nx-pb-page-details {
+  min-height: 100%;
+  background-color: var(--nx-background);
+}
+
 /* Where the editor can't be drawn: the document's form, in a column. */
 .nx-pb-view-fallback {
   max-width: var(--container-5xl);
@@ -80,6 +86,50 @@
 .nx-pb-top-bar__icon-button {
   width: var(--nx-builder-control-height);
   padding-inline: 0;
+}
+
+/* ------------------------------------------------ the Page | Details switch */
+/*
+ * Two options in one bordered pair, the view on screen filled with the
+ * primary's ink and ground, so the pair reads the same in light and dark.
+ */
+.nx-pb-view-switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: stretch;
+  height: var(--nx-builder-control-height);
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--nx-builder-border, var(--nx-border));
+  border-radius: calc(var(--radius) - 2px);
+}
+
+.nx-pb-view-switch__option {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 0.625rem;
+  border-radius: calc(var(--radius) - 4px);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted, var(--nx-muted-foreground));
+}
+
+.nx-pb-view-switch__option[aria-pressed="true"] {
+  background-color: var(--nx-primary);
+  color: var(--nx-primary-foreground);
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .nx-pb-view-switch__option[aria-pressed="false"]:hover {
+    background-color: var(--nx-accent);
+    color: var(--nx-accent-foreground);
+  }
+}
+
+.nx-pb-view-switch__option:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
 }
 
 /* ---------------------------------------------------- the title switcher */

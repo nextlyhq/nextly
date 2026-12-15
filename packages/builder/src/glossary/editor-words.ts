@@ -41,7 +41,11 @@ export const EDITOR_WORDS = {
   settings: "Settings",
   help: "Help",
   blocks: "Blocks",
+  // The page editor's two views of one page: the page itself, on the canvas,
+  // and its fields; and the switch between them, by its name.
   page: "Page",
+  details: "Details",
+  editorView: "View",
 } as const;
 
 /**

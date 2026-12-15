@@ -415,6 +415,48 @@ function useHostPublishQuestions<TFieldValues extends FieldValues>(input: {
  * The editor is taken by the two facts read from it, and the inline surface
  * by the three, so this module needs nothing from the one that builds them.
  */
+/**
+ * Hand the editor's unsaved work to the form without leaving: the same
+ * hand-over as leaving makes (`documentToHandOver`), from the editor's state
+ * as last drawn, for a view of the form drawn beside the canvas. Nothing is
+ * handed over with no unsaved work.
+ */
+function useHandOver(
+  state: {
+    editor: { undoDepth: number };
+    inline: Parameters<typeof documentToHandOver>[1];
+    savedAt: SavedAt;
+  },
+  latestDocument: { current: BlockDocument },
+  onCommit: (value: BlockDocument) => void,
+  flushHeld: (() => BlockDocument | null) | undefined
+): () => void {
+  const handing = useRef(state);
+  useEffect(() => {
+    handing.current = state;
+  });
+  return useCallback(() => {
+    finishFieldEdit();
+    const now = handing.current;
+    const document = documentToHandOver(
+      { document: latestDocument.current, undoDepth: now.editor.undoDepth },
+      now.inline,
+      now.savedAt,
+      flushHeld
+    );
+    if (document === null) return;
+    try {
+      onCommit(document);
+    } catch (error) {
+      // The row this field sits in is gone or moved: nothing was written,
+      // the work stays in the editor, and the author is told why, as a leave
+      // tells them.
+      if (!(error instanceof RowCommitRefused)) throw error;
+      toast.error(error.message);
+    }
+  }, [latestDocument, onCommit, flushHeld]);
+}
+
 export function useHostCommit<TFieldValues extends FieldValues>({
   name,
   address,
@@ -462,6 +504,13 @@ export function useHostCommit<TFieldValues extends FieldValues>({
   otherUnsavedWork?: boolean;
 }): {
   done: () => void;
+  /**
+   * Hand the editor's unsaved work to the form without closing anything, so
+   * a view of the form drawn beside the canvas reads the page as it is on
+   * screen. Nothing is stored and the history is untouched; with no unsaved
+   * work, nothing is handed over.
+   */
+  handOver: () => void;
   /**
    * The question asked before every publish (see `usePublishOffer`), to be
    * rendered anywhere inside the editor.
@@ -522,6 +571,13 @@ export function useHostCommit<TFieldValues extends FieldValues>({
   const storing = useCallback(
     () => lastCommitted.current ?? latestDocument.current,
     []
+  );
+
+  const handOver = useHandOver(
+    { editor, inline, savedAt: savePoint.savedAt },
+    latestDocument,
+    onCommit,
+    flushHeld
   );
 
   /*
@@ -620,5 +676,5 @@ export function useHostCommit<TFieldValues extends FieldValues>({
     canExit: true,
   });
 
-  return { done, publishOffer, removalHold };
+  return { done, handOver, publishOffer, removalHold };
 }

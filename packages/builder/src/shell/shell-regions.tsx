@@ -44,7 +44,7 @@ import {
   SIDE_PANEL_CLASS,
   useDesignSystemStylesheet,
 } from "./shell-stylesheet";
-import { ShellTopBar } from "./shell-top-bar";
+import { CanvasToolsHiddenContext, ShellTopBar } from "./shell-top-bar";
 import { ShowInspectorContext } from "./show-inspector";
 
 export function ShellRegions({
@@ -60,13 +60,13 @@ export function ShellRegions({
   topBarCenter,
   topBarEnd,
   breadcrumb,
+  details,
   checklist,
   canvasStrip,
   onExit,
   exitLabel,
   preferences,
   update,
-  className,
   active,
   loadCount,
 }: Omit<BuilderShellProps, "store"> & {
@@ -109,9 +109,12 @@ export function ShellRegions({
   // element, which is what decides whether the author is inside this editor at
   // all — the chrome header sits outside every region but inside this.
   const chromeRef = React.useRef<HTMLDivElement | null>(null);
-  const claimsKeys = useRegionCycling(regionRefs, chromeRef, active);
-  useZoomShortcuts(onZoomPick, active, claimsKeys);
-  const onKeyDownCapture = useSeparatorRegionEscape(regionRefs, active);
+  // While the second view shows, the canvas's keys are off with its tools:
+  // region cycling, the zoom and the side panels' keys.
+  const { detailsShown, canvasActive } = secondViewState(details, active);
+  const claimsKeys = useRegionCycling(regionRefs, chromeRef, canvasActive);
+  useZoomShortcuts(onZoomPick, canvasActive, claimsKeys);
+  const onKeyDownCapture = useSeparatorRegionEscape(regionRefs, canvasActive);
   useDesignSystemStylesheet(chromeRef);
 
   // Whether the host can fill a panel: see `panelAvailability`. One function
@@ -145,7 +148,7 @@ export function ShellRegions({
     preferences,
     update,
     isAvailable,
-    active,
+    canvasActive,
     claimsKeys,
     regionRefs
   );
@@ -171,34 +174,37 @@ export function ShellRegions({
     <div
       ref={chromeRef}
       onKeyDownCapture={onKeyDownCapture}
+      // Never the caller's `className`, which the shell's measured wrapper
+      // carries (the shell hands it none here).
       className={cn(
         BUILDER_CHROME_CLASS,
-        "flex h-full w-full flex-col overflow-hidden",
-        className
+        "relative flex h-full w-full flex-col overflow-hidden"
       )}
     >
       <ShowInspectorContext.Provider value={showInspector}>
-        <ShellTopBar
-          headerRef={element => {
-            regionRefs.current.header = element;
-          }}
-          onExit={onExit}
-          exitLabel={exitLabel}
-          title={title}
-          topBar={topBar}
-          topBarCenter={topBarCenter}
-          topBarEnd={topBarEnd}
-          zoom={preferences.zoom}
-          appliedScale={appliedScale}
-          onZoomPick={onZoomPick}
-          leftShown={leftShown}
-          inspectorShown={inspectorShown}
-          onLeft={toggleLeft}
-          onInspector={toggleInspector}
-        />
+        <CanvasToolsHiddenContext.Provider value={detailsShown}>
+          <ShellTopBar
+            headerRef={element => {
+              regionRefs.current.header = element;
+            }}
+            onExit={onExit}
+            exitLabel={exitLabel}
+            title={title}
+            topBar={topBar}
+            topBarCenter={topBarCenter}
+            topBarEnd={topBarEnd}
+            zoom={preferences.zoom}
+            appliedScale={appliedScale}
+            onZoomPick={onZoomPick}
+            leftShown={leftShown}
+            inspectorShown={inspectorShown}
+            onLeft={toggleLeft}
+            onInspector={toggleInspector}
+          />
+        </CanvasToolsHiddenContext.Provider>
       </ShowInspectorContext.Provider>
 
-      <div className="flex min-h-0 flex-1">
+      <div {...canvasSideProps(detailsShown)}>
         <RailAndDialogs
           active={active}
           renderSettings={renderSettings}
@@ -348,6 +354,7 @@ export function ShellRegions({
           ) : null}
         </ResizablePanelGroup>
       </div>
+      <SecondView details={details} />
 
       {/*
         No `aria-label`. A `<footer>` nested inside a section is `generic`, and
@@ -356,9 +363,87 @@ export function ShellRegions({
         names itself ("Current location"), which is the thing a
         reader actually lands on.
       */}
-      <footer className="border-[color:var(--nx-builder-divider)] text-[color:var(--nx-builder-text-muted)] flex h-8 shrink-0 items-center gap-2 border-t px-3 text-xs">
-        {breadcrumb}
-      </footer>
+      <ShellFooter hidden={detailsShown}>{breadcrumb}</ShellFooter>
     </div>
+  );
+}
+
+/**
+ * The host's second view, over the canvas's row (under the top bar, whose
+ * height it starts below; the bottom bar is hidden meanwhile) while shown,
+ * and invisible and inert otherwise: drawn from the first time it is shown, and kept after, so
+ * it keeps its place, its scroll and what its fields hold across a switch.
+ */
+function SecondView({
+  details,
+}: Pick<BuilderShellProps, "details">): React.JSX.Element | null {
+  const shown = details?.shown === true;
+  const [drawn, setDrawn] = React.useState(shown);
+  if (shown && !drawn) setDrawn(true);
+  if (details === undefined || !drawn) return null;
+  return (
+    <div
+      className={cn(
+        "absolute inset-x-0 top-12 bottom-0 z-[1] overflow-auto",
+        !shown && "invisible"
+      )}
+      inert={!shown}
+      data-builder-details=""
+    >
+      {details.content}
+    </div>
+  );
+}
+
+/** Whether the second view shows, and whether the canvas's keys are on. */
+function secondViewState(
+  details: BuilderShellProps["details"],
+  active: boolean
+): { detailsShown: boolean; canvasActive: boolean } {
+  const detailsShown = details?.shown === true;
+  return { detailsShown, canvasActive: active && !detailsShown };
+}
+
+/**
+ * The row of the left bar, the panels, the canvas and the right panel,
+ * stepped aside, never unmounted, while the second view shows: invisible and
+ * inert, keeping its size, so the canvas keeps its zoom, scroll and selection
+ * and the panels what they hold.
+ */
+function canvasSideProps(aside: boolean): {
+  className: string;
+  inert: boolean;
+  "data-canvas-side": string;
+} {
+  return {
+    className: cn("flex min-h-0 flex-1", aside && "invisible"),
+    inert: aside,
+    "data-canvas-side": "",
+  };
+}
+
+/**
+ * The bottom bar with the trail. No `aria-label`: a `<footer>` nested inside a
+ * section is `generic`, and `aria-label` is prohibited on that role; the
+ * breadcrumb inside names itself ("Current location"). The trail names blocks
+ * on the canvas, so it is hidden with it.
+ */
+function ShellFooter({
+  hidden,
+  children,
+}: {
+  hidden: boolean;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <footer
+      hidden={hidden}
+      className={cn(
+        "border-[color:var(--nx-builder-divider)] text-[color:var(--nx-builder-text-muted)] h-8 shrink-0 items-center gap-2 border-t px-3 text-xs",
+        hidden ? "hidden" : "flex"
+      )}
+    >
+      {children}
+    </footer>
   );
 }
