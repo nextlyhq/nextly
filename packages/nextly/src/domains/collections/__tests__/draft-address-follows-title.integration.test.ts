@@ -92,6 +92,40 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           ],
         },
       }),
+      // Drafts, with a hook that titles an untitled entry on a draft save.
+      defineCollection({
+        slug: "memos",
+        status: true,
+        fields: [text({ name: "body" })],
+        hooks: {
+          beforeChange: [
+            ({ data }: { data?: Record<string, unknown> }) =>
+              data?.body === "name me" && !data.title
+                ? { ...data, title: "Named by hook" }
+                : data,
+          ],
+        },
+      }),
+      // Drafts, with an address no one may change by a save.
+      defineCollection({
+        slug: "guarded",
+        status: true,
+        fields: [
+          text({
+            name: "slug",
+            required: true,
+            unique: true,
+            access: { update: () => false },
+          }),
+          text({ name: "body" }),
+        ],
+      }),
+      // Drafts, with a title the collection makes optional.
+      defineCollection({
+        slug: "optionals",
+        status: true,
+        fields: [text({ name: "title", required: false })],
+      }),
       // No drafts: every entry is live, so every entry has an address.
       defineCollection({
         slug: "notes",
@@ -234,6 +268,77 @@ describe.each(getConfiguredTestDialects())(
         save(t, "races", id, { title: "Spring launch", body: "meanwhile" })
       ).rejects.toMatchObject({ code: "CONFLICT" });
       expect((await storedRow(t, "dc_races", id)).slug).toBe("typed-meanwhile");
+    });
+
+    it("takes one from a title a hook gives it on a draft save", async () => {
+      const t = await boot(dialect);
+      const id = await createdId(t, "memos", { title: "", body: "x" });
+      expect((await storedRow(t, "dc_memos", id)).slug).toBeNull();
+      await save(t, "memos", id, { body: "name me" });
+      expect(await read(t, "memos", id)).toMatchObject({
+        status: "draft",
+        title: "Named by hook",
+        slug: "named-by-hook",
+      });
+    });
+
+    it("gives no address to a writer a field rule denies it, on a save or a publish", async () => {
+      const t = await boot(dialect);
+      const handler = t.getService("collectionsHandler") as CollectionsHandler;
+      const editor = {
+        id: await superAdminUser(t, "editor"),
+        roles: ["super-admin"],
+      };
+      const id = await createdId(t, "guarded", { title: "" });
+      expect((await storedRow(t, "dc_guarded", id)).slug).toBeNull();
+
+      const saved = await handler.updateEntry(
+        {
+          collectionName: "guarded",
+          entryId: id,
+          overrideAccess: false,
+          user: editor,
+        },
+        { title: "Spring launch", _overwrite: true }
+      );
+      expect(saved.success, JSON.stringify(saved)).toBe(true);
+      expect((await storedRow(t, "dc_guarded", id)).slug).toBeNull();
+
+      const published = await handler.updateEntry(
+        {
+          collectionName: "guarded",
+          entryId: id,
+          overrideAccess: false,
+          user: editor,
+        },
+        { status: "published", _overwrite: true }
+      );
+      expect(published.success).toBe(false);
+      expect(await storedRow(t, "dc_guarded", id)).toEqual({
+        title: "Spring launch",
+        slug: null,
+      });
+    });
+
+    it("gives an address on publish where the title is optional", async () => {
+      const t = await boot(dialect);
+      const live = (
+        await t.nextly.create({
+          collection: "optionals",
+          data: { status: "published" },
+          overrideAccess: true,
+        })
+      ).item as { slug?: unknown; status?: unknown };
+      expect(live.status).toBe("published");
+      expect(live.slug).toMatch(GENERATED_SLUG);
+
+      const id = await createdId(t, "optionals", {});
+      expect((await storedRow(t, "dc_optionals", id)).slug).toBeNull();
+      await save(t, "optionals", id, { status: "published" });
+      expect(await read(t, "optionals", id)).toMatchObject({
+        status: "published",
+        slug: expect.stringMatching(GENERATED_SLUG),
+      });
     });
 
     it("keeps an address a person typed, even one shaped like a generated one", async () => {

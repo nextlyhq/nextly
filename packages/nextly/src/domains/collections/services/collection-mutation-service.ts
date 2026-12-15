@@ -9900,12 +9900,32 @@ export class CollectionMutationService extends BaseService {
       ),
       stored: args.stored,
       sent: args.data,
+      publishing: args.data.status === "published",
     });
     if (source === undefined) return;
     args.data.slug = await this.deriveSlug(
       source,
       args.isSlugTaken,
       args.collectionName
+    );
+  }
+
+  /**
+   * Whether a save may be given an address after its hooks have run, once
+   * every judgement of what it sent is made: where no field rule could deny
+   * this writer the address (the collection's `slug` declares no `update`
+   * rule, or the save overrides access). Elsewhere the address is made only
+   * before the field rules judge the save, so a writer they deny is not given
+   * one by a later pass.
+   */
+  private mayMakeAddressAfterHooks(
+    collectionName: string,
+    overrideAccess: boolean | undefined
+  ): boolean {
+    return (
+      overrideAccess === true ||
+      getFieldFunctions("collection", collectionName)?.slug?.access?.update ===
+        undefined
     );
   }
 
@@ -19849,11 +19869,18 @@ export class CollectionMutationService extends BaseService {
         if (editDenied) return editDenied;
       }
 
-      // A save that publishes an entry with no address gives it one from the
-      // title its hooks left: nothing goes live without an address. The
-      // server's own value, made after every judgement of what was sent, so a
-      // status-only publish stays one.
-      if (finalData.status === "published") {
+      // A title the hooks gave an entry with no address makes its address
+      // too, and a save that publishes such an entry gives it one: nothing
+      // goes live without an address. Made after the status-only check, so a
+      // status-only publish stays one, and only where no field rule could
+      // deny this writer the address (`mayMakeAddressAfterHooks`).
+      if (
+        (!statusOnly || finalData.status === "published") &&
+        this.mayMakeAddressAfterHooks(
+          params.collectionName,
+          params.overrideAccess
+        )
+      ) {
         await this.addressFromTitleOnSave({
           data: finalData,
           stored: existingEntry as Record<string, unknown>,
@@ -27891,9 +27918,16 @@ export class CollectionMutationService extends BaseService {
         }
       }
 
-      // A save that publishes an entry with no address gives it one from the
-      // title its hooks left: nothing goes live without an address.
-      if (finalData.status === "published") {
+      // A title the hooks gave an entry with no address makes its address
+      // too, and a save that publishes such an entry gives it one: nothing
+      // goes live without an address. Only where no field rule could deny
+      // this writer the address (`mayMakeAddressAfterHooks`).
+      if (
+        this.mayMakeAddressAfterHooks(
+          params.collectionName,
+          params.overrideAccess
+        )
+      ) {
         await this.addressFromTitleOnSave({
           data: finalData,
           stored: existingEntry,

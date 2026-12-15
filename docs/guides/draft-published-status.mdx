@@ -109,7 +109,8 @@ when someone edits it: an address someone typed, and the address of an entry
 that has ever been published, never follow the title.
 
 Until it has an address, such a draft has no preview link, and publishing it is
-refused naming `title`. A `preview.url` function of your own
+refused naming `title`. Where the collection makes its title optional,
+publishing it gives it a generated address instead. A `preview.url` function of your own
 sees `slug` as `null` for it, so return no URL there:
 
 ```ts

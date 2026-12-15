@@ -31,15 +31,16 @@ export function namingText(data: {
 
 /**
  * Whether a create with no address of its own is stored with none: its
- * collection keeps an untitled draft's title empty (`keepsEmptyTitle`: it has
- * Draft/Published, and its title is not unique, so the title is not filled
- * from the address), and it has no title or name to make one from.
+ * collection waits for an untitled draft's address (`waits`: see the mutation
+ * service's `waitsForAddress`), the create keeps the entry a draft, and it has
+ * no title or name to make one from. A create that publishes is given an
+ * address whatever its title, since nothing goes live without one.
  */
 export function createWaitsForAddress(
-  data: { title?: unknown; name?: unknown },
-  keepsEmptyTitle: boolean
+  data: { title?: unknown; name?: unknown; status?: unknown },
+  waits: boolean
 ): boolean {
-  return keepsEmptyTitle && namingText(data) === undefined;
+  return waits && data.status !== "published" && namingText(data) === undefined;
 }
 
 /**
@@ -49,13 +50,17 @@ export function createWaitsForAddress(
  * Only an entry stored with no address (`slug` NULL on its own row) takes
  * one, and only where the save names none itself: a stored address, typed or
  * made, is never re-derived. The title and name are the save's where it sends
- * them, otherwise the stored ones.
+ * them, otherwise the stored ones. A save that publishes takes one even with
+ * neither (where the title is optional), made by the usual fallback, since
+ * nothing goes live without an address.
  */
 export function addressSourceOnSave(args: {
   /** Whether the collection has Draft/Published. */
   keepsStatus: boolean;
   stored: Record<string, unknown>;
   sent: Record<string, unknown>;
+  /** Whether the save publishes the entry. */
+  publishing?: boolean;
 }): { title?: unknown; name?: unknown } | undefined {
   const { stored, sent } = args;
   if (!args.keepsStatus) return undefined;
@@ -71,5 +76,7 @@ export function addressSourceOnSave(args: {
     title: sent.title === undefined ? stored.title : sent.title,
     name: sent.name === undefined ? stored.name : sent.name,
   };
-  return namingText(source) === undefined ? undefined : source;
+  return namingText(source) === undefined && args.publishing !== true
+    ? undefined
+    : source;
 }

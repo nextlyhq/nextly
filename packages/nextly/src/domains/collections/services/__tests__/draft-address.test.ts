@@ -33,6 +33,12 @@ describe("createWaitsForAddress", () => {
     );
     expect(createWaitsForAddress({ title: "" }, false)).toBe(false);
   });
+
+  it("does not wait on a create that publishes", () => {
+    expect(
+      createWaitsForAddress({ title: "", status: "published" }, true)
+    ).toBe(false);
+  });
 });
 
 describe("addressSourceOnSave", () => {
@@ -63,6 +69,17 @@ describe("addressSourceOnSave", () => {
         sent: { title: "" },
       })
     ).toEqual({ title: "", name: "Stored name" });
+  });
+
+  it("gives a publishing save an address even with no title or name", () => {
+    expect(
+      addressSourceOnSave({
+        keepsStatus: true,
+        stored: { slug: null, title: "" },
+        sent: { status: "published" },
+        publishing: true,
+      })
+    ).toEqual({ title: "", name: undefined });
   });
 
   it("keeps a typed address shaped like a generated one", () => {
