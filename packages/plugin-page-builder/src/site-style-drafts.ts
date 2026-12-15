@@ -372,26 +372,10 @@ function withValue(
   const kind = key.slice(0, split);
   const id = key.slice(split + 1);
   if (kind === "token" || kind === "text" || kind === "tokens") {
-    const tokens = sectionValue(sections.tokens);
-    const held = isPlainRecord(tokens) ? tokens : {};
-    let next: Record<string, unknown>;
-    if (kind === "token") {
-      next = {
-        ...held,
-        tokens: listWith(held.tokens, id, variableKey, value, {
-          lastWins: true,
-        }),
-      };
-    } else if (kind === "text") {
-      const rows = recordWith(held.siteText, id, value);
-      const { siteText: _rows, ...rest } = held;
-      next =
-        Object.keys(rows).length === 0 ? rest : { ...rest, siteText: rows };
-    } else {
-      next = recordWith(held, id, value);
-    }
-    if (!Array.isArray(next.tokens)) next = { ...next, tokens: [] };
-    return { ...sections, tokens: next };
+    return {
+      ...sections,
+      tokens: tokensWith(sections.tokens, kind, id, value),
+    };
   }
   if (kind === "font") {
     return {
@@ -410,6 +394,37 @@ function withValue(
           : next,
     }),
   };
+}
+
+/**
+ * The variables section with one of its values set to `value`, or taken out
+ * for `NONE`: a variable (`token`, last-wins, as the renderer reads it), a
+ * Default text row (`text`), or a design setting of the section (`tokens`).
+ */
+function tokensWith(
+  section: unknown,
+  kind: "token" | "text" | "tokens",
+  id: string,
+  value: ValueOrNone
+): Record<string, unknown> {
+  const tokens = sectionValue(section);
+  const held = isPlainRecord(tokens) ? tokens : {};
+  let next: Record<string, unknown>;
+  if (kind === "token") {
+    next = {
+      ...held,
+      tokens: listWith(held.tokens, id, variableKey, value, {
+        lastWins: true,
+      }),
+    };
+  } else if (kind === "text") {
+    const rows = recordWith(held.siteText, id, value);
+    const { siteText: _rows, ...rest } = held;
+    next = Object.keys(rows).length === 0 ? rest : { ...rest, siteText: rows };
+  } else {
+    next = recordWith(held, id, value);
+  }
+  return Array.isArray(next.tokens) ? next : { ...next, tokens: [] };
 }
 
 /** A waiting change's value for the live site, or `NONE`. */
@@ -913,16 +928,22 @@ function styleName(
 
 /** A value as one short line: text as it is, a reference by name, a list joined. */
 function plain(value: unknown): string {
-  if (value === null || value === undefined) return "none";
-  if (typeof value === "string") return value === "" ? "empty" : value;
-  if (typeof value === "number" || typeof value === "boolean") {
-    return typeof value === "boolean" ? (value ? "Yes" : "No") : String(value);
-  }
+  const scalar = plainScalar(value);
+  if (scalar !== undefined) return scalar;
   if (isPlainRecord(value) && typeof value.$token === "string") {
     return value.$token;
   }
   if (Array.isArray(value)) return value.map(plain).join(", ");
   return JSON.stringify(value);
+}
+
+/** A scalar as one short line, or `undefined` for a list or a record. */
+function plainScalar(value: unknown): string | undefined {
+  if (value === null || value === undefined) return "none";
+  if (typeof value === "string") return value === "" ? "empty" : value;
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "number") return String(value);
+  return undefined;
 }
 
 /** A value flattened to its leaves, by dotted path, each as one short line. */

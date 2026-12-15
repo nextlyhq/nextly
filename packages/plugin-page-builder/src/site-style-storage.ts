@@ -985,6 +985,22 @@ const SIZES_WHILE_STYLES_WAIT =
   "Some shared style changes aren't published yet. Publish or discard them first, then change the screen sizes: removing one, or undoing a removal, changes those styles too.";
 
 /**
+ * Whether a write moves the site's screen size ids (one removed, one put
+ * back) and rewrites the shared styles in the same write.
+ */
+function movesSizesWithStyles(hook: DesignWriteHook): boolean {
+  const data = hook.data;
+  if (data === undefined) return false;
+  if (!Object.hasOwn(data, "breakpoints") || !Object.hasOwn(data, "classes")) {
+    return false;
+  }
+  const was = breakpointIdsOf(hook.originalData?.breakpoints);
+  const now = breakpointIdsOf(data.breakpoints);
+  const moved = was.size !== now.size || [...was].some(id => !now.has(id));
+  return moved && !sameStoredValue(data.classes, hook.originalData?.classes);
+}
+
+/**
  * Refuse a caller's write that moves the site's screen sizes and rewrites the
  * shared styles with them (a removal stripping the sizes' values, an undo
  * putting them back) while a shared style's change waits for Publish.
@@ -998,17 +1014,7 @@ const SIZES_WHILE_STYLES_WAIT =
  * when none waits, passes. Server code acting as nobody is trusted.
  */
 function refuseSizesWhileStylesWait(hook: DesignWriteHook): void {
-  const data = hook.data;
-  if (data === undefined || !madeByCaller(hook)) return;
-  if (!Object.hasOwn(data, "breakpoints") || !Object.hasOwn(data, "classes")) {
-    return;
-  }
-  const was = breakpointIdsOf(hook.originalData?.breakpoints);
-  const now = breakpointIdsOf(data.breakpoints);
-  const moved = was.size !== now.size || [...was].some(id => !now.has(id));
-  if (!moved || sameStoredValue(data.classes, hook.originalData?.classes)) {
-    return;
-  }
+  if (!madeByCaller(hook) || !movesSizesWithStyles(hook)) return;
   const waiting = readDesignChanges(
     hook.originalData?.[DESIGN_CHANGES_FIELD]
   ).pending;
