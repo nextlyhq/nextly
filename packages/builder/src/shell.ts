@@ -208,6 +208,16 @@ export {
  * Experimental until editing a header or footer in place settles.
  */
 export type { CanvasEditingRegion } from "./canvas/canvas-props";
+/*
+ * The shared frame the site draws an entry inside, drawn on the canvas
+ * around the page, quietened and out of reach. Experimental until
+ * collection templates settle.
+ */
+export {
+  ENTRY_FRAME_ATTRIBUTE,
+  EntryFrameContext,
+  type CanvasEntryFrame,
+} from "./canvas/canvas-entry-frame";
 export {
   RegionEditingScrim,
   type RegionEditingScrimProps,
