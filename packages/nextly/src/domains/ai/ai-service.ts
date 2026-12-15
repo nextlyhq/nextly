@@ -19,6 +19,8 @@ import {
   keyAuthorityLapsesAtWallClock,
 } from "../../auth/authenticated-scope";
 import type { AuthContext } from "../../auth/middleware";
+import { accountIsActive } from "../../auth/session/session-standing";
+import { getService } from "../../di/service-access";
 import { NextlyError } from "../../errors/nextly-error";
 import {
   createAITaskContext,
@@ -34,6 +36,7 @@ import { pluginRouteScope } from "../../plugins/routes/route-caller";
 import type { PluginCollectionService } from "../../plugins/service-opts";
 import { consoleLogger } from "../../shared/types";
 import type { AuthUserId } from "../../types/auth";
+import type { ApiKeyStanding } from "../auth/services/api-key-service";
 import { detachedSnapshot } from "../widgets/detached-snapshot";
 
 import {
@@ -126,6 +129,143 @@ export interface AIServiceDeps {
    * nothing can read, and the run's request then carries no reader.
    */
   contentSources?(): AIRunContentSources;
+  /**
+   * Where a run asks again whether its caller still stands, before each read
+   * and each model call. Absent, the process's own: the key service and the
+   * account standing sessions read, which is what a run must ask; a test
+   * hands its own.
+   */
+  callerStanding?: AICallerStanding;
+}
+
+/**
+ * @experimental Where a run asks again whether the caller it captured still
+ * stands: the answers authentication would give the same caller now.
+ */
+export interface AICallerStanding {
+  /** The key's standing now, by its id, as authentication would judge it. */
+  keyStanding(keyId: string): Promise<ApiKeyStanding>;
+  /** Whether the person's account is active, read as sessions read it. */
+  accountIsActive(userId: string): Promise<boolean>;
+}
+
+/**
+ * The process's own answers: the key service's lookup by id, which judges a
+ * key as authentication does, and the account-standing cache sessions and
+ * keys are judged through, so a run's caller is cached no longer than a
+ * request's would be. A process with no services registered fails the
+ * lookup, and the run is refused.
+ */
+const LIVE_CALLER_STANDING: AICallerStanding = {
+  keyStanding: keyId => getService("apiKeyService").keyStandingById(keyId),
+  accountIsActive,
+};
+
+/**
+ * Why a captured caller no longer stands, for the run's record. The caller is
+ * told none of it: every cause is answered alike.
+ */
+type AICallerRefusal =
+  | "key-revoked"
+  | "key-expired"
+  | "key-changed"
+  | "account-inactive"
+  | "standing-unreadable";
+
+/** A key's refusal by authentication, as a run records it. */
+const KEY_REFUSAL: Readonly<
+  Record<Exclude<ApiKeyStanding["verdict"], "active">, AICallerRefusal>
+> = {
+  revoked: "key-revoked",
+  // A key whose row is gone (its creator's account deleted with it) stands
+  // no more than a revoked one.
+  unknown: "key-revoked",
+  expired: "key-expired",
+  "creator-inactive": "account-inactive",
+};
+
+/** The same values, each counted once, in any order. */
+function sameSet(left: readonly string[], right: readonly string[]): boolean {
+  const a = [...new Set(left)].sort();
+  const b = [...new Set(right)].sort();
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
+/** A grant's identity: its slug with the action and resource it grants. */
+const grantIdentity = (grant: {
+  slug: string;
+  action: string;
+  resource: string;
+}): string => JSON.stringify([grant.slug, grant.action, grant.resource]);
+
+/**
+ * Whether the key acts now with exactly the authority the caller captured:
+ * the same creator, the same roles and the same grants. Any difference,
+ * narrower or wider, is a change, since the run would otherwise go on with
+ * an authority the key no longer has, or one it never had when the caller
+ * was captured. A caller captured with slugs alone is compared on the slugs.
+ */
+function keyUnchanged(
+  caller: AuthContext,
+  now: Extract<ApiKeyStanding, { verdict: "active" }>
+): boolean {
+  if (now.userId !== caller.userId) return false;
+  if (!sameSet(caller.roles, now.roles)) return false;
+  return caller.grants === undefined
+    ? sameSet(
+        caller.permissions,
+        now.grants.map(grant => grant.slug)
+      )
+    : sameSet(caller.grants.map(grantIdentity), now.grants.map(grantIdentity));
+}
+
+/** Why `caller` no longer stands, or undefined while they do. */
+async function whyCallerFell(
+  caller: AuthContext,
+  standing: AICallerStanding
+): Promise<AICallerRefusal | undefined> {
+  if (caller.authMethod !== "api-key") {
+    return (await standing.accountIsActive(caller.userId))
+      ? undefined
+      : "account-inactive";
+  }
+  // A key caller that names no key (a Direct API scope, which carries no
+  // id) can't be looked up, and an authority nobody can ask about is not
+  // carried on.
+  if (caller.apiKeyId === undefined) return "standing-unreadable";
+  const now = await standing.keyStanding(caller.apiKeyId);
+  if (now.verdict !== "active") return KEY_REFUSAL[now.verdict];
+  return keyUnchanged(caller, now) ? undefined : "key-changed";
+}
+
+/**
+ * Ask again whether a run's captured caller stands as authentication would
+ * judge them now, and refuse when they don't or when it can't be told.
+ *
+ * Refused with authentication's own answer, the same whatever the cause, so
+ * the caller (and a provider passing the refusal on) learns nothing of a key,
+ * a person or why; the cause, the person and the key go in the log context,
+ * for the run's record.
+ */
+async function recheckCaller(
+  caller: AuthContext,
+  standing: AICallerStanding
+): Promise<void> {
+  let cause: AICallerRefusal | undefined;
+  try {
+    cause = await whyCallerFell(caller, standing);
+  } catch {
+    cause = "standing-unreadable";
+  }
+  if (cause === undefined) return;
+  throw NextlyError.authRequired({
+    logContext: {
+      reason: "ai-run-caller-no-longer-stands",
+      cause,
+      userId: caller.userId,
+      ...(caller.apiKeyId === undefined ? {} : { apiKeyId: caller.apiKeyId }),
+    },
+  });
 }
 
 /**
@@ -424,6 +564,8 @@ interface AskedCaller {
   person: AITaskPerson;
   scope: AuthenticatedScope | null;
   claims: AITaskClaims;
+  /** The capture itself, which the run asks again about before each read. */
+  captured: AuthContext;
 }
 
 /**
@@ -437,9 +579,11 @@ interface AskedCaller {
  * process the stamp still bounds it too, whatever the wall clock is set to.
  * A key caller with no stamp, as a Direct API call's has none, holds none.
  *
- * A replay is judged on what was captured: the key's grants as they were,
- * and the person by their id. Nothing here asks again whether the key has
- * since been revoked or the account deactivated.
+ * A replay reads with what was captured: the key's grants as they were, and
+ * the person by their id. Before each of its reads and model calls the run
+ * asks again whether that caller still stands (the key by its id: not
+ * revoked, expired or changed; the account active), and is refused once
+ * they don't.
  */
 export function captureAICaller(caller: AuthContext): AuthContext {
   const {
@@ -498,6 +642,7 @@ function askedCaller(given: AICaller): AskedCaller | null {
     scope: pluginRouteScope(caller) ?? null,
     // Already a frozen copy, made by the capture.
     claims: caller.claims ?? null,
+    captured: caller,
   };
 }
 
@@ -618,7 +763,9 @@ function checkedOutput(
  * declaration is this task's alone, described and frozen when it was registered.
  *
  * The reader reads as the caller the run was asked for, and with the answer
- * check works only while `lease` is open. The check is bound here to the
+ * check and the caller's recheck works only while `lease` is open. The
+ * recheck is the one each read asks first, handed to the provider to ask
+ * before each model call; for trusted server code it asks nothing. The check is bound here to the
  * shapes the run was admitted with, which the registry holds: it takes the
  * answer alone, so nothing the provider passes or changes on the request
  * alters which shape it checks with.
@@ -629,13 +776,19 @@ function providerRequest(
   run: {
     asked: AskedCaller | null;
     reader: RunReader;
+    recheck: (caller: AuthContext) => Promise<void>;
     lease: RunLease;
     checked: CheckedAnswers;
   },
   kind: "run" | "stream"
 ): AIProviderRunRequest {
-  const { asked, reader, lease, checked } = run;
-  const content = asked === null ? undefined : reader(asked, lease);
+  const { asked, reader, recheck, lease, checked } = run;
+  const recheckAsked = (): Promise<void> =>
+    whileRunning(lease, () =>
+      asked === null ? Promise.resolve() : recheck(asked.captured)
+    );
+  const content =
+    asked === null ? undefined : reader(asked, recheckAsked, lease);
   const { shapes } = admitted;
   return {
     task: { ...admitted.task },
@@ -647,6 +800,7 @@ function providerRequest(
       ? {}
       : { declaration: shapes.providerDeclaration }),
     ...(content === undefined ? {} : { content }),
+    recheckCaller: recheckAsked,
     // A stream's text is not checked against the output shape, so it has no
     // answer to check.
     ...(shapes === undefined || kind === "stream"
@@ -660,9 +814,13 @@ function providerRequest(
   };
 }
 
-/** A run's reader for `asked`, while `lease` is open, or none where nothing reads. */
+/**
+ * A run's reader for `asked`, asking `recheckCaller` before each read, while
+ * `lease` is open, or none where nothing reads.
+ */
 type RunReader = (
   asked: AskedCaller,
+  recheckCaller: () => Promise<void>,
   lease: RunLease
 ) => AIRunContentReader | undefined;
 
@@ -687,14 +845,26 @@ async function usageWithin(usage: Promise<AIRunUsage>): Promise<AIRunUsage> {
 }
 
 export function createAIService(deps: AIServiceDeps): AIService {
+  const standing = deps.callerStanding ?? LIVE_CALLER_STANDING;
+  /** Ask again whether a run's captured caller stands. */
+  const recheck = (caller: AuthContext): Promise<void> =>
+    recheckCaller(caller, standing);
+
   /**
    * A run's reader: the task reader made as the caller the run was asked for
    * (`createAITaskContext`), each read refused once the run has ended.
    */
-  const runReader: RunReader = (asked, lease) => {
+  const runReader: RunReader = (asked, recheck, lease) => {
     const sources = deps.contentSources?.();
     if (sources === undefined) return undefined;
-    const { content } = createAITaskContext({ ...sources, ...asked });
+    const { person, scope, claims } = asked;
+    const { content } = createAITaskContext({
+      ...sources,
+      person,
+      scope,
+      claims,
+      recheckCaller: recheck,
+    });
     const reader: AITaskContentReader = {
       listEntries: (collection, options) =>
         whileRunning(lease, () => content.listEntries(collection, options)),
@@ -1174,7 +1344,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
                 providerRequest(
                   args,
                   admitted,
-                  { asked, reader: runReader, lease, checked },
+                  { asked, reader: runReader, recheck, lease, checked },
                   "run"
                 )
               )
@@ -1234,7 +1404,13 @@ export function createAIService(deps: AIServiceDeps): AIService {
             providerRequest(
               args,
               admitted,
-              { asked, reader: runReader, lease, checked: new Map() },
+              {
+                asked,
+                reader: runReader,
+                recheck,
+                lease,
+                checked: new Map(),
+              },
               "stream"
             )
           )
