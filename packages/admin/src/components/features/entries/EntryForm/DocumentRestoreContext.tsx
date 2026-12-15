@@ -8,10 +8,24 @@
  * The view registers a handler; the body's Restore asks it first. A view that
  * registers none, or declines, is restored the old way.
  *
+ * And which of the document's fields hold a value restored from a version,
+ * unsaved: each is marked with the version it came from until it is saved,
+ * its restore is undone, or it is edited (`useRestoredFieldMark`).
+ *
  * @module components/features/entries/EntryForm/DocumentRestoreContext
  */
 import type { JSX, ReactNode } from "react";
-import { createContext, useContext, useLayoutEffect, useRef } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
+import { useFormContext } from "react-hook-form";
+
+import { useDocumentHistory } from "@admin/components/features/versions/document-history-context";
 
 /**
  * Applies the field's recovered value as one edit the author can undo.
@@ -72,4 +86,41 @@ export function useDocumentRestore(restore: DocumentRestoreHandler): void {
       if (registry.current === handler) registry.current = null;
     };
   }, [registry]);
+}
+
+/**
+ * The version a field's value was restored from, as its mark names it ("“Launch
+ * copy”", or its time), while the field holds that value unsaved; null
+ * otherwise, and while a past version is on screen instead of the document.
+ *
+ * Read again whenever a restore, its Undo, a save or a reset changes what is
+ * restored, and whenever the field's value changes, so editing the field
+ * takes its mark away.
+ *
+ * @param name - the field's name in the document, top level
+ */
+export function useRestoredFieldMark(name: string | undefined): string | null {
+  const { editor, viewing } = useDocumentHistory();
+  // Outside a form, nothing is restored into it.
+  const form = useFormContext() as ReturnType<typeof useFormContext> | null;
+  const restore = viewing === null ? editor?.restore : undefined;
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!restore || name === undefined) return () => undefined;
+      const offRestore = restore.subscribe?.(listener);
+      const offForm = form?.subscribe({
+        name,
+        formState: { values: true },
+        callback: listener,
+      });
+      return () => {
+        offRestore?.();
+        offForm?.();
+      };
+    },
+    [restore, form, name]
+  );
+  const read = (): string | null =>
+    (name !== undefined && restore?.markOf?.(name)) || null;
+  return useSyncExternalStore(subscribe, read, read);
 }
