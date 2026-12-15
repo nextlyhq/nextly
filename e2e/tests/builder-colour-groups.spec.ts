@@ -2,7 +2,7 @@
  * The Colours tab's named groups in the browser.
  *
  * - A new site starts with "Brand" and "Text and surfaces".
- * - "+ New group" adds one to name; a colour is dragged into it, moved with
+ * - "+ New group" asks for a name and adds one under it; a colour is dragged into it, moved with
  *   Alt+Up and Alt+Down and from its ⋯ menu; a group is renamed and removed.
  * - The groups and order survive a reload, and a block's colour picker lists
  *   colours in the same order.
@@ -134,12 +134,17 @@ test("colours sit in named groups an author adds to, moves between and removes, 
     const values = await canvasColours(page);
     expect(Object.values(values).every(value => value !== "")).toBe(true);
 
-    // + New group, named in place.
+    // + New group asks for its name, and Enter there makes it.
     await panel.getByRole("button", { name: "New group" }).click();
-    const name = panel.getByRole("textbox", { name: "Group name" });
+    const form = page.getByRole("dialog", { name: "New group" });
+    const name = form.getByRole("textbox", { name: "Name" });
     await expect(name).toBeFocused();
     await name.fill("Accents");
     await name.press("Enter");
+    await expect(form).toBeHidden();
+    await expect(
+      panel.getByRole("button", { name: "More actions for group Accents" })
+    ).toBeFocused();
 
     // Drag Primary onto the new group's heading.
     await row(panel, "Primary").dragTo(
