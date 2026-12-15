@@ -394,12 +394,27 @@ test("a scrolled list picks the row under the pointer", async ({ page }) => {
   await expect(list).toBeVisible();
   // Once it has finished opening: the list zooms in as it opens, and a row
   // read mid-zoom is drawn a scaled few pixels from where it settles, which
-  // read as rows moving by more than the scroll.
-  await list.evaluate(element =>
-    Promise.all(
-      element.getAnimations({ subtree: true }).map(each => each.finished)
-    )
-  );
+  // read as rows moving by more than the scroll. Its zoom starts only once
+  // it is placed (until then it has no animation at all), so this waits for
+  // the zoom to have started and ended and for the list to hold still.
+  await list.evaluate(async element => {
+    const nextFrame = () =>
+      new Promise(resolve => requestAnimationFrame(resolve));
+    let last = "";
+    for (let frame = 0; frame < 120; frame += 1) {
+      await Promise.all(
+        element
+          .getAnimations({ subtree: true })
+          .map(each => each.finished.catch(() => undefined))
+      );
+      await nextFrame();
+      const box = element.getBoundingClientRect();
+      const now = `${box.x} ${box.y} ${box.width} ${box.height}`;
+      const placed = getComputedStyle(element).animationName !== "none";
+      if (placed && now === last) return;
+      last = now;
+    }
+  });
   const viewport = list.locator("[data-radix-select-viewport]");
   expect(
     await viewport.evaluate(
