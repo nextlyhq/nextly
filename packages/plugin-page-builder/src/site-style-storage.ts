@@ -219,7 +219,9 @@ function lockedSettingsGuard(
       if (!Object.hasOwn(data, section)) continue;
       const next = storedSetting(key, data[section]);
       if (next === undefined) continue;
-      if (sameSettingValue(key, next, siteSetting(key, defaults, undefined).code)) {
+      if (
+        sameSettingValue(key, next, siteSetting(key, defaults, undefined).code)
+      ) {
         continue;
       }
       const before = storedSetting(key, hook.originalData?.[section]);

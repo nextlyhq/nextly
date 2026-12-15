@@ -50,6 +50,7 @@ import {
 } from "@admin/components/layout/content-measure";
 import { MeasuredPageFrame } from "@admin/components/layout/MeasuredPageFrame";
 import { PageContainer } from "@admin/components/layout/page-container";
+import { useEditorFoldablePanel } from "@admin/components/layout/PanelFold";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
 import { useMonoFaceReady } from "@admin/components/shared/loading-frame/use-mono-face-ready";
@@ -158,6 +159,10 @@ export default function SingleEditPage({
   // the page opens, so it loads beside the page's reads and the editor is
   // drawn in it rather than in a stand-in it then swaps out.
   const monoFaceReady = useMonoFaceReady();
+  // The panel folds away as the person last left an editor, from the toggle
+  // at the bar's left end. Above every return, as a hook, so the loading
+  // states are drawn the same way.
+  useEditorFoldablePanel();
 
   // i18n: active content language for this editor. `undefined` = the app's default locale (the
   // backend resolves it). Switching triggers a refetch (useSingleDocument is keyed by locale) and
