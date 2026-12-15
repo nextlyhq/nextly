@@ -47,10 +47,10 @@ export interface IconProps extends LinkProps {
 
 /**
  * Whether an icon is decorative: the author's choice, or, unchosen, whether
- * its label is empty. One answer for the page and the editor's panel, which
- * shows the choice an icon stored without one reads as.
+ * its label is empty. One answer for the page and the block's upgrade, which
+ * writes the choice an icon stored without one reads as.
  */
-export function iconIsDecorative(props: {
+function iconIsDecorative(props: {
   readonly decorative?: unknown;
   readonly label?: unknown;
 }): boolean {

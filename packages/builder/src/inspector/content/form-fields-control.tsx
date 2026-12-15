@@ -144,7 +144,7 @@ export function openAfterMove(
 }
 
 /** The label a new field starts with: "New field", else the first free "New field N". */
-export function newFieldLabel(list: readonly FormFieldSpec[]): string {
+function newFieldLabel(list: readonly FormFieldSpec[]): string {
   const taken = new Set(list.map(field => (field.label ?? "").trim()));
   if (!taken.has(NEW_FIELD)) return NEW_FIELD;
   let n = 2;

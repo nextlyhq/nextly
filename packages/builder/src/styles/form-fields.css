@@ -84,7 +84,6 @@
 }
 
 .nx-form-fields__label {
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -145,7 +144,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem 0.5rem;
+  row-gap: 0.25rem;
+  column-gap: 0.5rem;
 }
 
 .nx-form-fields__add-row > .nx-inspector__note {
