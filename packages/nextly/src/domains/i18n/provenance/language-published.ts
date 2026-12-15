@@ -30,10 +30,10 @@ export interface PublishedState {
  * Whether `locale` of the document is live for readers. A document that keeps a Draft/Published
  * status (its entity's setting, never a value that looks like one) is live only while its main row
  * is published: a language marked published stays hidden behind a draft main row, as
- * `languagesGoingLiveFrom` holds. Where languages keep their own status (the
- * entity's setting), the language's own then decides, and one that is empty is not published.
- * Where they keep none, the document's status decides; and where it keeps no status at all, each
- * save is its publish.
+ * `languagesGoingLiveFrom` holds. Where languages keep their own status (again the entity's
+ * setting), the language's own then decides, and one that is empty is not published. Where they
+ * keep none, the document's status decides; and where it keeps no status at all, each save is its
+ * publish.
  *
  * A language the document has no state for is not live.
  */
