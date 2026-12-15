@@ -70,6 +70,7 @@ import {
   editedLanguageUntranslated,
   effectiveEntryStatus,
 } from "@admin/components/features/entries/EntryForm/entry-address";
+import { useSingleViewHistory } from "@admin/components/features/entries/EntryForm/entry-view-history";
 import { EntryFormContent } from "@admin/components/features/entries/EntryForm/EntryFormContent";
 import {
   EntryFormContextProvider,
@@ -147,6 +148,7 @@ import {
   autosaveIntervalFrom,
 } from "@admin/components/features/versions/autosave-interval";
 import { DocumentHistoryContext } from "@admin/components/features/versions/document-history-context";
+import { useDocumentViewHistory } from "@admin/components/features/versions/document-view-history";
 import {
   historyEnabledFrom,
   historyRetentionFrom,
@@ -735,13 +737,28 @@ function SinglePanel({
 }
 
 /**
- * The panel as a document view's Details says it: without the link to the
- * Single's history, which opens beside the form's fields and has nowhere to
- * open in a view.
+ * The Single's panel as a document view's Details draws it: its History link
+ * opens the view's own History list, since the form's, beside the form's
+ * fields, has nowhere to open in a view. Without a History in the view, the
+ * panel offers no link.
  */
-function withoutHistoryLink(about: SinglePanelProps): SinglePanelProps {
+function SinglePanelInDetails({
+  about,
+  draw,
+}: {
+  about: SinglePanelProps;
+  draw: (about: SinglePanelProps) => React.ReactNode;
+}): React.ReactNode {
+  const history = useDocumentViewHistory();
   const { onOpenHistory: _opensOnTheForm, ...single } = about.single;
-  return { ...about, single };
+  return draw(
+    history?.offered === true
+      ? {
+          ...about,
+          single: { ...single, onOpenHistory: () => history.setOpen(true) },
+        }
+      : { ...about, single }
+  );
 }
 
 // ============================================================================
@@ -1157,6 +1174,18 @@ export function SingleForm({
     localized: schema.localized === true,
     ...(editingLanguage ? { language: editingLanguage } : {}),
     ...(editingLocale ? { locale: editingLocale } : {}),
+  });
+  // The Single's history as a document view places it, with its restore: the
+  // same History a collection entry's view offers, read at the Single's own
+  // address.
+  const viewHistory = useSingleViewHistory({
+    single: schema,
+    fields: schema.fields,
+    documentId: document.id ? String(document.id) : "",
+    editingLocale: editingLocale ?? null,
+    mayEdit,
+    writesRefused: removedFromCode,
+    document,
   });
   // The version's values are read over every declared field, the withheld
   // ones too: a drawn field's condition may name one of them.
@@ -2179,18 +2208,24 @@ export function SingleForm({
                         // bar to place.
                         <DocumentLanguagesScope button={languagesButton}>
                           <DocumentViewBody
-                            // With the form's own body, for the view to show.
+                            // With the form's own body and the Single's side
+                            // panel beside it, for the view to show, and the
+                            // Single's history for the view's own bar.
                             view={{
                               ...documentView,
                               details: field => (
                                 <PanelBesideDetails
-                                  panel={documentPanel(
-                                    withoutHistoryLink(singlePanel)
-                                  )}
+                                  panel={
+                                    <SinglePanelInDetails
+                                      about={singlePanel}
+                                      draw={documentPanel}
+                                    />
+                                  }
                                 >
                                   {fieldColumn(field)}
                                 </PanelBesideDetails>
                               ),
+                              history: viewHistory,
                             }}
                             target={{ singleSlug: schema.slug }}
                             form={form}

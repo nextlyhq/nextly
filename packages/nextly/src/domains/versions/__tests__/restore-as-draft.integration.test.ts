@@ -23,7 +23,9 @@ import {
 } from "../../../plugins/test-nextly";
 import {
   approve,
+  approveBanner,
   arrange,
+  bannerPart,
   bootApprovals,
   doc,
   handlerOf,
@@ -31,7 +33,9 @@ import {
   LATER,
   publishPage,
   releaseState,
+  saveBanner,
   storedPageStatus,
+  visibleBannerTitle,
 } from "../../workflows/__tests__/helpers/release-approval-harness";
 import {
   partOf,
@@ -106,6 +110,30 @@ async function history(
   return page.items;
 }
 
+/** The Banner Single's versions, newest first, as History lists them. */
+async function bannerHistory(t: TestNextly): Promise<
+  {
+    versionNo: number | null;
+    label: string | null;
+    sourceVersionNo: number | null;
+  }[]
+> {
+  const page = await t.nextly.versions.list({
+    single: "banner",
+    overrideAccess: true,
+  });
+  return page.items;
+}
+
+/** The Banner as its editor reads it: the working draft over what is published. */
+async function bannerDraft(t: TestNextly): Promise<Record<string, unknown>> {
+  return (await t.nextly.findSingle({
+    slug: "banner",
+    draft: true,
+    overrideAccess: true,
+  } as never)) as Record<string, unknown>;
+}
+
 /** How many releases exist, and how many members they hold. */
 async function releaseCounts(t: TestNextly): Promise<[number, number]> {
   const releases = await t.adapter.select(RELEASES_TABLE, {});
@@ -173,6 +201,75 @@ describe.each(getConfiguredTestDialects())(
       // Nothing is scheduled by the restore: the release that was there keeps
       // its one member, and is held because the restored draft is not
       // approved, so the version cannot go live without review.
+      expect(await releaseCounts(t)).toEqual(countsBefore);
+      expect(await hardCodes(t, releaseId)).toEqual(["NOT_APPROVED"]);
+      expect(await releaseState(t, releaseId)).toBe("blocked");
+    }, 120_000);
+
+    it("restores a Single the same way: the work in progress kept, the content the draft, and no approval, schedule or publication from the restore", async () => {
+      const t = await boot(dialect);
+      // Published as "Live", once approved, as the workflow asks.
+      const banner = await saveBanner(t, "Live");
+      await approveBanner(t, banner);
+      await t.nextly.updateSingle({
+        slug: "banner" as never,
+        data: { title: "Live", status: "published", _overwrite: true } as never,
+      });
+      // An older draft, then the work in progress.
+      await saveBanner(t, "Older draft");
+      const [older] = await bannerHistory(t);
+      await saveBanner(t, "Work in progress");
+      // The publish settled the review, so nothing is approved now.
+      expect(
+        (await stateOf(t, bannerPart(banner)))?.approval ?? null
+      ).toBeNull();
+      // A publish of the Banner, scheduled.
+      const { releaseId } = await arrange(
+        t,
+        [
+          {
+            scopeKind: "single",
+            scopeSlug: "banner",
+            entryId: banner,
+            action: "publish",
+          },
+        ],
+        LATER
+      );
+      const countsBefore = await releaseCounts(t);
+      const olderVersion = older?.versionNo ?? 0;
+
+      const restored = await t.nextly.versions.restore({
+        single: "banner",
+        versionNo: olderVersion,
+        overrideAccess: true,
+        _overwrite: true,
+      });
+      expect(restored.item.restoredFrom).toBe(olderVersion);
+
+      // The restored content is the draft...
+      expect(await bannerDraft(t)).toMatchObject({ title: "Older draft" });
+      // ...and the work in progress is a version, kept first.
+      const [newest, beforeRestore] = await bannerHistory(t);
+      expect(newest).toMatchObject({ sourceVersionNo: olderVersion });
+      expect(beforeRestore).toMatchObject({ label: BEFORE_RESTORE_LABEL });
+      const kept = await t.nextly.versions.get({
+        single: "banner",
+        versionNo: beforeRestore?.versionNo ?? 0,
+        overrideAccess: true,
+      });
+      expect(kept.snapshot).toMatchObject({ title: "Work in progress" });
+
+      // A visitor still reads what was published.
+      expect(await visibleBannerTitle(t)).toBe("Live");
+      // The restore approves nothing: the restored content goes through
+      // review like any other draft.
+      expect(
+        (await stateOf(t, bannerPart(banner)))?.approval ?? null
+      ).toBeNull();
+      // Nothing is scheduled by the restore, and the release that was there
+      // is held, since the restored draft is not what was approved, so it
+      // cannot go live unreviewed.
       expect(await releaseCounts(t)).toEqual(countsBefore);
       expect(await hardCodes(t, releaseId)).toEqual(["NOT_APPROVED"]);
       expect(await releaseState(t, releaseId)).toBe("blocked");

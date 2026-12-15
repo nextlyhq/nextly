@@ -113,6 +113,7 @@ vi.mock(
 );
 
 import { DocumentDetailsBody } from "@admin/components/features/entries/EntryForm/DocumentViewBody";
+import { useDocumentViewHistory } from "@admin/components/features/versions/document-view-history";
 
 import { SingleForm } from "../SingleForm";
 
@@ -552,7 +553,7 @@ describe("a Single's document panel in a document view's Details", () => {
 
   afterEach(() => clearRegistry());
 
-  it("says what the form's panel says beside the fields, without the link to its history", () => {
+  it("says what the form's panel says beside the fields, its History link opening the view's History", async () => {
     // The form's own panel first, which offers History.
     const form = render(
       <SingleForm
@@ -570,11 +571,15 @@ describe("a Single's document panel in a document view's Details", () => {
     expect(screen.getByRole("button", { name: "History" })).toBeVisible();
     form.unmount();
 
-    registerComponent(VIEW, () => (
-      <div data-testid="details">
-        <DocumentDetailsBody />
-      </div>
-    ));
+    registerComponent(VIEW, () => {
+      const history = useDocumentViewHistory();
+      return (
+        <div data-testid="details">
+          <p>{history?.open ? "History list open" : "History list closed"}</p>
+          <DocumentDetailsBody />
+        </div>
+      );
+    });
     window.history.replaceState(null, "", "/?view=details");
     render(
       <SingleForm
@@ -592,7 +597,12 @@ describe("a Single's document panel in a document view's Details", () => {
       name: "Document panel",
     });
     expect(sectionsIn(panel)).toEqual(onTheForm);
-    // History opens beside the form, which is not on screen here.
-    expect(within(panel).queryByRole("button", { name: "History" })).toBeNull();
+    // The form's History opens beside the form, which is not on screen
+    // here, so the link opens the view's own History list instead.
+    expect(screen.getByText("History list closed")).toBeInTheDocument();
+    await userEvent.click(
+      within(panel).getByRole("button", { name: "History" })
+    );
+    expect(await screen.findByText("History list open")).toBeInTheDocument();
   });
 });
