@@ -87,6 +87,10 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ["add", "edits the configuration, and loads it once edited"],
   ["plugins add", "edits the configuration, and loads it once edited"],
   [
+    "plugins update",
+    "reads the project's packages, then runs plugins add, which checks it",
+  ],
+  [
     "sites add",
     "the project's saved-sites file and the site's discovery document alone",
   ],
