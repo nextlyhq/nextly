@@ -41,6 +41,8 @@
 import { layoutRelationId } from "@nextlyhq/blocks-engine";
 import { NextlyError, type BeforeOperationHandler } from "@nextlyhq/plugin-sdk";
 
+import { workingCopyOf } from "../layout-removal/page-reference-guard";
+
 import {
   SETS_CARRY_OVER_CONTEXT_KEY,
   type SetsRetirementState,
@@ -85,6 +87,7 @@ interface RetirementContext {
 /** The parts of a hook context the refusals read. */
 interface HookParts {
   data?: unknown;
+  req?: { nextly?: unknown };
   /** The caller's own transaction, when the write runs inside one. */
   executor?: unknown;
   /** The page as stored before an update. */
@@ -159,11 +162,11 @@ function namesComponent(value: unknown): boolean {
 }
 
 /**
- * Whether `part` is chosen on its own: by the write, where it names a
- * component or None for the part, else (where the write sends neither of the
- * part's fields) by the page as stored. A part's own choice wins over the
- * switch and over a set. An empty component and None left off, as a create's
- * defaults send them, choose nothing.
+ * Whether `part` is chosen on its own, by the page as the write leaves it:
+ * each of the part's fields as the write sends it, else as the copy written
+ * to holds it. A component named, or None on, chooses the part, and wins over
+ * the switch and over a set, as the engine's rule has it. An empty component
+ * and None left off, as a create's defaults send them, choose nothing.
  */
 function choosesPart(
   part: "header" | "footer",
@@ -171,9 +174,9 @@ function choosesPart(
   stored: Readonly<Record<string, unknown>> | undefined
 ): boolean {
   const none = PAGE_PART_NONE_FIELDS[part];
-  if (namesComponent(data[part]) || data[none] === true) return true;
-  if (Object.hasOwn(data, part) || Object.hasOwn(data, none)) return false;
-  return namesComponent(stored?.[part]) || stored?.[none] === true;
+  const named = Object.hasOwn(data, part) ? data[part] : stored?.[part];
+  const off = Object.hasOwn(data, none) ? data[none] : stored?.[none];
+  return namesComponent(named) || off === true;
 }
 
 /** A read row, or rows, with the retired fields left out. */
@@ -230,7 +233,12 @@ export function registerSetsRetirement(args: {
       }
       if (isCarryOver(hook.context)) return undefined;
       if (!retirement.carried && !(await args.started())) return undefined;
-      const stored = hook.originalData;
+      // The copy the write lands on: a published page's working draft where
+      // it holds one, so its own part choices are the ones kept.
+      const stored =
+        hook.executor === undefined
+          ? await workingCopyOf(hook, pages)
+          : hook.originalData;
       const setId = layoutRelationId(sent.layout);
       const naming = setId !== null && sent.noHeaderFooter !== true;
       // Inside a caller's transaction the sets can't be read on their own

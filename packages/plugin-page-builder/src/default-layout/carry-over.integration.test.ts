@@ -580,6 +580,31 @@ describe.each(getConfiguredTestDialects())(
       expect(await drawn(t, "landing")).toEqual({ header: "", footer: "" });
     });
 
+    it("keeps the part a published page's working draft chose when a write sends the old switch", async () => {
+      const before = await siteBeforeTheUpgrade();
+      const t = await startOn(database!, "released");
+      // A status-less update of a published page is held as its working
+      // draft: here the draft names the Promo header, the live row nothing.
+      await t.nextly.update({
+        collection: PAGES_SLUG,
+        id: before.pages.home,
+        data: { header: before.ids.promoHeader, _overwrite: true },
+        overrideAccess: true,
+      });
+      await t.nextly.update({
+        collection: PAGES_SLUG,
+        id: before.pages.home,
+        data: { noHeaderFooter: true, _overwrite: true },
+        overrideAccess: true,
+      });
+
+      expect(await stored(t, before.pages.home, true)).toMatchObject({
+        header: before.ids.promoHeader,
+        noHeader: false,
+        noFooter: true,
+      });
+    });
+
     it("leaves the sets in place and every page drawn as before when a start's carry-over fails part way, says so, and finishes on the next start", async () => {
       const before = await siteBeforeTheUpgrade();
       const drawnBefore = await everyPageDrawn(before.t);
@@ -610,7 +635,9 @@ describe.each(getConfiguredTestDialects())(
             slug: "late",
             content: { formatVersion: 1, kind: "page", nodes: [] },
             layout: before.sets.promo,
-            status: "published",
+            // A draft, so no list of the site's pages the starter footer
+            // draws changes under the pages compared below.
+            status: "draft",
           },
           overrideAccess: true,
         })

@@ -129,6 +129,15 @@ describe("withoutRetiredPageFields", () => {
     ).toStrictEqual({ header: "h-promo", noHeader: false });
   });
 
+  it("keeps a part the copy written to names over a switch sent with None left off", () => {
+    expect(
+      withoutRetiredPageFields(
+        { noHeaderFooter: true, noHeader: false },
+        { header: "h-own", noHeader: false }
+      )
+    ).toStrictEqual({ noHeader: false, noFooter: true });
+  });
+
   it("drops a switch that is off without choosing anything", () => {
     expect(
       withoutRetiredPageFields({ noHeaderFooter: false, layout: null })
