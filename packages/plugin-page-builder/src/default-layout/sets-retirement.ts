@@ -38,12 +38,14 @@
  *
  * @module default-layout/sets-retirement
  */
+import { layoutRelationId } from "@nextlyhq/blocks-engine";
 import { NextlyError, type BeforeOperationHandler } from "@nextlyhq/plugin-sdk";
 
 import {
   SETS_CARRY_OVER_CONTEXT_KEY,
   type SetsRetirementState,
 } from "./carry-over";
+import type { CarriedParts } from "./carry-over-rule";
 import { PAGE_PART_NONE_FIELDS } from "./part-fields";
 
 /**
@@ -57,6 +59,10 @@ const SETS_READ_CONTEXT_KEY = "pageBuilder.setsRead";
 export const SETS_READ_CONTEXT: Readonly<Record<string, true>> = {
   [SETS_READ_CONTEXT_KEY]: true,
 };
+
+/** What a write naming a set inside a batch is told. */
+const SET_RETIRED_MESSAGE =
+  "A page no longer names a header & footer. Choose its header and its footer instead.";
 
 /** The page fields the sets were chosen with, retired with them. */
 const RETIRED_PAGE_FIELDS = ["layout", "noHeaderFooter"] as const;
@@ -79,6 +85,8 @@ interface RetirementContext {
 /** The parts of a hook context the refusals read. */
 interface HookParts {
   data?: unknown;
+  /** The caller's own transaction, when the write runs inside one. */
+  executor?: unknown;
   /** The page as stored before an update. */
   originalData?: unknown;
   context?: Record<string, unknown>;
@@ -123,17 +131,23 @@ export function refusesSetsOperation(
  */
 export function withoutRetiredPageFields(
   data: Readonly<Record<string, unknown>>,
-  stored?: Readonly<Record<string, unknown>>
+  stored?: Readonly<Record<string, unknown>>,
+  fromSet?: CarriedParts | null
 ): Record<string, unknown> | undefined {
   if (!RETIRED_PAGE_FIELDS.some(field => Object.hasOwn(data, field))) {
     return undefined;
   }
   const next: Record<string, unknown> = { ...data };
   for (const field of RETIRED_PAGE_FIELDS) delete next[field];
-  if (data.noHeaderFooter !== true) return next;
   for (const part of ["header", "footer"] as const) {
-    if (!choosesPart(part, data, stored)) {
-      next[PAGE_PART_NONE_FIELDS[part]] = true;
+    if (choosesPart(part, data, stored)) continue;
+    const none = PAGE_PART_NONE_FIELDS[part];
+    if (data.noHeaderFooter === true) {
+      next[none] = true;
+    } else if (fromSet !== undefined && fromSet !== null) {
+      // The part the named set draws, as the carry-over would store it.
+      next[part] = fromSet[part];
+      next[none] = part === "header" ? fromSet.noHeader : fromSet.noFooter;
     }
   }
   return next;
@@ -145,9 +159,11 @@ function namesComponent(value: unknown): boolean {
 }
 
 /**
- * Whether `part` is chosen on its own: by the write, where it sends the
- * part's fields, else by the page as stored. A part's own choice wins over
- * the switch.
+ * Whether `part` is chosen on its own: by the write, where it names a
+ * component or None for the part, else (where the write sends neither of the
+ * part's fields) by the page as stored. A part's own choice wins over the
+ * switch and over a set. An empty component and None left off, as a create's
+ * defaults send them, choose nothing.
  */
 function choosesPart(
   part: "header" | "footer",
@@ -155,8 +171,8 @@ function choosesPart(
   stored: Readonly<Record<string, unknown>> | undefined
 ): boolean {
   const none = PAGE_PART_NONE_FIELDS[part];
-  if (Object.hasOwn(data, none)) return true;
-  if (Object.hasOwn(data, part)) return namesComponent(data[part]);
+  if (namesComponent(data[part]) || data[none] === true) return true;
+  if (Object.hasOwn(data, part) || Object.hasOwn(data, none)) return false;
   return namesComponent(stored?.[part]) || stored?.[none] === true;
 }
 
@@ -181,6 +197,10 @@ export function registerSetsRetirement(args: {
   readonly layouts: string;
   readonly pages: string;
   readonly retirement: SetsRetirementState;
+  /** Whether the carry-over has started on this site: its record is there. */
+  readonly started: () => Promise<boolean>;
+  /** What a write naming a set keeps for each part, by the shared rule. */
+  readonly partsForSet: (setId: string) => Promise<CarriedParts>;
 }): void {
   const { ctx, layouts, pages, retirement } = args;
   ctx.hooks.onBeforeOperation(layouts, call => {
@@ -195,19 +215,45 @@ export function registerSetsRetirement(args: {
     }
   });
   // Before validation, so the field's own checks never judge a set the
-  // write no longer stores.
+  // write no longer stores. From the carry-over's first pass, not only once
+  // it is done: a set named while pages are walked would otherwise reach a
+  // page (or its draft) the walk has already passed, and be lost with the
+  // sets. Asked of the record only for a write that sends a set or the switch.
   for (const phase of ["beforeCreate", "beforeUpdate"] as const) {
-    ctx.hooks.on(phase, pages, raw => {
+    ctx.hooks.on(phase, pages, async raw => {
       const hook = raw as HookParts;
-      if (!retirement.carried || isCarryOver(hook.context)) return undefined;
       const data = hook.data;
       if (typeof data !== "object" || data === null) return undefined;
+      const sent = data as Record<string, unknown>;
+      if (!RETIRED_PAGE_FIELDS.some(field => Object.hasOwn(sent, field))) {
+        return undefined;
+      }
+      if (isCarryOver(hook.context)) return undefined;
+      if (!retirement.carried && !(await args.started())) return undefined;
       const stored = hook.originalData;
+      const setId = layoutRelationId(sent.layout);
+      const naming = setId !== null && sent.noHeaderFooter !== true;
+      // Inside a caller's transaction the sets can't be read on their own
+      // connection, so a write naming one there is refused rather than
+      // stored without its parts.
+      if (naming && hook.executor !== undefined) {
+        throw NextlyError.validation({
+          errors: [
+            {
+              path: "layout",
+              code: "INVALID",
+              message: SET_RETIRED_MESSAGE,
+            },
+          ],
+        });
+      }
+      const fromSet = naming ? await args.partsForSet(setId) : null;
       return withoutRetiredPageFields(
-        data as Record<string, unknown>,
+        sent,
         typeof stored === "object" && stored !== null
           ? (stored as Record<string, unknown>)
-          : undefined
+          : undefined,
+        fromSet
       );
     });
   }

@@ -89,9 +89,10 @@ describe("withoutRetiredPageFields", () => {
     expect(
       withoutRetiredPageFields({ noHeaderFooter: true, header: "h-own" })
     ).toStrictEqual({ header: "h-own", noFooter: true });
+    // None left off, as a create's defaults send it, chooses nothing.
     expect(
       withoutRetiredPageFields({ noHeaderFooter: true, noHeader: false })
-    ).toStrictEqual({ noHeader: false, noFooter: true });
+    ).toStrictEqual({ noHeader: true, noFooter: true });
   });
 
   it("keeps a part the page already chose itself over the switch a write sends", () => {
@@ -101,6 +102,31 @@ describe("withoutRetiredPageFields", () => {
         { header: "h-own", noHeader: false, footer: null, noFooter: false }
       )
     ).toStrictEqual({ noFooter: true });
+  });
+
+  it("stores the parts a named set draws, for each part the write and the page leave", () => {
+    const promo = {
+      header: "h-promo",
+      noHeader: false,
+      footer: null,
+      noFooter: false,
+    };
+    expect(
+      withoutRetiredPageFields({ layout: "set-promo" }, {}, promo)
+    ).toStrictEqual({
+      header: "h-promo",
+      noHeader: false,
+      footer: null,
+      noFooter: false,
+    });
+    // The page's own footer choice stays its own.
+    expect(
+      withoutRetiredPageFields(
+        { layout: "set-promo" },
+        { noFooter: true },
+        promo
+      )
+    ).toStrictEqual({ header: "h-promo", noHeader: false });
   });
 
   it("drops a switch that is off without choosing anything", () => {

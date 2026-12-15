@@ -27,7 +27,11 @@ import type { ComponentStore } from "../library-route";
 import { storeIsOwn } from "../plugin-definition/options";
 import type { SiteHeaderFooter } from "../site-header-footer";
 
-import { carryOverMark, type CarryOverParts } from "./carry-over";
+import {
+  carriedPartsForSet,
+  carryOverMark,
+  type CarryOverParts,
+} from "./carry-over";
 import { registerDefaultLayoutGuard } from "./default-layout-guard";
 import { emptySeedMark, type EmptySeedParts } from "./empty-seed";
 import { registerEmptySeedWriteHook } from "./empty-seed-write";
@@ -145,6 +149,17 @@ export function installDefaultLayout(
     layouts: setup.slugs.layouts,
     pages: setup.pagesSlug,
     retirement: setup.carryOver.retirement,
+    started: async () => (await setup.carryOver.mark.read()) !== null,
+    partsForSet: async setId => {
+      const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+      return carriedPartsForSet(
+        {
+          nextly: await getCachedNextly(),
+          slugs: { ...setup.slugs, components: setup.carryOver.components },
+        },
+        setId
+      );
+    },
   });
   registerLayoutRemovalGuard({
     ctx,

@@ -600,6 +600,28 @@ describe.each(getConfiguredTestDialects())(
       expect(sets.items.length).toBe(4);
       // Still offered: the carry-over did not finish.
       expect(await collectionStatus(t, reader)).toBe(200);
+      // A page put on a set while the carry-over runs keeps the parts the
+      // set draws, so the walk it may have passed loses nothing.
+      const late = idOf(
+        await t.nextly.create({
+          collection: PAGES_SLUG,
+          data: {
+            title: "late",
+            slug: "late",
+            content: { formatVersion: 1, kind: "page", nodes: [] },
+            layout: before.sets.promo,
+            status: "published",
+          },
+          overrideAccess: true,
+        })
+      );
+      expect(await stored(t, late)).toMatchObject({
+        layout: null,
+        header: before.ids.promoHeader,
+        noHeader: false,
+        footer: null,
+        noFooter: false,
+      });
 
       probe.failRemoval = false;
       warnings = [];

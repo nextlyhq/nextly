@@ -356,7 +356,7 @@ async function anyPageNamesASet(deps: CarryOverDeps): Promise<boolean> {
 
 /** Every set published now, by id, with the regions it fills. */
 async function publishedSets(
-  deps: CarryOverDeps
+  deps: Pick<CarryOverDeps, "nextly" | "slugs">
 ): Promise<ReadonlyMap<string, readonly LayoutRegion[]>> {
   const found = new Map<string, readonly LayoutRegion[]>();
   await walkById(
@@ -380,6 +380,28 @@ async function publishedSets(
   return found;
 }
 
+/**
+ * What a page write naming set `setId` keeps for each part, by the shared
+ * rule, once the carry-over has started: so a write made while it runs, or
+ * after, stores the part choices the set would have drawn rather than a set
+ * the carry-over may already have walked past. A set that is not published,
+ * or gone, gives the site default for both parts.
+ */
+export async function carriedPartsForSet(
+  deps: Pick<CarryOverDeps, "nextly" | "slugs">,
+  setId: string
+): Promise<CarriedParts> {
+  const sets = await publishedSets(deps);
+  const settings = await readLayoutSettings(deps.nextly, deps.slugs);
+  const site = await siteOf(deps, settings, sets);
+  const regions = sets.get(setId);
+  return carriedPageParts(
+    {},
+    regions === undefined ? null : { set: { id: setId, regions } },
+    site
+  );
+}
+
 /** What every page is carried over against, read once per pass. */
 interface CarryWorld {
   /** Every set published now, with the regions it fills. */
@@ -393,7 +415,7 @@ interface CarryWorld {
  * which components its own choices name are published.
  */
 async function siteOf(
-  deps: CarryOverDeps,
+  deps: Pick<CarryOverDeps, "nextly" | "slugs">,
   settings: LayoutSettings,
   sets: ReadonlyMap<string, readonly LayoutRegion[]>
 ): Promise<PartsSite> {
