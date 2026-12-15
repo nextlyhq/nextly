@@ -494,6 +494,13 @@ describe("Settings in the builder", () => {
     expect(layer?.contains(item)).toBe(true);
     // Beside the dialog, not inside it: the layer's own place is above it.
     expect(screen.getByRole("dialog").contains(layer)).toBe(false);
+    // Escape closes the menu and hands focus back to its button, inside
+    // the dialog, which stays open.
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
+    const button = screen.getByRole("button", { name: "Add font" });
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    expect(screen.getByRole("dialog").contains(button)).toBe(true);
   });
 
   it("opens on the tab it is asked for", () => {
