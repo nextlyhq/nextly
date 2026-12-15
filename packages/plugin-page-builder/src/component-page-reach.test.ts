@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   componentPageReach,
+  readOnceEach,
   readPageLayoutRows,
   type PageLayoutRow,
   type PageReachSources,
@@ -510,5 +511,43 @@ describe("the pages drawing a component as their header or footer", () => {
       documents: 2,
       complete: false,
     });
+  });
+});
+
+describe("counting several components in one request", () => {
+  it("reads the site's Layouts and settings once for all of them, and counts each as on its own", async () => {
+    const reads = { layouts: 0, defaultLayout: 0, siteParts: 0 };
+    const base = sources({
+      siteParts: { defaultHeader: "site-header" },
+      pages: [
+        { id: "home", layout: null, noHeaderFooter: null },
+        { id: "black-friday", layout: null, noHeaderFooter: null, header: "promo" },
+      ],
+    });
+    const counted: PageReachSources = {
+      ...base,
+      publishedLayouts: () => {
+        reads.layouts += 1;
+        return base.publishedLayouts();
+      },
+      defaultLayout: () => {
+        reads.defaultLayout += 1;
+        return base.defaultLayout();
+      },
+      siteParts: () => {
+        reads.siteParts += 1;
+        return base.siteParts();
+      },
+    };
+    const shared = readOnceEach(counted);
+    await expect(componentPageReach("site-header", shared)).resolves.toEqual({
+      documents: 1,
+      complete: true,
+    });
+    await expect(componentPageReach("promo", shared)).resolves.toEqual({
+      documents: 1,
+      complete: true,
+    });
+    expect(reads).toEqual({ layouts: 1, defaultLayout: 1, siteParts: 1 });
   });
 });

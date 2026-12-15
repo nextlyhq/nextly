@@ -120,7 +120,9 @@ describe("the Fonts page", () => {
       screen.getByRole("heading", { name: "Fonts", level: 1 })
     ).toBeTruthy();
     const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(trail.textContent).toBe("DashboardPage BuilderFonts");
+    // The admin's trail, starting at the plugin as its lists' and
+    // documents' trails do.
+    expect(trail.textContent).toBe("Page BuilderFonts");
     // One region, the screen, named by the page's own heading: no second
     // title and no way back, which a page of its own has no use for.
     const region = screen.getByRole("region", { name: "Fonts" });

@@ -138,16 +138,26 @@ export const DELETE_COMPONENT_REPLACEMENT_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#DeleteComponentReplacement";
 
 /**
- * The mark each row of a linked library's admin list carries (Components,
- * Header & footer, Collection templates), in its "Reuse" column. Declared
- * here for the same reason.
+ * The "Used on" cell of each row of the Components list: how many pages use
+ * the component. Declared here for the same reason.
  */
-export const LINKED_MARK_CELL_COMPONENT =
-  "@nextlyhq/plugin-page-builder/admin#LinkedMarkCell";
+export const COMPONENT_USED_ON_CELL_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#ComponentUsedOnCell";
 
-/** The mark each row of the Saved sections list carries, the same way. */
-export const COPY_MARK_CELL_COMPONENT =
-  "@nextlyhq/plugin-page-builder/admin#CopyMarkCell";
+/**
+ * The "Used on" cell of each row of the Collection templates list: how many
+ * entries the template draws, the same way.
+ */
+export const TEMPLATE_USED_ON_CELL_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#TemplateUsedOnCell";
+
+/**
+ * "New ▾" beside the Components list's title, in place of its New button:
+ * New component, New header and New footer. Declared here for the same
+ * reason.
+ */
+export const NEW_COMPONENT_MENU_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#NewComponentMenu";
 
 /**
  * The tabs above the Components list, All, Headers, Footers and Other, each

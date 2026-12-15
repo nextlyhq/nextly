@@ -84,6 +84,9 @@ vi.mock("@admin/hooks/queries", () => ({
   useBulkUpdateEntries: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("@admin/hooks/queries/useCollections", () => ({
+  // The sidebar's collections read, which the list's trail follows.
+  useCollections: () => ({ data: undefined }),
+  NAV_COLLECTIONS_PARAMS: {},
   useEveryNavCollection: () => ({ data: undefined }),
   useCollection: () => ({
     data: {
