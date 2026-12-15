@@ -10,6 +10,7 @@ import {
   type ComponentProps,
   type ForwardRefExoticComponent,
   type PropsWithoutRef,
+  type ReactNode,
   type RefAttributes,
   type JSX,
 } from "react";
@@ -189,15 +190,32 @@ function unhidePageAroundPicker(
   }
 }
 
+/** The list's own props: Radix's, and an optional footer. */
+type SelectContentProps = ComponentProps<typeof SelectPrimitive.Content> & {
+  /**
+   * Items kept in view however long the list is: drawn after the part that
+   * scrolls, outside it, on a line of their own. For an item a person must
+   * always reach without scrolling, such as a "Custom…" that turns the
+   * picker into a field. They are still the list's options: the pointer,
+   * the arrow keys, Home and End and a screen reader reach them after the
+   * rest. Optional; without it the list is drawn as it always was.
+   */
+  footer?: ReactNode;
+};
+
 /** @public */
 function SelectContent({
   className,
   children,
   position = "popper",
+  footer,
   ref,
   ...props
-}: ComponentProps<typeof SelectPrimitive.Content>): JSX.Element {
+}: SelectContentProps): JSX.Element {
   const portalContainer = usePortalContainer();
+  // A footer only where there is one to draw: `null` or `false` from a
+  // condition draws the list as it always was.
+  const hasFooter = footer !== undefined && footer !== null && footer !== false;
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   // What the page had hidden when the picker opened. The picker's element
   // lands in a commit whose layout effects all run before its passive ones,
@@ -271,19 +289,36 @@ function SelectContent({
         position={position}
         {...props}
       >
-        <SelectScrollUpButton />
+        {/* With a footer, the list shows a thin scrollbar of its own rather
+            than the arrows drawn over its ends, which would cover the
+            footer kept at its foot. */}
+        {hasFooter ? null : <SelectScrollUpButton />}
         <SelectPrimitive.Viewport
           // Room at each end for the scroll arrows drawn over it, so a row
-          // the keyboard moves to stops clear of them, never under one.
+          // the keyboard moves to stops clear of them, never under one; with
+          // a footer, room at the foot for the footer instead.
           className={cn(
             "p-1 scroll-py-7",
             position === "popper" &&
-              "h-(--radix-select-trigger-height) w-full min-w-(--radix-select-trigger-width) scroll-my-1"
+              "h-(--radix-select-trigger-height) w-full min-w-(--radix-select-trigger-width) scroll-my-1",
+            hasFooter && "scroll-pb-14 [scrollbar-width:thin]!"
           )}
         >
           {children}
+          {hasFooter ? (
+            // Inside the viewport, after every row, so the items keep their
+            // order for the arrow keys, Home, End and a screen reader (the
+            // list orders its items by where they sit in the viewport); held
+            // at the viewport's foot while the rows scroll under it.
+            <div
+              data-slot="select-footer"
+              className="sticky -bottom-1 -mx-1 -mb-1 mt-1 border-t border-border bg-popover p-1"
+            >
+              {footer}
+            </div>
+          ) : null}
         </SelectPrimitive.Viewport>
-        <SelectScrollDownButton />
+        {hasFooter ? null : <SelectScrollDownButton />}
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
   );

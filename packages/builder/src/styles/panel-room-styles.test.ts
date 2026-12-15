@@ -103,25 +103,38 @@ describe("the minimum and maximum of a dimension", () => {
   });
 });
 
-describe("a shortcut's choices beside its label", () => {
+describe("a shortcut's choices under its label", () => {
+  // A Button's or an Icon's Size: Small, Medium, Large, and Custom while
+  // the values are none of them. Four whole words are too wide beside a
+  // label in a narrow panel, so the row is labelled above at every width
+  // rather than moving its choices under the label only where they don't
+  // fit: a row keeps its type whatever the panel's width.
   const ROW =
     ".nx-style-inspector .nx-inspector__field.nx-inspector__field--choices";
 
-  it("move under the label where they don't fit beside it", () => {
+  it("is a row labelled above, with no wrap that depends on the width", () => {
     const row = ruleBody(ROW);
-    expect(row).toContain("display: flex");
-    expect(row).toContain("flex-wrap: wrap");
+    expect(row).toContain("grid-template-columns: minmax(0, 1fr) 1.5rem");
+    expect(row).not.toContain("flex-wrap");
+    expect(row).not.toContain("display: flex");
   });
 
-  it("never cut the label to make room, and keep it to the label column", () => {
+  it("puts the label on its own line across the row", () => {
     const label = ruleBody(`${ROW} > .nx-inspector__field-name`);
-    expect(label).toContain("flex: 1000 0 auto");
-    expect(label).toContain("max-inline-size: 7.5rem");
+    expect(label).toContain("grid-column: 1 / -1");
+    expect(label).toContain("grid-row: 1");
   });
 
-  it("keep each choice's words whole, and end where a reset's slot begins", () => {
+  it("puts the choices under it, ending where a reset's slot begins", () => {
     const choices = ruleBody(`${ROW} > .nx-segment`);
-    expect(choices).toContain("flex: 1 0 auto");
-    expect(choices).toContain("margin-inline-end: 2rem");
+    expect(choices).toContain("grid-column: 1");
+    expect(choices).toContain("grid-row: 2");
+  });
+
+  it("keeps four whole words in the row at the panel's narrowest", () => {
+    // A narrower pad than other choices', so Small, Medium, Large and
+    // Custom fit the narrowest panel's row, scrollbar and all.
+    const option = ruleBody(`${ROW} .nx-segment__option`);
+    expect(option).toContain("padding-inline: 0.25rem");
   });
 });

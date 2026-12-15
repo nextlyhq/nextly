@@ -277,6 +277,35 @@ function superAdminLapsesAt(caller: {
 }
 
 /**
+ * When a key caller's super-admin authority lapses, as a wall-clock time
+ * (epoch ms): the bound a scope made from it now would hold the authority
+ * to, counted by {@link superAdminLapsesAt}, for a caller kept past this
+ * process. A standing's stamp is this process's monotonic clock, which means
+ * nothing in another, so a caller kept for later carries this instead: a
+ * scope made from a caller whose `keyHoldsSuperAdminUntil` is this time can
+ * never hold the authority past it.
+ *
+ * `undefined` where the caller holds none, where its bound has passed, where
+ * it carries no stamp of when its standing was asked (a role expiry alone
+ * would give a fresh lifetime at every ask: no stamp is no authority), and
+ * where that stamp is later than this process's clock reads, as one taken by
+ * another process may be.
+ */
+export function keyAuthorityLapsesAtWallClock(
+  caller: Parameters<typeof superAdminLapsesAt>[0] & {
+    keyHoldsSuperAdmin?: boolean;
+  }
+): number | undefined {
+  if (caller.keyHoldsSuperAdmin !== true) return undefined;
+  const asked = caller.keyStandingAskedAt;
+  if (asked === undefined) return undefined;
+  const now = performance.now();
+  if (asked > now) return undefined;
+  const lapsesAt = superAdminLapsesAt(caller);
+  return lapsesAt === undefined ? undefined : Date.now() + (lapsesAt - now);
+}
+
+/**
  * Whether an authenticated key caller carries its maker's super-admin
  * authority now: the answer a scope made from it would give, bounds
  * included. A door that has the caller rather than a scope asks this, so it

@@ -480,6 +480,7 @@ export function describeAITasksBoot(dialect: TestDialect): void {
             content: collections,
             person: owner,
             scope: null,
+            claims: null,
           });
           const read = await asOwner.content.listEntries("aitasknotes");
           expect(read.data).toHaveLength(1);
@@ -489,6 +490,7 @@ export function describeAITasksBoot(dialect: TestDialect): void {
             content: collections,
             person: owner,
             scope: key,
+            claims: null,
           });
           for (const attempt of [
             () => asKey.content.listEntries("aitasknotes"),
