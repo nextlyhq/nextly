@@ -14,7 +14,7 @@ import { block, canvasRoot, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
 import { createEntry } from "./support/runtime-collection";
-import { fileAccount, test } from "./support/test";
+import { fileAccount, includingHidden, test } from "./support/test";
 
 const RUN = Date.now().toString(36);
 const TITLE = `View only ${RUN}`;
@@ -166,9 +166,9 @@ test.describe("a page someone may only read", () => {
         .first()
     ).toBeVisible();
     // The components it places are read, so no note warns of any missing.
-    await expect(page.getByText(/components could not be loaded/)).toHaveCount(
-      0
-    );
+    await expect(
+      includingHidden(page).getByText(/components could not be loaded/)
+    ).toHaveCount(0);
     // The bottom bar names only what works: no typing, no command search.
     await expect(
       page.getByText("Click a block to select it", { exact: true })
@@ -199,7 +199,11 @@ test.describe("a page someone may only read", () => {
         ),
       ].filter(element => {
         const own = element.getBoundingClientRect();
-        return own.width > 0 && own.height > 0;
+        // A tool a tight bar sets aside keeps its box, out of sight.
+        const setAside =
+          element.closest("[data-topbar-tight]") !== null &&
+          getComputedStyle(element).visibility === "hidden";
+        return own.width > 0 && own.height > 0 && !setAside;
       });
       const found: string[] = [];
       parts.forEach((one, index) => {
