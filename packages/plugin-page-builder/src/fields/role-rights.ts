@@ -26,6 +26,8 @@ import {
   type PluginPermission,
 } from "@nextlyhq/plugin-sdk";
 
+import { SITE_STYLE_SLUG } from "../site-style-slug";
+
 import { BLOCKS_TYPE } from "./blocks-type";
 
 /** One switch: its permission, and how the role editor and a refusal name it. */
@@ -121,6 +123,16 @@ const HELD_BY_EDITORS: readonly PermissionHolding[] = [
 ];
 
 /**
+ * And the design switch, to each role that may change the site's design
+ * (`update-site-style`), which needs it beside that permission from now on.
+ * The Single's slug as the plugin declares it: a host that renames the Single
+ * grants it to the holders of the renamed one by hand.
+ */
+const HELD_BY_DESIGNERS: readonly PermissionHolding[] = [
+  { action: "update", resource: SITE_STYLE_SLUG },
+];
+
+/**
  * The switches as the plugin declares them. Admin, Editor and Author hold
  * them as presets do, re-applied at every seeding; Viewer none. None is
  * named `manage` or `publish`, which an Author never takes.
@@ -134,7 +146,10 @@ export const ROLE_RIGHT_DECLARATIONS: readonly PluginPermission[] =
     group: ROLE_RIGHTS_GROUP,
     ...(right.danger === true ? { danger: true } : {}),
     presets: ["admin", "editor", "author"],
-    grantOnCreationToHoldersOf: HELD_BY_EDITORS,
+    grantOnCreationToHoldersOf:
+      right === ROLE_RIGHTS.designSystem
+        ? [...HELD_BY_EDITORS, ...HELD_BY_DESIGNERS]
+        : HELD_BY_EDITORS,
   }));
 
 /** The permission slug of a switch, as a role holds it (`edit-page-builder-layout`). */

@@ -27,12 +27,11 @@ import {
   withSessionCacheHeaders,
 } from "../../api/response-shapes";
 import { currentRequestCaller } from "../../auth/caller-scope";
-import type { NextlyServiceConfig } from "../../di/register";
 import { getService } from "../../di/service-access";
 import type { SecurityActor } from "../../domains/auth/services/api-key-service";
 import { withTurnsOnWith } from "../../domains/auth/services/permission-turns-on-with";
 import { NextlyError } from "../../errors/nextly-error";
-import { getHandlerConfig } from "../../route-handler/handler-config";
+import { bootedPlugins } from "../../route-handler/handler-config";
 import type { ServiceContainer } from "../../services";
 import { toPaginationMeta } from "../helpers/service-envelope";
 import {
@@ -322,7 +321,8 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
       // With the permissions each one turns on with, so the role editor can
       // give a role made the usual way what an upgrade gave existing ones.
       const items = await withTurnsOnWith(result.data, {
-        plugins: registeredPlugins(),
+        // As the running runtime booted them, with the route config or without.
+        plugins: bootedPlugins(),
         schemas: async () => ({
           entities: [
             ...(await getService(
@@ -751,17 +751,4 @@ export function dispatchRbac(
   const handler = RBAC_METHODS[method];
   if (!handler) throw new Error(`Unknown method: ${method}`);
   return handler.execute(services, params, body);
-}
-
-/**
- * The plugins as registered, whose permission declarations name holders: the
- * registered service config's, or the route's booted config where services
- * hold none.
- */
-function registeredPlugins(): NextlyServiceConfig["plugins"] {
-  try {
-    return getService("config").plugins ?? getHandlerConfig()?.plugins;
-  } catch {
-    return getHandlerConfig()?.plugins;
-  }
 }

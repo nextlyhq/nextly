@@ -75,6 +75,7 @@ import {
   type SectionCheck,
   type SectionPolicy,
 } from "./site-style-record";
+import { SITE_STYLE_SLUG } from "./site-style-slug";
 import { siteTextReasons } from "./site-text-uses";
 import { readStoredJson, sameStoredValue } from "./stored-json";
 import {
@@ -85,7 +86,7 @@ import {
 import { newUndefinedIds } from "./undefined-references";
 
 /** The single the stored tier lives in. One document per site, by design. */
-export const SITE_STYLE_SLUG = "site-style";
+export { SITE_STYLE_SLUG };
 
 /**
  * A field `validate` that fails closed over one section checker.

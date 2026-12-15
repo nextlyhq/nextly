@@ -50,6 +50,10 @@ import {
   roleRightRefusal,
   type RoleRightName,
 } from "./role-rights";
+import { rowStoredForms } from "./row-stored-forms";
+
+/** The field judged, with the write's top-level payload (a row's id among it). */
+type JudgedWrite = JudgedField & { readonly data?: Record<string, unknown> };
 
 /** The most library documents one write reads to vouch for its new blocks. */
 const MAX_LIBRARY_READ = 20;
@@ -144,7 +148,7 @@ function rightsFor(kinds: ReadonlySet<PageEditKind>): RoleRightName[] {
  */
 async function kindsOfChange(
   value: unknown,
-  args: JudgedField,
+  args: JudgedWrite,
   stored: () => Promise<StoredForms>,
   deps: RoleRightsJudgeDeps
 ): Promise<Set<PageEditKind>[]> {
@@ -154,7 +158,10 @@ async function kindsOfChange(
   // or sent, at an older version is compared as the editor saves it.
   const sent = emptied ? null : asDocument(value);
   const written = sent === null ? null : upgrade(sent);
-  const forms = await stored();
+  // A field in a repeater's row has no stored form core's read can name; it
+  // is read from the entry instead, so an unchanged row asks nothing.
+  const asked = await stored();
+  const forms = asked.readable ? asked : await rowStoredForms(args);
   const baselines = forms.readable ? forms.forms.map(upgrade) : [];
   // Emptying a page that can't be read is a removal of whatever it held.
   if (written === null && !forms.readable) return [new Set(["structure"])];
@@ -198,7 +205,7 @@ async function kindsOfChange(
  */
 export async function roleRightIssues(
   value: unknown,
-  args: JudgedField,
+  args: JudgedWrite,
   label: string,
   stored: () => Promise<StoredForms>,
   deps: RoleRightsJudgeDeps

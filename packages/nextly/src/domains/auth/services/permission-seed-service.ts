@@ -722,12 +722,13 @@ export class PermissionSeedService extends BaseService {
     perm: CreationGrantedPermission,
     sources: readonly HeldPermission[]
   ): Promise<{ id: string; created: boolean }> {
-    const existing = await (
-      this.db as RBACDatabaseInstance
-    ).query.permissions.findFirst({
-      where: { action: perm.action, resource: perm.resource },
-      columns: { id: true },
-    });
+    // Matched as every ensure matches a permission, without regard to case,
+    // so a declaration spelled differently from its row finds that row.
+    const existing = await this.permissionService.permissionIdIn(
+      this.db,
+      perm.action,
+      perm.resource
+    );
     const ensureExisting = () =>
       this.permissionService.ensurePermission(
         perm.action,
@@ -779,20 +780,17 @@ export class PermissionSeedService extends BaseService {
         await tx.insert(permissions).values(row);
         const granted = new Set<string>();
         for (const source of sources) {
-          const held = await tx
-            .select({ id: permissions.id })
-            .from(permissions)
-            .where(
-              and(
-                eq(permissions.action, source.action),
-                eq(permissions.resource, source.resource)
-              )
-            );
-          if (held.length === 0) continue;
+          // The same identity, read on the creating transaction.
+          const heldId = await this.permissionService.permissionIdIn(
+            tx,
+            source.action,
+            source.resource
+          );
+          if (heldId === null) continue;
           const holders = await tx
             .select({ roleId: rolePermissions.roleId })
             .from(rolePermissions)
-            .where(eq(rolePermissions.permissionId, String(held[0].id)));
+            .where(eq(rolePermissions.permissionId, heldId));
           for (const { roleId } of holders) {
             const role = String(roleId);
             if (granted.has(role)) continue;

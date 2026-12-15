@@ -183,21 +183,50 @@ function placements(nodes: readonly BlockNode[]): Map<string, Placed> {
 }
 
 /**
- * A node as it reads apart from the ids it and its children carry, and the
- * copy record: two blocks equal by it are one block placed twice.
+ * A node as it reads apart from the ids it and the blocks in its slots carry,
+ * and their copy records: two blocks equal by it are one block placed twice.
+ * Only a block's own `id` and `origin` are set aside; a prop, an attribute or
+ * anything else named the same is compared like any other value. Keys are
+ * compared in any order, as a database's JSON column may reorder them.
  */
 function copyKey(node: unknown): string {
-  const strip = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(strip);
-    if (!isPlainRecord(value)) return value;
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      if (key === "id" || key === "origin") continue;
-      out[key] = strip(value[key]);
-    }
-    return out;
-  };
-  return JSON.stringify(strip(node));
+  return JSON.stringify(nodeCanonical(node));
+}
+
+/** A block, its own identity set aside, its slots' blocks the same way. */
+function nodeCanonical(node: unknown): unknown {
+  if (!isPlainRecord(node)) return canonical(node);
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(node).sort()) {
+    if (key === "id" || key === "origin") continue;
+    const value = node[key];
+    out[key] =
+      key === "slots" && isPlainRecord(value)
+        ? Object.fromEntries(
+            Object.keys(value)
+              .sort()
+              .map(slot => {
+                const children = value[slot];
+                return [
+                  slot,
+                  Array.isArray(children)
+                    ? children.map(nodeCanonical)
+                    : canonical(children),
+                ];
+              })
+          )
+        : canonical(value);
+  }
+  return out;
+}
+
+/** A value with its records' keys in one order. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (!isPlainRecord(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value).sort()) out[key] = canonical(value[key]);
+  return out;
 }
 
 /** Every block the vouching documents hold, at any depth, by its copy key. */
@@ -267,23 +296,45 @@ function everyKind(kinds: Set<PageEditKind>): void {
   for (const kind of PAGE_EDIT_KINDS) kinds.add(kind);
 }
 
-/** The document's own keys beyond its blocks: settings, format and kind. */
+/**
+ * A document's own keys a write is judged by elsewhere, or that say nothing
+ * an author changes: its blocks, its settings (judged one by one), and the
+ * media list derived from its blocks.
+ */
+const DOCUMENT_KEYS_JUDGED_APART: ReadonlySet<string> = new Set([
+  "nodes",
+  "settings",
+  "assets",
+]);
+
+/**
+ * The document's own keys beyond its blocks: its settings one by one, and any
+ * other key (its format or kind, a component's variants, exposed properties
+ * or slots) as a change nothing here recognises, so it asks every kind.
+ */
 function documentKinds(
   before: BlockDocument | null,
   after: BlockDocument | null,
   kinds: Set<PageEditKind>
 ): void {
-  const reformatted =
-    before !== null &&
-    after !== null &&
-    (before.formatVersion !== after.formatVersion ||
-      before.kind !== after.kind);
-  if (reformatted) everyKind(kinds);
+  const oldDoc: Record<string, unknown> = before === null ? {} : { ...before };
+  const nextDoc: Record<string, unknown> = after === null ? {} : { ...after };
+  // A new or emptied document: its format and kind come and go with it.
+  const both = before !== null && after !== null;
+  for (const key of new Set([
+    ...Object.keys(oldDoc),
+    ...Object.keys(nextDoc),
+  ])) {
+    if (DOCUMENT_KEYS_JUDGED_APART.has(key)) continue;
+    if (!both && (key === "formatVersion" || key === "kind")) continue;
+    if (!same(oldDoc[key], nextDoc[key])) everyKind(kinds);
+  }
   const old = isPlainRecord(before?.settings) ? before.settings : {};
   const next = isPlainRecord(after?.settings) ? after.settings : {};
   for (const key of new Set([...Object.keys(old), ...Object.keys(next)])) {
-    if (!same(old[key], next[key]))
+    if (!same(old[key], next[key])) {
       settingKinds(key, old[key], next[key], kinds);
+    }
   }
 }
 
@@ -365,7 +416,33 @@ function propKinds(
     const kind = propKind(node, prop, schemas);
     if (kind === undefined) everyKind(kinds);
     else kinds.add(kind);
+    // A prop that takes the site's named values, typed in place of one.
+    if (typesAPropValue(schemas[prop], next[prop])) kinds.add("customValues");
   }
+}
+
+/** The prop types an editor offers the site's named values for. */
+const NAMED_VALUE_PROP_TYPES: ReadonlySet<string> = new Set([
+  "length",
+  "color",
+]);
+
+/**
+ * Whether a prop's value is one typed in place of a named one: a literal on a
+ * prop that takes the site's named values, other than a CSS-wide keyword.
+ */
+function typesAPropValue(
+  schema: { readonly type: string } | undefined,
+  value: unknown
+): boolean {
+  if (schema === undefined || !NAMED_VALUE_PROP_TYPES.has(schema.type)) {
+    return false;
+  }
+  if (isTokenRef(value) || isEmptyProp(value)) return false;
+  if (typeof value === "string") {
+    return !CSS_WIDE_KEYWORDS.has(value.trim().toLowerCase());
+  }
+  return typeof value === "number";
 }
 
 /**

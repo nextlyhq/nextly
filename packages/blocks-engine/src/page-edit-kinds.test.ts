@@ -22,7 +22,10 @@ const definitions: SlotDefaultSource = {
           },
         }
       : type === "test/section"
-        ? { version: 1, props: {} }
+        ? {
+            version: 1,
+            props: { width: { type: "length", group: "style" } },
+          }
         : undefined,
 };
 
@@ -345,5 +348,44 @@ describe("pageEditKinds", () => {
     expect([
       ...pageEditKinds(written, [published, draft], { definitions }),
     ]).toEqual([]);
+  });
+
+  it("sets aside only a block's own id when it recognises a copy, so a changed attribute id is still code", () => {
+    const original = heading("a", { attributes: { id: "intro" } });
+    const stored = page([original]);
+    // A fresh block id, and an attribute id that differs: not a copy.
+    expect(
+      kinds(
+        stored,
+        page([original, { ...original, id: "b", attributes: { id: "other" } }])
+      )
+    ).toEqual(["code", "content", "structure"]);
+  });
+
+  it("calls a typed value on a prop that takes the site's named values a custom value", () => {
+    const sized = (width: unknown) =>
+      page([{ ...section("s", []), props: { width } }]);
+    const stored = sized({ $token: "width.wide" });
+    expect(kinds(stored, sized({ $token: "width.narrow" }))).toEqual([
+      "layout",
+    ]);
+    expect(kinds(stored, sized("123px"))).toEqual(["customValues", "layout"]);
+  });
+
+  it("asks every kind of a change to a component's variants, exposed properties or slots", () => {
+    const every = ["code", "content", "customValues", "layout", "structure"];
+    const component = (variants: unknown): BlockDocument =>
+      ({
+        formatVersion: 1,
+        kind: "component",
+        nodes: [heading("h")],
+        variants,
+      }) as unknown as BlockDocument;
+    expect(
+      kinds(
+        component({ loud: { label: "Loud", overrides: {} } }),
+        component({ loud: { label: "Loud", overrides: { t: "x" } } })
+      )
+    ).toEqual(every);
   });
 });
