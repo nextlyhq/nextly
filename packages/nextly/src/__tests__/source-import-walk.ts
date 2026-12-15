@@ -101,11 +101,14 @@ export function candidatesFor(
   return candidates;
 }
 
-/** The source file a path names, of the candidates that exist. */
+/**
+ * The source file a path names, of the candidates that exist. A JSON file
+ * named as written is one too: the build bundles it as data, so it is
+ * reached, and loads nothing of its own (`edgesOf`).
+ */
 export function sourceFile(base: string): string | undefined {
-  return candidatesFor(base).find(
-    file => existsSync(file) && statSync(file).isFile()
-  );
+  const candidates = base.endsWith(".json") ? [base] : candidatesFor(base);
+  return candidates.find(file => existsSync(file) && statSync(file).isFile());
 }
 
 /** A module a file loads, and whether it loads only when it runs. */
@@ -126,6 +129,8 @@ const edgeCache = new Map<string, Edge[]>();
 function edgesOf(file: string): Edge[] {
   const cached = edgeCache.get(file);
   if (cached) return cached;
+  // Data imports nothing.
+  if (file.endsWith(".json")) return [];
   const edges: Edge[] = [];
   for (const ref of moduleSpecifierRefs(readFileSync(file, "utf8"), file)) {
     if (ref.typeOnly) continue;
