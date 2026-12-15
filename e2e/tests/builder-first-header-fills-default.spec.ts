@@ -2,7 +2,7 @@
  * The first header an author publishes takes the starter's place as the
  * site's default header, once, and the builder says so: "<Name> now shows on
  * every page.", "Pages that chose a different header keep theirs." and
- * "Change in Header & footer", which opens the Pages panel. The site's default
+ * "Change in Settings", which opens the site's Settings. The site's default
  * footer stays the starter's. A second header published later changes nothing
  * and says nothing.
  *
@@ -183,7 +183,7 @@ test("the first header published in the builder takes the starter's place as the
   await expect(toast).toContainText(
     "Pages that chose a different header keep theirs."
   );
-  const link = toast.getByRole("button", { name: "Change in Header & footer" });
+  const link = toast.getByRole("button", { name: "Change in Settings" });
   await expect(link).toBeVisible();
 
   // The header filled; the footer, which no publish filled, is the starter's.
@@ -194,13 +194,11 @@ test("the first header published in the builder takes the starter's place as the
   // The starter stays in Components, published.
   expect(await statusOf(page.request, starterHeader ?? "")).toBe("published");
 
-  // In the builder, the link opens the Pages panel.
+  // The link opens the site's Settings, where the default header is chosen.
   await link.click();
-  await expect(
-    page
-      .getByRole("navigation", { name: "Editor panels" })
-      .getByRole("button", { name: "Pages" })
-  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(
+    /\/admin\/plugins\/nextlyhq-plugin-page-builder\/settings$/
+  );
 });
 
 test("a second header published later changes nothing and says nothing", async ({

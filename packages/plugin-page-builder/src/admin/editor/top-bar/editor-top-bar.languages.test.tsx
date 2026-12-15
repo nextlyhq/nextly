@@ -38,6 +38,7 @@ vi.mock("./history-buttons", () => ({
 }));
 vi.mock("./page-title-switcher", () => ({ PageTitleSwitcher: nothing }));
 vi.mock("./editor-more-menu", () => ({ EditorMoreMenu: nothing }));
+vi.mock("./design-changes-offer", () => ({ DesignChangesOffer: nothing }));
 vi.mock("./editor-search", () => ({ SearchButton: nothing }));
 vi.mock("./preview-button", () => ({ PreviewButton: nothing }));
 vi.mock("../../bindings-report/BindingsToFixChip", () => ({

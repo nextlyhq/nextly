@@ -381,8 +381,10 @@ While you style one of those, the menu's button shows its icon. The buttons neve
 places.
 
 The canvas draws the page at the real width of the device you are styling, scaled to fit
-between the panels, edge to edge: no margin and no shadow around it. A device narrower
-than the space, such as a phone, is centred with a thin line along its edge.
+between the panels with a thin 4px margin and no shadow around it. The margin is where a
+selected block's outline goes when the block meets the page's edge, so the outline never
+covers the block's content. A device narrower than the space, such as a phone, is centred
+with a thin line along its edge.
 
 ## From the entry's form
 
@@ -693,16 +695,22 @@ are added from the Add panel's **Sections** tab.
 The rail shows only the panels that work in this editor. A panel that is not built yet
 has no item at all, so nothing on the rail opens an empty panel.
 
-| Item         | What it holds                                                                                                                                                                                                                                            |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Add**      | The blocks, components and saved sections you can place. Drag one onto the canvas, or choose it to place it by the selected block (see [Where a clicked block lands](#where-a-clicked-block-lands)), or at the end of the page when nothing is selected. |
-| **Layers**   | The page as a tree. Select, expand, move, hide, lock and rename blocks here. See [Working with a block's row in Layers](#working-with-a-blocks-row-in-layers).                                                                                           |
-| **Pages**    | The site's pages, with search. Open, add, duplicate, rename or delete one without leaving the editor. See [Pages](#pages).                                                                                                                               |
-| **Design**   | The site's look, in four tabs: **Colors**, **Type**, **Spacing** and **Styles**. See [The Design panel](/docs/page-builder/design-panel).                                                                                                                |
-| **Settings** | **Page settings**, with **Site settings** beside its tabs. See [Settings](#settings).                                                                                                                                                                    |
-| **Help**     | The keyboard shortcuts in effect, and links to these pages.                                                                                                                                                                                              |
+| Item           | What it holds                                                                                                                                                                                                                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Add**        | Two tabs: **Blocks**, the blocks you can place, and **Sections**, your saved sections, with how many there are. Drag one onto the canvas, or choose it to place it by the selected block (see [Where a clicked block lands](#where-a-clicked-block-lands)), or at the end of the page when nothing is selected. |
+| **Layers**     | The page as a tree. Select, expand, move, hide, lock and rename blocks here. See [Working with a block's row in Layers](#working-with-a-blocks-row-in-layers).                                                                                                                                                  |
+| **Pages**      | The site's pages, its posts and its collection templates, with search. Open, add, duplicate, rename or delete a page without leaving the editor. See [Pages](#pages).                                                                                                                                           |
+| **Components** | The site's components, in four tabs: **All**, **Headers**, **Footers** and **Other**, each with its count. Place one as you place a block, or open it to edit it.                                                                                                                                               |
+| **Design**     | The site's look, in four tabs: **Colors**, **Type**, **Spacing** and **Styles**. See [The Design panel](/docs/page-builder/design-panel).                                                                                                                                                                       |
+| **Settings**   | The site's **Settings**, the same screen as Page Builder → Settings in the admin menu. The page's own settings are in the right panel. See [Settings](#settings).                                                                                                                                               |
+| **Help**       | The keyboard shortcuts in effect, and links to these pages.                                                                                                                                                                                                                                                     |
 
-Add, Layers and Design sit at the top. Settings and Help sit at the bottom.
+Add, Layers, Pages, Components and Design sit at the top. Settings and Help sit at the
+bottom. Each item is an icon: point at it to see its name and the key that opens it.
+
+Add lists no components, since the Components panel does. A search in Add that matches
+components says how many, as in "2 components match · Open Components", and **Open
+Components** opens the Components panel on the same search.
 
 The editor remembers the panel you left open, and on Design the tab you left on, the
 next time you open it. It remembers them for you, not for the browser, so two people
@@ -1018,7 +1026,7 @@ site, never from the provider.
 **Screen reader label** names the frame for screen readers. Left empty, it says what the
 link is, such as **YouTube video**.
 
-## Bold, italic and links in a Text
+## Bold, italic and links in a Text or a Heading
 
 A Text is one paragraph of words, edited where it is shown: double-click it on the
 canvas, or select it and press <kbd>Enter</kbd>. Select some words and a small bar
@@ -1034,14 +1042,24 @@ appears just above them:
 move along it, and <kbd>Escape</kbd> goes back to the words.
 
 A Text stays one paragraph: <kbd>Enter</kbd> (and <kbd>Shift</kbd>+<kbd>Enter</kbd>)
-starts a new line in it. Paste a passage with headings or lists and the words stay
-while the rest goes, with the note "Text keeps words, bold, italic and links. Use Rich
-text for headings and lists". Headings, lists and quotes belong in a **Rich text**
-block.
+starts a new line in it. Paste a passage with headings, lists or a quote and the Text
+becomes a **Rich text** holding them (see
+[Pasting from a document or a web page](/docs/page-builder/how-text-works#pasting-from-a-document-or-a-web-page)).
+Paste several paragraphs and they become its lines, with the note "Text keeps words,
+bold, italic and links. Use Rich text for headings and lists".
 
 The Text's field in the inspector edits the same words, and the canvas shows them as you
 type. A Text bound to a field takes a text field's words as one plain paragraph; a
 rich-text field isn't offered for it.
+
+A Heading's words take the same bar: select some of them, for example "Business Growth"
+in "Ready to take your Business Growth to the next level?", and make them bold or italic,
+or link them. The page still has one heading at its level, with the formatting inside
+it, and its anchor and the table of contents read its words without the formatting. In
+a Heading, <kbd>Enter</kbd> finishes the edit and <kbd>Shift</kbd>+<kbd>Enter</kbd>
+starts a new line. A Heading that links as a whole (**Content › Link**) draws all its
+words inside that one link, so a link on some of its words shows as plain words there.
+Headings written before they took formatting look exactly as they did.
 
 ## Headings, lists and quotes in a Rich text
 
@@ -1069,10 +1087,10 @@ block (or open **More actions** on its bar) and choose **Turn into Text**, **Tur
 Rich text** or **Turn into Heading**. The bar over selected words has the same choices
 under **Turn into**, and the paste note above offers **Turn into Rich text**.
 
-- The words always stay. A Text keeps its bold, italic and links as a Rich text.
-- A Heading holds plain words, so turning a Text or a Rich text into one says "Bold and
-  links are removed" beside the choice (or "Formatting is removed" when there's no bold
-  or link to name).
+- The words always stay. A Text keeps its bold, italic and links as a Rich text or a
+  Heading, and a Heading keeps its own as a Text or a Rich text.
+- A Heading holds what a Text holds, so a Rich text turned into one keeps its bold,
+  italic and links, and says "Only bold, italic and links are kept" when it had more.
 - A Rich text can become a Text or a Heading only while it is one paragraph or one
   heading of words and links. Otherwise the choice is dimmed with the reason; delete the
   extra paragraphs or the buttons first. A heading's level is kept.
@@ -1184,34 +1202,9 @@ If the kind of page needs another field filled in that the dialog doesn't ask fo
 dialog names it with the reason, keeps what you typed, and offers **Open the form** to
 fill it there. Any other refusal is shown in the dialog, and nothing is made.
 
-### Header & footer
-
-Below the pages, **Header & footer** lists the site's headers & footers. Each shows a
-small picture of its published header above its footer, its name (**Site default** for
-the default, **Header & footer: Landing** for another), and how many pages show it:
-**Site default · 11 pages** for the default, **1 page**, **4 pages** or
-**Not used** for the others, with **Draft** or **Changes not published** where they
-apply. Choose a header & footer to open its form in a new tab; **New header & footer** opens a new
-one. You see this group only if you may read headers & footers.
-
-Each one's **⋯** menu offers:
-
-- **Open**, its form in a new tab.
-- **Make site default**, as the Header & footer list does: a header & footer whose header or footer
-  uses components that aren't published asks first. A header & footer that isn't published offers
-  **Publish it, then make default** instead. Shown if you may choose the site default.
-- **Rename**, in place: <kbd>Enter</kbd> keeps the new name, <kbd>Escape</kbd> leaves it.
-- **Duplicate**, which makes a draft copy, "Copy of …".
-- **Delete…**, which opens the same checks as **Remove header & footer…** on the
-  header & footer's form: pages that use it are moved to the site default first. The site default
-  itself can't be deleted: "This is the site default. Make another header & footer the
-  default before deleting it."
-
-Each item is shown only if you have the right it needs.
-
 ### Collection templates
 
-Below the headers & footers, **Collection templates** lists the site's collection
+Below the pages, **Collection templates** lists the site's collection
 templates. Each shows a small picture of its published design, its collection's name
 (**Blog post**) and how many entries it draws: **Used by 10 entries**, counting the
 collection's entries that don't have a design of their own, with **Draft** where it
@@ -1496,7 +1489,9 @@ to the block holding it, and <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+
 
 ## Settings
 
-**Settings** at the bottom of the rail opens **Page settings**, titled with the page's name, with one
+**Settings** at the bottom of the rail opens the site's **Settings**, the same screen as Page
+Builder → Settings in the admin menu. **All page settings…** in the right panel, with nothing
+selected, opens **Page settings**, titled with the page's name, with one
 row of tabs that stays in view while a tab scrolls. Everything in it saves with the page, from
 **Save** or **Publish** in the top bar, as the line at the bottom of every tab says, beside
 **Open as form**, which opens the page's form with your unsaved changes. Pressing Enter in a

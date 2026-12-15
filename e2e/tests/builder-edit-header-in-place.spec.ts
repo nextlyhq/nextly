@@ -32,6 +32,7 @@ import {
 import { gotoAdmin, type Theme } from "./support/admin";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
+import { replaceWords } from "./support/rich-field";
 import {
   component as sitePart,
   partComponent,
@@ -209,7 +210,7 @@ async function renameBrand(page: Page, to: string): Promise<void> {
   const text = page.getByRole("complementary").getByRole("textbox", {
     name: "Text",
   });
-  await text.fill(to);
+  await replaceWords(text, to);
   await text.press("Tab");
   await expect(await block(page, "brand")).toContainText(to);
 }
@@ -312,7 +313,7 @@ test("publishes the header from the top bar, and the page's own change stays uns
   const text = page.getByRole("complementary").getByRole("textbox", {
     name: "Text",
   });
-  await text.fill("Welcome, sailors");
+  await replaceWords(text, "Welcome, sailors");
   await text.press("Tab");
 
   await editFromCard(page);
@@ -350,7 +351,7 @@ test("undo inside the header steps through its edits only, and after Done never 
   const text = page.getByRole("complementary").getByRole("textbox", {
     name: "Text",
   });
-  await text.fill("Page edit");
+  await replaceWords(text, "Page edit");
   await text.press("Tab");
 
   await editFromCard(page);

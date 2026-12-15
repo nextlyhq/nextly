@@ -150,9 +150,7 @@ const SET_NOUN =
  */
 const HEADER_FOOTER_PLACES = [
   "packages/plugin-page-builder/src/admin/editor/header-footer/set-",
-  "packages/plugin-page-builder/src/admin/editor/header-footer/new-set-dialog.tsx",
   "packages/plugin-page-builder/src/admin/editor/header-footer/region-card.tsx",
-  "packages/plugin-page-builder/src/admin/editor/header-footer/header-footer-group.tsx",
   "packages/plugin-page-builder/src/admin/editor/top-bar/editor-top-bar.tsx",
   "packages/plugin-page-builder/src/admin/layout-area-client.ts",
   "packages/plugin-page-builder/src/admin/layout-writes-client.ts",

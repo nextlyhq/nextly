@@ -10,7 +10,7 @@
  *
  * @module layout/__tests__/DashboardLayout.skip-link.test
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@admin/__tests__/utils";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";

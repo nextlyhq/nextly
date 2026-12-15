@@ -339,6 +339,37 @@ describe("the Components panel's list", () => {
   });
 });
 
+describe("the component read's notices, which Add no longer gives", () => {
+  it("says a cut read left some out, and what a left-out one looks like on the page", () => {
+    // An instance of a component the read left out draws as could-not-be-
+    // loaded, which without this reads as a component somebody deleted.
+    registerText();
+    renderPanel({
+      editor: editorSpy(documentOf()),
+      library: { components: "cut" },
+    });
+    const notice = screen.getByText(/some components are not offered/);
+    expect(notice.textContent).toContain("could not be loaded");
+  });
+
+  it("says a read that could not be refreshed may be out of date, with the retry", () => {
+    registerText();
+    const retry = vi.fn();
+    renderPanel({
+      editor: editorSpy(documentOf()),
+      library: { components: "stale", retry },
+    });
+    const notice = screen.getByText(
+      /components could not be reloaded, so those offered may be out of date/
+    );
+    expect(notice.textContent).toContain("draws as it was");
+    // Its rows stay: they are the last answer the host holds.
+    expect(rowNames()).toEqual(["Promo card", "CTA band"]);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("placing a component from the panel", () => {
   it("names the place first, and places ONE instance after the selected block", () => {
     registerText();
@@ -379,10 +410,11 @@ describe("placing a component from the panel", () => {
     expect(editor.apply.mock.calls[0][0].at).toEqual({ index: 0 });
   });
 
-  it("places exactly as Add's tile for the same component does", () => {
-    // The one placement path: the same op, at the same place, from either
-    // panel. A second path that computed its own place would pass the cases
-    // above and disagree here once the two rules drifted.
+  it("places where Add places a block at the same selection", () => {
+    // The one placement path: the same place, from either panel. A second
+    // path that computed its own place would pass the cases above and
+    // disagree here once the two rules drifted. Add lists no component, so
+    // its Text tile stands in: both go after the selected heading.
     registerText();
     const doc = documentOf([node("h", "acme/heading"), node("t", "acme/text")]);
     const fromPanel = editorSpy(doc, "h");
@@ -391,28 +423,12 @@ describe("placing a component from the panel", () => {
     cleanup();
 
     const fromAdd = editorSpy(doc, "h");
-    render(
-      <InsertPanel
-        editor={fromAdd}
-        components={[PROMO, BAND]}
-        componentDefinitions={lookupFor(PROMO, BAND)}
-      />
-    );
-    // Add's tile is named with the Linked mark it draws.
-    fireEvent.click(screen.getByRole("option", { name: "Promo card, Linked" }));
+    render(<InsertPanel editor={fromAdd} />);
+    fireEvent.click(screen.getByRole("option", { name: "Text" }));
 
     const opOf = (editor: typeof fromAdd) => {
-      const op = editor.apply.mock.calls[0][0] as {
-        kind: string;
-        node: BlockNode;
-        at: unknown;
-      };
-      return {
-        kind: op.kind,
-        type: op.node.type,
-        props: op.node.props,
-        at: op.at,
-      };
+      const op = editor.apply.mock.calls[0][0] as { kind: string; at: unknown };
+      return { kind: op.kind, at: op.at };
     };
     expect(opOf(fromPanel)).toEqual(opOf(fromAdd));
   });
@@ -432,6 +448,52 @@ describe("placing a component from the panel", () => {
     expect(described(row)).not.toBe("");
     fireEvent.click(row);
     expect(editor.apply).not.toHaveBeenCalled();
+  });
+});
+
+describe("a component whose root is another component", () => {
+  it("is judged by what the canvas's lookup draws for that root", () => {
+    // Its root is an instance of PROMO: placeable once the lookup the canvas
+    // resolves against holds PROMO, and nothing to place without it.
+    registerText();
+    const wrapper = {
+      id: "wrapper",
+      title: "Wrapped promo",
+      document: {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          {
+            id: "w1",
+            type: COMPONENT_INSTANCE_TYPE,
+            version: 1,
+            props: { componentId: "promo" },
+          },
+        ],
+      } as unknown as ComponentDocument,
+    };
+    const editor = editorSpy(documentOf());
+    const { unmount } = renderPanel({
+      editor,
+      components: [wrapper],
+      componentDefinitions: lookupFor(wrapper),
+    });
+    expect(described(placeButton("Wrapped promo"))).toContain(
+      "Nothing in it can be placed yet."
+    );
+    unmount();
+
+    renderPanel({
+      editor,
+      components: [wrapper],
+      componentDefinitions: lookupFor(PROMO, wrapper),
+    });
+    expect(described(placeButton("Wrapped promo"))).not.toContain(
+      "Nothing in it can be placed yet."
+    );
+    fireEvent.click(placeButton("Wrapped promo"));
+    const op = editor.apply.mock.calls[0]?.[0] as { node: BlockNode };
+    expect(op.node.props).toEqual({ componentId: "wrapper" });
   });
 });
 
@@ -535,32 +597,6 @@ describe("dragging a component onto the canvas", () => {
     expect(made.props).toEqual({ componentId: "promo" });
     expect(editor.apply).not.toHaveBeenCalled();
   });
-
-  it("is offered from Add's tile for a component too, the same way", () => {
-    registerText();
-    const beginInsertDrag = vi.fn();
-    render(
-      <InsertPanel
-        editor={editorSpy(documentOf())}
-        components={[PROMO]}
-        componentDefinitions={lookupFor(PROMO)}
-        beginInsertDrag={beginInsertDrag}
-      />
-    );
-
-    fireEvent.pointerDown(
-      screen.getByRole("option", { name: "Promo card, Linked" }),
-      {
-        button: 0,
-        pointerId: 1,
-      }
-    );
-
-    expect(beginInsertDrag).toHaveBeenCalledTimes(1);
-    const entry = beginInsertDrag.mock.calls[0][1];
-    expect(entry.blockName).toBe(COMPONENT_INSTANCE_TYPE);
-    expect(entry.makeNode().props).toEqual({ componentId: "promo" });
-  });
 });
 
 describe("Edit, on each row", () => {
@@ -612,5 +648,118 @@ describe("the rail's Components item", () => {
   it("is not on the rail when the host does not", () => {
     railWith(["add", "layers", "design"]);
     expect(screen.queryByRole("button", { name: "Components" })).toBeNull();
+  });
+});
+
+describe("the Components panel's tabs", () => {
+  /** One component made for `area`, of one Text block. */
+  function madeFor(id: string, title: string, area?: "header" | "footer") {
+    return { ...component(id, title), ...(area === undefined ? {} : { area }) };
+  }
+  const SITE_HEADER = madeFor("site-header", "Site header", "header");
+  const SLIM_HEADER = madeFor("slim-header", "Slim header", "header");
+  const SITE_FOOTER = madeFor("site-footer", "Site footer", "footer");
+  const SITE = [SITE_HEADER, PROMO, SLIM_HEADER, SITE_FOOTER, BAND];
+
+  function renderSite(
+    props: Partial<React.ComponentProps<typeof ComponentsPanel>> = {}
+  ) {
+    renderPanel({
+      editor: editorSpy(documentOf()),
+      components: SITE,
+      componentDefinitions: lookupFor(...SITE),
+      ...props,
+    });
+  }
+
+  /** Switch tabs, as a pointer does: the tab primitive acts on mouse down. */
+  function openTab(name: RegExp): void {
+    fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
+  }
+
+  it("has the tabs All, Headers, Footers and Other, each with its count", () => {
+    registerText();
+    renderSite();
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map(tab => tab.getAttribute("aria-label"))).toEqual([
+      "All, 5",
+      "Headers, 2",
+      "Footers, 1",
+      "Other, 2",
+    ]);
+    expect(
+      tabs.map(tab => tab.textContent?.replace(/\s+/g, " ").trim())
+    ).toEqual(["All 5", "Headers 2", "Footers 1", "Other 2"]);
+    expect(screen.getByRole("tablist").getAttribute("aria-label")).toBe(
+      "Components by use"
+    );
+    // All is open first, listing every component in the library's order.
+    expect(
+      screen.getByRole("tab", { name: /^All/ }).getAttribute("aria-selected")
+    ).toBe("true");
+    expect(rowNames()).toEqual([
+      "Site header",
+      "Promo card",
+      "Slim header",
+      "Site footer",
+      "CTA band",
+    ]);
+  });
+
+  it("lists in each tab the components made for that part, by their Use as", () => {
+    registerText();
+    renderSite();
+
+    openTab(/^Headers/);
+    expect(rowNames()).toEqual(["Site header", "Slim header"]);
+    openTab(/^Footers/);
+    expect(rowNames()).toEqual(["Site footer"]);
+    // Other is every component made for no part: All is the three's sum.
+    openTab(/^Other/);
+    expect(rowNames()).toEqual(["Promo card", "CTA band"]);
+  });
+
+  it("searches within the open tab, and keeps each tab's count its own total", () => {
+    registerText();
+    renderSite();
+    openTab(/^Headers/);
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "Search components" }),
+      { target: { value: "slim" } }
+    );
+    expect(rowNames()).toEqual(["Slim header"]);
+    expect(
+      screen.getAllByRole("tab").map(tab => tab.getAttribute("aria-label"))
+    ).toEqual(["All, 5", "Headers, 2", "Footers, 1", "Other, 2"]);
+  });
+
+  it("says a tab holds none, rather than that a search matched nothing", () => {
+    registerText();
+    renderSite({
+      components: [PROMO],
+      componentDefinitions: lookupFor(PROMO),
+    });
+    openTab(/^Footers/);
+    expect(rowNames()).toEqual([]);
+    expect(screen.getByText("No footers yet.")).toBeTruthy();
+  });
+
+  it("counts nothing while the read is on its way", () => {
+    registerText();
+    renderSite({ components: [], loading: true });
+    expect(
+      screen.getAllByRole("tab").map(tab => tab.getAttribute("aria-label"))
+    ).toEqual(["All", "Headers", "Footers", "Other"]);
+  });
+
+  it("opens on the search Add's link hands it, with the search focused, and says so once", () => {
+    registerText();
+    const taken = vi.fn();
+    renderSite({ initialQuery: "header", onInitialQueryTaken: taken });
+    const search = screen.getByRole("searchbox", { name: "Search components" });
+    expect((search as HTMLInputElement).value).toBe("header");
+    expect(document.activeElement).toBe(search);
+    expect(rowNames()).toEqual(["Site header", "Slim header"]);
+    expect(taken).toHaveBeenCalledTimes(1);
   });
 });

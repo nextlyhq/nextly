@@ -329,6 +329,13 @@ export interface SiteStyleHistory {
      */
     stored?: unknown
   ) => void;
+  /**
+   * Says the stored style was rewritten behind the surfaces' back (design
+   * changes discarded): every surface holding a copy of it remounts, as after
+   * an undo, so none goes on showing or writing back the value put away.
+   * Called once the read holds the rewrite. Absent outside an editor.
+   */
+  readonly rewritten?: () => void;
 }
 
 /**
