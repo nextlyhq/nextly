@@ -107,6 +107,29 @@ function restoreLaunchCopy(restore: EditorRestore) {
 }
 
 describe("a restored field's mark", () => {
+  it("keeps a restored field group's editors through the keystroke that clears its mark", async () => {
+    const { restore } = renderForm();
+    act(() => {
+      restore().apply(
+        { seo: { metaTitle: "Then" } },
+        3,
+        undefined,
+        "“Launch copy”"
+      );
+    });
+    expect(screen.getByText(LAUNCH_COPY)).toBeInTheDocument();
+
+    const input = screen.getByRole("textbox", { name: "Meta title" });
+    await userEvent.type(input, " again");
+
+    // Every character arrived, in the same input, which kept focus.
+    const now = screen.getByRole("textbox", { name: "Meta title" });
+    expect(now).toBe(input);
+    expect(now).toHaveValue("Then again");
+    expect(now).toHaveFocus();
+    expect(screen.queryByText(LAUNCH_COPY)).toBeNull();
+  });
+
   it("marks a restored field group too, by its heading and outside it", () => {
     const { restore } = renderForm();
 

@@ -153,10 +153,12 @@ export function RestoredHeadingMark({
   children: ReactNode;
 }): JSX.Element {
   const source = useRestoredFieldMark(name);
-  if (source === null) return <>{children}</>;
+  // One element whether marked or not, the children always in the same
+  // place: the keystroke that clears the mark must not remount the group
+  // and its editors, which would drop focus and what is typed next.
   return (
-    <div className="grid gap-2">
-      <RestoredFieldMark source={source} />
+    <div className={source === null ? undefined : "grid gap-2"}>
+      {source === null ? null : <RestoredFieldMark source={source} />}
       {children}
     </div>
   );
