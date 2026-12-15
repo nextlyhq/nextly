@@ -710,11 +710,26 @@ test.describe("the block panel's rows", () => {
               .soft(drawn.apart, `${then}: clear of the label's words`)
               .toBeGreaterThan(0);
           }
+          // In view and still before it is pointed at, once: a tooltip
+          // closes when what it is on scrolls.
+          await page.mouse.move(5, 5);
+          await tag.scrollIntoViewIfNeeded();
+          let place = "";
+          await expect
+            .poll(
+              async () => {
+                const last = place;
+                place = JSON.stringify(await tag.boundingBox());
+                return place === last;
+              },
+              { intervals: [150], message: `${at}: the source holds still` }
+            )
+            .toBe(true);
           await tag.hover();
           await expect
             .soft(
               page.getByRole("tooltip").filter({ hasText: SHARED_NAME }),
-              at
+              `${at}: the whole source in its tooltip`
             )
             .toHaveCount(1);
           await page.mouse.move(5, 5);
