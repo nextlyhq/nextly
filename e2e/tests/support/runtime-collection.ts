@@ -74,6 +74,19 @@ export async function createRuntimeCollection(
     }),
     "creating the collection"
   );
+  await applyFields(api, slug, fields);
+}
+
+/**
+ * Make `fields` the whole of the collection's own fields, as a save in the
+ * Schema Builder does: one it had and they leave out is removed, with its
+ * values.
+ */
+export async function applyFields(
+  api: APIRequestContext,
+  slug: string,
+  fields: readonly Record<string, unknown>[]
+): Promise<void> {
   const schema = await api.get(`/admin/api/collections/schema/${slug}`);
   await expectOk(schema, "reading its schema");
   const { schemaVersion } = (await schema.json()) as {
@@ -90,7 +103,7 @@ export async function createRuntimeCollection(
         schemaVersion,
       },
     }),
-    "adding its fields"
+    "applying its fields"
   );
 }
 

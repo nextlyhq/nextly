@@ -1,0 +1,160 @@
+/**
+ * The "Missing fields" page in a real admin: a field removed in the Schema
+ * Builder leaves the blocks that showed it listed there, the Page Builder's
+ * panel gains the item with their number, "Pick another field" opens the
+ * editor with that setting's field picker open, and Disconnect takes a row
+ * off the list and the connection off the stored page, keeping what visitors
+ * saw.
+ *
+ * The collection is made at runtime, because a field can be removed only from
+ * one the Schema Builder owns.
+ *
+ * @module tests/missing-fields-page.spec
+ */
+import { expect, type APIRequestContext } from "@playwright/test";
+
+import { gotoAdmin } from "./support/admin";
+import { LOCK } from "./support/locks";
+import {
+  applyFields,
+  createEntry,
+  createRuntimeCollection,
+  removeRuntimeCollection,
+} from "./support/runtime-collection";
+import { storedPageNodes } from "./support/stored-page";
+import { test } from "./support/test";
+
+// Creating a collection changes the schema and the dashboard's cards, as for
+// the other specs that create one.
+test.describe.configure({ lock: [LOCK.dashboard, LOCK.schema] });
+
+const PLUGIN = "/plugins/nextlyhq-plugin-page-builder";
+const REPORT =
+  "/admin/api/plugins/@nextlyhq/plugin-page-builder/bindings-to-fix";
+
+const LAYOUT = { name: "layout", type: "blocks", label: "Layout" };
+const HEADLINE = { name: "headline", type: "text", label: "Headline" };
+
+/** A heading showing the entry's headline, and `fallback` where it has none. */
+const headingReadingHeadline = (id: string, fallback: string) => ({
+  id,
+  type: "core/heading",
+  version: 1,
+  props: { text: "Its own heading", level: "h2" },
+  bindings: { text: { $bind: "headline", fallback } },
+});
+
+/** How many missing fields the report lists on one document. */
+async function listedOn(
+  api: APIRequestContext,
+  documentId: string
+): Promise<number> {
+  const answer = await api.get(REPORT);
+  expect(answer.ok(), await answer.text()).toBe(true);
+  const { items } = (await answer.json()) as {
+    items: { documentId?: string; rows: unknown[] }[];
+  };
+  return items.find(item => item.documentId === documentId)?.rows.length ?? 0;
+}
+
+test("lists a removed field's blocks, opens the picker for one and disconnects another", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  // A collection name is lowercase letters, digits and underscores.
+  const slug = `missing_fields_${Date.now()}`;
+  const title = `Launch ${Date.now().toString(36)}`;
+  const api = page.request;
+  // Signs the first session in, which every call below is made with.
+  await gotoAdmin(page, "/");
+  try {
+    await createRuntimeCollection(api, slug, [HEADLINE, LAYOUT]);
+    const id = await createEntry(api, slug, {
+      title,
+      headline: "Now open",
+      layout: {
+        formatVersion: 1,
+        kind: "page",
+        nodes: [
+          headingReadingHeadline("first", "First words"),
+          headingReadingHeadline("second", "Second words"),
+        ],
+      },
+    });
+    // The control: while the field is there, nothing on the page is missing.
+    expect(await listedOn(api, id)).toBe(0);
+
+    await applyFields(api, slug, [LAYOUT]);
+    // A read starts the check of every page at most once a minute.
+    await expect
+      .poll(() => listedOn(api, id), {
+        timeout: 120_000,
+        intervals: [1_000, 2_000, 5_000],
+      })
+      .toBe(2);
+
+    // The panel's item, with how many are missing, opens the page.
+    await gotoAdmin(page, `${PLUGIN}/overview`);
+    await page
+      .getByTestId("sub-sidebar")
+      .getByRole("link", { name: /^Missing fields: [1-9]\d*/ })
+      .click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Missing fields" })
+    ).toBeVisible();
+    const rows = page
+      .getByRole("table", { name: "Missing fields" })
+      .getByRole("row")
+      .filter({ hasText: title });
+    await expect(rows).toHaveCount(2);
+    const first = rows.filter({ hasText: "First words" });
+    const second = rows.filter({ hasText: "Second words" });
+    await expect(first).toContainText("has no field “headline”");
+
+    // Disconnecting one leaves the other, with focus on its first action.
+    await first
+      .getByRole("button", { name: `Disconnect Heading · Text on ${title}` })
+      .click();
+    await expect(rows).toHaveCount(1);
+    await expect(
+      page.getByRole("status").filter({ hasText: "Disconnected." })
+    ).toBeVisible();
+    await expect(
+      second.getByRole("link", {
+        name: `Open Heading · Text on ${title} in the editor`,
+      })
+    ).toBeFocused();
+    // Stored: what visitors saw in the one's place, the other untouched.
+    const [one, other] = (await storedPageNodes(
+      api,
+      `/admin/api/collections/${slug}/entries`,
+      id,
+      "layout"
+    )) as {
+      props: { text: unknown };
+      bindings?: { text?: unknown };
+    }[];
+    expect(one?.bindings?.text).toBeUndefined();
+    expect(one?.props.text).toBe("First words");
+    expect(other?.bindings?.text).toMatchObject({ $bind: "headline" });
+
+    // The other's "Pick another field" opens the editor on that heading,
+    // with the fields to choose from already showing.
+    await second
+      .getByRole("link", {
+        name: `Pick another field for Heading · Text on ${title}`,
+      })
+      .click();
+    await expect(page).toHaveURL(
+      new RegExp(`/admin/collections/${slug}/${id}/builder\\?`)
+    );
+    await expect(
+      page.getByRole("listbox", { name: "Fields for Text" })
+    ).toBeVisible({ timeout: 90_000 });
+    await expect(
+      page.getByRole("combobox", { name: "Find a field" })
+    ).toBeFocused();
+  } finally {
+    await removeRuntimeCollection(api, slug);
+  }
+});
