@@ -5,11 +5,14 @@
  * Recovery (`settle-left-save.ts`, `definedTables`) names a field group's main table from its
  * definition, `uiToMinimal(entity).tableName`, and takes the group's current name from the move
  * rule (`retargetName`), which moves a table only where it is the name the slug derives. Moved, the
- * derived name is also the plain prefix swap (`underNaming("current", ...)`). That holds only
- * because the address rule admits no slug whose two spellings differ: one with an upper-case
- * letter, a repeated separator or a trailing one. Were they to part, recovery would name no current
- * table for a group the migration moved, and could judge a stopped save by the wrong one; this
- * pins the agreement to the rule that holds it.
+ * derived name is also the plain prefix swap (`underNaming("current", ...)`), which is how a save,
+ * a migration and the resolved schema name a group's current table. That holds only because the
+ * address rule admits no slug whose two spellings differ: one with an upper-case letter, a repeated
+ * separator or a trailing one. Were they to part, a save would write a table recovery does not
+ * judge, and recovery could judge a stopped save by the wrong one; this pins the agreement to the
+ * rule that holds it. That recovery names the moved table at all is observed end to end in
+ * `settle-left-save.integration.test.ts` ("keeps a field group's record whose translations table
+ * stands at neither end").
  */
 
 import { describe, expect, it } from "vitest";
@@ -31,9 +34,12 @@ function spellings(alphabet: readonly string[], max: number): string[] {
   return out;
 }
 
-/** The two answers for `slug`: what recovery counts as moved, and what the migration moves it to. */
+/**
+ * The two answers for `slug`: the plain prefix swap, and what the migration moves it to, which is
+ * what recovery names (`definedTables` calls `retargetName` itself).
+ */
 function namesFor(slug: string): {
-  recovery: string;
+  prefixSwap: string;
   migration: string | null;
 } {
   const derived = uiToMinimal(
@@ -41,7 +47,7 @@ function namesFor(slug: string): {
     STORAGE_FORMAT.tablePrefix
   ).tableName;
   return {
-    recovery: underNaming("current", derived),
+    prefixSwap: underNaming("current", derived),
     migration: retargetName({ slug, tableName: derived }),
   };
 }
@@ -61,8 +67,8 @@ describe("a stopped field-group save's recovered table names", () => {
     expect(allowed.some(slug => slug.includes("_"))).toBe(true);
 
     const disagreeing = allowed.filter(slug => {
-      const { recovery, migration } = namesFor(slug);
-      return recovery !== migration;
+      const { prefixSwap, migration } = namesFor(slug);
+      return prefixSwap !== migration;
     });
 
     expect(disagreeing).toEqual([]);
@@ -73,8 +79,8 @@ describe("a stopped field-group save's recovered table names", () => {
   it("part for addresses the rule refuses", () => {
     for (const slug of ["hero-", "hero--card", "Hero"]) {
       expect(judgeAddress("fieldGroup", slug), slug).not.toBeNull();
-      const { recovery, migration } = namesFor(slug);
-      expect(recovery, slug).not.toBe(migration);
+      const { prefixSwap, migration } = namesFor(slug);
+      expect(prefixSwap, slug).not.toBe(migration);
     }
   });
 });
