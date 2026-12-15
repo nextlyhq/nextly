@@ -400,6 +400,59 @@ export interface AddProjectFilesInput {
   recordFile: string;
 }
 
+/** Refuses a record that leads out of the project, or into .git or node_modules, before any file is written. */
+async function checkRecordWritable(cwd: string, recordFile: string) {
+  const blocked = await whyNotWritten(cwd, relative(resolve(cwd), recordFile));
+  if (blocked !== null) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message: `${PLUGIN_RECORD_FILE} can't be written: ${blocked}.`,
+    });
+  }
+}
+
+/** What adding one file did: added with its hash, wrapped, or left to the person. */
+type OneFile =
+  | { kind: "added"; path: string; sha256: string }
+  | { kind: "wrapped"; path: string }
+  | { kind: "left"; planned: PlannedFile }
+  | { kind: "none" };
+
+/** Wraps one file where it can be done safely. */
+async function wrapOne(
+  input: AddProjectFilesInput,
+  file: Extract<DeclaredFile, { edit: "wrap" }>
+): Promise<OneFile> {
+  const { planned, after } = await plannedWrap(input.cwd, file, input.parser);
+  if (after !== undefined) {
+    await writeFile(join(input.cwd, planned.path), after);
+    return { kind: "wrapped", path: planned.path };
+  }
+  return planned.change === "wrapped"
+    ? { kind: "none" }
+    : { kind: "left", planned };
+}
+
+/** Copies one file from the package, never over a file that is there. */
+async function copyOne(
+  input: AddProjectFilesInput,
+  file: Extract<DeclaredFile, { from: string }>
+): Promise<OneFile> {
+  const planned = await plannedCopy(input.cwd, input.packageName, file);
+  if (planned.change !== "add") return { kind: "left", planned };
+  const bytes = await packageFile(input.packageDir, file.from);
+  const target = join(input.cwd, file.to);
+  await mkdir(dirname(target), { recursive: true });
+  try {
+    // `wx`: a file made at the path since the plan is the person's too.
+    await writeFile(target, bytes, { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return { kind: "left", planned: keptCopy(input.packageName, file) };
+  }
+  return { kind: "added", path: file.to, sha256: sha256(bytes) };
+}
+
 /**
  * Adds the declared files as they stand now: copies each new one from the
  * package (never over a file, even one made since the plan), wraps where it
@@ -408,52 +461,22 @@ export interface AddProjectFilesInput {
 export async function addProjectFiles(
   input: AddProjectFilesInput
 ): Promise<ProjectFilesAdded> {
-  const { cwd } = input;
-  // The record is written too: one that leads out of the project, or into
-  // .git or node_modules, is refused before any file is written.
-  const recordBlocked = await whyNotWritten(
-    cwd,
-    relative(resolve(cwd), input.recordFile)
-  );
-  if (recordBlocked !== null) {
-    throw NextlyError.conflict({
-      reason: "state",
-      message: `${PLUGIN_RECORD_FILE} can't be written: ${recordBlocked}.`,
-    });
-  }
+  await checkRecordWritable(input.cwd, input.recordFile);
   const result: ProjectFilesAdded = { added: [], wrapped: [], left: [] };
   const recorded: { path: string; sha256: string }[] = [];
   for (const file of input.declaration.files ?? []) {
-    if ("edit" in file) {
-      const { planned, after } = await plannedWrap(cwd, file, input.parser);
-      if (after !== undefined) {
-        await writeFile(join(cwd, planned.path), after);
-        result.wrapped.push(planned.path);
-      } else if (planned.change !== "wrapped") {
-        result.left.push(planned);
-      }
-      continue;
+    const done =
+      "edit" in file ? await wrapOne(input, file) : await copyOne(input, file);
+    if (done.kind === "added") {
+      result.added.push(done.path);
+      recorded.push({ path: done.path, sha256: done.sha256 });
+    } else if (done.kind === "wrapped") {
+      result.wrapped.push(done.path);
+    } else if (done.kind === "left") {
+      result.left.push(done.planned);
     }
-    const planned = await plannedCopy(cwd, input.packageName, file);
-    if (planned.change !== "add") {
-      result.left.push(planned);
-      continue;
-    }
-    const bytes = await packageFile(input.packageDir, file.from);
-    const target = join(cwd, file.to);
-    await mkdir(dirname(target), { recursive: true });
-    try {
-      // `wx`: a file made at the path since the plan is the person's too.
-      await writeFile(target, bytes, { flag: "wx" });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      result.left.push(keptCopy(input.packageName, file));
-      continue;
-    }
-    result.added.push(file.to);
-    recorded.push({ path: file.to, sha256: sha256(bytes) });
   }
-  result.left.push(...(await conflictsIn(cwd, input.declaration)));
+  result.left.push(...(await conflictsIn(input.cwd, input.declaration)));
   await record(input.recordFile, input.packageName, recorded);
   return result;
 }
