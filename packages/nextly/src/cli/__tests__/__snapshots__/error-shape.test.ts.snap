@@ -1731,11 +1731,25 @@ exports[`each code, as a command ends with it > PLUGIN_ACTION_ROW_NOT_FOUND 1`] 
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-action-row-not-found  (PLUGIN_ACTION_ROW_NOT_FOUND)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_ADD_FAILED 1`] = `
+"✗ Adding @acme/seo failed at its types step.
+  Why:  It ended with exit code 1, after the error printed above. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
+  Next: Fix what the reason names, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-failed  (PLUGIN_ADD_FAILED)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_ADD_JSON_NEEDS_PLAN 1`] = `
 "✗ \`nextly plugins add --json\` gives the plan and changes nothing, so it needs \`--plan\`.
   Why:  With \`--json\` the command writes one document, and adding the plugin starts a package manager whose output would mix with it. Nothing was changed.
   Next: Run \`nextly plugins add seo --plan --json\` to read the plan, then \`nextly plugins add seo\` without \`--json\` to add it.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-json-needs-plan  (PLUGIN_ADD_JSON_NEEDS_PLAN)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_ADD_NEEDS_APPROVAL 1`] = `
+"✗ The plan to add @nextlyhq/plugin-seo was not applied: nobody approved it.
+  Why:  There is no terminal to ask at. Adding a plugin installs code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.
+  Next: Read the plan, then run \`nextly plugins add seo --yes\` to apply it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-needs-approval  (PLUGIN_ADD_NEEDS_APPROVAL)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_ADD_ON_SITE 1`] = `
@@ -1799,6 +1813,13 @@ exports[`each code, as a command ends with it > PLUGIN_CONFIG_NOT_EDITABLE 1`] =
   Why:  nextly.config.ts sets \`plugins\` to something other than a list written in place. The file was left as it was.
   Next: Add \`import { seoPlugin } from "@acme/seo";\` and \`plugins: [seoPlugin({ siteUrl: "https://example.com" })]\` to it, then run \`nextly plugins install @acme/seo\`.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-config-not-editable  (PLUGIN_CONFIG_NOT_EDITABLE)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_DECLARATION_DISAGREES 1`] = `
+"✗ The declaration of @acme/seo does not match the plugin's own definition.
+  Why:  The declaration says the plugin works with Nextly ">=0.0.2", and its definition says ">=0.1.0". The plan was made from the declaration, so the plugin was not added. Every project file was put back.
+  Next: Tell the plugin's author: its own test suite can run \`checkPluginPackageDeclaration\` from \`@nextlyhq/plugin-sdk\` to find the same differences. If it is your own plugin, make the two agree, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-declaration-disagrees  (PLUGIN_DECLARATION_DISAGREES)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_DECLARATION_FORMAT_NEWER 1`] = `
@@ -1927,6 +1948,13 @@ exports[`each code, as a command ends with it > PLUGIN_HAS_DEPENDENTS 1`] = `
   Why:  Removing it would leave the plugin that depends on it reading tables that are no longer there. Nothing was changed.
   Next: Uninstall it first, or remove it from the config.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-has-dependents  (PLUGIN_HAS_DEPENDENTS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_HAS_INSTALL_SCRIPT 1`] = `
+"✗ @acme/seo 1.0.0 declares an install script (\`postinstall\`).
+  Why:  Nextly never runs a plugin's own install scripts: what a plugin needs is declared in its package.json and applied by \`nextly plugins add\`, with a plan first and a way back. Nothing was installed or changed.
+  Next: Ask the plugin's author to remove the script and declare what it sets up instead; if it is your own plugin, remove it, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-has-install-script  (PLUGIN_HAS_INSTALL_SCRIPT)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_HOOK_CHANGED_SCHEMA 1`] = `
