@@ -28,7 +28,7 @@ interface PluginDefinition {
   optionalDependsOn?: Record<string, string>; // enhance-if-present
   enabled?: boolean; // default true; false = skip behavior, keep schema
   contributes?: PluginContributions;
-  capabilities?: PluginCapabilities; // { net?: { outbound }, db?: { rawSql }, secrets?, auth?: { login } }
+  capabilities?: PluginCapabilities; // { net?: { outbound, timeoutSeconds? }, db?: { rawSql }, secrets?, auth?: { login } }
   provides?: string[]; // capability names, e.g. "acme/auth-provider"
   requires?: Record<string, string>; // capability → provider version range (checked, not ordering)
   schemaVersion?: number;
@@ -840,7 +840,9 @@ and `PluginHeldKind`.
 
 ### `ctx.fetch`
 
-Declare a non-empty `capabilities.net.outbound` to get it.
+Declare a non-empty `capabilities.net.outbound` to get it. Each request has 30 seconds, redirects
+included, or the `capabilities.net.timeoutSeconds` the manifest declares (a whole number from 1 to
+300; see [A longer time limit](/docs/plugins/security#a-longer-time-limit)).
 
 ```ts
 if (!ctx.fetch) throw new Error("declare capabilities.net.outbound");

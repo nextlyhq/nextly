@@ -50,7 +50,7 @@ import { isEmptyValue, previewOf, thumbnailOf } from "./binding-preview";
 import { collectionNaming } from "./bindings-report/readable";
 import { labelOf } from "./collection-labels";
 import { PAGES_SLUG } from "./collections/pages";
-import { TEMPLATES_SLUG } from "./collections/templates";
+import { TEMPLATE_PICKS_SLUG, TEMPLATES_SLUG } from "./collections/templates";
 import { readBodyWith } from "./composition-route-kit";
 import { editorReaderAsCaller, publicSourceReader } from "./entry-reads";
 import { pageBuilderContent } from "./page-content";
@@ -634,6 +634,8 @@ async function pagesOf(
   }
   const content = pageBuilderContent({
     templatesCollection: ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG,
+    templatePicksCollection:
+      ctx.self.collections[TEMPLATE_PICKS_SLUG] ?? TEMPLATE_PICKS_SLUG,
   });
   const design = await content.templates
     .readFor(collection, entry.id, locale)

@@ -81,6 +81,8 @@ describe("documentOf", () => {
       exitCode: 0,
       target: null,
       actor: null,
+      environment: null,
+      held: null,
       result: { items: [{ id: "128" }] },
       plan: null,
       approval: null,
@@ -125,7 +127,7 @@ describe("documentOf", () => {
     ]);
   });
 
-  it("carries what the run reports of its target, actor, plan, approval, job and page", () => {
+  it("carries what the run reports of its target, actor, environment, held state, plan, approval, job and page", () => {
     const reported = {
       target: {
         door: "local",
@@ -133,6 +135,8 @@ describe("documentOf", () => {
         place: "local",
       },
       actor: { person: "A person", agent: "claude" },
+      environment: "staging",
+      held: true,
       plan: {
         id: "plan-1",
         fingerprint: "fp-1",

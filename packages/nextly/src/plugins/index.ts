@@ -83,6 +83,12 @@ export type {
   TxOption,
 } from "./security/one-time-secrets";
 export type { KeyedDigests } from "./security/keyed-digest";
+export type {
+  OpenedSealedValue,
+  PluginSealedValues,
+  SealedValueUnreadableReason,
+} from "./security/sealed-values";
+export { Secret, secret, isSecret } from "./security/secret-value";
 export type { OpaqueSecrets } from "./security/opaque-secrets";
 export {
   standardWebhooks,
@@ -245,6 +251,7 @@ export {
   type PluginContentTarget,
   type PluginDatabaseKind,
   type PluginDeclarationDifference,
+  type PluginDeclarationDifferenceDirection,
   type PluginDeclarationDifferenceKind,
   type PluginPackageDeclaration,
   type PluginPackageDeclarationReading,

@@ -8,7 +8,8 @@
  *   with a valid sign-in too. Under `NEXTLY_AI=off`, Full stored reads Off
  *   and the door still answers 404.
  * - Open, the door takes a bearer CLI sign-in and an agent pass, and is
- *   answered that no operation runs through it. A signed-in person's session
+ *   answered that no operation by the ID asked runs through it (what runs
+ *   is held in `command-door-runs.integration.test.ts`). A signed-in person's session
  *   cookie alone is 401 with a bearer challenge; a chat-app pass, standing on
  *   the site, is 401.
  * - A browser request from another site is 403, and neither it nor a
@@ -34,6 +35,10 @@ import {
 } from "vitest";
 
 import { createCliCredentialService } from "../../auth/cli-credentials/service";
+import {
+  CURRENT_PROTOCOL_VERSION,
+  PROTOCOL_VERSION_HEADER,
+} from "../command-door/discovery/protocol";
 import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { buildClaims } from "../../auth/jwt/claims";
 import { signAccessToken } from "../../auth/jwt/sign";
@@ -69,7 +74,18 @@ function call(
 ): Promise<Response> {
   const req = new Request(`${SITE}/api/${path.join("/")}`, {
     method,
-    headers: { "x-forwarded-for": "203.0.113.50", ...headers },
+    // Every call names the protocol version the site serves, as the command
+    // line does; a test of another version names its own.
+    headers: {
+      "x-forwarded-for": "203.0.113.50",
+      [PROTOCOL_VERSION_HEADER]: String(CURRENT_PROTOCOL_VERSION),
+      ...headers,
+    },
+    // A POST names an operation no list holds: let in, it is answered as
+    // one that does not run here.
+    ...(method === "POST"
+      ? { body: JSON.stringify({ operation: "nothing.here", input: {} }) }
+      : {}),
   });
   return handlers[method](req, { params: Promise.resolve({ params: path }) });
 }
@@ -222,7 +238,7 @@ for (const dialect of getConfiguredTestDialects()) {
       // The control: unlocked, the same call is let in.
       bootWith(undefined);
       expect(await messageOf(await call("POST", bearer(signIn)))).toBe(
-        "No operation runs through this door."
+        "No operation by that ID runs through this door."
       );
     });
 
@@ -232,7 +248,7 @@ for (const dialect of getConfiguredTestDialects()) {
         const response = await call("POST", bearer(token));
         expect(response.status).toBe(404);
         expect(await messageOf(response)).toBe(
-          "No operation runs through this door."
+          "No operation by that ID runs through this door."
         );
       }
       const cookieOnly = await call("POST", {

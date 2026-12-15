@@ -210,6 +210,17 @@ export const MENU_DROPDOWN_PARTS = {
           // colour the menu's own text is; its corners, shadow and padding
           // are the Menu's Dropdown values too (`menu-looks.tsx`).
           backgroundColor: "var(--nx-pb-menu-dropdown-background)",
+          // Its padding stated here as well, on every side. The site's text
+          // defaults give every list room for its markers on the inline
+          // start, in the page's sheet at the same weight as the look rule
+          // hoisted before it, so they would win; a part's own rule comes
+          // after them and keeps the Dropdown value.
+          padding: {
+            blockStart: "var(--nx-pb-menu-dropdown-padding)",
+            blockEnd: "var(--nx-pb-menu-dropdown-padding)",
+            inlineStart: "var(--nx-pb-menu-dropdown-padding)",
+            inlineEnd: "var(--nx-pb-menu-dropdown-padding)",
+          },
           color: { $token: "color.text" },
         },
       },
@@ -279,7 +290,7 @@ function MenuAnchor({
       {...drawn.link}
       {...labelMark?.(drawn.id)}
       className={markedClass(partClass("link"), drawn.mark, partClass)}
-      // The page being read, for a screen reader; "Current area" is a look
+      // The page being read, for a screen reader; "Current page link" is a look
       // only, since the page is not the one the link leads to.
       {...(drawn.mark === "current" ? { "aria-current": "page" as const } : {})}
     >

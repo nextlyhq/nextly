@@ -24,6 +24,7 @@ import {
 } from "./decoration-field";
 import { InheritedValue } from "./inherited-value";
 import { SectionHeld } from "./section-held";
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 beforeAll(() => {
   // Radix's select and popover measure and scroll, which jsdom does not do.
@@ -477,9 +478,7 @@ describe("its popover, which keeps what is typed however it closes", () => {
     const thickness = screen.getByRole("textbox", { name: "Thickness" });
     act(() => thickness.focus());
     fireEvent.input(thickness, { target: { value: "3px" } });
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(screen.queryByRole("textbox", { name: "Thickness" })).toBeNull();
     expect(onCommit).toHaveBeenLastCalledWith("underline 3px");
   });

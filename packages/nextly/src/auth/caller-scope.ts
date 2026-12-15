@@ -106,7 +106,7 @@ export function runWithCallerScope<T>(
  * Run `operation` with no caller scope pinned, as if no request were being
  * served. Internal: not part of any published entry point.
  *
- * DANGEROUS outside its three uses. Inside it, a call made for an API-key
+ * DANGEROUS outside its four uses. Inside it, a call made for an API-key
  * request no longer inherits the key's narrowing: an access check that names
  * no scope reads none, so the call is judged by the user it names alone, and
  * a key that may do less than its owner is no longer held to less. The only
@@ -120,6 +120,10 @@ export function runWithCallerScope<T>(
  *   (c) a read made as NO ONE, read-only — the public reader a published
  *       page's lists read through — which is the same for every visitor and
  *       must never be judged by the key of a request it happens to run in.
+ *   (d) one read of an AI run's reader, read-only, made as the caller the
+ *       run captured: a key's scope is passed with each read explicitly, so
+ *       a session caller is never judged by the key of a request the run
+ *       happens to be made inside. Each read alone, never the run around it.
  *
  * Never wrap a write made on the caller's behalf, or a check of the caller's
  * own authority, in it.

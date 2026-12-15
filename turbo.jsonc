@@ -40,7 +40,7 @@
   //
   // Documentation: https://turborepo.com/docs/reference/configuration
 
-  "$schema": "https://v2-9-7.turborepo.dev/schema.json",
+  "$schema": "https://v2-11-14.turborepo.dev/schema.json",
   "ui": "tui", // Terminal UI for better task visualization
 
   // The local cache's bound. Turbo keeps every task's outputs until told
@@ -236,7 +236,12 @@
     // Outputs:
     //   - dist/ = Compiled package code for npm
     //   - .next/ = Next.js build output (for apps/playground)
-    //   - .tsbuildinfo = TypeScript incremental build cache
+    //
+    //   No `.tsbuildinfo`: no build writes one (tsdown writes none, and
+    //   nextly's declaration `tsc` runs with `incremental: false`), so listing
+    //   it only captured what a type-check had left in the package, and a
+    //   cache hit replayed that file into another checkout, where `tsc` read
+    //   its stored errors as current. It is `check-types`' alone, below.
     //
     // Environment Variables:
     //   - NODE_ENV affects build output (production vs development)
@@ -260,7 +265,7 @@
         "!**/__tests__/**",
         "!**/*.md"
       ],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**", "**/*.tsbuildinfo"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**"],
       "env": ["NODE_ENV", "NEXTLY_DEV_DIAGNOSTICS"]
     },
 
@@ -288,7 +293,7 @@
         "$TURBO_ROOT$/templates/**",
         "$TURBO_ROOT$/skills/**"
       ],
-      "outputs": ["dist/**", "templates/**", "skills/**", "**/*.tsbuildinfo"],
+      "outputs": ["dist/**", "templates/**", "skills/**"],
       "env": ["NODE_ENV", "NEXTLY_DEV_DIAGNOSTICS"]
     },
 
@@ -305,7 +310,7 @@
     //     neighbour at its source and the rest resolve through package exports,
     //     which point at `dist`
     //   - "build" = this package's OWN artifact, for ordering rather than
-    //     coverage: both tasks write one `.tsbuildinfo` per package
+    //     coverage: see the note on it below
     //
     // This section previously said the opposite — no `^build`, runs in parallel
     // with builds, validates source without artifacts. That was true of the
@@ -314,8 +319,8 @@
     // recorded rather than deleted because the claim is an attractive one to
     // re-derive from the task name.
     //
-    // Note: Uses incremental compilation (.tsbuildinfo) for speed. That file is
-    // shared with `build`, which is what the third edge orders.
+    // Note: Uses incremental compilation (.tsbuildinfo) for speed. Only this
+    // task writes that file and only this task caches it; no build lists it.
     "check-types": {
       // A package's TypeScript PROGRAM crosses workspace boundaries, so its
       // hash has to as well. `packages/admin` maps the bare `nextly` specifier
@@ -366,19 +371,13 @@
       // different reason than the two beside it: ordering, not coverage.
       // `${configDir}/.tsbuildinfo` is one file per package, `incremental` is on
       // in the shared config, and this `tsc --noEmit` writes it. tsup's
-      // declaration pass wrote it too, which is why both tasks declare it under
-      // `outputs`; tsdown's writes none, and the order below costs nothing. Before `^build` existed the two never shared a run, so
-      // nothing ordered them and nothing had to. Pulling every dependency's
-      // build into this graph put 19 packages' `build` and `check-types` in one
-      // run as unordered siblings, free to write and restore that file at the
-      // same moment — and the note in `packages/tsconfig/base.json` records what
-      // a shared build-info file does when two writers reach it.
-      //
-      // Ordering is what removes that, rather than a second output path: the
-      // file is named by the shared tsconfig, so splitting it means every
-      // package's script carrying its own `--tsBuildInfoFile`, which is a
-      // second place for the two halves to disagree. The build this waits on is
-      // one turbo has almost always already done.
+      // declaration pass wrote it too, and both tasks once declared it under
+      // `outputs`. tsdown's writes none, so `build` no longer lists it: a build
+      // replayed from cache restored whatever a type-check had left there, from
+      // another checkout and another tree, and `tsc` read its stored errors as
+      // current. The edge is kept as ordering, which costs nothing: the build
+      // this waits on is one turbo has almost always already done, and no
+      // build writes or restores the file this task owns.
       "dependsOn": ["^check-types", "^build", "build"],
       // Every extension TypeScript follows, not only `.ts`/`.tsx`. A task input
       // glob decides what turbo HASHES: a change confined to an extension
@@ -644,7 +643,15 @@
       ],
       "outputs": [],
       "cache": false,
-      "env": ["TEST_POSTGRES_URL", "TEST_MYSQL_URL", "TEST_SQLITE_URL"],
+      // TEST_PGBOUNCER_URL: a transaction-mode PgBouncer in front of the
+      // TEST_POSTGRES_URL server, which the suites run behind a pooler read and
+      // skip without.
+      "env": [
+        "TEST_POSTGRES_URL",
+        "TEST_PGBOUNCER_URL",
+        "TEST_MYSQL_URL",
+        "TEST_SQLITE_URL"
+      ],
       // How many workers run nextly's integration files. Passed through
       // rather than hashed: the worker count changes how long a run takes,
       // not its results, and strict environment mode would otherwise drop it.

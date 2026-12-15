@@ -168,6 +168,10 @@
       "samples": 17,
       "compiled": 15
     },
+    "docs/guides/trash.mdx": {
+      "samples": 1,
+      "compiled": 0
+    },
     "docs/guides/upgrading.mdx": {
       "samples": 2,
       "compiled": 1
@@ -317,11 +321,11 @@
       "compiled": 7
     },
     "docs/plugins/security-helpers.mdx": {
-      "samples": 7,
-      "compiled": 6
+      "samples": 8,
+      "compiled": 7
     },
     "docs/plugins/security.mdx": {
-      "samples": 6,
+      "samples": 7,
       "compiled": 4
     },
     "docs/plugins/seo.mdx": {
@@ -388,10 +392,6 @@
       "samples": 2,
       "compiled": 2
     },
-    "packages/plugin-ai/README.md": {
-      "samples": 1,
-      "compiled": 1
-    },
     "packages/blocks-react/README.md": {
       "samples": 4,
       "compiled": 4
@@ -415,6 +415,10 @@
     "packages/plugin-accounts/README.md": {
       "samples": 6,
       "compiled": 4
+    },
+    "packages/plugin-ai/README.md": {
+      "samples": 1,
+      "compiled": 1
     },
     "packages/plugin-commerce/README.md": {
       "samples": 3,

@@ -464,7 +464,9 @@ export function buildContentRoute(
    * else its collection's published template, as the provider's `readFor`
    * answers. Cached per entry, since two entries of one collection may be
    * drawn with different designs, and tagged with templates, so publishing,
-   * unpublishing or removing an own design or the template refreshes it.
+   * unpublishing or removing an own design or the template refreshes it, and
+   * with any collection the provider names in `readForCollections`, so an
+   * entry's pick of a template refreshes it too.
    *
    * Published only, on a route whose draft gate grants previews too, as a
    * collection's template is: the gate speaks for pages, and a design's
@@ -482,7 +484,12 @@ export function buildContentRoute(
     return await cachedFind(
       async () => (await readFor(collection, id, locale)) ?? null,
       {
-        tags: nextlyTags(templates.collection),
+        // Tagged too with each collection the provider says `readFor` reads,
+        // so a write there (an entry's pick of a template) refreshes it.
+        tags: [
+          templates.collection,
+          ...(templates.readForCollections ?? []),
+        ].flatMap(slug => nextlyTags(slug)),
         keyParts: [
           "nextly-content-design",
           pages.cacheScope ?? "",

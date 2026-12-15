@@ -27,6 +27,7 @@ import {
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
 import { uploadImage } from "./support/media-upload";
+import { partComponent } from "./support/site-parts";
 import { test } from "./support/test";
 
 const API = "/admin/api";
@@ -91,46 +92,27 @@ function section(id: string, title: string, mediaId?: string) {
 }
 
 /**
- * A page drawn inside a published header & footer set whose header shows a
- * logo, with an image block in its second section.
+ * A page drawn under its own published header, which shows a logo, and no
+ * footer, with an image block in its second section.
  */
 async function seed(api: APIRequestContext): Promise<Seeded> {
   if (seeded !== undefined) return seeded;
   const logo = await uploadImage(api, `card-logo-${STAMP}`);
   const picture = await uploadImage(api, `card-picture-${STAMP}`);
-  const header = await idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: `Card header ${STAMP}`,
-        slug: `card-header-${STAMP}`,
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          nodes: [image("logo", logo.id, "Site logo")],
-        },
-        status: "published",
-      },
-    }),
-    "creating the header"
-  );
-  const layout = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Card set ${STAMP}`,
-        slug: `card-set-${STAMP}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the header & footer"
-  );
+  const header = await partComponent(api, {
+    title: `Card header ${STAMP}`,
+    slug: `card-header-${STAMP}`,
+    area: "header",
+    nodes: [image("logo", logo.id, "Site logo")],
+  });
   const sections = SECTION_TITLES.map((_, i) => `s${i + 1}`);
   const pageId = await idOf(
     await api.post(`${API}/collections/pages/entries`, {
       data: {
         title: `Card page ${STAMP}`,
         slug: `card-page-${STAMP}`,
-        layout,
+        header,
+        noFooter: true,
         content: {
           formatVersion: 1,
           kind: "page",

@@ -9,6 +9,12 @@
  * `--set <email>` chooses an active person of the database, kept in the person's own settings
  * folder and never in the project, then prints the same line.
  *
+ * With `--site <name>`, or `NEXTLY_SITE` in the process environment, it names who the command
+ * line acts as on that saved site instead, as the site's command door names them, with the
+ * environment the site says it is in: `STAGING <host> · as <person>` (`HELD` after it while the
+ * site is held, `LIVE` in its place for a site that does not say). No database of this machine is
+ * read for it.
+ *
  * It exits 2 where the command line acts as no one: no administrator yet, a chosen person who
  * can no longer act, or a database that is not on this machine, where it acts as no one until
  * the command line is signed in to the site.
@@ -23,7 +29,16 @@ import { resolve } from "node:path";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { Command } from "commander";
 
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import { databaseText, type DatabaseTarget } from "../database-target";
+import {
+  liveLine,
+  reachSite,
+  realSiteDoorDeps,
+  siteRefusalExitCode,
+  type SiteDoorDeps,
+} from "../door-client/site-run";
+import { runTargetOf } from "../door-client/target";
 import { readFurtherEnvironment } from "../environment";
 import { exitWithError, printCliError } from "../errors";
 import {
@@ -49,10 +64,12 @@ import type { Logger } from "../utils/logger";
 
 import { commandRun } from "./command-run";
 
-/** The command's option. */
+/** The command's options. */
 export interface WhoamiOptions {
   /** `--set <email>`: the person to act as on this project and database from now on. */
   set?: string;
+  /** `--site <name>`: the saved site to name who the command line acts as on. */
+  site?: string;
 }
 
 /** An open database, and how to let it go. */
@@ -202,7 +219,7 @@ export async function runWhoami(
 function heldHere<T extends DatabaseTarget>(database: T): T {
   return {
     ...database,
-    place: heldOnThisMachine(database, process.env.DATABASE_URL)
+    place: heldOnThisMachine(database, schemaDatabaseUrl(process.env)?.url)
       ? "local"
       : "live",
   };
@@ -225,12 +242,45 @@ async function openReadOnly(options: {
   };
 }
 
+/**
+ * Who the command line acts as on the saved site `name`, as the site's door names them: one line,
+ * `STAGING <host> · as <person>` (or `· <agent>, for <person>` with an agent pass), its
+ * environment the site's own (`liveLine`). Refused, as a run
+ * on the site is, where the site is not saved, its AI access is off, or this command line is not
+ * signed in to it.
+ */
+async function runSiteWhoami(
+  name: string,
+  deps: SiteDoorDeps,
+  write: (line: string) => void
+): Promise<0> {
+  const site = await reachSite(name, deps);
+  // The run's own target line, without its dot: the answer, not a note on the way.
+  write(liveLine(site).replace(/^● /, ""));
+  return 0;
+}
+
 /** The action of `nextly whoami`, loaded when it runs. */
 export async function whoamiAction(
   cmdOptions: WhoamiOptions,
   cmd: Command
 ): Promise<void> {
   const { context, options } = commandRun(cmdOptions, cmd);
+  const target = runTargetOf(cmd);
+  if (target.kind === "site") {
+    try {
+      await runSiteWhoami(
+        target.name,
+        realSiteDoorDeps(resolve(options.cwd ?? process.cwd())),
+        line => {
+          process.stdout.write(`${line}\n`);
+        }
+      );
+    } catch (error) {
+      exitWithError(context.logger, error, siteRefusalExitCode(error));
+    }
+    return;
+  }
   try {
     // The project the run works in, `--cwd` included: entered, as a media command enters it, so
     // its own environment files are read and a relative SQLite path is its file.

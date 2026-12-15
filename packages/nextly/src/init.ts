@@ -268,6 +268,8 @@ function buildNextlyInstance(
     webhooks: directAPI.webhooks,
     // A subject's content events, forwarded for the same reason.
     contentEvents: directAPI.contentEvents,
+    // Deleted entries (@experimental), forwarded for the same reason.
+    trash: directAPI.trash,
     // A collection's private files, the checked download, for the same reason.
     files: directAPI.files,
     // A person's own notices, forwarded for the same reason.
@@ -966,6 +968,16 @@ function beginStart(config: SanitizedNextlyConfig, host: RegisterHost): void {
     // failed start would be an unhandled rejection, which ends the process.
     // The start's own options are kept for a retry (`getCachedNextly`), so
     // the next read that needs the database starts Nextly again.
+    //
+    // A `NextlyError`'s `message` is its public one, which in production is
+    // generic; its log message says what happened and, for a failure with a
+    // remedy, what to run, on lines of its own. So it is the logged line
+    // itself, not a field the console would print with its line breaks
+    // escaped.
+    if (NextlyError.is(error) && error.logMessage) {
+      consoleLogger.error(`Nextly failed to start. ${error.logMessage}`);
+      return;
+    }
     consoleLogger.error("Nextly failed to start", {
       detail: error instanceof Error ? error.message : String(error),
     });

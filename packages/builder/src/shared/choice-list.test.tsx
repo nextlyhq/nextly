@@ -14,8 +14,13 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { chromeStylesheetSource } from "../styles/chrome-stylesheet";
 
 import { ChoiceList, type ListedChoice } from "./choice-list";
 
@@ -101,5 +106,38 @@ describe("a choice list's search", () => {
     search("pa");
     search("");
     expect(onQuery.mock.calls).toEqual([["pa"], [""]]);
+  });
+});
+
+describe("a choice list's group headings", () => {
+  beforeAll(() => {
+    // Case is the stylesheet's to draw, so the editor's real sheet is put in
+    // the document and each heading's computed case read. jsdom applies
+    // rules in source order without specificity; the typed-name rule is both
+    // later and more specific than the heading's own, so the two agree.
+    const sheet = document.createElement("style");
+    sheet.textContent = chromeStylesheetSource(url =>
+      readFileSync(fileURLToPath(url), "utf8")
+    );
+    document.head.append(sheet);
+  });
+
+  it("draws a heading an author typed as typed, and its own headings in capitals", () => {
+    render(
+      <List
+        choices={[
+          { key: "a", label: "Navy", group: "brand" },
+          { key: "b", label: "Arial", group: "system" },
+        ]}
+        groups={[
+          { group: "brand", heading: "my Brand", typed: true },
+          { group: "system", heading: "System" },
+        ]}
+      />
+    );
+    const typed = screen.getByText("my Brand");
+    const own = screen.getByText("System");
+    expect(window.getComputedStyle(typed).textTransform).toBe("none");
+    expect(window.getComputedStyle(own).textTransform).toBe("uppercase");
   });
 });

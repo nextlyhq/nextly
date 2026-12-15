@@ -104,11 +104,7 @@ vi.mock("../../removal-hold-client", () => ({
   useRemovalQuestion: () => ({ hold: hoisted.hold, dialog: null }),
 }));
 
-import {
-  rememberMadeHeader,
-  setUnsavedPageChoice,
-  type RegionCardFacts,
-} from "../../page-layout";
+import { setUnsavedPageChoice, type RegionCardFacts } from "../../page-layout";
 
 import { offeredSelfOf } from "../components/offered-library";
 import {
@@ -292,65 +288,30 @@ function sentIds(store: ReturnType<typeof vi.fn>, call: number): string[] {
   return changes.content.nodes.map(node => node.id);
 }
 
-describe("editing a header made for the open page", () => {
+describe("editing the header the open page chose", () => {
   afterEach(() => {
     hoisted.reach = 11;
     hoisted.cards = undefined;
     act(() => setUnsavedPageChoice(null));
   });
 
-  it("names it for its header & footer and counts the open page, which no saved page names yet", async () => {
-    hoisted.reach = 0;
+  it("names it by its own title, as the page's Header row does", async () => {
     hoisted.cards = [
       {
         area: "header",
         componentId: "h1",
-        setId: "own",
-        setTitle: "Pricing",
+        setId: "h1",
+        setTitle: "Promo",
         isDefault: false,
+        from: "page",
         starter: false,
       },
     ];
-    rememberMadeHeader("own", "h1");
-    act(() =>
-      setUnsavedPageChoice({
-        saved: { layout: null, noHeaderFooter: false },
-        chosen: { layout: "own", noHeaderFooter: false },
-      })
-    );
     render(<Host />);
     await enterHeader();
     const target = current().editing.target;
     expect(target.kind === "region" ? target.words.bar : "").toBe(
-      "Editing the Pricing header · changes show on 1 page"
-    );
-  });
-
-  it("does not count the open page again for a part its saved header & footer shares", async () => {
-    // The made header & footer's footer is the site's own: its saved pages
-    // already hold the open page.
-    rememberMadeHeader("own", "h-made");
-    hoisted.cards = [
-      {
-        area: "header",
-        componentId: "h1",
-        setId: "own",
-        setTitle: "Pricing",
-        isDefault: false,
-        starter: false,
-      },
-    ];
-    act(() =>
-      setUnsavedPageChoice({
-        saved: { layout: null, noHeaderFooter: false },
-        chosen: { layout: "own", noHeaderFooter: false },
-      })
-    );
-    render(<Host />);
-    await enterHeader();
-    const target = current().editing.target;
-    expect(target.kind === "region" ? target.words.bar : "").toBe(
-      "Editing the Pricing header · changes show on 11 pages"
+      "Editing the Promo header · changes show on 11 pages"
     );
   });
 

@@ -30,6 +30,8 @@ export function describeOp(op: Operation): string {
       return `change_column_nullable ${op.tableName}.${op.columnName} (${op.fromNullable} -> ${op.toNullable})`;
     case "change_column_default":
       return `change_column_default ${op.tableName}.${op.columnName}`;
+    case "change_column_collation":
+      return `change_column_collation ${op.tableName}.${op.columnName} (${op.fromCollation || "table default"} -> ${op.toCollation || "table default"})`;
     case "add_index":
       return `add_index ${op.index.name} on ${op.tableName}`;
     case "drop_index":
