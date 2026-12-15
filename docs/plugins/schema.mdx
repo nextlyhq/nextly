@@ -357,10 +357,23 @@ A departed plugin's Singles and field groups stay too: `nextly db:sync`, with
 `--remove-orphaned` as well, keeps them and names each with its plugin. `prune` takes
 collections only. Such a Single is read as before and takes no writes until the plugin is back.
 
-On a site that keeps migration files, remove all of them with a migration instead:
-`nextly migrate:create` writes the one that drops what left your config, and `nextly migrate`
-applies it with your consent. Dropped by `prune` there, a table is one the applied migrations
-still record, and `nextly migrate` refuses until it is back.
+Taking a plugin out of your config never deletes its data, whichever road the change takes: a
+development start or configuration reload, `nextly db:sync` (`--remove-orphaned` included),
+`nextly migrate:create`, `nextly migrate`, `nextly migrate:check` or a deploy. Its collections,
+Singles and field groups keep their tables, rows and registry rows, and its settings stay.
+`migrate:create` writes no migration that drops them, and `nextly migrate` and
+`migrate:check` do not count them as changes waiting for one. A column the plugin added to one
+of Nextly's own tables stays too, where the site's records name the plugin as its owner.
+
+On a site that keeps migration files, `nextly migrate` records such a plugin as **removed from
+code, data kept**. Added back, it is treated as after `plugins uninstall --keep-data`: the start
+refuses it until `nextly plugins install <name>` reinstates it, which a deploy's build runs for
+each configured plugin, and it then finds its data where it left it.
+
+Removing the data is a choice of its own: `nextly plugins remove <name> --data export-drop`
+exports it first, and `--data drop` drops it. `nextly db:sync` names both for each plugin it
+finds. Until `plugins remove` is in your release, `nextly prune` removes a departed plugin's
+collections on a site without migration files.
 
 Releases up to 0.0.2-alpha.81 recorded a plugin's Singles and field groups, and collections
 under its legacy top-level `collections` key, as the app's own. A development start, a
