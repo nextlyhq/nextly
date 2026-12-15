@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import {
   AdminBusy,
   AdminNoRole,
+  AdminNotStarted,
   AdminUnavailable,
   type ServerBusyWait,
 } from "@admin/components/guards/AdminPending";
@@ -141,6 +142,13 @@ interface GuardReading {
   email: string | null;
   /** The busy server's refusal, for the busy screen. */
   busy: ServerBusyWait | null;
+  /** Why Nextly could not start, where the server said so; otherwise null. */
+  notStarted: string | null;
+}
+
+/** Why Nextly could not start, when the query failed with the server saying so. */
+function notStartedReason(error: unknown): string | null {
+  return error instanceof SessionUnavailableError ? error.startFailure : null;
 }
 
 /**
@@ -177,6 +185,7 @@ function readGuard(
 ): GuardReading {
   const { data, status, fetchStatus, error } = query;
   const busy = busyRefusal(error);
+  const notStarted = notStartedReason(error);
   const session = status === "success" ? data : undefined;
   const redirect = session ? redirectFor(session) : null;
   // A visitor already on the sign-in form stays on it when the server says
@@ -201,6 +210,7 @@ function readGuard(
     isAuthenticated: session ? session.isAuthenticated : null,
     email: session?.email ?? null,
     busy,
+    notStarted,
   };
 }
 
@@ -248,8 +258,15 @@ export function PrivateRoute({
   // Read once per visit: it chooses the first screen, and the answer below
   // decides everything after it.
   const [signedInHere] = useState(hasSignedInHere);
-  const { screen, redirect, signInInPlace, isAuthenticated, email, busy } =
-    readGuard(query, signedInHere);
+  const {
+    screen,
+    redirect,
+    signInInPlace,
+    isAuthenticated,
+    email,
+    busy,
+    notStarted,
+  } = readGuard(query, signedInHere);
 
   useDeviceMemory(isAuthenticated);
 
@@ -292,8 +309,28 @@ export function PrivateRoute({
       onSignOut={() => void logout()}
       email={email}
       busy={busy}
+      notStarted={notStarted}
       destination={redirect?.destination ?? "login"}
     />
+  );
+}
+
+/**
+ * A server that could not answer the session: the reason Nextly could not
+ * start where the server gave one, which only a server outside production
+ * does, and otherwise that the admin cannot reach it.
+ */
+function ServerNotServing({
+  notStarted,
+  onRetry,
+}: {
+  notStarted: string | null;
+  onRetry: () => void;
+}): React.JSX.Element {
+  return notStarted === null ? (
+    <AdminUnavailable onRetry={onRetry} />
+  ) : (
+    <AdminNotStarted reason={notStarted} onRetry={onRetry} />
   );
 }
 
@@ -310,6 +347,7 @@ function GuardScreenView({
   onSignOut,
   email,
   busy,
+  notStarted,
   destination,
 }: {
   screen: GuardScreen;
@@ -322,12 +360,14 @@ function GuardScreenView({
   email: string | null;
   /** The busy server's refusal, for the busy screen. */
   busy: ServerBusyWait | null;
+  /** Why Nextly could not start, where the server said so; otherwise null. */
+  notStarted: string | null;
   /** Where a settled answer that is not a session sends the visitor. */
   destination: string;
 }): React.JSX.Element {
   switch (screen) {
     case "unavailable":
-      return <AdminUnavailable onRetry={onRetry} />;
+      return <ServerNotServing notStarted={notStarted} onRetry={onRetry} />;
     case "busy":
       // Chosen only with a refusal in hand; the check keeps the type honest.
       return busy ? (
