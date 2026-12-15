@@ -100,12 +100,19 @@ function entryWrite(page: Page, entry: string) {
   );
 }
 
-/** How far below `upper` `lower` starts, in CSS pixels. */
+/**
+ * How far below `upper` `lower` starts, in the page's own CSS pixels: read in
+ * the element's document and divided by its drawn scale, so the canvas's zoom
+ * (Fit draws the page smaller) does not shrink the measure.
+ */
 async function spaceBetween(upper: Locator, lower: Locator): Promise<number> {
-  const a = await upper.boundingBox();
-  const b = await lower.boundingBox();
-  if (a === null || b === null) throw new Error("a block has no box");
-  return b.y - (a.y + a.height);
+  const above = await upper.elementHandle();
+  if (above === null) throw new Error("the upper block has no element");
+  return lower.evaluate((below, a) => {
+    const box = below.getBoundingClientRect();
+    const scale = box.width / (below as HTMLElement).offsetWidth;
+    return (box.top - a.getBoundingClientRect().bottom) / scale;
+  }, above);
 }
 
 /** The site's default space between blocks, as the browser resolves it. */
@@ -114,7 +121,8 @@ function defaultGap(inside: Locator): Promise<number> {
     const probe = element.ownerDocument.createElement("div");
     probe.style.blockSize = "var(--site-space-stack)";
     element.ownerDocument.body.append(probe);
-    const size = probe.getBoundingClientRect().height;
+    // In the page's own pixels, as `spaceBetween` measures.
+    const size = probe.offsetHeight;
     probe.remove();
     return size;
   });
@@ -213,12 +221,13 @@ test.describe("a gap on a container in block flow", () => {
     await published;
 
     // The page stores the gap alone: no display, no direction.
-    const stored = await page.request.get(`${ENTRIES}/${entry}`);
+    const stored = await page.request.get(`${ENTRIES}/${entry}?status=all`);
+    expect(stored.ok(), `reading the page: ${stored.status()}`).toBe(true);
+    const body = (await stored.json()) as { item?: { content: unknown } };
+    const item = (body.item ?? body) as { content: unknown };
     const content = (
-      (await stored.json()) as {
-        item: { content: { nodes: { styles?: unknown }[] } };
-      }
-    ).item.content;
+      typeof item.content === "string" ? JSON.parse(item.content) : item.content
+    ) as { nodes: { styles?: unknown }[] };
     expect(content.nodes[0]?.styles).toEqual({
       base: { base: { ...PADDED.base.base, gap: `${String(GAP)}px` } },
     });
