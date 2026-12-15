@@ -11,7 +11,7 @@
  *
  * @module layout/__tests__/DashboardLayout.main-scroll-focus.test
  */
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@admin/__tests__/utils";
 import type { ReactNode } from "react";
 import {
   afterAll,

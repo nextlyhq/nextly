@@ -287,10 +287,10 @@ describe("the allowlist", () => {
   // 205 -> 190: the bell's files, the schema journal's admin hook and client,
   // and the notifications barrel were removed or rewritten without their one
   // recorded offence each, and their entries went with them.
-  // 190 -> 189: the three recorded offences in `cli/commands/migrate-check.ts`
-  // now describe the code, and its entry went with them.
-  // 189 -> 188: the one recorded offence in `shared/lib/entry-validation.ts` no
+  // 190 -> 189: the one recorded offence in `shared/lib/entry-validation.ts` no
   // longer exists, and its entry went with it.
+  // 189 -> 188: the three recorded offences in `cli/commands/migrate-check.ts`
+  // now describe the code, and its entry went with them.
   const EXPECTED_ENTRIES = 188;
   // 503 -> 498: recorded offences in `services/users.ts`, the Direct API auth
   // namespace and its test, and `auth-service.ts` no longer exist, so the list
@@ -345,15 +345,15 @@ describe("the allowlist", () => {
   // shrank with them.
   // 424 -> 409: the fifteen entries for the bell's removed or rewritten files
   // each recorded one offence.
-  // 409 -> 406: the three recorded offences in `cli/commands/migrate-check.ts`
+  // 409 -> 408: one of the five recorded offences in `cli/commands/migrate-create.ts`
+  // no longer exists, and the record shrank with it.
+  // 408 -> 407: the one recorded offence in `shared/lib/entry-validation.ts` no
+  // longer exists, and the record shrank with it.
+  // 407 -> 404: the three recorded offences in `cli/commands/migrate-check.ts`
   // now describe the code.
-  // 406 -> 405: one of the four recorded offences in
+  // 404 -> 403: one of the four recorded offences in
   // `migrate-create/snapshot-io.ts`, `verifyMigrationHash`'s comment, now
   // describes the code; its entry remains.
-  // 405 -> 404: one of the five recorded offences in
-  // `cli/commands/migrate-create.ts` no longer exists.
-  // 404 -> 403: the one recorded offence in `shared/lib/entry-validation.ts`
-  // no longer exists.
   const EXPECTED_TOTAL = 403;
 
   it("matches its pinned size exactly", () => {

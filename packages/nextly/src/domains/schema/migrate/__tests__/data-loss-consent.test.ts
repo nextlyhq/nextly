@@ -547,7 +547,9 @@ describe("describing a deletion", () => {
         madeNotNull: true,
         count: 2,
       })
-    ).toBe("column dc_components.slug made NOT NULL (2 NULL values)");
+    ).toBe(
+      "column dc_components.slug made NOT NULL (2 NULL values before the run)"
+    );
   });
 
   it("says why it goes, after what and how much", () => {
