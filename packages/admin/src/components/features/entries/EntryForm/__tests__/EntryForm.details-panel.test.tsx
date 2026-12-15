@@ -9,7 +9,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AdminContributionsMeta } from "nextly/config";
-import type { ReactElement, ReactNode } from "react";
+import { useEffect, type ReactElement, type ReactNode } from "react";
 import { useWatch } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,6 +19,10 @@ import {
   screen,
   within,
 } from "@admin/__tests__/utils";
+import {
+  useDocumentHistory,
+  type ViewedVersion,
+} from "@admin/components/features/versions/document-history-context";
 import {
   clearRegistry,
   registerComponent,
@@ -126,9 +130,15 @@ const entry = {
 /** Whether the view has its own field drawn in the form's body. */
 const drawing = { field: false };
 
+/** The past version the history has on screen, if any. */
+const past: { version: ViewedVersion | null } = { version: null };
+
 /** A view showing the form's body, and the title as its own bar reads it. */
 function Builder({ control }: DocumentViewProps): ReactElement {
   const title: unknown = useWatch({ control: control as never, name: "title" });
+  // As the history's own list does when a version is chosen in it.
+  const { setViewing } = useDocumentHistory();
+  useEffect(() => setViewing(past.version), [setViewing]);
   return (
     <div>
       <output data-testid="bar-title">{String(title)}</output>
@@ -180,6 +190,7 @@ const sections = () =>
 beforeEach(() => {
   window.localStorage.clear();
   drawing.field = false;
+  past.version = null;
   registerComponent(VIEW, Builder);
   registerComponent(FIELD, (() => (
     <p data-testid="own-field">{JSON.stringify(useDocumentViewUnsaved())}</p>
@@ -296,5 +307,27 @@ describe("the document panel in a document view's Details", () => {
       field.compareDocumentPosition(details().getByLabelText("Summary")) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).not.toBe(0);
+  });
+
+  it("shows a past version's fields without the view's own field", async () => {
+    drawing.field = true;
+    past.version = {
+      versionNo: 3,
+      snapshot: { title: "Then", summary: "As it was", layout: ["then"] },
+      locale: null,
+      withheld: [],
+      isLoading: false,
+      error: null,
+      scope: { kind: "collection", slug: "pages", entryId: "e1" },
+      comparedWith: { kind: "first" },
+      about: null,
+    };
+    renderDetails();
+
+    expect(await details().findByDisplayValue("As it was")).toBeInTheDocument();
+    // One only: the live field's line, put away with the live fields.
+    const lines = details().getAllByTestId("own-field");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.closest('[aria-hidden="true"]')).not.toBeNull();
   });
 });
