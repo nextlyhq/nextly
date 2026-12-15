@@ -392,6 +392,14 @@ test("a scrolled list picks the row under the pointer", async ({ page }) => {
   await unit.click();
   const list = page.locator('[data-slot="select-content"]');
   await expect(list).toBeVisible();
+  // Once it has finished opening: the list zooms in as it opens, and a row
+  // read mid-zoom is drawn a scaled few pixels from where it settles, which
+  // read as rows moving by more than the scroll.
+  await list.evaluate(element =>
+    Promise.all(
+      element.getAnimations({ subtree: true }).map(each => each.finished)
+    )
+  );
   const viewport = list.locator("[data-radix-select-viewport]");
   expect(
     await viewport.evaluate(
