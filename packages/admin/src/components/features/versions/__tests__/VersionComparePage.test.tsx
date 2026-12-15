@@ -691,7 +691,7 @@ describe("VersionComparePage — a failed next page", () => {
    * must still be said as one — otherwise the assertion above would be
    * satisfied by a page that ignores errors entirely.
    */
-  it("still reports a failure that left nothing on screen", () => {
+  it("still reports a failure that left nothing on screen", async () => {
     useVersionsMock.mockReturnValue(listing([], { isError: true }));
 
     render(
@@ -702,9 +702,11 @@ describe("VersionComparePage — a failed next page", () => {
       />
     );
 
-    expect(
-      screen.queryByRole("option", { name: /· v\d+$/ })
-    ).not.toBeInTheDocument();
+    // No version is offered: "with" has none to open, and "Compare", opened,
+    // lists none.
+    expect(picker("with")).toBeDisabled();
+    const older = await openPicker("Compare");
+    expect(older.queryAllByRole("option", { name: /· v\d+$/ })).toHaveLength(0);
     expect(
       screen.getByText("This document's history could not be loaded.")
     ).toBeInTheDocument();
