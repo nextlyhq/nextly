@@ -28,7 +28,11 @@ function question(
   overrides: Partial<ApprovalQuestion> = {}
 ): ApprovalQuestion {
   return {
-    operation: { id: "posts.publish", command: ["posts", "publish"] },
+    operation: {
+      id: "posts.publish",
+      command: ["posts", "publish"],
+      personOnly: false,
+    },
     door,
     caller: "person",
     level,
@@ -104,7 +108,7 @@ describe("the approval rules for this machine and a deploy", () => {
         expect(
           await answerOf(
             question("deploy", level, {
-              operation: { id, command: id.split(".") },
+              operation: { id, command: id.split("."), personOnly: false },
               caller: "deployment",
             })
           ),
@@ -117,7 +121,11 @@ describe("the approval rules for this machine and a deploy", () => {
       expect(
         await answerOf(
           question("deploy", "change", {
-            operation: { id: "migrate", command: ["migrate"] },
+            operation: {
+              id: "migrate",
+              command: ["migrate"],
+              personOnly: false,
+            },
             caller,
           })
         ),

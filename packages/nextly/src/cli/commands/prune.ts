@@ -74,8 +74,6 @@ import {
   type KeptColumn,
 } from "./prune-kept-columns";
 
-export { registerPruneCommand } from "./prune.command";
-
 export interface PruneResult {
   /** Slugs detected as orphaned (in the registry, not in the config). */
   orphans: string[];

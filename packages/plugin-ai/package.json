@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-ai",
-  "version": "0.0.2-alpha.88",
+  "version": "0.0.2-alpha.89",
   "description": "AI for Nextly: the site's AI providers, model roles and AI permissions, added as one plugin",
   "license": "MIT",
   "type": "module",
@@ -141,7 +141,7 @@
   },
   "peerDependencies": {
     "@nextlyhq/plugin-sdk": "workspace:*",
-    "nextly": "0.0.2-alpha.88"
+    "nextly": "0.0.2-alpha.89"
   },
   "devDependencies": {
     "@nextlyhq/adapter-sqlite": "workspace:*",

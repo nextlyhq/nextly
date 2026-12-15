@@ -18,6 +18,7 @@ import {
   assertInstallationInConfiguredSchema,
   DEFAULT_POSTGRES_SCHEMA,
 } from "../../domains/schema/services/postgres-schema";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import { dialectFromUrl } from "../../shared/lib/env";
 import { DIALECTS } from "../../shared/lib/stated-dialect";
 import { reportDryRun } from "../dry-run";
@@ -112,17 +113,17 @@ export function detectDialectFromUrl(
 
 /**
  * The dialect the environment names, by the rules every command reads it by: `DB_DIALECT`, else
- * the scheme of `DATABASE_URL`; or the first thing wrong with it. Read without connecting, so a
- * command that reads no database judges the environment as one that connects does.
+ * the scheme of the URL a command connects with (`schemaDatabaseUrl`); or the first thing wrong
+ * with it. Read without connecting, so a command that reads no database judges the environment as
+ * one that connects does.
  */
 export function environmentDialect(
   env: Readonly<Record<string, string | undefined>>
 ):
   | { dialect: SupportedDialect }
   | { problem: "dialect-undetected" | "dialect-invalid"; named?: string } {
-  const named =
-    env.DB_DIALECT ||
-    (env.DATABASE_URL ? detectDialectFromUrl(env.DATABASE_URL) : undefined);
+  const url = schemaDatabaseUrl(env)?.url;
+  const named = env.DB_DIALECT || (url ? detectDialectFromUrl(url) : undefined);
   if (!named) return { problem: "dialect-undetected" };
   if (!(DIALECTS as readonly string[]).includes(named)) {
     return { problem: "dialect-invalid", named };
@@ -152,10 +153,14 @@ export function validateDatabaseEnv(): DatabaseEnvValidation {
   }
   const errors: string[] = [];
   let problem: DatabaseEnvValidation["problem"];
-  const databaseUrl = process.env.DATABASE_URL;
+  // Every command connects as work that changes the schema does: over the direct URL paired with
+  // the app's where one is set, past any pooler, else over the app's own.
+  const databaseUrl = schemaDatabaseUrl(process.env)?.url;
 
   if (!databaseUrl) {
-    errors.push("DATABASE_URL environment variable is required");
+    errors.push(
+      "DATABASE_URL environment variable is required (POSTGRES_URL is read where it is unset)"
+    );
     problem = "url-missing";
   }
 
@@ -287,7 +292,8 @@ async function connectCliAdapter(
 
 /**
  * The dialect and URL a command connects with: given, or read from the
- * environment, the dialect detected from the URL when not given. Refused with
+ * environment as `validateDatabaseEnv` reads it (the direct URL where one is
+ * set), the dialect detected from the URL when not given. Refused with
  * the errors the environment check gives, so a command that connects without
  * checking first still ends with the code for what is missing.
  */
@@ -295,7 +301,8 @@ function cliTarget(options: CreateCliAdapterOptions): {
   dialect: SupportedDialect;
   databaseUrl: string;
 } {
-  const databaseUrl = options.databaseUrl ?? process.env.DATABASE_URL;
+  const databaseUrl =
+    options.databaseUrl ?? schemaDatabaseUrl(process.env)?.url;
   const dialect =
     options.dialect ??
     (databaseUrl ? detectDialectFromUrl(databaseUrl) : undefined) ??

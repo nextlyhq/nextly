@@ -136,11 +136,19 @@ export class DataRuns {
     return run === null ? null : (await this.views([run]))[0];
   }
 
-  /** Runs, newest first. */
+  /** Runs, newest first; see `RunsRepository.list` for the filters and the cursor. */
   async list(
     input: Parameters<RunsRepository["list"]>[0]
   ): Promise<DataRunView[]> {
     return this.views(await this.repo.list(input));
+  }
+
+  /**
+   * A run's kind, or `null` when there is no such run. Reads that one column
+   * and works nothing out, for a caller that only asks who may read the run.
+   */
+  kindOf(id: string): Promise<string | null> {
+    return this.repo.kindOf(id);
   }
 
   /**

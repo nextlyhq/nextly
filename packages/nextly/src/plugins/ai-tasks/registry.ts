@@ -18,6 +18,7 @@ import { z } from "zod";
 
 import { runWithAccessMemo } from "../../auth/access/request-memo";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
+import { runDetachedFromRequest } from "../../auth/caller-scope";
 import { createErrorFromSingleResult } from "../../direct-api/namespaces/helpers";
 import {
   AI_MODEL_ROLES,
@@ -43,6 +44,7 @@ import type {
   AITaskClaims,
   AITaskContentReader,
   AITaskContext,
+  AITaskReadOptions,
   AITaskDeclaration,
   AITaskPerson,
   AITaskResultTarget,
@@ -443,16 +445,65 @@ export function createAITaskContext(sources: {
     scope === null
       ? ({ as: "user", user } as const)
       : ({ as: "user", user, authenticatedScope: scope } as const);
+  // Each read on its own, outside the request it may be made inside: the
+  // plugin services fall back to a key scope the request pinned when a call
+  // names none, so a session's read would be judged by that key's grants.
+  // The key's own scope, where the caller has one, is named on the read.
+  // Only the read: the code that follows it runs in the request as it was.
+  // The task's options are copied first, while still in the request, so no
+  // getter or proxy of the task's runs in the read's frame.
   const reader: AITaskContentReader = Object.freeze({
-    listEntries: (collection: string, options?: AITaskListOptions) =>
-      content.listEntries(collection, options, asPerson),
-    findEntryById: (collection: string, id: string) =>
-      content.findEntryById(collection, id, asPerson),
-    count: (collection: string, options?: AITaskCountOptions) =>
-      content.count(collection, options, asPerson),
-    findSingle: (slug: string) => readSingleAs(singles, slug, asPerson),
+    listEntries: async (collection: string, options?: AITaskListOptions) => {
+      const copied = copiedOptions(options);
+      return runDetachedFromRequest(() =>
+        content.listEntries(collection, copied, asPerson)
+      );
+    },
+    findEntryById: async (collection: string, id: string) =>
+      runDetachedFromRequest(() =>
+        content.findEntryById(collection, id, asPerson)
+      ),
+    count: async (collection: string, options?: AITaskCountOptions) => {
+      const copied = copiedOptions(options);
+      return runDetachedFromRequest(() =>
+        content.count(collection, copied, asPerson)
+      );
+    },
+    findSingle: async (slug: string, options?: AITaskReadOptions) => {
+      const depth = depthOf(options);
+      return runDetachedFromRequest(() =>
+        readSingleAs(singles, slug, depth, asPerson)
+      );
+    },
   });
   return Object.freeze({ content: reader });
+}
+
+/**
+ * A plain copy of a read's options, made where it is called: whatever a
+ * getter or a proxy in them does runs now, and the read is handed data.
+ *
+ * @throws NextlyError (`INVALID_INPUT`) for options that aren't plain data.
+ */
+function copiedOptions<T>(options: T): T {
+  if (options === undefined) return options;
+  try {
+    return structuredClone(options);
+  } catch {
+    throw NextlyError.invalidInput({
+      message: "A read's options must be plain data.",
+      logContext: { reason: "ai-task-read-options-not-data" },
+    });
+  }
+}
+
+/**
+ * The depth a read's options name, and nothing else of them: a task's options
+ * are not the service's, so whatever else it passes is not read.
+ */
+function depthOf(options: AITaskReadOptions | undefined): number | undefined {
+  const depth = (options as { depth?: unknown } | undefined)?.depth;
+  return typeof depth === "number" ? depth : undefined;
 }
 
 /**
@@ -466,6 +517,7 @@ export function createAITaskContext(sources: {
 async function readSingleAs(
   singles: AITaskSinglesSource | undefined,
   slug: string,
+  depth: number | undefined,
   asPerson: ServiceOpts
 ): Promise<SingleDocument> {
   if (singles === undefined) {
@@ -484,6 +536,9 @@ async function readSingleAs(
           authenticatedScope: resolved.authenticatedScope,
           createIfMissing: false,
           whenAbsent: "default",
+          // Named only when the task named it, so the read's own default
+          // holds otherwise, as a REST read with no `?depth=` gets it.
+          ...(depth === undefined ? {} : { depth }),
         });
         if (!result.success) throw createErrorFromSingleResult(result);
         if (result.data === undefined) {

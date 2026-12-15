@@ -615,6 +615,34 @@ exports[`each code, as a command ends with it > APPROVALS_NOT_AVAILABLE 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/approvals-not-available  (APPROVALS_NOT_AVAILABLE)"
 `;
 
+exports[`each code, as a command ends with it > BACKGROUND_RUN_CANCELLED 1`] = `
+"✗ Background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 was cancelled before it ended. What it had done is kept.
+  Why:  Someone cancelled the run while this command was waiting for it; a cancelled run stops at the end of its current step and never goes on.
+  Next: Run \`nextly jobs get 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10\` to see how far it got, and start the operation again if it is still wanted.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-cancelled  (BACKGROUND_RUN_CANCELLED)"
+`;
+
+exports[`each code, as a command ends with it > BACKGROUND_RUN_FAILED 1`] = `
+"✗ Background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 failed: The storage bucket refused the upload.
+  Why:  A step of the run failed. What its earlier steps did is kept, and the run is kept at the step that failed.
+  Next: Fix what the failure names, then run \`nextly jobs resume 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10\` to go on from where it stopped.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-failed  (BACKGROUND_RUN_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > BACKGROUND_RUN_NOT_FOUND 1`] = `
+"✗ \`nextly jobs get\` found no background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 that you may follow. Nothing was read or changed.
+  Why:  A person follows a run started by an operation whose permission they hold, or any run with manage-background-jobs; a run with no such ID reads the same.
+  Next: Run \`nextly jobs list\` for the runs you may follow, and check the ID.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-not-found  (BACKGROUND_RUN_NOT_FOUND)"
+`;
+
+exports[`each code, as a command ends with it > BACKGROUND_RUN_STOPPED 1`] = `
+"✗ Background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 was paused, so this command stopped waiting. The run keeps what it did.
+  Why:  The run was paused, which keeps it where it is until it is resumed.
+  Next: Run \`nextly jobs resume 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10\` to go on from where it stopped.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-stopped  (BACKGROUND_RUN_STOPPED)"
+`;
+
 exports[`each code, as a command ends with it > BASELINE_LOCK_RELEASED 1`] = `
 "✗ The migrate lock was released without adopting the database.
   Why:  Nothing was written.
@@ -968,7 +996,7 @@ exports[`each code, as a command ends with it > DATABASE_UNREACHABLE 1`] = `
 
 exports[`each code, as a command ends with it > DATABASE_URL_MISSING 1`] = `
 "✗ \`DATABASE_URL\` is not set, so there is no database to use.
-  Why:  The command reads the database from \`DATABASE_URL\`, in the environment or the project's \`.env\` file.
+  Why:  The command reads the database from \`DATABASE_URL\` (on PostgreSQL, \`POSTGRES_URL\` where that is unset), in the environment or the project's \`.env\` file.
   Next: Set \`DATABASE_URL\` in \`.env\`, for example \`DATABASE_URL=postgres://user:password@localhost:5432/app\`.
   Docs: https://nextlyhq.com/docs/cli/errors/database-url-missing  (DATABASE_URL_MISSING)"
 `;
@@ -1651,6 +1679,13 @@ exports[`each code, as a command ends with it > OPERATION_DOOR_REFUSED 1`] = `
   Why:  It runs only on this machine, or in a deploy pipeline.
   Next: Run \`nextly migrate\` on the machine the database is on.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-door-refused  (OPERATION_DOOR_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_KEPT_FOR_PERSON 1`] = `
+"✗ Only a person signed in with their own sign-in can run \`nextly media orphans\`, never an agent or an API key, whatever the person behind it may do. Nothing was changed.
+  Why:  Some acts are kept for a person: approving or requesting changes in a workflow, publishing without review, making preview links, accepting a translation suggestion and marks in a document's history.
+  Next: Ask the person to do it themselves, in the admin or from their own terminal with no agent running.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-kept-for-person  (OPERATION_KEPT_FOR_PERSON)"
 `;
 
 exports[`each code, as a command ends with it > OPERATION_LIVE_DATABASE_REFUSED 1`] = `

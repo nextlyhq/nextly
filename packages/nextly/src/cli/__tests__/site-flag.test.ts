@@ -30,6 +30,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { readOperation } from "../../operations/__tests__/fixtures";
+import { queuedStubRun } from "../../operations/__tests__/long-run-fixtures";
+import { jobOf } from "../../operations/long/job";
 import { runProgram } from "../../operations/core/__tests__/run-program";
 import { openSignInStore, type StoredSignIn } from "../keychain";
 import { settingsFolder } from "../local-settings";
@@ -39,6 +41,7 @@ import {
   startFixtureSite,
   type FixtureSite,
 } from "./helpers/fixture-site";
+import { withoutAgentMarkers } from "./helpers/agent-markers";
 
 // No system keychain here: every sign-in is kept in the file of the test's own settings folder.
 vi.mock("@napi-rs/keyring", () => ({
@@ -67,7 +70,21 @@ const LOCAL_ONLY = readOperation({
   examples: [{ summary: "Tidy", input: {} }],
   doors: ["local"],
 });
-const OPERATIONS = [POSTS_LIST, LOCAL_ONLY];
+/** A long operation: on a site, its run starts in the background and its job comes back. */
+const POSTS_EXPORT = readOperation({
+  id: "posts.export",
+  command: ["posts", "export"],
+  summary: "Export posts",
+  input: z.object({}),
+  examples: [{ summary: "Export", input: {} }],
+  long: true,
+  // A long operation records a run, so it writes: it offers a dry run.
+  dryRun: true,
+});
+const OPERATIONS = [POSTS_LIST, LOCAL_ONLY, POSTS_EXPORT];
+
+/** A run ID as a site's run record makes one. */
+const RUN_ID = "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39";
 
 /** The access token kept for the site: never to be printed. */
 const TOKEN = "eyJfixture.access-token-d41d8cd98f00.signature";
@@ -175,7 +192,24 @@ function documentOf(stdout: string): Record<string, unknown> {
 const sent = () =>
   site.requests.map(request => `${request.method} ${request.path}`);
 
+/** Whether standard input was a terminal before the test set it. */
+let stdinWasTerminal: boolean | undefined;
+
+/**
+ * The run as a person at a terminal: no variable marking an agent, and standard input a
+ * terminal. A test of an agent's run sets a marker, or takes the terminal away.
+ */
+function asPersonAtTerminal(): void {
+  withoutAgentMarkers();
+  stdinWasTerminal = process.stdin.isTTY;
+  Object.defineProperty(process.stdin, "isTTY", {
+    value: true,
+    configurable: true,
+  });
+}
+
 beforeEach(async () => {
+  asPersonAtTerminal();
   project = realpathSync(mkdtempSync(join(tmpdir(), "nextly-site-flag-")));
   home = realpathSync(mkdtempSync(join(tmpdir(), "nextly-site-flag-home-")));
   for (const [name, value] of Object.entries({
@@ -200,6 +234,10 @@ beforeEach(async () => {
   process.chdir(project);
 });
 afterEach(async () => {
+  Object.defineProperty(process.stdin, "isTTY", {
+    value: stdinWasTerminal,
+    configurable: true,
+  });
   process.chdir(startedIn);
   await site.close();
   vi.unstubAllEnvs();
@@ -258,6 +296,26 @@ describe("a command run on a saved site", () => {
     expect(text.code).toBe(0);
     expect(text.stderr.split("\n")).toContain(`● LIVE ${host} · as Sara Malik`);
     expect(text.stdout).not.toContain("● LIVE");
+  });
+
+  it("hands on a list's page from the site, so the next one can be asked for", async () => {
+    await signIn();
+    answersCaller("Sara Malik");
+    const page = { limit: 1, next: "cursor-2", total: null, truncated: false };
+    site.routes.set("POST /command", () => ({
+      status: 200,
+      body: {
+        message: "Ran `nextly posts list`.",
+        operation: "posts.list",
+        status: "done",
+        exitCode: 0,
+        result: { items: [{ id: "p1" }] },
+        page,
+      },
+    }));
+    const run = await nextly("posts", "list", "--site", "live", "--json");
+    expect(run.code).toBe(0);
+    expect(documentOf(run.stdout)).toMatchObject({ ok: true, page });
   });
 
   it("is named by NEXTLY_SITE set in the process environment", async () => {
@@ -374,12 +432,211 @@ describe("a command run on a saved site", () => {
     expect(run.stderr).toContain("This site's AI access is Read only");
   });
 
+  it("hands back a long operation's run started on the site, with how to follow it there", async () => {
+    await signIn();
+    answersCaller("Sara Malik");
+    site.answer = {
+      kind: "document",
+      document: {
+        ...fixtureDocument(site.url),
+        operations: [
+          {
+            id: "posts.export",
+            version: 1,
+            command: ["posts", "export"],
+            level: "read",
+            long: true,
+          },
+        ],
+      },
+    };
+    // The job as the site's door makes it, under a run ID as the site's run record makes one.
+    const job = {
+      ...(await jobOf(queuedStubRun(), undefined, "site")),
+      id: RUN_ID,
+    };
+    site.routes.set("POST /command", () => ({
+      status: 202,
+      body: {
+        message: "`nextly posts export` runs in the background.",
+        operation: "posts.export",
+        status: "started",
+        exitCode: 0,
+        job,
+      },
+    }));
+
+    const json = await nextly("posts", "export", "--site", "live", "--json");
+    expect(json.code).toBe(0);
+    expect(documentOf(json.stdout)).toMatchObject({
+      ok: true,
+      job: { id: RUN_ID, state: "queued" },
+    });
+
+    const text = await nextly("posts", "export", "--site", "live");
+    expect(text.code).toBe(0);
+    expect(text.stdout).toContain(`Runs in the background as ${RUN_ID}.`);
+    expect(text.stdout).toContain(`nextly jobs get ${RUN_ID} --site live`);
+
+    // A run ID no run record makes, carrying a terminal escape: the answer is refused unread,
+    // and nothing of the ID reaches the terminal.
+    site.routes.set("POST /command", () => ({
+      status: 202,
+      body: {
+        message: "`nextly posts export` runs in the background.",
+        operation: "posts.export",
+        status: "started",
+        exitCode: 0,
+        job: { ...job, id: "run-1\u001b]0;owned\u0007\u001b[2J" },
+      },
+    }));
+    const hostile = await nextly("posts", "export", "--site", "live");
+    expect(hostile.code).toBe(1);
+    expect(hostile.stderr).toContain("not one this command line can read");
+    expect(hostile.stdout + hostile.stderr).not.toContain("\u001b");
+    expect(hostile.stdout + hostile.stderr).not.toContain("owned");
+  });
+
   it("refuses, under NEXTLY_SITE, a command its door does not run, sending nothing", async () => {
     vi.stubEnv("NEXTLY_SITE", "live");
     const run = await nextly("posts", "tidy");
     expect(run.code).toBe(2);
     expect(run.stderr).toContain("OPERATION_DOOR_REFUSED");
     expect(site.requests).toEqual([]);
+  });
+});
+
+describe("a run on a saved site by an agent", () => {
+  /** The pass the site makes, and how many it has made. */
+  const PASS = "ncc_pass.agent-pass-token-5f1c";
+  let passesMade = 0;
+
+  /** The site makes agent passes from the kept sign-in, each one new. */
+  function makesPasses(): void {
+    passesMade = 0;
+    site.routes.set("POST /cli-sign-in/agent-pass", request => {
+      passesMade += 1;
+      expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`);
+      const asked = (request.body ?? {}) as { agentName?: string };
+      return {
+        status: 201,
+        body: {
+          message: "Agent pass issued.",
+          item: {
+            kind: "agent-pass",
+            credentialId: `ncc_pass_${passesMade}`,
+            accessToken: `${PASS}-${passesMade}`,
+            expiresAt: new Date(Date.now() + 4 * 3_600_000).toISOString(),
+            agentName: asked.agentName ?? "an agent",
+            machine: "laptop",
+          },
+        },
+      };
+    });
+  }
+
+  /** The bearer each call to the command door carried. */
+  const doorBearers = () =>
+    site.requests
+      // The discovery document is asked for with no token at all.
+      .filter(
+        request =>
+          request.path.includes("/command") &&
+          !request.path.includes("/discovery")
+      )
+      .map(request => request.headers.authorization);
+
+  beforeEach(async () => {
+    await signIn();
+    answersCaller("Ana", "Claude Code");
+    runsPostsList();
+    makesPasses();
+  });
+
+  it("asks the site for a pass named for the agent, and sends only the pass to the door", async () => {
+    vi.stubEnv("CLAUDECODE", "1");
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code, run.stderr).toBe(0);
+    const asked = site.requests.find(request =>
+      request.path.endsWith("/cli-sign-in/agent-pass")
+    );
+    expect(asked?.body).toMatchObject({ agentName: "Claude Code" });
+    expect(doorBearers()).toEqual([`Bearer ${PASS}-1`, `Bearer ${PASS}-1`]);
+    expect(`${run.stdout}${run.stderr}`).not.toContain(PASS);
+  });
+
+  it("takes a pass with no terminal attached, named as an agent", async () => {
+    Object.defineProperty(process.stdin, "isTTY", {
+      value: undefined,
+      configurable: true,
+    });
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code, run.stderr).toBe(0);
+    const asked = site.requests.find(request =>
+      request.path.endsWith("/cli-sign-in/agent-pass")
+    );
+    expect(asked?.body).toMatchObject({ agentName: "an agent" });
+    expect(doorBearers().every(bearer => bearer === `Bearer ${PASS}-1`)).toBe(
+      true
+    );
+  });
+
+  it("uses the person's own sign-in at a terminal with no agent, and asks for no pass", async () => {
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code, run.stderr).toBe(0);
+    expect(passesMade).toBe(0);
+    expect(doorBearers()).toEqual([`Bearer ${TOKEN}`, `Bearer ${TOKEN}`]);
+  });
+
+  it("keeps one pass for the agent's next runs, so they are one session", async () => {
+    vi.stubEnv("CLAUDECODE", "1");
+    await nextly("posts", "list", "--site", "live");
+    const again = await nextly("posts", "list", "--site", "live");
+    expect(again.code, again.stderr).toBe(0);
+    expect(passesMade).toBe(1);
+    expect(doorBearers().at(-1)).toBe(`Bearer ${PASS}-1`);
+  });
+
+  it("asks for a new pass once when the kept one is refused, as a revoked pass is", async () => {
+    vi.stubEnv("CLAUDECODE", "1");
+    await nextly("posts", "list", "--site", "live");
+    site.routes.set("GET /command/caller", request =>
+      request.headers.authorization === `Bearer ${PASS}-1`
+        ? {
+            status: 401,
+            body: { error: { code: "AUTH_REQUIRED", message: "Sign in." } },
+          }
+        : {
+            status: 200,
+            body: {
+              person: { id: "u1", name: "Ana" },
+              credential: "agent-pass",
+              agent: "Claude Code",
+            },
+          }
+    );
+    const again = await nextly("posts", "list", "--site", "live");
+    expect(again.code, again.stderr).toBe(0);
+    expect(passesMade).toBe(2);
+    expect(doorBearers().at(-1)).toBe(`Bearer ${PASS}-2`);
+  });
+
+  it("says AI access is off where the site refuses the pass for it, and runs nothing", async () => {
+    vi.stubEnv("CLAUDECODE", "1");
+    site.routes.set("POST /cli-sign-in/agent-pass", () => ({
+      status: 403,
+      body: {
+        error: {
+          code: "AGENT_PASS_AI_ACCESS_OFF",
+          message:
+            "This site's AI access is Off, so no agent pass is issued. Someone who manages AI access can turn it on in Settings › AI › Access.",
+        },
+      },
+    }));
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).not.toBe(0);
+    expect(run.stderr).toContain("AI access is Off");
+    expect(doorBearers()).toEqual([]);
   });
 });
 

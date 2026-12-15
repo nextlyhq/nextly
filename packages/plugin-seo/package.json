@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-seo",
-  "version": "0.0.2-alpha.88",
+  "version": "0.0.2-alpha.89",
   "description": "First-party SEO plugin for Nextly: adds an SEO meta field group to content collections",
   "license": "MIT",
   "type": "module",
@@ -88,6 +88,51 @@
     "steps": {
       "install": true,
       "uninstall": true
+    },
+    "admin": {
+      "pages": [
+        {
+          "path": "overview",
+          "place": "standalone"
+        },
+        {
+          "path": "pages",
+          "place": "standalone"
+        },
+        {
+          "path": "pages/import",
+          "place": "standalone"
+        },
+        {
+          "path": "pages/inspect",
+          "place": "standalone"
+        },
+        {
+          "path": "problems",
+          "place": "standalone"
+        },
+        {
+          "path": "redirects",
+          "place": "standalone"
+        },
+        {
+          "path": "settings",
+          "place": "standalone"
+        },
+        {
+          "path": "bulk",
+          "place": "standalone"
+        },
+        {
+          "path": "received",
+          "place": "standalone"
+        }
+      ],
+      "main": "overview",
+      "settings": "settings",
+      "setup": "overview",
+      "icon": "Search",
+      "tint": "blue"
     }
   },
   "scripts": {
@@ -103,11 +148,11 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@nextlyhq/admin": "0.0.2-alpha.88",
+    "@nextlyhq/admin": "0.0.2-alpha.89",
     "@nextlyhq/ui": "workspace:^",
     "lucide-react": ">=0.400.0",
     "next": "^16.5.1",
-    "nextly": "0.0.2-alpha.88",
+    "nextly": "0.0.2-alpha.89",
     "react": "^19.3.0",
     "react-hook-form": "^7.66.0",
     "sharp": "^0.35.6"
@@ -153,7 +198,7 @@
     "nextly": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-hook-form": "^7.66.0",
+    "react-hook-form": "^7.93.0",
     "sharp": "^0.35.6",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",

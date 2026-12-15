@@ -66,9 +66,14 @@ export interface AITaskContentReader {
   /**
    * The Single `slug` as the person may read it. A Single nobody has written
    * yet answers its default document, which the read builds and does not
-   * store, so a read never creates anything.
+   * store, so a read never creates anything. `depth` is how deep its
+   * relationships are expanded, as a REST read's `?depth=` says: 0 answers
+   * them as ids. Nothing else is read from the options.
    */
-  findSingle(slug: string): Promise<SingleDocument>;
+  findSingle(
+    slug: string,
+    options?: AITaskReadOptions
+  ): Promise<SingleDocument>;
   /** Entries of `collection` the person may read. */
   listEntries(
     collection: string,
@@ -84,6 +89,12 @@ export interface AITaskContentReader {
     collection: string,
     options?: Parameters<PluginCollectionService["count"]>[1]
   ): ReturnType<PluginCollectionService["count"]>;
+}
+
+/** @experimental What a read of one Single may ask besides its slug. */
+export interface AITaskReadOptions {
+  /** How deep relationships are expanded; 0 answers them as ids. */
+  depth?: number;
 }
 
 /** @experimental The person a task's context reads as. */

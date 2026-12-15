@@ -8,6 +8,14 @@ import { z as zodV3 } from "zod/v3";
 
 import { recordedAITasks } from "../../../domains/ai/ai-task-list";
 import { apiKeyScope } from "../../../auth/authenticated-scope";
+import {
+  currentCallerScope,
+  currentRequestCaller,
+  currentRouteActor,
+  runWithCallerScope,
+  runWithRequestCaller,
+  runWithRouteActor,
+} from "../../../auth/caller-scope";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { AuthUserId } from "../../../types/auth";
 import type { PluginDefinition } from "../../plugin-context";
@@ -593,20 +601,158 @@ describe("the context a task's result function gets", () => {
       string,
       (...args: unknown[]) => Promise<unknown>
     >;
-    // A task asking to read as the system: the extra argument is not read.
+    // A task asking to read as the system, and for more than a depth: only
+    // the depth is read, and nothing after the options.
     await expect(
-      reader.findSingle("site", { as: "system", overrideAccess: true })
+      reader.findSingle(
+        "site",
+        {
+          depth: 0,
+          as: "system",
+          overrideAccess: true,
+          select: { motto: true },
+          populate: { author: true },
+          createIfMissing: true,
+        },
+        { as: "system" }
+      )
     ).resolves.toEqual({ id: "s1", slug: "site" });
-    expect(asked).toHaveLength(1);
+    // With no options, no depth is named and the read's own default holds.
+    await reader.findSingle("site");
+    expect(asked).toHaveLength(2);
     const [slug, options] = asked[0] ?? [];
     expect(slug).toBe("site");
     expect(options).toMatchObject({
+      depth: 0,
       overrideAccess: false,
       authenticatedScope: scope,
       createIfMissing: false,
       whenAbsent: "default",
       user: { id: "u1", tenant: "acme", roles: ["reviewer"] },
     });
+    for (const named of ["select", "populate", "as"]) {
+      expect(options).not.toHaveProperty(named);
+    }
+    expect(asked[1]?.[1]).not.toHaveProperty("depth");
+  });
+
+  it("reads a task's options before a read leaves the request, so none of its code runs outside it", async () => {
+    const keyScope = apiKeyScope([
+      { slug: "read-posts", action: "read", resource: "posts" },
+    ]);
+    // Options whose getters say which frame they ran in.
+    const ranIn: unknown[] = [];
+    const watched = <T>(value: T) => ({
+      get where() {
+        ranIn.push(currentCallerScope());
+        return value;
+      },
+    });
+    const singleOptions = {
+      get depth() {
+        ranIn.push(currentCallerScope());
+        return 0;
+      },
+    };
+    // The service reads every option it is handed, as the real one does.
+    const touch = (options: unknown) =>
+      JSON.parse(JSON.stringify(options ?? {})) as unknown;
+    const content = {
+      listEntries: async (_c: string, options: unknown) => {
+        touch(options);
+        return { data: [] };
+      },
+      findEntryById: async () => ({}),
+      count: async (_c: string, options: unknown) => {
+        touch(options);
+        return 0;
+      },
+    };
+    const singles = {
+      get: async () => ({ success: true, statusCode: 200, data: { id: "s" } }),
+    };
+    const ctx = createAITaskContext({
+      content: content as never,
+      singles: () => singles as never,
+      person,
+      scope: null,
+      claims: null,
+    });
+    await runWithCallerScope(keyScope, async () => {
+      await ctx.content.listEntries("posts", watched({ a: 1 }) as never);
+      await ctx.content.count("posts", watched({ a: 1 }) as never);
+      await ctx.content
+        .findSingle("site", singleOptions)
+        .catch(() => undefined);
+    });
+    // Every getter ran, each in the request's frame, never in the read's.
+    expect(ranIn.length).toBeGreaterThanOrEqual(3);
+    expect(ranIn.every(scope => scope === keyScope)).toBe(true);
+  });
+
+  it("makes each read outside the request around it, which is left as it was for what follows", async () => {
+    // A request pinned to an admin key's scope, with its own caller and actor.
+    const keyScope = apiKeyScope([
+      { slug: "read-posts", action: "read", resource: "posts" },
+      { slug: "update-posts", action: "update", resource: "posts" },
+    ]);
+    const requestCaller = Object.freeze({
+      userId: "admin",
+      actor: Object.freeze({ type: "user" as const, id: "admin" }),
+    });
+    const routeActor = Object.freeze({
+      userId: "admin",
+      actor: Object.freeze({ type: "user" as const, id: "admin" }),
+    });
+    const seen: unknown[] = [];
+    const ambient = () => [
+      currentCallerScope(),
+      currentRequestCaller(),
+      currentRouteActor(),
+    ];
+    const read = async () => {
+      seen.push(ambient());
+      return { data: [] };
+    };
+    const content = {
+      listEntries: read,
+      findEntryById: read,
+      count: read,
+    };
+    const singles = {
+      get: async () => {
+        seen.push(ambient());
+        return { success: true, statusCode: 200, data: { id: "s1" } };
+      },
+    };
+    const ctx = createAITaskContext({
+      content: content as never,
+      singles: () => singles as never,
+      person,
+      scope: null,
+      claims: null,
+    });
+    const after = await runWithCallerScope(keyScope, () =>
+      runWithRequestCaller(requestCaller as never, () =>
+        runWithRouteActor(routeActor as never, async () => {
+          await ctx.content.listEntries("posts");
+          await ctx.content.findEntryById("posts", "p1");
+          await ctx.content.count("posts");
+          // A Single read resolves the session's roles from the database;
+          // its frame is what is asked here, so the lookup is left to fail.
+          await ctx.content.findSingle("site").catch(() => undefined);
+          return ambient();
+        })
+      )
+    );
+    // Each read saw none of the request's scope, caller or actor...
+    expect(seen.slice(0, 3)).toEqual([
+      [undefined, undefined, undefined],
+      [undefined, undefined, undefined],
+      [undefined, undefined, undefined],
+    ]);
+    // ...and the code after them still runs in the request as it was.
+    expect(after).toEqual([keyScope, requestCaller, routeActor]);
   });
 
   it("refuses a Single read where no Singles service was handed, rather than reading another way", async () => {

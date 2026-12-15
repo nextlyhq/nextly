@@ -40,8 +40,6 @@ import {
 } from "../utils/data-loss-consent";
 import type { Logger } from "../utils/logger";
 
-export { registerPluginsCommand } from "./plugins.command";
-
 interface PluginsCommandOptions {
   config?: string;
   cwd?: string;

@@ -109,13 +109,11 @@ describe("a jump to another tier's value", () => {
     );
   });
 
-  it("follows the control again where the row stacks", () => {
-    const narrow = atRuleBodies(
-      "@container nx-inspector-fields (max-width: 17rem)"
-    ).join(" ");
-    expect(narrow).toContain(
-      '.nx-style-inspector .nx-inspector__field:has(> [data-action="jump"]) > :not(label, [data-action="jump"], .nx-inspector__error) { grid-row: auto; }'
-    );
+  it("stays beside its label at every width, the row never stacking", () => {
+    // A row that stacked as the panel narrowed changed its type; none does.
+    expect(
+      atRuleBodies("@container nx-inspector-fields (max-width: 17rem)")
+    ).toEqual([]);
   });
 });
 
@@ -281,22 +279,14 @@ describe("a style field's row", () => {
     expect(value).toContain("min-width: 0");
   });
 
-  it("stacks only below 17rem, near the panel's narrowest", () => {
-    expect(
-      atRuleBodies("@container nx-inspector-fields (max-width: 19rem)")
-    ).toEqual([]);
-    const narrow = atRuleBodies(
-      "@container nx-inspector-fields (max-width: 17rem)"
-    ).join(" ");
-    expect(narrow).toContain(
-      ".nx-style-inspector .nx-inspector__field { grid-template-columns: minmax(0, 1fr) 1.5rem; }"
-    );
-    expect(narrow).toContain(
-      ".nx-style-inspector .nx-inspector__field > * { grid-column: 1; }"
-    );
-    expect(narrow).toContain(
-      ".nx-style-inspector .nx-inspector__field > label, .nx-style-inspector .nx-inspector__field > .nx-inspector__field-name { grid-column: 1 / -1; }"
-    );
+  it("never stacks, at any width the panel takes", () => {
+    // The label stays beside its control; a wide control narrows the label
+    // column instead.
+    for (const width of ["17rem", "18rem", "19rem"]) {
+      expect(
+        atRuleBodies(`@container nx-inspector-fields (max-width: ${width})`)
+      ).toEqual([]);
+    }
   });
 });
 
@@ -314,7 +304,8 @@ describe("an open style section", () => {
 
 describe("the icon strip", () => {
   it("never shrinks to hide its last segment", () => {
-    expect(ruleBody(".nx-icon-choice__strip")).toContain("flex: none");
+    // It grows across the field column, but never shrinks below its icons.
+    expect(ruleBody(".nx-icon-choice__strip")).toMatch(/flex:\s*\d+ 0 auto/);
   });
 
   it("looks disabled, and ignores the pointer, in a locked section", () => {
@@ -358,18 +349,6 @@ describe("a style row's reset", () => {
     // A jump or a refusal still reads under the control, across the row.
     expect(FLAT).toContain(
       '.nx-style-inspector .nx-inspector__field > [data-action="jump"], .nx-style-inspector .nx-inspector__field > .nx-inspector__error { grid-column: 2 / -1; }'
-    );
-  });
-
-  it("follows its control onto the second row when the narrow inspector stacks", () => {
-    const narrow = atRuleBodies(
-      "@container nx-inspector-fields (max-width: 17rem)"
-    ).join(" ");
-    expect(narrow).toContain(
-      '.nx-style-inspector .nx-inspector__field > .nx-style-inspector__breakpoint-action[data-action="reset"] { grid-column: 2; grid-row: 2; }'
-    );
-    expect(narrow).toContain(
-      '.nx-style-inspector .nx-inspector__field > [data-action="jump"], .nx-style-inspector .nx-inspector__field > .nx-inspector__error { grid-column: 1 / -1; }'
     );
   });
 

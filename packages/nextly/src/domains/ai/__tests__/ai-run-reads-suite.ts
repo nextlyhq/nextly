@@ -8,17 +8,29 @@
  * cookie carrying a token claim, and an API key minted by the key service,
  * each authenticated as a REST request is. The run goes through core's AI
  * service to a stub provider, which reads through the reader it is handed;
- * the same caller's REST request is sent beside it.
+ * the same caller's REST request is sent beside it. A Direct API run is
+ * compared with the Direct API's own reads for the same person the same way.
+ *
+ * Tenants are kept apart by read hooks on a claim rather than by a
+ * code-defined `access.read` rule: such a rule is handed no token claims
+ * through any door yet, so a rule on a claim refuses everywhere alike.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { buildClaims } from "../../../auth/jwt/claims";
 import { signAccessToken } from "../../../auth/jwt/sign";
+import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
+import { runWithCallerScope } from "../../../auth/caller-scope";
 import {
   type AuthContext,
   requireAuthentication,
 } from "../../../auth/middleware/index";
-import { defineCollection, defineSingle, text } from "../../../config";
+import {
+  defineCollection,
+  defineSingle,
+  relationship,
+  text,
+} from "../../../config";
 import { NextlyError } from "../../../errors/nextly-error";
 import { definePlugin } from "../../../plugins/plugin-context";
 import {
@@ -27,6 +39,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { encodeSelectParam } from "../../../query/select-param";
 import { createDynamicHandlers } from "../../../routeHandler";
 import { ServiceContainer } from "../../../services/index";
 import type {
@@ -102,11 +115,40 @@ const TENANTED = defineCollection({
   fields: [text({ name: "title" }), text({ name: "tenant" })],
 });
 
+/**
+ * Closed to a suspended plan by a read hook that admits a caller whose token
+ * names no plan: the check a caller judged without their claims would pass.
+ * A read hook, as the tenants' is: a `beforeOperation` hook is handed the
+ * caller without their claims through every door alike.
+ */
+const PLANS = defineCollection({
+  slug: "aiw_plans",
+  hooks: {
+    afterRead: [
+      ({ data, user }: { data?: unknown; user?: unknown }) => {
+        if ((user as { plan?: unknown } | undefined)?.plan === "suspended") {
+          throw NextlyError.forbidden();
+        }
+        return data;
+      },
+    ],
+  },
+  fields: [text({ name: "title" })],
+});
+
+/** A Single nobody writes, so a read of it answers its default document. */
+const BLANK = defineSingle({
+  slug: "aiw_blank",
+  fields: [text({ name: "motto", defaultValue: "hello" })],
+});
+
 const SITE = defineSingle({
   slug: "aiw_site",
   fields: [
     text({ name: "motto" }),
     text({ name: "internal", access: { read: updaterOnly("aiw_site") } }),
+    // A related entry, expanded by default and an id at depth 0.
+    relationship({ name: "featured", relationTo: "aiw_notes" }),
   ],
 });
 
@@ -166,10 +208,11 @@ async function fromReader(read: Promise<unknown>): Promise<Answer> {
 /** The REST answer to a GET of `segments`, with `headers`. */
 async function fromRest(
   segments: string[],
-  headers: Record<string, string>
+  headers: Record<string, string>,
+  search = ""
 ): Promise<Answer> {
   const res = await createDynamicHandlers().GET(
-    new Request(`${ORIGIN}/api/${segments.join("/")}`, {
+    new Request(`${ORIGIN}/api/${segments.join("/")}${search}`, {
       headers: { origin: ORIGIN, ...headers },
     }),
     { params: Promise.resolve({ params: segments }) }
@@ -266,19 +309,20 @@ export function describeAIRunReads(dialect: TestDialect): void {
         ai = stubAI();
         t = await createTestNextly({
           ...(dialect === "sqlite" ? {} : { dialect }),
-          collections: [NOTES, PRIVATE, TENANTED],
-          singles: [SITE],
+          collections: [NOTES, PRIVATE, TENANTED, PLANS],
+          singles: [SITE, BLANK],
           seedPublic: true,
           plugins: [ai.plugin],
         });
         recordAITasks([READ]);
         // The site's first account is its super admin; everyone after holds
         // only the roles they are given.
-        await t.nextly.users.create({
+        const root = await t.nextly.users.create({
           email: "root@aiw.test",
           password: "Password123!",
           data: { name: "root", isActive: true },
         });
+        const rootId = String((root.item as { id: string | number }).id);
         const ownerRole = await roleWith(t, "aiw_owner", [
           "use-ai",
           "read-aiw_notes",
@@ -286,6 +330,7 @@ export function describeAIRunReads(dialect: TestDialect): void {
           "read-aiw_private",
           "read-aiw_site",
           "update-aiw_site",
+          "read-aiw_blank",
         ]);
         // What the owner's key holds: less than the owner, and no update.
         const narrowRole = await roleWith(t, "aiw_narrow", [
@@ -296,22 +341,33 @@ export function describeAIRunReads(dialect: TestDialect): void {
         const tenantRole = await roleWith(t, "aiw_tenant", [
           "use-ai",
           "read-aiw_tenanted",
+          "read-aiw_plans",
         ]);
         const owner = await personIn(t, "owner", ownerRole);
-        const tenant = await personIn(t, "tenant", tenantRole);
-        const made = await t.getService("apiKeyService").createApiKey(owner, {
+        ids.tenant = await personIn(t, "tenant", tenantRole);
+        const keys = t.getService("apiKeyService");
+        const narrow = await keys.createApiKey(owner, {
           name: "narrow key",
           tokenType: "role-based",
           roleId: narrowRole,
           expiresIn: "unlimited",
         });
-        headers.key = { authorization: `Bearer ${made.key}` };
-        headers.owner = await sessionCookie(owner, "owner", [ownerRole]);
-        headers.tenantA = await sessionCookie(tenant, "tenant", [tenantRole], {
-          tenant: "a",
+        headers.key = { authorization: `Bearer ${narrow.key}` };
+        // The super admin's full-access key: a request it authenticates is
+        // pinned to a scope that may read everything.
+        const admin = await keys.createApiKey(rootId, {
+          name: "admin key",
+          tokenType: "full-access",
+          expiresIn: "unlimited",
         });
-        // The same person, signed in with no tenant claim.
-        headers.unclaimed = await sessionCookie(tenant, "tenant", [tenantRole]);
+        headers.admin = { authorization: `Bearer ${admin.key}` };
+        headers.owner = await sessionCookie(owner, "owner", [ownerRole]);
+        const signIn = (claims?: Record<string, unknown>) =>
+          sessionCookie(ids.tenant ?? "", "tenant", [tenantRole], claims);
+        headers.tenantA = await signIn({ tenant: "a" });
+        // The same person, signed in with no claim, and on a suspended plan.
+        headers.unclaimed = await signIn();
+        headers.suspended = await signIn({ plan: "suspended" });
 
         const create = async (collection: string, data: object) =>
           String(
@@ -333,10 +389,16 @@ export function describeAIRunReads(dialect: TestDialect): void {
           title: "tb",
           tenant: "b",
         });
+        ids.plan = await create("aiw_plans", { title: "pl" });
         await t.nextly.updateSingle({
           overrideAccess: true,
           slug: "aiw_site",
-          data: { motto: "m", internal: "i", _overwrite: true },
+          data: {
+            motto: "m",
+            internal: "i",
+            featured: ids.note,
+            _overwrite: true,
+          },
         } as never);
       }, 180_000);
 
@@ -345,63 +407,114 @@ export function describeAIRunReads(dialect: TestDialect): void {
         await t?.destroy();
       });
 
-      /** Run the task as `caller`, reading through the reader it is handed. */
-      async function readAs<T>(
-        caller: AuthContext,
-        read: (content: AIRunContentReader) => Promise<T>
-      ): Promise<T> {
-        let answer: T | undefined;
+      /** What the run's reader is made to read, and what it answered. */
+      function reading<T>(read: (content: AIRunContentReader) => Promise<T>) {
+        const out: { answer?: T } = {};
         ai.state.reading = async request => {
           if (request.content === undefined) throw new Error("no reader");
-          answer = await read(request.content);
+          out.answer = await read(request.content);
           return {};
         };
-        await aiService().run(caller, {
-          task: { owner: READ.owner, name: READ.name },
-          input: {},
-        });
-        return answer as T;
+        return out;
       }
 
+      /** Run the task as `caller`, inside `within`, reading through the reader. */
+      async function readAs<T>(
+        caller: AuthContext,
+        read: (content: AIRunContentReader) => Promise<T>,
+        within: <R>(run: () => Promise<R>) => Promise<R> = run => run()
+      ): Promise<T> {
+        const out = reading(read);
+        await within(() =>
+          aiService().run(caller, {
+            task: { owner: READ.owner, name: READ.name },
+            input: {},
+          })
+        );
+        return out.answer as T;
+      }
+
+      const entry = (collection: string, id: string) => [
+        "collections",
+        collection,
+        "entries",
+        id,
+      ];
+
       /** Each read, by the reader and by REST, for `who`. */
-      async function bothWays(who: string, caller?: AuthContext) {
+      async function bothWays(
+        who: string,
+        caller?: AuthContext,
+        within?: <R>(run: () => Promise<R>) => Promise<R>
+      ) {
         const as = caller ?? (await authenticated(headers[who] ?? {}));
         const h = headers[who] ?? {};
-        const entry = (collection: string, id: string) =>
-          ["collections", collection, "entries", id] as string[];
-        const reader = await readAs(as, async content => ({
-          note: await fromReader(
-            content.findEntryById("aiw_notes", ids.note ?? "")
-          ),
-          private: await fromReader(
-            content.findEntryById("aiw_private", ids.private ?? "")
-          ),
-          notes: readerItems(
-            await fromReader(content.listEntries("aiw_notes"))
-          ),
-          tenantA: await fromReader(
-            content.findEntryById("aiw_tenanted", ids.tenantA ?? "")
-          ),
-          tenantB: await fromReader(
-            content.findEntryById("aiw_tenanted", ids.tenantB ?? "")
-          ),
-          tenanted: readerItems(
-            await fromReader(content.listEntries("aiw_tenanted"))
-          ),
-          site: await fromReader(content.findSingle("aiw_site")),
-        }));
+        const reader = await readAs(
+          as,
+          async content => ({
+            note: await fromReader(
+              content.findEntryById("aiw_notes", ids.note ?? "")
+            ),
+            private: await fromReader(
+              content.findEntryById("aiw_private", ids.private ?? "")
+            ),
+            notes: readerItems(
+              await fromReader(content.listEntries("aiw_notes"))
+            ),
+            noteCount: await fromReader(
+              content.count("aiw_notes").then(total => ({ total }))
+            ),
+            titles: readerItems(
+              await fromReader(
+                content.listEntries("aiw_notes", { select: { title: true } })
+              )
+            ),
+            tenantA: await fromReader(
+              content.findEntryById("aiw_tenanted", ids.tenantA ?? "")
+            ),
+            tenantB: await fromReader(
+              content.findEntryById("aiw_tenanted", ids.tenantB ?? "")
+            ),
+            tenanted: readerItems(
+              await fromReader(content.listEntries("aiw_tenanted"))
+            ),
+            plans: readerItems(
+              await fromReader(content.listEntries("aiw_plans"))
+            ),
+            site: await fromReader(content.findSingle("aiw_site")),
+            siteFlat: await fromReader(
+              content.findSingle("aiw_site", { depth: 0 })
+            ),
+          }),
+          within
+        );
         const rest = {
           note: await fromRest(entry("aiw_notes", ids.note ?? ""), h),
           private: await fromRest(entry("aiw_private", ids.private ?? ""), h),
           notes: restItems(
             await fromRest(["collections", "aiw_notes", "entries"], h)
           ),
+          noteCount: await fromRest(
+            ["collections", "aiw_notes", "entries", "count"],
+            h
+          ),
+          titles: restItems(
+            await fromRest(
+              ["collections", "aiw_notes", "entries"],
+              h,
+              `?select=${encodeURIComponent(encodeSelectParam(["title"]))}`
+            )
+          ),
           tenantA: await fromRest(entry("aiw_tenanted", ids.tenantA ?? ""), h),
           tenantB: await fromRest(entry("aiw_tenanted", ids.tenantB ?? ""), h),
           tenanted: restItems(
             await fromRest(["collections", "aiw_tenanted", "entries"], h)
           ),
+          plans: restItems(
+            await fromRest(["collections", "aiw_plans", "entries"], h)
+          ),
           site: await fromRest(["singles", "aiw_site"], h),
+          siteFlat: await fromRest(["singles", "aiw_site"], h, "?depth=0"),
         };
         return { reader, rest };
       }
@@ -412,12 +525,30 @@ export function describeAIRunReads(dialect: TestDialect): void {
           ? Object.keys(answer.body as object).sort()
           : answer.status;
 
+      /** Run `op` inside a request authenticated by the admin key. */
+      async function insideAdminKeyRequest<R>(op: () => Promise<R>) {
+        const admin = await authenticated(headers.admin ?? {});
+        return runWithCallerScope(apiKeyScopeFrom(admin), op);
+      }
+
       it("reads a session as itself: the owner reads the field, the entry and the Single's field, as their REST read does", async () => {
         const { reader, rest } = await bothWays("owner");
         expect(reader).toEqual(rest);
         expect((reader.note.body as { secret?: string }).secret).toBe("s");
         expect(reader.private.status).toBe(200);
         expect((reader.site.body as { internal?: string }).internal).toBe("i");
+        // At depth 0 the related entry is its id, as REST's `?depth=0` gives.
+        expect((reader.siteFlat.body as { featured?: unknown }).featured).toBe(
+          ids.note
+        );
+        expect(
+          typeof (reader.site.body as { featured?: unknown }).featured
+        ).toBe("object");
+        // The count and the selected fields, as REST answers them.
+        expect(reader.noteCount).toEqual({ status: 200, body: { total: 1 } });
+        expect(
+          fieldsOf({ status: 200, body: (reader.titles.body as object[])[0] })
+        ).not.toContain("secret");
       });
 
       it("reads a key narrower than its owner as the key: not the field, the entry or the Single's field its owner may, as REST answers the key", async () => {
@@ -430,7 +561,7 @@ export function describeAIRunReads(dialect: TestDialect): void {
         expect((reader.site.body as { motto?: string }).motto).toBe("m");
       });
 
-      it("judges a row rule on the caller's token claim: another tenant's entry is refused, as REST refuses it", async () => {
+      it("judges a read hook on the caller's token claim: another tenant's entry is refused, as REST refuses it", async () => {
         const { reader, rest } = await bothWays("tenantA");
         expect(reader).toEqual(rest);
         expect((reader.tenantA.body as { title?: string }).title).toBe("ta");
@@ -440,7 +571,7 @@ export function describeAIRunReads(dialect: TestDialect): void {
         ).toEqual(["ta"]);
       });
 
-      it("refuses a claim-based rule where the caller's token carries no claim, never reading as anyone wider", async () => {
+      it("refuses a claim-based check where the caller's token carries no claim, never reading as anyone wider", async () => {
         const { reader, rest } = await bothWays("unclaimed");
         expect(reader).toEqual(rest);
         expect(reader.tenantA.status).not.toBe(200);
@@ -448,6 +579,40 @@ export function describeAIRunReads(dialect: TestDialect): void {
         expect(
           reader.tenanted.status === 200 ? reader.tenanted.body : []
         ).toEqual([]);
+        // A check that admits a caller naming no plan admits this one.
+        expect(reader.plans.status).toBe(200);
+      });
+
+      it("carries a claim an absence-tolerant check refuses on: a suspended plan reads nothing there, as REST refuses it", async () => {
+        const { reader, rest } = await bothWays("suspended");
+        expect(reader).toEqual(rest);
+        expect(reader.plans.status).toBe(403);
+      });
+
+      it("reads a session run made inside a request pinned to an admin key's scope only as the session person, as their REST read does", async () => {
+        const plain = await bothWays("unclaimed");
+        const pinned = await bothWays(
+          "unclaimed",
+          undefined,
+          insideAdminKeyRequest
+        );
+        expect(pinned.reader).toEqual(pinned.rest);
+        expect(pinned.reader).toEqual(plain.reader);
+        // The admin key may read these; the person may not.
+        expect(pinned.reader.note.status).not.toBe(200);
+        expect(pinned.reader.private.status).not.toBe(200);
+      });
+
+      it("reads a captured session caller replayed inside a key's request no wider than the person", async () => {
+        const live = await authenticated(headers.unclaimed ?? {});
+        const captured = JSON.parse(JSON.stringify(live)) as AuthContext;
+        const replayed = await bothWays(
+          "unclaimed",
+          captured,
+          insideAdminKeyRequest
+        );
+        expect(replayed.reader).toEqual(replayed.rest);
+        expect(replayed.reader.note.status).not.toBe(200);
       });
 
       it("reads a run started from the caller captured when it was first asked, as a job's retry is, no wider than the first attempt", async () => {
@@ -460,6 +625,95 @@ export function describeAIRunReads(dialect: TestDialect): void {
         expect(retried.reader).toEqual(first.reader);
         expect(fieldsOf(retried.reader.note)).not.toContain("secret");
         expect(retried.reader.private.status).not.toBe(200);
+      });
+
+      it("answers a Single nobody has written with its default document, storing nothing, as REST answers it", async () => {
+        const owner = await authenticated(headers.owner ?? {});
+        const read = await readAs(owner, content =>
+          fromReader(content.findSingle("aiw_blank"))
+        );
+        // Nothing was stored by the read.
+        expect(
+          await t.nextly.findSingle({
+            overrideAccess: true,
+            slug: "aiw_blank",
+            createIfMissing: false,
+          } as never)
+        ).toBeNull();
+        const rest = await fromRest(
+          ["singles", "aiw_blank"],
+          headers.owner ?? {}
+        );
+        // The stored document REST made has its own id and times.
+        const content = (answer: Answer) => {
+          const {
+            id: _id,
+            createdAt: _c,
+            updatedAt: _u,
+            _rev: _r,
+            ...rest
+          } = answer.body as Record<string, unknown>;
+          return { status: answer.status, fields: rest };
+        };
+        expect(content(read)).toEqual(content(rest));
+        expect((read.body as { motto?: string }).motto).toBe("hello");
+      });
+
+      it("reads a Direct API run as the person the call names, with their claims, as the Direct API's own reads do", async () => {
+        const asPerson = async (user: Record<string, unknown>) => {
+          const out = reading(async content => ({
+            tenantA: await fromReader(
+              content.findEntryById("aiw_tenanted", ids.tenantA ?? "")
+            ),
+            tenantB: await fromReader(
+              content.findEntryById("aiw_tenanted", ids.tenantB ?? "")
+            ),
+            plans: readerItems(
+              await fromReader(content.listEntries("aiw_plans"))
+            ),
+          }));
+          await t.nextly.ai.run({
+            user: { id: ids.tenant ?? "", ...user },
+            task: { owner: READ.owner, name: READ.name },
+            input: {},
+          });
+          const as = {
+            user: { id: ids.tenant ?? "", ...user },
+            overrideAccess: false,
+          };
+          const direct = {
+            tenantA: await fromReader(
+              t.nextly.findByID({
+                ...as,
+                collection: "aiw_tenanted",
+                id: ids.tenantA ?? "",
+              } as never)
+            ),
+            tenantB: await fromReader(
+              t.nextly.findByID({
+                ...as,
+                collection: "aiw_tenanted",
+                id: ids.tenantB ?? "",
+              } as never)
+            ),
+            plans: restItems(
+              await fromReader(
+                t.nextly.find({ ...as, collection: "aiw_plans" } as never)
+              )
+            ),
+          };
+          return { reader: out.answer, direct };
+        };
+        const tenant = await asPerson({ tenant: "a" });
+        expect(tenant.reader).toEqual(tenant.direct);
+        expect(tenant.reader?.tenantA.status).toBe(200);
+        expect(tenant.reader?.tenantB.status).not.toBe(200);
+        const suspended = await asPerson({ plan: "suspended" });
+        expect(suspended.reader).toEqual(suspended.direct);
+        expect(suspended.reader?.plans.status).toBe(403);
+        const none = await asPerson({});
+        expect(none.reader).toEqual(none.direct);
+        expect(none.reader?.plans.status).toBe(200);
       });
 
       it("refuses a reader a provider kept once its run has ended", async () => {
