@@ -16,11 +16,15 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { randomUUID } from "node:crypto";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import type { ServiceContainer } from "../../../services";
+import { getDialectTables } from "../../../database/index";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
+import { DASHBOARD_PINS_TABLE } from "../../../schemas/dashboard-pins/table-name";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -124,6 +128,24 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
     },
   ]);
   return current;
+}
+
+/** A person of the site, made directly, for a record of theirs to name. */
+async function person(t: TestNextly): Promise<string> {
+  const id = `reader-${randomUUID().slice(0, 8)}`;
+  const now = new Date();
+  const db = t.adapter.getDrizzle() as unknown as {
+    insert(table: unknown): { values(row: unknown): Promise<unknown> };
+  };
+  await db.insert(getDialectTables(t.adapter.dialect).users).values({
+    id,
+    email: `${id}@example.test`,
+    name: id,
+    isActive: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  return id;
 }
 
 async function make(
@@ -302,6 +324,31 @@ describe.each(getConfiguredTestDialects())(
         { restored: true }
       );
       for (const id of ids) expect(await stillThere(t, PARTS, id)).toBe(true);
+    });
+
+    it("leaves alone a record of what it took that the database kept, and restores without a clash", async () => {
+      const t = await boot(dialect);
+      const author = await make(t, AUTHORS, { name: "Ada" });
+      const book = await make(t, BOOKS, { title: "Notes", writtenBy: author });
+      // A reader's pin of the book: no key reaches it, so the cascade leaves it.
+      await t.adapter.insert(DASHBOARD_PINS_TABLE, {
+        id: randomUUID(),
+        userId: await person(t),
+        targetType: "collection",
+        targetSlug: BOOKS,
+        entryId: book,
+        pinnedAt: new Date(),
+      });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+
+      expect((await t.nextly.trash.restore({ id: author })).item).toMatchObject(
+        { restored: true }
+      );
+      const pins = await t.adapter.select<{ entryId: string }>(
+        DASHBOARD_PINS_TABLE,
+        { where: { and: [{ column: "entryId", op: "=", value: book }] } }
+      );
+      expect(pins).toHaveLength(1);
     });
   }
 );
