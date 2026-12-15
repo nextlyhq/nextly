@@ -52,7 +52,7 @@
 import * as React from "react";
 
 import { SELECTED_ATTRIBUTE } from "./canvas-block-marks";
-import { drawnBoxes } from "./geometry-dom";
+import { boxInFrameViewport, drawnBoxes } from "./geometry-dom";
 import { nodeElements } from "./rendered-nodes";
 
 /** How many blocks starting in view are kept behind the anchor. */
@@ -94,9 +94,18 @@ function scrollerOf(page: Document): Element {
  * canvas's one answer to whether an element is on the page; a block drawn
  * only through its children (`display: contents`) answers by its first.
  */
-function shownBox(element: Element): DOMRect | null {
+function shownBox(element: Element): ShownBox | null {
   const first = drawnBoxes(element)[0];
-  return first === undefined ? null : first.getBoundingClientRect();
+  if (first === undefined) return null;
+  // Measured by the geometry module, the one place a frame's page is read.
+  const box = boxInFrameViewport(first);
+  return { top: box.y, bottom: box.y + box.height };
+}
+
+/** A drawn block's top and bottom edges in the frame's viewport. */
+interface ShownBox {
+  readonly top: number;
+  readonly bottom: number;
 }
 
 /**
@@ -106,7 +115,7 @@ function shownBox(element: Element): DOMRect | null {
 function selectedInView(
   root: HTMLElement,
   view: number
-): { element: Element; box: DOMRect } | null {
+): { element: Element; box: ShownBox } | null {
   const marked = Array.from(root.querySelectorAll(`[${SELECTED_ATTRIBUTE}]`));
   marked.sort(
     (a, b) =>

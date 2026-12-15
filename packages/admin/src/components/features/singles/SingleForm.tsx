@@ -154,6 +154,7 @@ import {
   useViewedVersion,
   writeActionsHeld,
   ViewedVersionBody,
+  type ComparedVersionRead,
   versionAwareToolbarSlots,
 } from "@admin/components/features/versions/viewed-version-host";
 import { CONTENT_MEASURE_LENGTH } from "@admin/components/layout/content-measure";
@@ -583,11 +584,30 @@ function singleResetKey(document: SingleDocumentData, locale: unknown): string {
 }
 
 /**
+ * What a past version's tabs read, while one is on screen: its values, as
+ * the version's own form holds them, and the comparison the editor's host
+ * resolved for it. Nothing while the live document shows.
+ */
+function pastVersionTabInputs(
+  historicalValues: Record<string, unknown> | null,
+  compared: ComparedVersionRead | null
+): {
+  versionValues?: Readonly<Record<string, unknown>>;
+  versionChanges?: ComparedVersionRead["changes"];
+} {
+  return {
+    ...(historicalValues === null ? {} : { versionValues: historicalValues }),
+    ...(compared === null ? {} : { versionChanges: compared.changes }),
+  };
+}
+
+/**
  * The document body: the live editor's fields, or the version the history
  * panel published. The swap itself is the shared host's; this surface owns
  * what the single renders on the live side of it.
  */
 function SingleFormFieldsPanel({
+  compared,
   document,
   hasStatus,
   historicalFields,
@@ -599,6 +619,8 @@ function SingleFormFieldsPanel({
   versionActionsHeld,
   versionBannerSlot,
 }: {
+  /** The comparison of the version on screen, resolved by the editor's host. */
+  compared: ComparedVersionRead | null;
   /** The document as loaded, which the form's place hands its blocks. */
   document: SingleDocumentData;
   /** Whether the single has the Draft/Published lifecycle. */
@@ -616,6 +638,7 @@ function SingleFormFieldsPanel({
 }) {
   return (
     <ViewedVersionBody
+      compared={compared ?? undefined}
       fields={historicalFields ?? mainFields}
       values={historicalValues ?? undefined}
       actionsDisabled={versionActionsHeld}
@@ -1138,6 +1161,7 @@ export function SingleForm({
     documentHistory,
     historicalFields,
     historicalValues,
+    compared,
   } = viewedVersionHost;
   // One answer for every surface offering a write — the header reads the same
   // through the document-actions model, and the rail, the Languages menu and
@@ -2159,7 +2183,19 @@ export function SingleForm({
                                       removedFromCode,
                                     })}
                                     fieldNames={fieldNames}
+                                    // A past version's tabs find its fields
+                                    // among the same declarations the live
+                                    // form's source holds.
+                                    documentFields={allFields}
+                                    localized={schema.localized === true}
                                     viewingPastVersion={viewingVersion !== null}
+                                    // A tab shown on a past version reads the
+                                    // version's values, not the live form's,
+                                    // and counts against its comparison.
+                                    {...pastVersionTabInputs(
+                                      historicalValues,
+                                      compared
+                                    )}
                                   >
                                     <SingleIdentityFields
                                       titleField={titleField}
@@ -2226,6 +2262,7 @@ export function SingleForm({
                                     {/* Reading a past version replaces the document rather
                               than opening beside it — see the fields panel. */}
                                     <SingleFormFieldsPanel
+                                      compared={compared}
                                       document={document}
                                       singleSlug={schema.slug}
                                       hasStatus={hasStatus}
