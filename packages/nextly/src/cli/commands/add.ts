@@ -471,7 +471,7 @@ function readTarget(
  * plugins it registers can't be checked, and the steps after the install
  * would meet the same refusal with the package already in.
  */
-export async function siteFactsOf(
+async function siteFactsOf(
   cwd: string,
   options: ResolvedAddOptions
 ): Promise<PluginSiteFacts> {

@@ -279,19 +279,23 @@ function targetOf(given: string): UpdateTarget {
   }
 }
 
+/** Every package the project's package.json lists, its dev dependencies included. */
+async function listedPackages(cwd: string): Promise<string[]> {
+  const manifest = await readFile(join(cwd, "package.json"), "utf8")
+    .then(text => JSON.parse(text) as Record<string, unknown>)
+    .catch((): Record<string, unknown> => ({}));
+  return ["dependencies", "devDependencies"].flatMap(field => {
+    const deps = manifest[field];
+    return typeof deps === "object" && deps !== null ? Object.keys(deps) : [];
+  });
+}
+
 /** The package as the project has it: its manifest, installed and listed in package.json. */
 async function addedPackage(
   cwd: string,
   name: string
 ): Promise<{ version: string; manifest: PackageManifest } | undefined> {
-  const listed = await readFile(join(cwd, "package.json"), "utf8")
-    .then(text => JSON.parse(text) as Record<string, unknown>)
-    .catch((): Record<string, unknown> => ({}));
-  const inManifest = ["dependencies", "devDependencies"].some(field => {
-    const deps = listed[field];
-    return typeof deps === "object" && deps !== null && name in deps;
-  });
-  if (!inManifest) return undefined;
+  if (!(await listedPackages(cwd)).includes(name)) return undefined;
   const installed = await findInstalledPackage(cwd, name);
   const version = installed?.manifest.version;
   return installed === undefined || typeof version !== "string"
@@ -1224,15 +1228,8 @@ async function updateOne(
  * every step after the install, its migrations included.
  */
 async function installedSiteFacts(cwd: string): Promise<PluginSiteFacts> {
-  const manifest = await readFile(join(cwd, "package.json"), "utf8")
-    .then(text => JSON.parse(text) as Record<string, unknown>)
-    .catch((): Record<string, unknown> => ({}));
-  const names = ["dependencies", "devDependencies"].flatMap(field => {
-    const deps = manifest[field];
-    return typeof deps === "object" && deps !== null ? Object.keys(deps) : [];
-  });
   const plugins: Record<string, string> = {};
-  for (const name of names) {
+  for (const name of await listedPackages(cwd)) {
     const installed = await findInstalledPackage(cwd, name);
     const version = installed?.manifest.version;
     if (
