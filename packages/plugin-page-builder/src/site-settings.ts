@@ -54,12 +54,6 @@ import {
   undoReport,
   type SharedStylesNow,
 } from "./breakpoint-removal/undo-report";
-import { LAYOUTS_SLUG } from "./collections/layouts";
-import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
-import {
-  readLayoutSettings,
-  type DefaultLayoutDirectApi,
-} from "./default-layout/store";
 import { asOverwrite, withVersionFrom } from "./document-version";
 import {
   documentKeyOf,
@@ -71,7 +65,6 @@ import {
   SITE_BREAKPOINT_REMOVAL_ROUTE_PATH,
   SITE_BREAKPOINT_REMOVAL_RUN_PARAM,
   SITE_BREAKPOINTS_ROUTE_PATH,
-  SITE_SETTINGS_ROUTE_PATH,
   type SiteBreakpointRemoval,
   type SiteBreakpointRemovalRead,
   type SiteBreakpointRemovalRequest,
@@ -82,8 +75,6 @@ import {
   type SiteBreakpointsRequest,
   type SiteBreakpointsSaved,
   type SiteBreakpointUndo,
-  type SiteLayoutOption,
-  type SiteSettingsRead,
   type StoredSiteStyle,
 } from "./library-contract";
 import {
@@ -92,7 +83,6 @@ import {
   codeLocks,
   sameSettingValue,
   siteBreakpoints,
-  siteCssPrefix,
   siteSetting,
   type SiteStyleData,
 } from "./site-style";
@@ -102,7 +92,6 @@ import {
   readSiteStyleRecord,
 } from "./site-style-record";
 import {
-  readStoredSiteStyleVersioned,
   refuseLockedSetting,
   SITE_SETTINGS_WRITE_CONTEXT,
   SITE_STYLE_SLUG,
