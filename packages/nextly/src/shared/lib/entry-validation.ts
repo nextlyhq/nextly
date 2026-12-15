@@ -58,8 +58,10 @@ import {
   type DroppedField,
   droppedFields,
   type StoredContainers,
+  storedDocument,
   watchedContainers,
 } from "./dropped-container-fields";
+import { rememberDroppedContext } from "./dropped-issue-context";
 import { applyFieldDefaults } from "./field-defaults";
 import {
   attachFieldValidators,
@@ -1701,7 +1703,8 @@ async function droppedFieldIssues(
     ...(await validateDroppedFields(
       droppedFields(data, fields, stored, components),
       options,
-      entry.payload ?? data
+      entry.payload ?? data,
+      stored === "unreadable" ? undefined : storedDocument(stored)
     ))
   );
 }
@@ -1715,7 +1718,13 @@ async function droppedFieldIssues(
 export async function validateDroppedFields(
   dropped: readonly DroppedField<ValidatableField>[],
   options: ValidateEntryOptions,
-  data: Record<string, unknown> = {}
+  data: Record<string, unknown> = {},
+  /**
+   * The stored containers the dropped fields were in, by top-level name: an
+   * issue about one is redacted against them, not against the row that now
+   * holds its place (`dropped-issue-context`).
+   */
+  stored?: Readonly<Record<string, unknown>>
 ): Promise<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
   const write = { data, mode: options.mode };
@@ -1734,6 +1743,9 @@ export async function validateDroppedFields(
       issues,
       held
     );
+  }
+  if (stored !== undefined) {
+    for (const issue of issues) rememberDroppedContext(issue, stored);
   }
   return issues;
 }

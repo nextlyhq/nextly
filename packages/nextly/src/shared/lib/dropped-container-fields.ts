@@ -182,6 +182,17 @@ export function watchedContainers(
     .map(field => field.name!);
 }
 
+/** The stored containers, by top-level name, each as the value it holds. */
+export function storedDocument(
+  stored: ReadonlyMap<string, PluginStoredValue>
+): Record<string, unknown> {
+  const document: Record<string, unknown> = {};
+  for (const [name, held] of stored) {
+    if (held.kind === "value") document[name] = parsed(held.value);
+  }
+  return document;
+}
+
 /**
  * Every field judging its emptying that the write drops, read against the
  * stored containers `watchedContainers` named.

@@ -482,3 +482,198 @@ describe.each(getConfiguredTestDialects())(
     });
   }
 );
+
+describe.each(getConfiguredTestDialects())(
+  "a Page Builder field removed beneath an instance, in another language, or out of the writer's sight in a row (%s)",
+  (dialect: TestDialect) => {
+    let current: TestNextly | undefined;
+
+    afterEach(async () => {
+      await current?.destroy();
+      current = undefined;
+    });
+
+    const locked = (name: string) => ({
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: "k",
+          type: "core/text",
+          version: 1,
+          props: { text: "k" },
+          name,
+          locked: true,
+        },
+      ],
+    });
+
+    async function boot(): Promise<TestNextly> {
+      current = await createTestNextly({
+        dialect,
+        plugins: [pageBuilder()],
+        seedPublic: true,
+        localization: { locales: ["en", "de"], defaultLocale: "en" },
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "card",
+            fields: [
+              text({ name: "caption" }),
+              { name: "body", type: BLOCKS_TYPE } as never,
+            ],
+          }),
+          defineFieldGroup({
+            slug: "frame",
+            fields: [
+              text({ name: "caption" }),
+              fieldGroup({ name: "held", component: "card" }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "worded",
+            fields: [
+              text({ name: "caption" }),
+              { name: "body", type: BLOCKS_TYPE, localized: true } as never,
+            ],
+          }),
+        ],
+        collections: [
+          {
+            slug: SLUG,
+            fields: [
+              { name: "title", type: "text" },
+              fieldGroup({ name: "frame", component: "frame" }),
+              fieldGroup({ name: "worded", component: "worded" }),
+              {
+                name: "lines",
+                type: "repeater",
+                fields: [
+                  { name: "public", type: "checkbox" },
+                  {
+                    name: "body",
+                    type: BLOCKS_TYPE,
+                    // Readable only in a public row.
+                    access: {
+                      read: ({ data }: { data?: Values }) =>
+                        data?.public === true,
+                    },
+                  },
+                ],
+              },
+            ],
+          } as never,
+        ],
+      });
+      await current.nextly.users.create({
+        email: "owner@example.com",
+        password: "Password123!",
+        data: { name: "Owner", isActive: true },
+      });
+      return current;
+    }
+
+    async function writer(
+      t: TestNextly,
+      ...rights: (keyof typeof ROLE_RIGHTS)[]
+    ): Promise<string> {
+      const id = await person(t, "writer");
+      await grant(t, id, [
+        `read-${SLUG}`,
+        `update-${SLUG}`,
+        ...rights.map(roleRightSlug),
+      ]);
+      return id;
+    }
+
+    const save = (
+      t: TestNextly,
+      who: string,
+      id: string,
+      data: Values,
+      locale?: string
+    ) =>
+      t.nextly
+        .update({
+          collection: SLUG,
+          id,
+          data: { ...data, _overwrite: true },
+          user: { id: who },
+          overrideAccess: false,
+          ...(locale === undefined ? {} : { locale }),
+        } as never)
+        .then(
+          () => "saved",
+          (error: unknown) => JSON.stringify(error)
+        );
+
+    async function made(t: TestNextly, data: Values): Promise<string> {
+      const created = (await t.nextly.create({
+        collection: SLUG,
+        data: { title: "A story", ...data },
+        overrideAccess: true,
+      })) as unknown as { item: { id: string } };
+      return String(created.item.id);
+    }
+
+    async function read(t: TestNextly, id: string, locale?: string) {
+      return (await t.nextly.findByID({
+        collection: SLUG,
+        id,
+        overrideAccess: true,
+        depth: 0,
+        ...(locale === undefined ? {} : { locale }),
+      } as never)) as unknown as Values;
+    }
+
+    it("refuses clearing a component whose own placed component holds a Page Builder field", async () => {
+      const t = await boot();
+      const words = await writer(t, "content");
+      const id = await made(t, {
+        frame: { caption: "o", held: { caption: "i", body: page("n1") } },
+      });
+      expect(await save(t, words, id, { frame: null })).toContain(
+        ROLE_RIGHTS.structure.label
+      );
+      expect(JSON.stringify((await read(t, id)).frame)).toContain('"n1"');
+    });
+
+    it("refuses clearing a component whose blocks are stored in another language only", async () => {
+      const t = await boot();
+      const words = await writer(t, "content");
+      const id = await made(t, { worded: { caption: "w" } });
+      const held = (await read(t, id)).worded as Values;
+      await t.nextly.update({
+        collection: SLUG,
+        id,
+        locale: "de",
+        data: {
+          worded: { id: held.id, caption: "w", body: page("de1") },
+          _overwrite: true,
+        },
+        overrideAccess: true,
+      } as never);
+      expect(await save(t, words, id, { worded: null }, "en")).toContain(
+        ROLE_RIGHTS.structure.label
+      );
+      expect(JSON.stringify((await read(t, id, "de")).worded)).toContain(
+        '"de1"'
+      );
+    });
+
+    it("judges a dropped row's issue by the stored row's read rules, not the row now in its place", async () => {
+      const t = await boot();
+      const every = await writer(
+        t,
+        ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[])
+      );
+      const id = await made(t, {
+        lines: [{ public: false, body: locked("Private plan") }],
+      });
+      const said = await save(t, every, id, {
+        lines: [{ public: true, body: page("p") }],
+      });
+      expect(said).not.toBe("saved");
+      expect(said).not.toContain("Private plan");
+    });
+  }
+);

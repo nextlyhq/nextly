@@ -36,6 +36,7 @@ import {
 import { resolveComponentFieldMap } from "../../domains/versions/tag-component-types";
 import { consoleLogger } from "../types";
 
+import { droppedContextOf } from "./dropped-issue-context";
 import { issueOrigin, type ValidationIssue } from "./entry-validation";
 import {
   applyFieldReadAccess,
@@ -183,6 +184,41 @@ export async function issuesTheReaderMaySee(
   if (issues.length === 0 || args.reader.overrideAccess === true) {
     return issues;
   }
+  // An issue about a dropped field is judged against the stored containers
+  // it was found in, laid over the document, not the row that now holds its
+  // place (`dropped-issue-context`).
+  const plain: ValidationIssue[] = [];
+  const dropped = new Map<
+    Readonly<Record<string, unknown>>,
+    ValidationIssue[]
+  >();
+  for (const issue of issues) {
+    const stored = droppedContextOf(issue);
+    if (stored === undefined) plain.push(issue);
+    else dropped.set(stored, [...(dropped.get(stored) ?? []), issue]);
+  }
+  if (dropped.size === 0) return judgedIssues(issues, args);
+  const told = plain.length === 0 ? [] : await judgedIssues(plain, args);
+  for (const [stored, found] of dropped) {
+    told.push(
+      ...(await judgedIssues(found, {
+        ...args,
+        document: { ...args.document, ...stored },
+      }))
+    );
+  }
+  // One word of the fields withheld, however many judgements withheld some.
+  return told.filter(
+    (issue, at) =>
+      issue !== UNREADABLE_FIELD_ISSUE || told.indexOf(issue) === at
+  );
+}
+
+/** {@link issuesTheReaderMaySee} for issues judged against one document. */
+async function judgedIssues(
+  issues: ValidationIssue[],
+  args: IssueJudgement
+): Promise<ValidationIssue[]> {
   // Judged by the field that found each issue, which a plugin type's
   // validator may tell somewhere else.
   const located = issues.map(issue => ({
