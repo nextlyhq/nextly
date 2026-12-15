@@ -426,6 +426,33 @@ describe("once Media has drawn a view", () => {
   });
 });
 
+describe("another person confirmed while Media stays open", () => {
+  it("is drawn their own view, not the view held for the last person", async () => {
+    const queryClient = renderMedia();
+    await itemsShown();
+    fireEvent.click(screen.getByRole("button", { name: "List view" }));
+    await waitFor(() => expect(drawn.list).toBeGreaterThan(0));
+
+    // Another person confirmed in this page with no sign-out between (a new
+    // session begins), and their own preferences answered: the grid.
+    act(() => {
+      confirmLabels({
+        user: OTHER,
+        schemaVersion: "1",
+        permissionVersion: "p1",
+      });
+      queryClient.setQueryData(MY_PREFERENCES_KEY, answer("grid"));
+    });
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+
+    expect(screen.getByRole("button", { name: "Grid view" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(document.querySelector("tr[data-row-id]")).toBeNull();
+  });
+});
+
 describe("while Media waits for the person's view", () => {
   beforeEach(() => {
     prefs.get.mockReturnValue(new Promise(() => {}));

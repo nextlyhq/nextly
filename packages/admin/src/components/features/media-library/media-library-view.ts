@@ -14,7 +14,11 @@ import {
   useChangeMyPreferences,
   useMyPreferences,
 } from "@admin/hooks/queries/useMyPreferences";
-import { forgetHeldPreference } from "@admin/lib/device-memory/device-memory";
+import {
+  deviceMemorySession,
+  forgetHeldPreference,
+  onDeviceMemoryChange,
+} from "@admin/lib/device-memory/device-memory";
 import type { MediaLibraryView } from "@admin/types/media";
 
 let current: MediaLibraryView | null = null;
@@ -125,19 +129,31 @@ export function useMediaViewMode(): [
   }, []);
 
   // The view Media has drawn, held from the first one known and changed only
-  // by the person's choice.
-  const [drawn, setDrawn] = useState<MediaViewMode | undefined>(undefined);
+  // by the person's choice; held for the session it was drawn in, so a person
+  // the page confirms after a sign-out or a switch is never drawn the last
+  // one's.
+  const session = useSyncExternalStore(
+    onDeviceMemoryChange,
+    deviceMemorySession,
+    deviceMemorySession
+  );
+  const [held, setHeld] = useState<
+    { view: MediaViewMode; session: number } | undefined
+  >(undefined);
+  const drawn = held?.session === session ? held.view : undefined;
   const known: MediaViewMode | undefined =
     preferences.data?.mediaView ??
     preferencesFromStartup(queryClient)?.mediaView ??
     (preferences.isError ? (viewKeptOnDevice() ?? "grid") : undefined);
   const view = drawn ?? known;
   useEffect(() => {
-    if (drawn === undefined && known !== undefined) setDrawn(known);
-  }, [drawn, known]);
+    if (drawn === undefined && known !== undefined) {
+      setHeld({ view: known, session });
+    }
+  }, [drawn, known, session]);
   const choose = useCallback(
     (next: MediaViewMode) => {
-      setDrawn(next);
+      setHeld({ view: next, session: deviceMemorySession() });
       change({ mediaView: next });
     },
     [change]
