@@ -28,8 +28,9 @@ import {
 const loadConfig = vi.hoisted(() => vi.fn());
 vi.mock("../../utils/config-loader", () => ({ loadConfig }));
 
-const { runGenerateTypes, registerGenerateTypesCommand } = await import(
-  "../generate-types"
+const { runGenerateTypes } = await import("../generate-types");
+const { registerGenerateTypesCommand } = await import(
+  "../generate-types.command"
 );
 const { createContext } = await import("../../program");
 

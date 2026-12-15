@@ -137,11 +137,19 @@ async function createComponent(
   api: APIRequestContext,
   slug: string,
   content: unknown,
-  status: "published" | "draft" = "published"
+  status: "published" | "draft" = "published",
+  /** The component's "Use as": a header or a footer a page can choose. */
+  area?: "header" | "footer"
 ): Promise<string> {
   return idOf(
     await api.post(`${API}/collections/components/entries`, {
-      data: { title: slug, slug: `${slug}-${STAMP}`, content, status },
+      data: {
+        title: slug,
+        slug: `${slug}-${STAMP}`,
+        content,
+        status,
+        ...(area === undefined ? {} : { area }),
+      },
     }),
     `creating the component ${slug}`
   );
@@ -362,7 +370,7 @@ test.describe("the composition exit tests", () => {
       .getByRole("navigation", { name: "Editor panels" })
       .getByRole("button", { name: "Add", exact: true });
     if ((await add.getAttribute("aria-pressed")) !== "true") await add.click();
-    await page.getByRole("tab", { name: "Saved sections" }).click();
+    await page.getByRole("tab", { name: "Sections" }).click();
     const tile = page.getByRole("option", { name: patternTitle, exact: true });
     await tile.click();
     await tile.click();
@@ -509,7 +517,7 @@ test.describe("the composition exit tests", () => {
     expect(otherAfter.drawn).toContain(`Unrelated body ${STAMP}`);
   });
 
-  test("exit test 4: switching a page's Layout leaves another page on the default", async ({
+  test("exit test 4: switching a page's header leaves another page on the default", async ({
     page,
   }) => {
     const api = await signIn(page);
@@ -519,13 +527,14 @@ test.describe("the composition exit tests", () => {
       "default-header",
       pageDocumentOf("component", [heading("dh", `Default header ${STAMP}`)])
     );
-    const otherHeader = await createComponent(
+    await createComponent(
       api,
-      "other-header",
-      pageDocumentOf("component", [heading("oh", `Other header ${STAMP}`)])
+      `other-header-${STAMP}`,
+      pageDocumentOf("component", [heading("oh", `Other header ${STAMP}`)]),
+      "published",
+      "header"
     );
     const main = await createLayout(api, "main", { header: defaultHeader });
-    await createLayout(api, "other", { header: otherHeader });
     await makeDefault(page, main);
 
     const switching = await idOf(
@@ -543,22 +552,23 @@ test.describe("the composition exit tests", () => {
       heading("st", `Staying body ${STAMP}`),
     ]);
 
-    // Chosen on the page's form, then published, as an author does.
+    // Chosen in the page's Header row on its form, then published, as an
+    // author does.
     await gotoAdmin(page, `/collections/pages/${switching}`);
-    const picker = page.getByRole("combobox", { name: "Header & footer" });
+    const picker = page.getByRole("combobox", { name: "Header", exact: true });
     await expect(picker).toBeVisible({ timeout: 30_000 });
     // The default is "Site default", never its stored name; its picture,
     // the header made above, says it is this run's default.
     await expect(picker).toContainText("Site default");
     await expect(picker).toContainText(`Default header ${STAMP}`);
     await picker.click();
-    // By the option's bold name: its note follows it in the row.
+    // By the option's bold name: the other header, by its own title.
     await page
       .getByRole("option")
       .filter({
         has: page
           .locator('[data-slot="hf-name"]')
-          .getByText(`Header & footer: other ${STAMP}`, { exact: true }),
+          .getByText(`other-header-${STAMP}`, { exact: true }),
       })
       .click();
     await page.getByRole("button", { name: "Publish", exact: true }).click();

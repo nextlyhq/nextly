@@ -30,7 +30,11 @@
  * @module scrub-gesture
  */
 
-import { DEFAULT_ACTIVATION_PX } from "../canvas/canvas-drag";
+// From the types module that declares it, not the canvas's drag module that
+// re-exports it: that module draws the canvas, whose imports reach the style
+// fields and so this module, and a figure read through that cycle is not
+// there yet while the modules load unbundled (as the unit tests load them).
+import { DEFAULT_ACTIVATION_PX } from "../canvas/canvas-drag-types";
 
 /**
  * How far the pointer travels before a press becomes a drag.

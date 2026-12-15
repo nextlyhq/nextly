@@ -73,8 +73,8 @@ function removalsOf(read: SiteSettingsRead): SiteBreakpointRemovalsRead {
   return { removals: read.removals ?? [], undoable: read.undoable ?? null };
 }
 
-// Site settings' Homepage reads its own routes; it is tested on its own.
-vi.mock("./settings-homepage", () => ({ HomepageSetting: () => null }));
+// Settings' General tab reads its own routes; it is tested on its own.
+vi.mock("../../settings/general-tab", () => ({ GeneralTab: () => null }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   // Each section of the Site tab reads its own route, so each is answered
@@ -200,6 +200,7 @@ function SiteHost(): React.JSX.Element {
       onOpenChange={onOpenChange}
       site={site}
       breakpoints={{ value: SET, onSave: writer, status: "ready", refresh }}
+      initialTab="screenSizes"
     />
   );
 }
@@ -298,7 +299,7 @@ describe("removing a breakpoint in Settings", () => {
     expect(stepOf("confirm").parentElement).toBe(document.activeElement);
     // The step has the tab to itself.
     expect(
-      screen.queryByRole("region", { name: "Site default header & footer" })
+      screen.queryByRole("button", { name: "Save screen sizes" })
     ).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -332,12 +333,9 @@ describe("removing a breakpoint in Settings", () => {
     expect(writer).not.toHaveBeenCalled();
     expect(refresh).toHaveBeenCalled();
     expect(refetch).toHaveBeenCalled();
-    // The list and the rest of the tab are back.
+    // The list is back.
     expect(
       screen.getByRole("button", { name: "Edit screen sizes" })
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("region", { name: "Site default header & footer" })
     ).toBeTruthy();
   });
 

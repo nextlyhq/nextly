@@ -21,7 +21,11 @@
 
 import { nextly } from "../../direct-api/nextly";
 import { createApiKeyExpiryAlertsJob } from "../../domains/auth/api-key-expiry-alerts";
+import { heldRunEffects } from "../../domains/data/held-effects/end-held-run";
+import { createHeldReleaseJob } from "../../domains/data/held-effects/release-job";
 import { coreRunKinds, createDataRunJob } from "../../domains/data/runs";
+import { DataRuns } from "../../domains/data/runs/data-runs";
+import type { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import {
   createDocumentLockSweepJob,
   type DocumentLockService,
@@ -59,6 +63,7 @@ import { createReleasePublisherAlertsJob } from "../../domains/releases/release-
 import { createReleasesDrainJob } from "../../domains/releases/releases-drain-job";
 import { collectSchedules } from "../../domains/schedules/collect-schedules";
 import { scheduleWindows } from "../../domains/schedules/schedule-windows";
+import { createTrashPurgeJob } from "../../domains/trash/trash-purge-job";
 import {
   IN_PASS_DRAIN_BOUNDS,
   type RunWebhookDrainOptions,
@@ -71,6 +76,7 @@ import { createWebhookDrainJob } from "../../domains/webhooks/webhook-drain-job"
 import { createWorkflowNoticeEmailJob } from "../../domains/workflows/workflow-notices";
 import { env } from "../../lib/env";
 import { collectJobs } from "../../plugins/jobs/collect-jobs";
+import type { CacheRevalidator } from "../../revalidation/types";
 import type { CollectionsHandler } from "../../services/collections-handler";
 import type { Logger } from "../../services/shared";
 import { container } from "../container";
@@ -222,6 +228,24 @@ export function registerJobServices(ctx: RegistrationContext): void {
     () => new JobsRepository(adapter)
   );
 
+  // The run kinds and the run record, one of each per site: the pass job that
+  // takes a run's steps reads this registry, and every door that starts,
+  // reads or steers a run uses this record, so a kind registered once runs
+  // everywhere and a cancel from any door releases the run's held side
+  // effects the same way.
+  container.registerSingleton<RunKindRegistry>("dataRunKinds", () =>
+    coreRunKinds()
+  );
+  container.registerSingleton<DataRuns>(
+    "dataRuns",
+    () =>
+      new DataRuns({
+        adapter,
+        kinds: container.get<RunKindRegistry>("dataRunKinds"),
+        heldEffects: heldRunEffects,
+      })
+  );
+
   container.registerSingleton<JobRegistry>("jobRegistry", () => {
     const registry = new JobRegistry();
 
@@ -311,6 +335,11 @@ export function registerJobServices(ctx: RegistrationContext): void {
 
     // A deleted private file's bytes storage refused at first, retried.
     registry.register(createDeleteObjectsJob());
+
+    // Trashed entries past their thirty days, removed for good.
+    registry.register(
+      createTrashPurgeJob({ adapter: () => container.get("adapter") })
+    );
 
     // Uploads of private files never confirmed: kept queued like the lock
     // sweep, so every pass of the job runner rejects those past their wait.
@@ -416,10 +445,25 @@ export function registerJobServices(ctx: RegistrationContext): void {
 
     // A long data run's passes: each takes the run's steps until the pass's
     // deadline nears, then queues the next, so a run finishes across passes.
+    // A cancel hands on what the run's writes held back (`heldRunEffects`),
+    // in the transaction that marks it cancelled.
     registry.register(
       createDataRunJob({
         db: () => adapter,
-        kinds: coreRunKinds(),
+        kinds: container.get<RunKindRegistry>("dataRunKinds"),
+        heldEffects: heldRunEffects,
+      })
+    );
+    // What a data run's writes held back, done once its run ends: every
+    // cached read they made stale expired in one flush, then `data.imported`
+    // announced. Queued by the run's end, in the transaction that marks it.
+    registry.register(
+      createHeldReleaseJob({
+        db: () => adapter,
+        revalidator: () =>
+          container.has("cacheRevalidator")
+            ? container.get<CacheRevalidator>("cacheRevalidator")
+            : undefined,
       })
     );
 

@@ -8,6 +8,10 @@
       "samples": 5,
       "compiled": 5
     },
+    "docs/ai/index.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/api-reference/block-document-format.mdx": {
       "samples": 3,
       "compiled": 3
@@ -149,8 +153,8 @@
       "compiled": 6
     },
     "docs/guides/media-storage.mdx": {
-      "samples": 17,
-      "compiled": 11
+      "samples": 16,
+      "compiled": 10
     },
     "docs/guides/private-files.mdx": {
       "samples": 6,
@@ -163,6 +167,10 @@
     "docs/guides/routing-and-seo.mdx": {
       "samples": 17,
       "compiled": 15
+    },
+    "docs/guides/trash.mdx": {
+      "samples": 1,
+      "compiled": 0
     },
     "docs/guides/upgrading.mdx": {
       "samples": 2,
@@ -313,12 +321,12 @@
       "compiled": 7
     },
     "docs/plugins/security-helpers.mdx": {
-      "samples": 7,
-      "compiled": 6
+      "samples": 8,
+      "compiled": 7
     },
     "docs/plugins/security.mdx": {
-      "samples": 5,
-      "compiled": 3
+      "samples": 7,
+      "compiled": 4
     },
     "docs/plugins/seo.mdx": {
       "samples": 37,
@@ -408,6 +416,10 @@
       "samples": 6,
       "compiled": 4
     },
+    "packages/plugin-ai/README.md": {
+      "samples": 1,
+      "compiled": 1
+    },
     "packages/plugin-commerce/README.md": {
       "samples": 3,
       "compiled": 3
@@ -434,10 +446,6 @@
     },
     "packages/storage-s3/README.md": {
       "samples": 4,
-      "compiled": 1
-    },
-    "packages/storage-uploadthing/README.md": {
-      "samples": 1,
       "compiled": 1
     },
     "packages/storage-vercel-blob/README.md": {
@@ -561,7 +569,7 @@
     },
     "docs/guides/media-storage.mdx": {
       "uninstalled #0 error TS2307: Cannot find module '@nextly-config' or its corresponding type declarations.": 1,
-      "reader-file #12 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
+      "reader-file #11 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/admin-ui.mdx": {
       "uninstalled #34 error TS2307: Cannot find module '@acme/nextly-plugin-reports' or its corresponding type declarations.": 1,

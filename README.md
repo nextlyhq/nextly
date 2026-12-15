@@ -51,7 +51,7 @@ Developers define the content model in TypeScript, or build it in the admin with
 - **Connect it to the rest of your stack.** Webhooks with signing secrets and retries, background jobs, and dashboard widgets in the admin.
 - **Extend it.** A plugin SDK covering schema, services, routes, admin UI and permissions. The Visual Page Builder is itself a plugin.
 - **Typed from your config.** `nextly generate:types` writes types for the collections, singles and field groups in your config. Those made in the Visual Schema Builder get none.
-- **Your database, your storage.** PostgreSQL, MySQL, or SQLite. Local disk by default; Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers), Vercel Blob, or UploadThing for production.
+- **Your database, your storage.** PostgreSQL, MySQL, or SQLite. Local disk by default; Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers) or Vercel Blob for production.
 - **Self-hosted, MIT-licensed.** Your stack, your data, no vendor lock-in.
 
 ## Quickstart
@@ -136,7 +136,6 @@ Set `DATABASE_URL` (and `DB_DIALECT`) in your `.env`; Nextly picks the dialect a
 | --------------------------------- | -------------------------- |
 | **@nextlyhq/storage-s3**          | Amazon S3 or S3-compatible |
 | **@nextlyhq/storage-vercel-blob** | Vercel Blob storage        |
-| **@nextlyhq/storage-uploadthing** | UploadThing storage        |
 
 ### Plugins
 
@@ -150,6 +149,7 @@ Nextly has a plugin SDK, in alpha: pin exact versions. The Visual Page Builder i
 | **@nextlyhq/plugin-sdk**          | Build your own plugins: schema, services, routes, admin UI                                                            |
 | **@nextlyhq/plugin-mcp**          | Experimental, off by default: a read-only MCP endpoint with one tool that tells an agent what its credential may read |
 | **@nextlyhq/plugin-accounts**     | Experimental: site accounts for visitors who sign up, sign in and keep their own account, never staff                 |
+| **@nextlyhq/plugin-ai**           | Experimental, opt-in: AI for a site, with the providers it may call, a model per role, and who may use AI             |
 
 > Nextly is in alpha, and some plugin surfaces are still settling. The [stability ladder](https://nextlyhq.com/docs/plugins/stability) says which parts are stable today and which are experimental.
 

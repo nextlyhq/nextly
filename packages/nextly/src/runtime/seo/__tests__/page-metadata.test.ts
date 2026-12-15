@@ -27,6 +27,8 @@
  *   own still falls back; in development both fall back.
  */
 import type { Metadata } from "next";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -41,6 +43,7 @@ import {
 import { NextlyError } from "../../../errors/nextly-error";
 import { consoleLogger } from "../../../shared/types";
 import { metadataFromAnswer } from "../answer-metadata";
+import { jsonLdScriptProps } from "../structured-data";
 import type {
   PageMetadataAnswer,
   PageMetadataInput,
@@ -524,6 +527,51 @@ describe("pageStructuredDataFor", () => {
       await pageStructuredDataFor({ ...page, code: undefined, tags: [] })
     ).toBeUndefined();
     expect(cacheOutcomes).toEqual([{ refused: true }]);
+  });
+});
+
+describe("a page title holding a script's end tag, in the page's search data", () => {
+  // A title is text: an author may type anything, this included. The page's
+  // JSON-LD is the one place a title is written inside a script element,
+  // where `</script>` would end it and the rest would run as markup.
+  const title = "</script><script>alert(1)</script>";
+
+  it("stays text from the page's title to the script element drawn", async () => {
+    // A provider naming the page by its title, as an SEO plugin does.
+    provide({
+      resolve: input => ({
+        structuredData: [
+          {
+            "@type": "WebPage",
+            name:
+              input.source.kind === "entry"
+                ? String(input.source.entry.title)
+                : "",
+          },
+        ],
+      }),
+    });
+    const text = await pageStructuredDataFor({
+      ...page,
+      source: { ...page.source, entry: { id: "1", title } },
+      code: undefined,
+      tags: [],
+    });
+    const drawn = renderToStaticMarkup(
+      createElement("script", jsonLdScriptProps(text ?? ""))
+    );
+
+    // One element, ended once, by its own end tag: nothing in it opens or
+    // closes another.
+    expect(drawn.match(/<\/script/gi)).toHaveLength(1);
+    expect(drawn.match(/<script/gi)).toHaveLength(1);
+    expect(drawn.endsWith("</script>")).toBe(true);
+    // And the title reads back exactly as typed.
+    const body = drawn.replace(/^<script[^>]*>/, "").replace(/<\/script>$/, "");
+    const graph = (JSON.parse(body) as { "@graph": { name: string }[] })[
+      "@graph"
+    ];
+    expect(graph[0]?.name).toBe(title);
   });
 });
 

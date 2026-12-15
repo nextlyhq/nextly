@@ -57,6 +57,13 @@ import {
   TableOutline,
 } from "../outlines";
 
+// The bar's environment label reads the held route's answer through a query
+// client these tests don't give; what it draws is the mark's own tests'.
+vi.mock("@admin/components/features/environments/EnvironmentMark", () => ({
+  EnvironmentMark: () => null,
+  EnvironmentBarMark: () => null,
+}));
+
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => ({ plugins: [] }),
   useBrandingStatus: () => ({

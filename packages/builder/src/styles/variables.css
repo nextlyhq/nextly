@@ -218,6 +218,21 @@
   color: var(--nx-muted-foreground);
 }
 
+/*
+ * A name an author typed, in the same heading place: a named colour group's
+ * in the Colors tab, a colour group's or a collection's in a picker. It shows
+ * exactly as typed ("Brand", "my Colours"), so only the panel's own small
+ * labels are set in capitals. The capitals' wide spacing goes with them, and
+ * the size steps up to the panel's small text, as small labels set in
+ * capitals are a size below the same label in mixed case.
+ */
+.nx-vars__group-name.nx-vars__group-name--typed,
+.nx-vars__group[data-colour-group] .nx-vars__group-head .nx-vars__group-name {
+  font-size: var(--text-xs);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
 .nx-vars__list {
   display: grid;
   margin: 0;
@@ -690,7 +705,7 @@
   font-size: var(--text-xs);
 }
 
-/* The screen sizes "Change range" opens beside the editor. */
+/* The fluid text range "Change range" opens beside the editor. */
 .nx-fluid__range-popup {
   width: 16rem;
   padding: 0.75rem;
@@ -740,7 +755,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The Text tab's "Screen sizes for fluid text": its two widths, the bar
+/* The Text tab's "Fluid text range": its two widths, the bar
    from phone to laptop, and the lines under it. */
 /* Folded, the box's two widths stay whole ("360 → 1280px"): its long name
    is the part that wraps. */

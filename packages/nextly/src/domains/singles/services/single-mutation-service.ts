@@ -152,6 +152,7 @@ import {
   recordTransitionEvents,
   recordWriteEvent,
 } from "../../content-events/write-event";
+import { holdWrite } from "../../data/held-effects/held-writes";
 import {
   droppedLanguages,
   droppedLanguageValues,
@@ -210,7 +211,6 @@ import { readComponentSubtrees } from "../../field-groups/read-component-subtree
 import { fieldGroupWriteAccessOf } from "../../field-groups/services/field-group-mutation-service";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
-import { flushContentChange } from "../../flush-content-change";
 import { resolveLocalizedFieldNames } from "../../i18n/classify-fields";
 import {
   COMPANION_LOCALE_COLUMN,
@@ -7488,7 +7488,9 @@ export class SingleMutationService extends BaseService {
    *
    * It runs no hook: no Single or field hook before or after the write, and
    * no in-transaction handler. What it records of the write is recorded in
-   * one place, `recordRestoredSingleSave`.
+   * one place, `recordRestoredSingleSave`. The run holds what would be sent:
+   * the write runs inside it (`holdingFor`), so no webhook event is recorded,
+   * and its cache expiry is kept for the run's end (`holdWrite`).
    *
    * History only grows. Where the Single holds the same document (the same
    * id), its versions are kept, the given versions its history lacks are
@@ -7791,14 +7793,19 @@ export class SingleMutationService extends BaseService {
       runVersions,
       person: run.person,
     });
-    // As a save of the Single expires its cached reads once it is durable.
-    const stale = buildSingleRevalidationIntent(
-      slug,
-      readRevalidateConfig(singleMeta)
-    );
-    await this.afterCommit(() =>
-      flushContentChange(stale, this.logger, "a restore")
-    );
+    // Held for the run rather than expired once this commits: the Single's
+    // cached reads go with every other document the run wrote, in one flush
+    // at its end.
+    await holdWrite(tx, run.runId, {
+      scopeKind: "single",
+      scopeSlug: slug,
+      entryId: id,
+      action: held ? "updated" : "created",
+      expires: buildSingleRevalidationIntent(
+        slug,
+        readRevalidateConfig(singleMeta)
+      ),
+    });
     if (!held) return;
     // As a save of the Single hands it to the early stop once it is durable:
     // a scheduled release holding the document this replaced may now have a

@@ -2042,7 +2042,10 @@ export function plainCopyProxyHandler(
     // rather than on to be answered not found. A page's own address, asked
     // for by `Accept`, is the page's to answer until Nextly has started, and
     // so is a page the site's code builds at a copy's address, which the
-    // build names before anything has started.
+    // build names before anything has started. Where the deployment's
+    // environment can't start Nextly at all, such as a preview built without
+    // a database, the Proxy asks this of no request: the copy route could
+    // not answer there, and the page at the address does.
     answerBeforeStart: rewriteFor,
     async handle(request, ctx) {
       // Noted in the background, so the admin can tell the Proxy runs.

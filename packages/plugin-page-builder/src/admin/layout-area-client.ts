@@ -102,8 +102,10 @@ export async function createInDefaultArea(
     method: "POST",
     body: {},
   });
+  // The band shows this message to the author, so it names the header or
+  // footer in plain words rather than the route that answered.
   if (answer?.item === undefined) {
-    throw new Error("The default area route answered without what it wrote.");
+    throw new Error(`The ${area} could not be created. Try again.`);
   }
   return { message: answer.message ?? "", item: answer.item };
 }

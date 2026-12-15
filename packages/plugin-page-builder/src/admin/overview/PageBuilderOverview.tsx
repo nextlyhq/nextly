@@ -79,9 +79,9 @@ const LIBRARY_WORDS: Readonly<
   >
 > = {
   patterns: {
-    name: "Saved sections",
+    name: "Sections",
     about: "Ready-made parts of a page. Add one, then change it freely.",
-    create: "New saved section",
+    create: "New section",
     icon: LayoutTemplate,
     family: "copy",
   },

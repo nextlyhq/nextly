@@ -24,7 +24,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { noteRows } from "../../address-record/__tests__/record-tables";
 import { seoPlugin } from "../../plugin";
-import { PRODUCTION_ADDRESSES_ENV } from "../../canonical";
+
+/** The variable a deploy names its production addresses in, which core reads. */
+const PRODUCTION_ADDRESSES_ENV = "NEXTLY_PRODUCTION_ADDRESSES";
 
 let current: TestNextly | undefined;
 

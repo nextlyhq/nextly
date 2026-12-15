@@ -37,9 +37,7 @@ import {
   type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
 
-import { keyHint } from "../../shell/key-hint";
 import { labelNotInName } from "../../shared/label-in-name.fixture";
-import { MOVE_KEYS } from "../../shell/keyboard-actions";
 import { LAYERS_DEPTH_PX } from "./layers-drop";
 import { LayersPanel } from "./layers-panel";
 import { componentTitles } from "./layers";
@@ -169,19 +167,6 @@ function renderPanel(
 }
 
 /**
- * The legend, found the way assistive technology finds it.
- *
- * Through the tree's own `aria-describedby` rather than by a known id: the id
- * is per instance now, so a fixed one would be a second answer to which element
- * describes this tree — and looking it up by that fixed name is exactly what
- * would keep passing if the wiring broke.
- */
-function hintFor(tree: HTMLElement): HTMLElement | null {
-  const id = tree.getAttribute("aria-describedby");
-  return id === null ? null : window.document.getElementById(id);
-}
-
-/**
  * What a screen reader reads of an element: its text, less what is hidden
  * from it, such as the two drawn parts of a name cut in the middle.
  */
@@ -249,55 +234,26 @@ describe("LayersPanel", () => {
     expect(label("hero")).toBe("Hero banner");
   });
 
-  it("says how to reorder, in the keys this platform carries", () => {
-    /*
-     * The bindings already work while this panel holds focus — the tree takes
-     * the keystroke and the editor acts on the selection — so what was missing
-     * was never the capability, only any way to find it.
-     */
+  it("is titled Layers, as every panel on the rail is", () => {
     renderPanel();
-
-    const hint = hintFor(screen.getByRole("tree"));
-    expect(hint).not.toBeNull();
-    // The DESCRIPTION every binding already carries, not a second wording.
-    expect(hint?.textContent).toContain("Move the selected block up");
-    expect(hint?.textContent).toContain("Move the selected block out of its");
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Layers" })
+    ).toBeTruthy();
   });
 
-  it("derives the hint from the bindings rather than restating them", () => {
+  it("draws no lines of keys under the tree; each key is named at its action", () => {
     /*
-     * The property that matters, and the one a fixed string cannot have: every
-     * binding the editor registers is named here, and nothing else is. A
-     * retyped legend passes an assertion about its own text on the day it is
-     * written and teaches a dead keystroke the day someone rebinds one.
+     * The four move lines are gone even where the host binds the moves: the
+     * moves' keys are named in the row menu and in Help. Bound, so a panel
+     * that still drew the legend for bound keys fails here.
      */
-    renderPanel();
-
-    const hint = hintFor(screen.getByRole("tree"));
-    const rendered = Array.from(
-      hint?.querySelectorAll(".nx-layers-panel__hint-row") ?? []
-    );
-    expect(rendered).toHaveLength(MOVE_KEYS.length);
-    MOVE_KEYS.forEach(({ keys, description }, index) => {
-      const shown = keyHint(keys, false);
-      expect(shown).not.toBeNull();
-      const row = rendered[index];
-      /*
-       * The KEY as drawn, beside its own description. Asserting only that the
-       * descriptions appear leaves the keystrokes unchecked, so a legend that
-       * iterated these bindings and printed fixed labels beside them would
-       * pass — which is the exact implementation this claims not to be.
-       */
-      expect(
-        row?.querySelector(".nx-layers-panel__hint-key")?.textContent
-      ).toBe(shown);
-      expect(row?.textContent).toContain(description);
-    });
-    // As many keystrokes drawn as there are bindings, so a binding added to the
-    // table cannot quietly go unmentioned here.
-    expect(hint?.querySelectorAll(".nx-layers-panel__hint-key").length).toBe(
-      MOVE_KEYS.length
-    );
+    renderPanel(nestedDocument(), "bound");
+    const panel = screen.getByRole("tree").closest(".nx-layers-panel");
+    expect(panel?.querySelector("ul, kbd")).toBeNull();
+    expect(panel?.textContent).not.toContain("Move up");
+    expect(
+      screen.getByRole("tree").getAttribute("aria-describedby")
+    ).toBeNull();
   });
 
   it("emits no keystroke at all in a SERVER render", () => {
@@ -321,94 +277,6 @@ describe("LayersPanel", () => {
     expect(html).not.toContain("Move up");
     expect(html).not.toContain("Alt");
     expect(html).not.toContain("\u2325");
-  });
-
-  it("gives each panel its own description to point at", () => {
-    /*
-     * A host can mount two editors on one page. With a fixed id both trees
-     * point at the same element and the lookup is ambiguous, so assistive
-     * technology can read one panel's tree the OTHER panel's description —
-     * which is worse than no description, because it is confidently wrong.
-     *
-     * Two panels is the whole of the case: one panel with a fixed id behaves
-     * perfectly, which is why a single-panel fixture cannot see this.
-     */
-    register();
-    /*
-     * BOTH bound. With one panel unbound its description is absent, so the
-     * comparison is against a `null` that differs from anything — green with a
-     * shared constant id, which is the regression this is for.
-     */
-    render(
-      <>
-        <Host document={nestedDocument()} keys="bound" />
-        <Host document={nestedDocument()} keys="bound" />
-      </>
-    );
-
-    const [first, second] = screen.getAllByRole("tree");
-    if (first === undefined || second === undefined) {
-      throw new Error("expected two trees");
-    }
-    const firstId = first.getAttribute("aria-describedby");
-    const secondId = second.getAttribute("aria-describedby");
-    expect(firstId).not.toBeNull();
-    expect(secondId).not.toBeNull();
-    expect(firstId).not.toBe(secondId);
-    // And each id resolves to a legend inside ITS OWN panel — two different
-    // strings alone do not establish that either points at the right element.
-    for (const tree of [first, second]) {
-      const hint = hintFor(tree);
-      expect(hint).not.toBeNull();
-      expect(hint?.closest(".nx-layers-panel")).toBe(
-        tree.closest(".nx-layers-panel")
-      );
-    }
-  });
-
-  it("says nothing about keys nothing is listening for", () => {
-    /*
-     * A host may mount this panel with no bindings above it at all. Advertising
-     * the keystrokes there is not a cosmetic slip — it is the editor telling an
-     * author to press something that does nothing, which is worse than the
-     * silence this replaced, because silence at least does not mislead.
-     */
-    renderPanel(nestedDocument(), "absent");
-
-    expect(hintFor(screen.getByRole("tree"))).toBeNull();
-    expect(
-      screen.getByRole("tree").getAttribute("aria-describedby")
-    ).toBeNull();
-  });
-
-  it("says nothing while the bindings are turned off", () => {
-    /*
-     * The other way the same claim goes false, and the one a presence check
-     * alone would miss: the provider IS above this, and a host has disabled it
-     * because something modal is over the canvas. The keystrokes reach nothing
-     * until it closes.
-     */
-    renderPanel(nestedDocument(), "disabled");
-
-    expect(hintFor(screen.getByRole("tree"))).toBeNull();
-  });
-
-  it("makes the hint the tree's own description", () => {
-    /*
-     * Text near the tree is read by whoever can see it. As the tree's
-     * description it is announced on entering the tree, which is the moment an
-     * author asks the question it answers.
-     */
-    renderPanel();
-
-    const tree = screen.getByRole("tree");
-    const id = tree.getAttribute("aria-describedby");
-    expect(id).not.toBeNull();
-    // It points at an element that EXISTS and is the legend, which a bare
-    // string comparison against a known id never established.
-    expect(
-      hintFor(tree)?.querySelectorAll(".nx-layers-panel__hint-row").length
-    ).toBe(MOVE_KEYS.length);
   });
 
   it("shows the top level, and hides what is inside a collapsed block", () => {
@@ -796,6 +664,18 @@ describe("a long name in a Layers row", () => {
     );
   });
 
+  it("keeps an author's words in their own writing direction inside the row's name", () => {
+    renderCopies("Category chip", [copy("a", "ہمارے بارے میں")]);
+    const label = labelOf("a");
+    // The name takes its direction from its own first letters, and the
+    // copy's words are set apart, so Urdu reads right to left after an
+    // English title without reordering the punctuation around it.
+    expect(label.getAttribute("dir")).toBe("auto");
+    const words = label.querySelector(".nx-layer-row__label-end [dir]");
+    expect(words?.getAttribute("dir")).toBe("auto");
+    expect(words?.textContent).toBe("ہمارے بارے میں");
+  });
+
   it("cuts a short copy's name at its text too", () => {
     renderCopies("Category chip", [copy("a", "Wheels")]);
     const label = labelOf("a");
@@ -984,7 +864,7 @@ describe("a collection list's regions in Layers", () => {
     );
     await waitFor(() =>
       expect(rows()).toEqual([
-        "Collection list",
+        "Collection list 1",
         "Each entry1 block",
         "When emptyempty",
       ])

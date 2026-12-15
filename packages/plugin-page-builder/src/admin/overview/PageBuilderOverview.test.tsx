@@ -157,7 +157,7 @@ describe("the overview's libraries", () => {
     const patterns = screen.getByTestId("overview-library-patterns");
     expect(
       within(patterns)
-        .getByRole("link", { name: "Saved sections" })
+        .getByRole("link", { name: "Sections" })
         .getAttribute("href")
     ).toBe("/admin/collections/patterns");
     expect(
@@ -165,7 +165,7 @@ describe("the overview's libraries", () => {
     ).toBe("12");
     expect(
       within(patterns)
-        .getByRole("link", { name: "New saved section" })
+        .getByRole("link", { name: "New section" })
         .getAttribute("href")
     ).toBe("/admin/collections/patterns/create");
 
@@ -208,9 +208,9 @@ describe("the overview's libraries", () => {
         "New header & footer",
       ],
       [
-        "Saved sections",
+        "Sections",
         "Ready-made parts of a page. Add one, then change it freely.",
-        "New saved section",
+        "New section",
       ],
       [
         "Components",

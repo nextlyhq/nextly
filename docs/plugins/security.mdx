@@ -208,11 +208,93 @@ Refused by construction:
   connection); an answer that switches protocols (`101`) is refused rather
   than awaited;
 - a request body over 10 MB, more than three redirects, a response over 10 MB,
-  or 30 seconds.
+  or 30 seconds (or the longer limit the manifest declares, below).
 
 `ctx.fetch` connects directly. It does not use an egress proxy, and ignores
 `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`: a proxy would connect to the name
 again, and the address it reached would not be the one that was vetted.
+
+### A longer time limit
+
+A request has 30 seconds, counted from when `ctx.fetch` is called and
+covering every redirect. A model call can take longer, so a plugin may declare
+a longer limit in its manifest, beside its hosts, where you read it before
+installing:
+
+```ts
+capabilities: {
+  net: { outbound: ["api.openai.com"], timeoutSeconds: 120 },
+},
+```
+
+`timeoutSeconds` is a whole number from 1 to 300. The app refuses to start
+on any other value, or on a limit declared without `net.outbound`, naming the
+plugin (`invalid-outbound-timeout`). It applies to every request the plugin
+makes and to nothing else: there is no per-request option. An abort signal the
+plugin passes still ends a request sooner, and the 10 MB limits are unchanged.
+`nextly plugins info` shows the limit beside the hosts, and a plugin's
+[package declaration](/docs/plugins/declaration) says it under
+`access.timeoutSeconds`, so an update that raises it reads like one that adds
+a host.
+
+Nextly 0.0.2-alpha.89 and earlier refuse to start on `net.timeoutSeconds`, as
+an invalid manifest. When you declare it, raise your plugin's `nextly` range,
+and its peer dependency on `nextly`, to `>=0.0.2-alpha.90`.
+
+The limit is the longest `ctx.fetch` waits, not the longest your server lets
+the work run. Your host's own limit still applies whatever the plugin
+declares: a Vercel function stops at its `maxDuration`, and a request cut off
+there fails however long the plugin may wait. A long model call belongs in a
+background [job](/docs/jobs), not in a request someone is waiting on.
+
+### Private hosts the site names
+
+A plugin can't name a private address itself, but the site can. To let a
+plugin reach a model server you run, such as Ollama or LM Studio on the same
+machine or your local network, name its address for that plugin in
+`nextly.config.ts`:
+
+```ts
+import { defineConfig } from "nextly";
+
+export default defineConfig({
+  security: {
+    pluginPrivateHosts: {
+      "@acme/plugin-ai": ["localhost:11434", "192.168.1.20:1234"],
+    },
+  },
+});
+```
+
+- Each entry is one exact host with an optional port: a hostname, or a
+  loopback or private IP address (IPv6 in brackets, such as `[fd12::5]:11434`).
+  With no port it means port 80, a plain-`http:` service. Any other port,
+  443 included, has to be named with its number, since on the same machine
+  it's usually a different service. Wildcards, ranges and CIDR blocks aren't
+  accepted.
+- A named host may answer with a loopback or private address, and may be
+  reached over plain `http:` when it does. Everything else keeps the rules
+  above, including `https:` for a named hostname that answers with a public
+  address.
+- Cloud metadata, link-local, carrier-NAT and unspecified addresses are
+  refused even when named, and so is a named hostname that resolves to one:
+  `169.254.0.0/16`, `fe80::/10`, the IPv6 metadata prefixes of AWS
+  (`fd00:ec2::/32`), Google Cloud (`fd20:ce::/32`) and Oracle Cloud
+  (`fd00:c1::/32`), `100.64.0.0/10` (where Alibaba Cloud's
+  `100.100.100.200` sits), `0.0.0.0` and `::`.
+- The request is sent to the address that was checked. A redirect reaches a
+  named host only from a named host, so a public site can't send a plugin's
+  request into your network, and every other hop is checked by the ordinary
+  rules.
+- Entries only add to a plugin whose manifest declares
+  `capabilities.net.outbound`. A plugin that reaches only what you name
+  declares an empty list. A plugin that declares nothing gets no `ctx.fetch`.
+- The list is read from your config before any plugin's `setup` runs, so a
+  plugin can't add to it.
+
+An entry that isn't accepted stops the start with an error naming it. The
+start logs one line naming the private hosts each plugin may reach, and warns
+about a name that matches no enabled plugin declaring outbound hosts.
 
 ## Route protections
 

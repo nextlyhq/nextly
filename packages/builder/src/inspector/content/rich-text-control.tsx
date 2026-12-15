@@ -22,6 +22,7 @@ import * as React from "react";
 import { richTextChanged } from "../../canvas/inline-rich-text";
 import { TypingCancel } from "../../store/live-draft";
 import { joinTyping } from "../../store/typing-run";
+import { FieldRow } from "../field-row";
 import { propLabel } from "../inspector";
 
 import type { ContentControlProps, ContentServices } from "./content-services";
@@ -296,13 +297,12 @@ export function RichTextControl({
   const refusalOf =
     why === undefined ? undefined : (value: unknown) => why(prop.name, value);
   return (
-    <div
-      className="nx-inspector__field"
+    <FieldRow
+      type="above"
+      label={label}
+      labelId={`${id}-label`}
       data-content-control={prop.schema.type}
     >
-      <p className="nx-inspector__field-name" id={`${id}-label`}>
-        {label}
-      </p>
       <RichTextField
         id={id}
         labelledBy={`${id}-label`}
@@ -323,7 +323,7 @@ export function RichTextControl({
           services={services}
         />
       )}
-    </div>
+    </FieldRow>
   );
 }
 

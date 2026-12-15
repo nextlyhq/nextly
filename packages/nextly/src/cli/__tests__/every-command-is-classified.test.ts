@@ -1,5 +1,5 @@
 /**
- * Every command the program registers is classified for the local owner rule: setup or project
+ * Every command the program registers by hand is classified for the local owner rule: setup or project
  * work, which runs before any administrator exists and acts as no one, or work that acts as a
  * person. The walk reads the program as a shell gets it, so a new command fails here until it is
  * placed, and cannot skip the rule unseen.
@@ -21,10 +21,19 @@ import {
 } from "../local-owner/setup-only";
 import { createProgram } from "../program";
 
-import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
+import {
+  commandAt,
+  handRegisteredPaths,
+} from "./helpers/answer-only-invocations";
 
 const program = createProgram();
-const paths = commandPaths(program).map(path => path.join(" "));
+
+/**
+ * Every command the program registers by hand, by the words that name it. One built from the
+ * operation list takes its kind from its operation's declaration, which `cli-runner.test.ts` holds
+ * to the rule, so it is not named in the table.
+ */
+const paths = handRegisteredPaths(program).map(path => path.join(" "));
 
 describe("the local owner rule's classification", () => {
   it("names every command the program registers, and nothing else", () => {
@@ -53,6 +62,9 @@ describe("the local owner rule's classification", () => {
         "media orphans",
         "media reindex-usage",
         "media remove-sizes",
+        "trash empty",
+        "trash list",
+        "trash restore",
         "webhooks:prune",
         "workflow:move-stranded",
         "workflow:stranded",
@@ -75,17 +87,17 @@ describe("the local owner rule's classification", () => {
   });
 
   it("takes a command it does not know to need a person", () => {
-    expect(kindOf("trash restore")).toBe("person");
+    expect(kindOf("reports export")).toBe("person");
   });
 
   it("says what each command acting as a person needs it to hold, and nothing of setup work", () => {
     expect(Object.keys(COMMAND_NEEDS).sort()).toEqual(
       paths.filter(name => kindOf(name) === "person").sort()
     );
-    // A command that deletes or rewrites data needs a permission of its own; the workflow
-    // commands judge each collection and Single themselves.
+    // A command that deletes or rewrites data needs a permission of its own; the workflow and
+    // trash commands judge each collection and Single themselves.
     for (const [name, needs] of Object.entries(COMMAND_NEEDS)) {
-      if (name.startsWith("workflow:")) continue;
+      if (name.startsWith("workflow:") || name.startsWith("trash ")) continue;
       expect(needs({ collection: "posts" }, {}), name).not.toEqual([]);
     }
   });

@@ -17,6 +17,7 @@ import type { LimitStore } from "../../domains/limits/limit-store";
 import {
   createPluginLimiter,
   type PluginLimiter,
+  type PluginLimiterDeps,
 } from "../../domains/limits/plugin-limiter";
 import { env } from "../../lib/env";
 import { getTrustedClientIp } from "../../utils/get-trusted-client-ip";
@@ -27,6 +28,29 @@ import { rateLimitClient } from "../routes/route-options";
 /** The configuration this reads, as far as limits go. */
 interface LimitsConfig {
   rateLimit?: { singleInstance?: boolean };
+}
+
+/**
+ * What a limiter on this site needs besides its name and rules, from the
+ * container: the selected limit store, the install's secret, whether the site
+ * runs one instance, its adapter, and the client address as the site's proxy
+ * settings resolve it. Shared by every limiter the site builds, so they all
+ * count in one store and tell clients apart alike.
+ */
+export function siteLimiterDeps(): Omit<PluginLimiterDeps, "plugin" | "rules"> {
+  return {
+    store: container.get<LimitStore>("limitStore"),
+    secret: env.NEXTLY_SECRET,
+    singleInstance:
+      container.get<LimitsConfig>("config").rateLimit?.singleInstance === true,
+    transactions: container.get<DrizzleAdapter>("adapter"),
+    clientAddress: request =>
+      getTrustedClientIp(
+        request,
+        readProxyTrustSettings(() => container.get("config"))
+      ),
+    clientOf: rateLimitClient,
+  };
 }
 
 /**
@@ -46,18 +70,7 @@ export function createPluginLimits(
     built ??= createPluginLimiter({
       plugin: plugin.name,
       rules,
-      store: container.get<LimitStore>("limitStore"),
-      secret: env.NEXTLY_SECRET,
-      singleInstance:
-        container.get<LimitsConfig>("config").rateLimit?.singleInstance ===
-        true,
-      transactions: container.get<DrizzleAdapter>("adapter"),
-      clientAddress: request =>
-        getTrustedClientIp(
-          request,
-          readProxyTrustSettings(() => container.get("config"))
-        ),
-      clientOf: rateLimitClient,
+      ...siteLimiterDeps(),
     });
     return built;
   };

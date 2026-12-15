@@ -38,7 +38,9 @@ export {
 export { nextlyLimitStore } from "../limit-store/mysql";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/mysql";
 export { nextlyCliCredentialsMysql as nextlyCliCredentials } from "../cli-credentials/mysql";
+export { nextlyCliSignInRequestsMysql as nextlyCliSignInRequests } from "../cli-sign-in-requests/mysql";
 export { nextlyDataRunsMysql as nextlyDataRuns } from "../data-runs/mysql";
+export { nextlyHeldWritesMysql as nextlyHeldWrites } from "../held-writes/mysql";
 export { nextlySpentChallenges } from "../spent-challenges/mysql";
 export { nextlySchemaOwners } from "../schema-owners/mysql";
 export { nextlyWidgetLayout } from "../widget-layout/mysql";
@@ -155,3 +157,5 @@ export {
 // a fresh database, for the reason the release tables above give.
 export { nextlyPreviewLinksMysql as nextlyPreviewLinks } from "../preview-links/mysql";
 export { nextlyLanguagesMysql as nextlyLanguages } from "../languages/mysql";
+// Deleted items, kept until restored or removed for good.
+export { nextlyTrashMysql as nextlyTrash } from "../trash/mysql";

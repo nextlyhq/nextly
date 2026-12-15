@@ -158,7 +158,7 @@ function Studio({
       frame={tabs => (
         <TokensStudio
           merged={FRESH}
-          supplied={undefined}
+          code={undefined}
           pending={false}
           importing={{ openPage: page }}
         >

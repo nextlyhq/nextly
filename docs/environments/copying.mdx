@@ -1,0 +1,88 @@
+---
+title: Copying between sites
+description: A copy from one site to another carries content, never the site itself. The site it goes into keeps its own email, webhooks, address, keys, staff and schema.
+---
+
+<Callout type="info">
+  Copies between sites are `@experimental`: these rules are in place, and the
+  command that runs a copy is still being built.
+</Callout>
+
+A copy from one site to another, such as refreshing staging with production's content, carries
+**content**. It never carries the **site**: the site it goes into keeps its own email providers,
+webhooks, address, keys, sign-ins, staff, roles and schema, and goes on working as itself.
+
+A copy is an export from the source, written as a [`.nextly` archive](/docs/data/archive-format)
+through the same rules as any export, so a value leaves the source only when it is content or a
+setting that moves with content.
+
+## What moves
+
+| What                    | What the target gets                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| Collections and Singles | Every entry, in every language, with its status, its pending changes and, when asked, its history |
+| Media                   | Every record, and each file stored again in the target's own storage                        |
+| Languages               | The site's languages and its default one                                                   |
+| Content settings        | The site's name, logo and time zone, its date and time formats, the admin sidebar's groups, how its emails look and what they say |
+
+## What never moves
+
+| What                                   | Why it stays                                                                                                     |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Email providers                        | The target sends through its own. A copied email template keeps the target's provider, or its default one     |
+| Webhooks                               | The target calls its own receivers. Their addresses and signing secrets are secrets                             |
+| The site's address                     | The target answers at its own domain                                                                             |
+| API keys, sign-ins, sessions, tokens   | Each lets someone act on the site that issued it                                                                 |
+| Staff accounts, roles and permissions  | Everyone who works on the target can still sign in and do what they did. People a copy brings arrive with no role and no password |
+| Workflow settings                      | A stage's default reviewer is a person or a role of the target                                                   |
+| The stamp and the site ID              | The target stays the environment it is: a copy never changes its stamp or its site ID, and no archive carries them |
+| Secrets, of core and of every plugin   | A secret never leaves the site it was set on                                                                     |
+| Logs, jobs and other working state     | They record what happened on the source                                                                          |
+| Schema, migrations, plugins and code   | They reach a site through git and its deploy, never through a copy                                               |
+
+People (accounts, form submissions) are left out of a copy unless it includes them. A copy that
+includes them carries their real data: nothing is masked, and the copy says so before it starts.
+Staging's [safety defaults](/docs/environments/safety-defaults) keep its email from reaching them.
+
+### Plugin settings
+
+A plugin's setting moves only when its plugin labels it as one that moves with content, in its
+`contributes.archive.settings`. A setting its plugin says nothing about stays on the target, and so
+does every setting of a plugin that labels none, as does one the plugin keeps for this site alone.
+
+A plugin's setting that holds a secret never moves: not one the source's plugin declared secret,
+and not one the target's own plugin declares secret, whatever the source says of it.
+
+## Addresses move to the target's files
+
+Content and settings name media files by address: the logo by its full address, rich text and
+block documents by `src` or `url`. The target stores each file again in its own storage, so a copy
+moves every address that named one of the source's files to the target's address for the same
+file:
+
+- each address the source's media record holds, for the file and for each thumbnail;
+- the same file named by full address on the source's site, as a logo is
+  (`https://example.com/uploads/logo.png`), moved to the target's full address;
+- the media item's own address on the source's site (`/api/media/<id>/raw`, with a version or a
+  copy's width too), moved to the item on the target.
+
+Nothing on the target links to the source's files afterwards. Any other address on the source's
+site moves to the same address on the target's site too, where a copy reads addresses: under `src`
+or `url` in a block document or a JSON value, and a setting that is itself an address. A link in
+rich text to one of the source's pages is left as its author wrote it.
+
+## Schema first
+
+Schema never moves with a copy. Before writing anything, the target checks that it has every
+collection, Single, field group and field the copied content needs, with the same type, holding one
+value or a list as the source's does, keeping a value in each language wherever the source's does,
+and storing it: a field the target declares virtual stores nothing. If it lacks one, the copy is
+refused and names it:
+
+```text
+This site's schema doesn't have what the copied content needs: the field "subtitle" of the
+collection "posts". Schema never moves with a copy, so deploy the schema first, then copy again.
+```
+
+Deploy the code that adds the field to the target, let its `nextly migrate` run, then copy again.
+A field the target has and the source lacks is fine: the copy has no value for it.

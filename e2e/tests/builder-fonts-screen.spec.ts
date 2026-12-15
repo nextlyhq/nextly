@@ -261,7 +261,7 @@ test("a font added on the admin's Fonts page is in the builder's picker, and one
     await gotoAdmin(page, "/plugins/nextlyhq-plugin-page-builder/overview");
     await page
       .getByTestId("sub-sidebar")
-      .getByRole("group", { name: "Design" })
+      .getByRole("group", { name: "Site" })
       .getByRole("link", { name: "Fonts", exact: true })
       .click();
     await expect(page).toHaveURL(new RegExp(`${FONTS_PAGE}$`));
