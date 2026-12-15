@@ -121,6 +121,8 @@ import { clearConfigCache, loadConfig } from "../../cli/utils/config-loader";
 import { createAdapter } from "../../database/factory";
 import { isServicesRegistered } from "../../di";
 import { shutdownServices } from "../../di/register";
+import { SchemaEventsRepository } from "../../domains/schema/events/schema-events-repository";
+import { recordPluginLifecycle } from "../../domains/schema/ownership/plugin-lifecycle-state";
 import { getNextly, startSettled } from "../../init";
 import {
   createTestNextly,
@@ -280,6 +282,18 @@ describe.each(getConfiguredTestDialects())(
 
     it("runs onReady inside the registration at a production start", async () => {
       const adapterFor = await startedApp(["title"]);
+      // A production start serves only installed plugins, as `nextly plugins
+      // install` records them.
+      const installer = await adapterFor();
+      try {
+        await recordPluginLifecycle(
+          new SchemaEventsRepository(installer.getDrizzle(), dialect),
+          "@test/reads-notes",
+          { state: "installed" }
+        );
+      } finally {
+        await installer.disconnect();
+      }
       vi.stubEnv("NODE_ENV", "production");
       _resetEnvCache();
       const { config } = await loadConfig();
@@ -322,21 +336,26 @@ describe.each(getConfiguredTestDialects())(
       });
 
       const start = developmentStart(adapterFor);
-      await began;
-      // The services read as registered while onReady is held.
-      expect(isServicesRegistered()).toBe(true);
-
       let served = false;
-      const request = ensureServicesInitialized().then(() => {
-        served = true;
-      });
-      // Long enough for a request that does not wait to get through.
-      await new Promise(resolve => setTimeout(resolve, 200));
-      expect(served).toBe(false);
-      expect(probe.read).toEqual([]);
+      let request: Promise<void> | undefined;
+      try {
+        await began;
+        // The services read as registered while onReady is held.
+        expect(isServicesRegistered()).toBe(true);
 
-      release();
-      await start;
+        request = ensureServicesInitialized().then(() => {
+          served = true;
+        });
+        // Long enough for a request that does not wait to get through.
+        await new Promise(resolve => setTimeout(resolve, 200));
+        expect(served).toBe(false);
+        expect(probe.read).toEqual([]);
+      } finally {
+        // Let the held onReady finish whatever the checks above found, so the
+        // start ends before the next test starts one of its own.
+        release();
+        await start.catch(() => undefined);
+      }
       await request;
       expect(served).toBe(true);
       expect(probe.read).toEqual([[]]);
