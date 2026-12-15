@@ -209,6 +209,7 @@ const APPROVER = {
   person: "Ada <ada@example.com>",
   from: "git",
   agent: null,
+  how: "answered at the terminal",
 } as const;
 
 /** Every file the project holds, by path, with its content. */
@@ -560,10 +561,10 @@ describe("what access is new since the approved record", () => {
     ).toEqual(["calls a.example"]);
   });
 
-  it("counts a newer version that stops declaring its access as new access", () => {
+  it("counts no access as new where the newer version stops declaring any, as the add compares them", () => {
     expect(
       accessBeyond(record({ access: { outbound: ["a.example"] } }), undefined)
-    ).toEqual(["does not declare what it may access"]);
+    ).toEqual([]);
   });
 });
 

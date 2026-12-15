@@ -114,12 +114,7 @@ import {
 } from "./add";
 import { nameOf } from "./generate-widget/bindings";
 import { readProgram } from "./generate-widget/config-edit";
-import {
-  accessWords,
-  NO_DECLARATION_WORDS,
-  targetText,
-  type DeclaredAccess,
-} from "./plugins-add/access";
+import { accessDifferences, type DeclaredAccess } from "./plugins-add/access";
 import {
   readAccessRecords,
   type PluginAccessRecord,
@@ -127,6 +122,7 @@ import {
 import {
   ApplyStopped,
   applyPlan,
+  checkInstalledAgainstPlan,
   type ApplyOutcome,
   type StepDone,
 } from "./plugins-add/apply";
@@ -586,70 +582,44 @@ async function moveImport(
 
 // ── What access is new ─────────────────────────────────────────────────────
 
-/** The values of `after` that `before` does not have, by their words. */
-function beyond<T>(
-  after: readonly T[] | undefined,
-  before: readonly T[] | undefined,
-  words: (value: T) => string = String
-): T[] {
-  const had = new Set((before ?? []).map(words));
-  return (after ?? []).filter(value => !had.has(words(value)));
+/** The access a record approved, as a declaration names it; nothing where none was recorded. */
+function approvedDeclaration(
+  approved: PluginAccessRecord["declared"] | undefined
+): DeclaredAccess | undefined {
+  if (approved === undefined || approved === null) return undefined;
+  return {
+    // Written from the declaration the plan was made from, so it reads as one.
+    access: (approved.access ??
+      undefined) as PluginPackageDeclaration["access"],
+    admin: { pages: approved.adminPages.map(path => ({ path })) },
+  };
 }
 
-type DeclaredAccessOf = NonNullable<PluginPackageDeclaration["access"]>;
+/** What `accessDifferences` says a declaration also may access. */
+const ALSO = "it also ";
 
 /**
  * The access `after` declares that the approved record does not hold, in
- * the plan's words: each value of each kind of access, and each admin
- * screen, beyond what was approved. With no record, or a record of a package
- * that declared nothing, everything `after` may access is new; a newer
- * version that stops declaring its access is new access too, as what it may
- * reach is no longer said.
+ * the plan's words, as the add compares two declarations: with no record,
+ * everything `after` may access is new. What it no longer may access is not
+ * new access.
  */
 export function accessBeyond(
   approved: PluginAccessRecord["declared"] | undefined,
-  after: PluginPackageDeclaration | undefined
+  after: DeclaredAccess | undefined
 ): string[] {
-  if (after === undefined) {
-    return approved === null ? [] : [NO_DECLARATION_WORDS];
-  }
-  if (approved === undefined || approved === null) {
-    return newWords(after);
-  }
-  const was = (approved.access ?? {}) as DeclaredAccessOf;
-  const now = after.access ?? {};
-  const access: DeclaredAccessOf = {
-    content: {
-      reads: beyond(now.content?.reads, was.content?.reads, targetText),
-      writes: beyond(now.content?.writes, was.content?.writes, targetText),
-    },
-    publicAddresses: beyond(now.publicAddresses, was.publicAddresses),
-    outbound: beyond(now.outbound, was.outbound),
-    secrets: beyond(now.secrets, was.secrets),
-    ...(now.rawSql === true && was.rawSql !== true ? { rawSql: true } : {}),
-    ...(now.login === true && was.login !== true ? { login: true } : {}),
-  };
-  const pages = (after.admin?.pages ?? []).filter(
-    page => !approved.adminPages.includes(page.path)
-  );
-  return newWords({ access, admin: { pages } });
-}
-
-/** The access words of `declaration`, none where it reaches nothing. */
-function newWords(declaration: DeclaredAccess): string[] {
-  const nothing = accessWords({});
-  const words = accessWords(declaration);
-  return words.length === nothing.length &&
-    words.every((word, at) => word === nothing[at])
-    ? []
-    : words;
+  return accessDifferences(approvedDeclaration(approved), after)
+    .filter(difference => !difference.startsWith("it no longer "))
+    .map(difference =>
+      difference.startsWith(ALSO) ? difference.slice(ALSO.length) : difference
+    );
 }
 
 /**
- * Checks the installed package against the access approved, before anything
- * it declares is applied: what it may access beyond the record must be what
- * the plan showed as new, so a package that differs from the registry's
- * reading of it is refused, and the files put back.
+ * Checks the installed package against the plan, as the add does, before
+ * anything it declares is applied: a declaration other than the one the plan
+ * was read from is refused (`PLUGIN_ADD_ACCESS_DIFFERS`), so the access it
+ * may have beyond the record is what the plan showed and was approved.
  */
 async function checkInstalledAccess(
   update: UpdatePlanned,
@@ -657,18 +627,15 @@ async function checkInstalledAccess(
 ): Promise<void> {
   const name = update.planned.read.name;
   const installed = await findInstalledPackage(cwd, name);
-  const declaration =
-    installed === undefined ? undefined : declarationOf(installed.manifest);
-  const shown = new Set(update.plan.update.access.added);
-  const unshown = accessBeyond(update.approved, declaration).filter(
-    word => !shown.has(word)
-  );
-  if (unshown.length > 0) {
-    throw NextlyError.conflict({
-      reason: "state",
-      message: `The installed ${name} asks for access the plan did not show: it ${unshown.join("; ")}. Nothing it declares was applied.`,
-    });
-  }
+  checkInstalledAgainstPlan({
+    packageName: name,
+    // The plugin's own name is read where its code runs: by the add, in its
+    // own process, which checks the consent lines by it.
+    pluginName: name,
+    planned: declarationOf(update.planned.read.manifest),
+    installed:
+      installed === undefined ? undefined : declarationOf(installed.manifest),
+  });
 }
 
 // ── Planning, approving and applying one plugin ────────────────────────────
