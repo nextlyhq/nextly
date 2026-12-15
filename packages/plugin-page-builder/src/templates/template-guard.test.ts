@@ -886,4 +886,21 @@ describe("a collection's templates, as the guard reads them", () => {
       true
     );
   });
+
+  it("read only the columns a name is judged by, never a design's document", async () => {
+    const listEntries = vi.fn(
+      async (_slug: string, _options: Record<string, unknown>) => ({
+        data: [{ id: "t1", title: "Jobs", collection: "posts" }],
+      })
+    );
+    await collectionTemplatesReader({ listEntries }, "templates")("posts");
+    expect(listEntries.mock.calls[0]?.[1]).toMatchObject({
+      select: { id: true, title: true, collection: true, alternateOf: true },
+    });
+    expect(
+      Object.keys(
+        (listEntries.mock.calls[0]?.[1] as { select: object }).select
+      ).sort()
+    ).toEqual(["alternateOf", "collection", "id", "title"]);
+  });
 });

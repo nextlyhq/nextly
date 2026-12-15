@@ -58,7 +58,7 @@ function reads(over: Partial<TemplatesPanelReads> = {}): TemplatesPanelReads {
     publishedDocuments: vi.fn(async () => new Map([["t1", doc("n1")]])),
     entryCount: vi.fn(async (slug: string) => (slug === "posts" ? 12 : 3)),
     ownDesignCount: vi.fn(async (slug: string) => (slug === "posts" ? 2 : 0)),
-    pickCount: vi.fn(async () => 0),
+    pickCounts: vi.fn(async () => new Map<string, number>()),
     definitions: vi.fn(async () => ({ logo: doc("l") })),
     mayCreateTemplates: vi.fn(async () => true),
     typesWithoutAddress: vi.fn(async () => []),
@@ -105,8 +105,12 @@ describe("the Pages panel's templates read", () => {
   });
 
   it("lists a collection's alternates after its default by name, each used by the entries that picked it, and the default by the rest", async () => {
-    const pickCount = vi.fn(async (ids: readonly string[]) =>
-      ids.includes("a1") ? 3 : ids.includes("a2") ? 1 : 0
+    const pickCounts = vi.fn(
+      async (_ids: readonly string[]) =>
+        new Map([
+          ["a1", 3],
+          ["a2", 1],
+        ])
     );
     const given = reads({
       templates: vi.fn(async () => [
@@ -135,7 +139,7 @@ describe("the Pages panel's templates read", () => {
           alternate: false,
         },
       ]),
-      pickCount,
+      pickCounts,
     });
     const answer = await readTemplatesPanel(given);
     expect(
@@ -147,7 +151,12 @@ describe("the Pages panel's templates read", () => {
       ["a1", true, { entries: 3, total: 12, own: 0, picked: 0 }],
       ["a2", true, { entries: 1, total: 12, own: 0, picked: 0 }],
     ]);
-    expect(pickCount).toHaveBeenCalledWith(["a1"]);
+    // Every alternate's picks in one read, not a read per alternate.
+    expect(pickCounts).toHaveBeenCalledTimes(1);
+    expect([...(pickCounts.mock.calls[0]?.[0] ?? [])].sort()).toEqual([
+      "a1",
+      "a2",
+    ]);
     // The collection-wide counts are read once per collection, however many
     // templates it has.
     expect(given.entryCount).toHaveBeenCalledTimes(1);

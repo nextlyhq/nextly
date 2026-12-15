@@ -333,6 +333,21 @@ describe.each(getConfiguredTestDialects())(
       expect((await pick(cookie, lead, featured)).status).toBe(200);
       expect(await picks(t)).toHaveLength(1);
 
+      // The Pages panel counts the pick once, from one read of the picks:
+      // the alternate used by the job that picked it, the default by the
+      // other.
+      const panel = await call("GET", cookie, ["templates", "panel"], {});
+      expect(panel.status).toBe(200);
+      const uses = new Map(
+        (
+          panel.body as unknown as {
+            items: Array<{ id: string; use: { entries: number } }>;
+          }
+        ).items.map(item => [item.id, item.use.entries])
+      );
+      expect(uses.get(featured)).toBe(1);
+      expect(uses.get(jobs)).toBe(1);
+
       // While the alternate is a draft, the default draws the job.
       await t.nextly.update({
         collection: TEMPLATES_SLUG,

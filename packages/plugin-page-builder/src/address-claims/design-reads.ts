@@ -121,6 +121,31 @@ async function publishedPicksOf(
   tx: Tx,
   id?: string
 ): Promise<ReadonlyMap<string, OwnDesign>> {
+  const picked = await picksOf(reads, collection, tx, id);
+  const alternates = await publishedAlternates(
+    reads,
+    collection,
+    [...new Set(picked.values())],
+    tx
+  );
+  const designs = new Map<string, OwnDesign>();
+  for (const [entry, template] of picked) {
+    const design = alternates.get(template);
+    if (design !== undefined) designs.set(entry, design);
+  }
+  return designs;
+}
+
+/**
+ * The alternate each of `collection`'s entries picked, by entry id, or entry
+ * `id`'s alone where one is named, read on `tx` a page at a time.
+ */
+async function picksOf(
+  reads: PickReads,
+  collection: string,
+  tx: Tx,
+  id?: string
+): Promise<Map<string, string>> {
   const picked = new Map<string, string>();
   for (let page = 1; ; page += 1) {
     const found = await reads.own.listEntriesInTransaction(tx, reads.picks, {
@@ -139,31 +164,29 @@ async function publishedPicksOf(
       depth: 0,
     });
     for (const value of found.data) {
-      const row = rowOf(value);
-      const entry = row[PICK_ENTRY_ID_FIELD];
-      const template = row[PICK_TEMPLATE_FIELD];
-      if (
-        typeof entry === "string" &&
-        typeof template === "string" &&
-        row[PICK_ENTRY_FIELD] === entryDesignKey(collection, entry)
-      ) {
-        picked.set(entry, template);
-      }
+      const pick = pickOfRow(rowOf(value), collection);
+      if (pick !== null) picked.set(pick.entry, pick.template);
     }
     if (found.data.length < DESIGN_PAGE) break;
   }
-  const alternates = await publishedAlternates(
-    reads,
-    collection,
-    [...new Set(picked.values())],
-    tx
-  );
-  const designs = new Map<string, OwnDesign>();
-  for (const [entry, template] of picked) {
-    const design = alternates.get(template);
-    if (design !== undefined) designs.set(entry, design);
-  }
-  return designs;
+  return picked;
+}
+
+/**
+ * A pick row's entry and alternate, or null where it is not one of
+ * `collection`'s: compared again exactly with the key its entry makes.
+ */
+function pickOfRow(
+  row: Record<string, unknown>,
+  collection: string
+): { entry: string; template: string } | null {
+  const entry = row[PICK_ENTRY_ID_FIELD];
+  const template = row[PICK_TEMPLATE_FIELD];
+  return typeof entry === "string" &&
+    typeof template === "string" &&
+    row[PICK_ENTRY_FIELD] === entryDesignKey(collection, entry)
+    ? { entry, template }
+    : null;
 }
 
 /** The published alternates of `collection` among `ids`, by id, read on `tx`. */

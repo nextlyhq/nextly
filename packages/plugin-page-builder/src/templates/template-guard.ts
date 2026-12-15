@@ -80,6 +80,8 @@ export interface OwnTemplateReads {
       where: Record<string, unknown>;
       pagination: { limit: number; page?: number };
       sort?: { field: string; direction: "asc" | "desc" };
+      /** The columns read, where a read needs only some of them. */
+      select?: Record<string, boolean>;
       depth: number;
     }
   ): Promise<{ data: readonly unknown[] }>;
@@ -149,6 +151,14 @@ export function collectionTemplatesReader(
         },
         pagination: { limit: COLLECTION_TEMPLATES_PAGE, page },
         sort: { field: "id", direction: "asc" },
+        // The columns a name is judged by: a template's design document can
+        // be large, and many alternates are read here.
+        select: {
+          id: true,
+          title: true,
+          [TEMPLATE_COLLECTION_FIELD]: true,
+          [TEMPLATE_ALTERNATE_OF_FIELD]: true,
+        },
         depth: 0,
       });
       rows.push(...found.data);
@@ -830,30 +840,44 @@ async function judgeDefault(
 ): Promise<void> {
   const { creating, original } = write;
   const collection = data[TEMPLATE_COLLECTION_FIELD];
-  // A collection's template names its collection. The field itself is not
-  // required, since an own design leaves it empty, so it is required here.
-  if (
-    (creating ||
-      Object.prototype.hasOwnProperty.call(data, TEMPLATE_COLLECTION_FIELD)) &&
-    (typeof collection !== "string" || collection === "")
-  ) {
-    throw templateCollectionRefusal(
-      "A template names the collection whose entries it draws."
-    );
-  }
+  const names = Object.prototype.hasOwnProperty.call(
+    data,
+    TEMPLATE_COLLECTION_FIELD
+  );
+  requireCollection(collection, creating || names);
   if (creating) {
     await judgeCollection(setup, context, collection, null);
     return;
   }
-  const before = original?.[TEMPLATE_COLLECTION_FIELD];
-  if (
-    !Object.prototype.hasOwnProperty.call(data, TEMPLATE_COLLECTION_FIELD) ||
-    collection === before
-  ) {
-    return;
+  if (!names || collection === original?.[TEMPLATE_COLLECTION_FIELD]) return;
+  await judgeRetarget(setup, context, data, original);
+}
+
+/**
+ * Refuse a default's write that must name its collection and does not. The
+ * field itself is not required, since an own design leaves it empty, so it
+ * is required here.
+ */
+function requireCollection(collection: unknown, asked: boolean): void {
+  if (asked && (typeof collection !== "string" || collection === "")) {
+    throw templateCollectionRefusal(
+      "A template names the collection whose entries it draws."
+    );
   }
-  // Allowed only as the retarget rule says, and then judged as a new
-  // template's collection is.
+}
+
+/**
+ * Judge a saved default pointed at another collection: allowed only as the
+ * retarget rule says, never while its collection has alternates, and then
+ * judged as a new template's collection is.
+ */
+async function judgeRetarget(
+  setup: TemplateGuardSetup,
+  context: GuardContext,
+  data: Record<string, unknown>,
+  original: Record<string, unknown> | null
+): Promise<void> {
+  const before = original?.[TEMPLATE_COLLECTION_FIELD];
   const reads = skipsReads(context) ? null : setup.readCollection;
   const address = retargetAddressOf(data, original);
   refuseRetarget(await retargetVerdict(before, address, reads), address);
@@ -863,7 +887,7 @@ async function judgeDefault(
   await judgeCollection(
     setup,
     context,
-    collection,
+    data[TEMPLATE_COLLECTION_FIELD],
     typeof id === "string" ? id : null
   );
 }
@@ -992,23 +1016,38 @@ async function nameProblem(
   const collection = namedCollectionOf(row);
   if (collection === null) return null;
   const self = typeof original?.id === "string" ? original.id : null;
-  let given: unknown = row.title;
-  if (original !== null) {
-    given = Object.prototype.hasOwnProperty.call(data, "title")
-      ? data.title
-      : data.status === "published" && self !== null
-        ? await setup.workingDraftTitleOf(self)
-        : null;
-    if (given === null || nameKeyOf(given) === nameKeyOf(original.title)) {
-      return null;
-    }
-  }
+  const given = await nameGiven(setup, row, original, data);
+  if (given === null) return null;
   return sameNameProblem(
     collection,
     given,
     await setup.templatesOf(collection),
     self
   );
+}
+
+/**
+ * The name `data` gives template `row`, or null where it gives none it did
+ * not already have: a create gives its title; an update its new title, or,
+ * as a publish sending none, its working draft's.
+ */
+async function nameGiven(
+  setup: TemplateGuardSetup,
+  row: Record<string, unknown>,
+  original: Record<string, unknown> | null,
+  data: Record<string, unknown>
+): Promise<unknown> {
+  if (original === null) return row.title;
+  const self = typeof original.id === "string" ? original.id : null;
+  let given: unknown = null;
+  if (Object.prototype.hasOwnProperty.call(data, "title")) {
+    given = data.title;
+  } else if (data.status === "published" && self !== null) {
+    given = await setup.workingDraftTitleOf(self);
+  }
+  return given === null || nameKeyOf(given) === nameKeyOf(original.title)
+    ? null
+    : given;
 }
 
 /**

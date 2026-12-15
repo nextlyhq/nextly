@@ -133,8 +133,13 @@ export interface TemplatesPanelReads {
   entryCount(collection: string): Promise<number>;
   /** How many of them a published design of their own serves, as the system. */
   ownDesignCount(collection: string): Promise<number>;
-  /** How many entries picked one of these alternates, as the system. */
-  pickCount(templates: readonly string[]): Promise<number>;
+  /**
+   * How many entries picked each of these alternates, by id, as the system,
+   * in one read for all of them; an alternate no entry picked is absent.
+   */
+  pickCounts(
+    templates: readonly string[]
+  ): Promise<ReadonlyMap<string, number>>;
   /** Whether the caller may create a template at all. */
   mayCreateTemplates(): Promise<boolean>;
   /**
@@ -168,7 +173,13 @@ export async function readTemplatesPanel(
     labels
   );
   const published = rows.filter(row => row.status === "published");
-  const counts = collectionCounts(reads);
+  const alternates = rows.filter(row => row.alternate).map(row => row.id);
+  const counts = collectionCounts(
+    reads,
+    alternates.length === 0
+      ? Promise.resolve(new Map<string, number>())
+      : reads.pickCounts(alternates)
+  );
   const [documents, uses] = await Promise.all([
     published.length === 0
       ? Promise.resolve(new Map<string, BlockDocument>())
@@ -223,9 +234,10 @@ function panelOrder(
 }
 
 /**
- * The collection-wide counts the panel's "Used by" is made of, each read at
- * most once per collection however many templates it has, and the picks'
- * count, read per template.
+ * The counts the panel's "Used by" is made of: the collection-wide ones, each
+ * read at most once per collection however many templates it has, and how
+ * many entries picked these alternates, from the one read of every
+ * alternate's picks.
  */
 interface CollectionCounts {
   entries(collection: string): Promise<number>;
@@ -233,8 +245,14 @@ interface CollectionCounts {
   picks(templates: readonly string[]): Promise<number>;
 }
 
-/** {@link CollectionCounts} over `reads`, each collection's counts shared. */
-function collectionCounts(reads: TemplatesPanelReads): CollectionCounts {
+/**
+ * {@link CollectionCounts} over `reads`, each collection's counts shared, and
+ * the picks summed from `picked`, every alternate's picks read once.
+ */
+function collectionCounts(
+  reads: TemplatesPanelReads,
+  picked: Promise<ReadonlyMap<string, number>>
+): CollectionCounts {
   const shared = (read: (collection: string) => Promise<number>) => {
     const asked = new Map<string, Promise<number>>();
     return (collection: string) => {
@@ -249,7 +267,10 @@ function collectionCounts(reads: TemplatesPanelReads): CollectionCounts {
   return {
     entries: shared(collection => reads.entryCount(collection)),
     own: shared(collection => reads.ownDesignCount(collection)),
-    picks: templates => reads.pickCount(templates),
+    picks: async templates => {
+      const each = await picked;
+      return templates.reduce((sum, id) => sum + (each.get(id) ?? 0), 0);
+    },
   };
 }
 
@@ -343,6 +364,12 @@ function storedAddresses(
 
 /** How many templates one page of the panel's read takes. */
 const PANEL_PAGE = 100;
+
+/**
+ * How many alternates one grouped read of the picks counts: the most buckets
+ * core's grouped read answers, one bucket per alternate.
+ */
+const PICK_GROUP_BATCH = 50;
 
 /** A row's text value, or undefined. */
 function textOf(
@@ -514,7 +541,27 @@ function directPanelReads(
         { [TEMPLATE_ENTRY_COLLECTION_FIELD]: { equals: collection } },
         "published"
       ),
-    pickCount: ids => total(picks, { [PICK_TEMPLATE_FIELD]: { in: [...ids] } }),
+    pickCounts: async ids => {
+      // Grouped by template in the database, in batches of ids: one count
+      // read per alternate would be a round trip per panel row. A batch has
+      // at most one bucket per id, within what a grouped read answers, so
+      // none is left out.
+      const counts = new Map<string, number>();
+      for (const batch of chunked(ids, PICK_GROUP_BATCH)) {
+        const { buckets } = await ctx.services.ownCollections.group(picks, {
+          groupBy: PICK_TEMPLATE_FIELD,
+          where: { [PICK_TEMPLATE_FIELD]: { in: batch } },
+          bucketLimit: batch.length,
+        });
+        for (const { value, count } of buckets) {
+          // Counted only for an id asked: a database may compare loosely.
+          if (value !== null && batch.includes(value)) {
+            counts.set(value, (counts.get(value) ?? 0) + count);
+          }
+        }
+      }
+      return counts;
+    },
     mayCreateTemplates: async () =>
       (await ctx.caller?.can("create", templates, { anyEntry: true })) === true,
     typesWithoutAddress: async () => {
