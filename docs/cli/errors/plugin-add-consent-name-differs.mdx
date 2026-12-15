@@ -1,0 +1,24 @@
+---
+title: PLUGIN_ADD_CONSENT_NAME_DIFFERS
+description: "A plugin asking for direct database access or sign-ins names itself otherwise than its package, so a line listing the package grants nothing. `nextly plugins add` put every file back."
+---
+
+## Cause
+
+A plugin asking for direct database access or sign-ins names itself otherwise than its package, so a line listing the package grants nothing. `nextly plugins add` put every file back.
+
+A plugin that reaches the database directly or decides who is signed in starts only once `nextly.config.ts` lists it, by the name its definition gives it. Before the install, only the package's name is known, so the plan names the line for that. Once installed, this plugin turned out to name itself otherwise, so a line listing the package grants it nothing, and the site would refuse it at start. The run was refused at its declaration step, every project file was put back, and it ended with exit code 2.
+
+## Fix
+
+- If you added the line the plan named for this plugin, take it out of `nextly.config.ts` again: it grants nothing, and a listing that grants nothing should not stay.
+- Ask the plugin's author to name the plugin as its package. `nextly plugins add` adds a plugin asking for this access only under its package's name.
+
+## Example
+
+```text
+✗ @acme/reports names its plugin "acme-reports", not "@acme/reports", and asks for access only your nextly.config.ts can grant.
+  Why:  The plan lists a plugin under its package's name, the only name known before the install, so `db: { rawSqlPlugins: ["@acme/reports"] }` grants this plugin nothing. Every project file was put back.
+  Next: If you added that line for this plugin, take it out of nextly.config.ts again. Ask the plugin's author to name the plugin "@acme/reports": `nextly plugins add` adds a plugin asking for this access only under its package's name.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-consent-name-differs  (PLUGIN_ADD_CONSENT_NAME_DIFFERS)
+```

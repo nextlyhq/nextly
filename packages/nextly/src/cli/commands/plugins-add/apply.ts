@@ -23,15 +23,27 @@ import { relative, resolve } from "node:path";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import type { PluginPackageDeclaration } from "../../../plugins/declaration/format";
+import { NO_PLUGIN_CONSENT } from "../../../plugins/plugin-consent";
 import type { CommandContext } from "../../context";
 import { environmentFolder } from "../../environment";
 
-import type { DeclaredAccess } from "./access";
+import {
+  pluginAddAccessDiffers,
+  pluginAddConsentNameDiffers,
+} from "../../errors/areas/plugins";
+
+import {
+  accessDifferences,
+  CONSENT_KINDS,
+  consentLines,
+  type DeclaredAccess,
+} from "./access";
 import {
   accessRecordOf,
   approvedByText,
   whoApproves,
   writeAccessRecord,
+  type ApprovalWay,
   type ApproverSources,
 } from "./access-record";
 import { addEnvVars } from "./env-vars";
@@ -542,8 +554,13 @@ export async function runAccessStep(input: {
   /** The config `--config` names, read for the database the person is looked up in. */
   config?: string;
   packageName: string;
-  /** The declaration the plan was made from; undefined for a package without one. */
+  /**
+   * The declaration as the installed package has it, checked against the
+   * plan's by the declaration step; undefined for a package without one.
+   */
   declaration: DeclaredAccess | undefined;
+  /** How the plan was approved. */
+  how: ApprovalWay;
   /** The record file, from `pluginRecordFile`. */
   recordFile: string;
   /** Where who approved is read from: this machine's, unless a test stands in. */
@@ -562,11 +579,43 @@ export async function runAccessStep(input: {
     accessRecordOf(
       typeof version === "string" ? version : null,
       input.declaration,
-      by
+      { ...by, how: input.how }
     )
   );
   return {
     outcome: "done",
-    detail: `recorded in ${relative(input.cwd, input.recordFile)}, approved by ${approvedByText(by)}`,
+    detail: `recorded in ${relative(input.cwd, input.recordFile)}, approved by ${approvedByText(by)} (${input.how})`,
   };
+}
+
+/**
+ * Refuses the installed package where it is not what the plan showed, before
+ * any project file but the install's is changed: its declaration names other
+ * access than the one the plan was read from (an override, a workspace link
+ * or another registry can install another package.json), or it asks for
+ * access only the app's config grants under a plugin name other than its
+ * package's, the name the plan's consent line lists.
+ */
+export function checkInstalledAgainstPlan(input: {
+  packageName: string;
+  /** The name the plugin's own definition gives it, as the config's loader lists it. */
+  pluginName: string;
+  planned: DeclaredAccess | undefined;
+  installed: DeclaredAccess | undefined;
+}): void {
+  const differences = accessDifferences(input.planned, input.installed);
+  if (differences.length > 0) {
+    throw pluginAddAccessDiffers(input.packageName, differences);
+  }
+  const asked = CONSENT_KINDS.filter(
+    kind => input.installed?.access?.[kind] === true
+  );
+  if (asked.length > 0 && input.pluginName !== input.packageName) {
+    // The lines the plan named, or would have, for the package's name alone.
+    throw pluginAddConsentNameDiffers(
+      input.packageName,
+      input.pluginName,
+      consentLines(asked, input.packageName, NO_PLUGIN_CONSENT)
+    );
+  }
 }

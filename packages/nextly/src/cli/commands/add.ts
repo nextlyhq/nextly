@@ -120,9 +120,11 @@ import {
 import { answered } from "../utils/prompt-cancelled";
 
 import { appConsentFor } from "./plugins-add/access";
+import type { ApprovalWay } from "./plugins-add/access-record";
 import {
   ApplyStopped,
   applyPlan,
+  checkInstalledAgainstPlan,
   HealthCheckFailed,
   runAccessStep,
   runDatabaseStep,
@@ -883,6 +885,8 @@ interface Registered {
   registration: Registration;
   values: Record<string, string>;
   plugin: PluginShape;
+  /** The installed package's declaration; undefined where it has none. */
+  declaration: PluginPackageDeclaration | undefined;
 }
 
 /**
@@ -944,7 +948,12 @@ async function planRegistration(
       );
     }
   }
-  return { registration, values, plugin };
+  return {
+    registration,
+    values,
+    plugin,
+    declaration: reading.kind === "declared" ? reading.declaration : undefined,
+  };
 }
 
 /** The config file to register the plugin in: the one `--config` names, or the one the project has. */
@@ -1339,7 +1348,8 @@ async function apply(
   planned: Planned,
   cwd: string,
   options: ResolvedAddOptions,
-  context: CommandContext
+  context: CommandContext,
+  how: ApprovalWay
 ): Promise<{ applied: PluginAddApplied; exitCode: number; error?: unknown }> {
   const name = planned.read.name;
   const ran = { install: false };
@@ -1364,6 +1374,14 @@ async function apply(
         stopsAtOnce: true,
         run: async () => {
           registered = await planRegistration(name, cwd, options);
+          // The installed package must be the one the plan showed and the person approved.
+          checkInstalledAgainstPlan({
+            packageName: name,
+            pluginName: registered.plugin.name,
+            planned:
+              reading.kind === "declared" ? reading.declaration : undefined,
+            installed: registered.declaration,
+          });
           return {
             outcome: "done",
             detail: "matches the plugin's own definition",
@@ -1392,8 +1410,8 @@ async function apply(
             cwd,
             config: options.config,
             packageName: name,
-            declaration:
-              reading.kind === "declared" ? reading.declaration : undefined,
+            declaration: registered?.declaration,
+            how,
             recordFile: pluginRecordFile(cwd, configFileOf(cwd, options)),
           }),
       },
@@ -1502,11 +1520,19 @@ export async function runAdd(
     return { plan: planned.plan, exitCode: 0 };
   }
 
+  // How it was approved, as the record says: answered, or skipped with `--yes`.
+  const how: ApprovalWay =
+    options.yes !== true
+      ? "answered at the terminal"
+      : canPrompt()
+        ? "--yes"
+        : "--yes, no terminal";
   const { applied, exitCode, error } = await apply(
     planned,
     cwd,
     options,
-    context
+    context,
+    how
   );
   const plan = { ...planned.plan, applied };
   print(pluginAddResultText(applied));
@@ -1536,6 +1562,8 @@ const REFUSALS: ReadonlySet<string> = new Set([
   "PLUGIN_ADD_ON_SITE",
   "PLUGIN_ADD_NEEDS_APPROVAL",
   "PLUGIN_ADD_NEEDS_CONSENT",
+  "PLUGIN_ADD_ACCESS_DIFFERS",
+  "PLUGIN_ADD_CONSENT_NAME_DIFFERS",
   "PLUGIN_DECLARATION_DISAGREES",
   "PLUGIN_HAS_INSTALL_SCRIPT",
   "PLUGIN_DOES_NOT_FIT",

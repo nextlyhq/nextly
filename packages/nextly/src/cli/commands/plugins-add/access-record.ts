@@ -34,6 +34,7 @@
  */
 import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { z } from "zod";
@@ -55,16 +56,34 @@ const RECORD_FORMAT = 1;
 /** Where the person who approved was read from. */
 const APPROVER_SOURCES = ["local owner", "git", "unknown"] as const;
 
+/**
+ * How the plan was approved: a person answered the question at the
+ * terminal, `--yes` skipped it at a terminal, or `--yes` applied it with
+ * nobody at a terminal to ask (a script, a CI runner, `--json`).
+ */
+export const APPROVAL_WAYS = [
+  "answered at the terminal",
+  "--yes",
+  "--yes, no terminal",
+] as const;
+
+/** @experimental How a plan was approved. */
+export type ApprovalWay = (typeof APPROVAL_WAYS)[number];
+
 const APPROVER = z.object({
   /** `Name <email>`, the name or the email alone where only one is known, or `unknown`. */
   person: z.string(),
   from: z.enum(APPROVER_SOURCES),
   /** The coding agent that ran the command for the person, or null for the person's own run. */
   agent: z.string().nullable(),
+  how: z.enum(APPROVAL_WAYS),
 });
 
-/** @experimental Who approved a plugin's access. */
+/** @experimental Who approved a plugin's access, and how. */
 export type AccessApprover = z.infer<typeof APPROVER>;
+
+/** @experimental Who approves a plan, before how they do is known. */
+export type ApprovingPerson = Omit<AccessApprover, "how">;
 
 const ACCESS_RECORD = z.object({
   /** The version added, as installed, or null where the package names none. */
@@ -123,7 +142,7 @@ export function accessRecordOf(
 }
 
 /** Who approved, in words: the person, or "agent X for person Y" where an agent ran the command. */
-export function approvedByText(by: AccessApprover): string {
+export function approvedByText(by: ApprovingPerson): string {
   return by.agent === null ? by.person : `agent ${by.agent} for ${by.person}`;
 }
 
@@ -150,7 +169,12 @@ async function readRecordFile(file: string): Promise<RecordFile | undefined> {
   return record.data;
 }
 
-/** @experimental The access recorded for each plugin, by package; none where the file is not there. */
+/**
+ * @experimental The access recorded for each plugin, by package; none where
+ * the file is not there. A record of what a person approved, read to tell
+ * what an update adds: it is never a grant. What a plugin may do at start is
+ * decided by its own definition and the app's config alone.
+ */
 export async function readAccessRecords(
   file: string
 ): Promise<Record<string, PluginAccessRecord>> {
@@ -229,7 +253,7 @@ async function orUndefined<T>(read: () => Promise<T>): Promise<T | undefined> {
 export async function whoApproves(
   place: ApprovalPlace,
   sources: ApproverSources = APPROVER_SOURCES_OF_THIS_MACHINE
-): Promise<AccessApprover> {
+): Promise<ApprovingPerson> {
   const agent = (await orUndefined(() => sources.agent())) ?? null;
   const owner = personText(await orUndefined(() => sources.localOwner(place)));
   if (owner !== undefined) return { person: owner, from: "local owner", agent };
@@ -261,8 +285,9 @@ async function localOwnerOnThisMachine(
     import("../../utils/command-prerequisites"),
     import("../../utils/config-loader"),
   ]);
-  // The folder the connection is made from, as the run's own gate keys a choice.
-  const folder = process.cwd();
+  // The project the command was aimed at (`--cwd`), whatever folder it was
+  // started from: its choice of person, and its own SQLite file.
+  const folder = resolve(place.cwd);
   const database = databaseIn(folder);
   if (!heldOnThisMachine(database, schemaDatabaseUrl(process.env)?.url)) {
     return undefined;
@@ -273,7 +298,7 @@ async function localOwnerOnThisMachine(
     await loadConfig({ configPath: place.config, cwd: place.cwd });
     const opened = await openDryRunAdapter({
       dialect: target.dialect,
-      databaseUrl: target.databaseUrl,
+      databaseUrl: inProject(target.dialect, target.databaseUrl, folder),
     });
     if ("missing" in opened) return undefined;
     try {
@@ -295,6 +320,24 @@ async function localOwnerOnThisMachine(
   } finally {
     clearConfigCache();
   }
+}
+
+/**
+ * A SQLite URL with a relative path, read as a file of `folder`, the project,
+ * as the connection made from inside it opens it; any other URL as it is.
+ */
+function inProject(dialect: string, url: string, folder: string): string {
+  if (dialect !== "sqlite") return url;
+  const path = url.replace(/^file:/, "");
+  if (
+    path === "" ||
+    path === ":memory:" ||
+    isAbsolute(path) ||
+    /^[a-z]+:/i.test(path)
+  ) {
+    return url;
+  }
+  return `file:${resolve(folder, path)}`;
 }
 
 /** One git setting as git reads it in `cwd`, or undefined where it is not set. */

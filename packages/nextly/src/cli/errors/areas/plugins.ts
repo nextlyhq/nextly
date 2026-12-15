@@ -389,6 +389,14 @@ export const PLUGIN_CODES = defineCodes({
     cause:
       "`nextly plugins add` refused a plugin that may reach the database directly or decide who is signed in: `nextly.config.ts` does not list it, and only you add that line. Nothing was changed.",
   },
+  PLUGIN_ADD_ACCESS_DIFFERS: {
+    cause:
+      "Once installed, a plugin's package.json declares other access than the one the plan was read from, so `nextly plugins add` put every project file back and refused it.",
+  },
+  PLUGIN_ADD_CONSENT_NAME_DIFFERS: {
+    cause:
+      "A plugin asking for direct database access or sign-ins names itself otherwise than its package, so a line listing the package grants nothing. `nextly plugins add` put every file back.",
+  },
   PLUGIN_HAS_INSTALL_SCRIPT: {
     cause:
       "A plugin's own package declares an install script (`preinstall`, `install` or `postinstall`). `nextly plugins add` never runs a plugin's own scripts, so it refuses the plugin before installing anything.",
@@ -1223,6 +1231,39 @@ export function pluginAddNeedsConsent(
     what: `${name} was not added: it asks to ${asks.join(" and ")}, which only your nextly.config.ts can grant.`,
     why: "Nextly never grants that itself, with or without `--yes`: the line naming the plugin goes in your own config, where it is reviewed with your code. Nothing was installed or changed.",
     next: `Review the plugin, add ${lines.length === 1 ? "this line" : "these lines"} to nextly.config.ts yourself: ${lines.join(" and ")}, then run the add again.`,
+  });
+}
+
+/**
+ * The installed package declares other access than the package.json the plan
+ * was read from: the person approved what the plan showed, so the plugin is
+ * not added, each difference named.
+ */
+export function pluginAddAccessDiffers(
+  name: string,
+  differences: readonly string[]
+): CliError {
+  return new CliError("PLUGIN_ADD_ACCESS_DIFFERS", {
+    what: `${name} as installed declares other access than the plan you approved.`,
+    why: `As installed, ${differences.join("; ")}. The plan was read from the package before it was installed, and an approval covers only what the plan showed, so the plugin was not added. Every project file was put back.`,
+    next: "Check where the package is installed from: an override in package.json, a workspace link, or a registry that serves another package.json. To approve the package as it is there, add it from its folder (`nextly plugins add ./path/to/plugin`), which reads the plan from that folder.",
+  });
+}
+
+/**
+ * A plugin asking for access only the app's config grants names itself
+ * otherwise than its package, so the line the plan named, listing the
+ * package, grants nothing: refused after the install, every file put back.
+ */
+export function pluginAddConsentNameDiffers(
+  packageName: string,
+  pluginName: string,
+  lines: readonly string[]
+): CliError {
+  return new CliError("PLUGIN_ADD_CONSENT_NAME_DIFFERS", {
+    what: `${packageName} names its plugin "${pluginName}", not "${packageName}", and asks for access only your nextly.config.ts can grant.`,
+    why: `The plan lists a plugin under its package's name, the only name known before the install, so ${lines.map(line => `\`${line}\``).join(" and ")} grants this plugin nothing. Every project file was put back.`,
+    next: `If you added that line for this plugin, take it out of nextly.config.ts again. Ask the plugin's author to name the plugin "${packageName}": \`nextly plugins add\` adds a plugin asking for this access only under its package's name.`,
   });
 }
 

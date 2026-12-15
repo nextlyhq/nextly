@@ -60,41 +60,116 @@ export type DeclaredAccess = Pick<PluginPackageDeclaration, "access" | "admin">;
  */
 export function accessWords(declaration: DeclaredAccess | undefined): string[] {
   if (declaration === undefined) return [NO_DECLARATION_WORDS];
-  const words = ACCESS_PHRASES.flatMap(phrase => phrase(declaration) ?? []);
+  const words = ACCESS_KINDS.flatMap(kind => {
+    const values = kind.values(declaration);
+    return values.length > 0 ? [kind.phrase(values)] : [];
+  });
   return words.length === 0 ? [NO_ACCESS_WORDS] : words;
 }
 
-/** `verb` and the values, or nothing where there are none. */
-function listed(
-  verb: string,
-  values: readonly string[] | undefined
-): string | undefined {
-  return values !== undefined && values.length > 0
-    ? `${verb} ${allOf(values)}`
-    : undefined;
+/**
+ * One kind of access: what of it a declaration names, as values, and the
+ * phrase for some of them. A kind that is a yes or a no names one value
+ * where it is a yes.
+ */
+interface AccessKind {
+  values(declaration: DeclaredAccess): string[];
+  phrase(values: readonly string[]): string;
 }
 
-/** Each kind of access, in the plan's order, as a phrase or nothing where it is not declared. */
-const ACCESS_PHRASES: readonly ((
-  declaration: DeclaredAccess
-) => string | undefined)[] = [
-  ({ access }) => listed("reads", access?.content?.reads?.map(targetText)),
-  ({ access }) => listed("writes", access?.content?.writes?.map(targetText)),
-  ({ access }) => listed("adds", access?.publicAddresses),
-  ({ admin }) => {
-    const pages = admin?.pages?.map(page => page.path);
-    return listed(
-      `adds the admin ${pages?.length === 1 ? "screen" : "screens"}`,
-      pages
-    );
+/** A kind that is a yes or a no, named by `phrase` where it is a yes. */
+function yesOrNo(
+  read: (declaration: DeclaredAccess) => boolean | undefined,
+  phrase: string
+): AccessKind {
+  return {
+    values: declaration => (read(declaration) === true ? ["yes"] : []),
+    phrase: () => phrase,
+  };
+}
+
+/** Each kind of access, in the plan's order. */
+const ACCESS_KINDS: readonly AccessKind[] = [
+  {
+    values: ({ access }) => (access?.content?.reads ?? []).map(targetText),
+    phrase: values => `reads ${allOf(values)}`,
   },
-  ({ access }) => listed("calls", access?.outbound),
-  ({ access }) => listed("keeps secrets:", access?.secrets),
-  ({ access }) =>
-    access?.rawSql === true ? "reaches the database directly" : undefined,
-  ({ access }) =>
-    access?.login === true ? "decides who is signed in" : undefined,
+  {
+    values: ({ access }) => (access?.content?.writes ?? []).map(targetText),
+    phrase: values => `writes ${allOf(values)}`,
+  },
+  {
+    values: ({ access }) => [...(access?.publicAddresses ?? [])],
+    phrase: values => `adds ${allOf(values)}`,
+  },
+  {
+    values: ({ admin }) => (admin?.pages ?? []).map(page => page.path),
+    phrase: values =>
+      `adds the admin ${values.length === 1 ? "screen" : "screens"} ${allOf(values)}`,
+  },
+  {
+    values: ({ access }) => [...(access?.outbound ?? [])],
+    phrase: values => `calls ${allOf(values)}`,
+  },
+  {
+    values: ({ access }) => [...(access?.secrets ?? [])],
+    phrase: values => `keeps secrets: ${allOf(values)}`,
+  },
+  yesOrNo(({ access }) => access?.rawSql, "reaches the database directly"),
+  yesOrNo(({ access }) => access?.login, "decides who is signed in"),
 ];
+
+/** `value` as JSON with every object's keys in order, so two spellings of one value read the same. */
+function sortedJson(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) =>
+    inner !== null && typeof inner === "object" && !Array.isArray(inner)
+      ? Object.fromEntries(
+          Object.entries(inner as Record<string, unknown>).sort(([a], [b]) =>
+            a.localeCompare(b)
+          )
+        )
+      : inner
+  );
+}
+
+/** The access a declaration names, and its admin screens, as one comparable value. */
+function accessShape(declaration: DeclaredAccess | undefined): string {
+  return sortedJson({
+    access: declaration?.access ?? {},
+    adminPages: (declaration?.admin?.pages ?? []).map(page => page.path),
+  });
+}
+
+/**
+ * How the access `installed` declares differs from what `planned` declared,
+ * in words: what it also may access, and what it no longer does, kind by
+ * kind, or the two declarations side by side where they differ in a way the
+ * words do not show. Empty where they declare the same. A package with no
+ * declaration counts as declaring no access.
+ */
+export function accessDifferences(
+  planned: DeclaredAccess | undefined,
+  installed: DeclaredAccess | undefined
+): string[] {
+  const before = planned ?? {};
+  const after = installed ?? {};
+  const differences = ACCESS_KINDS.flatMap(kind => {
+    const was = kind.values(before);
+    const now = kind.values(after);
+    const more = now.filter(value => !was.includes(value));
+    const less = was.filter(value => !now.includes(value));
+    return [
+      ...(more.length > 0 ? [`it also ${kind.phrase(more)}`] : []),
+      ...(less.length > 0 ? [`it no longer ${kind.phrase(less)}`] : []),
+    ];
+  });
+  if (differences.length > 0) return differences;
+  return accessShape(before) === accessShape(after)
+    ? []
+    : [
+        `its access is declared as ${sortedJson(after.access ?? {})} where the plan showed ${sortedJson(before.access ?? {})}`,
+      ];
+}
 
 /** The two kinds of access the app grants in `nextly.config.ts`, by their consent key. */
 export const CONSENT_KINDS = ["rawSql", "login"] as const;

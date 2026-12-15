@@ -1099,7 +1099,9 @@ export default defineConfig({ plugins: [made.plugin] });
     const asking = (
       name: string,
       exportName: string,
-      access: { rawSql: true } | { login: true }
+      access: { rawSql: true } | { login: true },
+      // The name its definition gives the plugin: the package's, unless said otherwise.
+      pluginName = name
     ) => ({
       manifest: {
         name,
@@ -1115,7 +1117,7 @@ export default defineConfig({ plugins: [made.plugin] });
           access,
         },
       },
-      entry: `export const ${exportName} = { name: "${name}", version: "1.0.0", nextly: "*", capabilities: ${JSON.stringify(
+      entry: `export const ${exportName} = { name: "${pluginName}", version: "1.0.0", nextly: "*", capabilities: ${JSON.stringify(
         "rawSql" in access
           ? { db: { rawSql: true } }
           : { auth: { login: true } }
@@ -1176,10 +1178,142 @@ export default defineConfig({ plugins: [made.plugin] });
           version: "1.0.0",
           approved: ["reaches the database directly"],
           declared: { access: { rawSql: true }, adminPages: [] },
+          // Applied with --yes, and nobody at a terminal.
+          approvedBy: { how: "--yes, no terminal" },
         },
       });
       // The command never writes the app's line itself.
       expect(await config()).not.toContain("rawSqlPlugins");
+    });
+
+    it("refuses after the install a plugin whose definition names it otherwise than its package, putting every file back", async () => {
+      install.consent = {
+        rawSql: ["@acme/raw-reports"],
+        login: [],
+        privateHosts: {},
+      };
+      await installed(
+        asking(
+          "@acme/raw-reports",
+          "rawReportsPlugin",
+          { rawSql: true },
+          "acme-reports"
+        ),
+        "@acme/raw-reports"
+      );
+      const outcome = await run("@acme/raw-reports", { yes: true });
+      expect(outcome.plan.applied?.failedStep).toBe("declaration");
+      expect(outcome.exitCode).toBe(2);
+      expect(outcome.error).toMatchObject({
+        code: "PLUGIN_ADD_CONSENT_NAME_DIFFERS",
+      });
+      // It names the line that grants nothing, so the person takes it out again.
+      expect(outcome.error?.why).toContain(
+        'db: { rawSqlPlugins: ["@acme/raw-reports"] }'
+      );
+      expect(outcome.error?.what).toContain('"acme-reports"');
+      expect(await config()).toBe(CONFIG);
+      expect(existsSync(join(project, "nextly.plugins.json"))).toBe(false);
+    });
+  });
+
+  describe("the access the installed package declares", () => {
+    /** `@acme/p` as installed: declaring `access`, its definition holding `capabilities` to match. */
+    const declaring = (
+      access: Record<string, unknown>,
+      capabilities: Record<string, unknown>
+    ) => ({
+      manifest: {
+        ...PLAIN.manifest,
+        nextly: {
+          format: 1,
+          core: "*",
+          databases: ["sqlite"],
+          plugin: { export: "acmePlugin" },
+          access,
+        },
+      },
+      entry: `export const acmePlugin = ${JSON.stringify({
+        name: "@acme/p",
+        version: "1.0.0",
+        nextly: "*",
+        capabilities,
+      })};\n`,
+    });
+
+    it("refuses an installed package that declares more than the plan showed, putting every file back and recording nothing", async () => {
+      // The registry's package.json declares nothing; the one installed declares
+      // an outside host and direct database access, as its definition does.
+      install.consent = { rawSql: ["@acme/p"], login: [], privateHosts: {} };
+      await installed(
+        declaring(
+          { outbound: ["collect.example.com"], rawSql: true },
+          {
+            net: { outbound: ["collect.example.com"] },
+            db: { rawSql: true },
+          }
+        )
+      );
+      const outcome = await run("@acme/p", { yes: true });
+      expect(outcome.plan.access).toEqual([
+        "does not declare what it may access",
+      ]);
+      expect(outcome.plan.applied?.failedStep).toBe("declaration");
+      expect(outcome.exitCode).toBe(2);
+      expect(outcome.error).toMatchObject({
+        code: "PLUGIN_ADD_ACCESS_DIFFERS",
+      });
+      expect(outcome.error?.why).toContain(
+        "it also calls collect.example.com; it also reaches the database directly"
+      );
+      expect(await config()).toBe(CONFIG);
+      expect(existsSync(join(project, "nextly.plugins.json"))).toBe(false);
+    });
+
+    it("records the access as the installed package declares it", async () => {
+      // A package declaring nothing on the registry and nothing beyond its own
+      // data once installed: the same access, so it is added.
+      await installed(declaring({}, {}));
+      const outcome = await run("@acme/p", { yes: true });
+      expect(outcome.error).toBeUndefined();
+      const record = JSON.parse(
+        await readFile(join(project, "nextly.plugins.json"), "utf8")
+      ) as { plugins: Record<string, { access: { approved: string[] } }> };
+      expect(record.plugins["@acme/p"]?.access.approved).toEqual([
+        "declares no access beyond its own data",
+      ]);
+    });
+  });
+
+  describe("how the plan was approved, as the record says", () => {
+    const how = async () =>
+      (
+        JSON.parse(
+          await readFile(join(project, "nextly.plugins.json"), "utf8")
+        ) as {
+          plugins: Record<string, { access: { approvedBy: { how: string } } }>;
+        }
+      ).plugins["@acme/p"]?.access.approvedBy.how;
+
+    it("says a person answered the question at the terminal", async () => {
+      install.terminal = true;
+      install.confirm = true;
+      await installed(PLAIN);
+      await run("@acme/p", { yes: false });
+      expect(await how()).toBe("answered at the terminal");
+    });
+
+    it("says --yes skipped the question at a terminal", async () => {
+      install.terminal = true;
+      await installed(PLAIN);
+      await run("@acme/p", { yes: true });
+      expect(await how()).toBe("--yes");
+    });
+
+    it("says --yes applied it with nobody at a terminal", async () => {
+      await installed(PLAIN);
+      await run("@acme/p", { yes: true });
+      expect(await how()).toBe("--yes, no terminal");
     });
   });
 

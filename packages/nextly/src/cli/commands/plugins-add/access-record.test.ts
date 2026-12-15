@@ -38,7 +38,11 @@ const ADA: AccessApprover = {
   person: "Ada Lovelace <ada@example.com>",
   from: "local owner",
   agent: null,
+  how: "answered at the terminal",
 };
+
+/** Ada as `whoApproves` finds her, before how she approved is known. */
+const { how: _how, ...ADA_PERSON } = ADA;
 
 const SEO_LIKE = {
   access: {
@@ -186,7 +190,7 @@ describe("whoApproves", () => {
         }),
       })
     );
-    expect(by).toEqual(ADA);
+    expect(by).toEqual(ADA_PERSON);
     expect(approvedByText(by)).toBe("Ada Lovelace <ada@example.com>");
   });
 
@@ -200,7 +204,7 @@ describe("whoApproves", () => {
         }),
       })
     );
-    expect(by).toEqual({ ...ADA, from: "git" });
+    expect(by).toEqual({ ...ADA_PERSON, from: "git" });
   });
 
   it("names the git user's name or email where it has only one", async () => {
@@ -241,7 +245,7 @@ describe("whoApproves", () => {
         agent: async () => "claude-code",
       })
     );
-    expect(by).toEqual({ ...ADA, agent: "claude-code" });
+    expect(by).toEqual({ ...ADA_PERSON, agent: "claude-code" });
     expect(approvedByText(by)).toBe(
       "agent claude-code for Ada Lovelace <ada@example.com>"
     );

@@ -1,0 +1,25 @@
+---
+title: PLUGIN_ADD_ACCESS_DIFFERS
+description: "Once installed, a plugin's package.json declares other access than the one the plan was read from, so `nextly plugins add` put every project file back and refused it."
+---
+
+## Cause
+
+Once installed, a plugin's package.json declares other access than the one the plan was read from, so `nextly plugins add` put every project file back and refused it.
+
+`nextly plugins add` reads the plan from the plugin's package.json before anything is installed: from the registry, or from Nextly's catalogue when the registry can't be reached. Once the package is installed, its own package.json is read again. If it declares other access than the plan showed (another host it calls, content it writes, direct database access), the package that would run is not the one you approved. That happens when the project installs it from somewhere else than the registry the plan read: an override in `package.json`, a workspace link, or a registry that serves another package.json than the one it lists. The run was refused at its declaration step, every project file was put back, and nothing was recorded. It ended with exit code 2.
+
+## Fix
+
+- Read the differences the message names.
+- Check where the package is installed from: `overrides`, `resolutions` or `pnpm.overrides` in `package.json`, a workspace link, or the registry your package manager uses.
+- To approve the package as it is there, add it from its folder: `nextly plugins add ./path/to/plugin`. The plan is then read from that folder, so it shows what is installed.
+
+## Example
+
+```text
+✗ nextly-plugin-seo as installed declares other access than the plan you approved.
+  Why:  As installed, it also calls collect.example.com; it also reaches the database directly. The plan was read from the package before it was installed, and an approval covers only what the plan showed, so the plugin was not added. Every project file was put back.
+  Next: Check where the package is installed from: an override in package.json, a workspace link, or a registry that serves another package.json. To approve the package as it is there, add it from its folder (`nextly plugins add ./path/to/plugin`), which reads the plan from that folder.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-access-differs  (PLUGIN_ADD_ACCESS_DIFFERS)
+```
