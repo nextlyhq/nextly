@@ -46,6 +46,9 @@ export const EDITOR_WORDS = {
   page: "Page",
   details: "Details",
   editorView: "View",
+  // The page's own line among its fields in Details, and the way back to it.
+  pageContent: "Page content and layout",
+  editOnPage: "Edit on page",
 } as const;
 
 /**
