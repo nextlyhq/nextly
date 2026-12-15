@@ -262,11 +262,16 @@ export type CrossingDirection = "next" | "previous";
 /**
  * Asked, when an arrow key would move the caret past the start or the end of
  * the value being edited (`element`), to take it on to the text before or
- * after; answers whether it did, and the key does nothing more when it did.
+ * after; answers whether it took the key, which then does nothing more.
+ *
+ * `finish` ends the edit as leaving it by a key does, answering `false` when
+ * the page refused the write and the words stay open: the caret then stays
+ * with them. Called only once there is text to move to.
  */
 export type InlineEdgeCrossing = (
   element: HTMLElement,
-  toward: CrossingDirection
+  toward: CrossingDirection,
+  finish: () => boolean
 ) => boolean;
 
 /** The blocks a passage's lines are drawn as, each a line of its own. */
@@ -313,7 +318,12 @@ function caretEdges(
  */
 function caretRunsRightToLeft(element: HTMLElement): boolean {
   const at = element.ownerDocument.getSelection()?.focusNode ?? null;
-  const line = at instanceof Element ? at : (at?.parentElement ?? element);
+  // By node type rather than `instanceof`: the canvas is drawn in a frame,
+  // whose nodes are another window's `Element`.
+  const line =
+    at?.nodeType === Node.ELEMENT_NODE
+      ? (at as Element)
+      : (at?.parentElement ?? element);
   const view = element.ownerDocument.defaultView;
   return view?.getComputedStyle(line).direction === "rtl";
 }
@@ -354,13 +364,27 @@ function crossingToward(
 export function crossedAtEdge(
   event: KeyboardEvent,
   element: HTMLElement,
-  onEdge: InlineEdgeCrossing | undefined
+  onEdge: InlineEdgeCrossing | undefined,
+  finish: () => boolean
 ): boolean {
   const toward = crossingToward(event, element);
-  if (toward === null || onEdge?.(element, toward) !== true) return false;
+  if (toward === null || onEdge?.(element, toward, finish) !== true) {
+    return false;
+  }
   event.preventDefault();
   event.stopImmediatePropagation();
   return true;
+}
+
+/**
+ * Let the words being typed in `element` decide which way they run
+ * (`dir="auto"`), as the rich-text editor lets each paragraph's, unless the
+ * element names a direction of its own; answers what puts it back.
+ */
+function typedDirection(element: HTMLElement): () => void {
+  if (element.hasAttribute("dir")) return () => {};
+  element.setAttribute("dir", "auto");
+  return () => element.removeAttribute("dir");
 }
 
 /** Where the next edit's caret goes, when a key says: its start or end. */
@@ -1075,6 +1099,8 @@ export function useInlineText(
     }
 
     element.setAttribute("contenteditable", "plaintext-only");
+    // The words typed decide which way they run, as a passage's do.
+    const restoreDirection = typedDirection(element);
     element.setAttribute(EDITING_ATTRIBUTE, editing.prop);
     // The gray words an empty value shows, said to a screen reader as well.
     announcePlaceholder(
@@ -1129,7 +1155,10 @@ export function useInlineText(
     // An arrow key at the start or end of the words takes the caret on to
     // the text before or after them, as in the passages.
     const onArrowKey = (event: KeyboardEvent) => {
-      crossedAtEdge(event, element, session.current.edge);
+      crossedAtEdge(event, element, session.current.edge, () => {
+        tryToLeave();
+        return refusedWith === null;
+      });
     };
     const onKeyDown = (event: KeyboardEvent) => {
       // Escape keeps what was typed and ends the edit, as Enter does on a
@@ -1198,6 +1227,7 @@ export function useInlineText(
     return () => {
       summary?.removeEventListener("click", keepDisclosure, true);
       stopItemKeys();
+      restoreDirection();
       element.removeEventListener("input", markEmpty);
       markEditedEmpty(element, false);
       element.removeEventListener("keydown", onArrowKey);

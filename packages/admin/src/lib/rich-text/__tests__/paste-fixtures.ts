@@ -133,3 +133,18 @@ export const WEB_PAGE: ClipboardFixture = {
   "text/plain":
     "Privacy policy\nBold words, then italic words, underlined, highlighted in another font, and a link.\nFirst point\nSecond point\nStep one\nA cell",
 };
+
+/**
+ * Copied from Microsoft Word starting inside a nested list: a sub-point,
+ * then the top-level points after it.
+ */
+export const WORD_FROM_NESTED: ClipboardFixture = {
+  "text/html": [
+    '<html><head><meta name=Generator content="Microsoft Word 15"></head><body><!--StartFragment-->',
+    wordItem("Middle", 0, 2, "o", "A point under it"),
+    wordItem("Middle", 0, 1, "·", "Second point"),
+    wordItem("Last", 0, 1, "·", "Third point"),
+    "<!--EndFragment--></body></html>",
+  ].join(""),
+  "text/plain": "o\tA point under it\n·\tSecond point\n·\tThird point",
+};

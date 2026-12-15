@@ -75,7 +75,7 @@
  * @module lib/rich-text/inline-editor
  */
 
-import type { EditorState, LexicalNode } from "lexical";
+import type { EditorState, ElementNode, LexicalNode } from "lexical";
 
 /** One consumer's hold on the shared editor, for as long as it owns it. */
 export interface InlineRichTextSession {
@@ -567,13 +567,17 @@ function wordList(document: Document, run: readonly WordListItem[]): Element {
   const open: { depth: number; list: Element; item: Element | null }[] = [];
   let root: Element | null = null;
   for (const entry of run) {
-    while ((open.at(-1)?.depth ?? 0) > entry.depth) open.pop();
+    // At most one level deeper than the item before, the first item at the
+    // top: a copy that starts inside a nested list, or skips a level, is
+    // read from where it starts rather than losing the items after it.
+    const depth = Math.min(entry.depth, (open.at(-1)?.depth ?? 0) + 1);
+    while ((open.at(-1)?.depth ?? 0) > depth) open.pop();
     let level = open.at(-1);
-    if (level === undefined || level.depth < entry.depth) {
+    if (level === undefined || level.depth < depth) {
       const list = document.createElement(entry.numbered ? "ol" : "ul");
       (level?.item ?? level?.list)?.append(list);
       root ??= list;
-      level = { depth: entry.depth, list, item: null };
+      level = { depth, list, item: null };
       open.push(level);
     }
     const item = wordListEntry(document, entry);
@@ -945,8 +949,8 @@ async function build(): Promise<InlineRichTextEditor> {
    * left out.
    */
   const $keptBlock = (
-    fresh: ReturnType<typeof lexical.$createParagraphNode>,
-    source: LexicalNode & { getChildren(): LexicalNode[] }
+    fresh: ElementNode,
+    source: ElementNode
   ): LexicalNode[] => {
     const words = $keptInlines(source.getChildren());
     if (words.length === 0 && source.getChildren().length > 0) return [];

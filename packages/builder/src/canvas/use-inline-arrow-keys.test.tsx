@@ -317,4 +317,74 @@ describe("arrow keys between text blocks", () => {
       selection?.focusNode === element("k") ? 1 : "Caption".length
     );
   });
+
+  it("in right-to-left words, Left at the end moves on and Right does not", async () => {
+    const { editor, hook } = page();
+    // Urdu words, drawn right to left as the editor draws them.
+    const words = element("a");
+    words.textContent = "میں";
+    words.style.direction = "rtl";
+    await open(hook, "a");
+    caretIn("a", 3);
+
+    const right = await press("a", "ArrowRight");
+
+    expect(right.defaultPrevented).toBe(false);
+    expect(editor.select).not.toHaveBeenCalled();
+
+    await press("a", "ArrowLeft");
+
+    expect(editor.select).toHaveBeenLastCalledWith("b");
+    expect(hook.result.current.editingRich?.nodeId).toBe("b");
+  });
+
+  it("keeps the caret, and the words, where finishing the edit is refused", async () => {
+    const { editor, hook } = page();
+    if (!hasBlock("acme/captioned")) {
+      registerBlocks(
+        [
+          {
+            name: "acme/captioned",
+            version: 1,
+            description: "A block with a caption.",
+            example: { props: {} },
+            render: () => null,
+            props: { caption: { type: "text", inline: true } },
+          },
+        ] as never,
+        { source: "use-inline-arrow-keys-test" }
+      );
+    }
+    const captioned = document.createElement("div");
+    captioned.setAttribute("data-nx-node", "k");
+    captioned.innerHTML = `<span data-nx-prop="caption">Caption</span>`;
+    document.body.prepend(captioned);
+    editor.document = {
+      ...editor.document,
+      nodes: [
+        {
+          id: "k",
+          type: "acme/captioned",
+          version: 1,
+          props: { caption: "Caption" },
+        } as BlockNode,
+        ...editor.document.nodes,
+      ],
+    };
+    editor.selectedId = "k";
+    await act(async () => {
+      hook.result.current.onDoubleClick({ target: element("k") });
+    });
+    element("k").textContent = "Caption typed";
+    caretIn("k", "Caption typed".length);
+    // The page refuses the write: a cap, or a change made elsewhere.
+    editor.apply.mockImplementation(() => null);
+
+    const event = await press("k", "ArrowDown");
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(editor.select).not.toHaveBeenCalled();
+    expect(hook.result.current.editing?.nodeId).toBe("k");
+    expect(element("k").textContent).toBe("Caption typed");
+  });
 });

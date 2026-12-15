@@ -380,16 +380,17 @@ const PASTED_BLOCKS_TURN_FROM = TURN_INTO_TARGETS["turn-into-text"];
  * page now. Only a Text: other words held to one paragraph (a heading's)
  * keep a paste to their words, as a heading is not a passage.
  */
-function turnsIntoWholePassage(
-  document: BlockDocument,
-  nodeId: string
-): boolean {
+function turnsIntoWholePassage(editor: EditorState, nodeId: string): boolean {
+  const { document } = editor;
   if (findNode(document.nodes, nodeId)?.type !== PASTED_BLOCKS_TURN_FROM) {
     return false;
   }
-  return turnIntoOffers(document, nodeId, { planned: true }).some(
-    offer => offer.to === PASTED_BLOCKS_TURN_INTO && offer.enabled
-  );
+  // Judged as the editor judges a turn: its locks and its size limits.
+  return turnIntoOffers(document, nodeId, {
+    planned: true,
+    ask: editor.lockRefusalFor,
+    limits: editor.limits,
+  }).some(offer => offer.to === PASTED_BLOCKS_TURN_INTO && offer.enabled);
 }
 
 /**
@@ -410,6 +411,7 @@ function turnHolding(
   runTurnInto(
     {
       document: editor.document,
+      lockRefusalFor: editor.lockRefusalFor,
       apply: op => {
         if (op.kind !== "turnInto") return null;
         const node = { ...op.node, props: { ...op.node.props, [prop]: words } };
@@ -419,7 +421,8 @@ function turnHolding(
     },
     nodeId,
     PASTED_BLOCKS_TURN_INTO,
-    () => {}
+    () => {},
+    { limits: editor.limits }
   );
   return written === null ? null : { written, prop };
 }
@@ -647,13 +650,19 @@ function pastedBlocksTaker(
     const turned = passageMovedOn(editor, typed.editing, typed.opened)
       ? null
       : turnHolding(editor, typed.editing.nodeId, typed.words);
-    if (turned === null) host.refused();
-    else host.turned(turned.written, turned.prop, typed.caret);
+    if (turned !== null) {
+      host.turned(turned.written, turned.prop, typed.caret);
+      return;
+    }
+    // Not taken after all: a later paste into the words held open is
+    // offered again.
+    taking = false;
+    host.refused();
   };
   return whole => {
     if (taking) return true;
     if (!holdsWholePassageBlocks(whole)) return false;
-    if (!turnsIntoWholePassage(host.editor().document, host.editing.nodeId)) {
+    if (!turnsIntoWholePassage(host.editor(), host.editing.nodeId)) {
       return false;
     }
     taking = true;
@@ -1264,7 +1273,12 @@ export function useInlineRichText(
      * the editor's own keys, which a key taken on never reaches.
      */
     const onArrowKey = (event: KeyboardEvent) => {
-      crossedAtEdge(event, element, latest.current.onEdge);
+      crossedAtEdge(
+        event,
+        element,
+        latest.current.onEdge,
+        () => commit().status !== "refused"
+      );
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (handleFormatKey(event, element)) return;

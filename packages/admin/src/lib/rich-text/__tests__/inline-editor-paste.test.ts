@@ -23,6 +23,7 @@ import {
   GOOGLE_DOCS,
   WEB_PAGE,
   WORD,
+  WORD_FROM_NESTED,
   type ClipboardFixture,
 } from "./paste-fixtures";
 
@@ -237,6 +238,22 @@ describe("a paste into a whole passage keeps its structure and drops its looks",
       "  - Step one",
     ]);
     expect(looks(session)).toEqual([]);
+    session.detach();
+  });
+
+  it("from Microsoft Word, starting inside a nested list, losing no item", async () => {
+    const { session, element } = await attach(EMPTY);
+    session.focus(0);
+    await settle();
+
+    await paste(element, WORD_FROM_NESTED);
+
+    expect(outline(session)).toEqual([
+      "bullet:",
+      "  - A point under it",
+      "  - Second point",
+      "  - Third point",
+    ]);
     session.detach();
   });
 

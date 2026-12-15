@@ -158,7 +158,8 @@ export function useInlineEditing(
    */
   const crossing = useRef<InlineEdgeCrossing | null>(null);
   const onEdge = useCallback<InlineEdgeCrossing>(
-    (element, toward) => crossing.current?.(element, toward) ?? false,
+    (element, toward, finish) =>
+      crossing.current?.(element, toward, finish) ?? false,
     []
   );
   const plain = useInlineText(editor, onFinished, onEdge);
@@ -237,14 +238,19 @@ export function useInlineEditing(
    * no longer offers for typing, are passed over. A finish that is refused
    * keeps the caret where it is, with the words.
    */
-  crossing.current = (element: HTMLElement, toward: CrossingDirection) => {
+  crossing.current = (
+    element: HTMLElement,
+    toward: CrossingDirection,
+    finish: () => boolean
+  ) => {
     for (const other of editableElementsBeside(element, toward)) {
       const found = markedAt(other);
       if (found === null || found.inComponent) continue;
       const kind = kindOf(found.nodeId, found.prop);
       if (kind === null) continue;
-      plain.commit();
-      if (rich.commit().status === "refused") return true;
+      // Finished as a key leaving it finishes it: a refused write keeps the
+      // words open, and the caret with them.
+      if (!finish()) return true;
       editor.select(found.nodeId);
       const caret = toward === "next" ? "start" : "end";
       if (!editedAsRichText(kind)) {
