@@ -24,6 +24,7 @@ const { nothing } = vi.hoisted(() => ({ nothing: (): null => null }));
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   DocumentLanguages: () => <p data-testid="languages" />,
   DocumentSaveAndPublish: () => null,
+  EnvironmentBarMark: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", () => ({
   BreakpointSwitcher: () => null,

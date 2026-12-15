@@ -99,6 +99,33 @@ environment:
 This database is stamped production; this start says local. The stamp is unchanged. The site started held.
 ```
 
+## In the admin
+
+Every admin page shows the site's environment to everyone signed in, in words and in colour:
+
+- **local**: a blue strip across the top of the window, reading "Local";
+- **staging**: an amber strip, reading "Staging";
+- **production**: no strip, a calm "Live" label at the left of the top bar;
+- a **held** site, whatever its environment: the strip turns red and reads "HELD" beside the
+  environment's name. Red means held and nothing else.
+
+Select the strip or the Live label to see where the environment came from, the stamp, whether
+the site is held, and what it does differently, such as sending email to the test inbox. System
+health's Environment fact names the environment the same way.
+
+The site's own name for its environment, `admin.environment.label` in the config, shows beside
+the environment's name. It never changes the colour, which always comes from the environment:
+
+```typescript title="nextly.config.ts"
+import { defineConfig } from "nextly/config";
+
+export default defineConfig({
+  admin: {
+    environment: { label: process.env.NEXTLY_ENV_LABEL ?? "Main" },
+  },
+});
+```
+
 ## The environment and the run mode
 
 The environment is not the run mode. `next dev` and `next start` keep deciding what they decide

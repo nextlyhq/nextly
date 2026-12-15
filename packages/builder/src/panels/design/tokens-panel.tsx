@@ -81,7 +81,12 @@ import {
   useListedGroups,
   useViewSearch,
 } from "./design-group-toggle";
-import { FLUID_RANGE_FOLD, FluidRangeBox } from "./fluid-range-box";
+import { FluidRangeLocked } from "./fluid-popover";
+import {
+  FLUID_RANGE_FOLD,
+  FluidRangeBox,
+  type FluidRangeFromCode,
+} from "./fluid-range-box";
 import { ShowMore } from "./panel-actions";
 import type { ColoursShared } from "./paste-colours";
 import { SITE_TEXT_FOLD, SiteTextSection } from "./site-text-panel";
@@ -157,6 +162,13 @@ export interface TokensPanelProps {
    * removed: absence from the stored tier means "no override".
    */
   supplied?: SiteTokenSet;
+  /**
+   * Where the screen sizes fluid text grows between come from, when the
+   * site's code sets them: the code's range, whether a range changed here
+   * is in use in its place ("Changed here", with "Use the code value"), and
+   * whether the code locks it (shown read-only, "Set by your developer").
+   */
+  fluidRangeFromCode?: FluidRangeFromCode;
   /** What the last save said, when it failed. */
   issue?: string;
   /**
@@ -301,11 +313,16 @@ export function TokensPanel(props: TokensPanelProps): React.JSX.Element {
   // The editors draw what is typed through the host's preview.
   return (
     <VariablePreview.Provider value={props.onPreview}>
-      {header === undefined ? (
-        <OwnHeader {...props} />
-      ) : (
-        <VariablesView {...props} header={header} placed={false} />
-      )}
+      {/* A range the site's code locks: no Fluid editor here changes it. */}
+      <FluidRangeLocked.Provider
+        value={props.fluidRangeFromCode?.locked === true}
+      >
+        {header === undefined ? (
+          <OwnHeader {...props} />
+        ) : (
+          <VariablesView {...props} header={header} placed={false} />
+        )}
+      </FluidRangeLocked.Provider>
     </VariablePreview.Provider>
   );
 }
@@ -448,6 +465,7 @@ function VariablesView({
           tokens={tokens}
           onChange={onChange}
           readOnly={readOnly}
+          fromCode={hosted.fluidRangeFromCode}
         />
         {colourFilter.control}
         <ColourCleanUp
@@ -557,12 +575,14 @@ function TypeTabRange({
   onChange,
   readOnly,
   fold,
+  fromCode,
 }: {
   groups: readonly VariableGroup[] | undefined;
   tokens: SiteTokenSet;
   onChange: (tokens: SiteTokenSet) => void;
   readOnly: boolean;
   fold: SectionFold | undefined;
+  fromCode: FluidRangeFromCode | undefined;
 }): React.JSX.Element | null {
   if (groups !== undefined && !groups.includes("type")) return null;
   return (
@@ -571,6 +591,7 @@ function TypeTabRange({
       onChange={onChange}
       readOnly={readOnly}
       fold={fold}
+      {...(fromCode === undefined ? {} : { fromCode })}
     />
   );
 }

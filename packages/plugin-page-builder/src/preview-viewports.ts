@@ -29,7 +29,7 @@ import type { BreakpointContext, BreakpointSet } from "@nextlyhq/blocks-engine";
 import { breakpointContexts } from "@nextlyhq/blocks-engine";
 import type { PreviewViewport } from "nextly/config";
 
-import { siteBreakpoints, type SiteStyleData } from "./site-style";
+import { siteBreakpoints, type SiteStyleOptions } from "./site-style";
 import { loadSiteStyle, type SiteStyleReader } from "./site-style-storage";
 
 /**
@@ -155,7 +155,8 @@ export function previewViewportsFromSiteStyle(args: {
    * the server, long after any reader exists.
    */
   reader: () => SiteStyleReader | Promise<SiteStyleReader>;
-  defaults?: SiteStyleData;
+  /** The site style the site's code states, locks included. */
+  defaults?: SiteStyleOptions;
 }): () => Promise<PreviewViewport[]> {
   return async () => {
     const nextly = await args.reader();
