@@ -429,6 +429,22 @@ function restoreSource(
   };
 }
 
+/** The chosen fields, in the list's order, so the editor applies them as they are shown. */
+function chosenNames(
+  rows: RestoreRow[],
+  chosen: ReadonlySet<string>
+): string[] {
+  return rows.filter(row => chosen.has(row.name)).map(row => row.name);
+}
+
+/** How many of the chosen fields are shared, which a language's page restores for every language at once. */
+function sharedChosenCount(
+  rows: RestoreRow[],
+  chosen: ReadonlySet<string>
+): number {
+  return rows.filter(row => row.shared && chosen.has(row.name)).length;
+}
+
 export function RestoreFieldsDialog({
   open,
   onOpenChange,
@@ -451,12 +467,9 @@ export function RestoreFieldsDialog({
       ? undefined
       : (field: string) => restoreInDocument(field, versionNo);
 
-  // In the list's order, so the editor applies them as they are shown.
-  const names = rows.filter(row => chosen.has(row.name)).map(row => row.name);
+  const names = chosenNames(rows, chosen);
   const count = names.length;
-  const sharedChosen = rows.filter(
-    row => row.shared && chosen.has(row.name)
-  ).length;
+  const sharedChosen = sharedChosenCount(rows, chosen);
   const source = restoreSource(versionNo, version);
   const confirmText =
     count === 1 ? "Restore 1 field" : `Restore ${count} fields`;
