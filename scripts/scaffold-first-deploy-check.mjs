@@ -45,33 +45,54 @@ export const SEARCH_INDEX_SCRIPT = "scripts/build-search-index.mjs";
 const SEARCH_INDEX_DONE = new Set(["built", "empty"]);
 
 /**
- * Values a plugin's own rules require that its fields' types cannot say, by collection. Each
- * function is given the ids of the entries already written, by collection, and the project's
- * own collections (the configuration's, before plugins add theirs), and returns the fields to
- * write over the ones derived from the types, or null where the project holds nothing the rule
- * could be met with: the collection is then not written, and the check says why. Kept to what
- * a rule of the plugin demands, with the rule named, so a change to the rule fails here naming
- * the collection.
+ * Values a plugin's own rules require that its fields' types cannot say, by collection, with the
+ * plugin that owns the collection. Each `values` function is given the ids of the entries
+ * already written, by collection, and the project's own collections (the configuration's,
+ * before plugins add theirs), and returns the fields to write over the ones derived from the
+ * types, or null where the project holds nothing the rule could be met with: the collection is
+ * then not written, and the check says why. Kept to what a rule of the plugin demands, with the
+ * rule named, so a change to the rule fails here naming the collection. Where the owning plugin
+ * is registered and the collection is not there, the check fails (`missingRuleCollections`), so
+ * a renamed collection cannot drop out of it unseen.
  */
 export const PLUGIN_RULES = {
   // Page Builder: a template names a collection of the site's own whose entries it draws, one
   // with a `slug` text field to serve them at. A project with none has nothing to template.
-  templates: (_made, ownCollections) => {
-    const drawn = ownCollections.find(c =>
-      (c.fields ?? []).some(f => f.name === "slug" && f.type === "text")
-    );
-    return drawn ? { collection: drawn.slug } : null;
+  templates: {
+    plugin: "@nextlyhq/plugin-page-builder",
+    values: (_made, ownCollections) => {
+      const drawn = ownCollections.find(c =>
+        (c.fields ?? []).some(f => f.name === "slug" && f.type === "text")
+      );
+      return drawn ? { collection: drawn.slug } : null;
+    },
   },
   // Forms: a form has at least one field.
-  forms: () => ({
-    fields: [{ type: "text", name: "name", label: "Name" }],
-  }),
+  forms: {
+    plugin: "@nextlyhq/plugin-form-builder",
+    values: () => ({ fields: [{ type: "text", name: "name", label: "Name" }] }),
+  },
   // Forms: a submission holds the values sent, and names the form it was sent to.
-  "form-submissions": made => ({
-    form: made.forms,
-    data: { name: "first deploy" },
-  }),
+  "form-submissions": {
+    plugin: "@nextlyhq/plugin-form-builder",
+    values: made => ({ form: made.forms, data: { name: "first deploy" } }),
+  },
 };
+
+/**
+ * Each rule whose plugin the project registers and whose collection it does not have, named:
+ * a rule kept for a collection that was renamed or removed would otherwise stop applying with
+ * nothing to say so.
+ */
+export function missingRuleCollections(plugins, collections) {
+  const slugs = new Set(collections.map(c => c.slug));
+  return Object.entries(PLUGIN_RULES)
+    .filter(([slug, rule]) => plugins.includes(rule.plugin) && !slugs.has(slug))
+    .map(
+      ([slug, rule]) =>
+        `${rule.plugin} is registered and has no collection "${slug}", which this check holds a rule for`
+    );
+}
 
 /**
  * The value a field of this type takes in the check's entry, or undefined for a type the
@@ -154,7 +175,7 @@ export function entryFor(collection, made, ownCollections = []) {
   );
   const rule = PLUGIN_RULES[collection.slug];
   if (!rule) return data;
-  const ruled = rule(made, ownCollections);
+  const ruled = rule.values(made, ownCollections);
   return ruled === null ? null : { ...data, ...ruled };
 }
 
@@ -459,7 +480,10 @@ async function directApiProblems(runtime, loaded, withPlugins) {
   const collections = loaded.config.collections ?? [];
   const writable = collections.filter(c => c.internal !== true);
   const singles = loaded.config.singles ?? [];
-  const problems = [];
+  const problems = missingRuleCollections(
+    (loaded.config.plugins ?? []).map(p => p.name),
+    collections
+  );
   if (withPlugins && writable.length === 0)
     problems.push("this start declares no collection to write");
   const made = {};

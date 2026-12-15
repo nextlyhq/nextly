@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   entryFor,
+  missingRuleCollections,
   readBackDifferences,
   searchIndexProblems,
   valueForField,
@@ -83,6 +84,29 @@ describe("the entry written to a collection", () => {
         { slug: "posts", fields: [{ name: "slug", type: "text" }] },
       ])
     ).toMatchObject({ collection: "posts" });
+  });
+});
+
+describe("a plugin rule's collection", () => {
+  it("must be there when its plugin is registered", () => {
+    expect(
+      missingRuleCollections(
+        ["@nextlyhq/plugin-form-builder"],
+        [{ slug: "forms" }]
+      )
+    ).toEqual([
+      '@nextlyhq/plugin-form-builder is registered and has no collection "form-submissions", which this check holds a rule for',
+    ]);
+  });
+
+  it("is not asked for where its plugin is not registered", () => {
+    expect(missingRuleCollections([], [])).toEqual([]);
+    expect(
+      missingRuleCollections(
+        ["@nextlyhq/plugin-form-builder", "@nextlyhq/plugin-page-builder"],
+        [{ slug: "forms" }, { slug: "form-submissions" }, { slug: "templates" }]
+      )
+    ).toEqual([]);
   });
 });
 
