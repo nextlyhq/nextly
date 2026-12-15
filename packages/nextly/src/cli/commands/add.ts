@@ -190,11 +190,8 @@ import {
   forgetInstallState,
   installArgs,
   yarnKindIn,
-  type PackageManager,
 } from "./upgrade-packages/package-manager";
 import { isNextlyPackage } from "./upgrade-packages/project-packages";
-
-export type { PackageManager };
 
 export interface AddCommandOptions {
   /** Install as a dev dependency. @default false */
