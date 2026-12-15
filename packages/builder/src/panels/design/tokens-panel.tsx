@@ -49,7 +49,8 @@ import { createPortal } from "react-dom";
 
 import { useCanvasTokenModeAt } from "../../canvas/prefers-dark";
 
-import { ColourAddContext, GroupColourAdd } from "./colour-add";
+import { AddsContext } from "./adds-host";
+import { GroupColourAdd } from "./colour-add";
 import { ColourCleanUp, type CleanUpColours } from "./colour-cleanup";
 import {
   ColourGroupHead,
@@ -96,14 +97,14 @@ import {
   type StarterViewInputs,
   useStarterView,
 } from "./starter-values";
-import { useOpenVariable, type OnAddTo } from "./tokens-panel-open-variable";
+import { useOpenVariable, type FreshRow } from "./tokens-panel-open-variable";
 import { sectionsOf, type ListPart } from "./tokens-panel-sections";
 import {
   searchVariableGroups,
   type VariableEntry,
   type VariableGroup,
 } from "./tokens-studio";
-import { ADDS, AddRows, EmptyGroup, type OnAdd } from "./variable-adds";
+import { ADDS, AddRows, EmptyGroup } from "./variable-adds";
 import { VariableRow } from "./variable-row";
 import { useReachTogether } from "./variable-together-reads";
 import type { VariableReach, VariablesAccess } from "./variable-usage";
@@ -371,7 +372,6 @@ function VariablesView({
     openKey,
     fresh,
     toggle,
-    add,
     openAdded,
     duplicate,
     forget,
@@ -382,20 +382,19 @@ function VariablesView({
   // Where focus goes once a variable is removed: the host's search where it
   // keeps one, else the view's own.
   const search = hosted.searchRef ?? ownSearch;
-  // What the Add colors do: a group's files in it; the pinned one opens the
-  // new colour selected.
+  // What the adds do: a list's own adds to it; the Colours tab's pinned one
+  // opens the new colour selected.
   const pinned = usePinnedAdd(
     hosted.folds,
-    add,
     commitFrom,
     openAdded,
     header.colours
   );
 
   const groups = useListedGroups(tokens, mode, hosted.groups);
-  // A row just added stays shown while its editor is open, though the
-  // search would hide it: added where the author is, it is not lost.
-  const { shown: matched, held } = searched(groups, needle, fresh);
+  // A row just made stays shown while its editor is open, though the search
+  // would hide it: made where the author is, it is not lost.
+  const { shown: matched, held } = searched(groups, needle, fresh?.key ?? null);
   const usage = useUsageOfRows(hosted, groups, issue);
   // The Colours tab's usage filter, over what the search matched, without
   // the built-in colours the site hides.
@@ -414,7 +413,10 @@ function VariablesView({
     return <Unread absence={absence} />;
   }
 
-  return (
+  const suppliedOf = (identity: string): SiteToken | undefined =>
+    suppliedFor(supplied, identity);
+  const current = (): SiteTokenSet => currentTokens() ?? tokens;
+  const view = (
     // Typing anywhere in the panel, the editors beside the rows included
     // (React carries their events here through the portal), is activity.
     <div
@@ -431,8 +433,6 @@ function VariablesView({
             groups={groups}
             searching={searching}
             readOnly={readOnly}
-            folds={hosted.folds}
-            onAdd={add}
           />
         }
         notes={
@@ -487,66 +487,69 @@ function VariablesView({
             onCleanUp: hosted.onCleanUp,
           }}
         >
-          {/* What each named group's own Add color adds with, as the
-              tab's pinned one does. */}
-          <ColourAddContext.Provider
-            value={{
+          <VariableGroups
+            shown={shown}
+            searching={searching}
+            folds={pinned.folds}
+            rows={rowsHostOf({
               tokens,
-              current: () => currentTokens() ?? tokens,
-              suppliedOf: identity => suppliedFor(supplied, identity),
-              onAdd: pinned.onAdd,
-            }}
-          >
-            <VariableGroups
-              shown={shown}
-              searching={searching}
-              folds={pinned.folds}
-              onAdd={pinned.addTo}
-              rows={rowsHostOf({
-                tokens,
-                mode,
-                readOnly,
-                openKey,
-                supplied,
-                toggle,
-                commitFrom,
-                duplicate,
-                usage,
-                held,
-                fresh,
-                added: pinned.added,
-                forget,
-                search,
-                focus,
-                hidden,
-                marksBuiltIn,
-                starter: {
-                  starter: hosted.starter,
-                  usedOnPage: hosted.usedOnPage,
-                  currentTokens,
-                  onChange,
-                },
-              })}
-              foot={
-                <ColourSelectionFoot>
-                  <ColoursTabFoot
-                    groups={groups}
-                    tokens={tokens}
-                    current={() => currentTokens() ?? tokens}
-                    readOnly={readOnly}
-                    searching={searching}
-                    suppliedOf={identity => suppliedFor(supplied, identity)}
-                    colours={header.colours}
-                    onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
-                    onAdd={pinned.onPinnedAdd}
-                  />
-                </ColourSelectionFoot>
-              }
-            />
-          </ColourAddContext.Provider>
+              mode,
+              readOnly,
+              openKey,
+              supplied,
+              toggle,
+              commitFrom,
+              duplicate,
+              usage,
+              held,
+              fresh,
+              added: pinned.added,
+              forget,
+              search,
+              focus,
+              hidden,
+              marksBuiltIn,
+              starter: {
+                starter: hosted.starter,
+                usedOnPage: hosted.usedOnPage,
+                currentTokens,
+                onChange,
+              },
+            })}
+            foot={
+              <ColourSelectionFoot>
+                <ColoursTabFoot
+                  groups={groups}
+                  tokens={tokens}
+                  current={current}
+                  readOnly={readOnly}
+                  searching={searching}
+                  suppliedOf={suppliedOf}
+                  colours={header.colours}
+                  onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
+                  onAdd={pinned.onPinnedAdd}
+                />
+              </ColourSelectionFoot>
+            }
+          />
         </ColourSelectionScope>
       </ViewBody>
     </div>
+  );
+  // What every list's own add adds with, as the Colours tab's pinned one
+  // does.
+  return (
+    <AddsContext.Provider
+      value={{
+        tokens,
+        current,
+        suppliedOf,
+        onAdd: pinned.onAdd,
+        onAddValue: pinned.onAddValue,
+      }}
+    >
+      {view}
+    </AddsContext.Provider>
   );
 }
 
@@ -651,7 +654,7 @@ interface RowsHost {
   readonly tokens: SiteTokenSet;
   /**
    * What the rows take from the starter values: which built-ins are listed
-   * only while used, and the empty Radius group's one-click add.
+   * only while used, and the empty Radius group's add.
    */
   readonly starter: StarterViewInputs;
   readonly mode: TokenMode;
@@ -669,9 +672,9 @@ interface RowsHost {
   readonly duplicate: (entry: VariableEntry) => void;
   /** The new row a search would hide, shown marked "New" meanwhile. */
   readonly held: string | null;
-  /** The row just added or copied, never saved, while its editor is open. */
-  readonly fresh: string | null;
-  /** The row a group's own Add color added last; see `usePinnedAdd`. */
+  /** The row just added or copied, while its editor is open. */
+  readonly fresh: FreshRow | null;
+  /** The row an add form added last; see `usePinnedAdd`. */
   readonly added: string | null;
   /** Focuses a row once it is drawn, wherever it is drawn now. */
   readonly focus: (key: string) => void;
@@ -686,7 +689,6 @@ function VariableGroups({
   shown: matched,
   searching,
   folds,
-  onAdd,
   rows,
   foot,
 }: {
@@ -697,7 +699,6 @@ function VariableGroups({
   }[];
   searching: boolean;
   folds: GroupFolds | undefined;
-  onAdd: OnAddTo;
   rows: RowsHost;
   /** What ends the view: the Colours tab's pinned foot, in the groups' host. */
   foot: React.ReactNode;
@@ -766,7 +767,6 @@ function VariableGroups({
                   folds={folds}
                   readOnly={rows.readOnly}
                   kept={[rows.openKey, moved, rows.added]}
-                  onAdd={onAdd}
                   named={section.named}
                   part={section.part}
                   summary={
@@ -791,8 +791,11 @@ function VariableGroups({
                       onChange={rows.commitFrom(entry.row.key)}
                       onDuplicate={() => rows.duplicate(entry)}
                       fresh={
-                        rows.fresh === entry.row.key
-                          ? { marked: rows.held === entry.row.key }
+                        rows.fresh?.key === entry.row.key
+                          ? {
+                              marked: rows.held === entry.row.key,
+                              follows: rows.fresh.follows,
+                            }
                           : undefined
                       }
                       usage={rows.usage}
@@ -1025,23 +1028,24 @@ function PanelNotes({
 /**
  * The adds of the groups hidden while they hold nothing, as a worded line at
  * the end of the view: hidden, their own "+" would go with them, and the
- * first variable of such a group could not be made.
+ * first variable of such a group could not be made. A group whose form is
+ * open keeps its line until the form has closed, though the group is listed
+ * from its first "Add another": the form goes with the line it opened from.
  */
 function HiddenGroupAdds({
   groups,
   searching,
   readOnly,
-  folds,
-  onAdd,
 }: {
   groups: readonly { group: VariableGroup; entries: readonly unknown[] }[];
   searching: boolean;
   readOnly: boolean;
-  folds: GroupFolds | undefined;
-  onAdd: OnAdd;
 }): React.JSX.Element | null {
+  const [adding, setAdding] = React.useState<VariableGroup | null>(null);
   const hidden = groups.filter(
-    group => SHOWN_WHEN_FILLED.has(group.group) && group.entries.length === 0
+    group =>
+      SHOWN_WHEN_FILLED.has(group.group) &&
+      (group.entries.length === 0 || group.group === adding)
   );
   if (readOnly || searching || hidden.length === 0) return null;
   return (
@@ -1050,10 +1054,8 @@ function HiddenGroupAdds({
         <AddRows
           key={group.group}
           group={group.group}
-          onAdd={(what, from) => {
-            openFold(folds, group.group);
-            onAdd(what, from);
-          }}
+          onOpen={() => setAdding(group.group)}
+          onSettled={() => setAdding(null)}
         />
       ))}
     </div>
@@ -1061,9 +1063,9 @@ function HiddenGroupAdds({
 }
 
 /**
- * Opens a group the author folded, for a variable about to be added to it,
- * so its row and editor are drawn: the stored fold, which a search only
- * sets aside and would bring back once the add clears it.
+ * Opens a group the author folded, for a colour moved into it, so its row is
+ * drawn: the stored fold, which a search only sets aside and would bring back
+ * once it is cleared.
  */
 function openFold(folds: GroupFolds | undefined, group: string): void {
   if (folds?.folded.has(group) === true) folds.onFold(group, false);
@@ -1080,7 +1082,7 @@ const SHOWN_WHEN_FILLED: ReadonlySet<VariableGroup> = new Set<VariableGroup>([
  * The groups narrowed to a search, through the one search rule; with no
  * search, "Fonts and weights" and "Other values" only when they have rows.
  * The row `kept` is listed at the end of its group whatever the search, so
- * a variable just added stays in view while its editor is open; `held` is
+ * a variable just made stays in view while its editor is open; `held` is
  * that row when the search alone would have hidden it, so it is marked
  * "New". One search decides both, so the row kept and the row marked never
  * disagree.
@@ -1136,7 +1138,6 @@ function Group({
   folds,
   readOnly,
   kept,
-  onAdd,
   named,
   part,
   summary,
@@ -1158,10 +1159,9 @@ function Group({
   readOnly: boolean;
   /**
    * The rows drawn even past the page: the one whose editor is open, the
-   * one just moved, and the one a group's own Add color just added.
+   * one just moved, and the one an add form just added.
    */
   kept: readonly (string | null)[];
-  onAdd: OnAddTo;
   /** What the heading shows of the group while it is folded. */
   summary: React.ReactNode;
   children: (entry: VariableEntry) => React.ReactNode;
@@ -1216,11 +1216,9 @@ function Group({
           group={group}
           named={named}
           into={part?.into}
+          addTo={addTo}
+          foldKey={foldKey}
           folded={folded}
-          onAdd={(what, from) => {
-            openFold(folds, foldKey);
-            onAdd(what, from, addTo);
-          }}
         />
       )}
     </section>
@@ -1329,28 +1327,30 @@ function GroupEnd({
   group,
   named,
   into,
+  addTo,
+  foldKey,
   folded,
-  onAdd,
 }: {
   group: VariableGroup;
   named: { readonly name: string } | undefined;
   /** The list's own heading, where it is a group's second list. */
   into: string | undefined;
+  /** The display group its add row files a new value in. */
+  addTo: string | undefined;
+  /** What the list keeps its fold under. */
+  foldKey: string;
   /** Folded, a group ends with nothing. */
   folded: boolean;
-  onAdd: OnAdd;
 }): React.JSX.Element | null {
   if (folded) return null;
   // With no colour yet there is no named group, and the tab's foot is where
   // a first colour is added: no second "Add color" beside it.
   if (group === "colours" && named === undefined) return null;
-  // A named group of colours opens the one Add color form, started on it,
-  // rather than adding a "New colour" at once.
+  // A named group of colours opens the one Add color form, started on it.
   if (group === "colours" && named !== undefined) {
     return <GroupColourAdd group={named.name} />;
   }
-  // Named for the group of colours it ends, else for the list's heading.
-  return <AddRows group={group} onAdd={onAdd} into={named?.name ?? into} />;
+  return <AddRows group={group} into={into} addTo={addTo} fold={foldKey} />;
 }
 
 /** A group's name, or, where the group folds, the button that folds it. */
@@ -1399,8 +1399,8 @@ function GroupRows({
 }): React.JSX.Element {
   const [pages, setPages] = React.useState(1);
   // A variable is added at the end of its group, so in a group longer than a
-  // page its row would not mount and the editor opened for it would have
-  // nothing to open beside; a row moved past the page would lose the focus.
+  // page its row would not mount for focus to go to, or for its editor to
+  // open beside; a row moved past the page would lose the focus.
   // Every kept row past the page, not only the first: the row just moved
   // and the row whose editor is open may both be there.
   const limit = pages * PAGE_SIZE;

@@ -3,8 +3,7 @@
 /**
  * The Variables view with the host's usage reads: the count at the end of
  * each row, the status beside Remove, and Remove refusing in place while a
- * variable is used or not counted yet, with the places using it and Count
- * now.
+ * variable is used or not counted yet, with the places using it.
  *
  * `variable-usage.test` asserts the words; this drives them as an author
  * meets them.
@@ -28,7 +27,6 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { SharedStylesCount } from "../../styles/shared-style-library";
 import { TokensPanel, type TokensPanelProps } from "./tokens-panel";
 import type {
   VariableReach,
@@ -120,7 +118,6 @@ function reach(
 /** A host's reads, recording what they were asked. */
 interface Host extends VariablesAccess {
   readonly asked: string[][];
-  readonly counted: { count: number };
   /** Each where-used read, by variable and page. */
   readonly pages: { identity: string; page: number }[];
 }
@@ -132,8 +129,6 @@ function host({
   reaches,
   uses = [],
   hidden = 0,
-  mayCount = false,
-  count,
   openSharedStyle,
   openLook,
   hold,
@@ -142,15 +137,12 @@ function host({
   /** The places using every variable, or each variable's by identity. */
   uses?: readonly VariableUse[] | Record<string, readonly VariableUse[]>;
   hidden?: number;
-  mayCount?: boolean;
-  count?: () => Promise<SharedStylesCount>;
   openSharedStyle?: (classId: string) => void;
   openLook?: VariablesAccess["openLook"];
   /** A page answered only once this settles, so a read in flight is seen. */
   hold?: { page: number; until: Promise<void> };
 }): Host {
   const asked: string[][] = [];
-  const counted = { count: 0 };
   const pages: { identity: string; page: number }[] = [];
   const now = reaches;
   const usesOf = (identity: string): readonly VariableUse[] =>
@@ -159,7 +151,6 @@ function host({
       : ((uses as Record<string, readonly VariableUse[]>)[identity] ?? []);
   return {
     asked,
-    counted,
     pages,
     usage: async ids => {
       asked.push([...ids]);
@@ -171,7 +162,7 @@ function host({
         })
       );
       const whole = [...variables.values()].every(entry => entry.complete);
-      return { whole, counting: !whole, mayCount, variables };
+      return { whole, counting: !whole, variables };
     },
     uses: async (identity, page): Promise<VariableUsesPage> => {
       pages.push({ identity, page });
@@ -185,14 +176,6 @@ function host({
         complete: true,
       };
     },
-    ...(count === undefined
-      ? {}
-      : {
-          count: async () => {
-            counted.count += 1;
-            return count();
-          },
-        }),
     ...(openSharedStyle === undefined ? {} : { openSharedStyle }),
     ...(openLook === undefined ? {} : { openLook }),
   };
@@ -277,7 +260,11 @@ describe("how widely each row's variable is used", () => {
     );
     expect(row(/^Text.*\. Not used$/)).toBeDefined();
     expect(row(/^Body.*\. Used in 1 place$/)).toBeDefined();
-    expect(row(/Some pages aren't counted yet\.$/)).toBeDefined();
+    expect(
+      row(
+        /^Space 4.*\. Used in at least 2 places\. Still checking the other pages\.$/
+      )
+    ).toBeDefined();
   });
 
   it("asks for each row's variable, and for a type size its line height too", async () => {
@@ -589,18 +576,14 @@ describe("removing a variable not counted yet", () => {
   it("takes the removal at once, and leaves the save to count and decide", async () => {
     // The save counts the pages before it decides and refuses a use it
     // finds, so the editor never refuses for want of a count: one press
-    // opens the confirm, with nothing read again and no count started.
+    // opens the confirm, with nothing read again.
     const onChange = vi.fn();
     const usage = host({
       reaches: () => ({ "color.text": reach(0, [], false) }),
-      mayCount: true,
-      count: async () => ({ kind: "counted", whole: true, counting: false }),
     });
     render(<Hosted usage={usage} onChange={onChange} />);
-    const editor = await openEditor(/^Text.*Not counted yet$/);
-    // Nothing is counting, so the line does not say it is.
-    expect(within(editor).getByText("Not counted yet")).toBeDefined();
-    expect(within(editor).queryByText(/Counting where/)).toBeNull();
+    const editor = await openEditor(/^Text.*Still checking$/);
+    expect(within(editor).getByText("Still checking")).toBeDefined();
     const readsBefore = usage.asked.length;
     fireEvent.click(within(editor).getByRole("button", { name: "Remove" }));
     expect(
@@ -610,7 +593,6 @@ describe("removing a variable not counted yet", () => {
       within(editor).queryByRole("heading", { name: /can't be removed/ })
     ).toBeNull();
     expect(usage.asked.length).toBe(readsBefore);
-    expect(usage.counted.count).toBe(0);
     fireEvent.click(
       within(editor).getByRole("button", { name: "Remove Text" })
     );

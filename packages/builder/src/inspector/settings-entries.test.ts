@@ -88,7 +88,7 @@ describe("a setting bound to data", () => {
   });
 });
 
-describe("Inside its parent's Width and Height under Only changed", () => {
+describe("Inside its parent's Width and Height under Set here", () => {
   it("are set by what each axis writes, a width in Size included", async () => {
     const { styleEntries } = await import("./settings-entries");
     const { inspectStyle } = await import("./style-inspector/style-inspector");

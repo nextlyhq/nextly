@@ -206,6 +206,7 @@ const FAILS = {
     "Checking which fields this component’s published version uses…",
     "Feature card · {…} fields",
   ],
+  "only-changed": ["Only changed"],
   "page-data": ["Page data: {…} of {…}", "Over the page data limit"],
   "bare-template": ["Templates", "Template"],
   "saved-section": ["Saved sections", "Add a saved section"],

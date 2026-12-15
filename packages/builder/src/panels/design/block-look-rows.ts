@@ -21,6 +21,7 @@ import {
   type NodeStyles,
 } from "@nextlyhq/blocks-engine";
 
+import { USAGE_COUNT_WORDS } from "../../glossary/words";
 import {
   BLOCK_STYLE_WORDS,
   ownStyleUseWords,
@@ -243,17 +244,15 @@ export function lookReachWords(
 }
 
 /**
- * What the shared styles' reach sentence says when nothing is found: on a
- * site counted in full, and on one not counted yet. A block style's card
- * says these in shorter words; its test pins them to the sentence's own.
+ * What the shared styles' reach sentence says of a style nothing uses; a
+ * block style's card says it in shorter words.
  */
 const NONE_FOUND = "Not used anywhere";
-const NONE_COUNTED = "No uses counted yet";
 
 /**
  * How widely a block style is used, in one line, as its card's tooltip and
  * the top of its ⋯ menu say it: "Used on 6 blocks on 2 pages", "Not used"
- * or "Not counted yet". Read from the shared styles' reach sentence, so a
+ * or "Still checking". Read from the shared styles' reach sentence, so a
  * card and a shared style count the same blocks. A block's own style is
  * worn by no class, so no count holds it: it says what it reaches instead.
  */
@@ -265,9 +264,7 @@ export function blockStyleUseLine(
 ): string {
   if (row.own) return ownStyleUseWords(blockTitle);
   // Before the site has answered, the sentence is empty or still counting.
-  if (reach === undefined) return BLOCK_STYLE_WORDS.notCounted;
+  if (reach === undefined) return USAGE_COUNT_WORDS.stillChecking;
   const sentence = sharedStyleReachSentence(blocks, reach);
-  if (sentence === NONE_FOUND) return BLOCK_STYLE_WORDS.notUsed;
-  if (sentence === NONE_COUNTED) return BLOCK_STYLE_WORDS.notCounted;
-  return sentence;
+  return sentence === NONE_FOUND ? BLOCK_STYLE_WORDS.notUsed : sentence;
 }

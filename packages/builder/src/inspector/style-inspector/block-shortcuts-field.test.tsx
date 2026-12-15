@@ -244,7 +244,7 @@ describe("a Section's Min height, with Full screen", () => {
       // "60 vh · Hero style": the tag names the block style the value
       // comes from.
       const tag = field.querySelector("[data-source-tag]");
-      expect(tag?.textContent).toBe("Hero style");
+      expect(tag?.textContent).toBe("from Hero style");
       expect(tag?.getAttribute("aria-label")).toBe(
         "Comes from Hero block style"
       );
