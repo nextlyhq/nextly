@@ -12,7 +12,11 @@
  *   value, so it needs consent naming the column like a drop does. A string
  *   column widened (`varchar(n)` to `text` or a `varchar` at least as long,
  *   `keepsEveryStringValue`), with nothing else that converts it stated, keeps
- *   every value and deletes nothing. The MySQL run `migrate:create` writes to
+ *   every value and deletes nothing. A MySQL restatement that moves a column
+ *   to one of its character set's binary collations (`COLLATE utf8mb4_0900_bin`
+ *   or `utf8mb4_bin` on a utf8mb4 column, `collationKeepsValues`) keeps every
+ *   value, so the collation is judged apart and the rest of the restatement
+ *   by the same rules. The MySQL run `migrate:create` writes to
  *   change a column's nullability (`mysqlLiveRunAt`) restates its live type:
  *   it is judged as that restatement, a `column` deletion only when it makes a
  *   nullable column NOT NULL, and its rename run as the plain rename.
@@ -72,6 +76,7 @@ import {
 } from "../pipeline/sql-templates/mysql-live-restate";
 
 import type { Deletion } from "./data-loss-consent";
+import { columnChangeDeletion, outranks } from "./made-not-null";
 import type { QuotedToken } from "./split-sql";
 import { cursorOf, StatementCursor } from "./statement-cursor";
 
@@ -173,6 +178,21 @@ export interface DeletionFacts {
    * a restatement of its columns is judged as any type change.
    */
   liveNotNull?: ReadonlyMap<string, ReadonlySet<string>>;
+  /**
+   * MySQL: by lower-cased table, each text column's collation as the database has it,
+   * lower-cased, read with the column types. Its name begins with its character set's
+   * (`utf8mb4_0900_ai_ci`), which is how a restatement naming a collation is shown to keep the
+   * column's character set. A column absent here has no collation known.
+   */
+  liveCollations?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  /**
+   * How a MySQL restatement that moves a column whose collation is not known to a binary one is
+   * judged: `"column"` (the default) as the column's deletion, `"deferred"` (`migrate:create` and
+   * `migrate:check`, which read no database) as no deletion, its character set left to the run,
+   * which reads it (`readDeletionFacts`) before any statement applies. Every other part of the
+   * restatement is judged as ever.
+   */
+  unseenCollation?: "column" | "deferred";
 }
 
 type Token = string | QuotedToken;
@@ -202,6 +222,9 @@ interface FactSource {
   keepsCharacterSet(table: string, column: string): boolean | undefined;
   /** Whether live `column` of `table` is NOT NULL; undefined when unread. */
   liveNotNull(table: string, column: string): boolean | undefined;
+  /** MySQL: live `column`'s collation, lower-cased; undefined when unread or it has none. */
+  liveCollation(table: string, column: string): string | undefined;
+  unseenCollation: "column" | "deferred";
 }
 
 /** A column whose values a row removal elsewhere blanks. */
@@ -277,6 +300,8 @@ type Step =
       column: string;
       /** The type the change gives the column, when it states nothing else that converts it (`plainTypeStated`). */
       to?: string;
+      /** MySQL's restatement: the collation it names, lower-cased (`collationStated`). */
+      collation?: string;
       /**
        * MySQL's restatement: whether the column is NOT NULL after it (`MODIFY`
        * and `CHANGE` set nullability whatever they omit). Absent where the
@@ -1542,10 +1567,81 @@ function restated(
     (token, at) =>
       token === "PRIMARY" || (token === "NOT" && definition[at + 1] === "NULL")
   );
+  // The collation is judged apart (`collationKeepsValues`), the rest as any restatement.
+  const stated = collationStated(definition);
   return {
-    ...typeChange(table, column, plainTypeStated(definition, column)),
+    ...typeChange(
+      table,
+      column,
+      plainTypeStated(stated?.rest ?? definition, column)
+    ),
+    ...(stated === undefined ? {} : { collation: stated.collation }),
     notNull,
   };
+}
+
+/**
+ * The column collation a MySQL restatement names (`COLLATE <name>` at the top level of its
+ * definition), lower-cased, and the definition without it. Undefined for a definition naming
+ * none, naming one more than once, or naming one inside an expression (a DEFAULT's), which is
+ * not the column's: such a definition is judged whole, as one that converts its values.
+ */
+function collationStated(
+  definition: readonly Token[]
+): { collation: string; rest: Token[] } | undefined {
+  let depth = 0;
+  let at = -1;
+  for (const [index, token] of definition.entries()) {
+    if (token === "(") depth += 1;
+    else if (token === ")") depth -= 1;
+    else if (token === "COLLATE") {
+      if (depth !== 0 || at !== -1) return undefined;
+      at = index;
+    }
+  }
+  const name = definition[at + 1];
+  if (at === -1 || typeof name !== "string" || !/^\w+$/.test(name)) {
+    return undefined;
+  }
+  return {
+    collation: name.toLowerCase(),
+    rest: [...definition.slice(0, at), ...definition.slice(at + 2)],
+  };
+}
+
+/**
+ * A collation's name as one of its character set's binary collations: `<set>_bin` (PAD SPACE),
+ * and the NO PAD ones, MySQL 8.0.17's `<set>_0900_bin` and MariaDB's `<set>_nopad_bin`.
+ */
+const BINARY_COLLATION = /^([a-z0-9]+)_(?:0900_|nopad_)?bin$/;
+
+/**
+ * Whether a MySQL restatement naming `collation` keeps every value of a column whose collation
+ * stands as `before`: `collation` is a binary collation of the character set the column has,
+ * so no stored value is converted (the column keeps its set) and none is changed (a collation
+ * says only how values compare). A collation's name begins with its character set's, which is
+ * how `before` names the set.
+ *
+ * Only a move to a binary collation, which compares by the stored characters, is kept: a move to
+ * any other (case- or accent-insensitive) may make two values that differ only by case one key,
+ * which a unique index then refuses. A NO PAD binary one (`_0900_bin`, `_nopad_bin`) tells apart
+ * every two values any collation of the set did. `<set>_bin` ignores trailing spaces, as every
+ * collation but the NO PAD ones does, so two values differing only by them, which a NO PAD
+ * collation tells apart, compare equal after: where a unique index holds both, the MODIFY fails
+ * on MySQL's duplicate-entry error, which names the value, and changes nothing.
+ *
+ * `before` undefined: not known, judged by `unseen`; null: the list itself gave the column a
+ * collation whose name it does not state (a restatement naming none takes the table's default).
+ */
+function collationKeepsValues(
+  collation: string,
+  before: string | null | undefined,
+  unseen: "column" | "deferred"
+): boolean {
+  const binaryOf = BINARY_COLLATION.exec(collation)?.[1];
+  if (binaryOf === undefined) return false;
+  if (before === undefined) return unseen === "deferred";
+  return before !== null && before.startsWith(`${binaryOf}_`);
 }
 
 /**
@@ -1559,19 +1655,43 @@ function restated(
  * is judged by its nullability alone.
  */
 function keepsEveryValue(
-  before: { type: string | undefined; notNull: boolean | undefined },
+  before: ColumnState,
   change: Extract<Step, { kind: "column" }>,
   dialect: SupportedDialect,
-  keepsCharacterSet: () => boolean | undefined
+  facts: Pick<FactSource, "unseenCollation"> & {
+    keepsCharacterSet: () => boolean | undefined;
+  }
 ): boolean {
   if (change.notNull === true && before.notNull !== true) return false;
   if (change.typeKept === true) return true;
   if (change.to === undefined || before.type === undefined) return false;
-  if (dialect === "mysql" && keepsCharacterSet() !== true) return false;
+  if (dialect === "mysql") {
+    // A restatement naming a collation takes that collation's character set rather than the
+    // table's, so it keeps the values only where the collation does (`collationKeepsValues`).
+    const kept =
+      change.collation === undefined
+        ? facts.keepsCharacterSet() === true
+        : collationKeepsValues(
+            change.collation,
+            before.collation,
+            facts.unseenCollation
+          );
+    if (!kept) return false;
+  }
   return keepsEveryStringValue(before.type, change.to, dialect);
 }
 
-/** Words of a column's restated definition that convert its values whatever its type. */
+/**
+ * A live column as the list has left it so far: its type, nullability and, on MySQL, its
+ * collation (null where the list gave it one it does not name), each undefined where unknown.
+ */
+interface ColumnState {
+  type: string | undefined;
+  notNull: boolean | undefined;
+  collation?: string | null | undefined;
+}
+
+/** Words of a column's restated definition that convert its values whatever its type (a collation named alone is read apart, `collationStated`). */
 const CONVERTING_ATTRIBUTES = new Set(["CHARACTER", "CHARSET", "COLLATE"]);
 
 /**
@@ -1949,10 +2069,7 @@ class FileWalk {
    * nullability the list's last change of it left, each undefined when not
    * known: a later change is judged against them rather than the live ones.
    */
-  private readonly changedColumns = new Map<
-    string,
-    { type: string | undefined; notNull: boolean | undefined }
-  >();
+  private readonly changedColumns = new Map<string, ColumnState>();
 
   constructor(
     private readonly facts: FactSource,
@@ -2012,7 +2129,14 @@ class FileWalk {
           ? `column:${deletion.table}.${deletion.column}`
           : `${deletion.kind}:${deletion.table}`;
     const once = `${String(this.part)}|${key}`;
-    if (this.seen.has(once)) return;
+    if (this.seen.has(once)) {
+      // A later change that loses values outranks an earlier NOT NULL on the same column.
+      const held = this.found.findIndex(
+        f => f.part === this.part && outranks(deletion, f.deletion)
+      );
+      if (held !== -1) this.found[held] = { deletion, part: this.part };
+      return;
+    }
     this.seen.add(once);
     this.found.push({ deletion, part: this.part });
   }
@@ -2227,30 +2351,34 @@ class FileWalk {
     if (!this.made(table, step.column)) {
       const live = this.columnOrigin(table, step.column);
       const before = this.columnNow(table, live);
-      if (
-        !keepsEveryValue(before, step, this.dialect, () =>
-          this.facts.keepsCharacterSet(table, live)
-        )
-      ) {
-        this.emit({ kind: "column", table, column: live });
+      const keeps = (change: Extract<Step, { kind: "column" }>): boolean =>
+        keepsEveryValue(before, change, this.dialect, {
+          keepsCharacterSet: () => this.facts.keepsCharacterSet(table, live),
+          unseenCollation: this.facts.unseenCollation,
+        });
+      if (!keeps(step)) {
+        this.emit(
+          columnChangeDeletion(table, live, step, before.notNull, keeps)
+        );
       }
       this.changedColumns.set(`${table}\0${live}`, {
         type: step.typeKept === true ? before.type : step.to,
         notNull: step.notNull ?? before.notNull,
+        // A restatement naming no collation gives the column its table's default.
+        collation:
+          step.typeKept === true ? before.collation : (step.collation ?? null),
       });
     }
     this.rewrite(table);
   }
 
-  /** Live `column`'s type and nullability as the list has left them so far. */
-  private columnNow(
-    table: string,
-    column: string
-  ): { type: string | undefined; notNull: boolean | undefined } {
+  /** Live `column` as the list has left it so far. */
+  private columnNow(table: string, column: string): ColumnState {
     return (
       this.changedColumns.get(`${table}\0${column}`) ?? {
         type: this.facts.liveType(table, column),
         notNull: this.facts.liveNotNull(table, column),
+        collation: this.facts.liveCollation(table, column),
       }
     );
   }
@@ -3006,6 +3134,9 @@ function factSource(facts: DeletionFacts): FactSource {
       return other === undefined ? undefined : !other.has(column);
     },
     liveNotNull: (table, column) => facts.liveNotNull?.get(table)?.has(column),
+    liveCollation: (table, column) =>
+      facts.liveCollations?.get(table)?.get(column),
+    unseenCollation: facts.unseenCollation ?? "column",
   };
 }
 
@@ -3269,6 +3400,11 @@ class FactReading {
   private readonly charsets = new Map<string, Set<string> | undefined>();
   /** Per table read with its column types, its NOT NULL columns, from the same reading. */
   private readonly notNulls = new Map<string, Set<string> | undefined>();
+  /** MySQL: per table read with its column types, each text column's collation, from the same reading. */
+  private readonly collations = new Map<
+    string,
+    Map<string, string> | undefined
+  >();
   private readonly spellings = new Map<string, string>();
   /**
    * Lower-cased names two live tables share but for case ("Posts" beside posts, which
@@ -3360,6 +3496,9 @@ class FactReading {
       },
       liveNotNull: (table, column) =>
         lookup(this.notNulls, table, asked.rebuilt)?.value?.has(column),
+      liveCollation: (table, column) =>
+        lookup(this.collations, table, asked.rebuilt)?.value?.get(column),
+      unseenCollation: "column",
     };
   }
 
@@ -3529,6 +3668,18 @@ class FactReading {
               columns.filter(c => !c.nullable).map(c => c.name.toLowerCase())
             )
       );
+      this.collations.set(
+        table,
+        columns === undefined
+          ? undefined
+          : new Map(
+              columns.flatMap(c =>
+                c.collation
+                  ? [[c.name.toLowerCase(), c.collation.toLowerCase()]]
+                  : []
+              )
+            )
+      );
     }
     // Elsewhere a type change keeps the column's character set, so nothing
     // is read; a MySQL table whose sets could not be read stays unknown.
@@ -3562,6 +3713,10 @@ class FactReading {
     for (const [table, columns] of this.notNulls) {
       if (columns !== undefined) liveNotNull.set(table, columns);
     }
+    const liveCollations = new Map<string, Map<string, string>>();
+    for (const [table, columns] of this.collations) {
+      if (columns !== undefined) liveCollations.set(table, columns);
+    }
     const liveColumns: LiveColumns = new Map(
       [...liveColumnTypes].map(([table, columns]) => [
         table,
@@ -3587,6 +3742,7 @@ class FactReading {
       liveColumnTypes,
       otherCharsets,
       liveNotNull,
+      liveCollations,
     };
   }
 }

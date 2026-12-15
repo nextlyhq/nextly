@@ -27,6 +27,7 @@ import {
   PAGE_BUILDER_CARD,
   selection,
 } from "./canvas/editor-driver";
+import { publishDesignChanges } from "./support/design-changes";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { LOCK } from "./support/locks";
@@ -148,6 +149,8 @@ async function storeTokens(page: Page, tokens: unknown): Promise<void> {
   expect(response.ok(), `writing the site style: ${response.status()}`).toBe(
     true
   );
+  // A write of the site's design waits for Publish, as a Design edit does.
+  await publishDesignChanges(page.request);
 }
 
 let before: unknown;
@@ -201,6 +204,7 @@ test.afterAll(async ({ playwright }, testInfo) => {
     await api.patch(SITE_STYLE, {
       data: { tokens: before ?? { tokens: [] }, _overwrite: true },
     });
+    await publishDesignChanges(api);
   } finally {
     await api.dispose();
   }
@@ -284,7 +288,13 @@ test("Set each side, Link sides, Custom… and Reset, each one step that one und
 }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openEditorWith(page, [section("sp-own", "An own band")], "sp-own-text");
+  // Full width, not contained: a contained Section's sides are at least the
+  // containment's inset, which a 24 px padding does not narrow.
+  await openEditorWith(
+    page,
+    [section("sp-own", "An own band", {}, { contained: false })],
+    "sp-own-text"
+  );
   const group = await openSpacing(page, "sp-own");
   const band = await block(page, "sp-own");
 

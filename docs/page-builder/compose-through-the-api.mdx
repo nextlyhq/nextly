@@ -121,19 +121,19 @@ on the page's collection. A collection with a Draft/Published lifecycle but no w
 drafts saves an edit straight onto the published entry, so there the caller needs
 **publish** too. `action` is one of:
 
-| `kind`                    | Fields                                      | What it does                                                                                                                                 |
-| ------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `insert-pattern`          | `patternId`, `at?`                          | Copies a published saved section's blocks into the page, as the editor's insert panel does.                                                  |
-| `place-component`         | `componentId`, `variant?`, `values?`, `at?` | Places a component by reference, with a variant's id and values keyed by exposed field id.                                                   |
-| `set-placement-values`    | `instanceId`, `values?`, `reset?`           | Sets a placement's values. `{ "$unset": true }` empties a field; `reset` lists fields to restore.                                            |
-| `choose-variant`          | `instanceId`, `variant`                     | Chooses a variant by its id, or `null` for the component's defaults.                                                                         |
+| `kind`                    | Fields                                      | What it does                                                                                                                             |
+| ------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `insert-pattern`          | `patternId`, `at?`                          | Copies a published saved section's blocks into the page, as the editor's insert panel does.                                              |
+| `place-component`         | `componentId`, `variant?`, `values?`, `at?` | Places a component by reference, with a variant's id and values keyed by exposed field id.                                               |
+| `set-placement-values`    | `instanceId`, `values?`, `reset?`           | Sets a placement's values. `{ "$unset": true }` empties a field; `reset` lists fields to restore.                                        |
+| `choose-variant`          | `instanceId`, `variant`                     | Chooses a variant by its id, or `null` for the component's defaults.                                                                     |
 | `set-layout`              | `layout`, `noHeaderFooter?`                 | Chooses the page's header & footer by id, or `null` for the site default. `noHeaderFooter: true` switches it off. Pages collection only. |
-| `set-list-query`          | `listId`, `query`                           | Changes a Collection list's query: `collection`, `relation`, `filters`, `sort`, `limit`, `offset`, `paginate`, `namedQuery`. See below.      |
-| `set-conditions`          | `nodeId`, `conditions`                      | Sets a block's visibility conditions, or `null` to show it to everyone. See below.                                                           |
-| `place-entry-content`     | `field?`, `at?`                             | On a template, places Entry content, which draws the entry's own blocks field `field`. See below.                                            |
-| `set-entry-content-field` | `nodeId`, `field`                           | On a template, chooses the blocks field the Entry content block `nodeId` draws.                                                              |
-| `bind-prop`               | `nodeId`, `prop`, `binding`                 | Binds a block's prop to a field. See below.                                                                                                  |
-| `unbind-prop`             | `nodeId`, `prop`, `keep?`                   | Unbinds a block's prop, keeping in its place what a visitor sees now. See below.                                                             |
+| `set-list-query`          | `listId`, `query`                           | Changes a Collection list's query: `collection`, `relation`, `filters`, `sort`, `limit`, `offset`, `paginate`, `namedQuery`. See below.  |
+| `set-conditions`          | `nodeId`, `conditions`                      | Sets a block's visibility conditions, or `null` to show it to everyone. See below.                                                       |
+| `place-entry-content`     | `field?`, `at?`                             | On a template, places Entry content, which draws the entry's own blocks field `field`. See below.                                        |
+| `set-entry-content-field` | `nodeId`, `field`                           | On a template, chooses the blocks field the Entry content block `nodeId` draws.                                                          |
+| `bind-prop`               | `nodeId`, `prop`, `binding`                 | Binds a block's prop to a field. See below.                                                                                              |
+| `unbind-prop`             | `nodeId`, `prop`, `keep?`                   | Unbinds a block's prop, keeping in its place what a visitor sees now. See below.                                                         |
 
 `at` is `{ "index": 2 }` for the page's top level, or `{ "parentId", "slot", "index" }`
 inside a block; without it the block goes at the end of the page. The answer holds the
@@ -281,17 +281,24 @@ Content-Type: application/json
 
 A template is a builder document of kind `template`, stored in the page builder's
 `templates` collection, that draws each entry of the collection it names. A collection
-has one template, whatever its state: a second is refused when it is created, naming the
-first by its title, or by its id to someone who may not read it.
+has one **default** template, whatever its state, the one its first `create-template`
+makes: every entry that picks no other is drawn with it. A later `create-template` for
+the same collection makes a named **alternate**, which an entry may pick instead
+([Alternate templates](#alternate-templates)). Each template of a collection has its own
+name: one its other templates already have, compared without case, is refused, naming
+that template. A second default written another way, through the Direct API say, is
+refused by the database, naming the first by its title, or by its id to someone who may
+not read it.
 
-| `kind`                 | Fields                                             | Rights on templates                                                       |
-| ---------------------- | -------------------------------------------------- | ------------------------------------------------------------------------- |
-| `create-template`      | `collection`, and `title`, `start` and `address`   | **create**, and **Manage template routing** where `address` is given      |
-| `publish-template`     | `id`                                               | **read** and **publish**                                                  |
-| `give-entry-design`    | `collection`, `entry`, and `title`                 | **create**                                                                |
-| `remove-entry-design`  | `collection`, `entry`                              | **delete**                                                                |
-| `delete-template`      | `id`                                               | **read** and **delete**                                                   |
-| `set-template-address` | `id`, `address`                                    | **read** and **update**, and **Manage template routing**                  |
+| `kind`                         | Fields                                           | Rights on templates                                                  |
+| ------------------------------ | ------------------------------------------------ | -------------------------------------------------------------------- |
+| `create-template`              | `collection`, and `title`, `start` and `address` | **create**, and **Manage template routing** where `address` is given |
+| `publish-template`             | `id`                                             | **read** and **publish**                                             |
+| `pick-entry-template`          | `collection`, `entry`, `template`                | none; the right to **update** that entry                             |
+| `make-entry-design-a-template` | `collection`, `entry`, and `title`               | **create** and **update**                                            |
+| `remove-entry-design`          | `collection`, `entry`                            | **delete**                                                           |
+| `delete-template`              | `id`                                             | **read** and **delete**                                              |
+| `set-template-address`         | `id`, `address`                                  | **read** and **update**, and **Manage template routing**             |
 
 A template is always created as a draft: publish it with `publish-template`. It is named
 after its collection unless `title` is given. `start` is `"article"` or `"blank"`, by
@@ -301,9 +308,9 @@ collection's entries are served at, judged as `set-template-address` judges one;
 routing permission is asked before anything else whenever it is sent. A collection may have a template when it is content the admin
 shows and has a `slug` text field, its entries' part of their address. The page
 builder's own collections may not. A template's collection cannot be changed while that
-collection exists. A refused action answers `409` for a collection that already has a
-template and `422` for one that cannot have one; a dry run answers either as `refusals`.
-The answer holds the `template` as the write stored it.
+collection exists. A refused action answers `422`, for a collection that cannot have one
+or a name its templates already have; a dry run answers it as `refusals`. The answer holds
+the `template` as the write stored it, with `alternate: true` for an alternate.
 
 `set-template-address` sets the address a collection's entries are served at, stored on
 its template ([Collections made in the Schema Builder](/docs/page-builder#collections-made-in-the-schema-builder)
@@ -312,8 +319,8 @@ is defined in code or made in the Schema Builder, with two exceptions. A collect
 address is declared in code (`templates.addresses`) is served there, so a different stored
 address is refused, naming the declared one: change it in code. A localized collection is
 refused, since its entries cannot be served under a template address yet. Only a
-collection's template has an address; an entry's own design is drawn at its entry's
-address. `address` is a path such as `/blog`, or `null` (or `""`) for none. It needs the
+collection's default template has an address; an alternate is drawn at its collection's
+address, and an entry's own design at its entry's address. `address` is a path such as `/blog`, or `null` (or `""`) for none. It needs the
 **Manage template routing** permission (`manage-template-routing`), asked before anything
 else, so a caller without it is answered `403` and learns nothing of the template. An
 address another collection holds, in code or on its template, and the site's root are
@@ -329,34 +336,76 @@ collection ([Editing a template](/docs/page-builder/editor#editing-a-template)).
 entry is previewed is the editor's own state and is not stored, so there is no action for
 it.
 
-Deleting a collection deletes its template and its entries' own designs with it, in the
-same transaction. The Schema Builder's delete dialog lists them first, under the page builder's name, so
+Deleting a collection deletes its templates, its entries' picks and its entries' own
+designs with it, in the same transaction. The Schema Builder's delete dialog lists them first, under the page builder's name, so
 you see what goes before you confirm. The page builder's own collections are not
 affected. A template created while its collection is being deleted waits for the delete
 and is then refused, as for a collection that does not exist.
 
+### Alternate templates
+
+A collection can have more than one template: its default and any number of named
+alternates, such as **Jobs** and **Jobs · Featured**. Each entry picks one; an entry that
+picks none is drawn with the default. Fixing **Jobs · Featured** fixes every entry that
+picked it.
+
+`pick-entry-template` records an entry's pick: `template` names an alternate of the
+entry's collection by `id`, or is `null` for the default. It needs no right on templates,
+only the right to update that entry, judged as an update of the entry is (a rule that
+lets a person edit only some entries limits their picks too). Anything but an alternate
+of the entry's collection is refused with `400`. The pick takes effect on the site at
+once: the entry is drawn with the picked alternate while it is published, and with the
+default while it is not, or once it is deleted. An alternate changes how an entry looks,
+never its address: the entry is served where the collection's entries are served, while
+the default is published.
+
+An entry's pick is kept in the page builder's `template-picks` collection, one row per
+entry naming the alternate; no row means the default. It is written only by the template
+actions and kept in step with deletes: deleting an entry deletes its pick, and deleting an
+alternate deletes every pick naming it, so those entries are drawn with the default.
+
+An alternate is a `templates` document whose `collection` is empty and whose
+`alternateOf` names its collection. Its name is its `title`. It has no address of its
+own. The default stays the default: it cannot become an alternate, nor an alternate the
+default, and a default whose collection has alternates cannot be pointed at another
+collection. One name per collection is checked before each write, not held by the
+database, so two templates written at the same moment under one name can both be kept;
+rename one.
+
+`delete-template` on an alternate answers, in its dry run too, `uses`: how many entries
+picked it, all of which are drawn with the default after the delete. A default is not
+deleted while its collection has an alternate: delete the alternates first. That holds on
+every path a delete takes, in the delete's own transaction.
+
 ### An entry's own design
 
-One entry can be drawn with a design of its own instead of its collection's template.
-`give-entry-design` copies the collection's **published** template into a new draft that
-names the entry, so the entry keeps being drawn with the template until its own design
-is published. Later changes to the template don't reach the copy. An entry has at most
-one own design, held by a unique key even when two requests race. The action is refused
-while the collection has no published template, and when the entry already has its own
-design. The entry is read as the caller, so an entry the caller can't read answers `404`.
-Once published, it draws the entry on the site in place of the template
-([Serving a collection's entries](/docs/page-builder#serving-a-collections-entries)).
-`remove-entry-design` deletes it, and the entry is drawn with the template again.
-Deleting an entry deletes its own design in the same transaction.
+Before alternates, one entry could be given a design of its own, a copy of its
+collection's template that later changes to the template never reached. Nothing offers a
+new one any more: an entry that should look different picks an alternate. A site's
+existing own designs keep drawing their entries, once published, in place of any
+template ([Serving a collection's entries](/docs/page-builder#serving-a-collections-entries)),
+and keep being edited, published and removed as before.
+
+`make-entry-design-a-template` turns an entry's own design into a named alternate of its
+collection, under `title` (the entry's title by default), and has the entry pick it, in
+one transaction: the same document, with its blocks, history and published state, so the
+site draws the entry exactly as before, and other entries may pick it too. It is refused
+while the design has unpublished changes (publish or discard them first), while the
+collection has no default template, or its default is not published, and under a name
+the collection's templates already have.
+
+`remove-entry-design` deletes an own design, and the entry is drawn with its pick, or the
+default, again. Deleting an entry deletes its own design in the same transaction. The
+entry is read as the caller, so an entry the caller can't read answers `404`.
 
 An own design is a `templates` document whose `collection` is empty and whose `entry`,
 `entryCollection` and `entryId` name the entry it serves; `forkedFrom` is the template
 it was copied from.
 
-`delete-template` deletes a template by `id`: a collection's template, after which the
+`delete-template` deletes a template by `id`: a collection's default, after which the
 collection's entries without their own design are not shown as pages until it has a
-published template again, or an entry's own design. Own designs are kept when their
-collection's template is deleted. An own design is deleted only by a caller who may read
+published template again; an alternate; or an entry's own design. Own designs are kept
+when their collection's template is deleted. An own design is deleted only by a caller who may read
 its entry; anyone else is answered `404`, its dry run too. The dry run answers the
 `template` it would delete.
 
@@ -371,20 +420,32 @@ Answers the collection's own designs in the list envelope, newest edit first, ea
 entries the caller may read. `meta.hasNext` says there may be more: the list was cut at
 500, or the read stopped after looking through 5,000 own designs without filling it, so
 treat the list as a floor then, never as the whole. Add `&entry=<id>` to answer that one entry's own design, or none, by its
-key: ask that, not the capped list, whether an entry has one. Ask with `?template=<id>`
-instead to read for the collection that template draws or, for an own design, for its
-entry alone.
+key: ask that, not the capped list, whether an entry has one. Add `&entries=<id>,<id>`
+for the entries on a page of a list. Ask with `?template=<id>` instead to read for the
+collection that template draws, a default's or an alternate's, or, for an own design,
+for its entry alone. Add `&frame=1` beside `&entry=<id>` to also answer that entry's
+**frame** in `meta.frame`: the published design the site draws the entry with (its
+`id`, `title`, block `document` and the published `definitions` of the components it
+places, as the caller may read them), read as a visitor reads it, so a working draft of
+the template never shows. It is answered only to a caller who may read the entry, and is
+`null` for anyone else or where nothing published draws it. Add `&locale=<code>` to read
+it in that language, as the site draws that language's page. The page editor draws it
+around an entry's own design.
 
 `meta` carries:
 
 | Field                 | What it says                                                                      |
 | --------------------- | --------------------------------------------------------------------------------- |
-| `template`            | The collection's template (`id`, `title`, `status`), or `null`                    |
+| `template`            | The collection's default template (`id`, `title`, `status`), or `null`            |
+| `alternates`          | Its alternates the caller may read (`id`, `title`, `status`), by name             |
+| `picks`               | For the entries asked about, the alternate each picked, by entry id               |
 | `templateReadable`    | `false` when the templates were withheld from the caller, so `null` says nothing  |
 | `templateAllowed`     | Whether the collection may have a template                                        |
 | `mayCreateTemplate`   | The collection may have a template, has none, and the caller may create templates |
-| `mayGiveDesign`       | The template is published and the caller may create templates                     |
+| `mayPick`             | The caller may update the entry asked about, and the collection has a default     |
+| `mayMakeTemplate`     | The caller may create and update templates                                        |
 | `entry`               | The entry asked about with `&entry=`, or `null`                                   |
+| `frame`               | With `&frame=1`, the published design drawing the entry, or `null`                |
 | `names`, `collection` | The collection's singular and plural names, and its slug                          |
 
 Everything is read as the caller. Someone who may not read the collection, or the
@@ -401,9 +462,15 @@ entries the caller can see.
   when it already has a template. Collections with no public address, such as Categories
   and Tags, get no card and are never suggested a template. While the template draws the
   entry, the card says **Shown with: Blog post**, then **Edit template**, which opens the
-  template, and **Preview**, with **Give this post its own design** in its **⋯** menu. **Preview** opens the entry's preview beside the form and folds the side
+  template the entry is shown with, and **Preview**. Where the collection has
+  alternates, the template's name is a picker: the default first, as **Blog post
+  (default)**, then the alternates by name; a pick is saved at once, to someone who may
+  edit the entry. While the picked template is not published, the card says visitors see
+  the default until it is. **Preview** opens the entry's preview beside the form and folds the side
   panel, as the document bar's Preview does. An entry with its own design says so, with
-  **Edit design**, **Preview** and **Remove own design…**; while the own design is not
+  **Edit design**, **Preview**, **Remove own design…** and, to someone who may make
+  templates, **Make it a template**, which asks the template's name and turns the design
+  into an alternate the entry then uses; while the own design is not
   published, the card says visitors still see the template. Where the collection has no
   template yet, the card reads **Design: none yet**, explains in one line and a small
   picture that each post can have its own page with one shared design, and offers
@@ -411,13 +478,19 @@ entries the caller can see.
   isn't published yet, the same **Shown with** heading is marked **Draft**, and the card says
   posts follow it once it's published.
 - **The entry list.** A collection with a template gets a **Design** column marking
-  each entry with its own design: **Own design**, or a dashed **Own design · not
-  published**.
+  each entry with its own design, **Own design**, or a dashed **Own design · not
+  published**, and naming the alternate an entry picked.
+- **The Pages panel.** **Collection templates** lists each collection's default, marked
+  **Default** where the collection has alternates, then its alternates by name, each
+  with the entries it is used by. **New collection template** offers a first template
+  for a collection with none, and **Another template for …** for one that has its
+  default, which asks the new template's name.
 - **The template.** The template's side panel lists the entries with their own design,
   each opening its entry, and the builder's top bar shows how many there are.
 - **Deleting.** Deleting a template from its document lists the entries with their own
   design, which are kept, and says the others stop being shown as pages. Deleting an
-  entry deletes its own design with it, as its Design card says.
+  alternate says first how many entries use it, and that they are shown with the default
+  after. Deleting an entry deletes its own design with it, as its Design card says.
 
 ## Build a template end to end
 
@@ -443,15 +516,16 @@ Each request below is a `POST` to the route named, and each can be sent with
    (`[[{ "field": "featured", "op": "is_true" }]]`).
 5. **Publish it**: `{ "action": { "kind": "publish-template", "id": <template id> } }`.
    Each entry with an address is now served drawn with it.
-6. **Give one entry its own design**, if it needs one: `give-entry-design` with
-   `collection` and `entry` copies the published template into a draft whose `id` the
-   answer names. Change it with the same page actions, `page` naming that id. To fix a
-   bound value in place, `unbind-prop` it with `keep`: a design's entries each show their
-   own value, so name whose, `{ "entry": <entry id> }`, or for a block inside a list
-   `{ "item": <entry id> }`; `"visitor"`, the default, is refused there for a value that
-   varies by entry or item. The value kept is the one
-   a visitor sees, published, never a pending draft's. Publish the design with
-   `publish-template` and its id, and `remove-entry-design` to go back to the template.
+6. **Give some entries another look**, if they need one: a second `create-template`
+   for the collection with a `title` makes a named alternate whose `id` the answer
+   names. Build it with the same page actions, `page` naming that id, and publish it.
+   Then `pick-entry-template` with `collection`, `entry` and `template` draws each entry
+   that should look different with it; `template: null` goes back to the default. To fix
+   a bound value in place, `unbind-prop` it with `keep`: a template's entries each show
+   their own value, so name whose, `{ "entry": <entry id> }`, or for a block inside a
+   list `{ "item": <entry id> }`; `"visitor"`, the default, is refused there for a value
+   that varies by entry or item. The value kept is the one a visitor sees, published,
+   never a pending draft's.
 
 Visitors are drawn the published template and published entries only: a draft entry
 never appears in a list, a draft design never draws its entry, and a binding to a field

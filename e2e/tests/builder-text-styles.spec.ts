@@ -23,6 +23,7 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { block, emptyHomepage, openEditorWith } from "./canvas/editor-driver";
+import { publishDesignChanges } from "./support/design-changes";
 import { gotoAdmin } from "./support/admin";
 import { openTextTabGroup } from "./support/design-groups";
 import { expectNoAxeViolations } from "./support/axe";
@@ -120,6 +121,8 @@ async function store(
     written.ok(),
     `storing the site style: ${written.status()} ${await written.text()}`
   ).toBe(true);
+  // A write of the site's design waits for Publish, as a Design edit does.
+  await publishDesignChanges(api);
 }
 
 /** A text style as stored, by its name. */
@@ -411,6 +414,8 @@ test("changing Eyebrow restyles a block wearing it on the canvas at once and on 
     )
     .toBe(700);
   await page.keyboard.press("Escape");
+  // The change waits for Publish; published, every page draws it.
+  expect(await publishDesignChanges(page.request)).toBeGreaterThan(0);
   for (const slug of slugs) {
     await page.goto(`/blocks/${slug}`);
     const text = page.getByText("A kicker over the heading");

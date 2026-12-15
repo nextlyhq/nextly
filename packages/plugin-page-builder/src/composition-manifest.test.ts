@@ -319,7 +319,8 @@ const DYNAMIC_DATA_OPS = {
   templateAction: [
     "create-template",
     "publish-template",
-    "give-entry-design",
+    "pick-entry-template",
+    "make-entry-design-a-template",
     "remove-entry-design",
     "delete-template",
     "set-template-address",

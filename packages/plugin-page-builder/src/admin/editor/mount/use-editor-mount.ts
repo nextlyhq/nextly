@@ -30,7 +30,6 @@ import {
   createOpenPassages,
   useInlineEditing,
   type OpenPassages,
-  useNoticeQueue,
   type BuilderShellProps,
   type ComponentVerbsHost,
   type EditingTargetState,
@@ -54,6 +53,7 @@ import { toast } from "@nextlyhq/ui";
 import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
 
 import type { ComponentFromSelectionAction } from "../../../library-contract";
+import { useEditorNotices } from "../../carry-over-notice";
 import { useEditedComponentFacts } from "../../component-facts-client";
 import {
   useComponentLibrary,
@@ -465,7 +465,9 @@ export function useEditorMount(
    * host owns the queue, hands it to the shell to draw and provide, and
    * raises into it from here.
    */
-  const notices = useNoticeQueue();
+  // With, for those who manage the site, the notice that the header & footer
+  // conversion has not finished.
+  const notices = useEditorNotices();
   // What the page's edits and a header's edited in place are judged by beside
   // their own document: the site's caps, and the refusals said in words.
   const judged = useJudgedEdits(documentLimits, componentLibrary, notices);

@@ -243,7 +243,7 @@ const FAILS_IN_PLACE = [
   },
   {
     rule: "header-footer-layouts",
-    file: "packages/plugin-page-builder/src/admin/editor/header-footer/header-footer-group.tsx",
+    file: "packages/plugin-page-builder/src/admin/editor/header-footer/set-builder-view.tsx",
     texts: ["Layouts", "Delete layout"],
   },
   {
@@ -869,6 +869,11 @@ const DRAWN_TODAY = [
   },
   {
     word: SCREEN_SIZE_WORDS.tablet,
+    // The new screen size's placeholder, read from the glossary.
+    maps: {
+      key: "namePlaceholder",
+      entry: ["SCREEN_SIZE_WORDS", "tablet"],
+    },
     file: "packages/builder/src/shell/breakpoint-editor.tsx",
   },
   {

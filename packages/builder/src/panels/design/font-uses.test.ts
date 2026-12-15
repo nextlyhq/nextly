@@ -9,12 +9,7 @@
 import type { SiteTokenSet, NamedClass } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import {
-  familyUses,
-  followedStyleWords,
-  roleRefusal,
-  nowYourFontWords,
-} from "./font-uses";
+import { familyUses, followedStyleWords, nowYourFontWords } from "./font-uses";
 import { withFontRole } from "./site-font-roles-model";
 
 const BASE: SiteTokenSet = {
@@ -375,24 +370,6 @@ describe("what a role's font leaves as it is", () => {
   it("says nothing where no row follows a text style the site has", () => {
     expect(followedStyleWords(BASE, ["body", "heading"], classes)).toEqual([]);
     expect(followedStyleWords(following, ["heading"], undefined)).toEqual([]);
-  });
-});
-
-describe("refusing to remove the Body or Headings font", () => {
-  it("names the role and says to choose another first", () => {
-    expect(roleRefusal("Lora", ["body"])).toBe(
-      "Lora is your body font. Choose another body font first."
-    );
-    expect(roleRefusal("Lora", ["heading"])).toBe(
-      "Lora is your headings font. Choose another headings font first."
-    );
-    expect(roleRefusal("Lora", ["body", "heading"])).toBe(
-      "Lora is your body and headings font. Choose other body and headings fonts first."
-    );
-  });
-
-  it("refuses nothing for a font that is neither", () => {
-    expect(roleRefusal("Lora", [])).toBeUndefined();
   });
 });
 

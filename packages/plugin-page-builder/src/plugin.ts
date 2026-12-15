@@ -42,6 +42,10 @@ import {
   installDefaultLayout,
   seedDefaultLayoutAtStart,
 } from "./default-layout/install";
+import {
+  siteDefaultsRoute,
+  sitePartsRoutes,
+} from "./default-layout/site-parts-route";
 import { embedThumbnailRoute } from "./embed-thumbnail/route";
 import { blocksFieldType } from "./fields/blocksField";
 import { editorFormsRoutes } from "./forms/editor-forms-route";
@@ -57,6 +61,7 @@ import { PAGE_BUILDER_PLUGIN_NAME } from "./library-contract";
 import { registerNamedQueriesAtBoot } from "./named-queries";
 import { warnNestedBlocksFields } from "./nested-blocks-fields";
 import { PAGE_BUILDER_PLACEMENT } from "./overview/admin-panel";
+import { PAGE_BUILDER_LABEL } from "./overview/contract";
 import {
   createPageCheckProviders,
   PAGE_CHECKS_SERVICE,
@@ -106,6 +111,7 @@ import {
   installAddressClaims,
   routesForPages,
   startAddressClaims,
+  stopAddressClaims,
 } from "./plugin-definition/pages";
 import { pluginJobs, pluginServices } from "./plugin-definition/services";
 import { routesForSiteCode } from "./plugin-definition/site-code";
@@ -277,7 +283,7 @@ export const pageBuilder = (
       // shown where the form builder shows "Forms". `Layout` is the feature's
       // own mark rather than any one menu entry's, so the plugins list and the
       // sidebar heading draw the same feature the same way.
-      appearance: { icon: "Layout", label: "Page Builder", tint: "violet" },
+      appearance: { icon: "Layout", label: PAGE_BUILDER_LABEL, tint: "violet" },
       description:
         "Build pages visually from blocks with drag-and-drop editing",
       // Its own rail item after Forms, opening the overview: see
@@ -435,6 +441,11 @@ export const pageBuilder = (
       const removed = removedSiteStyleOption(opts.siteStyle);
       if (removed !== undefined) ctx.logger.warn(removed);
     },
+    // The start's background work on the address store, stopped and waited
+    // for before the site's database closes under it (`stopAddressClaims`).
+    destroy: async () => {
+      await stopAddressClaims(state);
+    },
     // Seed the default Layout once the system is assembled, so a fresh site
     // has one before its first page is drawn. Deliberately not awaited:
     // `seedDefaultLayoutAtStart` says why, and catches every failure itself.
@@ -575,6 +586,7 @@ export const pageBuilder = (
         pages.publishReadiness,
         pages.publishDependencies,
         components.componentFacts,
+        components.componentUsedOn,
         ...components.removalHolds,
         components.variantUse,
         components.componentFromSelection,
@@ -589,6 +601,7 @@ export const pageBuilder = (
         templates.templateCollectionChoices,
         templates.entryDesigns,
         templates.templatesPanel,
+        templates.templateUses,
         components.manifest,
         ...components.componentActions,
         pages.entries,
@@ -615,6 +628,9 @@ export const pageBuilder = (
         layouts.layoutChoices,
         layouts.layoutCounts,
         layouts.fillNotices,
+        // Why the header & footer conversion has not finished, for the
+        // admin's notice to those who may manage the site.
+        layouts.carryOverNotice,
         ...layouts.layoutWrites,
         ...layouts.layoutArea,
         layouts.setAreaChoices,
@@ -622,6 +638,18 @@ export const pageBuilder = (
         layouts.createInArea,
         pages.pageCollection,
         breakpoints.siteSettings,
+        // Settings' General tab: the site's default header and footer.
+        // Refused where the site's own code draws its header and footer.
+        ...sitePartsRoutes(
+          componentStoreOf(opts),
+          def.siteHeaderFooter === "code"
+        ),
+        // Which components are the site's default header and footer, for
+        // the Components list's mark, to every reader of components.
+        siteDefaultsRoute(
+          componentStoreOf(opts),
+          def.siteHeaderFooter === "code"
+        ),
         breakpoints.siteBreakpoints,
         breakpoints.siteCssPrefix,
         breakpoints.siteBreakpointRemoval,

@@ -313,6 +313,41 @@ describe("Padding and Margin as rows", () => {
   });
 });
 
+describe("two blocks edited in a row", () => {
+  it("holds a choice for the block it was made on: the next block's edit reaches only it", () => {
+    mount(pageOf(nodeOf("s", "core/section"), nodeOf("t", "core/section")));
+    // The first block: its sides split, and its Top alone changed.
+    fireEvent.click(
+      within(group("Padding")).getByRole("button", { name: /Set each side/ })
+    );
+    choose("Padding", "Top", /^Roomy/);
+    expect(stored("padding", "s")).toEqual({
+      blockStart: { $token: "space.section-y-roomy" },
+    });
+
+    // The next block opens on its own sides, linked as they are equal, and
+    // nothing of the first block's choice is in force on it.
+    act(() => editor().select("t"));
+    expect(rowNames("Padding")).toEqual(["Top & bottom", "Sides"]);
+    expect(
+      within(group("Padding")).getByRole("button", { name: /Set each side/ })
+    ).toBeDefined();
+    expect(shown("Padding", "Top & bottom")).toBe("Normal · site default");
+
+    // Its edit goes to the row picked, on this block alone: both of its top
+    // and bottom, not one side and not four.
+    choose("Padding", "Top & bottom", /^Compact/);
+    expect(stored("padding", "t")).toEqual({
+      blockStart: { $token: "space.section-y-compact" },
+      blockEnd: { $token: "space.section-y-compact" },
+    });
+    // The first block keeps what it had.
+    expect(stored("padding", "s")).toEqual({
+      blockStart: { $token: "space.section-y-roomy" },
+    });
+  });
+});
+
 describe("a row's steps", () => {
   it("offers a Section's None, Compact, Normal and Roomy, the site's other values after them, and Custom…", () => {
     mount(SECTION());
@@ -776,6 +811,26 @@ describe("a refused custom number", () => {
       ""
     );
     expect(stored("padding")).toBeUndefined();
+  });
+
+  it("marks the number invalid as it is typed, described by why", () => {
+    mount(SECTION());
+    choose("Padding", "Sides", /^Custom…/);
+    const input = within(rowOf("Padding", "Sides")).getByRole("textbox", {
+      name: "Sides",
+    });
+    // A unit on its way in, as a person types "24px".
+    fireEvent.change(input, { target: { value: "24p" } });
+    // The field itself says it holds a value that was refused, and a screen
+    // reader hears why from the line under the rows.
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    const why = within(group("Padding")).getByRole("alert");
+    expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(
+      why.id
+    );
+    // The unit typed whole: a value the rows take clears the mark.
+    fireEvent.change(input, { target: { value: "24px" } });
+    expect(input.getAttribute("aria-invalid")).toBeNull();
   });
 });
 

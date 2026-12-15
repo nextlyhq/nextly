@@ -24,6 +24,8 @@ import userEvent from "@testing-library/user-event";
 import * as React from "react";
 import { useForm, type FieldValues } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { previewWidth } from "@nextlyhq/builder/shell";
 import { closedDocumentSession } from "../__tests__/closed-document-session";
 
 /*
@@ -59,6 +61,8 @@ let storedDevice: string | null = null;
 const deviceRequests: Array<string | null> = [];
 /** Whether the shell draws its Settings dialog open. */
 let settingsOpen = false;
+/** Which door opened Settings, as the shell reports it. */
+let settingsOpenedBy: "rail" | "request" = "request";
 /** What the Site tab's read answers with; nothing until a case sets it. */
 let siteSettingsRead: Record<string, unknown> | undefined;
 /** What the stored site style's read answers with for the test in hand. */
@@ -88,6 +92,11 @@ const TABLET_ONLY = {
 // about them, so the author holds the right to change the site's design.
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) => permission === "update-site-style",
+}));
+// Settings' Fonts tab reads the site's fonts through its own client and is
+// tested on its own (`fonts-tab.test`); these cases are about screen sizes.
+vi.mock("./fonts/fonts-tab", () => ({
+  SiteFontsTab: () => null,
 }));
 
 vi.mock("@nextlyhq/builder/shell", async importOriginal => {
@@ -138,6 +147,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
         open: boolean;
         onOpenChange: (open: boolean) => void;
         returnFocus: () => HTMLElement | null;
+        openedBy: "rail" | "request";
       }) => React.ReactNode;
     }): React.JSX.Element => {
       /*
@@ -173,6 +183,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
             open: settingsOpen,
             onOpenChange: () => {},
             returnFocus: () => null,
+            openedBy: settingsOpenedBy,
           })}
           {children}
         </div>
@@ -252,12 +263,15 @@ vi.mock("./site-style-read", () => ({
   }),
 }));
 
-// Site settings' Homepage reads its own routes; it is tested on its own.
-vi.mock("./editor/site-settings/settings-homepage", () => ({
-  HomepageSetting: () => null,
-}));
+// Settings' General tab reads its own routes; it is tested on its own.
+vi.mock("./settings/general-tab", () => ({ GeneralTab: () => null }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // Where the page opens and the pin's id, which the top bar reads; no
   // collection is named here, so the exit goes to the form.
   useDocumentOpensIn: () => null,
@@ -415,6 +429,23 @@ function box(): { width?: number } {
   return (seen.frame ?? {}) as { width?: number };
 }
 
+/**
+ * The width a device is previewed at, from the builder's own rule (a typical
+ * screen of its kind inside the widths it styles), which has its own suite.
+ * Read here rather than restated, so this file asserts the wiring: that the
+ * canvas box gets the chosen device's preview width.
+ */
+function previewOf(
+  breakpoints: Parameters<typeof previewWidth>[0],
+  id: string
+): number | undefined {
+  const width = previewWidth(breakpoints, id);
+  // The device's preview width is a number for every device these cases
+  // choose; `undefined` would let a missing width pass as equal.
+  expect(width).toBeTypeOf("number");
+  return width;
+}
+
 /** What the author asks the switcher for. */
 function choose(breakpoint: string): void {
   const select = seen.switcher?.onSelect as
@@ -437,6 +468,7 @@ beforeEach(() => {
   deviceRequests.length = 0;
   storedRead = answered(undefined);
   settingsOpen = false;
+  settingsOpenedBy = "request";
   siteSettingsRead = undefined;
 });
 
@@ -540,12 +572,37 @@ describe("where the breakpoints are edited", () => {
     ).toBeNull();
   });
 
-  it("edits them in Site settings, opened from Page settings", async () => {
+  it("edits them in Settings, opened from the left bar's gear", async () => {
     /*
      * The control on the case above: the marker is found where the editor
      * does mount the manager, so its absence there is not a marker that
      * cannot be found.
      */
+    const { screen } = await import("@testing-library/react");
+    settingsOpen = true;
+    settingsOpenedBy = "rail";
+    siteSettingsRead = {
+      mayManageSite: true,
+      mayChooseDefaultLayout: false,
+      defaultLayout: null,
+      breakpoints: null,
+      layouts: [],
+    };
+    openEditor();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Screen sizes" }));
+
+    expect(managers()).toHaveLength(1);
+    expect(
+      screen
+        .getByRole("dialog", { name: "Settings" })
+        .contains(managers()[0] ?? null)
+    ).toBe(true);
+  });
+});
+
+describe("the doors into Settings", () => {
+  it("opens the site's Settings from the gear, and Page settings from the editor's own requests", async () => {
     const { screen } = await import("@testing-library/react");
     settingsOpen = true;
     siteSettingsRead = {
@@ -555,19 +612,18 @@ describe("where the breakpoints are edited", () => {
       breakpoints: null,
       layouts: [],
     };
+    settingsOpenedBy = "rail";
     openEditor();
-    expect(managers()).toHaveLength(0);
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Site settings" })
-    );
-
-    expect(managers()).toHaveLength(1);
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
     expect(
-      screen
-        .getByRole("dialog", { name: "Site settings" })
-        .contains(managers()[0] ?? null)
-    ).toBe(true);
+      screen.getByRole("tab", { name: "General" }).getAttribute("aria-selected")
+    ).toBe("true");
+    cleanup();
+
+    settingsOpenedBy = "request";
+    openEditor();
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: /^Page settings/ })).toBeTruthy();
   });
 });
 
@@ -577,7 +633,7 @@ describe("the device being edited", () => {
 
     choose("tablet");
 
-    expect(box().width).toBe(991);
+    expect(box().width).toBe(previewOf(SITE.breakpoints, "tablet"));
     expect(seen.switcher?.selected).toBe("tablet");
   });
 
@@ -624,7 +680,7 @@ describe("the device being edited", () => {
     openEditor();
 
     expect(seen.inspector?.breakpoint).toBe("mobile");
-    expect(box().width).toBe(575);
+    expect(box().width).toBe(previewOf(SITE.breakpoints, "mobile"));
   });
 });
 
@@ -666,19 +722,16 @@ describe("a device the site stops offering", () => {
     choose("mobile");
     expect(seen.inspector?.breakpoint).toBe("mobile");
 
-    clientConfig = {
-      siteStyle: {
-        breakpoints: {
-          viewport: [{ id: "tablet", label: "Tablet", maxWidth: 991 }],
-          container: [],
-        },
-      },
+    const remaining = {
+      viewport: [{ id: "tablet", label: "Tablet", maxWidth: 991 }],
+      container: [],
     };
+    clientConfig = { siteStyle: { breakpoints: remaining } };
     view.rerender();
 
     expect(seen.inspector?.breakpoint).toBe("tablet");
     expect(seen.switcher?.selected).toBe("tablet");
-    expect(box().width).toBe(991);
+    expect(box().width).toBe(previewOf(remaining, "tablet"));
     // Chosen through the shell, so it is stored as the author's device.
     expect(deviceRequests.at(-1)).toBe("tablet");
   });
@@ -823,25 +876,26 @@ describe("a device the site stops offering", () => {
 
   it("follows a breakpoint whose bound is edited", () => {
     // Stored as the breakpoint, not the width it was shown at, so moving its
-    // bound moves the canvas with it rather than losing the choice.
+    // bound moves the canvas with it rather than losing the choice. Narrowed
+    // below the typical tablet width, so the preview width has to move too.
     const view = openEditor();
     choose("tablet");
+    const before = box().width;
 
-    clientConfig = {
-      siteStyle: {
-        breakpoints: {
-          viewport: [
-            { id: "tablet", label: "Tablet", maxWidth: 1023 },
-            { id: "mobile", label: "Mobile", maxWidth: 575 },
-          ],
-          container: [],
-        },
-      },
+    const edited = {
+      viewport: [
+        { id: "tablet", label: "Tablet", maxWidth: 768 },
+        { id: "mobile", label: "Mobile", maxWidth: 575 },
+      ],
+      container: [],
     };
+    clientConfig = { siteStyle: { breakpoints: edited } };
     view.rerender();
 
     expect(seen.inspector?.breakpoint).toBe("tablet");
-    expect(box().width).toBe(1023);
+    expect(box().width).toBe(previewOf(edited, "tablet"));
+    // The control: the edit really moved the width the canvas is drawn at.
+    expect(box().width).not.toBe(before);
   });
 
   it("keeps the base outside a breakpoint that grows past 1280", () => {
@@ -911,7 +965,7 @@ describe("going to the breakpoint a value came from", () => {
 
     expect(seen.switcher?.selected).toBe("tablet");
     expect(seen.inspector?.breakpoint).toBe("tablet");
-    expect(box().width).toBe(991);
+    expect(box().width).toBe(previewOf(SITE.breakpoints, "tablet"));
   });
 
   it("goes to Desktop for the base breakpoint", () => {

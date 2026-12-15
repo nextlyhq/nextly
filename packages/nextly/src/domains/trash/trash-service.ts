@@ -81,6 +81,7 @@ import {
   type TrashRecord,
   type TrashSelection,
 } from "./trash-records";
+import { recordEmptied } from "./trash-removal-activity";
 
 /** The two permissions the trash adds to every collection. */
 const RESTORE_ACTION = TRASH_RESTORE_ACTION;
@@ -1108,15 +1109,20 @@ export interface EmptyTrashQuery {
  * the caller may see and may empty. Naming a collection the caller may see
  * but not empty is refused; with none named, those they may not empty are
  * left alone. Returns what was removed.
+ *
+ * Each entry removed is recorded in the activity log as a delete by the
+ * caller, in the transaction that removed it (`recordEmptied`), so a refused
+ * emptying, or one that removed nothing, records nothing.
  */
 export async function emptyTrashFor(
   caller: TrashCaller,
   query: EmptyTrashQuery = {}
 ): Promise<TrashListItem[]> {
-  const removed = await removeFromTrash(
-    adapter(),
-    await emptySelectionFor(caller, query)
-  );
+  const selection = await emptySelectionFor(caller, query);
+  const actor = actorOf(caller);
+  const removed = await removeFromTrash(adapter(), selection, {
+    record: (tx, batch) => recordEmptied(tx, batch, actor),
+  });
   // The removal has committed: a failure judging the labels never turns it
   // into an error its caller could not retry. Each label it could not judge
   // is left out instead.

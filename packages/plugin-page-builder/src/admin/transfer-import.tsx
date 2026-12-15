@@ -23,6 +23,11 @@
  * @module admin/transfer-import
  */
 import {
+  CONTAINER_WIDTH_WORDS,
+  describeScreenSize,
+  screenSizeUpTo,
+} from "@nextlyhq/builder/shell";
+import {
   isApiError,
   navigateTo,
   writePluginRoute,
@@ -108,7 +113,7 @@ export function TransferImport(): React.JSX.Element {
       const parsed: unknown = JSON.parse(await chosen.text());
       if (!looksExported(parsed)) {
         toast.error(
-          `"${chosen.name}" is not a page builder export. Choose a file exported from the Components, Sections or Header & footer list.`
+          `"${chosen.name}" is not a page builder export. Choose a file exported from the Components or Sections list.`
         );
         return;
       }
@@ -123,8 +128,7 @@ export function TransferImport(): React.JSX.Element {
   return (
     <div className="nx-pb-transfer-bar">
       <p className="nx-pb-transfer-bar__hint">
-        Bring in a section, component or header & footer exported from another
-        site.
+        Bring in a section or component exported from another site.
       </p>
       <Button
         ref={opener}
@@ -450,16 +454,29 @@ function PreviewBody({
           <h3>Screen sizes matched</h3>
           <p className="nx-pb-transfer__names">
             {preview.breakpoints.matched
-              .map(
-                entry =>
-                  `${entry.label} (${String(entry.maxWidth)}px) → ${entry.to.label}`
-              )
+              .map(entry => `${sizeNamed(entry)} → ${entry.to.label}`)
               .join(", ")}
           </p>
         </section>
       )}
     </>
   );
+}
+
+/**
+ * A screen size in the file, described as the builder describes one ("Tablet
+ * · up to 991px"), and a container width called one.
+ */
+function sizeNamed(
+  entry: Pick<ImportUnmatchedBreakpoint, "label" | "maxWidth" | "axis">
+): string {
+  const described = describeScreenSize(
+    entry.label,
+    screenSizeUpTo(entry.maxWidth)
+  );
+  return entry.axis === "container"
+    ? `${described} (${CONTAINER_WIDTH_WORDS.containerWidth.toLowerCase()})`
+    : described;
 }
 
 function ConflictRow({
@@ -530,7 +547,7 @@ function BreakpointRow({
     <li className="nx-pb-transfer__row">
       <div className="nx-pb-transfer__what">
         <span className="nx-pb-transfer__name" id={`${id}-name`}>
-          {`${entry.label} (${String(entry.maxWidth)}px${entry.axis === "container" ? ", container" : ""})`}
+          {sizeNamed(entry)}
         </span>
         <span className="nx-pb-transfer__kind">
           {uses.length === 0

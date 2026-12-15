@@ -148,6 +148,11 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // Where the page opens and the pin's id, which the top bar reads; no
   // collection is named here, so the exit goes to the form.
   useDocumentOpensIn: () => null,
@@ -213,6 +218,30 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // The header's controls the bar places; drawn by the admin, not here.
   DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
+  // The fonts screen's table, drawn as a plain row of cells per font: these
+  // cases read which fonts it lists, and the table itself is the admin's.
+  DataTableView: ({
+    columns,
+    rows,
+  }: {
+    columns: readonly {
+      name: string;
+      cell: (context: { row: unknown }) => React.ReactNode;
+    }[];
+    rows: readonly unknown[];
+  }) => (
+    <table>
+      <tbody>
+        {rows.map((row, index) => (
+          <tr key={index}>
+            {columns.map(column => (
+              <td key={column.name}>{column.cell({ row })}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  ),
   useDocumentLifeStage: () => null,
   useDocumentActions: () => null,
   // No preview here: the top bar's Preview draws nothing.
@@ -336,11 +365,12 @@ describe("the fonts panel reaching an author", () => {
         tokens: {
           tokens: [
             {
-              name: "brand.body",
+              name: "font.body",
               kind: "fontFamily",
               values: { light: "Ghost, serif" },
             },
           ],
+          siteText: { body: { fontFamily: { $token: "font.body" } } },
         },
       },
       isPending: false,
@@ -350,48 +380,9 @@ describe("the fonts panel reaching an author", () => {
     const panel = screen.getByTestId("panel");
     // The face reached it...
     expect(panel.textContent).toContain("Brand");
-    // ...and so did the token, which is the half that needs BOTH props: the
-    // report is a join, so passing faces alone would draw a silent all-clear.
+    // ...and so did the tokens, which the Body text job on top is read
+    // from: passing faces alone would draw the job as the site's own font.
     expect(panel.textContent).toContain("Ghost");
-  });
-
-  it("sends an author from a typeface the site lacks to the font variables, in the same tab", async () => {
-    // The fix is to edit the variable, and the font variables are in Type
-    // with the fonts: the button opens their group, folded or not, and
-    // brings it into view with focus on its heading, rather than asking for
-    // the tab already open, which would do nothing visible.
-    const scroll = vi.fn();
-    (
-      window.Element.prototype as unknown as Record<string, unknown>
-    ).scrollIntoView = scroll;
-    storedRead = {
-      data: {
-        fonts: [],
-        tokens: {
-          tokens: [
-            {
-              name: "brand.body",
-              kind: "fontFamily",
-              values: { light: "Ghost, serif" },
-            },
-          ],
-        },
-      },
-      isPending: false,
-      error: null,
-    };
-    await openEditor();
-    fireEvent.click(screen.getByRole("button", { name: "Edit this variable" }));
-    await waitFor(() =>
-      expect(document.activeElement?.getAttribute("aria-label")).toMatch(
-        /^Fonts and weights, \d+$/
-      )
-    );
-    expect(scroll).toHaveBeenCalled();
-    // No panel is asked for: the variables are in the tab already open, and
-    // an empty page opens no panel by itself (its start area offers "Start
-    // typing" and the ways to add on the canvas).
-    expect(screen.getByTestId("request").textContent).toBe("");
   });
 
   it("draws a read still in flight as loading rather than as a site with no fonts", async () => {
@@ -429,7 +420,7 @@ describe("adding a font file through the panel", () => {
   /** Open the upload editor from the group's add, once. */
   async function openUpload(): Promise<void> {
     if (screen.queryByLabelText("Font file") !== null) return;
-    fireEvent.keyDown(screen.getByRole("button", { name: "Add a font" }), {
+    fireEvent.keyDown(screen.getByRole("button", { name: "Add font" }), {
       key: "Enter",
     });
     fireEvent.click(

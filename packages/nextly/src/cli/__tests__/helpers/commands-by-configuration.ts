@@ -38,6 +38,10 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
   ["trash", "list"],
   ["trash", "restore", "an-id"],
   ["trash", "empty"],
+  ["jobs", "list"],
+  ["jobs", "get", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+  ["jobs", "cancel", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+  ["jobs", "resume", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
 ];
 
 /**

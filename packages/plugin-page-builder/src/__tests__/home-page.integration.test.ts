@@ -577,6 +577,33 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("Set as homepage… writes the one value Settings › General reads, and says it changed the homepage", async () => {
+      // A page of its own: an earlier case deletes the other page it uses.
+      const chosen = await page(
+        "Chosen from the list",
+        "chosen-from-the-list",
+        "Chosen text",
+        layoutId
+      );
+      // "Set as homepage…" on a row of the Pages list: its write, as its
+      // dialog sends it.
+      const set = await homeRoute(manager, "POST", { page: chosen });
+      expect(set.status).toBe(200);
+      expect(set.body.message).toBe("Homepage updated.");
+      // General reads the homepage through the same route the list's badge
+      // and the builder read: that page, and no other.
+      const read = await homeRoute(manager, "GET");
+      expect(read.status).toBe(200);
+      expect((read.body.page as { id?: unknown } | null)?.id).toBe(chosen);
+      // One stored value: the root claim, held by that page alone.
+      expect(await rootClaims()).toEqual([`en ${chosen}`]);
+      // Chosen in General (the same write) and read back by the list.
+      await homeRoute(manager, "POST", { page: homeId });
+      const back = await homeRoute(manager, "GET");
+      expect((back.body.page as { id?: unknown } | null)?.id).toBe(homeId);
+      expect(await rootClaims()).toEqual([`en ${homeId}`]);
+    });
+
     it("clears the home page: / answers not found, and the page keeps its own address", async () => {
       expect((await homeRoute(manager, "POST", { page: null })).status).toBe(
         200
@@ -585,6 +612,22 @@ describe.each(getConfiguredTestDialects())(
       await expect(render([])).rejects.toMatchObject(NOT_FOUND);
       expect(await render(["home"])).toContain("Welcome text");
       await homeRoute(manager, "POST", { page: homeId });
+    });
+
+    // Settings opens for someone who may change only the site's design, on
+    // Fonts; General's homepage write still refuses them at the server, even
+    // holding every page permission the choice asks besides the site's.
+    it("refuses a person who may change the design and publish pages but not manage the site", async () => {
+      const designer = await personWith(t, "home-designer", [
+        "read-site-style",
+        "update-site-style",
+        "read-pages",
+        "update-pages",
+        "publish-pages",
+      ]);
+      expect(
+        (await homeRoute(designer, "POST", { page: otherId })).status
+      ).toBe(403);
     });
 
     it("refuses a person who may not publish pages, and a document that is no page", async () => {

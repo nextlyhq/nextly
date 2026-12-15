@@ -101,12 +101,34 @@ export interface CustomCssSource {
  * A plain value needs none of this: it cannot change after the module loaded,
  * so there is nothing for a write to invalidate.
  */
+/**
+ * What a {@link SiteStylesProvider}'s read is told about the render it is for.
+ *
+ * @experimental
+ */
+export interface SiteStylesReadContext {
+  /**
+   * Whether this render may draw the site's style as it is being edited
+   * rather than as published: a preview the route's draft gate grants for
+   * this page, from a link minted to show the drafts of what the page embeds
+   * (as the builder's Preview mints), or a route set to serve every draft
+   * (`draft: true`), where it is true for everyone that route answers. Never
+   * true for a visitor of a route whose drafts are reached only through a
+   * gate. Such a read is never cached, so nothing it answers reaches another
+   * visitor.
+   */
+  readonly drafts: boolean;
+}
+
 export interface SiteStylesProvider {
-  /** Called once per render. Returning `undefined` means what omitting means. */
-  read: () =>
-    | SiteStylesInput
-    | undefined
-    | Promise<SiteStylesInput | undefined>;
+  /**
+   * Called once per render. Returning `undefined` means what omitting means.
+   * Told whether the render may draw the site's unpublished style
+   * ({@link SiteStylesReadContext}); a provider that keeps none can ignore it.
+   */
+  read: (
+    context: SiteStylesReadContext
+  ) => SiteStylesInput | undefined | Promise<SiteStylesInput | undefined>;
   /**
    * The single slugs `read` consults, so a write to one busts this page. On a
    * public route the read is cached, tagged with these, and named by the route
@@ -401,6 +423,14 @@ export interface BlocksPageConfig
    * content: a page editor must not be able to grant them from a prop, and a
    * document moved behind this route helper must not silently lose what the
    * standalone renderer was given.
+   *
+   * `remotePatterns` defaults to the page builder's,
+   * `pageBuilder({ remotePatterns })`, read from the started site, so a site
+   * states its hosts once and the editor's canvas and this route enforce the
+   * same list; the rest of a policy given here is kept beside it. Stating
+   * `remotePatterns` here is needed only on a site without a page builder, or
+   * on a route serving another site's pages: a list here wins, and one that
+   * differs from the page builder's is warned about once.
    */
   hostPolicy?: BlockHostPolicy;
   /**
@@ -455,6 +485,13 @@ export interface BlocksPageConfig
    * shape. Passed to the renderer AND used when deriving metadata, so a site
    * that raised `maxNodes` for long pages does not have its metadata derived
    * from a tree truncated against the default.
+   *
+   * Defaults to the page builder's, `pageBuilder({ limits })`, read from the
+   * started site, so a site states its limits once and its pages are drawn
+   * under the ones the editor saves them under; else the engine's defaults.
+   * Stating them here is needed only on a site without a page builder, or on
+   * a route serving another site's pages: a value here wins, and one that
+   * differs from the page builder's is warned about once.
    */
   limits?: DocumentLimits;
   /**
@@ -786,6 +823,15 @@ export interface ContentPageConfig {
       id: string,
       locale: string | undefined
     ) => Promise<ContentTemplate | null>;
+    /**
+     * Further collections whose writes change what {@link readFor} answers,
+     * such as where an entry's pick of one of its collection's templates is
+     * kept: the entry's cached design is tagged with each, beside
+     * `collection`, so a write to any of them refreshes it.
+     *
+     * @experimental Settles with entries' own designs.
+     */
+    readonly readForCollections?: readonly string[];
   };
   /**
    * The addresses collections' entries hold in `locale` under the path

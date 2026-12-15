@@ -29,6 +29,20 @@ export interface SettingsDialogState {
   onOpenChange: (open: boolean) => void;
   /** The control focus returns to when the dialog closes: the rail's item. */
   returnFocus: () => HTMLElement | null;
+  /**
+   * What opened it last: the rail's Settings item (`"rail"`), or the host's
+   * own `openSettingsRequest` (`"request"`). A host whose requests open a
+   * different part of its settings than the item does draws that part.
+   * Kept while the dialog closes, so it closes as what it was.
+   */
+  openedBy: "rail" | "request";
+  /**
+   * The person's own editor preferences, drawn by the shell (today the
+   * single-letter shortcuts switch), for the host to place in its Settings.
+   * They apply at once and are this person's in this browser, not the
+   * site's, so a host draws them apart from settings it saves for the site.
+   */
+  editorPreferences?: React.ReactNode;
 }
 
 export interface BuilderShellProps {
@@ -140,9 +154,9 @@ export interface BuilderShellProps {
    * A count travels with it for the reason `openPanelRequest` carries one: the
    * same device asked for twice is two requests, and a value that repeated
    * itself would look unchanged. The shell stores the choice with the author's
-   * other preferences and, when it is a different device from the one being
-   * edited, puts the zoom back to fitting, since a zoom chosen for one width
-   * rarely suits another.
+   * other preferences and leaves the zoom as it is: fitting fits the new
+   * width, and a chosen scale stays, so a switch never changes how the author
+   * is looking at the page.
    */
   editingBreakpointRequest?: {
     readonly breakpoint: string | null;
@@ -191,6 +205,21 @@ export interface BuilderShellProps {
   topBarEnd?: React.ReactNode;
   /** The ancestor breadcrumb, along the bottom bar. */
   breadcrumb?: React.ReactNode;
+  /**
+   * A second view of the document, drawn in place of the canvas and the
+   * panels around it while `shown`: the document's own fields, say. The top
+   * bar stays, less the canvas's tools (the host's centre column, the zoom
+   * and the side-panel toggles), and so do its keys; the left bar, both side
+   * panels, the canvas and the bottom bar step aside.
+   *
+   * Neither side is unmounted by a switch. What steps aside is only made
+   * invisible and inert, keeping its size, so the canvas keeps its zoom, its
+   * scroll and its selection and the second view keeps its place. The second
+   * view is drawn from the first time it is shown, and kept after.
+   *
+   * @experimental
+   */
+  details?: { readonly shown: boolean; readonly content: React.ReactNode };
   /**
    * A card floated over the canvas — the getting-started checklist today.
    *

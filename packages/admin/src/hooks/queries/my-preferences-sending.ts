@@ -1,0 +1,138 @@
+/**
+ * Sending the person's preference changes, and reading which list a Content
+ * panel link opens: loaded with the first change rather than with the admin's
+ * shell, since neither runs before the person clicks. The change itself is
+ * drawn by `useMyPreferences` before this is loaded.
+ *
+ * @module hooks/queries/my-preferences-sending
+ */
+import type { QueryClient } from "@tanstack/react-query";
+
+import { ROUTES } from "@admin/constants/routes";
+import { protectedApi } from "@admin/lib/api/protectedApi";
+
+import {
+  applyPreferencesChange,
+  hasDrawnAnAnswer,
+  keepAnswer,
+  latestChange,
+  MY_PREFERENCES_KEY,
+  MY_PREFERENCES_PATH,
+  type MyPreferences,
+  type MyPreferencesChange,
+  noteAnswerDrawn,
+  stillTheirs,
+} from "./useMyPreferences";
+
+/**
+ * Each page's change on its way, settled either way, by its query cache: a
+ * change is sent once the one before it has been answered, so the server
+ * keeps them in the order the person made them, whatever order requests would
+ * otherwise arrive in. None while nothing is on its way, so a change is sent
+ * at once.
+ */
+const writing = new WeakMap<QueryClient, Promise<void>>();
+
+/** Send `write` after the page's change on its way, or at once. */
+function inOrder<T>(
+  queryClient: QueryClient,
+  write: () => Promise<T>
+): Promise<T> {
+  const before = writing.get(queryClient);
+  const sending = before === undefined ? write() : before.then(write);
+  const settled = sending.then(
+    () => undefined,
+    () => undefined
+  );
+  writing.set(queryClient, settled);
+  void settled.then(() => {
+    if (writing.get(queryClient) === settled) writing.delete(queryClient);
+  });
+  return sending;
+}
+
+/**
+ * Send `change`, already drawn as change number `mine` in device-memory
+ * session `session`, and draw the answer if it answers the latest.
+ */
+export function sendDrawnChange(
+  queryClient: QueryClient,
+  change: MyPreferencesChange,
+  mine: number,
+  session: number
+): void {
+  inOrder(queryClient, () =>
+    // Waiting its turn, the change may outlive the person who made it: sent
+    // after they signed out, it would change whoever signed in next.
+    stillTheirs(session)
+      ? protectedApi.patch<{ item: MyPreferences }>(MY_PREFERENCES_PATH, change)
+      : Promise.reject(new Error("The person who made this change left."))
+  )
+    .then(answer => {
+      if (mine !== latestChange() || !stillTheirs(session)) return;
+      keepAnswer(answer.item);
+      queryClient.setQueryData(MY_PREFERENCES_KEY, answer.item);
+      noteAnswerDrawn(queryClient, session);
+    })
+    .catch(() => {
+      // Refused or not sent: the change stays drawn, and is not kept. Nothing
+      // to say to the person, who sees what they chose, and nothing to retry.
+      // Where no answer of the server's is drawn yet (the read was let go for
+      // a change, whose own answer never came or was not the latest), the
+      // preferences are read once more and the change drawn on them, so the
+      // rest are the server's, not defaults or the device's copy.
+      if (hasDrawnAnAnswer(queryClient) || mine !== latestChange()) return;
+      if (!stillTheirs(session)) return;
+      protectedApi
+        .get<MyPreferences>(MY_PREFERENCES_PATH)
+        .then(fresh => {
+          if (mine !== latestChange() || !stillTheirs(session)) return;
+          keepAnswer(fresh);
+          queryClient.setQueryData(
+            MY_PREFERENCES_KEY,
+            applyPreferencesChange(fresh, change)
+          );
+          noteAnswerDrawn(queryClient, session);
+        })
+        .catch(() => {
+          // Not read either: the drawn change stands for the page.
+        });
+    });
+}
+
+/** A route's path as a pattern matching its `[param]` segments. */
+function routePattern(route: string): RegExp {
+  const escaped = route
+    .split("/")
+    .map(segment =>
+      /^\[[a-z]+\]$/.test(segment)
+        ? "([A-Za-z0-9_-]+)"
+        : segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    )
+    .join("/");
+  return new RegExp(`^${escaped}/?$`);
+}
+
+const COLLECTION_LIST = routePattern(ROUTES.COLLECTION_ENTRIES);
+const SINGLE = routePattern(ROUTES.SINGLE_EDIT);
+const VIEW = routePattern(`${ROUTES.CONTENT}/[view]`);
+
+/**
+ * The last list a Content panel link opens, as it is kept: a collection's
+ * list, a Single or one of the panel's Views; `null` for any other link.
+ */
+export function lastListOfHref(href: string): string | null {
+  let path: string;
+  try {
+    path = new URL(href, "http://admin.invalid").pathname;
+  } catch {
+    return null;
+  }
+  const collection = COLLECTION_LIST.exec(path);
+  if (collection) return `collection:${collection[1]}`;
+  const single = SINGLE.exec(path);
+  if (single) return `single:${single[1]}`;
+  const view = VIEW.exec(path);
+  if (view) return `view:${view[1]}`;
+  return null;
+}

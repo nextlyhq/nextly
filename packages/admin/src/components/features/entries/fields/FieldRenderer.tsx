@@ -43,6 +43,7 @@ import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { usePluginFieldType } from "@admin/lib/plugins/plugin-field-type";
 
 import { useWithheldFields } from "../../versions/withheld-fields-context";
+import { RestoredHeadingMark } from "../EntryForm/DocumentRestoreContext";
 
 import {
   conditionSourcePath,
@@ -348,11 +349,13 @@ export function FieldRenderer({
   const fieldType = field.type as string;
   if (isFieldGroupFieldType(fieldType) && !isWithheld(fieldPath)) {
     return (
-      <ComponentInput
-        {...commonProps}
-        name={fieldPath}
-        field={field as Parameters<typeof ComponentInput>[0]["field"]}
-      />
+      <RestoredHeadingMark name={fieldPath}>
+        <ComponentInput
+          {...commonProps}
+          name={fieldPath}
+          field={field as Parameters<typeof ComponentInput>[0]["field"]}
+        />
+      </RestoredHeadingMark>
     );
   }
 

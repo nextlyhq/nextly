@@ -6,8 +6,8 @@
  *   an Embed, a Menu, a Heading, a Button and a Section is drawn the same
  *   way, and no row whose label sits beside its field moves that label above
  *   it.
- * - **Edges line up:** a Button's text fields end at one edge, whether or
- *   not they can be connected to data; Advanced's HTML tag, Anchor (ID) and
+ * - **Edges line up:** the Content tabs' fields, which can be connected to
+ *   data, and Advanced's, which can't, end at one edge; Advanced's HTML tag, Anchor (ID) and
  *   CSS classes end at one edge; the panel's ⋯ menu items' words start at
  *   one edge.
  *
@@ -17,6 +17,7 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
+import { selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasBlock } from "./support/canvas-frame";
 import { test } from "./support/test";
@@ -114,7 +115,13 @@ async function select(
   inspector: Locator,
   name: BlockName
 ): Promise<void> {
-  await canvasBlock(page, BLOCKS[name].id).first().click();
+  // Near its top corner: an empty Section's middle holds its add prompt,
+  // which a click there opens instead of selecting the Section.
+  await canvasBlock(page, BLOCKS[name].id)
+    .first()
+    .click({ position: { x: 6, y: 6 } });
+  // That block, not whichever was selected before.
+  await expect.poll(() => selection(page)).toEqual([BLOCKS[name].id]);
   await expect(inspector.locator("[data-block-card]")).toBeVisible();
 }
 
@@ -204,6 +211,123 @@ async function drawnRows(inspector: Locator): Promise<Record<string, string>> {
 
 const TABS = ["Content", "Style", "Advanced"] as const;
 
+/**
+ * The visible rows' labels with a word drawn across two lines ("Colo / r"):
+ * each word of a label is measured on its own, and one drawn in two boxes
+ * was broken.
+ */
+async function brokenWords(inspector: Locator): Promise<string[]> {
+  return inspector.evaluate(root => {
+    const broken: string[] = [];
+    const labels = root.querySelectorAll<HTMLElement>(
+      "[role=tabpanel] .nx-inspector__field > :is(label, .nx-inspector__field-name)"
+    );
+    labels.forEach(label => {
+      if (label.getClientRects().length === 0) return;
+      const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.textContent ?? "";
+        for (const match of text.matchAll(/\S+/g)) {
+          const range = document.createRange();
+          range.setStart(node, match.index);
+          range.setEnd(node, match.index + match[0].length);
+          const lines = new Set(
+            [...range.getClientRects()].map(rect => Math.round(rect.top))
+          );
+          if (lines.size > 1) broken.push(match[0]);
+        }
+      }
+    });
+    return broken;
+  });
+}
+
+/**
+ * The visible rows of the tab shown whose control reaches past its column,
+ * into the end slot or out of the row: each by its label words and by how
+ * many pixels it reaches over. The column ends the end slot and the gap
+ * before it short of the row's end, whatever the row's type, except in a
+ * cell of values side by side, whose end slot is on its label's line.
+ */
+async function overreaching(inspector: Locator): Promise<string[]> {
+  return inspector.evaluate(root => {
+    const over: string[] = [];
+    const rows = root.querySelectorAll<HTMLElement>(
+      "[role=tabpanel] .nx-inspector__field:is([data-row=beside], [data-row=above])"
+    );
+    rows.forEach(row => {
+      if (row.getClientRects().length === 0) return;
+      const style = getComputedStyle(row);
+      const slot = parseFloat(style.getPropertyValue("--nx-field-end-slot"));
+      const rem = parseFloat(
+        getComputedStyle(document.documentElement).fontSize
+      );
+      const gap = parseFloat(style.columnGap) || 0;
+      // A cell's end slot is on its label's line: its control has the
+      // cell's whole width.
+      const limit =
+        row.getBoundingClientRect().right -
+        (row.hasAttribute("data-cell") ? 0 : slot * rem + gap);
+      const label = row.querySelector<HTMLElement>(
+        ":scope > label, :scope > .nx-inspector__field-name"
+      );
+      const control = [...row.children].find(
+        child =>
+          child !== label &&
+          child.getClientRects().length > 0 &&
+          !child.matches(".nx-inspector__note, .nx-inspector__field-end")
+      );
+      if (control === undefined) return;
+      const right = Math.max(
+        ...[control, ...control.querySelectorAll("*")]
+          .filter(each => each.getClientRects().length > 0)
+          .map(each => each.getBoundingClientRect().right)
+      );
+      if (right > limit + 1) {
+        const words = (label?.textContent ?? "").trim();
+        over.push(`${words}: ${Math.round(right - limit)}px`);
+      }
+    });
+    return over;
+  });
+}
+
+/**
+ * Where each visible beside row of the tab shown starts its control,
+ * measured from the row's own start, so a row in an indented group reads
+ * the same as any: the label column and the gap after it. Keyed by the
+ * row's place and label words.
+ */
+async function controlStarts(
+  inspector: Locator
+): Promise<Record<string, number>> {
+  return inspector.evaluate(root => {
+    const starts: Record<string, number> = {};
+    const rows = root.querySelectorAll<HTMLElement>(
+      '[role=tabpanel] .nx-inspector__field[data-row="beside"]'
+    );
+    rows.forEach((row, index) => {
+      if (row.getClientRects().length === 0) return;
+      const label = row.querySelector<HTMLElement>(
+        ":scope > label, :scope > .nx-inspector__field-name"
+      );
+      const control = [...row.children].find(
+        child =>
+          child !== label &&
+          child.getClientRects().length > 0 &&
+          !child.classList.contains("nx-inspector__note")
+      );
+      if (label === null || control === undefined) return;
+      const words = (label.textContent ?? "").trim();
+      if (words === "") return;
+      starts[`${index}:${words}`] = Math.round(
+        control.getBoundingClientRect().left - row.getBoundingClientRect().left
+      );
+    });
+    return starts;
+  });
+}
+
 test.describe("the block panel's rows", () => {
   test.setTimeout(240_000);
 
@@ -231,6 +355,71 @@ test.describe("the block panel's rows", () => {
             (key.endsWith(":beside") && kind !== "beside")
         );
         expect(moved, `${name} › ${tab}`).toEqual([]);
+        // Every row is one of the row types, the Style tab's included.
+        const untyped = Object.keys(tight).filter(key => key.endsWith(":"));
+        expect(untyped, `${name} › ${tab}`).toEqual([]);
+      }
+    }
+  });
+
+  test("start the Style tab's controls in the other tabs' label column, at the widest", async ({
+    page,
+  }) => {
+    const inspector = await openBuilder(page);
+    // Narrower, a label gives way to a control that cannot shrink (an icon
+    // strip, a number with its unit), which then stays clear of the end slot
+    // (the test below); with room for every control, the column is one.
+    for (const width of [520]) {
+      for (const name of ["section", "button", "heading"] as const) {
+        // Chosen at the default width, where the canvas shows each block's
+        // corner clear of its neighbours, then measured at `width`.
+        await setInspectorWidth(page, inspector, 320);
+        await select(page, inspector, name);
+        await setInspectorWidth(page, inspector, width);
+        const starts: Record<string, Record<string, number>> = {};
+        for (const tab of ["Content", "Advanced", "Style"] as const) {
+          const handle = inspector.getByRole("tab", { name: tab, exact: true });
+          if ((await handle.count()) === 0) continue;
+          await handle.click();
+          await openSections(inspector);
+          starts[tab] = await controlStarts(inspector);
+        }
+        const style = Object.values(starts.Style ?? {});
+        // The Style tab has beside rows to measure, and the Content and
+        // Advanced tabs' one column to measure them against.
+        expect(style.length, `${name} at ${width}`).toBeGreaterThan(3);
+        const shared = new Set([
+          ...Object.values(starts.Content ?? {}),
+          ...Object.values(starts.Advanced ?? {}),
+        ]);
+        expect([...shared], `${name} at ${width}`).toHaveLength(1);
+        const column = [...shared][0];
+        const elsewhere = Object.entries(starts.Style ?? {}).filter(
+          ([, start]) => start !== column
+        );
+        expect(elsewhere, `${name} at ${width}`).toEqual([]);
+      }
+    }
+  });
+
+  test("keep every Style control in its column, clear of the end slot, and every label's words whole, at the narrowest and default widths", async ({
+    page,
+  }) => {
+    const inspector = await openBuilder(page);
+    for (const width of [300, 320]) {
+      for (const name of Object.keys(BLOCKS) as BlockName[]) {
+        // Chosen at the default width, then measured at `width`.
+        await setInspectorWidth(page, inspector, 320);
+        await select(page, inspector, name);
+        const reached = await setInspectorWidth(page, inspector, width);
+        if (width === 300) expect(reached).toBeGreaterThan(300);
+        await inspector
+          .getByRole("tab", { name: "Style", exact: true })
+          .click();
+        await openSections(inspector);
+        const at = `${name} at ${reached}`;
+        expect(await overreaching(inspector), at).toEqual([]);
+        expect(await brokenWords(inspector), at).toEqual([]);
       }
     }
   });
@@ -245,27 +434,35 @@ test.describe("the block panel's rows", () => {
     // button beside them) and those that can't. Both kinds must be measured,
     // and all must end at one edge.
     const ends: { connectable: boolean; right: number }[] = [];
+    const fieldEnds = () =>
+      inspector.evaluate(root =>
+        [
+          ...root.querySelectorAll<HTMLElement>(
+            "[role=tabpanel] .nx-inspector__field > :is(input, textarea, [role=combobox])"
+          ),
+        ]
+          .filter(field => field.getClientRects().length > 0)
+          .map(field => ({
+            connectable: field.closest(".nx-binding-row") !== null,
+            right: Math.round(field.getBoundingClientRect().right),
+          }))
+      );
     for (const name of ["heading", "button", "menu"] as const) {
       await select(page, inspector, name);
       await inspector
         .getByRole("tab", { name: "Content", exact: true })
         .click();
       await openSections(inspector);
-      ends.push(
-        ...(await inspector.evaluate(root =>
-          [
-            ...root.querySelectorAll<HTMLElement>(
-              "[role=tabpanel] .nx-inspector__field > :is(input, textarea, [role=combobox])"
-            ),
-          ]
-            .filter(field => field.getClientRects().length > 0)
-            .map(field => ({
-              connectable: field.closest(".nx-binding-row") !== null,
-              right: Math.round(field.getBoundingClientRect().right),
-            }))
-        ))
-      );
+      ends.push(...(await fieldEnds()));
     }
+    // Every text field and menu of these Content tabs can now be connected
+    // to data, so the plain fields measured beside them are a Section's
+    // Advanced ones (HTML tag, Anchor (ID), CSS classes), which can't: they
+    // keep the same end slot and must end at the same edge.
+    await select(page, inspector, "section");
+    await inspector.getByRole("tab", { name: "Advanced", exact: true }).click();
+    await openSections(inspector);
+    ends.push(...(await fieldEnds()));
     expect(ends.some(end => end.connectable)).toBe(true);
     expect(ends.some(end => !end.connectable)).toBe(true);
     expect(new Set(ends.map(end => end.right)).size).toBe(1);

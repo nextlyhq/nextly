@@ -41,7 +41,11 @@ export const EDITOR_WORDS = {
   settings: "Settings",
   help: "Help",
   blocks: "Blocks",
+  // The page editor's two views of one page: the page itself, on the canvas,
+  // and its fields; and the switch between them, by its name.
   page: "Page",
+  details: "Details",
+  editorView: "View",
 } as const;
 
 /**
@@ -115,6 +119,20 @@ export const FONT_ROLE_WORDS = {
   heading: "Headings font",
   ownFont: "Your site's own font",
   sameAsBody: "Same as body",
+  mixed: "Set per heading",
+} as const;
+
+/**
+ * The jobs the site's fonts do, as the Fonts screen names them above its
+ * table of fonts: what headings and body text are set in, each with
+ * "Change". The same setting Design → Type's rows show as "Headings font"
+ * and "Body font".
+ */
+export const FONT_JOB_WORDS = {
+  heading: "Headings",
+  body: "Body text",
+  change: "Change",
+  jobs: "What each font is for",
 } as const;
 
 /**
@@ -382,8 +400,9 @@ export function spacingGrows(
 
 /**
  * How a size is set in Design: "Fixed", one number and its unit, or
- * "Fluid", two sizes the size grows between across the site's screen sizes,
- * and the Text tab's box for those screen sizes. A fluid value no editor
+ * "Fluid", two sizes the size grows between across the site's fluid range,
+ * and the Text tab's box for that range. Not "screen sizes": those are the
+ * widths styles change at, a different setting. A fluid value no editor
  * made is named for what it is, never shown as its code.
  */
 export const FLUID_WORDS = {
@@ -394,14 +413,24 @@ export const FLUID_WORDS = {
   onLarge: "On large screens",
   custom: "Custom fluid size",
   changeRange: "Change range",
-  screenSizes: "Screen sizes for fluid text",
+  range: "Fluid text range",
   startsAt: "Starts growing at",
   stopsAt: "Stops growing at",
   aboutPhone: "About a phone",
   aboutLaptop: "About a laptop",
-  spacingToo: "Fluid spacing uses the same screen sizes.",
+  spacingToo: "Fluid spacing uses the same range.",
   typeTwo: "Type two sizes in px.",
   rangeRefused: "Starts growing at must be the smaller width, both in px.",
+} as const;
+
+/**
+ * A growing size switched to Fixed, before it applies: the one size it will
+ * keep, its large-screen end, said first and applied only when pressed.
+ */
+export const FIXED_KEEPS_WORDS = {
+  note: (size: string): string => `Fixed keeps ${size} on every screen.`,
+  keep: (size: string): string => `Keep ${size}`,
+  cancel: "Cancel",
 } as const;
 
 /** What a fluid size makes: "32px at 360px, growing to 48px at 1280px". */

@@ -20,6 +20,10 @@ export const SITE_CODES = defineCodes({
     cause:
       "`nextly sites add` was given a name this project already saves a site under, so nothing was saved.",
   },
+  SITE_PRODUCTION_TAKEN: {
+    cause:
+      "`nextly sites add --env production` was given while this project already saves a production site, so nothing was saved.",
+  },
   SITE_NOT_SAVED: {
     cause:
       "The site name given is not one this project saves a site under, so nothing was changed.",
@@ -87,6 +91,20 @@ export function siteNameTaken(name: string, url: string): CliError {
     why: `A saved site's name is how every command names it, so one name holds one site in ${SITES_FILE}.`,
     next: `Choose another name, or run \`nextly sites remove ${name}\` first.`,
     context: { name },
+  });
+}
+
+/** `nextly sites add <name> --env production` where the project saves `first` as production already. */
+export function siteProductionTaken(
+  name: string,
+  first: string,
+  url: string
+): CliError {
+  return new CliError("SITE_PRODUCTION_TAKEN", {
+    what: `This project already saves "${first}" (${url}) as its production site. "${name}" was not saved.`,
+    why: `A project has one production, and ${SITES_FILE} is the one place that sees every site it saves.`,
+    next: `Save "${name}" as staging or local, or run \`nextly sites remove ${first}\` first if "${name}" replaces it.`,
+    context: { name, first },
   });
 }
 

@@ -66,6 +66,13 @@ import { schemaVersionStoreSql } from "../schema-version";
 import { registryRowKeys } from "../ui-schema/registry-row-keys";
 
 import {
+  collationRecordedFor,
+  collationStatedIn,
+  recordedCollationRead,
+  recordedCollations,
+  settingsResetBy,
+} from "./restated-collation";
+import {
   cursorOf,
   StatementCursor,
   type StatementToken,
@@ -523,12 +530,13 @@ function whereItEnds(
 
 /**
  * The columns a MySQL `ALTER TABLE` restates, each under the name the statement leaves it with:
- * `MODIFY [COLUMN] c ...` and `CHANGE [COLUMN] a b ...`. None on another dialect.
+ * `MODIFY [COLUMN] c ...` and `CHANGE [COLUMN] a b ...`, with the collation the restatement
+ * itself names, lower-cased, where it names one at its top level. None on another dialect.
  */
 function restatedColumns(
   statement: string,
   dialect: SupportedDialect
-): FilledColumn[] {
+): Array<FilledColumn & { collation?: string }> {
   const altered = dialect === "mysql" && alteredTableOf(statement, dialect);
   if (altered === false || altered === undefined) return [];
   const { table } = altered;
@@ -539,7 +547,11 @@ function restatedColumns(
     clause.acceptCondition();
     const named = clause.name();
     const column = renames ? clause.name() : named;
-    return column === undefined ? [] : [{ table, column }];
+    if (column === undefined) return [];
+    const collation = collationStatedIn(groupsAsOne(clause.rest()));
+    return [
+      { table, column, ...(collation === undefined ? {} : { collation }) },
+    ];
   });
 }
 
@@ -557,12 +569,17 @@ function restatedColumnsStand(
   dialect: SupportedDialect,
   schema: LiveSchemaWithColumnFacts
 ): "as-left" | "keeps" | "unshown" {
-  const ends = restatedColumns(statement, dialect).flatMap(
-    restated => whereItEnds(restated, later, dialect, "settings") ?? []
-  );
+  const ends = restatedColumns(statement, dialect).flatMap(restated => {
+    const end = whereItEnds(restated, later, dialect, "settings");
+    return end === undefined ? [] : [{ ...end, stated: restated.collation }];
+  });
   if (ends.some(end => !schema.settingsReadable(end.table))) return "unshown";
   return ends.some(
-    end => schema.untrackedSettings(end.table, end.column).length > 0
+    end =>
+      settingsResetBy(
+        schema.untrackedSettings(end.table, end.column),
+        end.stated
+      ).length > 0
   )
     ? "keeps"
     : "as-left";
@@ -1223,6 +1240,8 @@ function liveDisagrees(judged: JudgedStatement | undefined): boolean {
 interface SnapshotObjects {
   tables: ReadonlySet<string>;
   indexes: ReadonlySet<string>;
+  /** The collations the file's end records (`recordedCollations`). */
+  endCollations?: ReadonlyMap<string, string>;
 }
 
 function objectsOf(sides: readonly NextlySchemaSnapshot[]): SnapshotObjects {
@@ -1294,6 +1313,8 @@ interface FileContext {
   goneLater: ReadonlySet<string>;
   /** Tables a later statement drops: gone by the end, with any rows written into them. */
   droppedLater: ReadonlySet<string>;
+  /** The table an `ALTER TABLE` clause being read changes. */
+  table?: string;
 }
 
 /** A table the statement may change: the snapshot holds it, or the file itself created it. */
@@ -1320,7 +1341,10 @@ export function statementsShownBySnapshot(
    */
   judged: readonly JudgedStatement[] = []
 ): StatementProof[] {
-  const objects = objectsOf([sides.before, sides.target]);
+  const objects = {
+    ...objectsOf([sides.before, sides.target]),
+    endCollations: recordedCollations(sides.target),
+  };
   const shown = statements.map(() => false);
   const runs = mysqlRunsAt(statements, dialect, objects);
   const copies = rebuildCopyStatements(statements, dialect);
@@ -1853,7 +1877,9 @@ function alterTableShown(cursor: StatementCursor, file: FileContext): boolean {
   if (!known(name, file)) return false;
   return cursor
     .clauses()
-    .every(tokens => alterClauseShown(new StatementCursor(tokens), file));
+    .every(tokens =>
+      alterClauseShown(new StatementCursor(tokens), { ...file, table: name })
+    );
 }
 
 /** One `ALTER TABLE` clause's reader: whether what it changes is one the snapshot records. */
@@ -1937,9 +1963,10 @@ function groupsAsOne(tokens: readonly StatementToken[]): StatementToken[] {
 /**
  * MySQL's `MODIFY [COLUMN] c ...` and `CHANGE [COLUMN] a b ...`: a column's definition restated,
  * in the one shape `migrate:create` writes, which names only what the snapshot records of a
- * column: `<type> [NULL | NOT NULL] [DEFAULT <value>]`. A clause that states anything else, a
- * position (`FIRST`, `AFTER`) included, changes what no snapshot shows. What the clause leaves out
- * is asked of the live column (`restatedColumnsKeep`).
+ * column: `<type> [COLLATE <collation>] [NULL | NOT NULL] [DEFAULT <value>]`, the collation only
+ * the one the file's end records for that column (the slug's exact collation). A clause that
+ * states anything else, a position (`FIRST`, `AFTER`) included, changes what no snapshot shows.
+ * What the clause leaves out is asked of the live column (`restatedColumnsKeep`).
  */
 function restatedColumnShown(
   clause: StatementCursor,
@@ -1949,17 +1976,28 @@ function restatedColumnShown(
   const renames = clause.peek(-1) === "CHANGE";
   clause.accept("COLUMN");
   clause.acceptCondition();
-  if (clause.name() === undefined) return false;
-  if (renames && clause.name() === undefined) return false;
-  return statesOnlyWhatSnapshotRecords(groupsAsOne(clause.rest()));
+  let column = clause.name();
+  if (column === undefined) return false;
+  if (renames) {
+    column = clause.name();
+    if (column === undefined) return false;
+  }
+  const recorded = collationRecordedFor(
+    file.objects.endCollations,
+    file.table,
+    column
+  );
+  return statesOnlyWhatSnapshotRecords(groupsAsOne(clause.rest()), recorded);
 }
 
 /**
  * Whether a restated column's definition, each parenthesised group read as one token, is a type
- * followed by nothing but its nullability and its default.
+ * followed by nothing but the collation the file's end records for it (`recorded`), its
+ * nullability and its default.
  */
 function statesOnlyWhatSnapshotRecords(
-  declared: readonly StatementToken[]
+  declared: readonly StatementToken[],
+  recorded: string | undefined
 ): boolean {
   const [type, ...after] = declared;
   if (typeof type !== "string" || TYPES_BEYOND_SNAPSHOT.has(type)) return false;
@@ -1967,6 +2005,9 @@ function statesOnlyWhatSnapshotRecords(
   typeTailRead(rest);
   while (!rest.done()) {
     if (rest.accept("NOT", "NULL") || rest.accept("NULL")) continue;
+    const collation = recordedCollationRead(rest, recorded);
+    if (collation === "other") return false;
+    if (collation === "recorded") continue;
     if (!rest.accept("DEFAULT") || !defaultValueRead(rest)) return false;
   }
   return true;

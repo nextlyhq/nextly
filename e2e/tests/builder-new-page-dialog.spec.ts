@@ -210,13 +210,12 @@ test.describe("the New page dialog", () => {
     const [stored] = await storedTitled(page.request, title);
     // Made from the title alone: the URL from it, the site's header and
     // footer, and an empty page.
-    expect(stored).toMatchObject({
-      title,
-      slug,
-      status: "draft",
-      noHeaderFooter: false,
-    });
-    expect(stored?.layout ?? null).toBeNull();
+    expect(stored).toMatchObject({ title, slug, status: "draft" });
+    // Each part names nothing and is not switched off: the site's own.
+    expect(stored?.header ?? null).toBeNull();
+    expect(stored?.footer ?? null).toBeNull();
+    expect(stored?.noHeader ?? false).toBe(false);
+    expect(stored?.noFooter ?? false).toBe(false);
     expect(
       (stored?.content as { nodes?: unknown[] } | undefined)?.nodes ?? []
     ).toEqual([]);

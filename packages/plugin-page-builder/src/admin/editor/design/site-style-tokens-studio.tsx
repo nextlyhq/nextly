@@ -20,6 +20,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import {
   DESIGN_TAB_GROUPS,
+  FluidRangeLocked,
   TokensPanel,
   type DesignTab,
   type EditClasses,
@@ -42,9 +43,12 @@ import {
 import { createPortal } from "react-dom";
 
 import {
+  codeLocks,
   resolveSiteStyle,
+  siteSetting,
   tokenOverrideOf,
   tokenSaveOutcome,
+  type SiteStyleData,
 } from "../../../site-style";
 import {
   readSiteStyleRecord,
@@ -69,7 +73,33 @@ import {
 } from "../../variables-client";
 
 import { useDesignBrowse, useDesignHeaderSlot } from "./design-panel";
+import { PublishDesignChangesInHeader } from "./publish-design-changes";
 import { usedOnPage, type PageDocument } from "./used-on-page";
+
+/**
+ * Where the fluid text range comes from, as the Text tab marks it: from the
+ * one answer for every setting the code and the admin share, with what the
+ * panel shows (an edit not stored yet included) read as the admin's change.
+ * Nothing where the site's code sets no range.
+ */
+function fluidRangeFromCode(
+  code: Pick<SiteStyleData, "tokens" | "locked"> | undefined,
+  shown: SiteTokenSet | undefined
+): Pick<TokensPanelProps, "fluidRangeFromCode"> {
+  const layers = siteSetting(
+    "fluidRange",
+    code,
+    shown === undefined ? undefined : { tokens: shown }
+  );
+  if (layers.code === undefined) return {};
+  return {
+    fluidRangeFromCode: {
+      code: layers.code,
+      changed: layers.changed,
+      locked: layers.locked,
+    },
+  };
+}
 
 /**
  * The tokens studio, and the state that belongs to it rather than to the editor.
@@ -97,7 +127,7 @@ import { usedOnPage, type PageDocument } from "./used-on-page";
  */
 export function TokensStudio({
   merged,
-  supplied,
+  code,
   pending,
   classes,
   importing = {},
@@ -107,8 +137,11 @@ export function TokensStudio({
 }: {
   /** The site's tokens as the canvas compiles them: config under stored. */
   merged: SiteTokenSet | undefined;
-  /** What the site's own code supplies, which the stored tier layers over. */
-  supplied: SiteTokenSet | undefined;
+  /**
+   * The site's code tier: the tokens it supplies, which the stored tier
+   * layers over, and the settings it locks.
+   */
+  code: Pick<SiteStyleData, "tokens" | "locked"> | undefined;
   /** Whether the read is still in flight, as against having failed. */
   pending: boolean;
   /**
@@ -168,6 +201,7 @@ export function TokensStudio({
    * database on the first edit — the same fault as saving the merged set, one
    * tier further down.
    */
+  const supplied = code?.tokens;
   const baseline = resolveSiteTokens(supplied);
   const preview = useTokenPreview(baseline);
   /*
@@ -179,7 +213,7 @@ export function TokensStudio({
    */
   const editable = editableTokens(preview.underneath(merged));
   const { edits, shownNow, issue, notice, commit, commitNow, cleanUp } =
-    useTokenCommits(baseline, editable, supplied);
+    useTokenCommits(baseline, editable, code);
 
   /*
    * The set as it is at the moment an import needs it, rather than the one
@@ -214,6 +248,7 @@ export function TokensStudio({
   const studio: TokensPanelProps = {
     tokens: shown,
     supplied: baseline,
+    ...fluidRangeFromCode(code, shown),
     issue,
     ...optionalNotice(notice),
     absence: absenceOf(pending),
@@ -233,12 +268,18 @@ export function TokensStudio({
   return (
     <VariablesStudio.Provider value={studio}>
       <InHeaderSlot slot={headerSlot}>{header.controls}</InHeaderSlot>
+      {/* "Publish design changes", under the title, whichever tab is open. */}
+      <PublishDesignChangesInHeader defaults={code} />
       {/* The import preview and "What wasn't exported": dialogs over the
           editor, so they take no room above the tab. An export or import says
           what it did in a toast. */}
       {header.overlays}
       <SharedStyleToOpen.Provider value={usage.toOpen}>
-        {children}
+        {/* Every tab's Fluid editors, a text style's among them: none
+            changes a range the site's code locks. */}
+        <FluidRangeLocked.Provider value={codeLocks(code, "fluidRange")}>
+          {children}
+        </FluidRangeLocked.Provider>
       </SharedStyleToOpen.Provider>
     </VariablesStudio.Provider>
   );
@@ -410,8 +451,11 @@ function useTokenCommits(
   baseline: SiteTokenSet,
   /** The set shown before any edit: what the first edit is made from. */
   editable: SiteTokenSet | undefined,
-  /** The site's code tier, which a stored merge is shown over. */
-  supplied: SiteTokenSet | undefined
+  /**
+   * The site's code tier, which a stored merge is shown over, with the
+   * settings it locks, so a stored copy is read as the canvas reads it.
+   */
+  code: Pick<SiteStyleData, "tokens" | "locked"> | undefined
 ): {
   edits: SiteTokenSet | null;
   shownNow: () => SiteTokenSet | null;
@@ -535,14 +579,7 @@ function useTokenCommits(
             }
           : setIssue
       );
-      adoptMergedTokens(
-        result,
-        sent,
-        next,
-        supplied,
-        { latest, persisted },
-        show
-      );
+      adoptMergedTokens(result, sent, next, code, { latest, persisted }, show);
       // Said whichever edit it answers: a true conflict is never silent.
       const words = result.saved
         ? conflictWords("tokens", result.conflicts)
@@ -572,7 +609,7 @@ function useTokenCommits(
       if (latest.current !== before) return;
       // What the server holds once the route has written, as the studio
       // shows and knows it stored: not its own older copy, less what went.
-      const adopted = tokensFromStored(supplied, stored);
+      const adopted = tokensFromStored(code, stored);
       latest.current = adopted;
       persisted.current = adopted;
       show(adopted);
@@ -780,7 +817,7 @@ function adoptMergedTokens(
   result: { readonly saved: boolean; readonly stored?: unknown },
   sent: SiteTokenSet,
   next: SiteTokenSet,
-  supplied: SiteTokenSet | undefined,
+  code: Pick<SiteStyleData, "tokens" | "locked"> | undefined,
   refs: {
     readonly latest: { current: SiteTokenSet | null };
     readonly persisted: { current: SiteTokenSet | null };
@@ -791,7 +828,7 @@ function adoptMergedTokens(
   if (refs.latest.current !== next || sameStoredValue(result.stored, sent)) {
     return;
   }
-  const adopted = tokensFromStored(supplied, result.stored);
+  const adopted = tokensFromStored(code, result.stored);
   refs.latest.current = adopted;
   refs.persisted.current = adopted;
   show(adopted);
@@ -802,14 +839,13 @@ function adoptMergedTokens(
  * the document, over the site's code and the engine's defaults.
  */
 function tokensFromStored(
-  supplied: SiteTokenSet | undefined,
+  code: Pick<SiteStyleData, "tokens" | "locked"> | undefined,
   stored: unknown
 ): SiteTokenSet {
+  // The code tier whole, its locks included: a locked setting reads as the
+  // code's here as on the canvas.
   return resolveSiteTokens(
-    resolveSiteStyle(
-      supplied === undefined ? {} : { tokens: supplied },
-      readSiteStyleRecord({ tokens: stored })
-    ).tokens
+    resolveSiteStyle(code, readSiteStyleRecord({ tokens: stored })).tokens
   );
 }
 

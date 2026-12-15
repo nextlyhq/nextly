@@ -47,6 +47,7 @@ import {
   useState,
   type JSX,
   type KeyboardEvent,
+  type MemoExoticComponent,
   type MouseEvent,
   type RefObject,
 } from "react";
@@ -208,6 +209,11 @@ export function CanvasRegionFrame({
       ref={frame}
       className={CANVAS_REGION_CLASS}
       {...{ [CHROME_ATTRIBUTE]: "", [REGION_ATTRIBUTE]: region.area }}
+      // Its own words decide its direction, and the page's direction is
+      // read past it: `dir="auto"` around the content skips an element that
+      // states one, so a site header in English never sets an Urdu page
+      // left to right.
+      dir="auto"
       {...(selected ? { [REGION_SELECTED_ATTRIBUTE]: "" } : {})}
       role="button"
       aria-pressed={selected}
@@ -273,6 +279,9 @@ export function EditedRegionFrame({
     <div
       className={CANVAS_REGION_CLASS}
       {...{ [REGION_ATTRIBUTE]: area, [REGION_EDITED_ATTRIBUTE]: "" }}
+      // As a region not being edited: its own words decide its direction,
+      // never the page's.
+      dir="auto"
     >
       <RegionContent
         document={document}
@@ -302,7 +311,7 @@ function markScheme(region: HTMLElement | null): void {
 const PAGE_SCHEME_ATTRIBUTE = "data-nx-page-scheme";
 
 /** What a region's content is drawn from. */
-interface RegionContentProps {
+export interface RegionContentProps {
   document: BlockDocument;
   definitions: DefinitionsById | undefined;
   rendered: Omit<PageRendererProps, "document" | "siteStyles"> | undefined;
@@ -315,7 +324,9 @@ interface RegionContentProps {
  * The region's own document, drawn with the canvas's inputs, and drawn again
  * only when one of them changes (`sameRegionDraw`).
  */
-const RegionContent = memo(function RegionContent({
+export const RegionContent: MemoExoticComponent<
+  (props: RegionContentProps) => JSX.Element
+> = memo(function RegionContent({
   document,
   definitions,
   rendered,
@@ -604,6 +615,8 @@ export function EmptyRegionBand({
     <div
       className="nx-canvas-region-empty"
       {...{ [CHROME_ATTRIBUTE]: "", [EMPTY_REGION_ATTRIBUTE]: area }}
+      // The editor's words, which never decide the page's direction.
+      dir="auto"
       role="group"
       aria-label={area === "header" ? "Site header" : "Site footer"}
       // A press here is the band's, never a selection on the canvas.

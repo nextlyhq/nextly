@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 /**
  * Page settings: one row of tabs (General, Fields, the place's tabs in their
- * order) with "Site settings ▸" apart for a role that may manage the site;
+ * order), with no way into the site's settings, which the gear opens;
  * General's title and address, header & footer and sharing; Fields through
  * the form's renderer, with another builder field as a line; the line every
  * tab ends with and "Open in the content editor"; read-only said once; "Show me" opening
- * the field's tab; Enter and Escape that stay with the field. Then Site
- * settings in its own dialog: live at once, and asking before a draft goes.
+ * the field's tab; Enter and Escape that stay with the field. Then the
+ * site's Settings as the builder draws it, asking before a draft goes.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -108,6 +108,16 @@ const navigateTo = vi.fn();
 // The Homepage setting reads its own routes; it is tested on its own.
 vi.mock("../site-settings/settings-homepage", () => ({
   HomepageSetting: () => null,
+}));
+// Settings' General tab reads its own routes; it is tested on its own.
+vi.mock("../../settings/general-tab", () => ({ GeneralTab: () => null }));
+// Settings' Fonts tab reads the site's style; it is tested on its own.
+vi.mock("../../fonts/fonts-tab", () => ({ SiteFontsTab: () => null }));
+// Nobody here may change the site's design, so its Fonts tab stays out of
+// these tests: who sees which tab is tested with the tabs themselves.
+vi.mock("@nextlyhq/plugin-sdk/client", async importOriginal => ({
+  ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk/client")>()),
+  useCan: () => false,
 }));
 
 /** The site's homepage, as every surface reads it. */
@@ -315,6 +325,8 @@ import {
   type SettingsTabRequest,
 } from "./settings-tab-request";
 const { SettingsDialog } = await import("./settings-dialog");
+const { SiteSettingsDialog } = await import("../site-settings/settings-site");
+const { usePluginRoute } = await import("@nextlyhq/plugin-sdk/admin");
 const { HeaderFooterMenu } = await import("./settings-general");
 
 // What Radix's Select reaches for and jsdom lacks.
@@ -406,12 +418,6 @@ function show({
           place={place}
           share={{ title: "Who we are", description: "We build tools." }}
           address={address}
-          breakpoints={{
-            value: { viewport: [], container: [] },
-            onSave: vi.fn(),
-            status: "ready",
-            refresh: vi.fn(),
-          }}
           openAsForm={openAsForm}
         />
       </form>
@@ -523,7 +529,7 @@ describe("Page settings", () => {
     // Found once it is drawn: the Code tab is fetched when first opened.
     expect(
       await screen.findByText(
-        "Code added to this page only. Site-wide code lives in Site settings."
+        "Code added to this page only. Site-wide code is in Settings › Code."
       )
     ).toBeTruthy();
     expect(screen.queryByText(/This page adds its own code/)).toBeNull();
@@ -559,7 +565,7 @@ describe("Page settings", () => {
     ).toBe(CSS);
     expect(
       screen.getByText(
-        "CSS for this page only. Site-wide CSS lives in Site settings."
+        "CSS for this page only. Site-wide CSS is in Settings › Code."
       )
     ).toBeTruthy();
     cleanup();
@@ -591,18 +597,12 @@ describe("Page settings", () => {
     expect(tabNames()).toContain("Code");
   });
 
-  it("offers Site settings apart from the tabs, only to a role that may manage the site", () => {
+  it("offers no way into the site's settings, which the builder's gear opens", () => {
     show();
-    const site = screen.getByRole("button", { name: "Site settings" });
+    expect(screen.queryByRole("button", { name: "Site settings" })).toBeNull();
     expect(
       within(screen.getByRole("tablist")).queryByText("Site settings")
     ).toBeNull();
-    expect(order(screen.getByRole("tablist"), site)).toBe(true);
-    cleanup();
-
-    siteRead = { ...MANAGER, mayManageSite: false, layouts: [] };
-    show();
-    expect(screen.queryByRole("button", { name: "Site settings" })).toBeNull();
   });
 
   it("ends every tab with the line saying it saves with the page, and Open in the content editor", async () => {
@@ -707,7 +707,7 @@ describe("Page settings", () => {
       const read = [
         screen.getByRole("textbox", { name: "Title" }),
         screen.getByRole("group", { name: "Address" }),
-        screen.getByText("This is your homepage. /about redirects here."),
+        screen.getByText("/about redirects here."),
         screen.getByRole("group", { name: "Own address" }),
         screen.getByText("Kept for when another page is the homepage."),
       ];
@@ -1064,12 +1064,6 @@ describe("the page's saved address", () => {
         fieldName="layout"
         share={{ title: "About" }}
         address={shown}
-        breakpoints={{
-          value: { viewport: [], container: [] },
-          onSave: vi.fn(),
-          status: "ready",
-          refresh: vi.fn(),
-        }}
       />
     );
     const { rerender } = render(element());
@@ -1082,256 +1076,7 @@ describe("the page's saved address", () => {
   });
 });
 
-/** Opens Site settings from Page settings, as its button does. */
-async function openSite(): Promise<HTMLElement> {
-  await userEvent.click(screen.getByRole("button", { name: "Site settings" }));
-  return screen.findByRole("dialog", { name: "Site settings" });
-}
-
-describe("Site settings", () => {
-  it("opens in its own dialog, saying it applies to the live site at once", async () => {
-    show();
-    const site = await openSite();
-    expect(
-      within(site).getByText("Changes here apply to the live site immediately.")
-    ).toBeTruthy();
-    // Its own words: the page's line is Page settings'.
-    expect(
-      within(site).queryByText("Saved with the page when you Save or Publish.")
-    ).toBeNull();
-  });
-
-  it("never lets Enter in a site field submit the page, but lets an IME accept", async () => {
-    show();
-    await openSite();
-    const input = screen.getByLabelText("Breakpoint name");
-    const enter = new KeyboardEvent("keydown", {
-      key: "Enter",
-      bubbles: true,
-      cancelable: true,
-    });
-    input.dispatchEvent(enter);
-    expect(enter.defaultPrevented).toBe(true);
-    const composing = new KeyboardEvent("keydown", {
-      key: "Enter",
-      bubbles: true,
-      cancelable: true,
-      isComposing: true,
-    });
-    input.dispatchEvent(composing);
-    expect(composing.defaultPrevented).toBe(false);
-  });
-
-  it("asks before closing over a breakpoint edit, and keeps editing on Keep editing", async () => {
-    const { onOpenChange } = show();
-    await openSite();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Edit screen sizes" })
-    );
-    fireEvent.keyDown(document.activeElement ?? document.body, {
-      key: "Escape",
-    });
-
-    const ask = await screen.findByRole("alertdialog");
-    expect(ask.textContent).toContain("Discard your screen size changes?");
-    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
-    expect(screen.getByRole("dialog", { name: "Site settings" })).toBeTruthy();
-    expect(onOpenChange).not.toHaveBeenCalled();
-  });
-
-  it("closes on Discard, back to Page settings", async () => {
-    const { onOpenChange } = show();
-    await openSite();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Edit screen sizes" })
-    );
-    fireEvent.keyDown(document.activeElement ?? document.body, {
-      key: "Escape",
-    });
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Discard" })
-    );
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull()
-    );
-    expect(onOpenChange).not.toHaveBeenCalled();
-    expect(
-      screen.getByRole("dialog", { name: "Page settings · Pricing" })
-    ).toBeTruthy();
-  });
-
-  it("asks before closing over unsaved code, naming a breakpoint draft kept under it too", async () => {
-    show();
-    await openSite();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Edit screen sizes" })
-    );
-    // The code opens over the breakpoint draft, which stays.
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Add code" })
-    );
-    fireEvent.change(screen.getByRole("textbox", { name: "Head" }), {
-      target: { value: "<script>a()</script>" },
-    });
-    fireEvent.keyDown(document.activeElement ?? document.body, {
-      key: "Escape",
-    });
-    const ask = await screen.findByRole("alertdialog");
-    expect(ask.textContent).toContain(
-      "Discard your screen size and code changes?"
-    );
-  });
-
-  it("names the site default, and points to the Header & footer list to change it", async () => {
-    show();
-    await openSite();
-    const line = screen.getByRole("region", {
-      name: "Site default header & footer",
-    });
-    expect(line.textContent).toContain("Site default header & footer: Main");
-    const change = within(line).getByRole("link", {
-      name: /^Change in Pages ▸ Header & footer\s*\(opens in a new tab\)$/,
-    });
-    expect(change.getAttribute("href")).toBe("/admin/collections/site_layouts");
-    expect(change.getAttribute("target")).toBe("_blank");
-  });
-
-  // `--nx-primary` is a fill a site's brand may set to any colour. As the
-  // words of a link, the e2e suite's indigo read 4.35:1 on the light page and
-  // 4.19:1 on the dark one, under AA's 4.5:1 for small text. Both forms of
-  // the line's way to the sets read in the text colour, underlined.
-  it("draws Change in Pages in a colour that reads on any surface, in light and dark, under an indigo brand", async () => {
-    show();
-    await openSite();
-    const link = within(
-      screen.getByRole("region", { name: "Site default header & footer" })
-    ).getByRole("link", { name: /^Change in Pages/ });
-    cleanup();
-
-    render(
-      <ManageSetsContext.Provider value={vi.fn()}>
-        <SettingsDialog
-          open
-          onOpenChange={vi.fn()}
-          returnFocus={() => null}
-          kind="page"
-          pageTitle="Pricing"
-          fieldName="layout"
-          place={null}
-          share={{ title: "Who we are", description: "We build tools." }}
-          address={null}
-          breakpoints={{
-            value: { viewport: [], container: [] },
-            onSave: vi.fn(),
-            status: "ready",
-            refresh: vi.fn(),
-          }}
-        />
-      </ManageSetsContext.Provider>
-    );
-    await openSite();
-    const button = within(
-      screen.getByRole("region", { name: "Site default header & footer" })
-    ).getByRole("button", { name: "Change in Pages ▸ Header & footer" });
-
-    for (const way of [link, button]) {
-      const classes = (way.getAttribute("class") ?? "").split(/\s+/);
-      const lowest = lowestRatioUnderIndigo(classes);
-      expect(
-        lowest.ratio,
-        `${way.tagName} ${lowest.ink} reads ${lowest.ratio.toFixed(2)}:1 on ${lowest.where}`
-      ).toBeGreaterThanOrEqual(4.5);
-      // Underlined at rest: by the class, or by the editor rule it names.
-      expect(
-        classes.includes("underline") ||
-          editorRules(classes).some(body =>
-            /text-decoration-line:\s*underline/.test(body)
-          )
-      ).toBe(true);
-    }
-  });
-
-  it("opens the builder's own list of sets from the site default line, inside the builder", async () => {
-    const openSets = vi.fn();
-    const onOpenChange = vi.fn();
-    render(
-      <ManageSetsContext.Provider value={openSets}>
-        <SettingsDialog
-          open
-          onOpenChange={onOpenChange}
-          returnFocus={() => null}
-          kind="page"
-          pageTitle="Pricing"
-          fieldName="layout"
-          place={null}
-          share={{ title: "Who we are", description: "We build tools." }}
-          address={null}
-          breakpoints={{
-            value: { viewport: [], container: [] },
-            onSave: vi.fn(),
-            status: "ready",
-            refresh: vi.fn(),
-          }}
-        />
-      </ManageSetsContext.Provider>
-    );
-    await openSite();
-    const line = screen.getByRole("region", {
-      name: "Site default header & footer",
-    });
-    expect(within(line).queryByRole("link")).toBeNull();
-    await userEvent.click(
-      within(line).getByRole("button", {
-        name: "Change in Pages ▸ Header & footer",
-      })
-    );
-    // Both dialogs give way to the Pages panel.
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(openSets).toHaveBeenCalledTimes(1);
-  });
-
-  it("asks before leaving a breakpoint edit for the Pages panel, and leaves only on discard", async () => {
-    const openSets = vi.fn();
-    const onOpenChange = vi.fn();
-    render(
-      <ManageSetsContext.Provider value={openSets}>
-        <SettingsDialog
-          open
-          onOpenChange={onOpenChange}
-          returnFocus={() => null}
-          kind="page"
-          pageTitle="Pricing"
-          fieldName="layout"
-          place={null}
-          share={{ title: "Who we are", description: "We build tools." }}
-          address={null}
-          breakpoints={{
-            value: { viewport: [], container: [] },
-            onSave: vi.fn(),
-            status: "ready",
-            refresh: vi.fn(),
-          }}
-        />
-      </ManageSetsContext.Provider>
-    );
-    await openSite();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Edit screen sizes" })
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Change in Pages ▸ Header & footer" })
-    );
-    const ask = await screen.findByRole("alertdialog");
-    expect(ask.textContent).toContain("Discard your screen size changes?");
-    expect(openSets).not.toHaveBeenCalled();
-    expect(onOpenChange).not.toHaveBeenCalled();
-    await userEvent.click(
-      within(ask).getByRole("button", { name: /^Discard/ })
-    );
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(openSets).toHaveBeenCalledTimes(1);
-  });
-
+describe("leaving Page settings for the Pages panel", () => {
   it("closes Page settings for the Pages panel from the header & footer menu", () => {
     const openSets = vi.fn();
     let leave: (() => void) | null = null;
@@ -1352,12 +1097,6 @@ describe("Site settings", () => {
           headerFooter={<Menu />}
           place={null}
           share={{ title: "Who we are" }}
-          breakpoints={{
-            value: { viewport: [], container: [] },
-            onSave: vi.fn(),
-            status: "ready",
-            refresh: vi.fn(),
-          }}
         />
       </ManageSetsContext.Provider>
     );
@@ -1365,20 +1104,129 @@ describe("Site settings", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(openSets).toHaveBeenCalledTimes(1);
   });
+});
 
-  it("says when the site has no default", async () => {
-    siteRead = { ...MANAGER, defaultLayout: null, layouts: [] };
-    show();
-    await openSite();
+/** The site's Settings, as the builder's gear opens it, on Screen sizes. */
+function showSite(): { onOpenChange: ReturnType<typeof vi.fn> } {
+  const onOpenChange = vi.fn();
+  function Host(): ReactElement {
+    const site = usePluginRoute<SiteSettingsRead>({
+      plugin: "@nextlyhq/plugin-page-builder",
+      path: "/site/settings",
+    });
+    return (
+      <SiteSettingsDialog
+        open
+        onOpenChange={onOpenChange}
+        site={site}
+        breakpoints={{
+          value: { viewport: [], container: [] },
+          onSave: vi.fn(),
+          status: "ready",
+          refresh: vi.fn(),
+        }}
+        initialTab="screenSizes"
+      />
+    );
+  }
+  const element = (): ReactElement => <Host />;
+  const { rerender } = render(element());
+  reshow = () => rerender(element());
+  return { onOpenChange };
+}
+
+describe("the site's Settings in the builder", () => {
+  it("says its changes reach the live site once saved, not with the page", () => {
+    showSite();
+    const site = screen.getByRole("dialog", { name: "Settings" });
     expect(
-      screen.getByRole("region", { name: "Site default header & footer" })
-        .textContent
-    ).toContain("Site default header & footer: none set");
+      within(site).getByText(
+        "Settings for the whole site. Changes apply to the live site when you save them."
+      )
+    ).toBeTruthy();
+    // Its own words: the page's line is Page settings'.
+    expect(
+      within(site).queryByText("Saved with the page when you Save or Publish.")
+    ).toBeNull();
+  });
+
+  it("never lets Enter in a site field submit the page, but lets an IME accept", async () => {
+    showSite();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit screen sizes" })
+    );
+    const input = screen.getByLabelText("Breakpoint name");
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    input.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    const composing = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+      isComposing: true,
+    });
+    input.dispatchEvent(composing);
+    expect(composing.defaultPrevented).toBe(false);
+  });
+
+  it("asks before closing over a breakpoint edit, and keeps editing on Keep editing", async () => {
+    const { onOpenChange } = showSite();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit screen sizes" })
+    );
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+
+    const ask = await screen.findByRole("alertdialog");
+    expect(ask.textContent).toContain("Discard your screen size changes?");
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("closes on Discard", async () => {
+    const { onOpenChange } = showSite();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit screen sizes" })
+    );
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard" })
+    );
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("asks before closing over unsaved code, naming a breakpoint draft kept under it too", async () => {
+    showSite();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit screen sizes" })
+    );
+    // The code is on its own tab; the breakpoint draft stays on its tab.
+    await userEvent.click(screen.getByRole("tab", { name: "Code" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add code" })
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Head" }), {
+      target: { value: "<script>a()</script>" },
+    });
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    const ask = await screen.findByRole("alertdialog");
+    expect(ask.textContent).toContain(
+      "Discard your screen size and code changes?"
+    );
   });
 
   it("does not close while a breakpoint save is in flight", async () => {
-    show();
-    await openSite();
+    const { onOpenChange } = showSite();
     await userEvent.click(
       screen.getByRole("button", { name: "Edit screen sizes" })
     );
@@ -1387,14 +1235,13 @@ describe("Site settings", () => {
       key: "Escape",
     });
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(screen.getByRole("dialog", { name: "Site settings" })).toBeTruthy();
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
-  it("says the site's settings could not load, with Retry, rather than hiding the way in", async () => {
+  it("says the site's settings could not load, with Retry", async () => {
     siteRead = undefined;
     siteError = new Error("Network down");
-    show();
-    await openSite();
+    showSite();
     expect(
       screen.getByText("The site's settings could not be loaded.")
     ).toBeTruthy();
@@ -1402,12 +1249,11 @@ describe("Site settings", () => {
     expect(refetch).toHaveBeenCalled();
   });
 
-  it("holds the breakpoints back while a reopened read is refreshing", async () => {
+  it("holds the breakpoints back while a reopened read is refreshing", () => {
     // A cached read shows at once on reopen; editing it as a draft before the
     // refresh lands would save over a newer set.
     siteFetching = true;
-    show();
-    await openSite();
+    showSite();
     expect(screen.getByLabelText("Breakpoints status").textContent).toBe(
       "loading"
     );
@@ -1418,285 +1264,15 @@ describe("Site settings", () => {
     );
   });
 
-  it("closes with Page settings, and stays closed when Page settings opens again", async () => {
-    const element = (isOpen: boolean): ReactElement => (
-      <SettingsDialog
-        open={isOpen}
-        onOpenChange={vi.fn()}
-        returnFocus={() => null}
-        kind="page"
-        pageTitle="Pricing"
-        fieldName="layout"
-        place={PAGE_PLACE}
-        share={{ title: "Who we are" }}
-        breakpoints={{
-          value: { viewport: [], container: [] },
-          onSave: vi.fn(),
-          status: "ready",
-          refresh: vi.fn(),
-        }}
-      />
-    );
-    const view = render(element(true));
-    await openSite();
-    // The editor gives way to its narrow-window notice: Page settings closes.
-    view.rerender(element(false));
-    view.rerender(element(true));
-    expect(
-      screen.getByRole("dialog", { name: "Page settings · Pricing" })
-    ).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull();
-  });
-
-  /** A request whose Site settings was asked for, once, as the editor's. */
-  function siteAsked(): SettingsTabRequest & {
-    takeSite: ReturnType<typeof vi.fn>;
-  } {
-    let asked = true;
-    return {
-      ask: vi.fn(),
-      take: () => undefined,
-      askSite: vi.fn(),
-      takeSite: vi.fn(() => {
-        const was = asked;
-        asked = false;
-        return was;
-      }),
-      closed: 0,
-      noteClosed: vi.fn(),
-    };
-  }
-
-  it("opens over Page settings when the editor asked for it, for a role that may manage the site", async () => {
-    show({ request: siteAsked() });
-    expect(
-      await screen.findByRole("dialog", { name: "Site settings" })
-    ).toBeTruthy();
-    // Over Page settings, which closing it goes back to.
-    expect(document.querySelector("[data-page-settings]")).not.toBeNull();
-  });
-
-  it("stays shut when asked for by a role that may not manage the site, and forgets the ask", async () => {
+  it("tells someone who may not manage the site so, and offers nothing to change", () => {
     siteRead = { ...MANAGER, mayManageSite: false, layouts: [] };
-    const request = siteAsked();
-    show({ request });
-    await waitFor(() => expect(request.takeSite).toHaveBeenCalled());
-    expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull();
-    // Taken, so the permission coming back later opens nothing by itself.
-    siteRead = MANAGER;
-    reshow();
-    expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull();
-  });
-
-  it("waits for the read before it opens, and opens nothing it wasn't asked for", async () => {
-    siteRead = undefined;
-    const request = siteAsked();
-    show({ request });
-    expect(request.takeSite).not.toHaveBeenCalled();
-    siteRead = MANAGER;
-    reshow();
+    showSite();
+    const site = screen.getByRole("dialog", { name: "Settings" });
     expect(
-      await screen.findByRole("dialog", { name: "Site settings" })
+      within(site).getByText(
+        "Only people who manage the site can change its settings."
+      )
     ).toBeTruthy();
-
-    cleanup();
-    show({ request: { ...siteAsked(), takeSite: vi.fn(() => false) } });
-    expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull();
-  });
-
-  it("ends the ask when Page settings closes before the read answers", async () => {
-    siteRead = undefined;
-    const request = siteAsked();
-    const { close, reopen } = show({ request });
-    expect(request.takeSite).not.toHaveBeenCalled();
-    close();
-    await waitFor(() => expect(request.takeSite).toHaveBeenCalledTimes(1));
-    // Opened again some other way, with the read answering: no Site settings.
-    siteRead = MANAGER;
-    reopen();
-    await new Promise(settle => setTimeout(settle, 20));
-    expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull();
-  });
-
-  it("ends the ask when Page settings goes away while open, before the read answers", async () => {
-    siteRead = undefined;
-    const request = siteAsked();
-    const { unmount } = show({ request });
-    unmount();
-    await waitFor(() => expect(request.takeSite).toHaveBeenCalledTimes(1));
-    expect(request.takeSite.mock.results[0]?.value).toBe(true);
-  });
-
-  it("keeps the ask through React's development replay of a mount, and opens once the read answers", async () => {
-    siteRead = undefined;
-    // The editor's own request, asked for Site settings as the command
-    // search asks, under StrictMode, which runs each effect's clean-up and
-    // the effect again on mount.
-    function Editor(): ReactElement {
-      const [open, setOpen] = useState(false);
-      const request = useSettingsTabRequestState(() => setOpen(true));
-      const asked = useRef(false);
-      useEffect(() => {
-        if (asked.current) return;
-        asked.current = true;
-        request.askSite();
-      }, [request]);
-      // Drawn afresh for each opening, as the editor draws Page settings.
-      return (
-        <SettingsTabRequestContext.Provider value={request}>
-          {open ? (
-            <SettingsDialog
-              open
-              onOpenChange={setOpen}
-              returnFocus={() => null}
-              kind="page"
-              pageTitle="Pricing"
-              fieldName="layout"
-              share={{ title: "Who we are" }}
-              breakpoints={{
-                value: { viewport: [], container: [] },
-                onSave: vi.fn(),
-                status: "ready",
-                refresh: vi.fn(),
-              }}
-            />
-          ) : null}
-        </SettingsTabRequestContext.Provider>
-      );
-    }
-    const { rerender } = render(
-      <StrictMode>
-        <Editor />
-      </StrictMode>
-    );
-    await screen.findByRole("dialog", { name: "Page settings · Pricing" });
-    await new Promise(settle => setTimeout(settle, 20));
-    // The site's settings read answers: this author may change them.
-    siteRead = MANAGER;
-    rerender(
-      <StrictMode>
-        <Editor />
-      </StrictMode>
-    );
-    expect(
-      await screen.findByRole("dialog", { name: "Site settings" })
-    ).toBeTruthy();
-  });
-
-  it("closes, and its way in goes, when the permission goes away", async () => {
-    siteRead = undefined;
-    siteError = new Error("Network down");
-    show();
-    await openSite();
-    // The retry answers: not this caller's to manage.
-    siteRead = { ...MANAGER, mayManageSite: false, layouts: [] };
-    siteError = null;
-    reshow();
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Site settings" })).toBeNull()
-    );
-    expect(screen.queryByRole("button", { name: "Site settings" })).toBeNull();
+    expect(within(site).queryByRole("tab")).toBeNull();
   });
 });
-
-/**
- * The lowest contrast the colour of the element's `text-<token>` class
- * reaches on the page, a card and a popover, in light and dark, with the
- * admin's theme branded the way its server stylesheet brands it for the e2e
- * suite's indigo `#6366f1`. jsdom computes no stylesheet, so the colours are
- * resolved from the theme file.
- */
-/**
- * The theme colour an editor class's rule paints its words in, as
- * `text-<token>`: its `color` names a builder token, which the builder's
- * sheet declares from the admin token of that name.
- */
-function sheetInk(here: string, classes: string[]): string | undefined {
-  const builder = readFileSync(
-    resolve(here, "../../../../../builder/src/styles/base.css"),
-    "utf8"
-  );
-  for (const body of editorRules(classes)) {
-    const named = /(?:^|[\s;])color:\s*var\((--nx-builder-[\w-]+)\)/.exec(
-      body
-    )?.[1];
-    if (named === undefined) continue;
-    const admin = new RegExp(`${named}:\\s*var\\(--nx-([\\w-]+)\\)`).exec(
-      builder
-    )?.[1];
-    if (admin !== undefined) return `text-${admin}`;
-  }
-  return undefined;
-}
-
-/** The declarations the editor's stylesheet gives these editor classes. */
-function editorRules(classes: readonly string[]): string[] {
-  const sheets = resolve(
-    dirname(fileURLToPath(import.meta.url)),
-    "../../../styles/editor"
-  );
-  const rules = readdirSync(sheets)
-    .filter(file => file.endsWith(".css"))
-    .map(file => readFileSync(resolve(sheets, file), "utf8"))
-    .join("\n");
-  return classes
-    .filter(name => name.startsWith("nx-pb-"))
-    .flatMap(name =>
-      [
-        ...rules.matchAll(
-          new RegExp(
-            `\\.${name.replace(/[^\w-]/g, "\\$&")}\\s*\\{([^}]*)\\}`,
-            "g"
-          )
-        ),
-      ].map(([, body]) => body ?? "")
-    );
-}
-
-function lowestRatioUnderIndigo(classes: string[]): {
-  ink: string;
-  ratio: number;
-  where: string;
-} {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const css = readFileSync(
-    resolve(here, "../../../../../ui/src/styles/theme.css"),
-    "utf8"
-  );
-  const theme = parseThemeTokens(css);
-  const scale = parseThemeScale(css);
-  // The class that paints the words: `text-sm` sizes them, so only a class
-  // naming a theme colour counts. An editor class paints them from the
-  // editor's stylesheet instead, through the builder token it names.
-  const ink =
-    classes.find(name => scale.has(`--color-${name.replace(/^text-/, "")}`)) ??
-    sheetInk(here, classes);
-  if (ink === undefined) throw new Error("no text color class");
-  const token = ink.replace(/^text-/, "");
-  const brand = [
-    ...(getBrandingCss({ colors: { primary: "#6366f1" } }) ?? "").matchAll(
-      /(--nx-[\w-]+)\s*:\s*([^;]+);/g
-    ),
-  ].map(([, name, value]): [string, string] => [
-    name ?? "",
-    (value ?? "").trim(),
-  ]);
-  const measured = (["light", "dark"] as const).flatMap(mode => {
-    const ctx = { tokens: new Map([...theme[mode], ...brand]), scale };
-    return ["background", "card", "popover"].map(surface => {
-      const ground = resolveColor(`var(--color-${surface})`, ctx);
-      const ink = compositeOver(
-        resolveColor(`var(--color-${token})`, ctx),
-        ground
-      );
-      return {
-        ratio: contrastRatio(ink, ground),
-        where: `${mode} ${surface}`,
-      };
-    });
-  });
-  measured.sort((a, b) => a.ratio - b.ratio);
-  const [lowest] = measured;
-  if (!lowest) throw new Error("nothing measured");
-  return { ink, ...lowest };
-}

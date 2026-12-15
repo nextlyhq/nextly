@@ -30,8 +30,10 @@ import {
   type PartsSite,
   type PublishedSet,
   type SetParts,
+  type StoredPageParts as EngineStoredParts,
 } from "@nextlyhq/blocks-engine";
 
+import { keptPartChoice } from "../default-layout/carry-over-rule";
 import type { AreaComponent } from "../layout-area-contract";
 import type { LayoutChoicesResponse } from "../layout-choices-contract";
 
@@ -167,6 +169,16 @@ function partsSiteOf(choices: LayoutChoicesResponse): PartsSite {
   };
 }
 
+/** The page's own part choices, as the engine reads them. */
+function storedPartsOf(stored: StoredPageParts): EngineStoredParts {
+  return {
+    header: idOf(stored.header),
+    noHeader: stored.noHeader,
+    footer: idOf(stored.footer),
+    noFooter: stored.noFooter,
+  };
+}
+
 /** Each part of the page: what it asks for, and what it is drawn from. */
 export function drawnParts(
   stored: StoredPageParts,
@@ -174,12 +186,7 @@ export function drawnParts(
 ): Record<PagePart, DrawnPart> {
   const site = partsSiteOf(choices);
   const asked = pagePartChoices(
-    {
-      header: idOf(stored.header),
-      noHeader: stored.noHeader,
-      footer: idOf(stored.footer),
-      noFooter: stored.noFooter,
-    },
+    storedPartsOf(stored),
     setPartsOf(stored, choices)
   );
   const drawn = (part: PagePart): DrawnPart => ({
@@ -379,53 +386,25 @@ export interface PartsWrite {
   readonly noFooter: boolean;
 }
 
-/** The part's own stored choice, as a row value, or null for none of its own. */
-function ownValueOf(part: PagePart, stored: StoredPageParts): string | null {
-  if (part === "header" ? stored.noHeader : stored.noFooter) return PART_NONE;
-  const id = idOf(part === "header" ? stored.header : stored.footer);
-  return id === null ? null : partValue(id);
-}
-
-/** Whether a set's part and the site's default for it draw the same. */
-function sameAsDefault(
-  part: PagePart,
-  fromSet: PartChoice,
-  site: PartsSite
-): boolean {
-  const def = resolvePagePart({ kind: "default" }, part, site);
-  // Only a site that chose None draws none on purpose: a default not set, or
-  // not published, may draw one later, which the set's empty part would not.
-  if (fromSet.kind === "none") {
-    return def.kind === "none" && def.reason === "default-none";
-  }
-  return (
-    fromSet.kind === "component" &&
-    def.kind === "component" &&
-    def.id === fromSet.id
-  );
-}
-
 /**
  * What the other part keeps when a row moves the page off its set or its
- * switch: None for the switch; for a set, its part when it differs from the
- * site's default, else the site's default.
+ * switch: the shared rule a carry-over of every set uses too
+ * (`keptPartChoice`), so a page moved here and a page moved by the
+ * carry-over store the same choices.
  */
 function keptValueOf(
   part: PagePart,
   stored: StoredPageParts,
   choices: LayoutChoicesResponse
 ): string {
-  const own = ownValueOf(part, stored);
-  if (own !== null) return own;
-  // The switch drew neither part: the part not chosen stays None, whatever
-  // the site's default draws there now or later.
-  if (stored.noHeaderFooter) return PART_NONE;
-  const { choice } = drawnParts(stored, choices)[part];
-  if (choice.kind === "default") return PART_SITE_DEFAULT;
-  if (sameAsDefault(part, choice, partsSiteOf(choices))) {
-    return PART_SITE_DEFAULT;
-  }
-  return valueOf(choice);
+  return valueOf(
+    keptPartChoice(
+      part,
+      storedPartsOf(stored),
+      setPartsOf(stored, choices),
+      partsSiteOf(choices)
+    )
+  );
 }
 
 /**

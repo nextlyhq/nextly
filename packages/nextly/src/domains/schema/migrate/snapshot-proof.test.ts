@@ -885,6 +885,76 @@ describe("a MySQL column restated by MODIFY or CHANGE", () => {
     }
   });
 
+  it("is shown and proven where it names the collation the file's end records for the column, and kept from no other", async () => {
+    // A slug moved to the exact collation, which the snapshot records, by a database a
+    // development start already brought to the file's end.
+    const exact = {
+      before: { tables: [posts("title", "slug")] },
+      target: {
+        tables: [
+          {
+            ...posts("title"),
+            columns: [
+              ...posts("title").columns,
+              {
+                name: "slug",
+                type: "varchar(255)",
+                nullable: true,
+                collation: "utf8mb4_0900_bin",
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const moved =
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin";
+    expect(statementsShownBySnapshot([moved], "mysql", exact)[0].status).toBe(
+      "shown"
+    );
+    // The column holds that collation: the statement puts back nothing it does not state.
+    expect(
+      await statusesAgainst(
+        [moved],
+        "mysql",
+        liveWith({ settings: ["COLLATE utf8mb4_0900_bin"] }),
+        exact
+      )
+    ).toEqual(["shown"]);
+    // It holds another collation than the one the statement names: that one is reset.
+    expect(
+      await statusesAgainst(
+        [moved],
+        "mysql",
+        liveWith({ settings: ["COLLATE utf8mb4_nopad_bin"] }),
+        exact
+      )
+    ).toEqual(["keeps"]);
+    // It holds that collation and a comment the statement would take off: not proven.
+    expect(
+      await statusesAgainst(
+        [moved],
+        "mysql",
+        liveWith({ settings: ["COLLATE utf8mb4_0900_bin", "COMMENT"] }),
+        exact
+      )
+    ).toEqual(["keeps"]);
+    // A collation the file's end does not record for the column is not shown, nor one on a
+    // column it records none for.
+    for (const statement of [
+      // The recorded collation beside a character set the snapshot does not record.
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin",
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin CHARACTER SET utf8mb4",
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_bin",
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `title` text COLLATE utf8mb4_0900_bin",
+    ]) {
+      expect(
+        statementsShownBySnapshot([statement], "mysql", exact)[0].status,
+        statement
+      ).toBe("unshown");
+    }
+  });
+
   it("names such a statement and its reason in the refusal", async () => {
     const proofs = await proveStatements({
       statements: [MODIFY],

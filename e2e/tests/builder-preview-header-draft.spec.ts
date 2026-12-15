@@ -7,9 +7,9 @@
  *
  * A preview link changed by one character shows no draft header at all.
  *
- * Seeded through the admin API: a header and a footer component, a published
- * set made the site's default, and a page of its own per test. The site's
- * previous default is put back afterwards.
+ * Seeded through the admin API: a header and a footer component, made the
+ * site's default header and footer, and a page of its own per test. The
+ * site's previous default header and footer are put back afterwards.
  *
  * @module tests/builder-preview-header-draft.spec
  */
@@ -24,6 +24,15 @@ import {
 import { block, canvasRoot, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import { replaceWords } from "./support/rich-field";
+import {
+  component as sitePart,
+  partComponent,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "./support/site-parts";
+import { storedWords } from "./support/stored-page";
 import { test } from "./support/test";
 
 test.describe.configure({
@@ -33,7 +42,6 @@ test.describe.configure({
 });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const COMPONENTS = `${API}/collections/components/entries`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 const BRAND = `Harbour ${STAMP}`;
@@ -42,7 +50,7 @@ const BAR = /^Editing the site header · changes show on (at least )?\d+ pages?/
 
 interface Seeded {
   header: string;
-  previousDefault: string | null;
+  previousDefault: SiteParts;
 }
 
 let seeded: Seeded | undefined;
@@ -70,37 +78,18 @@ const heading = (id: string, text: string) => ({
   props: { text, level: "h2" },
 });
 
-async function component(
+function component(
   api: APIRequestContext,
   slug: string,
   area: "header" | "footer",
   nodes: readonly object[]
 ): Promise<string> {
-  return idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: slug,
-        slug: `${slug}-${STAMP}`,
-        area,
-        content: { formatVersion: 1, kind: "component", nodes },
-        status: "published",
-      },
-    }),
-    `creating ${slug}`
-  );
-}
-
-async function makeDefault(page: Page, id: string): Promise<void> {
-  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
-    token: string;
-  };
-  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
-    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data: {},
+  return partComponent(api, {
+    title: slug,
+    slug: `${slug}-${STAMP}`,
+    area,
+    nodes,
   });
-  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
-    true
-  );
 }
 
 /** The site's address, which a preview link is built on. */
@@ -115,9 +104,7 @@ async function seed(page: Page): Promise<Seeded> {
   if (seeded !== undefined) return seeded;
   await gotoAdmin(page, "/");
   const api = page.request;
-  const choices = (await (
-    await api.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as { meta: { defaultLayout: string | null } };
+  const previousDefault = await readSiteParts(api);
   const header = await component(api, "preview-header", "header", [
     heading("brand", BRAND),
     {
@@ -130,22 +117,11 @@ async function seed(page: Page): Promise<Seeded> {
   const footer = await component(api, "preview-footer", "footer", [
     heading("legal", `Quay Ltd ${STAMP}`),
   ]);
-  const set = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Preview ${STAMP}`,
-        slug: `preview-${STAMP}`,
-        areas: [
-          { area: "header", component: header },
-          { area: "footer", component: footer },
-        ],
-        status: "published",
-      },
-    }),
-    "creating the set"
-  );
-  await makeDefault(page, set);
-  seeded = { header, previousDefault: choices.meta.defaultLayout };
+  await setSiteParts(page, {
+    header: sitePart(header),
+    footer: sitePart(footer),
+  });
+  seeded = { header, previousDefault };
   return seeded;
 }
 
@@ -170,11 +146,11 @@ async function pageFor(page: Page, slug: string): Promise<string> {
 }
 
 test.afterAll(async ({ browser }) => {
-  if (seeded?.previousDefault == null) return;
+  if (seeded === undefined) return;
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    await makeDefault(page, seeded.previousDefault);
+    await setSiteParts(page, seeded.previousDefault);
   } finally {
     await page.close();
   }
@@ -223,7 +199,7 @@ async function changeBrandAndLink(
   const text = page.getByRole("complementary").getByRole("textbox", {
     name: "Text",
   });
-  await text.fill(brand);
+  await replaceWords(text, brand);
   await text.press("Tab");
   await expect(await block(page, "brand")).toContainText(brand);
   await clickBlock(page, "shop");
@@ -271,10 +247,10 @@ async function headerTexts(
     const response = await api.get(`${COMPONENTS}/${id}${query}`);
     expect(response.ok(), await response.text()).toBe(true);
     const body = (await response.json()) as {
-      content?: { nodes?: { id?: string; props?: { text?: string } }[] };
+      content?: { nodes?: { id?: string; props?: { text?: unknown } }[] };
     };
-    return (
-      body.content?.nodes?.find(node => node.id === "brand")?.props?.text ?? ""
+    return storedWords(
+      body.content?.nodes?.find(node => node.id === "brand")?.props?.text
     );
   };
   return {

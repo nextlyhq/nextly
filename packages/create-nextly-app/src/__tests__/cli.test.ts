@@ -61,14 +61,12 @@ describe("the create-nextly-app command line", () => {
     expect(result.ran).toBe(0);
   });
 
-  // --git and --no-git are parsed and handed on, by design: the scaffold
-  // makes no repository yet, so the flags change nothing until it does (the
-  // full scaffold test checks no .git is made either way).
-  it("--git and --no-git reach the scaffold, and the plan's default otherwise", async () => {
+  // Left out, the scaffold decides from the folder it makes the project in:
+  // a repository outside one, and word of why where git cannot make it.
+  it("--git and --no-git reach the scaffold, and nothing otherwise", async () => {
     expect((await parse(["my-app", "--no-git"])).options?.git).toBe(false);
     expect((await parse(["my-app", "--git"])).options?.git).toBe(true);
-    // These tests run inside this repository, where no new one is made.
-    expect((await parse(["my-app"])).options?.git).toBe(false);
+    expect((await parse(["my-app"])).options?.git).toBeUndefined();
   });
 
   // The scaffold adds them once the project is installed; a run that drops

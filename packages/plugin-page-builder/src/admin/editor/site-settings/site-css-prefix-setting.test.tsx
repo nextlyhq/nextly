@@ -107,14 +107,14 @@ describe("the CSS variable prefix setting", () => {
     expect(sent).toEqual([]);
   });
 
-  it("shows a prefix the site's code sets, and says a prefix saved here replaces it", () => {
+  it("shows the prefix the site's code sets, unmarked while none is changed here", () => {
     draw({ current: "--acme-", code: "--acme-" });
     expect(field().value).toBe("--acme-");
+    // The code's own prefix in use: nothing to mark, and no way back offered.
+    expect(screen.queryByText("Changed here")).toBeNull();
     expect(
-      screen.getByText(
-        "Your site's code sets --acme-. A prefix saved here replaces it."
-      )
-    ).toBeTruthy();
+      screen.queryByRole("button", { name: "Use the code value" })
+    ).toBeNull();
     expect(
       screen.getByText(
         "Your site's own CSS that uses --acme- names must change too."

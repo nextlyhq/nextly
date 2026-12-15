@@ -97,6 +97,46 @@ an empty required field is refused by the database, as before. Turning
 turning it off makes them `NOT NULL` again, and the plan asks what to do about
 rows that hold no value, as it does when a field becomes required.
 
+### A draft's address waits for its title
+
+A draft saved with no title, no `name` and no address of its own has no
+address yet: its `slug` is `null`. The first save that gives it a title, or the
+save that publishes it, makes its address from that title by the usual rule,
+numbered where the address is taken (`spring-launch-2`). The admin's address
+field follows the title on such a draft and sends the address it shows, which,
+as for a new entry, is refused if another entry has it. From then on the address changes only
+when someone edits it: an address someone typed, and the address of an entry
+that has ever been published, never follow the title.
+
+Until it has an address, such a draft has no preview link, and publishing it is
+refused naming `title`. A `preview.url` function of your own
+sees `slug` as `null` for it, so return no URL there:
+
+```ts
+import { defineCollection } from "nextly";
+
+export const Posts = defineCollection({
+  slug: "posts",
+  status: true,
+  admin: {
+    preview: {
+      // `null` until the draft has an address.
+      url: entry =>
+        typeof entry.slug === "string" && entry.slug !== ""
+          ? `/blog/${encodeURIComponent(entry.slug)}`
+          : null,
+    },
+  },
+  fields: [/* ... */],
+});
+```
+
+A collection whose title is declared unique titles an untitled draft by a
+generated address, so it gets one at once, as does every untitled entry of a
+collection whose title is optional, of a collection without `status`, of a
+collection built in the Schema Builder, and of one whose address is kept per
+language.
+
 The types `nextly generate:types` writes say the same: a read that can return a
 draft (`status: "draft"` or `"all"`, or `draft: true`) is typed so a required
 field may be empty, and a published read as always holding it. See

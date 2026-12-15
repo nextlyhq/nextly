@@ -409,6 +409,99 @@ describe("a declaration in format 1", () => {
     );
   });
 
+  // Options are written into nextly.config.ts, which is committed, so a
+  // secret given as one would be committed with it. Both readers refuse it:
+  // the site's reader as well as the author's check, which an unknown key
+  // alone would not do, since the site's reader reads past unknown keys.
+  it.each<[string, "ignore" | "refuse"]>([
+    ["the site's reader", "ignore"],
+    ["the author's check", "refuse"],
+  ])("%s refuses an option declared secret", (_, unknownKeys) => {
+    const reading = readPluginPackageDeclaration(
+      {
+        nextly: {
+          ...BASE,
+          plugin: {
+            export: "seoPlugin",
+            call: true,
+            options: { apiKey: { description: "The key", secret: true } },
+          },
+        },
+      },
+      { unknownKeys }
+    );
+    expect(reading.kind).toBe("invalid");
+    const problems = reading.kind === "invalid" ? reading.problems : [];
+    expect(problems).toEqual([
+      expect.stringMatching(
+        /^nextly\.plugin\.options\.apiKey\.secret: .*committed.*`env`/
+      ),
+    ]);
+  });
+
+  it("refuses an option declared secret in today's registration block too", () => {
+    const reading = readPluginPackageDeclaration({
+      nextly: {
+        plugin: {
+          export: "seoPlugin",
+          call: true,
+          options: { apiKey: { description: "The key", secret: true } },
+        },
+      },
+    });
+    expect(reading).toMatchObject({ kind: "invalid", of: "registration" });
+  });
+
+  it("reads an option that says it is not secret", () => {
+    const fields = {
+      plugin: {
+        export: "seoPlugin",
+        call: true,
+        options: { siteUrl: { description: "The address", secret: false } },
+      },
+    };
+    expect(read(fields)).toEqual({
+      kind: "declared",
+      declaration: { ...BASE, ...fields },
+    });
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    [
+      "a conflicting file climbing out of the project",
+      { conflictingFiles: [{ path: "../x", reason: "r" }] },
+      "nextly.conflictingFiles.0.path",
+    ],
+    [
+      "a conflicting file at an absolute path",
+      { conflictingFiles: [{ path: "/x", reason: "r" }] },
+      "nextly.conflictingFiles.0.path",
+    ],
+    [
+      "a wrapped file climbing out of the project",
+      {
+        files: [
+          {
+            edit: "wrap",
+            to: "../next.config.ts",
+            wrapper: { import: "@acme/x", export: "withX" },
+          },
+        ],
+      },
+      "nextly.files.0",
+    ],
+    [
+      "a file copied from outside its package",
+      { files: [{ from: "../../secret.ts", to: "x.ts" }] },
+      "nextly.files.0",
+    ],
+  ])("the site's reader refuses %s", (_, fields, path) => {
+    const reading = read(fields);
+    expect(reading.kind).toBe("invalid");
+    const problems = reading.kind === "invalid" ? reading.problems : [];
+    expect(problems).toContainEqual(expect.stringContaining(path));
+  });
+
   it("is a declaration only once it names its format", () => {
     // Without `format`, only today's registration block is read, and the
     // rest is left alone as it always was.

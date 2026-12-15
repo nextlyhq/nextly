@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PLUGIN_CATALOGUE } from "../../../../plugins/catalogue/catalogue";
 import { runProgram } from "../../__tests__/run-program";
-import { PLUGINS_SEARCH_CLOSING_LINE } from "../index";
+import { PLUGINS_OPERATIONS, PLUGINS_SEARCH_CLOSING_LINE } from "../index";
 
 vi.mock("../../../../plugins/core-version", () => ({
   getCoreVersion: () => "0.0.2-alpha.80",
@@ -111,5 +111,35 @@ describe("nextly plugins search", () => {
       expect.stringMatching(/^ai · /),
     ]);
     expect(lines.at(-1)).toBe(PLUGINS_SEARCH_CLOSING_LINE);
+  });
+});
+
+describe("an archived Labs plugin in the search's text", () => {
+  it("is marked Archived beside its tier, with the reason under its one line", () => {
+    const search = PLUGINS_OPERATIONS.find(
+      operation => operation.id === "plugins.search"
+    );
+    const lines = search?.text?.(
+      {
+        plugins: [
+          {
+            package: "@nextly-labs/charts",
+            shortName: "charts",
+            tier: "labs",
+            description: "Charts on a page",
+            archived: { reason: "Nextly's own charts do this now." },
+            fits: true,
+            add: "nextly plugins add charts",
+          },
+        ],
+        leftOut: 0,
+      },
+      { color: false, again: [] }
+    );
+    expect(lines?.slice(0, 3)).toEqual([
+      "charts · @nextly-labs/charts · Labs · Experimental · Archived · fits this site",
+      "  Charts on a page",
+      "  Archived: Nextly's own charts do this now. It can't be added.",
+    ]);
   });
 });

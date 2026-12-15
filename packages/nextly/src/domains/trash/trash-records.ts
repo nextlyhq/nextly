@@ -19,6 +19,9 @@ import {
   type TrashedEntry,
   type TrashKind,
 } from "../../schemas/trash";
+import { systemRunTargetFor } from "../audit/system-run";
+
+import { recordPurged } from "./trash-removal-activity";
 
 /** One trash record, its stored rows parsed. */
 export interface TrashRecord {
@@ -334,13 +337,34 @@ function pastDeadline(until: Date | undefined): boolean {
 }
 
 /**
+ * Records what one batch removed, on the batch's own transaction `tx`, after
+ * its deletes: a failure rolls the batch back, so no record leaves the trash
+ * unrecorded. Called only for a batch that removed something.
+ */
+export type RecordTrashRemoval = (
+  tx: TransactionContext,
+  removed: readonly TrashListItem[]
+) => Promise<void>;
+
+/** How {@link removeFromTrash} takes its batches. */
+export interface RemoveFromTrashOptions {
+  /**
+   * When to stop taking another batch: one batch is always removed, so a
+   * pass makes progress, and the rest is left to the next.
+   */
+  until?: Date;
+  /** What records each batch's removal, in its transaction. */
+  record?: RecordTrashRemoval;
+}
+
+/**
  * Many named records, taken a bounded number at a time, so no one statement
  * names more ids than a driver binds.
  */
 async function removeNamedInChunks(
   db: Pick<DrizzleAdapter, "select" | "transaction">,
   selection: TrashSelection & { ids: readonly string[] },
-  options: { until?: Date }
+  options: RemoveFromTrashOptions
 ): Promise<TrashListItem[]> {
   const removed: TrashListItem[] = [];
   for (let at = 0; at < selection.ids.length; at += IDS_PER_STATEMENT) {
@@ -355,18 +379,13 @@ async function removeNamedInChunks(
 
 /**
  * Remove the records `selection` takes for good, in batches. Returns the
- * records removed.
+ * records removed. Each batch that removed something is recorded by
+ * `options.record` in the batch's own transaction, beside its deletes.
  */
 export async function removeFromTrash(
   db: Pick<DrizzleAdapter, "select" | "transaction">,
   selection: TrashSelection,
-  options: {
-    /**
-     * When to stop taking another batch: one batch is always removed, so a
-     * pass makes progress, and the rest is left to the next.
-     */
-    until?: Date;
-  } = {}
+  options: RemoveFromTrashOptions = {}
 ): Promise<TrashListItem[]> {
   if (selectsNothing(selection)) return [];
   const ids = selection.ids;
@@ -384,16 +403,24 @@ export async function removeFromTrash(
     });
     if (batch.length === 0) break;
     const items = batch.map(listItemOf);
-    await db.transaction(async tx => {
+    const batchRemoved = await db.transaction(async tx => {
+      const taken: TrashListItem[] = [];
       for (const item of items) {
         const gone = await tx.delete(TRASH_TABLE, {
           and: [{ column: "id", op: "=", value: item.id }],
         });
         // Restored or removed by another caller since the read.
         if (gone === 0) continue;
-        removed.push(item);
+        taken.push(item);
       }
+      // On this transaction, so the batch and its record commit together.
+      if (taken.length > 0 && options.record !== undefined) {
+        await options.record(tx, taken);
+      }
+      return taken;
     });
+    // Only once committed: a batch rolled back removed nothing.
+    removed.push(...batchRemoved);
     if (batch.length < REMOVE_BATCH || pastDeadline(options.until)) break;
   }
   return removed;
@@ -402,6 +429,10 @@ export async function removeFromTrash(
 /**
  * The daily clean-up: remove every record past its purge date, as of `now`.
  * Safe to run again: a record already removed is not there to remove twice.
+ *
+ * Each batch it removes is recorded as one System row in the batch's own
+ * transaction (`recordPurged`): how many entries, from which collections. A
+ * pass that removed nothing writes none.
  */
 export async function purgeExpiredTrash(
   db: Pick<DrizzleAdapter, "select" | "transaction" | "tableExists">,
@@ -410,9 +441,19 @@ export async function purgeExpiredTrash(
 ): Promise<TrashListItem[]> {
   // A database the trash has not reached yet has nothing to clean up.
   if (!(await db.tableExists(TRASH_TABLE))) return [];
+  // The database the records leave is the one their row is written to.
+  const target = systemRunTargetFor(db);
   return removeFromTrash(
     db,
     { purgeDueBy: now },
-    until === undefined ? {} : { until }
+    {
+      ...(until === undefined ? {} : { until }),
+      ...(target === undefined
+        ? {}
+        : {
+            record: (tx: TransactionContext, removed) =>
+              recordPurged(target, tx, removed),
+          }),
+    }
   );
 }

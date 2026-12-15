@@ -1,7 +1,8 @@
 /**
- * Settings, in a browser: the rail opens Page settings, the page's own fields
- * and its search and sharing are on General, Enter in a field saves nothing, and the
- * site's breakpoints are edited in Site settings, opened from Page settings,
+ * Settings, in a browser: the right panel's "All page settings…" opens the
+ * page's fields in Details, in place of the canvas, and the site's
+ * breakpoints are edited in
+ * the site's Settings, opened from the left bar's gear, on Screen sizes,
  * where a breakpoint added shows as a device at once. The top bar no longer
  * edits breakpoints.
  *
@@ -9,7 +10,7 @@
  * edited moves the editor to the next wider breakpoint, where a style then
  * lands. A fourth breakpoint added there is chosen from the menu beside the
  * device buttons, styled and published. A role that may not manage the site's
- * settings is offered no way into Site settings.
+ * settings is told so in Settings, and offered nothing to change there.
  *
  * A breakpoint nothing is styled under is removed at Save, after a check that
  * finds nothing. One with styles stored under it is removed only once
@@ -34,6 +35,13 @@ import { gotoAdmin, type Theme } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
+import {
+  openPageSettings,
+  openSiteSettings,
+  pageDetails,
+  showPage,
+  siteSettings,
+} from "./support/settings-doors";
 import { storeSiteBreakpoints } from "./support/site-breakpoints";
 import { test } from "./support/test";
 
@@ -87,45 +95,32 @@ async function openEditor(
   });
 }
 
-/** Page settings, as its heading names it after the page. */
+/** The page's Details, which the right panel's "All page settings…" opens. */
 function pageSettings(page: Page): Locator {
-  return page.getByRole("dialog", { name: /^Page settings · / });
+  return pageDetails(page);
 }
 
-/** Open Page settings from the rail, in the editor already on screen. */
+/** Open the page's Details from the right panel, in the editor on screen. */
 async function showSettings(page: Page): Promise<Locator> {
-  await page
-    .getByRole("navigation", { name: "Editor panels" })
-    .getByRole("button", { name: "Settings" })
-    .click();
-  const dialog = pageSettings(page);
-  await expect(dialog).toBeVisible();
-  return dialog;
+  return openPageSettings(page);
 }
 
-/** Site settings, opened from Page settings (opened first where it is not). */
+/** The site's Settings on Screen sizes, from the left bar's gear. */
 async function showSiteSettings(page: Page): Promise<Locator> {
-  const settings = (await pageSettings(page).isVisible())
-    ? pageSettings(page)
-    : await showSettings(page);
-  await settings.getByRole("button", { name: "Site settings" }).click();
-  const site = page.getByRole("dialog", { name: "Site settings" });
-  await expect(site).toBeVisible();
-  return site;
+  await closeSettings(page);
+  return openSiteSettings(page, "Screen sizes");
 }
 
-/** Close Site settings where it is open, then Page settings under it. */
+/** Close the site's Settings where it is open, then Page settings. */
 async function closeSettings(page: Page): Promise<void> {
-  const site = page.getByRole("dialog", { name: "Site settings" });
+  const site = siteSettings(page);
   if (await site.isVisible()) {
     await site.getByRole("button", { name: "Close", exact: true }).click();
     await expect(site).toBeHidden();
   }
-  const settings = pageSettings(page);
-  if (await settings.isVisible()) {
-    await settings.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(settings).toBeHidden();
-  }
+  // The page's Details steps aside for the canvas, whose left bar holds the
+  // gear.
+  if (await pageSettings(page).isVisible()) await showPage(page);
 }
 
 async function openSettings(page: Page, id: string): Promise<void> {
@@ -133,7 +128,7 @@ async function openSettings(page: Page, id: string): Promise<void> {
   await showSettings(page);
 }
 
-/** Site settings, with its breakpoints open for editing. */
+/** Settings on Screen sizes, with its breakpoints open for editing. */
 async function editBreakpoints(page: Page): Promise<Locator> {
   const dialog = await showSiteSettings(page);
   await dialog.getByRole("button", { name: "Edit screen sizes" }).click();
@@ -220,48 +215,35 @@ async function storedTextStyles(
 }
 
 test.describe("Settings", () => {
-  test("holds the page's fields and its search and sharing, and Enter saves nothing", async ({
+  test("opens the page's fields in Details, in place of the canvas, with no dialog", async ({
     page,
   }) => {
     const { id } = await createPage(page.request);
     await openSettings(page, id);
-    const dialog = pageSettings(page);
+    const details = pageSettings(page);
 
     // The top bar's breakpoint editor is gone: breakpoints live in Settings.
     await expect(
       page.getByRole("button", { name: /^Breakpoints:/ })
     ).toHaveCount(0);
-
-    await expect(dialog.getByRole("tab", { name: "General" })).toBeVisible();
-    // The playground's SEO plugin leaves Pages out: General says SEO is
-    // turned off for them, and draws no preview of its own beside it.
+    // The page's fields, the form's own, and no Page settings dialog.
     await expect(
-      dialog.getByText("SEO is turned off for Pages.")
+      details.getByRole("textbox", { name: "Title", exact: true })
     ).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // The canvas's tools step aside; the bar's own controls stay.
     await expect(
-      dialog.getByRole("figure", { name: "Share preview" })
-    ).toHaveCount(0);
-
-    let wrote = false;
-    page.on("request", request => {
-      if (
-        new URL(request.url()).pathname.endsWith(`/entries/${id}`) &&
-        ["PATCH", "PUT"].includes(request.method())
-      ) {
-        wrote = true;
-      }
-    });
-    const title = dialog.getByRole("textbox").first();
-    await title.click();
-    await title.press("Enter");
-    await page.waitForTimeout(1500);
-    expect(wrote, "Enter in a Settings field must not save the page").toBe(
-      false
-    );
-    await expect(dialog).toBeVisible();
+      page.getByRole("button", { name: /^Canvas zoom/ })
+    ).toBeHidden();
+    await expect(
+      page.getByRole("group", { name: "View" }).getByRole("button", {
+        name: "Details",
+        pressed: true,
+      })
+    ).toBeVisible();
   });
 
-  test("adds a breakpoint in Site settings, and it shows as a device at once", async ({
+  test("adds a breakpoint in Settings, and it shows as a device at once", async ({
     page,
   }) => {
     const { id } = await createPage(page.request);
@@ -269,7 +251,9 @@ test.describe("Settings", () => {
       await openEditor(page, id);
       const dialog = await showSiteSettings(page);
       await expect(
-        dialog.getByText("Changes here apply to the live site immediately.")
+        dialog.getByText(
+          "Settings for the whole site. Changes apply to the live site when you save them."
+        )
       ).toBeVisible();
 
       await dialog.getByRole("button", { name: "Edit screen sizes" }).click();
@@ -281,7 +265,7 @@ test.describe("Settings", () => {
         .getByLabel("Name", { exact: true })
         .last()
         .fill("Wide phone");
-      await dialog.getByLabel("Up to", { exact: true }).last().fill("700");
+      await dialog.getByLabel("up to", { exact: true }).last().fill("700");
       const saved = page.waitForResponse(
         response =>
           new URL(response.url()).pathname.endsWith("/site/breakpoints") &&
@@ -294,7 +278,7 @@ test.describe("Settings", () => {
       ).toBeVisible();
       await expect(
         dialog.getByRole("listitem").filter({ hasText: "Wide phone" })
-      ).toContainText("up to 700 pixels");
+      ).toContainText("Wide phone · up to 700px");
 
       await closeSettings(page);
       // The new device is offered for styling: as a button when it is one of
@@ -314,9 +298,7 @@ test.describe("Settings", () => {
       await storeSiteBreakpoints(page.request, null);
     }
   });
-  test("renames and removes a breakpoint in Site settings", async ({
-    page,
-  }) => {
+  test("renames and removes a breakpoint in Settings", async ({ page }) => {
     // A breakpoint of its own, so nothing anywhere is styled under it.
     await storeSiteBreakpoints(page.request, {
       viewport: [
@@ -341,7 +323,7 @@ test.describe("Settings", () => {
       await saveBreakpoints(page, dialog);
       await expect(
         dialog.getByRole("listitem").filter({ hasText: "Large phone" })
-      ).toContainText("up to 800 pixels");
+      ).toContainText("Large phone · up to 800px");
       await expect(
         dialog.getByRole("listitem").filter({ hasText: "Wide phone" })
       ).toHaveCount(0);
@@ -362,7 +344,7 @@ test.describe("Settings", () => {
       // The others are kept.
       await expect(
         dialog.getByRole("listitem").filter({ hasText: "Tablet" })
-      ).toContainText("up to 1024 pixels");
+      ).toContainText("Tablet · up to 1024px");
       await closeSettings(page);
       await expect(
         devices(page).getByRole("radio", { name: /^Large phone/ })
@@ -406,8 +388,10 @@ test.describe("Settings", () => {
 
       // The device chosen is now Tablet, shown as the active button.
       const chosen = devices(page).getByRole("radio", { checked: true });
-      await expect(chosen).toHaveAccessibleName(/^Tablet · 1024px · /);
-      await expect(page.locator("[data-nx-active-width]")).toHaveText("1024px");
+      await expect(chosen).toHaveAccessibleName(
+        "Tablet · up to 1024px · previewed at 820px"
+      );
+      await expect(page.locator("[data-nx-active-width]")).toHaveText("820px");
 
       await paintText(page);
       const saved = entryWrite(page, id);
@@ -437,7 +421,9 @@ test.describe("Settings", () => {
       // measured it; read the buttons after that, not while it is drawing.
       await expect(
         devices(page).getByRole("radio", { checked: true })
-      ).toHaveAccessibleName(/^Desktop · \d+px · /);
+      ).toHaveAccessibleName(
+        /^Desktop · \d+px and wider · previewed at \d+px$/
+      );
       const labels = await devices(page)
         .getByRole("radio")
         .evaluateAll(radios =>
@@ -453,11 +439,13 @@ test.describe("Settings", () => {
         .getByLabel("Name", { exact: true })
         .last()
         .fill("Small phone");
-      await dialog.getByLabel("Up to", { exact: true }).last().fill("400");
+      await dialog.getByLabel("up to", { exact: true }).last().fill("400");
       await saveBreakpoints(page, dialog);
       await closeSettings(page);
 
-      // The narrowest goes in the menu; the three buttons are unchanged.
+      // The narrowest goes in the menu; the three buttons are unchanged, but
+      // for Mobile's preview width, which moves up inside the widths it now
+      // styles (401 to 640): at 390 it would show the Small phone layout.
       await expect(devices(page).getByRole("radio")).toHaveCount(3);
       await expect
         .poll(() =>
@@ -467,12 +455,18 @@ test.describe("Settings", () => {
               radios.map(radio => radio.getAttribute("aria-label"))
             )
         )
-        .toEqual(labels);
+        .toEqual(
+          labels.map(label =>
+            label?.startsWith("Mobile ·")
+              ? label.replace(/previewed at \d+px$/, "previewed at 401px")
+              : label
+          )
+        );
       const more = page.getByRole("button", { name: /^More devices/ });
       await more.click();
       await page.getByRole("menuitemradio", { name: /^Small phone/ }).click();
       await expect(more).toHaveAccessibleName(
-        "More devices, styling Small phone · 400px · styles for 400px and narrower"
+        "More devices, styling Small phone · up to 400px · previewed at 390px"
       );
 
       await paintText(page);
@@ -508,7 +502,7 @@ test.describe("Settings", () => {
     }
   });
 
-  test("offers no Site settings to a role that may not manage the site's settings", async ({
+  test("tells a role that may not manage the site's settings so, and offers nothing to change", async ({
     browser,
     page,
   }, testInfo) => {
@@ -522,13 +516,24 @@ test.describe("Settings", () => {
     try {
       const authorPage = await author.context.newPage();
       await openSettings(authorPage, id);
-      const dialog = pageSettings(authorPage);
-      await expect(dialog.getByRole("tab", { name: "General" })).toBeVisible();
+      const details = pageSettings(authorPage);
       await expect(
-        dialog.getByRole("button", { name: "Site settings" })
+        details.getByRole("textbox", { name: "Title", exact: true })
+      ).toBeVisible();
+      await expect(
+        details.getByRole("button", { name: "Edit screen sizes" })
       ).toHaveCount(0);
+      await closeSettings(authorPage);
+      // The gear's Settings says why, and offers no tab to change.
+      const site = await openSiteSettings(authorPage);
       await expect(
-        dialog.getByRole("button", { name: "Edit screen sizes" })
+        site.getByText(
+          "Only people who manage the site can change its settings."
+        )
+      ).toBeVisible();
+      await expect(site.getByRole("tab")).toHaveCount(0);
+      await expect(
+        site.getByRole("button", { name: "Edit screen sizes" })
       ).toHaveCount(0);
       // Nor does the top bar offer a way round it.
       await expect(
@@ -746,8 +751,9 @@ test.describe("Removing a breakpoint in Settings", () => {
       await expect(
         dialog.getByText("Its styles are gone from 1 page.")
       ).toBeVisible();
+      // The list is back, under the finished removal.
       await expect(
-        dialog.getByRole("region", { name: "Site default header & footer" })
+        dialog.getByRole("button", { name: "Edit screen sizes" })
       ).toBeVisible();
       await expect
         .poll(async () => (await storedTextStyles(page.request, id))[small])
@@ -854,10 +860,10 @@ test.describe("Removing a breakpoint in Settings", () => {
         .click();
       await expect(
         dialog.getByRole("listitem").filter({ hasText: "Tiny" })
-      ).toContainText("up to 360 pixels");
+      ).toContainText("Tiny · up to 360px");
       await expect(
         dialog.getByRole("listitem").filter({ hasText: "Small" })
-      ).toContainText("up to 480 pixels");
+      ).toContainText("Small · up to 480px");
       await expect(
         dialog.getByRole("button", { name: "Edit screen sizes" })
       ).toBeEnabled();

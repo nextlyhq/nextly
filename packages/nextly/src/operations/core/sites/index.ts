@@ -8,8 +8,12 @@
  * configuration. `add` first reads the site's discovery document, which
  * checks that the address is a Nextly site whose AI access is on and that it
  * speaks a command protocol version this command line does, and saves its
- * sign-in issuer from it. A saved site holds its name, address and issuer
- * only, never a sign-in: signing in stays each person's own (`nextly login`).
+ * sign-in issuer from it. With `--env`, it saves the environment the person
+ * expects the site to be in: an expectation only, since a run on the site
+ * names the environment the site itself says, and names both where they
+ * differ. One project saves at most one production site. A saved site holds
+ * its name, address, issuer and expected environment, never a sign-in:
+ * signing in stays each person's own (`nextly login`).
  *
  * The project is the folder the run works in.
  *
@@ -24,6 +28,7 @@ import {
   SITES_FILE,
   siteNameTaken,
   siteNotSaved,
+  siteProductionTaken,
 } from "../../../cli/errors/areas/sites";
 import { signInOrigin } from "../../../cli/open-address";
 import {
@@ -32,6 +37,7 @@ import {
   SITE_NAME_PATTERN,
   type SavedSite,
 } from "../../../cli/saved-sites";
+import { SITE_ENVIRONMENTS } from "../../../domains/environments/environments";
 import {
   defineOperation,
   type OperationDefinition,
@@ -62,12 +68,26 @@ const NAME = z
   )
   .describe("The name commands call the site by, such as live");
 
-/** A saved site, as a result names it. */
+/** The environment a person expects a saved site to be in. */
+const ENVIRONMENT = z.enum(SITE_ENVIRONMENTS);
+
+/** A saved site, as a result names it: `env` null where the project saved no environment for it. */
 const SAVED_SITE = z.object({
   name: z.string(),
   url: z.string(),
   issuer: z.string(),
+  env: ENVIRONMENT.nullable(),
 });
+
+/** A saved site as a result carries it. */
+function resultOf(site: SavedSite): z.output<typeof SAVED_SITE> {
+  return {
+    name: site.name,
+    url: site.url,
+    issuer: site.issuer,
+    env: site.env ?? null,
+  };
+}
 
 /**
  * Text read from a site or from the project's file, as the terminal shows it: every control
@@ -95,10 +115,25 @@ function savedNamed(sites: readonly SavedSite[], name: string): SavedSite {
   return site;
 }
 
-/** Refuses `name` where the project saves a site by it already. */
-function refuseTaken(sites: readonly SavedSite[], name: string): void {
+/**
+ * Refuses `name` where the project saves a site by it already, and a second
+ * production site, naming the first: a project has one production, and its
+ * saved list is the one place that can see two.
+ */
+function refuseTaken(
+  sites: readonly SavedSite[],
+  name: string,
+  env: SavedSite["env"]
+): void {
   const taken = sites.find(each => each.name === name);
   if (taken !== undefined) throw siteNameTaken(name, taken.url);
+  const production =
+    env === "production"
+      ? sites.find(each => each.env === "production")
+      : undefined;
+  if (production !== undefined) {
+    throw siteProductionTaken(name, production.name, production.url);
+  }
 }
 
 const ADD_INPUT = z.object({
@@ -110,6 +145,9 @@ const ADD_INPUT = z.object({
       "Give the site's https address, such as https://example.com, or an http address on this machine."
     )
     .describe("The site's https address"),
+  env: ENVIRONMENT.optional().describe(
+    "The environment you expect the site to be in: local, staging or production"
+  ),
 });
 
 const sitesAddOperation = defineOperation({
@@ -119,7 +157,7 @@ const sitesAddOperation = defineOperation({
   aliases: [],
   summary: "Save a live site under a name, after checking it",
   description:
-    "Reads the site's discovery document, which checks that it is a Nextly site whose AI access is on and that it speaks a command protocol version this command line does, then saves its name, address and sign-in issuer in the project's nextly.sites.json, a file the team commits. Saves nothing secret and signs in to nothing: each person signs in with `nextly login`. Refused where the name is taken.",
+    "Reads the site's discovery document, which checks that it is a Nextly site whose AI access is on and that it speaks a command protocol version this command line does, then saves its name, address and sign-in issuer in the project's nextly.sites.json, a file the team commits. With `--env`, saves the environment you expect the site to be in: a run on the site names the site's own environment, and both where they differ. Saves nothing secret and signs in to nothing: each person signs in with `nextly login`. Refused where the name is taken, and for a second production site.",
   input: ADD_INPUT,
   output: SAVED_SITE.extend({ nextly: z.string() }),
   // `nextly sites remove` puts it back.
@@ -136,6 +174,14 @@ const sitesAddOperation = defineOperation({
       summary: "Save the live site as live",
       input: { name: "live", url: "https://example.com" },
     },
+    {
+      summary: "Save the staging site, expected to be staging",
+      input: {
+        name: "staging",
+        url: "https://staging.example.com",
+        env: "staging",
+      },
+    },
   ],
   exitCodes: [],
   source: { kind: "core" },
@@ -144,11 +190,11 @@ const sitesAddOperation = defineOperation({
   plan: async (_context, input) => {
     const url = signInOrigin(input.url) ?? input.url;
     const sites = await readSavedSites(project());
-    refuseTaken(sites, input.name);
+    refuseTaken(sites, input.name, input.env);
     return {
       steps: [
         `Read the discovery document of ${url}`,
-        `Save "${input.name}" (${url}) in ${SITES_FILE}`,
+        `Save "${input.name}" (${url})${input.env === undefined ? "" : `, expected to be ${input.env},`} in ${SITES_FILE}`,
       ],
       triggers: [],
       target: { name: input.name, url, saved: sites.map(each => each.name) },
@@ -157,25 +203,26 @@ const sitesAddOperation = defineOperation({
   run: async (_context, input) => {
     const url = signInOrigin(input.url) ?? input.url;
     // Refused before the site is asked, where the name is taken already.
-    refuseTaken(await readSavedSites(project()), input.name);
+    refuseTaken(await readSavedSites(project()), input.name, input.env);
     // The site is asked outside the lock, so a slow site holds up no other change to the list.
     const discovery = await readDiscovery(url);
     const saved: SavedSite = {
       name: input.name,
       url,
       issuer: signInOrigin(discovery.signIn.issuer) ?? url,
+      ...(input.env === undefined ? {} : { env: input.env }),
     };
     // Read again under the lock, and the name checked again: another command may have saved
     // it, or changed the list, while the site was asked.
     await changeSavedSites(project(), sites => {
-      refuseTaken(sites, input.name);
+      refuseTaken(sites, input.name, input.env);
       return [...sites, saved];
     });
-    return { ...saved, nextly: discovery.nextly.version };
+    return { ...resultOf(saved), nextly: discovery.nextly.version };
   },
   // The version is the site's own text: printed only as text a terminal can't act on.
   text: site => [
-    `Saved "${shown(site.name)}": ${shown(site.url)}, running Nextly ${shown(site.nextly)}.`,
+    `Saved "${shown(site.name)}": ${shown(site.url)}, running Nextly ${shown(site.nextly)}${site.env === null ? "" : `, expected to be ${site.env}`}.`,
     `Sign in to it with \`nextly login ${shown(site.url)}\`.`,
   ],
 });
@@ -184,7 +231,7 @@ const LIST_INPUT = z.object({
   limit: z.number().int().min(1).optional(),
   after: z.string().optional(),
   all: z.boolean().optional(),
-  fields: z.array(z.enum(["name", "url", "issuer"])).optional(),
+  fields: z.array(z.enum(["name", "url", "issuer", "env"])).optional(),
 });
 
 /** The width of a list's name column: its longest name. */
@@ -199,7 +246,7 @@ const sitesListOperation = defineOperation({
   aliases: [],
   summary: "List the live sites this project saves",
   description:
-    "Lists the sites saved in the project's nextly.sites.json, by name: each one's address and sign-in issuer. Reads only that file; reaches no site and changes nothing.",
+    "Lists the sites saved in the project's nextly.sites.json, by name: each one's address, sign-in issuer and the environment it was saved as expected to be in. Reads only that file; reaches no site and changes nothing, so it names no site's own environment or version: a run on the site names those.",
   input: LIST_INPUT,
   output: z.object({ items: z.array(SAVED_SITE.partial()) }),
   level: "read",
@@ -219,11 +266,12 @@ const sitesListOperation = defineOperation({
     const page = sites.slice(0, input.limit ?? sites.length);
     const fields = input.fields;
     return {
-      items: page.map(site =>
-        fields === undefined
-          ? { ...site }
-          : Object.fromEntries(fields.map(field => [field, site[field]]))
-      ),
+      items: page.map(site => {
+        const item = resultOf(site);
+        return fields === undefined
+          ? item
+          : Object.fromEntries(fields.map(field => [field, item[field]]));
+      }),
     };
   },
   text: ({ items }) => {
@@ -233,10 +281,17 @@ const sitesListOperation = defineOperation({
       ];
     }
     const width = nameWidth(items);
-    return items.map(item =>
+    // Each site's address, then the environment it was saved as expected to be in: saved, not
+    // the site's own, which only the site says.
+    const where = items.map(item => shown(item.url ?? item.issuer ?? ""));
+    const whereWidth = Math.max(...where.map(text => text.length));
+    return items.map((item, index) =>
       [
         shown(item.name ?? "").padEnd(width),
-        shown(item.url ?? item.issuer ?? ""),
+        (where[index] ?? "").padEnd(whereWidth),
+        item.env === undefined || item.env === null
+          ? ""
+          : `saved as ${item.env}`,
       ]
         .join("  ")
         .trimEnd()
@@ -273,7 +328,7 @@ const sitesRemoveOperation = defineOperation({
     return {
       steps: [`Remove "${site.name}" (${site.url}) from ${SITES_FILE}`],
       triggers: [],
-      target: { ...site },
+      target: resultOf(site),
     };
   },
   run: async (_context, input) => {
@@ -290,7 +345,7 @@ const sitesRemoveOperation = defineOperation({
         left.map(each => each.name)
       );
     }
-    return found.site;
+    return resultOf(found.site);
   },
   text: site => [
     `Removed "${shown(site.name)}" (${shown(site.url)}) from ${SITES_FILE}.`,

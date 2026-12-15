@@ -13,6 +13,7 @@ import {
   BOX_DESCRIPTION,
   CHOICE_WORDS,
   CONNECT_WORDS,
+  CONTAINER_WIDTH_WORDS,
   DESIGN_ACTION_WORDS,
   EDITOR_WORDS,
   GAP_WORDS,
@@ -38,6 +39,8 @@ import {
   connectionNoLongerFits,
   connectToAField,
   contentThisPageLoads,
+  describeDevicePreview,
+  describeScreenSize,
   pageLoadsParts,
   disconnectKeeping,
   disconnectNamed,
@@ -53,6 +56,9 @@ import {
   propertiesCount,
   propertyCount,
   savedACopy,
+  screenSizeFrom,
+  screenSizeLimits,
+  screenSizeUpTo,
   settingConnectedTo,
   turnedIntoComponent,
 } from "./index";
@@ -61,6 +67,7 @@ import {
   LAYERS_ROW_WORDS,
   MENU_WORDS,
   menuLinkCount,
+  ownMarginOverridesGap,
   showOnScreenSize,
   parentIsNowItsFrame,
   parentLockedNotFrame,
@@ -76,6 +83,7 @@ const GROUPS = {
   ADD_PANEL_WORDS,
   CHOICE_WORDS,
   CONNECT_WORDS,
+  CONTAINER_WIDTH_WORDS,
   GAP_WORDS,
   HEADER_FOOTER_WORDS,
   IMAGE_FIT_WORDS,
@@ -127,6 +135,16 @@ function glossaryTexts(): string[] {
     styleShownInstead("Dark"),
     menuLinkCount(5),
     menuLinkCount(1),
+    describeScreenSize("Desktop", screenSizeFrom(1025)),
+    describeScreenSize("Tablet", screenSizeUpTo(1024)),
+    describeDevicePreview(
+      describeScreenSize("Tablet", screenSizeUpTo(1024)),
+      820
+    ),
+    screenSizeLimits(7, 7),
+    ownMarginOverridesGap(["Heading"]),
+    ownMarginOverridesGap(["Heading", "Image"]),
+    ownMarginOverridesGap(["Heading", "Image", "Text", "Button", "Box"]),
   ];
 }
 
@@ -151,18 +169,66 @@ describe("the glossary", () => {
     });
   });
 
+  it("names the blocks whose own margin overrides a gap, three and then a count", () => {
+    expect(ownMarginOverridesGap(["Heading"])).toBe(
+      "Heading has its own margin, which overrides this gap."
+    );
+    expect(ownMarginOverridesGap(["Heading", "Image"])).toBe(
+      "Heading and Image have their own margins, which override this gap."
+    );
+    expect(
+      ownMarginOverridesGap(["Heading", "Image", "Text", "Button", "Box"])
+    ).toBe(
+      "Heading, Image, Text and 2 more have their own margins, which override this gap."
+    );
+  });
+
   it("calls the width ranges screen sizes, and keeps the device names", () => {
     expect(SCREEN_SIZE_WORDS).toEqual({
       screenSizes: "Screen sizes",
       screenSize: "Screen size",
+      intro: "The widths at which your styles can change.",
       edit: "Edit screen sizes",
       add: "Add screen size",
       save: "Save screen sizes",
       needsLargestWidth: "Give this screen size a largest width.",
+      everyWidth: "every width",
+      upTo: "up to",
+      previewedAt: "previewed at",
       desktop: "Desktop",
       tablet: "Tablet",
       mobile: "Mobile",
     });
+  });
+
+  it("describes each screen size one way: Desktop from its width up, the others up to theirs", () => {
+    expect(describeScreenSize("Desktop", screenSizeFrom(1025))).toBe(
+      "Desktop · 1025px and wider"
+    );
+    expect(describeScreenSize("Tablet", screenSizeUpTo(1024))).toBe(
+      "Tablet · up to 1024px"
+    );
+  });
+
+  it("names a device's preview width after its screen size, as a sample inside it", () => {
+    expect(
+      describeDevicePreview(
+        describeScreenSize("Tablet", screenSizeUpTo(1024)),
+        820
+      )
+    ).toBe("Tablet · up to 1024px · previewed at 820px");
+  });
+
+  it("says container width where the container's editor would say screen size, and states one limit", () => {
+    expect(CONTAINER_WIDTH_WORDS).toEqual({
+      containerWidths: "Container widths",
+      containerWidth: "Container width",
+      add: "Add container width",
+      namePlaceholder: "Container width name",
+    });
+    expect(screenSizeLimits(7, 7)).toBe(
+      "A site can have up to 7 screen sizes and 7 container widths."
+    );
   });
 
   it("names Position's choices by their standard names, and Overlap order", () => {
@@ -251,8 +317,7 @@ describe("the glossary", () => {
         "Copy: added to a page as a copy. Changing it changes only that page.",
       linkedLine: "Edit it once and every page updates.",
       copyLine: "Added as a copy. Change it freely; nothing else changes.",
-      componentsLine:
-        "Linked: change one, and every page that uses it changes.",
+      componentsLine: "Change one, every page follows.",
       linkedGroup: "Change it once, and every page that uses it changes.",
       copiesGroup:
         "Added to a page as a copy. Change it there freely; nothing else changes. Starter pages work the same way.",

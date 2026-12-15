@@ -64,6 +64,7 @@ import {
   registeredNoticeKind,
   NOTICE_REFERENCE_MAX,
   registeredNoticeKinds,
+  type ActivityNoticeKind,
   type NoticeAudience,
   type NoticeIntent,
   type NoticeKind,
@@ -653,6 +654,115 @@ export class NoticesService {
   }
 
   /**
+   * Mark the items of an activity kind about these subjects read for everyone
+   * who has them, of one occurrence: for an area whose item is over once its
+   * subject is, such as a translation brought up to date, which nobody has to
+   * open first. An alert is fixed instead ({@link resolve}): reading it would
+   * leave it open.
+   *
+   * Takes several subjects because one change can end the items of several at
+   * once (every language of a document brought up to date), read in one
+   * select. `over`, when given, is asked with the subjects that have an unread
+   * item, and answers those whose item is over: the area's question is asked
+   * only where there is something to mark. Each item is marked only while it
+   * is as it was read, its write time unchanged, as {@link resolveIfUnchanged}
+   * closes alerts: one written again while `over` was asked is about a later
+   * state, and is left to the settlement that wrote it. No clock is compared,
+   * so a process whose clock runs ahead leaves nothing unread.
+   *
+   * Subjects are matched exactly, as {@link openAlerts} matches them, so two
+   * that differ only in case are never taken for each other.
+   *
+   * @returns how many items this call marked read
+   * @experimental
+   */
+  async markReadForSubjects<TData>(input: {
+    kind: ActivityNoticeKind<TData>;
+    subjectIds: readonly string[];
+    occurrence: string;
+    over?: (subjectIds: readonly string[]) => Promise<ReadonlySet<string>>;
+  }): Promise<number> {
+    // The type allows only an activity kind; a value cast past it is refused.
+    const intent: string = input.kind.intent;
+    if (intent !== "activity") {
+      throw NextlyError.internal({
+        logContext: {
+          detail: `Notice kind "${input.kind.key}" is an alert, so it is fixed, not read.`,
+          reason: "notice-read-for-subject-not-activity",
+          kind: input.kind.key,
+        },
+      });
+    }
+    if (input.subjectIds.length === 0 || !(await this.tablePresent())) {
+      return 0;
+    }
+    const wanted = new Set(input.subjectIds);
+    const unread = (
+      await this.deps.db.select<{
+        id: string;
+        subjectId: string;
+        occurrence: string;
+        updatedAt: Date | null;
+      }>(NOTICES_TABLE, {
+        columns: ["id", "subjectId", "occurrence", "updatedAt"],
+        where: {
+          and: [
+            { column: "kind", op: "=", value: input.kind.key },
+            { column: "subjectType", op: "=", value: input.kind.subjectType },
+            { column: "subjectId", op: "IN", value: [...wanted] },
+            { column: "occurrence", op: "=", value: input.occurrence },
+            { column: "readAt", op: "IS NULL" },
+          ],
+        },
+      })
+    ).filter(
+      row => wanted.has(row.subjectId) && row.occurrence === input.occurrence
+    );
+    if (unread.length === 0) return 0;
+    const over =
+      input.over === undefined
+        ? wanted
+        : await input.over([...new Set(unread.map(row => row.subjectId))]);
+    return this.markReadIfUnchanged(
+      unread.filter(row => over.has(row.subjectId))
+    );
+  }
+
+  /**
+   * Mark these unread items read where each is still as it was read, its write
+   * time unchanged: two parameters a row, so each statement stays inside
+   * SQLite's limit.
+   */
+  private async markReadIfUnchanged(
+    items: ReadonlyArray<{ id: string; updatedAt: Date | null }>
+  ): Promise<number> {
+    let marked = 0;
+    const perStatement = ID_CHUNK / 2;
+    for (let at = 0; at < items.length; at += perStatement) {
+      marked += await this.deps.db.updateCount(
+        NOTICES_TABLE,
+        { readAt: new Date() },
+        {
+          and: [
+            { column: "readAt", op: "IS NULL" },
+            {
+              or: items.slice(at, at + perStatement).map(row => ({
+                and: [
+                  { column: "id", op: "=", value: row.id },
+                  row.updatedAt === null
+                    ? { column: "updatedAt", op: "IS NULL" }
+                    : { column: "updatedAt", op: "=", value: row.updatedAt },
+                ],
+              })),
+            },
+          ],
+        }
+      );
+    }
+    return marked;
+  }
+
+  /**
    * Everyone's open alerts of `kind` about these subjects, with their last
    * write times: read before asking whether their problem is over, so that
    * {@link resolveIfUnchanged} closes only what the answer was about. None
@@ -810,6 +920,47 @@ export class NoticesService {
   }
 
   /**
+   * What each of these notices holds as recorded, in the order given: for a
+   * writer whose repeat depends on what the standing notice already told the
+   * person. `null` for one not recorded; `{ data: null }` for one recorded
+   * whose snapshot no longer reads as the kind's. Asked of the identity
+   * `record` writes, as {@link recorded} asks it, in one read through that
+   * identity's unique index. None are, while the table does not exist yet.
+   *
+   * @experimental
+   */
+  async recordedData<TData>(
+    kind: NoticeKind<TData>,
+    notices: readonly Pick<
+      RecordNoticeInput<TData>,
+      "userId" | "subjectId" | "occurrence"
+    >[]
+  ): Promise<Array<{ data: TData | null } | null>> {
+    if (notices.length === 0 || !(await this.tablePresent())) {
+      return notices.map(() => null);
+    }
+    const keys = notices.map(notice => identityOf(kind, notice));
+    const rows = await this.deps.db.select<{
+      dedupeKey: string;
+      data: unknown;
+    }>(NOTICES_TABLE, {
+      columns: ["dedupeKey", "data"],
+      where: {
+        and: [{ column: "dedupeKey", op: "IN", value: [...new Set(keys)] }],
+      },
+    });
+    const stored = new Map(rows.map(row => [row.dedupeKey, row.data]));
+    return keys.map(key => {
+      if (!stored.has(key)) return null;
+      const raw = stored.get(key);
+      const parsed = kind.data.safeParse(
+        typeof raw === "string" ? storedObject(raw) : raw
+      );
+      return { data: parsed.success ? parsed.data : null };
+    });
+  }
+
+  /**
    * One notice by its id, as stored, or `null` when there is none: for the
    * follow-up work of the feature that wrote it, such as the email that copies
    * it. Not a person's read — `find` is — so neither the person nor the kind's
@@ -838,10 +989,13 @@ export class NoticesService {
     const page = query.page ?? 1;
     const limit = query.limit ?? DEFAULT_NOTICE_PAGE_SIZE;
     assertPaging(page, limit);
-    const reads = await this.queryFor(query.userId, query, query.kind);
+    assertGroupWithKind(query, query.kind);
     // Before the answer that shows nothing, which also stands for every
-    // kind turned off, so the person's read still closes fixed alerts.
+    // kind turned off, so the person's read still closes fixed alerts. And
+    // before the kinds are read: a check may record the person's first alert
+    // of a kind, which only then counts among the kinds they hold.
     await this.settleIfAlertsShown(query);
+    const reads = await this.queryFor(query.userId, query, query.kind);
     if (reads === null) return { rows: [], total: 0, page, limit };
     if (
       query.group !== undefined &&
@@ -880,8 +1034,10 @@ export class NoticesService {
   async count(
     query: { userId: string } & NoticeFilter & NoticeKindScope
   ): Promise<number> {
-    const reads = await this.queryFor(query.userId, query, query.kind);
+    assertGroupWithKind(query, query.kind);
+    // Settled before the kinds are read, as `find` does.
     await this.settleIfAlertsShown(query);
+    const reads = await this.queryFor(query.userId, query, query.kind);
     if (reads === null) return 0;
     return reads.query.count();
   }
@@ -1441,13 +1597,7 @@ export class NoticesService {
     filter: NoticeFilter,
     kind?: string
   ): Promise<{ kinds: string[]; query: NoticeQuery } | null> {
-    // A group is one kind's: its key alone could name another kind's group.
-    if (filter.group !== undefined && kind === undefined) {
-      throw NextlyError.invalidInput({
-        message: "A group is read with its kind.",
-        logContext: { reason: "notice-group-without-kind" },
-      });
-    }
+    assertGroupWithKind(filter, kind);
     const visible = await this.kindsFor(userId);
     if (visible === null) return null;
     const kinds =
@@ -1467,10 +1617,14 @@ export class NoticesService {
     if (!(await this.tablePresent())) return null;
     // Those they receive, less those they turned off in the app: hidden from
     // their Inbox, counts and marks, though still recorded (and emailed,
-    // where their Email is on).
-    const kinds = (
-      await this.settings.shownInApp(userId, await visibleKinds(userId))
-    ).map(kind => kind.key);
+    // where their Email is on). A kind they hold nothing of adds nothing
+    // here, so its own check is not asked (see visibleKinds).
+    const seen = await visibleKinds(userId, keys =>
+      NoticeQuery.kindsHeld(this.deps.db, userId, keys)
+    );
+    const kinds = (await this.settings.shownInApp(userId, seen)).map(
+      kind => kind.key
+    );
     return kinds.length === 0 ? null : kinds;
   }
 
@@ -1957,13 +2111,47 @@ function idIn(ids: string[]): VersionsWhereCondition {
 const UNSHOWN_NOTICE_TITLE = "This notice can no longer be shown.";
 
 /**
+ * Refuse a group read without its kind: a group is one kind's, and its key
+ * alone could name another kind's group. Asked before a read settles any
+ * alert, so a request refused writes nothing.
+ */
+function assertGroupWithKind(filter: NoticeFilter, kind?: string): void {
+  if (filter.group !== undefined && kind === undefined) {
+    throw NextlyError.invalidInput({
+      message: "A group is read with its kind.",
+      logContext: { reason: "notice-group-without-kind" },
+    });
+  }
+}
+
+/**
  * The registered kinds a person may see now ({@link kindVisibleTo}), in the
  * order they were registered: what every read and mark covers, and what the
  * kind filter offers.
+ *
+ * `heldOf`, when given, answers which kinds the person holds a notice of, and
+ * a kind with a `visible` of its own that they hold none of is left out
+ * without asking it. A read, a count or a mark finds nothing of such a kind
+ * whatever `visible` would say, and the kind's check can cost several reads
+ * of its own (a plugin's, read as the person), on every Inbox read. The kind
+ * filter and the notification settings pass none: they offer a kind before
+ * any item of it exists.
  */
-async function visibleKinds(userId: string): Promise<NoticeKind<unknown>[]> {
+async function visibleKinds(
+  userId: string,
+  heldOf?: (kinds: string[]) => Promise<ReadonlySet<string>>
+): Promise<NoticeKind<unknown>[]> {
+  const registered = registeredNoticeKinds();
+  const checked = registered
+    .filter(kind => kind.visible !== undefined)
+    .map(kind => kind.key);
+  const held =
+    heldOf === undefined || checked.length === 0 ? null : await heldOf(checked);
   const kinds: NoticeKind<unknown>[] = [];
-  for (const kind of registeredNoticeKinds()) {
+  for (const kind of registered) {
+    if (held !== null && kind.visible !== undefined && !held.has(kind.key)) {
+      continue;
+    }
     if (await kindVisibleTo(kind, userId)) kinds.push(kind);
   }
   return kinds;

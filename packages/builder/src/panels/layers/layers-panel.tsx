@@ -97,6 +97,10 @@ import { useHoveredBlockSetter } from "../../canvas/hovered-block";
 import { revealNode } from "../../canvas/reveal-node";
 import type { ToolbarActionId } from "../../canvas/toolbar-actions";
 import { EDITOR_WORDS } from "../../glossary/editor-words";
+import {
+  PANEL_EMPTY_WORDS,
+  PANEL_HELP_WORDS,
+} from "../../glossary/panel-help-words";
 import { LAYERS_ROW_WORDS } from "../../glossary/words";
 import { HAS_CUSTOM_CSS } from "../../inspector/custom-css";
 import {
@@ -117,6 +121,7 @@ import type { EditorState } from "../../store/editor-state";
 import { FieldsOfDocument, useDraftFieldEdit } from "../../store/field-edit";
 import { lockRefusalWording } from "../../store/lock-refusal";
 import { refusalAnnouncement } from "../../store/move-refusal";
+import { PanelEmpty, PanelHead } from "../panel-help";
 
 import {
   EntryContentRowFact,
@@ -242,6 +247,11 @@ export interface LayersPanelProps {
    * @experimental Settles with editing a header or footer in place.
    */
   editedRegion?: LayersEditedRegion;
+  /**
+   * Opens Add, for the button an empty page's Layers offers: the first step
+   * of filling it. Without it, the empty state says so and offers no button.
+   */
+  onAddBlock?: () => void;
 }
 
 /** One badge: an icon nobody has to see, and a word every reader gets. */
@@ -1081,6 +1091,7 @@ export function LayersPanel({
   canvasRoot,
   verbs,
   shortcuts = false,
+  onAddBlock,
   // The region edited in place, while one is: see `layers-regions`.
   ...region
 }: LayersPanelProps): React.JSX.Element {
@@ -1208,8 +1219,13 @@ export function LayersPanel({
   const panel = (
     <div className="nx-layers-panel">
       {editedRegion === undefined ? (
-        // The panel's name, as every other panel on the rail heads its own.
-        <h2 className="nx-layers-panel__title">{title}</h2>
+        // The panel's name, as every other panel on the rail heads its own,
+        // with its ⓘ: what the rows and their marks mean.
+        <PanelHead
+          className="nx-layers-panel__title"
+          title={title}
+          help={PANEL_HELP_WORDS.layers}
+        />
       ) : (
         <EditedRegionHeading region={editedRegion} title={title} />
       )}
@@ -1229,7 +1245,15 @@ export function LayersPanel({
         ))}
 
       {tree.length === 0 ? (
-        <p className="nx-layers-panel__note">{emptyNoteOf(editedRegion)}</p>
+        <PanelEmpty
+          kind="layers"
+          title={emptyNoteOf(editedRegion)}
+          action={
+            onAddBlock === undefined
+              ? undefined
+              : { label: PANEL_EMPTY_WORDS.addABlock, run: onAddBlock }
+          }
+        />
       ) : nodes.length === 0 ? (
         <p className="nx-layers-panel__note">No blocks match “{query}”.</p>
       ) : (

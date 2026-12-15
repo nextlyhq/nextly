@@ -589,16 +589,55 @@ describe("LayersPanel", () => {
     expect(padding("Title") - padding("Hero")).toBe(LAYERS_DEPTH_PX);
   });
 
-  it("points an empty document at the panel that fills it", () => {
-    renderPanel({
-      formatVersion: 1,
-      kind: "page",
-      nodes: [],
-    } as BlockDocument);
+  it("teaches an empty page its first block, with a button that opens Add", () => {
+    register();
+    const onAddBlock = vi.fn();
+    function Empty(): React.JSX.Element {
+      const editor = useEditorState({
+        initialDocument: {
+          formatVersion: 1,
+          kind: "page",
+          nodes: [],
+        } as BlockDocument,
+      });
+      return <LayersPanel editor={editor} onAddBlock={onAddBlock} />;
+    }
+    render(<Empty />);
 
-    expect(screen.getByText(/no blocks yet/i).className).toContain(
-      "nx-layers-panel__note"
-    );
+    const empty = document.querySelector('[data-empty="layers"]');
+    expect(empty?.textContent).toContain("This page has no blocks yet.");
+    fireEvent.click(screen.getByRole("button", { name: "Add a block" }));
+    expect(onAddBlock).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the region edited in place when it has no blocks, and offers no button where the host gives none", () => {
+    register();
+    function Empty(): React.JSX.Element {
+      const editor = useEditorState({
+        initialDocument: {
+          formatVersion: 1,
+          kind: "page",
+          nodes: [],
+        } as BlockDocument,
+      });
+      return (
+        <LayersPanel editor={editor} editedRegion={{ label: "Site header" }} />
+      );
+    }
+    render(<Empty />);
+
+    expect(screen.getByText("Site header has no blocks yet.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add a block" })).toBeNull();
+  });
+
+  it("keeps its explanation behind the ⓘ beside its title, opened by a click", async () => {
+    renderPanel();
+
+    expect(screen.queryByText(/Every block on the page, in order/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "About Layers" }));
+    expect(
+      await screen.findByText(/Every block on the page, in order/)
+    ).toBeTruthy();
   });
 });
 
@@ -664,6 +703,18 @@ describe("a long name in a Layers row", () => {
     );
   });
 
+  it("keeps an author's words in their own writing direction inside the row's name", () => {
+    renderCopies("Category chip", [copy("a", "ہمارے بارے میں")]);
+    const label = labelOf("a");
+    // The name takes its direction from its own first letters, and the
+    // copy's words are set apart, so Urdu reads right to left after an
+    // English title without reordering the punctuation around it.
+    expect(label.getAttribute("dir")).toBe("auto");
+    const words = label.querySelector(".nx-layer-row__label-end [dir]");
+    expect(words?.getAttribute("dir")).toBe("auto");
+    expect(words?.textContent).toBe("ہمارے بارے میں");
+  });
+
   it("cuts a short copy's name at its text too", () => {
     renderCopies("Category chip", [copy("a", "Wheels")]);
     const label = labelOf("a");
@@ -673,6 +724,37 @@ describe("a long name in a Layers row", () => {
     expect(label.querySelector(".nx-layer-row__label-start")?.textContent).toBe(
       "Category chip"
     );
+  });
+
+  it("names a copy by its heading's words when they are formatted", () => {
+    // The copy's text set with bold on some of its words, as a heading's
+    // text now holds them: one paragraph, named by its words.
+    renderCopies("Category chip", [
+      node("a", "nextly/component-instance", {
+        props: {
+          componentId: "cmp-chip",
+          overrides: {
+            label: {
+              root: {
+                type: "root",
+                children: [
+                  {
+                    type: "paragraph",
+                    children: [
+                      { type: "text", text: "Business", format: 1 },
+                      { type: "text", text: " Growth", format: 0 },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    ]);
+    expect(
+      labelOf("a").querySelector(".nx-layer-row__label-end")?.textContent
+    ).toBe(" · Business Growth");
   });
 
   it("keeps a long typed name's last characters, wherever a dot falls in it", () => {
