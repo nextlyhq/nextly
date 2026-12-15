@@ -1,0 +1,25 @@
+---
+title: SITE_UNREACHABLE
+description: "The command line could not reach the site for its discovery document, so nothing was sent to it and nothing was saved."
+---
+
+## Cause
+
+The command line could not reach the site for its discovery document, so nothing was sent to it and nothing was saved.
+
+Before saving a site, `nextly sites add` reads its discovery document at `/admin/api/command/discovery`. The site did not answer: it may be down, the address may be wrong, or something between this machine and the site stopped the call. Nothing was saved.
+
+## Fix
+
+- Check the address opens in a browser on this machine.
+- Check this machine can reach the site: a proxy, VPN or firewall may stand between them.
+- Run the command again.
+
+## Example
+
+```text
+✗ Could not reach https://example.com. Nothing was sent to it, and nothing was saved.
+  Why:  The site did not answer: it may be down, or the address may be wrong.
+  Next: Check the address opens in a browser on this machine, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-unreachable  (SITE_UNREACHABLE)
+```

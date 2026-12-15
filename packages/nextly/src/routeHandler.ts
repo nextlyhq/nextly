@@ -49,6 +49,7 @@ import {
   getApiKeyAbilities,
 } from "./api/api-keys";
 import { readAccessCaller, readCaller } from "./api/authenticated-read";
+import { handleCliSignInRequest } from "./api/cli-sign-in-wiring";
 import { serveCommandDoor } from "./api/command-door/route";
 import { handleContentEventsRequest } from "./api/content-events";
 import { getContentMenu } from "./api/content-menu";
@@ -130,6 +131,11 @@ import { handleScheduledWorkRequest } from "./api/scheduled-work";
 import { getSchemaJournal } from "./api/schema-journal";
 import { getTranslationQueue } from "./api/translation-queue";
 import { getTranslationWorklist } from "./api/translations";
+import {
+  emptyTrashRoute,
+  listTrashRoute,
+  restoreFromTrashRoute,
+} from "./api/trash/trash-routes";
 import {
   dismissUsageNotice,
   getUsageData,
@@ -289,6 +295,7 @@ import { consoleLogger } from "./shared/types";
 import {
   hexToCssColor,
   getForegroundForBackground,
+  getHoverForBackground,
   isValidHex,
 } from "./utils/color-utils";
 
@@ -484,6 +491,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "languages",
   "previewLinks",
   "previewUrl",
+  // The command line's sign-in and a person's list of their sign-ins.
+  "cliSignIn",
   "dashboard",
   "documentLock",
   "translations",
@@ -492,6 +501,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "scheduledWork",
   "activityLogRead",
   "rolesScreen",
+  // Deleted entries; its handler authenticates, the service decides access.
+  "trash",
   // The Email hub's Activity reads (`/api/email-deliveries`).
   "email",
 ]);
@@ -1928,6 +1939,19 @@ async function serveServiceRequest(
     return handleActivityLogRequest(req, method ?? "", routeParams ?? {});
   }
 
+  // ==================== TRASH ====================
+  // Deleted entries. Matched by method name both ways, so a name the parser
+  // gets wrong fails rather than falling into the removal.
+  if (service === "trash") {
+    if (method === "listTrash") return listTrashRoute(req);
+    if (method === "restoreFromTrash") return restoreFromTrashRoute(req);
+    if (method === "emptyTrash") return emptyTrashRoute(req);
+    throw NextlyError.notFound({
+      message: `Unknown trash operation: ${method}`,
+      logContext: { service: "trash", method },
+    });
+  }
+
   // ==================== JOBS DIRECT DISPATCH ====================
   // Beside the webhook drain and for the same reason: the handler owns its own
   // authorization, and it must stay above the shared body read below.
@@ -1985,6 +2009,14 @@ async function serveServiceRequest(
   // and the shared body read below would leave the stream empty.
   if (service === "previewUrl") {
     return resolveEntryPreviewUrl(req);
+  }
+
+  // ==================== CLI SIGN-IN DIRECT DISPATCH ====================
+  // The command line's sign-in (@experimental): its handlers own their auth,
+  // a session for the approval pages and the command line's own secret for
+  // the rest, and parse their own JSON. The handler boots the site itself.
+  if (service === "cliSignIn") {
+    return handleCliSignInRequest(req, method, routeParams);
   }
 
   // ==================== LANGUAGES DIRECT DISPATCH ====================
@@ -2491,6 +2523,7 @@ async function buildAdminMeta(
     if (colors.primary && isValidHex(colors.primary)) {
       resolved.primary = hexToCssColor(colors.primary);
       resolved.primaryForeground = getForegroundForBackground(colors.primary);
+      resolved.primaryHover = getHoverForBackground(colors.primary);
     }
     if (colors.accent && isValidHex(colors.accent)) {
       resolved.accent = hexToCssColor(colors.accent);

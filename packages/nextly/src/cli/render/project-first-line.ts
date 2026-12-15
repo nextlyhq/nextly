@@ -16,6 +16,10 @@ import { documentSchemaOf } from "./document-schema";
  * not named here is held to its dry run's and its document's first line alone.
  */
 const OWN_ANSWERS: Readonly<Record<string, RegExp>> = {
+  // A listing's first section, a search's count, or one command's usage.
+  "commands.list":
+    /(Content|Core|Plugin \S+|\d+ commands? match|No command matches|nextly \S+)/,
+  info: /Nextly +\S+/,
   "telemetry.status": /Telemetry is (on|off)\b/,
   "telemetry.enable": /Telemetry enabled\./,
   "telemetry.disable": /Telemetry disabled\./,

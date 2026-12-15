@@ -1708,7 +1708,7 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
-    it("never makes an imported Layout the default, even the source's own default", async () => {
+    it("imports a file made from a header & footer set as its header and footer components, adding no set and changing no default", async () => {
       const source = await boot();
       const site = await sourceSite(source);
       const slugs = {
@@ -1747,6 +1747,7 @@ describe.each(getConfiguredTestDialects())(
         content: { formatVersion: 1, kind: "page", nodes: [heading("x")] },
       });
       const before = await readLayoutSettings(t.nextly, slugs);
+      const layoutsBefore = await rows(t, LAYOUTS_SLUG);
       const { cookie } = await holding(t, [
         ...WRITES_EVERYTHING,
         "manage-page-builder-site",
@@ -1761,7 +1762,17 @@ describe.each(getConfiguredTestDialects())(
       expect(answer.status).toBe(201);
       const after = await readLayoutSettings(t.nextly, slugs);
       expect(after.defaultLayout).toBe(before.defaultLayout);
-      expect(after.defaultLayout).not.toBe(answer.result.rootId);
+      expect(after.parts).toEqual(before.parts);
+      // The set's header arrived as a component, and the file reads as made
+      // from it; no set was added.
+      const header = answer.result.created?.components[site.outer];
+      expect(header).toBeDefined();
+      expect(answer.result.rootId).toBe(header);
+      expect(await row(t, COMPONENTS_SLUG, header ?? "")).toMatchObject({
+        status: "published",
+      });
+      expect(answer.result.created?.layouts ?? {}).toEqual({});
+      expect(layoutsBefore).toEqual(await rows(t, LAYOUTS_SLUG));
     });
   }
 );

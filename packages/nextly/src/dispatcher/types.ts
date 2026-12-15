@@ -63,7 +63,13 @@ export type ServiceType =
   | "scheduledWork"
   // The Activity log's read: its list, one row and its filters; its handler
   // owns its auth (@experimental).
-  | "activityLogRead";
+  | "activityLogRead"
+  // The command line's sign-in to a site and a person's list of them
+  // (@experimental); its handler owns its auth.
+  | "cliSignIn"
+  // Deleted entries: list, restore, empty (@experimental); its handler
+  // authenticates and the trash service decides access.
+  | "trash";
 
 export type OperationType =
   | "single"

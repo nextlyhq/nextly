@@ -15,6 +15,12 @@ import { readOperation, settingsSetLike, writeOperation } from "./fixtures";
 
 const SEO_PLUGIN = "@nextlyhq/plugin-seo";
 
+/**
+ * What the SEO fixture plugin owns: the permission the fixtures declare, so a
+ * test about another rule meets no refusal of a permission it does not own.
+ */
+const SEO_OWNS = { collections: [], permissions: ["read-posts"] };
+
 /** The problems assembling `sources` is refused with; fails when it is not refused. */
 async function refusal(sources: OperationListSources): Promise<string[]> {
   const error = await assembleOperationList(sources).then(
@@ -60,6 +66,7 @@ describe("two operations claiming one name", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: SEO_OWNS,
           operations: [fromPlugin(readOperation({ command: ["seo", "list"] }))],
         },
       ],
@@ -75,12 +82,15 @@ describe("two operations claiming one name", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: SEO_OWNS,
           operations: [fromPlugin(readOperation({ id: "seo.list" }))],
         },
       ],
     });
+    // Its noun is core's too, which is refused on its own (`plugin-claims`).
     expect(problems).toEqual([
       `Two operations claim the command words "nextly posts list": "posts.list" from core and "seo.list" from plugin "${SEO_PLUGIN}"`,
+      `Operation "seo.list" from plugin "${SEO_PLUGIN}": its command "nextly posts list" leads with "posts", one of core's nouns; a plugin's commands go under a noun of its own`,
     ]);
   });
 
@@ -121,6 +131,7 @@ describe("two operations claiming one name", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: SEO_OWNS,
           operations: [
             fromPlugin(
               readOperation({ id: "seo.audit", command: ["seo", "audit"] })
@@ -304,6 +315,7 @@ describe("the doors an operation declares", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: SEO_OWNS,
           operations: [
             fromPlugin(
               readOperation({ id: "seo.audit", doors: ["local", "deploy"] })
@@ -345,11 +357,6 @@ describe("other rules of a declaration", () => {
         }),
       },
       "only a plugin's operation may read its own data without a permission",
-    ],
-    [
-      '"Always allow" refused below critical',
-      { op: writeOperation({ alwaysAllow: false }) },
-      'it refuses "Always allow" but its level is change, not critical',
     ],
     [
       "a read that destroys",
@@ -402,7 +409,7 @@ describe("other rules of a declaration", () => {
     ) => {
       const { name, op } = declared;
       const sources: OperationListSources = name
-        ? { core: [], plugins: [{ name, operations: [op] }] }
+        ? { core: [], plugins: [{ name, operations: [op], owns: SEO_OWNS }] }
         : { core: [op] };
       const problems = await refusal(sources);
       expect(problems).toHaveLength(1);
@@ -533,6 +540,72 @@ describe("the permission an operation needs", () => {
   });
 });
 
+describe("an operation judged on the background run it reads or steers", () => {
+  /** A read of one run, as core's jobs operations declare it. */
+  const followsRuns = {
+    kind: "background-run",
+    reason: "A person follows the runs of the operations they may run.",
+  } as const;
+
+  it("is refused to a plugin's operation, whatever its ID", async () => {
+    const problems = await refusal({
+      core: [],
+      plugins: [
+        {
+          name: SEO_PLUGIN,
+          owns: SEO_OWNS,
+          operations: [
+            fromPlugin(
+              readOperation({
+                id: "jobs.peek",
+                // Under a noun of the plugin's own, so this is the one refusal.
+                command: ["seo", "peek"],
+                permission: followsRuns,
+              })
+            ),
+          ],
+        },
+      ],
+    });
+    expect(problems).toEqual([
+      `Operation "jobs.peek" from plugin "${SEO_PLUGIN}": it is judged on the background run it reads or steers (background-run), which only core's own jobs.* operations may be`,
+    ]);
+  });
+
+  it("is refused to a core operation outside the jobs operations", async () => {
+    const problems = await refusal({
+      core: [readOperation({ permission: followsRuns })],
+    });
+    expect(problems).toEqual([
+      `Operation "posts.list" from core: it is judged on the background run it reads or steers (background-run), which only core's own jobs.* operations may be`,
+    ]);
+  });
+
+  it("is accepted for a core jobs operation (control)", async () => {
+    const list = await assembleOperationList({
+      core: [
+        readOperation({
+          id: "jobs.peek",
+          command: ["jobs", "peek"],
+          permission: followsRuns,
+        }),
+      ],
+    });
+    expect(list.byId("jobs.peek")?.permission).toEqual(followsRuns);
+  });
+});
+
+describe("a long operation", () => {
+  it("writes, since every run records a background run, so a read-level one must offer a dry run", async () => {
+    const problems = await refusal({
+      core: [readOperation({ long: true })],
+    });
+    expect(problems).toEqual([
+      'Operation "posts.list" from core: it writes but offers no dry run',
+    ]);
+  });
+});
+
 describe("who registered an operation", () => {
   it("must be core or a plugin with a name", async () => {
     const problems = await refusal({
@@ -540,6 +613,7 @@ describe("who registered an operation", () => {
       plugins: [
         {
           name: "",
+          owns: SEO_OWNS,
           operations: [
             readOperation({ id: "seo.audit", command: ["seo", "audit"] }),
           ],
@@ -561,6 +635,7 @@ describe("a plugin whose operations are not a list", () => {
         plugins: [
           {
             name: SEO_PLUGIN,
+            owns: SEO_OWNS,
             operations: operations as unknown as OperationDefinition[],
           },
         ],
@@ -670,13 +745,13 @@ describe("plain JavaScript that a check could stumble on", () => {
       const problems = await refusal({
         core: [
           {
-            ...writeOperation({ level: "critical" }),
-            alwaysAllow: mark as unknown as false,
+            ...writeOperation(),
+            printsSecret: mark as unknown as true,
           },
         ],
       });
       expect(problems).toEqual([
-        `Operation "posts.publish" from core: its "Always allow" mark is ${shown}; it may only be false, or left out`,
+        `Operation "posts.publish" from core: its secret mark is ${shown}; it may only be true, or left out`,
       ]);
     }
   );
@@ -798,29 +873,6 @@ describe("a raise rule that answers later", () => {
     });
     expect(problems).toEqual([
       'Operation "posts.publish" from core: its raise rule "looked up" answers later; applies() must answer yes or no at once',
-    ]);
-  });
-});
-
-describe('a raise rule that refuses "Always allow"', () => {
-  it("is refused below critical", async () => {
-    const problems = await refusal({
-      core: [
-        writeOperation({
-          level: "draft",
-          raise: [
-            {
-              when: "many",
-              level: "change",
-              alwaysAllow: false,
-              applies: () => true,
-            },
-          ],
-        }),
-      ],
-    });
-    expect(problems).toEqual([
-      'Operation "posts.publish" from core: its raise rule "many" refuses "Always allow" at change, not critical',
     ]);
   });
 });

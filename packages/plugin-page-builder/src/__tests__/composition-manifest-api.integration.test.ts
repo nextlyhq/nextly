@@ -42,7 +42,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
-import { TEMPLATES_SLUG } from "../collections/templates";
+import { entryDesignKey, TEMPLATES_SLUG } from "../collections/templates";
 import type {
   DefinitionActionResult,
   PageActionResult,
@@ -92,8 +92,9 @@ const RENAMED_TEMPLATES = "site-templates";
  * May reach every action route the manifest lists past its declared right,
  * and take every action on the fixtures the probe sets up: the definition
  * route asks `update-components` before it reads the body, and the address
- * action the routing permission, so a caller without them would never have
- * the action judged.
+ * action the routing permission, and picking an entry's template the right to
+ * update that entry, so a caller without them would never have the action
+ * judged.
  */
 const EVERY_ROUTE = [
   ...AUTHOR,
@@ -105,6 +106,7 @@ const EVERY_ROUTE = [
   "delete-templates",
   "manage-template-routing",
   `read-${STORIES}`,
+  `update-${STORIES}`,
   `read-${NOTICES}`,
   `read-${EVENTS}`,
 ];
@@ -115,12 +117,18 @@ function drawnCollection(slug: string, blocks: readonly string[]) {
     slug,
     status: true,
     access: { read: () => true },
+    // The first blocks field is the one its entries open on: a collection
+    // with several Page Builder fields names one, or the boot refuses it.
+    admin: { mainField: blocks[0] },
     fields: [
       text({ name: "title" }),
       text({ name: "slug", unique: true }),
       text({ name: "blurb" }),
       ...blocks.map(name => ({ name, type: BLOCKS_TYPE }) as never),
     ],
+    // A collection with more than one blocks field names the one its
+    // entries open on.
+    ...(blocks.length > 1 ? { admin: { mainField: blocks[0] } } : {}),
   });
 }
 
@@ -519,18 +527,24 @@ describe.each(getConfiguredTestDialects())(
         collection: NOTICES,
         content: { formatVersion: 1, kind: "template", nodes: [] },
       });
-      // The second story's own design, given the way a client gives one, so
-      // there is one to remove.
-      const given = await call("POST", cookie, ["templates", "actions"], {
-        body: {
-          action: {
-            kind: "give-entry-design",
-            collection: STORIES,
-            entry: second,
-          },
-        },
+      // The second story's own design, as a site made before alternates
+      // keeps it, so there is one to remove or make a template; and an
+      // alternate of the stories' template, for a story to pick.
+      await created(t, TEMPLATES_SLUG, {
+        title: "Second story",
+        entry: entryDesignKey(STORIES, second),
+        entryCollection: STORIES,
+        entryId: second,
+        forkedFrom: stories,
+        status: "published",
+        content: { formatVersion: 1, kind: "template", nodes: [] },
       });
-      expect(given.status, JSON.stringify(given.body)).toBe(200);
+      const featured = await created(t, TEMPLATES_SLUG, {
+        title: "Story page · Featured",
+        alternateOf: STORIES,
+        status: "published",
+        content: { formatVersion: 1, kind: "template", nodes: [] },
+      });
       const panel = await created(t, COMPONENTS_SLUG, {
         title: "Panel",
         slug: unique("panel"),
@@ -561,18 +575,15 @@ describe.each(getConfiguredTestDialects())(
           slots: { body: { label: "Body", nodeId: "b", slot: "children" } },
         },
       });
-      return { page, first, second, stories, notices, panel };
+      return { page, first, second, stories, notices, panel, featured };
     }
 
     it("answers every kind it lists: a valid dry run of each is judged by its handler", async () => {
       const t = await boot();
       const { pattern, card, main } = await site(t);
       const { cookie } = await holding(t, EVERY_ROUTE);
-      const { page, first, second, stories, notices, panel } = await probed(
-        t,
-        card,
-        cookie
-      );
+      const { page, first, second, stories, notices, panel, featured } =
+        await probed(t, card, cookie);
       const manifest = await manifestOf(cookie);
       const templates = manifest.collections.templates ?? TEMPLATES_SLUG;
       const onPage = { collection: manifest.collections.pages, id: page };
@@ -757,9 +768,19 @@ describe.each(getConfiguredTestDialects())(
         {
           route: "templateAction",
           action: {
-            kind: "give-entry-design",
+            kind: "pick-entry-template",
             collection: STORIES,
             entry: first,
+            template: featured,
+          },
+        },
+        {
+          route: "templateAction",
+          action: {
+            kind: "make-entry-design-a-template",
+            collection: STORIES,
+            entry: second,
+            title: "Story page · Second",
           },
         },
         {

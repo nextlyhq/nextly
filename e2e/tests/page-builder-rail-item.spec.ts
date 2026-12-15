@@ -19,18 +19,25 @@ import { test } from "./support/test";
 const OVERVIEW = "/plugins/nextlyhq-plugin-page-builder/overview";
 
 const LIBRARIES = [
-  "Saved sections",
+  "Sections",
   "Components",
   "Header & footer",
   "Collection templates",
 ];
+
+/**
+ * The libraries whose entries are counted. Header & footer sets are carried
+ * over to each page's own header and footer and no longer read, so theirs
+ * goes uncounted.
+ */
+const UNCOUNTED = new Set(["Header & footer"]);
 
 /** Each library's card on the overview: its name and its one line. */
 const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
   ["layouts", "Header & footer", "The header and footer around your pages."],
   [
     "patterns",
-    "Saved sections",
+    "Sections",
     "Ready-made parts of a page. Add one, then change it freely.",
   ],
   [
@@ -46,7 +53,7 @@ const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
 ];
 
 /** The names the libraries no longer go by, anywhere an author reads them. */
-const OLD_NAMES = /\b(?:Layouts?|Patterns?|Templates)\b/;
+const OLD_NAMES = /\b(?:Layouts?|Patterns?|Templates|Saved sections?)\b/;
 
 /** The rail's entries, each named by its label. */
 function rail(page: Page): Locator {
@@ -85,10 +92,11 @@ test("sits right after Forms, and opens the overview and its panel", async ({
     page.getByRole("heading", { level: 1, name: "Page Builder" })
   ).toBeVisible();
 
-  // The overview's libraries, under Linked and Copies, each with its count.
+  // The overview's libraries, under Linked and Copies, each counted one with
+  // its count.
   const linked = page.getByRole("region", { name: "Linked" });
   const copies = page.getByRole("region", { name: "Copies" });
-  for (const kind of ["components", "layouts", "templates"]) {
+  for (const kind of ["components", "templates"]) {
     await expect(
       linked
         .getByTestId(`overview-library-${kind}`)
@@ -110,14 +118,16 @@ test("sits right after Forms, and opens the overview and its panel", async ({
       .getByRole("link", { name: "Pages", exact: true })
   ).toBeVisible();
 
-  // The panel beside it: the libraries under Library, each with its number,
-  // then Bindings to fix under Checks, with a badge only while any need it.
+  // The panel beside it: the libraries under Library, each counted one with
+  // its number, then Bindings to fix under Checks, with a badge only while
+  // any need it.
   const panel = page.getByTestId("sub-sidebar");
   const libraryGroup = panel.getByRole("group", { name: "Library" });
   for (const label of LIBRARIES) {
-    await expect(
-      libraryGroup.getByRole("link", { name: new RegExp(`^${label}, \\d+`) })
-    ).toBeVisible();
+    const name = UNCOUNTED.has(label)
+      ? new RegExp(`^${label}\\b`)
+      : new RegExp(`^${label}, \\d+`);
+    await expect(libraryGroup.getByRole("link", { name })).toBeVisible();
   }
   await expect(
     panel

@@ -71,7 +71,9 @@ export interface PluginProxyHandler {
    * start, and no handler's `handle` is asked; anything else is left to
    * `handle` once Nextly has started. Never asked once Nextly has started:
    * `handle` answers from then on, in plugin order with every other
-   * handler. One that throws answers nothing.
+   * handler. One that throws answers nothing. Nor asked where the
+   * deployment's environment can't start Nextly at all (a preview built
+   * without a database): there the Proxy lets every request through.
    */
   answerBeforeStart?(request: Request): ProxyAnswer | undefined;
   /**

@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/storage-s3",
-  "version": "0.0.2-alpha.88",
+  "version": "0.0.2-alpha.89",
   "description": "Amazon S3 storage adapter for Nextly - supports S3 and S3-compatible services such as Cloudflare R2 and self-hosted servers",
   "license": "MIT",
   "type": "module",
@@ -31,20 +31,19 @@
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1090.0",
-    "@aws-sdk/lib-storage": "^3.1090.0",
-    "@aws-sdk/s3-request-presigner": "^3.1090.0"
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@aws-sdk/lib-storage": "^3.1189.0",
+    "@aws-sdk/s3-request-presigner": "^3.1189.0"
   },
   "devDependencies": {
     "@nextlyhq/tsconfig": "workspace:*",
     "@types/node": "^22.20.5",
-    "@vitest/coverage-v8": "^5.0.5",
-    "@vitest/ui": "^5.0.5",
+    "@vitest/coverage-v8": "^5.1.2",
+    "@vitest/ui": "^5.1.2",
     "nextly": "workspace:*",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",
-    "vite-tsconfig-paths": "^5.1.4",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "keywords": [
     "nextly",

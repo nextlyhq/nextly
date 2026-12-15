@@ -45,7 +45,7 @@ import { viewServices, withSettingMaker } from "./editor-services";
 interface EntryForm<TFieldValues extends FieldValues> {
   control: Control<TFieldValues>;
   page: PageFacts;
-  /** The page's data count, which Page settings shows at every level. */
+  /** The page's data count, which Page settings shows near the limit. */
   pageData: PageDataCount | null;
   /** The Settings place, where a plugin that edits SEO draws the search result. */
   place: SettingsPlace | null;
@@ -133,6 +133,8 @@ export function editorInspector<TFieldValues extends FieldValues>(
       // both.
       canvasPassage={view.inline.editingRich?.exposure ?? null}
       styleState={styleStateBinding}
+      // A block just added from a panel is shown on Content, once per add.
+      {...(view.addedFromAdd === undefined ? {} : { added: view.addedFromAdd })}
       classLibrary={classes.library}
       classLibraryAbsence={classes.absence}
       // The author's right, the style write and the reach reads, so a
@@ -232,7 +234,7 @@ export function editorInspector<TFieldValues extends FieldValues>(
                 address={pageAddressOf(view, form.page)}
                 // The same place Settings' General draws the search result at.
                 place={form.place}
-                // The page's data at every level, so it can always be found.
+                // The page's data, shown once it nears its limit.
                 pageData={
                   <PageReadMeter count={form.pageData} place="settings" />
                 }

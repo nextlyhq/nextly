@@ -248,6 +248,8 @@ interface EditorSession {
   selection?(): FormatSelection | undefined;
   /** A whole passage's headings, lists and quote, where the editor has them. */
   block?(kind: FormatBlockAction): void;
+  /** Every word format off the selected words, where the editor has it. */
+  clearFormatting?(): void;
 }
 
 /**
@@ -287,6 +289,10 @@ function formatVerbs(session: EditorSession): FormatSession | null {
     ...(session.block === undefined
       ? {}
       : { block: (kind: FormatBlockAction) => session.block?.(kind) }),
+    // Offered only where the editor has it, as the block buttons are.
+    ...(session.clearFormatting === undefined
+      ? {}
+      : { clearFormatting: () => session.clearFormatting?.() }),
   };
 }
 

@@ -348,7 +348,8 @@ const formChecked = () =>
   within(form())
     .getAllByRole("radio")
     .filter(radio => radio.getAttribute("aria-checked") === "true")
-    .map(radio => radio.textContent);
+    // Each form is an icon, named by its word.
+    .map(radio => radio.getAttribute("aria-label"));
 const radiusInputs = () =>
   Array.from(
     radiusRow().querySelectorAll<HTMLInputElement>(
@@ -378,12 +379,12 @@ const EVERY_CORNER = (value: string) => ({
 });
 
 describe("a radius's All | Corners, working as the border's toggle does", () => {
-  it("keeps its words, All and Corners", () => {
+  it("keeps its words, All and Corners, as its icons' names", () => {
     mountRadius();
     expect(
       within(form())
         .getAllByRole("radio")
-        .map(radio => radio.textContent)
+        .map(radio => radio.getAttribute("aria-label"))
     ).toEqual(["All", "Corners"]);
     expect(formChecked()).toEqual(["All"]);
   });

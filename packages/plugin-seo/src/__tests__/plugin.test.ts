@@ -235,8 +235,10 @@ describe("seoPlugin", () => {
       ["GET", "/import/groups", undefined, undefined],
       ["POST", "/import/dry-run", undefined, undefined],
       ["POST", "/import/apply", undefined, undefined],
-      // The Overview's setup checklist, read and hidden or shown.
+      // The Overview's setup checklist, read, its progress reported, and
+      // hidden or shown.
       ["GET", "/overview/checklist", undefined, undefined],
+      ["GET", "/overview/setup-progress", undefined, undefined],
       ["POST", "/overview/checklist", undefined, undefined],
     ]);
   });
@@ -346,6 +348,7 @@ describe("seoPlugin", () => {
       "/import/dry-run",
       "/import/apply",
       "/overview/checklist",
+      "/overview/setup-progress",
       "/overview/checklist",
     ]);
     // The SEO fields are still contributed.
@@ -402,6 +405,7 @@ describe("seoPlugin", () => {
       "/import/dry-run",
       "/import/apply",
       "/overview/checklist",
+      "/overview/setup-progress",
       "/overview/checklist",
     ]);
   });

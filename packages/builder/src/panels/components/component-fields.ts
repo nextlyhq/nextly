@@ -211,7 +211,7 @@ const PROBLEM_SENTENCE: Readonly<Record<ExposureEditProblem, string>> = {
   "not-exposable":
     "Pages have no control for this property, so it stays the same everywhere it is used.",
   "content-only":
-    "This block is in an area locked to its content, and this property isn’t content, so pages couldn’t change it. Loosen the lock to let each page change it.",
+    "This block is in a part locked to its content, and this property isn’t content, so pages couldn’t change it. Loosen the lock to let each page change it.",
   "invalid-label": "Give the property a name.",
   "invalid-exposure":
     "This component’s properties are stored in a shape that can’t be edited here. Remove the broken property first.",

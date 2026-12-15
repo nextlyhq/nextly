@@ -14,8 +14,12 @@
  * (`adminStartupPaths`), so no screen sends a request of its own for it as it
  * loads. Each count after that asks the route itself.
  *
+ * The environment mark asks the same route (`useHeldRoute`): the
+ * answer carries the site's environment facts beside whether it is held, so
+ * the mark and the banner share one request and never disagree.
+ *
  * This module is in the shell every page shares, so it reads no more of the
- * answer than whether it says held. What the banner says of it is read by
+ * answer than whether it says held, and what the mark draws. What the banner says of it is read by
  * `held-banner-model.ts`, fetched with the banner's view only once the site
  * is held.
  *
@@ -56,6 +60,24 @@ function heldAnswer(answer: unknown): HeldAnswer | null {
 }
 
 /**
+ * The one query of the held route, which the banner and the environment mark
+ * each read their part of (`select`): one request, one cache entry, one
+ * refresh.
+ */
+export function useHeldRoute<T>(
+  enabled: boolean,
+  select: (answer: unknown) => T
+): UseQueryResult<T, Error> {
+  return useQuery<unknown, Error, T>({
+    queryKey: HELD_SITE_KEY,
+    enabled,
+    queryFn: () => fetcher<unknown>(HELD_SITE_PATH, {}, true),
+    select,
+    refetchInterval: HELD_REFRESH_MS,
+  });
+}
+
+/**
  * The server's answer for the signed-in person while the site is held: null
  * while it is not held, and while the answer is still loading or could not
  * be read.
@@ -63,11 +85,5 @@ function heldAnswer(answer: unknown): HeldAnswer | null {
 export function useHeldSite(
   enabled = true
 ): UseQueryResult<HeldAnswer | null, Error> {
-  return useQuery<unknown, Error, HeldAnswer | null>({
-    queryKey: HELD_SITE_KEY,
-    enabled,
-    queryFn: () => fetcher<unknown>(HELD_SITE_PATH, {}, true),
-    select: heldAnswer,
-    refetchInterval: HELD_REFRESH_MS,
-  });
+  return useHeldRoute(enabled, heldAnswer);
 }

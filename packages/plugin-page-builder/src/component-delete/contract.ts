@@ -110,7 +110,8 @@ export type LeftDocumentReason =
   | "unaddressable"
   | "changed"
   | "write-refused"
-  | "layout";
+  | "layout"
+  | "site-default";
 
 /** One document left as it is, with why, in words an author can act on. */
 export interface LeftDocument {

@@ -237,7 +237,8 @@ describe.each(getConfiguredTestDialects())(
         version: expect.any(String),
         // The stubbed registry's channels are all ahead of the build.
         latest: { status: "update", version: expect.any(String) },
-        environment: { production: false },
+        // The run mode, and the site's environment as the mark names it.
+        environment: { production: false, site: "production" },
         // The suite's site runs on the database it stamped: not held.
         held: { held: false },
         // The harness's site is production unless a case says otherwise.

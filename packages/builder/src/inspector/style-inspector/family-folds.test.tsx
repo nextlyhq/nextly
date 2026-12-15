@@ -19,7 +19,13 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { createBlockResolver, pageStyleTrace } from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import * as React from "react";
 import {
   afterEach,
@@ -304,33 +310,23 @@ describe("a Section's Background", () => {
 });
 
 describe("the border style menu", () => {
-  it("lists Solid, Dashed, Dotted, Double and None, then the rest under More", () => {
+  it("draws Solid, Dashed, Dotted, Double and None as icons, then the rest under More", () => {
+    // Drawn as named icons since the style tab's choices became icons; the
+    // older 3D and table styles wait in the More menu beside them.
     mount("core/section", "section");
     const border = open("Border");
-    const style = [
-      ...border.querySelectorAll<HTMLElement>(
-        '[data-property="border"] [role="combobox"]'
-      ),
-    ].find(each => each.closest(".nx-style-inspector__select") !== null);
-    if (style === undefined) throw new Error("no border style menu");
-    fireEvent.click(style);
-    const listbox = screen.getByRole("listbox");
-    const options = [...listbox.querySelectorAll('[role="option"]')];
-    expect(options.map(option => option.textContent)).toEqual([
-      "Solid",
-      "Dashed",
-      "Dotted",
-      "Double",
-      "None",
-      "Groove",
-      "Ridge",
-      "Inset",
-      "Outset",
-      "Hidden",
-    ]);
-    const more = screen.getByRole("group", { name: "More" });
+    const group = within(border).getByRole("radiogroup", { name: "Style" });
     expect(
-      [...more.querySelectorAll('[role="option"]')].map(o => o.textContent)
+      within(group)
+        .getAllByRole("radio")
+        .map(radio => radio.getAttribute("aria-label"))
+    ).toEqual(["Solid", "Dashed", "Dotted", "Double", "None"]);
+    fireEvent.click(
+      within(border).getByRole("combobox", { name: /^More .* values/ })
+    );
+    const listbox = screen.getByRole("listbox");
+    expect(
+      [...listbox.querySelectorAll('[role="option"]')].map(o => o.textContent)
     ).toEqual(["Groove", "Ridge", "Inset", "Outset", "Hidden"]);
   });
 });

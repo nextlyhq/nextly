@@ -113,9 +113,8 @@ test("with nothing selected, the right panel shows the page's settings", async (
   await expect(panel.getByRole("textbox", { name: "Address" })).toHaveValue(
     seeded.slug
   );
-  await expect(
-    panel.getByRole("combobox", { name: "Header & footer" })
-  ).toBeVisible();
+  await expect(panel.getByRole("combobox", { name: "Header" })).toBeVisible();
+  await expect(panel.getByRole("combobox", { name: "Footer" })).toBeVisible();
   // The SEO plugin is installed and leaves these pages out, so the row says
   // so, and draws no summary that could stand for the plugin's.
   await expect(panel.getByText("SEO is turned off for Pages.")).toBeVisible();

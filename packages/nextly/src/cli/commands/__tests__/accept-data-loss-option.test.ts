@@ -10,15 +10,17 @@
 import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { exportDataLossConsent, registerDbSyncCommand } from "../db-sync";
+import { exportDataLossConsent } from "../db-sync";
+import { registerDbSyncCommand } from "../db-sync.command";
 import { registerI18nRestoreCommand } from "../i18n-restore.command";
 import { registerMigrateCommand } from "../migrate.command";
 import { registerMigrateCreateCommand } from "../migrate-create.command";
-import { downConsent, registerMigrateDownCommand } from "../migrate-down";
-import { registerMigrateFreshCommand } from "../migrate-fresh";
+import { downConsent } from "../migrate-down";
+import { registerMigrateDownCommand } from "../migrate-down.command";
+import { registerMigrateFreshCommand } from "../migrate-fresh.command";
 import { createPermissionsCleanupCommand } from "../permissions-cleanup.command";
-import { registerPluginsCommand } from "../plugins";
-import { registerPruneCommand } from "../prune";
+import { registerPluginsCommand } from "../plugins.command";
+import { registerPruneCommand } from "../prune.command";
 import { registerWebhooksPruneCommand } from "../webhooks-prune.command";
 
 const uninstall = vi.hoisted(() => vi.fn(async () => {}));
@@ -26,7 +28,7 @@ const install = vi.hoisted(() => vi.fn(async () => {}));
 
 // `../program` imports every command, `migrate` with its whole graph among
 // them; the commands under test need only its context factory.
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({
     logger: {
       debug: () => {},

@@ -92,12 +92,14 @@ async function chooseDevice(
   await devices(page)
     .getByRole("radio", { name: new RegExp(`^${name}`) })
     .click();
-  // The device buttons are icons, so the chosen one's width is in its
-  // accessible name ("Desktop · 1280px · styles for …"), not its text.
+  // The device buttons are icons named for the widths they style; the width
+  // the canvas lays the page out at is the text beside them ("1280px").
   const chosen = devices(page).getByRole("radio", { checked: true });
-  await expect(chosen).toHaveAccessibleName(new RegExp(`^${name} · \\d+px · `));
+  await expect(chosen).toHaveAccessibleName(new RegExp(`^${name} · `));
   const width = Number(
-    (await chosen.getAttribute("aria-label"))?.match(/ · (\d+)px · /)?.[1]
+    (await page.locator("[data-nx-active-width]").textContent())?.match(
+      /^(\d+)px$/
+    )?.[1]
   );
   if (!Number.isFinite(width) || width <= 0) {
     throw new Error(`the ${name} device names no width`);

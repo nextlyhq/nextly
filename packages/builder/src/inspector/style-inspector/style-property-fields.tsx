@@ -26,6 +26,7 @@ import {
 import { foldedControlFor } from "../../styles/style-folded";
 import {
   isLogicalSide,
+  LOGICAL_SIDES,
   linkedSideGroup,
   physicalCornerName,
   physicalSideName,
@@ -39,9 +40,11 @@ import {
   type StylePolicy,
 } from "../../styles/style-values";
 import { CssHint } from "../css-hint";
+import { SideBySideRow } from "../field-row";
 import { fieldLabel } from "../inspector";
 
 import { APPEAR_PROPERTY, AppearPlay } from "./appear-play";
+import { BackgroundRepeatFrom } from "./background-fields";
 import { propertyWordsFor, wordedProperty } from "./block-style-words";
 import {
   isAllOrCorners,
@@ -52,6 +55,7 @@ import {
 import {
   PositionExtras,
   PositionFrame,
+  useSchemeInForce,
   type FrameNote,
 } from "./position-controls";
 import { SideBoxFrame } from "./spacing-box-fields";
@@ -167,6 +171,10 @@ export function StylePropertyFields({
   // Position draws, under its scheme, what the scheme does and "Pin to",
   // and its scheme field says which parent an edit made the block's frame.
   const position = property.property === "position";
+  // Its offsets, drawn as one row of their own below the rest.
+  const offsets = position
+    ? box.controls.filter(control => control.path[0] === "inset")
+    : [];
   const drawn = (framed: FrameNote | undefined): React.JSX.Element => (
     <div
       className="nx-style-inspector__property"
@@ -237,60 +245,167 @@ export function StylePropertyFields({
           }
         >
           <SideBoxFrame box={box}>
-            {box.controls.map(control => (
-              <React.Fragment
-                // The ADDRESS, not just the position: a host switching state or
-                // breakpoint leaves this field mounted, and where the old and new
-                // addresses hold the same value — both unset, most often — the
-                // synchronisation effect does not run either. An unfinished draft
-                // from the base breakpoint would then commit into the hover state.
-                key={[
-                  state,
-                  breakpoint,
-                  property.property,
-                  ...control.path,
-                ].join(".")}
-              >
-                {before(control.path).map(toggle)}
-                <NamedAbove.Provider
-                  value={toggled.includes(control.path.join("."))}
+            {box.controls
+              .filter(control => !offsets.includes(control))
+              .map(control => (
+                <React.Fragment
+                  // The ADDRESS, not just the position: a host switching state or
+                  // breakpoint leaves this field mounted, and where the old and new
+                  // addresses hold the same value — both unset, most often — the
+                  // synchronisation effect does not run either. An unfinished draft
+                  // from the base breakpoint would then commit into the hover state.
+                  key={[
+                    state,
+                    breakpoint,
+                    property.property,
+                    ...control.path,
+                  ].join(".")}
                 >
-                  <PropertyField
-                    control={control}
-                    property={property}
-                    labels={words?.labels}
-                    box={box}
-                    allOverCorners={allOverCorners}
-                    surroundings={surroundings}
-                  />
-                </NamedAbove.Provider>
-                {position && control.path.join(".") === "type" ? (
-                  <PositionExtras
-                    nodeId={nodeId}
-                    state={state}
-                    breakpoint={breakpoint}
-                    breakpoints={breakpoints}
-                    editor={editor}
-                    policy={policy}
-                    orientation={orientation}
-                    offered={property.offered}
-                    framed={framed}
-                  />
-                ) : null}
-              </React.Fragment>
-            ))}
+                  {before(control.path).map(toggle)}
+                  <NamedAbove.Provider
+                    value={toggled.includes(control.path.join("."))}
+                  >
+                    <PropertyField
+                      control={control}
+                      property={property}
+                      labels={words?.labels}
+                      box={box}
+                      allOverCorners={allOverCorners}
+                      surroundings={surroundings}
+                    />
+                  </NamedAbove.Provider>
+                  {position && control.path.join(".") === "type" ? (
+                    <PositionExtras
+                      nodeId={nodeId}
+                      state={state}
+                      breakpoint={breakpoint}
+                      breakpoints={breakpoints}
+                      editor={editor}
+                      policy={policy}
+                      orientation={orientation}
+                      offered={property.offered}
+                      framed={framed}
+                    />
+                  ) : null}
+                </React.Fragment>
+              ))}
+            {offsets.length === 0 ? null : (
+              <PositionOffsetsRow
+                offsets={offsets}
+                property={property}
+                labels={words?.labels}
+                box={box}
+                surroundings={surroundings}
+              />
+            )}
           </SideBoxFrame>
         </FoldedUnion.Provider>
       </AlignmentFlow.Provider>
     </div>
   );
-  return position ? (
-    <PositionFrame nodeId={nodeId} document={editor.document}>
-      {drawn}
-    </PositionFrame>
-  ) : (
-    drawn(undefined)
+  if (position) {
+    return (
+      <PositionFrame nodeId={nodeId} document={editor.document}>
+        {drawn}
+      </PositionFrame>
+    );
+  }
+  // A background's size is read with the repeat beside it: each of its
+  // choices is a size and a repeat.
+  const size = property.controls.find(
+    control => control.leaf.cssProperty === "background-size"
   );
+  if (size === undefined) return drawn(undefined);
+  return (
+    <BackgroundRepeatFrom
+      editor={editor}
+      nodeId={nodeId}
+      state={state}
+      breakpoint={breakpoint}
+      breakpoints={breakpoints}
+      property={property.property}
+      sizePath={size.path}
+    >
+      {drawn(undefined)}
+    </BackgroundRepeatFrom>
+  );
+}
+
+/** Where each side reads in the offsets row: Top, Right, Bottom, Left. */
+const PHYSICAL_ORDER = ["top", "right", "bottom", "left"] as const;
+
+/**
+ * A position's offsets as one row: all four while the scheme in force moves
+ * the block (Relative, Absolute, Fixed or Sticky, set here, by a shared style
+ * or on a wider device: the same reading the group's line says), and
+ * otherwise only one holding a value here, so it can still be cleared. They
+ * read Top, Right, Bottom, Left where the canvas has measured a horizontal
+ * block's axes, and in the logical sides' order (with their logical names)
+ * otherwise: before it has, and in a vertical writing mode. Four across where
+ * they fit, two by two where they don't, which the stylesheet decides.
+ */
+function PositionOffsetsRow({
+  offsets,
+  property,
+  labels,
+  box,
+  surroundings,
+}: {
+  offsets: readonly StyleControl[];
+  property: InspectedStyleProperty;
+  labels: Readonly<Record<string, string>> | undefined;
+  box: SideBox;
+  surroundings: StyleFieldSurroundings;
+}): React.JSX.Element | null {
+  const { orientation, state, breakpoint } = surroundings;
+  const moves = useSchemeInForce(surroundings) !== "static";
+  const shown = offsets
+    .filter(control => moves || holdsValue(property.value, control.path))
+    .sort((a, b) => offsetRank(a, orientation) - offsetRank(b, orientation));
+  if (shown.length === 0) return null;
+  return (
+    <SideBySideRow className="nx-position__offsets" data-offsets={shown.length}>
+      {shown.map(control => (
+        <PropertyField
+          key={[state, breakpoint, property.property, ...control.path].join(
+            "."
+          )}
+          control={control}
+          property={property}
+          labels={labels}
+          box={box}
+          allOverCorners={undefined}
+          surroundings={surroundings}
+        />
+      ))}
+    </SideBySideRow>
+  );
+}
+
+/** Where one offset reads in the row: by its plain side where it has one. */
+function offsetRank(
+  control: StyleControl,
+  orientation: SideOrientation | undefined
+): number {
+  const side = control.path[control.path.length - 1] ?? "";
+  if (!isLogicalSide(side)) return LOGICAL_SIDES.length;
+  const plain =
+    orientation === undefined ? undefined : physicalSideName(side, orientation);
+  return plain === undefined
+    ? LOGICAL_SIDES.indexOf(side)
+    : PHYSICAL_ORDER.indexOf(plain);
+}
+
+/** Whether a property's stored value holds something at a path inside it. */
+function holdsValue(value: unknown, path: readonly string[]): boolean {
+  let at: unknown = value;
+  for (const key of path) {
+    if (typeof at !== "object" || at === null || !Object.hasOwn(at, key)) {
+      return false;
+    }
+    at = (at as Record<string, unknown>)[key];
+  }
+  return at !== undefined;
 }
 
 /**
@@ -586,7 +701,10 @@ function FormChoice({
       >
         {formNamesOf(variant).map((name, index) => {
           const checked = index === active;
-          return (
+          // A radius's forms are icons, named by their words on hover, on
+          // keyboard focus and to assistive technology.
+          const Icon = corners?.icons[index];
+          const button = (
             <button
               key={`${index}:${name}`}
               ref={button => {
@@ -595,13 +713,25 @@ function FormChoice({
               type="button"
               role="radio"
               aria-checked={checked}
+              {...(Icon === undefined ? {} : { "aria-label": name })}
               // The group's one tab stop is the chosen form.
               tabIndex={checked ? 0 : -1}
               onClick={() => choose(index)}
               onKeyDown={step}
             >
-              {name}
+              {Icon === undefined ? (
+                name
+              ) : (
+                <Icon size={16} aria-hidden="true" />
+              )}
             </button>
+          );
+          return Icon === undefined ? (
+            button
+          ) : (
+            <CssHint key={`${index}:${name}`} summary={name} writes={undefined}>
+              {button}
+            </CssHint>
           );
         })}
       </div>

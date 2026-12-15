@@ -44,6 +44,36 @@ const address = (url: string, mediaId?: string): ContentReference => ({
 });
 
 describe("missingLinks", () => {
+  // The rewrite moves an address by the address before its query or
+  // fragment, and one on a site the map moves by the path it names there,
+  // so the import brings those files too; one only re-hosted on the new
+  // site is judged as before.
+  it("never lists an address the map moves by the file before its query, or by its path on a site it moves", () => {
+    const moving: ReferenceMap = {
+      addresses: new Map([["/uploads/moved.png", "/files/moved.png"]]),
+      origins: new Map([["https://source.example", "https://target.example"]]),
+    };
+    const sourceSite = {
+      ...holds,
+      isSourceAddress: (url: string) =>
+        url.startsWith("/uploads/") ||
+        url.startsWith("https://source.example/uploads/"),
+    };
+    const gone = address("https://source.example/uploads/gone.png");
+    expect(
+      missingLinks(
+        [
+          address("/uploads/moved.png?v=2"),
+          address("/uploads/moved.png#page=2"),
+          address("https://source.example/uploads/moved.png"),
+          gone,
+        ],
+        moving,
+        sourceSite
+      )
+    ).toEqual([gone]);
+  });
+
   it("lists a link the import does not bring and the target does not have", () => {
     const dangling = link("people", GONE);
     expect(

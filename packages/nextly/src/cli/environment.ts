@@ -37,6 +37,7 @@ import {
   settingsDisagreement,
   type DatabasePlace,
 } from "../shared/lib/database-place";
+import { schemaDatabaseUrl } from "../shared/lib/database-url";
 
 import {
   databaseTarget,
@@ -210,6 +211,19 @@ function sourceOf(environment: CliEnvironment, name: string): string {
 }
 
 /**
+ * `name`'s value where the process environment set it, and undefined where it
+ * is unset or only an environment file set it: for a setting a project's file
+ * must never decide, such as which live site a command reaches. With no
+ * environment loaded, as in a test that calls a command directly, no file was
+ * read, so the process's own value is the answer.
+ */
+export function fromProcessEnvironment(name: string): string | undefined {
+  if (current !== undefined && !current.preset.has(name)) return undefined;
+  const value = process.env[name];
+  return value === undefined || value.trim() === "" ? undefined : value.trim();
+}
+
+/**
  * The environment files this run read, as absolute paths, highest precedence
  * first; none when no environment was loaded, as in a test that calls a
  * command directly.
@@ -240,7 +254,8 @@ export function environmentFolder(): string | undefined {
 function runDatabase(): DatabaseTarget | undefined {
   if (!current) return undefined;
   decided ??= databaseTarget({
-    url: process.env.DATABASE_URL,
+    // The URL the run's commands connect with: the direct one where it is set.
+    url: schemaDatabaseUrl(process.env)?.url,
     dialect: process.env.DB_DIALECT,
     env: process.env,
     // Where the connection resolves a relative file: the folder the
@@ -292,7 +307,9 @@ export function runDatabaseReached(): Readonly<DatabaseTarget> | undefined {
 export function modeLine(): string | undefined {
   const database = runDatabase();
   if (!current || !database) return undefined;
-  const facts = `(${current.mode}; DATABASE_URL ${sourceOf(current, "DATABASE_URL")})`;
+  // The variable the URL came from, so a run over `DATABASE_URL_UNPOOLED` says so.
+  const name = schemaDatabaseUrl(process.env)?.name ?? "DATABASE_URL";
+  const facts = `(${current.mode}; ${name} ${sourceOf(current, name)})`;
   if (database.kind === "none") return `● no database ${facts}`;
   const where = databaseText(database);
   return database.place === "local"
@@ -313,7 +330,7 @@ export function modeLine(): string | undefined {
 export function runSettingsRefusal(): CliError | undefined {
   if (!current) return undefined;
   const disagreement = settingsDisagreement({
-    url: process.env.DATABASE_URL,
+    url: schemaDatabaseUrl(process.env)?.url,
     dialect: process.env.DB_DIALECT,
   });
   if (disagreement === undefined) return undefined;
@@ -336,8 +353,12 @@ function inDeployPipeline(): boolean {
   return detectIsCi(process.env);
 }
 
-/** Whether the run's line goes to a terminal that takes color. */
-function inColor(): boolean {
+/**
+ * Whether the run's line goes to a terminal that takes color: off under
+ * `NO_COLOR` and `--no-color`, and where standard error is not a terminal.
+ * Every line printed through `announceStart` is colored by this one answer.
+ */
+export function runLineInColor(): boolean {
   return pc.isColorSupported && process.stderr.isTTY === true;
 }
 
@@ -348,7 +369,7 @@ function inColor(): boolean {
  * log and a test read the words alone.
  */
 function colored(line: string, place: DatabasePlace | undefined): string {
-  if (!inColor()) return line;
+  if (!runLineInColor()) return line;
   if (place === "local") return line.replace(/^●/, pc.green("●"));
   return place === "live" && line.startsWith("● LIVE")
     ? pc.red(pc.bold(line))
@@ -397,6 +418,6 @@ export function announceMode(): void {
   writeModeLine(colored(line, place));
   if (place === "live" && !inDeployPipeline()) {
     const hint = `  ${LIVE_HINT}`;
-    writeModeLine(inColor() ? pc.dim(hint) : hint);
+    writeModeLine(runLineInColor() ? pc.dim(hint) : hint);
   }
 }

@@ -28,6 +28,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { COLOUR_SELECTION_WORDS } from "../../glossary/editor-words";
 import { USAGE_COUNT_WORDS } from "../../glossary/words";
 import { colourHexOf } from "../../styles/style-colour";
 
@@ -381,7 +382,9 @@ function CleanUpDialog({
                   aria-busy={busy || undefined}
                   onClick={() => void remove()}
                 >
-                  {`Remove ${coloursWord(chosen.length)}`}
+                  {/* The selection bar's words for the same act, so none
+                      chosen reads "Remove colors", not "Remove 0 colors". */}
+                  {COLOUR_SELECTION_WORDS.removeGo(chosen.length)}
                 </Button>
               </>
             ) : (

@@ -41,7 +41,6 @@ import {
   Button,
   IconField,
   Input,
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -50,11 +49,12 @@ import {
   Switch,
   Textarea,
 } from "@nextlyhq/ui";
-import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, GripVertical, Trash2 } from "lucide-react";
 import * as React from "react";
 
-import { NO_ICON_WORDS } from "../../glossary/editor-words";
+import { LIST_ITEM_WORDS, NO_ICON_WORDS } from "../../glossary/editor-words";
 import { radioGroupStep } from "../../shared/roving-radios";
+import type { AskedSetting } from "../../store/editor-asks";
 import { typedNumber, useLiveDraft } from "../../store/live-draft";
 import {
   fitsSideBySide,
@@ -63,7 +63,9 @@ import {
 import { propWrites } from "../code-hints";
 import { commitOnEnter } from "../commit-on-enter";
 import { CssHint } from "../css-hint";
+import { FieldRow, type FieldRowType } from "../field-row";
 import { propLabel, type EditableProp } from "../inspector";
+import { SHORTCUT_IDS } from "../style-inspector/block-shortcuts-field";
 
 import { BlockStyleIconContext } from "./block-style-icon";
 import { CollectionControl, SortControl } from "./collection-loop-controls";
@@ -81,6 +83,7 @@ import { MenuPhoneMenuOnControl } from "./menu-phone-control";
 import { useRecentIcons } from "./recent-icons";
 import { RelationControl } from "./relation-control";
 import { RichTextControl } from "./rich-text-control";
+import { useLimitedField } from "./text-limit";
 
 // The host's services and what every control takes, the media controls and
 // the rich text control live in modules of their own beside it; every name
@@ -114,6 +117,18 @@ export {
 export { RichTextField } from "./rich-text-control";
 
 export { CONTENT_CONTROL_TYPES };
+
+/**
+ * Takes the author to one of the shown block's settings on another tab, as a
+ * page check's item does: the panel shows the tab, opens the setting's
+ * section and puts the cursor in it. Provided by the Content tab where the
+ * editor can; without it a control says where the setting is in words.
+ */
+export const AskSettingContext: React.Context<
+  ((setting: AskedSetting) => void) | undefined
+> = React.createContext<((setting: AskedSetting) => void) | undefined>(
+  undefined
+);
 
 /**
  * The words a block gives a prop to explain it (`hint`), shown under its
@@ -150,7 +165,11 @@ function TextishControl({
   disabled,
   onCommit,
   label,
-}: ContentControlProps): React.JSX.Element {
+  placeholder,
+}: ContentControlProps & {
+  /** What the field shows, muted, while it holds no text; never its value. */
+  placeholder?: string | undefined;
+}): React.JSX.Element {
   // Only a primitive becomes text. `String({})` is "[object Object]", and a
   // field showing that would WRITE it, turning a prop the panel cannot
   // represent into a string that permanently replaces it. An unrepresentable
@@ -183,11 +202,22 @@ function TextishControl({
   };
 
   const hint = propHint(prop);
+  const name = label ?? propLabel(prop.name, prop.schema);
+  // The limit the block declares on this text: counted near it, refused
+  // past it, never cut. Described by the hint too.
+  const limited = useLimitedField({
+    id,
+    name,
+    schema: prop.schema,
+    text: live.draft,
+    hint,
+  });
   const shared = {
     id,
     disabled,
     value: live.draft,
-    ...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` }),
+    placeholder,
+    ...limited.inputProps,
     onBlur: send,
     onChange: (
       event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -195,11 +225,12 @@ function TextishControl({
   };
 
   return (
-    <div
-      className="nx-inspector__field"
+    <FieldRow
+      type={typedRowType(prop)}
+      label={name}
+      htmlFor={id}
       data-content-control={prop.schema.type}
     >
-      <Label htmlFor={id}>{label ?? propLabel(prop.name, prop.schema)}</Label>
       {prop.schema.type === "textarea" ? (
         <Textarea {...shared} rows={3} />
       ) : takesLineBreaks(prop.schema) ? (
@@ -226,13 +257,27 @@ function TextishControl({
           }}
         />
       )}
+      {/* The help line, then the limit's count under it. */}
       {hint === undefined ? null : (
         <p className="nx-inspector__note" id={`${id}-hint`}>
           {hint}
         </p>
       )}
-    </div>
+      {limited.notes}
+    </FieldRow>
   );
+}
+
+/**
+ * Where a typed field's label sits: above a wide value (a box of text, a
+ * line that takes breaks, a link), beside a short one (a word, a number).
+ */
+function typedRowType(prop: EditableProp): FieldRowType {
+  return prop.schema.type === "textarea" ||
+    prop.schema.type === "url" ||
+    takesLineBreaks(prop.schema)
+    ? "above"
+    : "beside";
 }
 
 /**
@@ -270,8 +315,13 @@ function CheckboxControl({
   return (
     // As every other row is: the label in the label column, the switch in the
     // control column, where a switch drawn before its label broke the column.
-    <div className="nx-inspector__field" data-content-control="checkbox">
-      <Label htmlFor={id}>{label ?? propLabel(prop.name, prop.schema)}</Label>
+    <FieldRow
+      label={label ?? propLabel(prop.name, prop.schema)}
+      htmlFor={id}
+      hint={hint}
+      hintId={`${id}-hint`}
+      data-content-control="checkbox"
+    >
       <Switch
         id={id}
         disabled={disabled}
@@ -279,12 +329,7 @@ function CheckboxControl({
         onCheckedChange={checked => onCommit(prop.name, checked)}
         {...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` })}
       />
-      {hint === undefined ? null : (
-        <p className="nx-inspector__note" id={`${id}-hint`}>
-          {hint}
-        </p>
-      )}
-    </div>
+    </FieldRow>
   );
 }
 
@@ -334,12 +379,14 @@ function PairSwitch({
 }): React.JSX.Element {
   const hint = propHint(prop);
   return (
-    <div
-      className="nx-inspector__field"
+    <FieldRow
+      label={optionLabel(prop.schema, on)}
+      htmlFor={id}
+      hint={hint}
+      hintId={`${id}-hint`}
       data-content-control="select"
       data-display="switch"
     >
-      <Label htmlFor={id}>{optionLabel(prop.schema, on)}</Label>
       <Switch
         id={id}
         disabled={disabled}
@@ -347,12 +394,7 @@ function PairSwitch({
         {...(hint === undefined ? {} : { "aria-describedby": `${id}-hint` })}
         onCheckedChange={next => onCommit(prop.name, next ? on : off)}
       />
-      {hint === undefined ? null : (
-        <p className="nx-inspector__note" id={`${id}-hint`}>
-          {hint}
-        </p>
-      )}
-    </div>
+    </FieldRow>
   );
 }
 
@@ -369,7 +411,7 @@ function SelectControl({
   onCommit,
   label,
 }: ContentControlProps): React.JSX.Element {
-  // A Menu's "Show ☰ menu on", which its block asks to offer the site's
+  // A Menu's "Collapse at", which its block asks to offer the site's
   // own screen sizes.
   if (prop.schema.display === "menu-phone-on") {
     return (
@@ -420,27 +462,40 @@ function SelectControl({
     ) &&
     fitsSideBySide(labels, CONTENT_ROW) &&
     (stored === undefined || prop.options.includes(stored));
+  // The block's words for the choice ("Use Heading 1 once per page."),
+  // under it and read as its description, as a typed field's are.
+  const hint = propHint(prop);
+  const hintId = `${id}-hint`;
   if (segmented) {
     return (
-      <div className="nx-inspector__field" data-content-control="select">
-        <p className="nx-inspector__field-name" id={`${id}-label`}>
-          {name}
-        </p>
+      <FieldRow
+        label={name}
+        labelId={`${id}-label`}
+        hint={hint}
+        hintId={hintId}
+        data-content-control="select"
+      >
         <SegmentedChoice
           id={id}
           labelledBy={`${id}-label`}
+          describedBy={hint === undefined ? undefined : hintId}
           options={prop.options}
           labels={labels}
           value={stored}
           disabled={disabled}
           onChoose={next => onCommit(prop.name, next)}
         />
-      </div>
+      </FieldRow>
     );
   }
   return (
-    <div className="nx-inspector__field" data-content-control="select">
-      <Label htmlFor={id}>{name}</Label>
+    <FieldRow
+      label={name}
+      htmlFor={id}
+      hint={hint}
+      hintId={hintId}
+      data-content-control="select"
+    >
       <Select
         disabled={disabled}
         value={stored}
@@ -448,7 +503,10 @@ function SelectControl({
       >
         {/* What the chosen option writes, on hover or keyboard focus. */}
         <CssHint writes={propWrites(prop.schema, stored)}>
-          <SelectTrigger id={id}>
+          <SelectTrigger
+            id={id}
+            {...(hint === undefined ? {} : { "aria-describedby": hintId })}
+          >
             <SelectValue placeholder="Choose" />
           </SelectTrigger>
         </CssHint>
@@ -470,7 +528,7 @@ function SelectControl({
           })}
         </SelectContent>
       </Select>
-    </div>
+    </FieldRow>
   );
 }
 
@@ -482,6 +540,7 @@ function SelectControl({
 export function SegmentedChoice({
   id,
   labelledBy,
+  describedBy,
   options,
   labels,
   value,
@@ -490,6 +549,8 @@ export function SegmentedChoice({
 }: {
   id: string;
   labelledBy: string;
+  /** The choice's help line, read as the group's description. */
+  describedBy?: string | undefined;
   options: readonly string[];
   labels: readonly string[];
   value: string | undefined;
@@ -505,6 +566,7 @@ export function SegmentedChoice({
       className="nx-style-inspector__toggle"
       role="radiogroup"
       aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
     >
       {options.map((option, index) => (
         <button
@@ -627,7 +689,74 @@ function ArrayControl({
   );
 }
 
-/** A list's items and its actions, inside the bound {@link ArrayControl} keeps. */
+/**
+ * How long a moved item stays highlighted at its new place: long enough to
+ * find it after the list redraws, short enough to be gone before the next
+ * edit. Its wash fades in and out with the editor's opt-in motion
+ * (`base.css`); its edge comes and goes at once.
+ */
+const MOVED_HIGHLIGHT_MS = 1200;
+
+/**
+ * The type a dragged item's handle carries, so only a drag that began at one
+ * of this list's own handles is taken, and a drop elsewhere inserts no text.
+ */
+const ITEM_DRAG_TYPE = "application/x-nextly-list-item";
+
+/** The item last moved: where it is now, and which button moved it. */
+interface MovedItem {
+  readonly index: number;
+  /**
+   * The list the move wrote. The highlight shows only while the list drawn
+   * is that one: an undo, or a change from the canvas, puts another item at
+   * `index`, and the highlight would then mark the wrong one.
+   */
+  readonly list: readonly unknown[];
+  /** Counts moves, so a second move to the same place starts its moment afresh. */
+  readonly turn: number;
+  /** The button that moved it, which keeps focus on the item; none for a drag. */
+  readonly by?: "up" | "down" | undefined;
+}
+
+/** An item's Move up and Move down, as drawn. */
+interface MoveButtons {
+  up: HTMLButtonElement | null;
+  down: HTMLButtonElement | null;
+}
+
+/** Whether two lists hold the same items in the same order. */
+function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
+  if (a === b) return true;
+  return (
+    a.length === b.length &&
+    a.every(
+      (item, at) =>
+        Object.is(item, b[at]) || JSON.stringify(item) === JSON.stringify(b[at])
+    )
+  );
+}
+
+/**
+ * Where focus goes once an item has moved: the button that moved it, at its
+ * new place, or the other where that one is off (Move down on the last).
+ */
+function focusAfterMove(
+  at: MoveButtons | undefined,
+  by: "up" | "down"
+): HTMLButtonElement | null | undefined {
+  if (at === undefined) return undefined;
+  const [same, other] = by === "up" ? [at.up, at.down] : [at.down, at.up];
+  return same?.disabled === false ? same : other;
+}
+
+/**
+ * A list's items and its actions, inside the bound {@link ArrayControl} keeps.
+ *
+ * An item moves by its Move up and Move down, the keyboard's way, or by
+ * dragging its handle, the pointer's. However it moves, it is highlighted for
+ * a moment at its new place and "Moved to position N" is said, so a move of
+ * two items that look alike (two empty ones) can be seen and heard.
+ */
 function ArrayItems({
   id,
   prop,
@@ -640,13 +769,23 @@ function ArrayItems({
   const list = Array.isArray(prop.value) ? prop.value : [];
   const records = prop.schema.of === "object";
   const fields = records ? itemSchemaOf(prop.schema) : undefined;
+  const [moved, setMoved] = React.useState<MovedItem | null>(null);
+  const [dragged, setDragged] = React.useState<number | null>(null);
+  // What the live region says of the last move; it outlasts the highlight.
+  const [said, setSaid] = React.useState<{
+    readonly words: string;
+    readonly turn: number;
+  } | null>(null);
+  const turns = React.useRef(0);
+  // Each item's Move up and Move down, so focus can follow a moved item.
+  const buttons = React.useRef<MoveButtons[]>([]);
   // The list as last written, not as this render drew it. Clicking an
   // action blurs the item being typed in first, and that blur commits it; an
   // action built from the drawn list would then write over the words just
   // committed. Every write goes through here and every action reads from it.
   const latest = React.useRef(list);
   latest.current = list;
-  const write = (next: unknown[]) => {
+  const store = (next: unknown[]) => {
     // Advanced only when the write lands: a refused one (a cap, a lock that
     // arrived) changed nothing, and the next action must not start from it.
     const outcome = onCommit(prop.name, next);
@@ -655,24 +794,56 @@ function ArrayItems({
     // and does not take the next stored value for its own write's echo.
     return outcome;
   };
+  // Any other change (an edit, an add, a removal) ends the highlight, whose
+  // place would otherwise point at an item that is no longer the moved one.
+  const write = (next: unknown[]) => {
+    setMoved(null);
+    return store(next);
+  };
   // "Item 1", "Item 2": each item sits in the group the setting's own name
   // labels, so repeating that name ("Items, item 1") says it twice.
   const position = (index: number) => `Item ${index + 1}`;
-  const move = (index: number, by: -1 | 1) => {
+  // Whether `at` is a place in the list as last written.
+  const inList = (at: number) => at >= 0 && at < latest.current.length;
+  const moveTo = (from: number, to: number, by?: "up" | "down") => {
+    if (from === to || !inList(from) || !inList(to)) return;
     const next = [...latest.current];
-    const [taken] = next.splice(index, 1);
-    next.splice(index + by, 0, taken);
-    write(next);
+    const [taken] = next.splice(from, 1);
+    next.splice(to, 0, taken);
+    // A refused move moved nothing, so nothing is highlighted or said.
+    if (store(next) === null) return;
+    turns.current += 1;
+    setMoved({ index: to, list: next, turn: turns.current, by });
+    setSaid({ words: LIST_ITEM_WORDS.movedTo(to + 1), turn: turns.current });
   };
 
+  // The place of the item to highlight: the one moved, while the list drawn
+  // is still the one its move wrote.
+  const highlighted =
+    moved !== null && sameItems(moved.list, list) ? moved.index : undefined;
+
+  // Focus stays with the item a button moved, on the same button at its new
+  // place, so pressing again moves it on; at an end, where that button is
+  // off, on the other.
+  React.useLayoutEffect(() => {
+    if (moved?.by === undefined) return;
+    focusAfterMove(buttons.current[moved.index], moved.by)?.focus();
+  }, [moved]);
+
+  // The highlight is a moment's, not a state the item keeps.
+  React.useEffect(() => {
+    if (moved === null) return;
+    const timer = setTimeout(() => setMoved(null), MOVED_HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [moved]);
+
   return (
-    <div
-      className="nx-inspector__field nx-inspector__field--stacked"
+    <FieldRow
+      type="above"
+      label={label}
+      labelId={`${id}-label`}
       data-content-control="array"
     >
-      <p className="nx-inspector__field-name" id={`${id}-label`}>
-        {label}
-      </p>
       <div
         className="nx-inspector__array"
         role="group"
@@ -691,17 +862,57 @@ function ArrayItems({
                 className="nx-inspector__array-item"
                 role="group"
                 aria-label={position(index)}
+                data-builder-animates=""
+                data-moved={highlighted === index ? "" : undefined}
+                data-dragged={dragged === index ? "" : undefined}
+                onDragOver={event => {
+                  // Only a drag from this list's own handles is taken.
+                  if (dragged === null) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                }}
+                onDrop={event => {
+                  if (dragged === null) return;
+                  event.preventDefault();
+                  moveTo(dragged, index);
+                  setDragged(null);
+                }}
               >
+                {/* The pointer's way to move an item. Hidden from assistive
+                    technology and out of the tab order: Move up and Move
+                    down are the keyboard's way, and say what they do. */}
+                <span
+                  className="nx-inspector__array-grip"
+                  aria-hidden="true"
+                  draggable={!disabled}
+                  data-disabled={disabled ? "" : undefined}
+                  onDragStart={event => {
+                    setDragged(index);
+                    event.dataTransfer.effectAllowed = "move";
+                    event.dataTransfer.setData(ITEM_DRAG_TYPE, String(index));
+                  }}
+                  onDragEnd={() => setDragged(null)}
+                >
+                  <GripVertical />
+                </span>
                 <div className="nx-inspector__array-fields">
                   {fields === undefined ? (
                     <TextishControl
                       id={`${id}-${index}`}
+                      // Each item held to the limit the list declares
+                      // for its texts, as the page's save holds it.
                       prop={itemProp(
                         `${prop.name}.${index}`,
-                        { type: "text" },
+                        prop.schema.maxLength === undefined
+                          ? { type: "text" }
+                          : { type: "text", maxLength: prop.schema.maxLength },
                         item
                       )}
                       label={position(index)}
+                      // Shown, muted, only while the item has no text: two
+                      // empty items are told apart from a missing field, and
+                      // the word is never written to the list.
+                      placeholder={LIST_ITEM_WORDS.empty}
                       disabled={disabled}
                       onCommit={(_, value) =>
                         write(
@@ -743,22 +954,32 @@ function ArrayItems({
                 </div>
                 <div className="nx-inspector__array-actions">
                   <Button
+                    ref={element => {
+                      (buttons.current[index] ??= { up: null, down: null }).up =
+                        element;
+                    }}
                     type="button"
                     size="icon-sm"
                     variant="ghost"
                     disabled={disabled || index === 0}
                     aria-label={`Move ${position(index)} up`}
-                    onClick={() => move(index, -1)}
+                    onClick={() => moveTo(index, index - 1, "up")}
                   >
                     <ArrowUp aria-hidden="true" />
                   </Button>
                   <Button
+                    ref={element => {
+                      (buttons.current[index] ??= {
+                        up: null,
+                        down: null,
+                      }).down = element;
+                    }}
                     type="button"
                     size="icon-sm"
                     variant="ghost"
                     disabled={disabled || index === list.length - 1}
                     aria-label={`Move ${position(index)} down`}
-                    onClick={() => move(index, 1)}
+                    onClick={() => moveTo(index, index + 1, "down")}
                   >
                     <ArrowDown aria-hidden="true" />
                   </Button>
@@ -789,8 +1010,14 @@ function ArrayItems({
             </Button>
           </>
         )}
+        {/* Where a move is said. Each announcement is a new node, so a
+            second move to the same place is read again rather than taken
+            for text that did not change. */}
+        <p className="nx-sr-only" role="status">
+          {said === null ? null : <span key={said.turn}>{said.words}</span>}
+        </p>
       </div>
-    </div>
+    </FieldRow>
   );
 }
 
@@ -810,14 +1037,11 @@ export function UnsupportedField({
   prop: Pick<EditableProp, "name" | "schema">;
 }): React.JSX.Element {
   return (
-    <div className="nx-inspector__field" data-unsupported="">
-      <p className="nx-inspector__field-name">
-        {propLabel(prop.name, prop.schema)}
-      </p>
-      <p className="nx-inspector__note">
-        Not editable here ({prop.schema.type}).
-      </p>
-    </div>
+    <FieldRow
+      label={propLabel(prop.name, prop.schema)}
+      hint={`Not editable here (${prop.schema.type}).`}
+      data-unsupported=""
+    />
   );
 }
 
@@ -846,21 +1070,24 @@ function IconControl({
   // "No icon" removes it from this block alone.
   const styleIcon = React.useContext(BlockStyleIconContext);
   const none = prop.value === NO_ICON;
+  // "No icon" is a row of its own under the Icon's, as every switch is.
   return (
-    <div className="nx-inspector__field" data-content-control="icon">
-      <Label htmlFor={id}>{name}</Label>
-      <IconField
-        id={id}
-        label={name}
-        value={iconFieldValue(prop.value)}
-        disabled={disabled}
-        loadIcons={loadLucideIcons}
-        {...(store === undefined ? {} : { recentIcons: recent })}
-        onChange={next => {
-          if (next !== null) remember(next);
-          onCommit(prop.name, next ?? undefined);
-        }}
-      />
+    <>
+      <FieldRow label={name} htmlFor={id} data-content-control="icon">
+        <IconField
+          id={id}
+          label={name}
+          value={iconFieldValue(prop.value)}
+          disabled={disabled}
+          loadIcons={loadLucideIcons}
+          {...(store === undefined ? {} : { recentIcons: recent })}
+          onChange={next => {
+            if (next !== null) remember(next);
+            onCommit(prop.name, next ?? undefined);
+          }}
+        />
+        {prop.schema.display === ICON_SIZED_DISPLAY ? <IconSizeWay /> : null}
+      </FieldRow>
       {!offersNoIcon(prop.name, styleIcon, none) ? null : (
         <NoIconSwitch
           id={`${id}-none`}
@@ -869,7 +1096,38 @@ function IconControl({
           onChange={on => onCommit(prop.name, on ? NO_ICON : undefined)}
         />
       )}
-    </div>
+    </>
+  );
+}
+
+/**
+ * The `display` an icon prop declares when its block is sized in Style ›
+ * Size (the Icon block's own icon), so its field points there.
+ */
+const ICON_SIZED_DISPLAY = "sized";
+
+/**
+ * Under an Icon's field: its size is set in Style › Size, the one place the
+ * Icon is sized, so an author looking for it in Content is taken there.
+ */
+function IconSizeWay(): React.JSX.Element {
+  const ask = React.useContext(AskSettingContext);
+  return (
+    <p className="nx-inspector__note" data-content-control="icon-size-way">
+      {"Set its size in "}
+      {ask === undefined ? (
+        "Style › Size"
+      ) : (
+        <button
+          type="button"
+          className="nx-settings-note__link"
+          onClick={() => ask({ tab: "style", id: SHORTCUT_IDS.size })}
+        >
+          Style › Size
+        </button>
+      )}
+      .
+    </p>
   );
 }
 
@@ -908,8 +1166,13 @@ function NoIconSwitch({
   readonly onChange: (on: boolean) => void;
 }): React.JSX.Element {
   return (
-    <div className="nx-inspector__field" data-content-control="no-icon">
-      <Label htmlFor={id}>{NO_ICON_WORDS.label}</Label>
+    <FieldRow
+      label={NO_ICON_WORDS.label}
+      htmlFor={id}
+      hint={on ? NO_ICON_WORDS.on : NO_ICON_WORDS.off}
+      hintId={`${id}-hint`}
+      data-content-control="no-icon"
+    >
       <Switch
         id={id}
         disabled={disabled}
@@ -917,10 +1180,7 @@ function NoIconSwitch({
         onCheckedChange={onChange}
         aria-describedby={`${id}-hint`}
       />
-      <p className="nx-inspector__note" id={`${id}-hint`}>
-        {on ? NO_ICON_WORDS.on : NO_ICON_WORDS.off}
-      </p>
-    </div>
+    </FieldRow>
   );
 }
 

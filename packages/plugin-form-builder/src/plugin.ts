@@ -22,6 +22,7 @@ import {
 import type { CollectionConfig } from "nextly";
 // Author against the SDK — the stable, experimental plugin boundary.
 
+import { formsArchive } from "./archive";
 import { FORM_FILES_SLUG, formFilesCollection } from "./collections/files";
 import { formsCollection } from "./collections/forms";
 import {
@@ -429,6 +430,7 @@ export function formBuilder(
       // The words forms show visitors that no form's author wrote, as authors
       // saved them per language on the Visitor words screen.
       singles: [visitorWordsSingle()],
+      archive: formsArchive(resolvedConfig), // Its data in archives (`archive`).
       // Gives earlier submissions their one-response keys after a form
       // changes how it tells people apart.
       jobs: [
@@ -664,7 +666,7 @@ export function formBuilder(
       placement: "standalone",
       after: "media",
       order: 50,
-      appearance: { icon: "FileText", label: "Forms" },
+      appearance: { icon: "FileText", label: "Forms", tint: "green" },
       description: "Create and manage forms with submission tracking",
     },
 

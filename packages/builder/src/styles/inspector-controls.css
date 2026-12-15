@@ -28,6 +28,78 @@
   background: var(--nx-muted);
 }
 
+/*
+ * A media control, a Content tab's file (`.nx-inspector__media`) and a
+ * Style tab's background image alike: what is chosen, then its buttons on a
+ * line of their own, a gap between every part so nothing sits on another.
+ */
+.nx-inspector__media,
+.nx-background-image {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+
+/* The file's buttons, side by side, wrapping before they would overflow. */
+.nx-background-image__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+/* A Content file's group holds its buttons directly: they sit on one line. */
+.nx-inspector__media {
+  flex-flow: row wrap;
+  align-items: center;
+}
+
+.nx-inspector__media > :not(button) {
+  flex: 1 1 100%;
+}
+
+/*
+ * The Style row holding a background image is drawn above, as every media
+ * value is: its label across the row, the control the row's width under it
+ * with the reset's slot at its end.
+ */
+.nx-style-inspector .nx-inspector__field:has(.nx-background-image) {
+  grid-template-columns: minmax(0, 1fr) 1.5rem;
+}
+
+.nx-style-inspector .nx-inspector__field:has(.nx-background-image) > * {
+  grid-column: 1;
+}
+
+.nx-style-inspector
+  .nx-inspector__field:has(.nx-background-image)
+  > :is(
+    label,
+    .nx-inspector__field-name,
+    [data-action="jump"],
+    .nx-inspector__error
+  ) {
+  grid-column: 1 / -1;
+}
+
+.nx-style-inspector
+  .nx-inspector__field:has(.nx-background-image):has(> [data-action="jump"])
+  > :not(label, [data-action="jump"], .nx-inspector__error),
+.nx-style-inspector
+  .nx-inspector__field:has(.nx-background-image)
+  > [data-action="jump"] {
+  grid-row: auto;
+}
+
+.nx-style-inspector
+  .nx-inspector__field:has(.nx-background-image)
+  > [data-action="reset"] {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: start;
+}
+
 .nx-inspector__media-text {
   min-inline-size: 0;
 }
@@ -38,15 +110,6 @@
   font-size: var(--text-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/*
- * An on/off row's switch at the start of the control column, its own size,
- * rather than stretched across it.
- */
-.nx-inspector__field[data-content-control="checkbox"] > [role="switch"],
-.nx-inspector__field[data-display="switch"] > [role="switch"] {
-  justify-self: start;
 }
 
 /*
@@ -271,11 +334,10 @@
 }
 
 /*
- * A background's size: Cover, Fit and Tile as one row of buttons across the
- * field's whole width, and under them the readout with "…" at its end for a
- * size written as CSS. Beside the buttons, "…" left the three words 30px
- * each at the default width and cut "Cover" to "Cov"; across the column they
- * read whole and start and end where every other control does.
+ * A background's size: Cover, Fit and Tile as one row of icons across the
+ * field's whole width, and under them the readout, the chosen size's name and
+ * what it does, with "…" at its end for a size written as CSS. Across the
+ * column the icons start and end where every other control does.
  */
 .nx-background-size {
   display: grid;
@@ -304,16 +366,9 @@
 }
 
 /*
- * Each choice is at least as wide as its word. A toggle's buttons may shrink
- * to nothing so most strips fit any column; these hold their words instead.
- * Named through the field as well, to outweigh the toggle's own rule.
- *
- * Their pad is narrower than the toggle's 0.5rem, so the three words fit
- * beside the 7.5rem label at the panel's default 320px with room to spare,
- * even where the panel's scrollbar takes width of its own. At 0.5rem they
- * fitted only where it takes none: on Linux its 15px left the control column
- * 121px against the words' 122px, the row's label column gave way to the
- * strip, and the strip started left of the Position row's control. A wider
+ * Each choice is at least as wide as its icon. A toggle's buttons may shrink
+ * to nothing so most strips fit any column; these hold their icons instead.
+ * Named through the field as well, to outweigh the toggle's own rule. A wider
  * strip shares its extra room out among the choices, so the pad shows only
  * where a choice is at its least.
  */
@@ -338,8 +393,7 @@
  */
 /* The tiles take the panel's width, under their label, so each reads whole. */
 .nx-inspector__field.nx-columns-layout__layout {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.375rem;
+  row-gap: 0.375rem;
 }
 
 .nx-columns-layout__tiles {
@@ -401,8 +455,17 @@
   background: var(--nx-foreground);
 }
 
+/*
+ * A row of choices fills its field column, every choice as wide as the
+ * next: options sized to their words left an empty end to the row that read
+ * as a missing option. A choice never narrows past its own words; where they
+ * do not all fit, its words wrap (below).
+ */
 .nx-segment {
-  display: inline-flex;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  min-inline-size: 0;
   border: 1px solid var(--nx-builder-border);
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -428,6 +491,13 @@
 
 .nx-segment__option:last-child {
   border-inline-end: 0;
+}
+
+/* A choice drawn as an icon: the icon centred in its share of the row. */
+.nx-segment__option > svg,
+.nx-style-inspector__toggle > button > svg {
+  display: block;
+  margin-inline: auto;
 }
 
 .nx-segment__option:focus-visible {
@@ -682,10 +752,14 @@
   margin: 0;
 }
 
+/*
+ * The strip fills the field column, its icons sharing the room equally and
+ * More at its own width at the end; never narrower than its icons, so it is
+ * whole or stacked under its label, never clipped.
+ */
 .nx-icon-choice__strip {
-  display: inline-flex;
-  /* Whole or stacked under its label, never clipped. */
-  flex: none;
+  display: flex;
+  flex: 1 0 auto;
   overflow: hidden;
   border: 1px solid var(--nx-builder-border);
   border-radius: var(--radius-sm);
@@ -693,7 +767,18 @@
 }
 
 .nx-icon-choice__group {
-  display: inline-flex;
+  display: flex;
+  flex: 1 0 auto;
+}
+
+.nx-icon-choice__group > .nx-icon-choice__option {
+  flex: 1 1 0;
+  min-inline-size: 1.5rem;
+}
+
+/* Letters are never cut: equal while the row has room for them all. */
+.nx-icon-choice__group > .nx-icon-choice__option--letters {
+  min-inline-size: max-content;
 }
 
 .nx-icon-choice__option,
@@ -813,11 +898,15 @@
 }
 
 /* "Decorative, no alt text": the box and its words on one line. */
-.nx-image-alt__decorative {
+/*
+ * An Image's groups (its source, its alt text and the decorative mark): each
+ * a stack of rows a row apart, as the rows of a section are.
+ */
+.nx-image-group {
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-block-start: 0.5rem;
+  flex-direction: column;
+  gap: var(--nx-builder-row-gap);
+  min-inline-size: 0;
 }
 
 /* "When clicked", with the link's own settings under Link. */
@@ -833,20 +922,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
-}
-
-/*
- * A Section's Padding above the spacing box: Compact, Normal and Roomy, then
- * the line saying where the space comes from, or that a side is Custom.
- */
-.nx-section-padding {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.25rem;
-  min-inline-size: 0;
-  margin: 0 0 0.5rem;
-  padding: 0;
-  border: 0;
 }
 
 /*
@@ -1033,6 +1108,118 @@
   line-height: var(--nx-builder-line-height);
   color: var(--nx-builder-text-muted);
   overflow-wrap: anywhere;
+}
+
+/*
+ * A position's offsets, Top, Right, Bottom and Left, as one row of their
+ * own: each a label over its field, its reset at the label's end, four
+ * across where there is room for four whole fields (a number, its unit and
+ * the variables button, about 8rem each) and two by two where there isn't,
+ * which is every width the block panel takes, its narrowest included.
+ * Reading order is the row's order either way. Two by two is the
+ * side-by-side row's own layout (`.nx-field-pair`); only the four across is
+ * the offsets'.
+ */
+@container nx-inspector-fields (min-width: 34rem) {
+  .nx-position__offsets {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/*
+ * A Style field in a side-by-side row: its label over its field, its reset
+ * at the label's end, as every side-by-side cell draws it
+ * (`inspector-fields.css`), restated at the weight of a Style row's own
+ * rules, which would otherwise put the label beside the field.
+ */
+.nx-style-inspector .nx-field-pair > .nx-inspector__field {
+  grid-template-columns: minmax(0, 1fr) 1.5rem;
+  align-content: start;
+}
+
+.nx-style-inspector .nx-field-pair > .nx-inspector__field > * {
+  grid-column: 1 / -1;
+}
+
+/* The label's line is the reset's height, set or not, so the four fields
+   start on one line. */
+.nx-style-inspector .nx-field-pair > .nx-inspector__field > label {
+  grid-column: 1;
+  grid-row: 1;
+  min-block-size: 1.5rem;
+}
+
+/*
+ * The number gives up a character of its room before the field overflows:
+ * at the panel's narrowest, with a classic scrollbar, a half-width field
+ * holds the number, "Auto" in place of a unit, and the variables button
+ * only so.
+ */
+.nx-style-inspector
+  .nx-position__offsets
+  .nx-style-inspector__numeric:has(> .nx-style-inspector__unit)
+  > input:first-child {
+  min-width: calc(3ch + 0.75rem);
+  padding-inline: 0.375rem;
+}
+
+.nx-style-inspector
+  .nx-field-pair
+  > .nx-inspector__field
+  > [data-action="reset"] {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.nx-style-inspector
+  .nx-field-pair
+  > .nx-inspector__field
+  > [data-action="jump"] {
+  grid-column: 1 / -1;
+  grid-row: auto;
+}
+
+/*
+ * A value reaching an offset from elsewhere names its source on the label's
+ * line, which has the room, rather than in the number's box, which at half
+ * the panel's width has none: there the tag would be hidden and still keep
+ * its place, cutting the value it belongs to ("au" for auto).
+ */
+.nx-style-inspector
+  .nx-position__offsets
+  .nx-style-inspector__numeric
+  > .nx-style-inspector__in-field-tag {
+  display: none;
+}
+
+.nx-style-inspector
+  .nx-position__offsets
+  > .nx-inspector__field:has(.nx-style-inspector__in-field-tag)
+  > label
+  .nx-style-inspector__source-tag {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+
+/*
+ * A field whose value comes from another screen size: "From Desktop" goes
+ * under its field, where the row beside a label would lay the field over
+ * both lines, and over its own label in a cell this narrow.
+ */
+.nx-style-inspector
+  .nx-field-pair
+  > .nx-inspector__field:has(> [data-action="jump"])
+  > :not(label, [data-action="reset"]) {
+  grid-row: auto;
+}
+
+.nx-style-inspector
+  .nx-field-pair
+  > .nx-inspector__field:has(> [data-action="jump"])
+  > [data-action="reset"] {
+  grid-row: 1;
 }
 
 /*

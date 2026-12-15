@@ -20,7 +20,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type React from "react";
 import { useCallback, useMemo, useState } from "react";
-import { z } from "zod";
 
 import {
   BuilderErrorScreen,
@@ -68,6 +67,7 @@ import { useUnsavedDiscard } from "@admin/hooks/useUnsavedDiscard";
 import { createPreview } from "@admin/lib/builder/create-preview";
 import { collectionCreatePayload } from "@admin/lib/builder/create-request";
 import { draftMovesOf } from "@admin/lib/builder/draft-moves";
+import { collectionNameFormSchema } from "@admin/lib/builder/name-form-schemas";
 import { draftRenamesOf } from "@admin/lib/builder/rename-answers";
 import { collectionEntityFromSettings } from "@admin/lib/builder/settings-to-manifest";
 import { hasPageBuilderField } from "@admin/lib/builder/starting-field";
@@ -77,6 +77,7 @@ import {
   useUnsavedEntity,
 } from "@admin/lib/builder/unsaved-entities";
 import { collectionSettingsUpdate } from "@admin/lib/builder/update-request";
+import type { z } from "@admin/lib/forms/form-zod";
 import { COLLECTION_BUILDER_CONFIG } from "@admin/pages/dashboard/collections/builder/builder-config";
 import { schemaApi } from "@admin/services/schemaApi";
 import { schemaFileApi } from "@admin/services/schemaFileApi";
@@ -88,16 +89,7 @@ import { schemaFileApi } from "@admin/services/schemaFileApi";
 import type { Collection, FieldDefinition } from "@admin/types/collection";
 import { getCollectionFields } from "@admin/types/collection";
 
-const collectionFormSchema = z.object({
-  singularName: z
-    .string()
-    .trim()
-    .min(1, "Name is required")
-    .max(255, "Name is too long"),
-  pluralName: z.string().trim().max(255, "Plural name is too long").optional(),
-});
-
-type FormData = z.infer<typeof collectionFormSchema>;
+type FormData = z.infer<typeof collectionNameFormSchema>;
 
 /**
  * The names a collection displays under. Both fall back through `label`, which
@@ -209,7 +201,7 @@ export default function CollectionBuilderEditPage({
   useDocumentTitle(listedAs?.plural || listedAs?.singular);
 
   const builder = useFieldBuilder<FormData>({
-    resolver: zodResolver(collectionFormSchema),
+    resolver: zodResolver(collectionNameFormSchema),
     defaultValues: { singularName: "", pluralName: "" },
   });
   const { handleDuplicateField, getValidatedFields } = useBuilderFieldActions(

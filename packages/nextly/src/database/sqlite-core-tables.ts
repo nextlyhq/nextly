@@ -1,5 +1,6 @@
 import { CACHE_TAG_EXPIRIES_TABLE } from "../schemas/cache-tag-expiries/table-name";
 import { CLI_CREDENTIALS_TABLE } from "../schemas/cli-credentials/table-name";
+import { CLI_SIGN_IN_REQUESTS_TABLE } from "../schemas/cli-sign-in-requests/table-name";
 import { DASHBOARD_PINS_TABLE } from "../schemas/dashboard-pins/table-name";
 import { DASHBOARD_PREFERENCES_TABLE } from "../schemas/dashboard-preferences/table-name";
 import { DATA_RUNS_TABLE } from "../schemas/data-runs/table-name";
@@ -546,6 +547,33 @@ export function generateSqliteCoreTableStatements(): string[] {
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_translation_sources_uidx"
       ON "nextly_translation_sources" ("scope_kind", "scope_slug", "entry_id", "source_locale", "field_path", "fingerprint")`,
+    // Deleted items, kept until restored or removed for good. Columns match
+    // schemas/trash/sqlite.ts.
+    `CREATE TABLE IF NOT EXISTS "nextly_trash" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "kind" TEXT NOT NULL,
+      "scope_slug" TEXT NOT NULL,
+      "collection_id" TEXT,
+      "item_id" TEXT NOT NULL,
+      "label" TEXT,
+      "stored" TEXT NOT NULL,
+      "storage_key" TEXT,
+      "made_private" INTEGER NOT NULL DEFAULT 0,
+      "trashed_by_kind" TEXT,
+      "trashed_by_id" TEXT,
+      "trashed_by_name" TEXT,
+      "deleted_event_id" TEXT,
+      "trashed_at" INTEGER NOT NULL,
+      "purge_at" INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS "nextly_trash_item_idx"
+      ON "nextly_trash" ("scope_slug", "item_id")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_trash_purge_idx"
+      ON "nextly_trash" ("purge_at")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_trash_trashed_at_idx"
+      ON "nextly_trash" ("trashed_at")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_trash_deleted_event_idx"
+      ON "nextly_trash" ("deleted_event_id")`,
     // The translation suggested for each text. Columns match
     // schemas/translation-suggestions/sqlite.ts.
     `CREATE TABLE IF NOT EXISTS "nextly_translation_suggestions" (
@@ -943,6 +971,33 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${CLI_CREDENTIALS_TABLE}" ("family_id")`,
     `CREATE INDEX IF NOT EXISTS "ncc_ends_at_idx"
       ON "${CLI_CREDENTIALS_TABLE}" ("ends_at")`,
+    // The command line's sign-ins waiting to be approved. Columns match
+    // schemas/cli-sign-in-requests/sqlite.ts; times are integers of
+    // milliseconds, and every secret is a hash.
+    `CREATE TABLE IF NOT EXISTS "${CLI_SIGN_IN_REQUESTS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "flow" TEXT NOT NULL,
+      "code_challenge" TEXT,
+      "redirect_uri" TEXT,
+      "state" TEXT,
+      "user_code_hash" TEXT,
+      "poll_token_hash" TEXT,
+      "machine" TEXT,
+      "system" TEXT,
+      "place" TEXT,
+      "created_at" INTEGER NOT NULL,
+      "expires_at" INTEGER NOT NULL,
+      "approved_by" TEXT REFERENCES "users"("id") ON DELETE CASCADE,
+      "approved_at" INTEGER,
+      "approver_session_epoch" INTEGER,
+      "denied_at" INTEGER,
+      "exchange_code_hash" TEXT,
+      "spent_at" INTEGER
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ncsr_user_code_hash_unique"
+      ON "${CLI_SIGN_IN_REQUESTS_TABLE}" ("user_code_hash")`,
+    `CREATE INDEX IF NOT EXISTS "ncsr_expires_at_idx"
+      ON "${CLI_SIGN_IN_REQUESTS_TABLE}" ("expires_at")`,
     // One row per long data run. Columns match schemas/data-runs/sqlite.ts;
     // JSON is text and times are integer timestamps, as on nextly_jobs.
     `CREATE TABLE IF NOT EXISTS "${DATA_RUNS_TABLE}" (

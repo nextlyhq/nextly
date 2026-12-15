@@ -123,7 +123,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
       - name: Ask
@@ -280,6 +280,31 @@ jobs:
           --health-timeout 5s
           --health-retries 5
           --tmpfs /var/lib/postgresql/data
+      # PgBouncer in transaction mode in front of `postgres`, reached by its
+      # service name, for the suites that read TEST_PGBOUNCER_URL: what holds
+      # behind a pooler such as Neon's pooled URL or Supabase's transaction
+      # mode. Configured as docker-compose.test.yml's `pgbouncer-test`, which
+      # says why each setting is what it is.
+      pgbouncer:
+        image: edoburu/pgbouncer:v1.26.1-p0
+        env:
+          DB_HOST: postgres
+          DB_PORT: "5432"
+          DB_USER: nextly
+          DB_PASSWORD: nextly
+          AUTH_TYPE: scram-sha-256
+          POOL_MODE: transaction
+          DEFAULT_POOL_SIZE: "2"
+          MAX_CLIENT_CONN: "200"
+          IGNORE_STARTUP_PARAMETERS: search_path
+          SERVER_LOGIN_RETRY: "0"
+        ports:
+          - 6432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - name: Checkout
@@ -316,6 +341,7 @@ jobs:
             pnpm lane:test:integration:postgres -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           TEST_POSTGRES_URL: postgres://nextly:nextly@localhost:5432/nextly_test
+          TEST_PGBOUNCER_URL: postgres://nextly:nextly@localhost:6432/nextly_test
           TURBO_CACHE_DIR: .turbo
           # nextly's files on two workers, each on a database of its own
           # (nextly_test_pool1, nextly_test_pool2) that the run's global setup

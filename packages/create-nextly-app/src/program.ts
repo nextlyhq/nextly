@@ -421,7 +421,12 @@ function creationOptions(
   options: CliOptions
 ): Pick<
   CreateNextlyOptions,
-  "planAnswers" | "projectType" | "database" | "skills"
+  | "planAnswers"
+  | "projectType"
+  | "database"
+  | "skills"
+  | "features"
+  | "languages"
 > {
   const asksNothing = Boolean(options.yes) || !run.interactive;
   const source = asksNothing ? filledAnswers(run.plan) : run.answers;
@@ -433,6 +438,9 @@ function creationOptions(
       source.start === undefined ? undefined : projectTypeFor(source.start),
     database: source.db && databaseTypeFor(source.db),
     skills: source.agents === undefined ? undefined : source.agents.length > 0,
+    // Added as the project is created; a guided run sets them from its plan.
+    features: source.features,
+    languages: source.languages,
   };
 }
 
@@ -523,7 +531,7 @@ export function buildProgram(deps: ProgramDeps = {}): Command {
     )
     .option(
       "--git",
-      "Make a git repository (the default outside one; not made by this release yet)"
+      "Make a git repository with a first commit (the default outside one)"
     )
     .option("--no-git", "Do not make a git repository or a first commit")
     .option(
@@ -645,7 +653,9 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
             databaseUrl !== undefined && !run.databaseUrlFromStdin,
           commandArguments: args,
           packageManager: run.answers.packageManager,
-          git: plan.git,
+          // The answer given, if any: left out, a new project outside a
+          // repository gets one, and a run where git is missing says so.
+          git: run.answers.git,
           localTemplatePath: options.localTemplate,
           skipInstall: options.skipInstall,
           useYalc: options.useYalc,

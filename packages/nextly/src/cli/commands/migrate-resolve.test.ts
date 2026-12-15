@@ -5,7 +5,7 @@
 import { Command } from "commander";
 import { describe, expect, it } from "vitest";
 
-import { registerMigrateResolveCommand } from "./migrate-resolve";
+import { registerMigrateResolveCommand } from "./migrate-resolve.command";
 
 describe("registerMigrateResolveCommand", () => {
   it("registers migrate:resolve with the three resolve flags", () => {

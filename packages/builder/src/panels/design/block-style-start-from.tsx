@@ -253,7 +253,14 @@ function StartFromForm(
         ))}
       </fieldset>
       <div className="nx-vars-editor__actions">
-        <Button type="button" variant="ghost" size="sm" onClick={props.onClose}>
+        {/* The outline button at Create's height, as every builder
+            popup's Cancel is. */}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={props.onClose}
+        >
           {BLOCK_STYLE_WORDS.cancel}
         </Button>
         <Button

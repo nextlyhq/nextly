@@ -86,6 +86,8 @@ import type { RBACAccessControlService } from "../domains/auth/services/rbac-acc
 import { publishCollectionDbOptions } from "../domains/collections/services/collection-id";
 import { toCodeFirstCollectionConfig } from "../domains/collections/services/collection-sync-service";
 import { publishDeclaredCollectionFields } from "../domains/collections/services/declared-collection-fields";
+import type { DataRuns } from "../domains/data/runs/data-runs";
+import type { RunKindRegistry } from "../domains/data/runs/run-kinds";
 import { publishDeclaredEntities } from "../domains/dynamic-collections/services/removed-from-code-writes";
 import { resealQueuedMessagesAtBoot } from "../domains/email/queued-send";
 import type { ResolvedEmailRetentionConfig } from "../domains/email/retention-config";
@@ -245,6 +247,7 @@ import {
   stopCompanionReadinessWarmUp,
 } from "../init/warm-companion-readiness";
 import { env } from "../lib/env";
+import { useServerCollation } from "../lib/system-columns";
 import type { RateLimitStore } from "../middleware/rate-limit";
 import { maskingServiceLogger } from "../observability/mask-emails";
 import {
@@ -253,6 +256,7 @@ import {
   recordStartedAITasks,
   type RegisteredAITask,
 } from "../plugins/ai-tasks/registry";
+import { subscribeArchiveRebuilds } from "../plugins/archive/rebuild-on-import";
 import {
   forgetCapabilityProviders,
   recordCapabilityProviders,
@@ -398,6 +402,7 @@ import type {
   AdminConfig,
   AuthConfig,
   NextlyConfig,
+  SanitizedAgentsConfig,
   SanitizedRateLimitingConfig,
 } from "../shared/types/config";
 import { DEFAULT_DB_CONFIG } from "../shared/types/config";
@@ -651,6 +656,14 @@ export interface NextlyServiceConfig {
   security?: SecurityConfig;
 
   /**
+   * How the command line and agents may reach this site, with defaults
+   * applied: read by the command line's sign-in routes.
+   *
+   * @experimental
+   */
+  agents?: SanitizedAgentsConfig;
+
+  /**
    * Rate limiting, with defaults applied.
    *
    * Carried through for the same reason `admin` and `auth` are: a handler that
@@ -805,6 +818,17 @@ export interface ServiceMap {
    * otherwise the selected limit store, its keys stored as keyed hashes.
    */
   coreRateLimitStore: RateLimitStore;
+  /**
+   * The run kinds this site can run: one registry, read by the pass job that
+   * takes a run's steps and by every door that starts or steers a run.
+   */
+  dataRunKinds: RunKindRegistry;
+  /**
+   * The site's long-run record: starting, reading, cancelling and resuming
+   * runs, with the site's own held side effects, so a cancel from any door
+   * releases what the run held back the same way.
+   */
+  dataRuns: DataRuns;
 }
 
 // ============================================================
@@ -4155,6 +4179,9 @@ async function resolveAdapter(
     // An adapter handed in was not made by `createAdapter`, which loads its
     // dialect's tables, so they are loaded here before anything reads them.
     await loadDialectTables(providedAdapter.getCapabilities().dialect);
+    // Its server names the collation a MySQL slug compares exactly by, as
+    // an adapter `createAdapter` makes does (`useServerCollation`).
+    useServerCollation(providedAdapter);
     return providedAdapter;
   }
 
@@ -6174,6 +6201,14 @@ async function initializePlugins(
   // Before the early return: a boot with no plugin left must not keep an
   // earlier boot's proxy handlers answering requests.
   clearProxyHandlers();
+  // HMR/re-registration safety (B2): drop every plugin's prior event/hook
+  // subscriptions before plugins re-subscribe in init(), so the globalThis
+  // EventBus + HookRegistry never accumulate duplicates across module
+  // re-evaluation. Mirrors the route registry's clear-and-rebuild below. Core
+  // (non-plugin) subscriptions are untracked and untouched. Also before the
+  // early return: a plugin removed from the config, the last one, would
+  // otherwise keep its handlers, run with the context of a plugin that is gone.
+  clearPluginSubscriptions();
   if (plugins.length === 0) return [];
 
   const collectedRoutes = contributions.routes;
@@ -6319,12 +6354,6 @@ async function initializePlugins(
     buildAuthRouterDeps(getService as (name: string) => unknown)
   );
 
-  // HMR/re-registration safety (B2): drop every plugin's prior event/hook
-  // subscriptions before plugins re-subscribe in init(), so the globalThis
-  // EventBus + HookRegistry never accumulate duplicates across module
-  // re-evaluation. Mirrors the route registry's clear-and-rebuild below. Core
-  // (non-plugin) subscriptions are untracked and untouched.
-  clearPluginSubscriptions();
   // Re-register plugin services from scratch each boot (D64) — same
   // clear-and-rebuild posture as subscriptions/routes, so HMR never leaks stale
   // service instances.
@@ -6519,6 +6548,13 @@ async function initializePlugins(
       version: plugin.version,
     });
   }
+
+  // The started plugins' archive `rebuild`s, subscribed to the event a data
+  // run's end announces, recorded with the plugins' subscriptions, which the
+  // next start, a shutdown or a rollback drops (`clearPluginSubscriptions`):
+  // an import or restore writes entries without the hooks a plugin keeps its
+  // own bookkeeping in, finished or cancelled part-way alike.
+  subscribeArchiveRebuilds(plugins, name => contexts.get(name));
 
   // Register contributed routes into the global registry (D25). Rebuilt every
   // boot (cleared first) so HMR / re-registration never accumulates. Each route
@@ -6753,6 +6789,10 @@ async function releaseServices(opts: {
     // The proxy handlers close over the released plugins' contexts, so they
     // go with them; the Proxy stands aside until a start registers new ones.
     clearProxyHandlers();
+    // So do the plugins' subscriptions, at shutdown and in a failed start's
+    // rollback alike: the bus outlives the registration, and a handler left
+    // on it would run with the context of a plugin that is destroyed.
+    clearPluginSubscriptions();
     // The recording policy is a process-global registry, so it must be cleared
     // with the container — otherwise a later instance where a slug is only
     // DB/Builder-backed inherits a prior instance's stale opt-out and silently

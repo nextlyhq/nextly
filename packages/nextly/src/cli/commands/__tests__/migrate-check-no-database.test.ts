@@ -34,7 +34,7 @@ const loaded = vi.hoisted(() => ({ config: undefined as unknown }));
 const asked = vi.hoisted(() => ({ select: vi.fn() }));
 
 // `../program` imports every command; the commands under test are handed their context.
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({ logger: {} }),
 }));
 

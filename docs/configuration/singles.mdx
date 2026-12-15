@@ -202,6 +202,7 @@ Configure how the single appears in the admin panel via the `admin` property.
 | `sidebarGroup` | `string`  | None       | **Deprecated:** use `group`. A custom group's slug, still read as the Content menu group when `group` is not set. |
 | `description`  | `string`  | None       | Help text below the single title.                                                      |
 | `opensIn`      | `string`  | Main field | Experimental. See [Where a Single opens](#where-a-single-opens).                       |
+| `mainField`    | `string`  | Its only such field | Experimental. The field it opens on, of several. See [Where a Single opens](#where-a-single-opens). |
 
 > **Singles do not support `useAsTitle`, `pagination`, `preview`, or admin-component overrides** — those concepts are collection-specific.
 
@@ -222,15 +223,17 @@ editor shows what it stores, lets you edit it, applies its own rules (such as
 
 A Single opens where a collection's entry of the same shape would, by the one
 rule in [Where an entry opens](/docs/plugins/admin-ui#where-an-entry-opens).
-With the Page Builder installed, a Single whose main field is a page layout,
-such as a Homepage with a title and a `blocks` field, opens straight in the
-builder from the sidebar, the Content screen, the dashboard and every other
-link that opens it. The builder's **⋯** menu offers **Open as form**, and its
-back arrow reads **Back to content** and returns to the Content screen. A
-Single whose main field is anything else opens as its form, and so does one
-opened by a reader who may only read it, or in a language other than the
-default.
+With the Page Builder installed, a Single with a page layout, such as a
+Homepage with a title and a `blocks` field, opens straight in the builder from
+the sidebar, the Content screen, the dashboard and every other link that opens
+it, wherever the `blocks` field sits among its fields. The builder's **⋯** menu
+offers **Open as form**, and its back arrow reads **Back to content** and
+returns to the Content screen. A Single with no `blocks` field opens as its
+form, and so does one opened by a reader who may only read it, or in a
+language other than the default.
 
+A Single with two `blocks` fields names the one it opens on with
+`admin: { mainField: "layout" }`; startup is refused when it names none.
 To keep a Single opening as its form, set `admin: { opensIn: "form" }` on it.
 Startup is refused when a Single's `opensIn` names a view it can't open in: one
 no plugin offers on a field type, or one whose field type isn't among its

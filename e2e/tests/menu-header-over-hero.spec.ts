@@ -16,8 +16,8 @@
  * (`test.info().outputPath`).
  *
  * Seeded through the admin API: the linked pages, the saved section, a
- * header component and a set of its own placing it, and the page with the
- * hero, which uses that set. It holds the site default's lock: on a site
+ * header component, and the page with the hero, which names that header as
+ * its own. It holds the site default's lock: on a site
  * whose default has no header yet, the first header published fills it. The
  * saved section is deleted afterwards, so no later spec's Saved sections tab
  * lists it.
@@ -43,7 +43,7 @@ import { canvasFrame } from "./support/canvas-frame";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
-// The site's default set is never chosen here, but the first header anyone
+// The site's default header is never chosen here, but the first header anyone
 // publishes fills an empty default, and this seed publishes one.
 test.describe.configure({
   mode: "serial",
@@ -89,7 +89,7 @@ async function createPage(
   api: APIRequestContext,
   page: { title: string; slug: string },
   nodes: unknown[] = [],
-  layout?: string
+  header?: string
 ): Promise<string> {
   return idOf(
     await api.post(`${API}/collections/pages/entries`, {
@@ -98,7 +98,7 @@ async function createPage(
         slug: page.slug,
         status: "published",
         content: { formatVersion: 1, kind: "page", nodes },
-        ...(layout === undefined ? {} : { layout }),
+        ...(header === undefined ? {} : { header, noFooter: true }),
       },
     }),
     `creating ${page.title}`
@@ -174,18 +174,7 @@ async function seed(
     }),
     "creating the header"
   );
-  const set = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Hero set ${STAMP}`,
-        slug: `hero-set-${STAMP}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the set"
-  );
-  const showroom = await createPage(api, SHOWROOM, heroNodes(HERO), set);
+  const showroom = await createPage(api, SHOWROOM, heroNodes(HERO), header);
   seeded = { showroom, section };
   return seeded;
 }
@@ -380,7 +369,7 @@ test("the floating header is built from the saved section in header editing, and
     .getByRole("navigation", { name: "Editor panels" })
     .getByRole("button", { name: "Add", exact: true })
     .click();
-  await page.getByRole("tab", { name: "Saved sections" }).click();
+  await page.getByRole("tab", { name: "Sections" }).click();
   // A saved section's tile is named with the Copy mark it draws.
   const tile = page.getByRole("option", {
     name: `${SECTION}, Copy`,

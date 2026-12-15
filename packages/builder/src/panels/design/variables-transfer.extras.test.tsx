@@ -149,6 +149,11 @@ function WithFonts({
 
 afterEach(() => {
   cleanup();
+  // Sonner keeps its toasts in a store of its own module, which outlives the
+  // Toaster each test mounts, and a Toaster that mounts is handed every toast
+  // still active in it (sonner 2.0.8). Dismissed here, a toast one test leaves
+  // on screen does not show again in the next test's Toaster.
+  toast.dismiss();
 });
 
 // A toast closing when the file ends removes itself 200 ms later
