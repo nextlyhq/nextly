@@ -73,6 +73,7 @@ import {
 } from "../../variables-client";
 
 import { useDesignBrowse, useDesignHeaderSlot } from "./design-panel";
+import { PublishDesignChangesInHeader } from "./publish-design-changes";
 import { usedOnPage, type PageDocument } from "./used-on-page";
 
 /**
@@ -267,6 +268,8 @@ export function TokensStudio({
   return (
     <VariablesStudio.Provider value={studio}>
       <InHeaderSlot slot={headerSlot}>{header.controls}</InHeaderSlot>
+      {/* "Publish design changes", under the title, whichever tab is open. */}
+      <PublishDesignChangesInHeader defaults={code} />
       {/* The import preview and "What wasn't exported": dialogs over the
           editor, so they take no room above the tab. An export or import says
           what it did in a toast. */}
@@ -576,14 +579,7 @@ function useTokenCommits(
             }
           : setIssue
       );
-      adoptMergedTokens(
-        result,
-        sent,
-        next,
-        code,
-        { latest, persisted },
-        show
-      );
+      adoptMergedTokens(result, sent, next, code, { latest, persisted }, show);
       // Said whichever edit it answers: a true conflict is never silent.
       const words = result.saved
         ? conflictWords("tokens", result.conflicts)

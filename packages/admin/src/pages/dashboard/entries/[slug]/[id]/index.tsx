@@ -56,7 +56,10 @@ import {
 } from "@admin/components/layout/content-measure";
 import { MeasuredPageFrame } from "@admin/components/layout/MeasuredPageFrame";
 import { PageContainer } from "@admin/components/layout/page-container";
-import { useCollectionFoldedPanel } from "@admin/components/layout/PanelFold";
+import {
+  useCollectionFoldedPanel,
+  useEditorFoldablePanel,
+} from "@admin/components/layout/PanelFold";
 import { Breadcrumbs } from "@admin/components/shared";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
@@ -83,7 +86,8 @@ import { useEditorLocale } from "@admin/hooks/useEditorLocale";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import { useTranslationMode } from "@admin/hooks/useTranslationMode";
 import { editsOffered, useUpdateAnswer } from "@admin/hooks/useUpdateAnswer";
-import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import { apiErrorMessage, isApiError } from "@admin/lib/api/parseApiError";
+import { labelInSentence } from "@admin/lib/collection-label";
 import type { ShownCopy } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
 import {
@@ -165,6 +169,41 @@ function EditEntryPageSkeleton() {
 // ============================================================================
 
 /**
+ * The name of a collection's list, as its list and the editor's trail say it:
+ * the plural ("Pages"), else its label; none where it is not read or names
+ * neither, since its slug is the code's name, never an author's.
+ */
+function listLabelOf(
+  collection: { label?: string; labels?: { plural?: string } } | undefined
+): string | undefined {
+  return collection?.labels?.plural || collection?.label || undefined;
+}
+
+/**
+ * Whether the entry's read was answered "not found": the entry does not
+ * exist, or it was deleted. Asked of the entry's own read, so a collection
+ * the server cannot find is not taken for a missing entry.
+ */
+function isEntryNotFound(error: unknown): boolean {
+  return isApiError(error) && error.code === "NOT_FOUND";
+}
+
+/**
+ * A missing entry, in plain words naming its kind by the collection's label
+ * for one entry ("This page doesn't exist, or it was deleted."); "entry"
+ * where the collection names none. The label reads as the admin's other
+ * sentences read it (`labelInSentence`). A collection's bare `label` is not
+ * used: it often names the list ("Pages"), which would not read as one entry.
+ */
+function missingEntryWords(
+  collection: { labels?: { singular?: string } } | undefined
+): string {
+  const singular = collection?.labels?.singular?.trim();
+  const kind = singular ? labelInSentence(singular) : "entry";
+  return `This ${kind} doesn't exist, or it was deleted.`;
+}
+
+/**
  * What the page calls the entry: its title by the shared order, so this
  * heading and the version comparison's name the same document the same way,
  * or "Untitled" for an entry saved before it was titled, as its editor says.
@@ -220,10 +259,9 @@ export default function EditEntryPage({
   // Above every return, as a hook, so the loading outline is folded too.
   useCollectionFoldedPanel(slug);
 
-  // The panel folded, where the collection's plugin says its document
-  // screens start so, as the frame's outline of this address was drawn.
-  // Above every return, as a hook, so the loading outline is folded too.
-  useCollectionFoldedPanel(slug);
+  // The panel folds away as the person last left an editor, from the
+  // toggle at the bar's left end, unless the plugin's fold above holds.
+  useEditorFoldablePanel(slug);
 
   // Active content language for this editor. `undefined` = the app's default locale
   // (the backend resolves it). Switching triggers a refetch (useEntry is keyed by locale) and
@@ -567,6 +605,11 @@ export default function EditEntryPage({
     );
   }
 
+  // Every way back from this page names the collection's list as its list
+  // and trail name it ("Pages"), never its slug, which is the code's name for
+  // it; "the list" where the collection is not read or names no list.
+  const backTo = `← Back to ${listLabelOf(collection) ?? "the list"}`;
+
   // Missing ID error state
   if (!id) {
     return (
@@ -578,7 +621,7 @@ export default function EditEntryPage({
         </Alert>
         <div className="mt-6 flex items-center gap-2">
           <Link href={buildRoute(ROUTES.COLLECTION_ENTRIES, { slug })}>
-            <Button variant="outline">← Back to {slug}</Button>
+            <Button variant="outline">{backTo}</Button>
           </Link>
           {/* A failed load while a non-default language is active is usually a
               failure of THAT fetch, and the default language is still likely to
@@ -621,7 +664,7 @@ export default function EditEntryPage({
         {removedNotice}
         <div className="mt-6">
           <Link href={buildRoute(ROUTES.COLLECTION_ENTRIES, { slug })}>
-            <Button variant="outline">← Back to {slug}</Button>
+            <Button variant="outline">{backTo}</Button>
           </Link>
         </div>
       </PageContainer>
@@ -635,15 +678,18 @@ export default function EditEntryPage({
       <PageContainer width={CONTENT_PAGE_MEASURE}>
         {removedNotice ? <div className="mb-6">{removedNotice}</div> : null}
         <Alert variant="destructive">
-          {/* The server's message as it is: it already says what went wrong
-              ("Not found.", "You can't see posts."). */}
+          {/* An entry the server cannot find is said in plain words, naming
+              the kind of entry; any other answer is the server's message as
+              it is ("You can't see posts."). */}
           <AlertDescription>
-            {apiErrorMessage(error, "The entry couldn't be loaded.")}
+            {!collectionError && isEntryNotFound(entryError)
+              ? missingEntryWords(collection)
+              : apiErrorMessage(error, "The entry couldn't be loaded.")}
           </AlertDescription>
         </Alert>
         <div className="mt-6">
           <Link href={buildRoute(ROUTES.COLLECTION_ENTRIES, { slug })}>
-            <Button variant="outline">← Back to {slug}</Button>
+            <Button variant="outline">{backTo}</Button>
           </Link>
         </div>
       </PageContainer>
@@ -673,15 +719,11 @@ export default function EditEntryPage({
     return (
       <PageContainer width={CONTENT_PAGE_MEASURE}>
         <Alert variant="destructive">
-          <AlertDescription>
-            Entry &quot;{id}&quot; not found in collection &quot;{slug}&quot;.
-          </AlertDescription>
+          <AlertDescription>{missingEntryWords(collection)}</AlertDescription>
         </Alert>
         <div className="mt-6">
           <Link href={buildRoute(ROUTES.COLLECTION_ENTRIES, { slug })}>
-            <Button variant="outline">
-              ← Back to {collection.label || slug}
-            </Button>
+            <Button variant="outline">{backTo}</Button>
           </Link>
         </div>
       </PageContainer>
@@ -692,7 +734,7 @@ export default function EditEntryPage({
   // The trail's step leads to the collection's list, so it says what the
   // list and the default editor's trail say: the plural ("Submissions"),
   // not the one-entry label a collection may also answer as `label`.
-  const listLabel = collection.labels?.plural || collectionLabel;
+  const listLabel = listLabelOf(collection) ?? collectionLabel;
   // Cast entry to Record<string, unknown> for getEntryTitle helper
   const entryData = entry as unknown as Record<string, unknown>;
   const entryTitle = getEntryTitle(entryData, collection.admin?.useAsTitle);

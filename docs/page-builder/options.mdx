@@ -88,7 +88,11 @@ const { ContentPage, generateMetadata } = createBlocksPage({
   nextly: reader,
   // Your site style as the admin saved it, over pageBuilder({ siteStyle }).
   siteStyles: {
-    read: () => loadSiteStyle({ nextly: reader }),
+    // `drafts` is true in a preview opened from the editor, and on a route
+    // set to serve every draft (`draft: true`); there it shows the design
+    // changes still waiting to be published. Visitors of a public route
+    // never get them.
+    read: ({ drafts }) => loadSiteStyle({ nextly: reader, draft: drafts }),
     singles: [SITE_STYLE_SLUG],
   },
 });

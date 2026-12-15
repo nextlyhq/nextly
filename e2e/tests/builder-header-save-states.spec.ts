@@ -16,6 +16,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { canvasRoot, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import { replaceWords } from "./support/rich-field";
 import {
   component,
   partComponent,
@@ -152,7 +153,7 @@ async function rename(page: Page, id: string, to: string): Promise<void> {
   const text = page
     .getByRole("complementary")
     .getByRole("textbox", { name: "Text" });
-  await text.fill(to);
+  await replaceWords(text, to);
   await text.press("Tab");
 }
 

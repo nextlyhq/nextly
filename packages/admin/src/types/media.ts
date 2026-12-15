@@ -57,6 +57,17 @@ export interface Media {
   duration?: number | null; // Video/audio duration in seconds
   url: string;
   thumbnailUrl?: string | null;
+  /**
+   * The admin's own thumbnails and the picture's main color, which only the
+   * admin's media answers carry: the whole image fitted inside 96 px (a list
+   * row's picture) and 320 px (a grid tile's), WebP, and the color, as
+   * `#rrggbb`, a picture's space holds while it downloads. None for an item
+   * uploaded before they were made, until `nextly media make-thumbnails`
+   * makes them, and none on an item read anywhere else.
+   */
+  thumbnail96Url?: string | null;
+  thumbnail320Url?: string | null;
+  mainColor?: string | null;
   focalX?: number | null; // Crop point X (0-100, percentage from left)
   focalY?: number | null; // Crop point Y (0-100, percentage from top)
   altText?: string | null;

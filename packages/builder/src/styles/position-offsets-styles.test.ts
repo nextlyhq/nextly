@@ -79,18 +79,22 @@ describe("a position's offsets", () => {
     expect(queriedRem(FOUR)).toBeGreaterThan(PANEL_WIDEST_REM);
   });
 
-  it("put each label over its field, its reset at the label's end", () => {
-    const cell = ".nx-style-inspector .nx-field-pair > .nx-inspector__field";
+  it("put each label over its field, its reset at the label's end, as every side-by-side cell does", () => {
+    // The shared cell's layout alone: a Style cell restates none of it.
+    expect(() =>
+      ruleBody(".nx-style-inspector .nx-field-pair > .nx-inspector__field")
+    ).toThrow();
+    const cell = ".nx-inspector__field[data-cell]";
     expect(ruleBody(cell)).toContain(
-      "grid-template-columns: minmax(0, 1fr) 1.5rem"
+      "grid-template-columns: minmax(0, 1fr) var(--nx-field-end-slot)"
     );
     expect(ruleBody(`${cell} > *`)).toContain("grid-column: 1 / -1");
-    const label = ruleBody(`${cell} > label`);
+    const label = ruleBody(`${cell} > :is(label, .nx-inspector__field-name)`);
     expect(label).toContain("grid-row: 1");
-    expect(label).toContain("min-block-size: 1.5rem");
-    const reset = ruleBody(`${cell} > [data-action="reset"]`);
-    expect(reset).toContain("grid-column: 2");
-    expect(reset).toContain("grid-row: 1");
+    expect(label).toContain("min-block-size: var(--nx-field-end-slot)");
+    const end = ruleBody(`${cell} > .nx-inspector__field-end`);
+    expect(end).toContain("grid-column: 2");
+    expect(end).toContain("grid-row: 1");
   });
 
   it("let the number give up a character before a field overflows", () => {
@@ -102,14 +106,20 @@ describe("a position's offsets", () => {
   });
 
   it('put "From Desktop" under the field, never the field over its label', () => {
-    const jumping =
-      '.nx-style-inspector .nx-field-pair > .nx-inspector__field:has(> [data-action="jump"])';
+    // Across the cell, after the field: the rule that lays a jump under a
+    // beside row's label, the field spanning both lines, is a beside row's.
     expect(
-      ruleBody(`${jumping} > :not(label, [data-action="reset"])`)
-    ).toContain("grid-row: auto");
-    expect(ruleBody(`${jumping} > [data-action="reset"]`)).toContain(
-      "grid-row: 1"
-    );
+      ruleBody(
+        '.nx-style-inspector .nx-inspector__field[data-row="above"] > :is([data-action="jump"], .nx-inspector__error)'
+      )
+    ).toContain("grid-column: 1 / -1");
+    expect(
+      FLAT.match(
+        /[^{}]*\[data-action="jump"\]\)[^{}]*\{ grid-row: 1 \/ span 2;/g
+      )
+    ).toEqual([
+      ' .nx-style-inspector .nx-inspector__field[data-row="beside"]:has(> [data-action="jump"]) > :not( label, .nx-inspector__field-name, [data-action="jump"], .nx-inspector__error ) { grid-row: 1 / span 2;',
+    ]);
   });
 
   it("name a value's source on the label's line, not in the number's box", () => {

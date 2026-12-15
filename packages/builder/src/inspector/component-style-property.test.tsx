@@ -291,14 +291,13 @@ describe("a copy's Style row", () => {
     // width as a colour's notes sit, not wrapped beside the label.
     const room = note?.parentElement;
     expect(room?.className).toBe("nx-style-inspector__colour-notes");
-    expect(room?.getAttribute("data-reserve")).toBe("1");
     expect(room?.getAttribute("role")).toBe("status");
     expect(room?.parentElement?.className).toContain(
       "nx-inspector__field--exposed"
     );
   });
 
-  it("keeps the room for its note while there is nothing to say", () => {
+  it("keeps its notes' place, empty and taking no room, while there is nothing to say", () => {
     mountCopy(CHIP);
     const select = screen.getByRole("combobox", { name: "Style" });
     expect(select.getAttribute("aria-describedby")).toBeNull();
@@ -306,7 +305,8 @@ describe("a copy's Style row", () => {
     const room = row?.querySelector(
       ":scope > .nx-style-inspector__colour-notes"
     );
-    expect(room?.getAttribute("data-reserve")).toBe("1");
+    expect(room).not.toBeNull();
+    expect(room?.hasAttribute("data-reserve")).toBe(false);
     expect(room?.childElementCount).toBe(0);
   });
 });

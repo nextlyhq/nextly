@@ -13,6 +13,7 @@
  */
 import {
   getBlock,
+  oneParagraphLines,
   walkNodes,
   type BlockNode,
   type NamedClass,
@@ -233,8 +234,12 @@ function richButtonFinding(
 /** A Heading that links, judged by its words; the links in rich text. */
 function linkFindings(node: BlockNode): PageCheckResult[] {
   const found: PageCheckResult[] = [];
-  if (node.type === "core/heading" && links(node) && !bound(node, "text")) {
-    const finding = linkWordsFinding(node, textOf(node.props.text), "heading", {
+  // A heading's words are read without their formatting, whether stored as
+  // plain text or with bold, italic and links on some of them.
+  const linkedHeading = node.type === "core/heading" && links(node);
+  if (linkedHeading && !bound(node, "text")) {
+    const words = oneParagraphLines(node.props.text).trim();
+    const finding = linkWordsFinding(node, words, "heading", {
       tab: "content",
       id: "text",
     });
@@ -243,8 +248,9 @@ function linkFindings(node: BlockNode): PageCheckResult[] {
   let index = 0;
   eachRichTextNode(node, part => {
     if (part.type === "link") {
-      // A link with nowhere to go is drawn as its plain words.
-      if (!goesSomewhere(part.url)) return;
+      // A link with nowhere to go is drawn as its plain words, and so is a
+      // word's link inside a heading that links as a whole.
+      if (linkedHeading || !goesSomewhere(part.url)) return;
       const finding = linkWordsFinding(
         node,
         richTextWords(part),

@@ -40,7 +40,7 @@ import {
   type StylePolicy,
 } from "../../styles/style-values";
 import { CssHint } from "../css-hint";
-import { SideBySideRow } from "../field-row";
+import { FieldRow, SideBySideCells, SideBySideRow } from "../field-row";
 import { fieldLabel } from "../inspector";
 
 import { APPEAR_PROPERTY, AppearPlay } from "./appear-play";
@@ -175,7 +175,9 @@ export function StylePropertyFields({
   const offsets = position
     ? box.controls.filter(control => control.path[0] === "inset")
     : [];
-  const drawn = (framed: FrameNote | undefined): React.JSX.Element => (
+  // A minimum and a maximum sit side by side, each labelled above its field.
+  const Cells = cellsOf(property.property);
+  const drawnAlone = (framed: FrameNote | undefined): React.JSX.Element => (
     <div
       className="nx-style-inspector__property"
       data-property={property.property}
@@ -303,6 +305,9 @@ export function StylePropertyFields({
       </AlignmentFlow.Provider>
     </div>
   );
+  const drawn = (framed: FrameNote | undefined): React.JSX.Element => (
+    <Cells>{drawnAlone(framed)}</Cells>
+  );
   if (position) {
     return (
       <PositionFrame nodeId={nodeId} document={editor.document}>
@@ -329,6 +334,24 @@ export function StylePropertyFields({
       {drawn(undefined)}
     </BackgroundRepeatFrom>
   );
+}
+
+/**
+ * The properties drawn as a pair of cells side by side, each labelled above
+ * its field: a dimension's minimum beside its maximum.
+ */
+const PAIRED_PROPERTIES: ReadonlySet<string> = new Set([
+  "minWidth",
+  "maxWidth",
+  "minHeight",
+  "maxHeight",
+]);
+
+/** What a property's rows are drawn in: a pair's cells, or nothing. */
+function cellsOf(
+  property: string
+): typeof SideBySideCells | typeof React.Fragment {
+  return PAIRED_PROPERTIES.has(property) ? SideBySideCells : React.Fragment;
 }
 
 /** Where each side reads in the offsets row: Top, Right, Bottom, Left. */
@@ -682,18 +705,19 @@ function FormChoice({
   };
 
   return (
-    <div className="nx-inspector__field" data-form-choice={property.property}>
-      {/*
-        The PROPERTY's name at the root, and the position's below it, where the
-        heading names the property: a toggle called "Form" would tell a
-        screen-reader user nothing about which property it changes. Plain text
-        rather than a label, which would forward a click to a radio.
-      */}
-      <p className="nx-inspector__field-name" id={labelId}>
-        {variant.path.length === 0
+    // The PROPERTY's name at the root, and the position's below it, where the
+    // heading names the property: a toggle called "Form" would tell a
+    // screen-reader user nothing about which property it changes. Plain text
+    // rather than a label, which would forward a click to a radio.
+    <FieldRow
+      data-form-choice={property.property}
+      label={
+        variant.path.length === 0
           ? property.label
-          : fieldLabel(variant.path[variant.path.length - 1] ?? "")}
-      </p>
+          : fieldLabel(variant.path[variant.path.length - 1] ?? "")
+      }
+      labelId={labelId}
+    >
       <div
         className="nx-style-inspector__toggle"
         role="radiogroup"
@@ -741,7 +765,7 @@ function FormChoice({
           {corners.issue}
         </p>
       )}
-    </div>
+    </FieldRow>
   );
 }
 

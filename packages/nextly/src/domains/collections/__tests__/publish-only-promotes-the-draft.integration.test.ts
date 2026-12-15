@@ -116,7 +116,7 @@ describe.each(getConfiguredTestDialects())(
       const h = handlerOf(t);
       const created = await h.createEntry(
         { collectionName: SLUG, overrideAccess: true },
-        { body: "live", status: "published" }
+        { title: "Live entry", body: "live", status: "published" }
       );
       const id = (created.data as { id?: string }).id as string;
 
@@ -144,7 +144,7 @@ describe.each(getConfiguredTestDialects())(
       const h = handlerOf(t);
       const created = await h.createEntry(
         { collectionName: SLUG, overrideAccess: true },
-        { body: "live", status: "published" }
+        { title: "Live entry", body: "live", status: "published" }
       );
       const id = (created.data as { id?: string }).id as string;
       await expect(
@@ -170,7 +170,7 @@ async function heldDraft(
 ): Promise<string> {
   const created = await handlerOf(t).createEntry(
     { collectionName: collection, overrideAccess: true },
-    { body: "live", status: "published" }
+    { title: "Live entry", body: "live", status: "published" }
   );
   const id = (created.data as { id?: string }).id as string;
   await as(EDITOR.id).update({

@@ -106,7 +106,7 @@ function focusIsLost(document: Document): boolean {
  * (`settling` turning false, or a new `revision`).
  */
 export function useFocusKeptAcrossReplay(
-  revision: number,
+  revision: number | string,
   settling: boolean
 ): (element: HTMLElement | null) => void {
   const surface = useRef<HTMLElement | null>(null);

@@ -28,6 +28,7 @@ import {
   frameFillingRegion,
   previewHeight,
   previewWidth,
+  roomInWell,
   widthForBreakpoint,
   offeredTiers,
 } from "./canvas-width";
@@ -598,6 +599,40 @@ describe("a frame that fills its region's height", () => {
     expect(frameFillingRegion(1280, undefined, { kind: "fit" })).toEqual({
       scale: 1,
       height: previewHeight(1280),
+    });
+  });
+});
+
+describe("the room a region gives a frame inside the well round it", () => {
+  it("takes the well off every side", () => {
+    expect(roomInWell({ width: 1008, height: 828 }, 4)).toEqual({
+      width: 1000,
+      height: 820,
+    });
+  });
+
+  it("fits Desktop at actual size in a region exactly the page and the well wide", () => {
+    // 1288 = 1280 + 4 + 4: the page at 100%, with the well on both sides.
+    const room = roomInWell({ width: 1288, height: 808 }, 4);
+    expect(frameFillingRegion(1280, room, { kind: "fit" })).toEqual({
+      scale: 1,
+      height: 800,
+    });
+  });
+
+  it("fits the page into what the well leaves, so the painted page never reaches the region's edge", () => {
+    const region = { width: 1008, height: 828 };
+    const { scale, height } = frameFillingRegion(1280, roomInWell(region, 4), {
+      kind: "fit",
+    });
+    expect(1280 * scale).toBeCloseTo(region.width - 8);
+    expect(height * scale).toBeCloseTo(region.height - 8);
+  });
+
+  it("leaves no room rather than a negative one in a region narrower than the well", () => {
+    expect(roomInWell({ width: 6, height: 3 }, 4)).toEqual({
+      width: 0,
+      height: 0,
     });
   });
 });

@@ -464,7 +464,10 @@ function storedOnLockedRange(
 }
 
 /** A token set with each size made with "Fluid…" made again across `to`. */
-function tokensOnRange(tokens: SiteTokenSet, to: FluidRangeWidths): SiteTokenSet {
+function tokensOnRange(
+  tokens: SiteTokenSet,
+  to: FluidRangeWidths
+): SiteTokenSet {
   return {
     ...tokens,
     tokens: tokens.tokens.map(token => {
@@ -521,7 +524,9 @@ function classOnRange(entry: NamedClass, to: FluidRangeWidths): NamedClass {
     if (base === atRest) base = { ...atRest };
     base[device] = { ...values, fontSize };
   }
-  return base === atRest ? entry : { ...entry, styles: { ...entry.styles, base } };
+  return base === atRest
+    ? entry
+    : { ...entry, styles: { ...entry.styles, base } };
 }
 
 /**
@@ -958,8 +963,7 @@ function siteWideSettings(
   stored: SiteStyleData | undefined
 ): Pick<
   SiteTokenSet,
-  | (typeof SITE_WIDE_SETTINGS)[number]
-  | (typeof SHARED_TOKEN_SETTINGS)[number]
+  (typeof SITE_WIDE_SETTINGS)[number] | (typeof SHARED_TOKEN_SETTINGS)[number]
 > {
   const settings: Partial<SiteTokenSet> = {};
   for (const key of SHARED_TOKEN_SETTINGS) {

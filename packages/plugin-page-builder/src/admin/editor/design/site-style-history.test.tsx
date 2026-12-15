@@ -7,7 +7,7 @@
  * @module admin/editor/design/site-style-history.test
  */
 import { act, render, renderHook, waitFor } from "@testing-library/react";
-import { createElement, type ReactNode } from "react";
+import { createElement, useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const toastError = vi.fn();
@@ -92,6 +92,49 @@ beforeEach(() => {
 });
 
 describe("useSiteStyleHistory", () => {
+  it("counts a rewrite behind the surfaces apart from a replayed step", () => {
+    const { result } = renderHook(() => useSiteStyleHistory());
+    const { revision, rewrites } = result.current.replay;
+    act(() => result.current.history.rewritten?.());
+    expect(result.current.replay.rewrites).toBe(rewrites + 1);
+    expect(result.current.replay.revision).toBe(revision);
+  });
+
+  it("remounts a design surface on a rewrite, and keeps Settings and its drafts", () => {
+    let mounts = { design: 0, settings: 0 };
+    function Counted({ name }: { name: "design" | "settings" }) {
+      // Counted once per mount: a remount draws a fresh instance.
+      useState(() => {
+        mounts = { ...mounts, [name]: mounts[name] + 1 };
+        return name;
+      });
+      return null;
+    }
+    const tree = (replay: { revision: number; rewrites: number }) =>
+      createElement(
+        StyleRevisionContext.Provider,
+        { value: { ...replay, settling: false } },
+        createElement(
+          RemountOnStyleReplay,
+          null,
+          createElement(Counted, { name: "design" })
+        ),
+        createElement(
+          RemountOnStyleReplay,
+          { keepOnRewrite: true },
+          createElement(Counted, { name: "settings" })
+        )
+      );
+    const { rerender } = render(tree({ revision: 0, rewrites: 0 }));
+    expect(mounts).toEqual({ design: 1, settings: 1 });
+    // A discard of design changes: the design surface remounts, Settings stays.
+    rerender(tree({ revision: 0, rewrites: 1 }));
+    expect(mounts).toEqual({ design: 2, settings: 1 });
+    // An undo or redo: both remount.
+    rerender(tree({ revision: 1, rewrites: 1 }));
+    expect(mounts).toEqual({ design: 3, settings: 2 });
+  });
+
   it("hands a step to the history the editor connected", () => {
     const { result } = renderHook(() => useSiteStyleHistory());
     const recorded: EditorStep[] = [];
