@@ -5,16 +5,20 @@
  * a Single's "Shown on (from the builder)" section, Delete component on the
  * component store, and the menu.
  */
-import type { PluginAdminContributions } from "@nextlyhq/plugin-sdk";
+import type {
+  PluginAdminContributions,
+  PluginRoutePermissionResolver,
+} from "@nextlyhq/plugin-sdk";
 
 import {
   BUILDER_VIEW_COMPONENT,
   BUILDER_VIEW_PATH,
   COMPONENT_STORE_DELETE_HOST_COMPONENT,
-  COPY_MARK_CELL_COMPONENT,
+  COMPONENT_USE_AS_TABS_COMPONENT,
+  COMPONENT_USED_ON_CELL_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
   HOMEPAGE_BADGE_CELL_COMPONENT,
-  LINKED_MARK_CELL_COMPONENT,
+  NEW_COMPONENT_MENU_COMPONENT,
   NEW_PAGE_DIALOG_COMPONENT,
   OPEN_IN_BUILDER,
   REMOVE_LAYOUT_ACTION_COMPONENT,
@@ -22,14 +26,15 @@ import {
   SET_BUILDER_VIEW_COMPONENT,
   SET_BUILDER_VIEW_PATH,
   SINGLE_SHOWN_ON_SECTION_COMPONENT,
+  SITE_DEFAULT_MARK_CELL_COMPONENT,
   TEMPLATE_DELETE_COMPONENT,
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
+  TEMPLATE_USED_ON_CELL_COMPONENT,
 } from "../builder-view";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
-import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { BLOCKS_TYPE } from "../fields/blocksField";
 import { HOME_PAGE_HOLDS_PATH } from "../home-page/contract";
@@ -48,15 +53,25 @@ import {
   componentStoreOf,
   deleteComponentViews,
   hostStoreOf,
+  storeIsOwn,
 } from "./options";
 import type { Definition } from "./state";
 
 /**
- * The libraries' lists' column of family marks. The builder glossary's
- * `REUSE_FAMILY_WORDS.reuse`, kept here because this module is read on the
- * server, where the editor is not loaded; its test holds the two together.
+ * The Components and Collection templates lists' column saying how many pages
+ * use each component and how many entries each template draws. Kept here
+ * because this module is read on the server, where the admin's words are not
+ * loaded; the cells' own module names it too, and its test holds the two
+ * together.
  */
-export const REUSE_COLUMN_LABEL = "Reuse";
+export const USED_ON_COLUMN_LABEL = "Used on";
+
+/**
+ * The Components list's mark on the site's default header and footer, and
+ * its column's name: the builder glossary's `PAGE_PART_WORDS.siteDefault`,
+ * kept here for the same reason; its test holds the two together.
+ */
+export const SITE_DEFAULT_MARK_LABEL = "Site default";
 
 /** One contribution to an admin place, as the contributions list holds it. */
 type AdminContribution = NonNullable<
@@ -194,30 +209,71 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         label: SHOWN_ON_TITLE,
         component: SINGLE_SHOWN_ON_SECTION_COMPONENT,
       },
-      // Every row of the libraries' lists says its family, in a "Reuse"
-      // column: Linked on Components (the host's own store where it names
-      // one), Header & footer and Collection templates; Copy on Saved
-      // sections. Named by the slugs the plugin declares, which core
-      // serves under the host's renames; no sort is offered on it.
+      // How many pages use each component, and how many entries each
+      // collection template draws, in a "Used on" column, read as the list
+      // opens. Named by the slugs the plugin declares, which core serves
+      // under the host's renames; no sort is offered on it. Sections have
+      // none: a section is copied into a page, so no count says what
+      // editing it changes.
       {
-        id: "nextlyhq-plugin-page-builder.reuse-linked",
+        id: "nextlyhq-plugin-page-builder.component-used-on",
         kind: "column",
         place: "collection.list",
-        collections: [
-          hostStoreOf(componentStoreOf(opts)) ?? COMPONENTS_SLUG,
-          LAYOUTS_SLUG,
-          TEMPLATES_SLUG,
-        ],
-        label: REUSE_COLUMN_LABEL,
-        component: LINKED_MARK_CELL_COMPONENT,
+        collections: [hostStoreOf(componentStoreOf(opts)) ?? COMPONENTS_SLUG],
+        label: USED_ON_COLUMN_LABEL,
+        component: COMPONENT_USED_ON_CELL_COMPONENT,
       },
       {
-        id: "nextlyhq-plugin-page-builder.reuse-copy",
+        id: "nextlyhq-plugin-page-builder.template-used-on",
         kind: "column",
         place: "collection.list",
-        collections: [PATTERNS_SLUG],
-        label: REUSE_COLUMN_LABEL,
-        component: COPY_MARK_CELL_COMPONENT,
+        collections: [TEMPLATES_SLUG],
+        label: USED_ON_COLUMN_LABEL,
+        component: TEMPLATE_USED_ON_CELL_COMPONENT,
+      },
+      // The Components list holds the site's headers and footers too:
+      // tabs above it filter it by "Use as" (All, Headers, Footers, Other,
+      // each with its count), and the site's default header and footer are
+      // marked "Site default" beside their names, on the component store
+      // wherever it is, as Delete component is. The tabs only on the
+      // plugin's own collection, the one that declares "Use as": a host's
+      // own store has no such field to filter by.
+      ...(storeIsOwn(componentStoreOf(opts))
+        ? [
+            {
+              id: "nextlyhq-plugin-page-builder.component-use-as-tabs",
+              kind: "block" as const,
+              place: "collection.list" as const,
+              collections: [COMPONENTS_SLUG],
+              component: COMPONENT_USE_AS_TABS_COMPONENT,
+              // Under the list's own header, above the list.
+              after: "toolbar",
+            },
+            // "New ▾" in the list's New button's place: New component, New
+            // header and New footer, each opening the create form with its
+            // "Use as" set. Sent only to a reader who may create components.
+            {
+              id: "nextlyhq-plugin-page-builder.new-component-menu",
+              kind: "block" as const,
+              place: "collection.list.actions" as const,
+              collections: [COMPONENTS_SLUG],
+              component: NEW_COMPONENT_MENU_COMPONENT,
+              replaces: "create",
+              requiredPermission: ({
+                collection,
+              }: Parameters<PluginRoutePermissionResolver>[0]) =>
+                collection(COMPONENTS_SLUG, "create"),
+            },
+          ]
+        : []),
+      {
+        id: "nextlyhq-plugin-page-builder.site-default-mark",
+        kind: "column",
+        place: "collection.list",
+        collections: [hostStoreOf(componentStoreOf(opts)) ?? COMPONENTS_SLUG],
+        label: SITE_DEFAULT_MARK_LABEL,
+        component: SITE_DEFAULT_MARK_CELL_COMPONENT,
+        beside: "title",
       },
       // The homepage on the Pages list: its badge, and "Set as homepage…"
       // on every row. None on a site whose code serves `/`.

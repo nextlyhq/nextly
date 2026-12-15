@@ -24,6 +24,7 @@ import {
 import { gotoAdmin } from "./support/admin";
 import { canvasBlock, canvasFrame } from "./support/canvas-frame";
 import { uploadImage } from "./support/media-upload";
+import { replaceWords } from "./support/rich-field";
 import { test } from "./support/test";
 
 const PAGES = "/admin/api/collections/pages/entries";
@@ -208,7 +209,7 @@ async function editLead(page: Page, text: string): Promise<void> {
   const field = page
     .getByRole("complementary", { name: "Right panel" })
     .getByRole("textbox", { name: "Text" });
-  await field.fill(text);
+  await replaceWords(field, text);
   await page.keyboard.press("Tab");
   await expect(canvasBlock(page, LEAD)).toHaveText(text);
 }

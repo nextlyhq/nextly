@@ -8,6 +8,13 @@ A page is drawn between a header and a footer. Headers and footers are component
 the site keeps one default header and one default footer that every page follows until it
 chooses its own.
 
+Headers and footers are listed with every other component, in the Page Builder's
+**Components** list. Its tabs, **All**, **Headers**, **Footers** and **Other**, each with its
+count, narrow the list by **Use as**: **Other** holds every component used **Anywhere**. The
+site's default header and footer are marked **Site default** there. To make a component a
+header, set its **Use as** to **Header**; set it back to **Anywhere** to use it only inside
+pages. The site's default header and footer are chosen in the Page Builder's **Settings**.
+
 <Callout type="warn">
   Headers and footers chosen per page are experimental: the fields, the rule and
   the route option may still change before they are marked stable. A page route
@@ -120,8 +127,8 @@ exactly what it drew:
 - a published page's unsaved edit (its working draft) is carried over the same way, so
   publishing it later draws what it would have drawn.
 
-Each page's history records the change, naming the Page Builder: "Header & footer sets were
-retired: this page now chooses its header and footer itself, drawing what it drew." Nothing is
+Each page's history records the change, naming the Page Builder: "Headers and footers moved into
+components: this page now chooses its header and footer itself, drawing what it drew." Nothing is
 published, and a draft stays a draft. The same rule is what the editor applies when you change
 one row of a page that still uses a set.
 

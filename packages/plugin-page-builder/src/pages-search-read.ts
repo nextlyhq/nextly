@@ -9,7 +9,7 @@
  * @module pages-search-read
  */
 import { NextlyError } from "@nextlyhq/plugin-sdk";
-import type { PaginationMeta, WhereFilter } from "nextly";
+import type { WhereFilter } from "nextly";
 import {
   IN_RELEASE_KEY,
   PENDING_CHANGE_KEY,
@@ -27,7 +27,13 @@ import {
   recordNamed,
   templateFields,
 } from "./pages-search-collections";
-import type { PageItem, PagesSearchResponse } from "./pages-search-contract";
+import {
+  PAGES_SEARCH_PARAMS,
+  type PageItem,
+  type PagesSearchCollection,
+  type PagesSearchMeta,
+  type PagesSearchResponse,
+} from "./pages-search-contract";
 import {
   refusesField,
   itemOf,
@@ -103,11 +109,24 @@ interface CollectionHits {
    * rows read, and every match not read.
    */
   readonly total: number;
+  /**
+   * Present where core refused this caller the collection, its read failed,
+   * or it was never asked (the search cannot match it, or no page asked for
+   * by reference is in it): it is left out of the answer's collections, so
+   * a caller is never told of, or counted, a collection core has not said
+   * they may read.
+   */
+  readonly withheld?: true;
 }
 
 /** A collection that contributes nothing, its position kept where it was. */
 function noHits(start: number): CollectionHits {
   return { hits: [], reached: start, more: false, total: 0 };
+}
+
+/** A collection left out of the answer's collections: refused, or unread. */
+function withheldHits(start: number): CollectionHits {
+  return { ...noHits(start), withheld: true };
 }
 
 /**
@@ -144,9 +163,9 @@ export async function readPagesSearch(
   const primary = reads.pagesCollection();
   const template = reads.pagePath?.();
   const records = await reads.collections();
-  const sources = inListingOrder(
-    pageCollections(records, reads.stores()),
-    primary
+  const sources = onlyAsked(
+    inListingOrder(pageCollections(records, reads.stores()), primary),
+    request.collection
   ).map(source =>
     template !== undefined && source.slug === primary
       ? {
@@ -164,7 +183,35 @@ export async function readPagesSearch(
       ? mergeByCollection(hits, request.limit)
       : mergeByTitle(hits, request.limit);
   const items = await withStates(merged.items, sources, reads);
-  return { items, meta: mergedMeta(request, sources, hits, merged.taken) };
+  return {
+    items,
+    meta: mergedMeta(request, sources, hits, merged.taken, primary),
+  };
+}
+
+/**
+ * The page collections a request searches: every one, or only the one it
+ * names. A name that is not a page collection's is refused before anything is
+ * read, with the refusal every other parameter gets, its value not echoed.
+ */
+function onlyAsked(
+  sources: readonly PageCollection[],
+  asked: string | undefined
+): readonly PageCollection[] {
+  if (asked === undefined) return sources;
+  const named = sources.filter(source => source.slug === asked);
+  if (named.length === 0) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: PAGES_SEARCH_PARAMS.collection,
+          code: "INVALID_QUERY",
+          message: "This parameter is not one the pages search accepts.",
+        },
+      ],
+    });
+  }
+  return named;
 }
 
 /** `work` over `items`, at most `size` at a time, answers in `items` order. */
@@ -341,7 +388,7 @@ async function searchCollection(
       code: NextlyError.is(error) ? error.code : undefined,
       error: error instanceof Error ? error.message : String(error),
     });
-    return noHits(start);
+    return withheldHits(start);
   }
 }
 
@@ -358,8 +405,10 @@ async function readCollection(
   start: number
 ): Promise<CollectionHits> {
   const where = whereFor(source, request);
-  if (where === NO_MATCH) return noHits(start);
+  // Core is not asked, so whether this caller may read it is not known.
+  if (where === NO_MATCH) return withheldHits(start);
   const first = await readRows(source, request, reads, where, start);
+  if (first === REFUSED) return withheldHits(start);
   if (first === undefined) return noHits(start);
   return readOn(source, request.limit, reads, first, start);
 }
@@ -505,6 +554,9 @@ function unorderedRead(
   };
 }
 
+/** What {@link readRows} answers where core refuses this caller the collection. */
+const REFUSED = Symbol("refused");
+
 /** A collection's first page, with the read that answered it, for the next pages. */
 interface FirstRead {
   readonly args: PagesFindArgs;
@@ -514,7 +566,8 @@ interface FirstRead {
 /**
  * Read one collection's first page from `start` as the caller, ordered by title and then
  * id so the rows a limit keeps are a stable prefix of the database's title
- * order; `undefined` when core leaves this caller nothing of it.
+ * order; {@link REFUSED} when core refuses this caller the collection, and
+ * `undefined` when it leaves them nothing of it to search.
  *
  * Core refusing the collection leaves its pages out, and the rest of the
  * search still answers: the refusal is core's, applied. A caller who may read
@@ -529,7 +582,7 @@ async function readRows(
   reads: PagesSearchReads,
   where: WhereFilter | undefined,
   start: number
-): Promise<FirstRead | undefined> {
+): Promise<FirstRead | typeof REFUSED | undefined> {
   const unordered = unorderedRead(source, request, where, start);
   const titleName = source.title?.name;
   const ordered: PagesFindArgs = {
@@ -539,7 +592,7 @@ async function readRows(
   try {
     return { args: ordered, page: await reads.find(ordered) };
   } catch (error) {
-    if (NextlyError.isForbidden(error)) return undefined;
+    if (NextlyError.isForbidden(error)) return REFUSED;
     if (titleName === undefined || !refusesField(error, titleName)) throw error;
     if (request.search !== undefined) return undefined;
     // The read that answers is the one the next pages repeat, so they keep
@@ -649,17 +702,36 @@ function mergedMeta(
   request: PagesSearchRequest,
   sources: readonly PageCollection[],
   hits: readonly CollectionHits[],
-  taken: readonly number[]
-): PaginationMeta {
+  taken: readonly number[],
+  /** The plugin's own Pages collection, marked among the collections. */
+  primary: string
+): PagesSearchMeta {
   const at: Record<string, number> = {};
   let hasNext = false;
+  const collections: PagesSearchCollection[] = [];
   sources.forEach((source, index) => {
     const read = hits[index];
     if (read === undefined) return;
     const next = read.hits[taken[index] ?? 0];
     const position = next === undefined ? read.reached : next.at;
     if (position > 0) at[source.slug] = position;
-    hasNext ||= next !== undefined || read.more;
+    const more = next !== undefined || read.more;
+    hasNext ||= more;
+    // Each collection's own count and whether it goes on, from the same read
+    // its rows came from, so a list grouped by collection counts each group
+    // as the search does.
+    if (read.withheld !== true) {
+      collections.push({
+        slug: source.slug,
+        label: source.label,
+        ...(source.pluralLabel === undefined
+          ? {}
+          : { pluralLabel: source.pluralLabel }),
+        ...(source.slug === primary ? { primary: true as const } : {}),
+        total: read.total,
+        hasNext: more,
+      });
+    }
   });
   const total = hits.reduce((sum, read) => sum + read.total, 0);
   const page = request.before?.page ?? 1;
@@ -673,5 +745,6 @@ function mergedMeta(
     ...(hasNext
       ? { nextBefore: encodePagesCursor({ page: page + 1, at }) }
       : {}),
+    collections,
   };
 }

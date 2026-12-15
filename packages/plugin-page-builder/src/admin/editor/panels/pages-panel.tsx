@@ -1,9 +1,14 @@
 "use client";
 
 /**
- * The editor's Pages panel: the site's pages, grouped by the collection they
- * belong to, with search, and the ways to open, add, duplicate, rename and
- * delete them without leaving the editor.
+ * The editor's Pages panel: the site's pages, a group per collection they
+ * belong to (Pages, Posts, ...), each with its own count and its own "Show
+ * more", with search, and the ways to open, add, duplicate, rename and delete
+ * them without leaving the editor.
+ *
+ * "New page" always makes a page in the plugin's own Pages collection. Another
+ * collection's entries, such as posts, are made in Content, where every field
+ * they need is filled in: its group links to its list there.
  *
  * Reads and writes go through the plugin's page routes, which act as the
  * author asking, so what is listed and what may be changed are core's to
@@ -42,7 +47,14 @@ import {
   Input,
   toast,
 } from "@nextlyhq/ui";
-import { FileText, House, MoreHorizontal, Plus, Search } from "lucide-react";
+import {
+  ArrowUpRight,
+  FileText,
+  House,
+  MoreHorizontal,
+  Plus,
+  Search,
+} from "lucide-react";
 import * as React from "react";
 
 import {
@@ -61,12 +73,9 @@ import {
   PAGES_SEARCH_LIMIT_MAX,
   type PageItem,
   type PageReference,
+  type PagesSearchCollection,
   type PagesSearchResponse,
 } from "../../../pages-search-contract";
-import {
-  HEADER_FOOTER_IN_CODE_LINE,
-  useHeaderFooterInCode,
-} from "../../header-footer-in-code";
 import {
   useHomePage,
   useSetHomePage,
@@ -74,9 +83,8 @@ import {
 } from "../../home-page-client";
 import { useNewPageDialog } from "../../new-page/new-page-dialog";
 import { deletePage, duplicatePage, renamePage } from "../../pages-client";
-import { SITE_HEADER_FOOTER_DOCS_HREF } from "../header-footer/double-header-notice";
-import { HeaderFooterGroup } from "../header-footer/header-footer-group";
-import { builderAddress } from "../mount/builder-address";
+import { navigateWithin } from "../../plain-click";
+import { builderAddress, collectionListPath } from "../mount/builder-address";
 import { pagesFoldsStoreFor } from "../mount/editor-preference-stores";
 import { useGroupFolds } from "../shared/group-folds";
 import { RenameField } from "../shared/rename-field";
@@ -90,8 +98,16 @@ import {
 /** How long typing must pause before the list is searched. */
 const SEARCH_DEBOUNCE_MS = 150;
 
-/** The Pages group's key in the panel's fold memory. */
+/**
+ * The Pages group's key in the panel's fold memory, kept from when it was the
+ * panel's one group, so an author's fold of it holds.
+ */
 const PAGES_GROUP = "pages";
+
+/** Another collection's group's key in the panel's fold memory. */
+function foldKeyOf(group: PagesGroup): string {
+  return group.primary ? PAGES_GROUP : `${PAGES_GROUP}:${group.collection}`;
+}
 
 /** What each state chip says. A plainly published page shows none. */
 const STATE_WORDS: Readonly<Record<NonNullable<PageItem["state"]>, string>> = {
@@ -112,11 +128,6 @@ export interface PagesPanelMount {
   /** The page being edited, or null before it has been saved. */
   currentPage: PageReference | null;
   /**
-   * Asks the panel to show its Header & footer sets: the group unfolded and
-   * brought into view, as "Manage headers & footers" leads there.
-   */
-  revealSets: () => void;
-  /**
    * Asks the panel to show its Collection templates: the group unfolded,
    * brought into view and its heading focused, as the command search's
    * "Collection templates" leads there.
@@ -131,9 +142,7 @@ export interface PagesPanelMount {
  */
 export function usePagesPanel(
   /** Whether the document being edited is a page, not a component or pattern. */
-  editingPage: boolean,
-  /** The header & footer set whose own screen this is, by id, if it is one. */
-  currentSetId?: string
+  editingPage: boolean
 ): PagesPanelMount {
   const identity = useDocumentIdentity();
   const collection =
@@ -157,15 +166,9 @@ export function usePagesPanel(
     () => setSettingsRequest(earlier => ({ count: (earlier?.count ?? 0) + 1 })),
     []
   );
-  // Each request to show the sets, counted; the last one met is kept here,
-  // so a panel opened again later does not take an old request as new.
-  const [revealRequest, setRevealRequest] = React.useState(0);
-  const revealsMet = React.useRef(0);
-  const revealSets = React.useCallback(
-    () => setRevealRequest(count => count + 1),
-    []
-  );
-  // The same, for Collection templates.
+  // Each request to show Collection templates, counted; the last one met is
+  // kept here, so a panel opened again later does not take an old request as
+  // new.
   const [templatesRequest, setTemplatesRequest] = React.useState(0);
   const templatesMet = React.useRef(0);
   const revealTemplates = React.useCallback(
@@ -176,7 +179,6 @@ export function usePagesPanel(
     currentPage,
     settingsRequest,
     openSettings,
-    revealSets,
     revealTemplates,
     renderPagesPanel: ({ unsavedWork }) => (
       <PagesPanel
@@ -184,10 +186,8 @@ export function usePagesPanel(
         unsavedWork={unsavedWork}
         onOpenSettings={openSettings}
         reveals={{
-          sets: { count: revealRequest, met: revealsMet },
           templates: { count: templatesRequest, met: templatesMet },
         }}
-        {...(currentSetId === undefined ? {} : { currentSetId })}
       />
     ),
   };
@@ -224,22 +224,14 @@ function useRevealGroup(
 }
 
 /**
- * The panel's two reveals: the Header & footer sets ("Manage headers &
- * footers"), scrolled into view after the unfold is drawn; and Collection
- * templates (the command search's "Go to"), scrolled to and its heading
- * focused once drawn, which is once its read lands, so a keyboard author
- * lands on it. Answers the sets' element, which the sets are drawn in.
+ * The panel's reveal of Collection templates (the command search's "Go
+ * to"): scrolled to and its heading focused once drawn, which is once its
+ * read lands, so a keyboard author lands on it.
  */
 function usePanelReveals(
   reveals: PagesPanelProps["reveals"],
   folds: ReturnType<typeof useGroupFolds>
-): React.RefObject<HTMLDivElement | null> {
-  const setsRef = React.useRef<HTMLDivElement>(null);
-  useRevealGroup(reveals?.sets, folds, SETS_GROUP, () => {
-    requestAnimationFrame(() =>
-      setsRef.current?.scrollIntoView({ block: "start" })
-    );
-  });
+): void {
   useRevealGroup(reveals?.templates, folds, TEMPLATES_GROUP, () => {
     // Not stopped when the folds change, since the unfold changes them; a
     // panel gone has no group, so the look finds nothing and stops.
@@ -254,11 +246,7 @@ function usePanelReveals(
       }
     );
   });
-  return setsRef;
 }
-
-/** The Header & footer group's key in the panel's fold memory. */
-const SETS_GROUP = "header-footer";
 
 /** Whether this page was opened from another page's "Settings". */
 function arrivedForSettings(): boolean {
@@ -273,14 +261,10 @@ interface PagesPanelProps {
   unsavedWork: boolean;
   /** Opens this page's Settings dialog. */
   onOpenSettings: () => void;
-  /** Requests to show the Header & footer sets, and the last one met. */
+  /** Requests to show Collection templates, and the last one met. */
   reveals?: {
-    readonly sets?: RevealRequest;
-    /** Requests to show Collection templates, and the last one met. */
     readonly templates?: RevealRequest;
   };
-  /** The header & footer set whose own screen this is, by id, if any. */
-  currentSetId?: string;
 }
 
 function PagesPanel({
@@ -288,7 +272,6 @@ function PagesPanel({
   unsavedWork,
   onOpenSettings,
   reveals,
-  currentSetId,
 }: PagesPanelProps): React.JSX.Element {
   const [query, setQuery] = React.useState("");
   const list = usePagesList(query);
@@ -312,10 +295,8 @@ function PagesPanel({
   const userId = useCurrentUserId();
   const foldStore = React.useMemo(() => pagesFoldsStoreFor(userId), [userId]);
   const folds = useGroupFolds(foldStore);
-  const pagesOpen = !folds.folded.has(PAGES_GROUP);
-  const setsRef = usePanelReveals(reveals, folds);
-  // What the document open here is called: said by the New page dialog, and
-  // by Back on a set's own screen opened from here.
+  usePanelReveals(reveals, folds);
+  // What the document open here is called: said by the New page dialog.
   const onScreenTitle = useOnScreenTitle(list, current);
   const newPage = useNewPageDialog({ unsavedWork, title: onScreenTitle });
 
@@ -324,43 +305,39 @@ function PagesPanel({
     // The panel scrolls as one, so every group stays reachable however long
     // the one above it is.
     <div className="nx-pb-pages">
-      <HeaderFooterInCodeLine />
-      <section aria-label="Pages" className="nx-pb-pages__group">
-        <div className="nx-pb-pages__group-head">
-          <GroupToggle
-            heading="Pages"
-            count={list.items.length}
-            open={pagesOpen}
-            onToggle={() => folds.onFold(PAGES_GROUP, pagesOpen)}
-          />
-          <NewPageButton
-            // The page being edited's own collection, else the first one the
-            // unfiltered list showed: never whatever a search happens to rank
-            // first, which would move where a new page goes as the author types.
-            collection={current?.collection ?? list.firstCollection}
-            onOpen={newPage.open}
-          />
-        </div>
-        {pagesOpen ? (
-          <PagesGroupBody
-            query={query}
-            onQuery={setQuery}
-            problem={problem}
-            list={list}
-            current={current}
-            unsavedWork={unsavedWork}
-            liveStatus={liveStatus}
-            home={home}
-            actions={{ ...act, remove: setDeleting, setHome: setHoming }}
-          />
-        ) : null}
-      </section>
-      <HeaderFooterSets
-        setsRef={setsRef}
+      <div className="nx-pb-pages__head">
+        <h2 className="nx-pb-pages__title">Pages</h2>
+        <NewPageButton
+          // Always the plugin's own Pages, whatever is open: a post open
+          // here still makes a page, as the button says.
+          collection={list.newPageCollection}
+          onOpen={newPage.open}
+        />
+      </div>
+      <label className="nx-pb-pages__search">
+        <span className="nx-sr-only">Search pages</span>
+        <Search aria-hidden="true" className="nx-pb-pages__search-icon" />
+        <Input
+          value={query}
+          onChange={event => setQuery(event.target.value)}
+          placeholder="Search pages"
+          className="nx-pb-pages__search-input"
+        />
+      </label>
+      {problem === null ? null : (
+        <p role="alert" className="nx-pb-pages__problem">
+          {problem}
+        </p>
+      )}
+      <PageGroups
+        list={list}
+        query={query}
         folds={folds}
-        currentPageId={current?.id ?? null}
-        here={onScreenTitle}
-        {...(currentSetId === undefined ? {} : { currentSetId })}
+        current={current}
+        unsavedWork={unsavedWork}
+        liveStatus={liveStatus}
+        home={home}
+        actions={{ ...act, remove: setDeleting, setHome: setHoming }}
       />
       <CollectionTemplatesGroup folds={folds} />
       {newPage.dialog}
@@ -376,72 +353,107 @@ function PagesPanel({
   );
 }
 
-/** The Pages group's body while it is open: search, a refusal, the list. */
-function PagesGroupBody({
-  query,
-  onQuery,
-  problem,
-  ...listProps
-}: {
-  query: string;
-  onQuery: (query: string) => void;
-  problem: string | null;
-} & Omit<React.ComponentProps<typeof PageList>, "query">): React.JSX.Element {
-  return (
-    <>
-      <label className="nx-pb-pages__search">
-        <span className="nx-sr-only">Search pages</span>
-        <Search aria-hidden="true" className="nx-pb-pages__search-icon" />
-        <Input
-          value={query}
-          onChange={event => onQuery(event.target.value)}
-          placeholder="Search pages"
-          className="nx-pb-pages__search-input"
-        />
-      </label>
-      {problem === null ? null : (
-        <p role="alert" className="nx-pb-pages__problem">
-          {problem}
-        </p>
-      )}
-      <PageList query={query} {...listProps} />
-    </>
-  );
+/**
+ * One group of the panel: a page collection, its rows read so far, its own
+ * count, and where its next rows start.
+ */
+interface PagesGroup {
+  readonly collection: string;
+  /** What its heading says: the collection's plural name, else its name. */
+  readonly label: string;
+  /** Whether it is the plugin's own Pages, which "New page" makes pages in. */
+  readonly primary: boolean;
+  /** How many of its pages match, as the search counts them. */
+  readonly total: number;
+  readonly items: readonly PageItem[];
+  /** The cursor its next rows are read from, while it has more. */
+  readonly next: string | undefined;
+  /** Whether its own next rows are being read, or failed to be. */
+  readonly state: "ready" | "loading" | "failed";
 }
 
 /** Where the list stands, and the ways to change it. */
 interface PagesList {
-  items: readonly PageItem[];
-  /** The collection of the first page the unfiltered list showed. */
-  firstCollection: string | undefined;
-  state: "loading" | "ready" | "failed";
-  hasMore: boolean;
-  loadMore: () => void;
-  reload: () => void;
+  readonly groups: readonly PagesGroup[];
+  /** Every row read so far, across the groups. */
+  readonly items: readonly PageItem[];
+  /** The collection "New page" makes a page in, once the search named it. */
+  readonly newPageCollection: string | undefined;
+  readonly state: "loading" | "ready" | "failed";
+  /** Reads one group's next rows. */
+  readonly loadMore: (collection: string) => void;
+  readonly reload: () => void;
+}
+
+/** An answer as the contract promises it, with each collection named. */
+function isListAnswer(
+  body: PagesSearchResponse | undefined
+): body is PagesSearchResponse & {
+  meta: { collections: readonly PagesSearchCollection[] };
+} {
+  return (
+    body !== undefined &&
+    Array.isArray(body.items) &&
+    Array.isArray(body.meta?.collections)
+  );
 }
 
 /**
- * The pages for a search, read in pages of the route's largest size. A newer
- * search abandons the read before it, so an answer never lands under a search
- * it was not for.
+ * The groups of one answer across every collection: each collection it
+ * names, its rows in that answer, and its count; one with more rows goes on
+ * from the answer's cursor, which holds where each collection stopped.
+ */
+function groupsOfAnswer(
+  body: PagesSearchResponse & {
+    meta: { collections: readonly PagesSearchCollection[] };
+  }
+): PagesGroup[] {
+  return body.meta.collections.map(collection => ({
+    collection: collection.slug,
+    label: collection.pluralLabel ?? collection.label,
+    primary: collection.primary === true,
+    total: collection.total,
+    items: body.items.filter(item => item.collection === collection.slug),
+    next: collection.hasNext ? body.meta.nextBefore : undefined,
+    state: "ready",
+  }));
+}
+
+/**
+ * The pages for a search, a group per page collection, each read in pages
+ * of the route's largest size and each going on by itself.
+ *
+ * The first read is across every collection, which names each one and its
+ * count. A group that answer left with no rows but more to come reads its
+ * own at once, so every group shows its first rows; later, each group's
+ * "Show more" reads only its own collection, from where it stopped.
+ *
+ * A newer search abandons every read before it, so an answer never lands
+ * under a search it was not for.
  */
 function usePagesList(query: string): PagesList {
-  const [items, setItems] = React.useState<readonly PageItem[]>([]);
+  const [groups, setGroups] = React.useState<readonly PagesGroup[]>([]);
   const [state, setState] = React.useState<PagesList["state"]>("loading");
-  const [next, setNext] = React.useState<string | undefined>(undefined);
   const [generation, setGeneration] = React.useState(0);
-  const [firstCollection, setFirstCollection] = React.useState<
+  const [newPageCollection, setNewPageCollection] = React.useState<
     string | undefined
   >(undefined);
-  const reading = React.useRef<AbortController | null>(null);
+  const reading = React.useRef(new Set<AbortController>());
+  // Which first answer the groups on screen came from, counted: a group's
+  // read started under an earlier one (a "Show more" pressed while the list
+  // reads again after a rename) is dropped, since its cursor is that answer's.
+  const shownAnswer = React.useRef(0);
+  const abandon = React.useCallback(() => {
+    for (const controller of reading.current) controller.abort();
+    reading.current.clear();
+  }, []);
 
-  const read = React.useCallback(
-    (before: string | undefined, append: boolean) => {
-      reading.current?.abort();
+  /** One read of the search, across every collection or of one. */
+  const ask = React.useCallback(
+    (scope: { collection?: string; before?: string }) => {
       const controller = new AbortController();
-      reading.current = controller;
-      setState("loading");
-      readPluginRoute<PagesSearchResponse>({
+      reading.current.add(controller);
+      const answer = readPluginRoute<PagesSearchResponse>({
         plugin: PAGE_BUILDER_PLUGIN_NAME,
         path: pagesSearchPath({
           q: query.trim(),
@@ -449,33 +461,60 @@ function usePagesList(query: string): PagesList {
           // Each collection's pages together, the plugin's own Pages first,
           // as the panel groups them.
           order: "collection",
-          ...(before === undefined ? {} : { before }),
+          ...scope,
         }),
         signal: controller.signal,
-      })
-        .then(body => {
-          if (controller.signal.aborted) return;
-          // An answer that is not the list the contract promises is a
-          // failure, not an empty site.
-          if (body === undefined || !Array.isArray(body.items)) {
-            setState("failed");
-            return;
-          }
-          setItems(earlier =>
-            append ? [...earlier, ...body.items] : body.items
-          );
-          setNext(body.meta.nextBefore ?? undefined);
-          setState("ready");
-          // Only an unfiltered answer names the site's first page collection.
-          if (query.trim() === "" && body.items[0] !== undefined) {
-            setFirstCollection(earlier => earlier ?? body.items[0]?.collection);
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setState("failed");
-        });
+      }).finally(() => reading.current.delete(controller));
+      return { signal: controller.signal, answer };
     },
     [query]
+  );
+
+  const setGroup = React.useCallback(
+    (collection: string, change: (group: PagesGroup) => PagesGroup) =>
+      setGroups(earlier =>
+        earlier.map(group =>
+          group.collection === collection ? change(group) : group
+        )
+      ),
+    []
+  );
+
+  const readGroup = React.useCallback(
+    (collection: string, before: string | undefined) => {
+      setGroup(collection, group => ({ ...group, state: "loading" }));
+      const under = shownAnswer.current;
+      const { signal, answer } = ask({
+        collection,
+        ...(before === undefined ? {} : { before }),
+      });
+      const stale = () => signal.aborted || shownAnswer.current !== under;
+      const failed = () =>
+        setGroup(collection, group => ({ ...group, state: "failed" }));
+      answer
+        .then(body => {
+          if (stale()) return;
+          if (!isListAnswer(body)) {
+            failed();
+            return;
+          }
+          // The count stays the first answer's: a later page counts every
+          // row behind its cursor, the ones withheld from this author too.
+          setGroup(collection, group => ({
+            ...group,
+            items: [
+              ...group.items,
+              ...body.items.filter(item => item.collection === collection),
+            ],
+            next: body.meta.hasNext ? body.meta.nextBefore : undefined,
+            state: "ready",
+          }));
+        })
+        .catch(() => {
+          if (!stale()) failed();
+        });
+    },
+    [ask, setGroup]
   );
 
   // Rows for another search are retired the moment the search changes, not
@@ -484,23 +523,62 @@ function usePagesList(query: string): PagesList {
   React.useEffect(() => {
     if (shownFor.current !== query) {
       shownFor.current = query;
-      setItems([]);
-      setNext(undefined);
+      setGroups([]);
       setState("loading");
     }
-    const timer = setTimeout(() => read(undefined, false), SEARCH_DEBOUNCE_MS);
+    const timer = setTimeout(() => {
+      abandon();
+      setState("loading");
+      const { signal, answer } = ask({});
+      answer
+        .then(body => {
+          if (signal.aborted) return;
+          // An answer that is not the list the contract promises is a
+          // failure, not an empty site.
+          if (!isListAnswer(body)) {
+            setState("failed");
+            return;
+          }
+          const read = groupsOfAnswer(body);
+          shownAnswer.current += 1;
+          setGroups(read);
+          setState("ready");
+          // The plugin's own Pages, named whatever the search: kept from the
+          // first answer, so the button never moves as the author types.
+          const pages = read.find(group => group.primary)?.collection;
+          if (pages !== undefined) {
+            setNewPageCollection(earlier => earlier ?? pages);
+          }
+          for (const group of read) {
+            if (group.items.length === 0 && group.next !== undefined) {
+              readGroup(group.collection, group.next);
+            }
+          }
+        })
+        .catch(() => {
+          if (!signal.aborted) setState("failed");
+        });
+    }, SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
-      reading.current?.abort();
+      abandon();
     };
-  }, [read, generation, query]);
+  }, [ask, abandon, readGroup, generation, query]);
 
+  const items = React.useMemo(
+    () => groups.flatMap(group => group.items),
+    [groups]
+  );
   return {
+    groups,
     items,
-    firstCollection,
+    newPageCollection,
     state,
-    hasMore: next !== undefined,
-    loadMore: () => read(next, true),
+    loadMore: collection =>
+      readGroup(
+        collection,
+        groups.find(group => group.collection === collection)?.next
+      ),
     reload: () => setGeneration(count => count + 1),
   };
 }
@@ -673,24 +751,20 @@ function openPage(
   }
 }
 
-/** The list itself: its groups, or what it says when it has none. */
-function PageList({
+/** The list itself: a group per page collection, or what it says when it has none. */
+function PageGroups({
   list,
   query,
-  current,
-  unsavedWork,
-  liveStatus,
-  home,
-  actions,
+  folds,
+  ...rowProps
 }: {
   list: PagesList;
   query: string;
-  current: PageReference | null;
-  unsavedWork: boolean;
-  liveStatus: LiveStatus;
-  home: HomeFacts;
-  actions: RowActions;
-}): React.JSX.Element {
+  folds: ReturnType<typeof useGroupFolds>;
+} & Omit<
+  React.ComponentProps<typeof PageGroup>,
+  "group" | "open" | "onToggle" | "onMore"
+>): React.JSX.Element | null {
   if (list.state === "failed") {
     return (
       <div className="nx-pb-pages__failed">
@@ -701,70 +775,185 @@ function PageList({
       </div>
     );
   }
-  // Empty AND nothing more: an empty first page can still have pages after
-  // it (rows the author may not open, skipped), reached with Show more.
-  if (list.state === "ready" && list.items.length === 0 && !list.hasMore) {
+  if (list.state === "loading" && list.groups.length === 0) return null;
+  const searching = query.trim() !== "";
+  // A search shows the groups it matched in; with no search every group
+  // shows, an empty one with its count of 0 and its way to make the first.
+  const shown = searching
+    ? list.groups.filter(group => group.total > 0 || group.items.length > 0)
+    : list.groups;
+  if (shown.length === 0 && list.state === "ready") {
     return (
       <p className="nx-pb-pages__empty">
-        {query.trim() === ""
-          ? "No pages yet."
-          : `No pages match "${query.trim()}".`}
+        {searching ? `No pages match "${query.trim()}".` : "No pages yet."}
       </p>
     );
   }
-  const groups = groupsOf(homeFirst(list.items, home));
   return (
-    <div className="nx-pb-pages__collections">
-      {groups.map(group => (
-        <section
-          key={group.collection}
-          aria-label={group.label}
-          className="nx-pb-pages__collection"
-        >
-          {groups.length > 1 ? (
-            <h3 className="nx-pb-pages__collection-title">
-              {group.label}
-              {/* Why a collection other than Pages is listed at all: an
-                  author who knows Posts as blog entries finds them here. */}
-              {group.collection === list.firstCollection ? null : (
-                <span className="nx-pb-pages__collection-note">
-                  {" "}
-                  · uses the Page Builder
-                </span>
-              )}
-            </h3>
-          ) : null}
-          <ul className="nx-pb-pages__list">
-            {group.items.map(page => (
-              <PageRow
-                key={`${page.collection}:${page.id}`}
-                page={page}
-                editing={isCurrent(page, current)}
-                unsavedWork={unsavedWork}
-                liveStatus={liveStatus}
-                home={isHome(page, home)}
-                // The homepage is chosen among the Pages collection's own
-                // pages: another collection's entry listed here is not one.
-                homeSettable={home.settable && page.collection === home.pages}
-                actions={actions}
-              />
-            ))}
-          </ul>
-        </section>
-      ))}
-      {list.hasMore ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          onClick={list.loadMore}
-          disabled={list.state === "loading"}
-        >
-          Show more pages
-        </Button>
-      ) : null}
-    </div>
+    <>
+      {shown.map(group => {
+        const key = foldKeyOf(group);
+        const open = !folds.folded.has(key);
+        return (
+          <PageGroup
+            key={group.collection}
+            group={group}
+            open={open}
+            onToggle={() => folds.onFold(key, open)}
+            onMore={() => list.loadMore(group.collection)}
+            {...rowProps}
+          />
+        );
+      })}
+    </>
   );
+}
+
+/**
+ * One collection's group: its heading with its own count, folding as the
+ * panel's other groups do; another collection's link to its list in
+ * Content, where its entries are made; and its rows, with "Show more" while
+ * it has more.
+ */
+function PageGroup({
+  group,
+  open,
+  onToggle,
+  onMore,
+  current,
+  unsavedWork,
+  liveStatus,
+  home,
+  actions,
+}: {
+  group: PagesGroup;
+  open: boolean;
+  onToggle: () => void;
+  onMore: () => void;
+  current: PageReference | null;
+  unsavedWork: boolean;
+  liveStatus: LiveStatus;
+  home: HomeFacts;
+  actions: RowActions;
+}): React.JSX.Element {
+  const items = group.primary ? homeFirst(group.items, home) : group.items;
+  const noun = lowerLabel(group.label);
+  return (
+    <section aria-label={group.label} className="nx-pb-pages__group">
+      <div className="nx-pb-pages__group-head">
+        <GroupToggle
+          heading={group.label}
+          count={group.total}
+          open={open}
+          onToggle={onToggle}
+        />
+        {group.primary ? null : (
+          <ContentLink collection={group.collection} noun={noun} />
+        )}
+      </div>
+      {open ? (
+        <>
+          {group.primary && items.length === 0 && group.next === undefined ? (
+            <p className="nx-pb-pages__empty">No pages yet.</p>
+          ) : null}
+          {items.length === 0 ? null : (
+            <ul className="nx-pb-pages__list">
+              {items.map(page => (
+                <PageRow
+                  key={`${page.collection}:${page.id}`}
+                  page={page}
+                  editing={isCurrent(page, current)}
+                  unsavedWork={unsavedWork}
+                  liveStatus={liveStatus}
+                  home={isHome(page, home)}
+                  // The homepage is chosen among the Pages collection's own
+                  // pages: another collection's entry listed here is not one.
+                  homeSettable={home.settable && page.collection === home.pages}
+                  actions={actions}
+                />
+              ))}
+            </ul>
+          )}
+          <GroupMore group={group} noun={noun} onMore={onMore} />
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+/** A group's "Show more" while it has more, or why its next rows did not come. */
+function GroupMore({
+  group,
+  noun,
+  onMore,
+}: {
+  group: PagesGroup;
+  noun: string;
+  onMore: () => void;
+}): React.JSX.Element | null {
+  if (group.state === "failed") {
+    return (
+      <div className="nx-pb-pages__failed">
+        <p>{`Couldn’t load the ${noun}.`}</p>
+        <Button type="button" size="sm" variant="outline" onClick={onMore}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+  if (group.next === undefined) return null;
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      className="nx-pb-pages__more"
+      onClick={onMore}
+      disabled={group.state === "loading"}
+    >
+      {`Show more ${noun}`}
+    </Button>
+  );
+}
+
+/**
+ * The link from another collection's group to its list in Content, where a
+ * new entry is made with every field it needs: a post needs more than the
+ * title "New page" asks for. A real link, so it opens in a new tab like any;
+ * a plain click moves within the admin, where unsaved work asks first.
+ */
+function ContentLink({
+  collection,
+  noun,
+}: {
+  collection: string;
+  noun: string;
+}): React.JSX.Element {
+  const href = collectionListPath(collection);
+  return (
+    <a
+      href={href}
+      className="nx-pb-pages__content-link"
+      {...navigateWithin(href, navigateTo)}
+    >
+      {`Make new ${noun} in Content`}
+      <ArrowUpRight aria-hidden="true" className="nx-pb-pages__content-icon" />
+    </a>
+  );
+}
+
+/**
+ * A collection's name as it reads inside a sentence: each word lower-cased,
+ * except one that is capitalised past its first letter (an acronym such as
+ * "FAQs"), which keeps its case.
+ */
+function lowerLabel(label: string): string {
+  return label
+    .split(" ")
+    .map(word =>
+      /\p{Lu}/u.test(word.slice(1)) ? word : word.toLocaleLowerCase()
+    )
+    .join(" ");
 }
 
 /**
@@ -781,27 +970,6 @@ function homeFirst(
   return page === undefined
     ? items
     : [page, ...items.slice(0, at), ...items.slice(at + 1)];
-}
-
-/** The pages by collection, in the order the route answered them. */
-function groupsOf(
-  items: readonly PageItem[]
-): { collection: string; label: string; items: PageItem[] }[] {
-  const groups = new Map<
-    string,
-    { collection: string; label: string; items: PageItem[] }
-  >();
-  for (const item of items) {
-    const group = groups.get(item.collection) ?? {
-      collection: item.collection,
-      // Plural over a group of them: "Pages", not "Page".
-      label: item.collectionPluralLabel ?? item.collectionLabel,
-      items: [],
-    };
-    group.items.push(item);
-    groups.set(item.collection, group);
-  }
-  return [...groups.values()];
 }
 
 /** A chip in the admin's own status style: a dot and a word, no colour block. */
@@ -1301,48 +1469,5 @@ function DeletePageDialog({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  );
-}
-
-/**
- * The Header & footer group, in its place for a reveal to scroll to. None on a
- * site that draws its own in code: its sets would change nothing it shows.
- * They are kept, not removed.
- */
-function HeaderFooterSets({
-  setsRef,
-  ...group
-}: {
-  setsRef: React.RefObject<HTMLDivElement | null>;
-} & React.ComponentProps<typeof HeaderFooterGroup>): React.JSX.Element | null {
-  if (useHeaderFooterInCode()) return null;
-  return (
-    <div ref={setsRef}>
-      <HeaderFooterGroup {...group} />
-    </div>
-  );
-}
-
-/**
- * The line at the top of the Pages panel on a site that draws its header and
- * footer in code, saying why there is no Header & footer group, with the docs.
- * Nothing on any other site.
- */
-function HeaderFooterInCodeLine(): React.JSX.Element | null {
-  if (!useHeaderFooterInCode()) return null;
-  return (
-    <p className="nx-inspector__note" data-pages-note="header-footer-in-code">
-      {HEADER_FOOTER_IN_CODE_LINE}{" "}
-      <a
-        href={SITE_HEADER_FOOTER_DOCS_HREF}
-        target="_blank"
-        rel="noreferrer"
-        className="nx-pb-pages__note-link"
-        // The visible word first, so a voice user can say what they see.
-        aria-label="Details about a site that draws its header and footer in code (opens in a new tab)"
-      >
-        Details
-      </a>
-    </p>
   );
 }

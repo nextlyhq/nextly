@@ -189,7 +189,7 @@ test.describe("a Text edited on the canvas", () => {
     expect(stored).not.toContain("javascript:");
   });
 
-  test("keeps a pasted passage's words, drops its headings and lists, and says so", async ({
+  test("keeps pasted paragraphs as its lines, drops their looks, and says so", async ({
     page,
   }) => {
     test.slow();
@@ -202,11 +202,13 @@ test.describe("a Text edited on the canvas", () => {
       .first()
       .evaluate(element => {
         const data = new DataTransfer();
+        // Paragraphs only: a paste of headings or lists makes the Text a
+        // Rich text instead (builder-long-text.spec.ts).
         data.setData(
           "text/html",
-          "<h2>Our process</h2><ul><li>Survey</li><li><u>Report</u></li></ul>"
+          "<p>Our process</p><p>Survey and <u>Report</u></p>"
         );
-        data.setData("text/plain", "Our process\nSurvey\nReport");
+        data.setData("text/plain", "Our process\nSurvey and Report");
         element.dispatchEvent(
           new ClipboardEvent("paste", {
             clipboardData: data,

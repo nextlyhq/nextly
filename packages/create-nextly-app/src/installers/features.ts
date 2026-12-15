@@ -96,7 +96,11 @@ export async function addFeatures(
   for (const feature of features) {
     const command = featureAdd(feature, packageManager);
     try {
-      await run(command.file, command.args, cwd, env);
+      // `--yes` because ticking the feature at install is the approval
+      // `nextly plugins add` asks for, and the add runs with no terminal to
+      // ask at. The command shown to re-run by hand stays without it, so a
+      // person who types it reads the plan before it applies.
+      await run(command.file, [...command.args, "--yes"], cwd, env);
     } catch (error) {
       throw new FeatureAddError(feature, command.shown, failureReason(error));
     }
