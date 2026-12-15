@@ -212,6 +212,37 @@ async function drawnRows(inspector: Locator): Promise<Record<string, string>> {
 const TABS = ["Content", "Style", "Advanced"] as const;
 
 /**
+ * The visible rows' labels with a word drawn across two lines ("Colo / r"):
+ * each word of a label is measured on its own, and one drawn in two boxes
+ * was broken.
+ */
+async function brokenWords(inspector: Locator): Promise<string[]> {
+  return inspector.evaluate(root => {
+    const broken: string[] = [];
+    const labels = root.querySelectorAll<HTMLElement>(
+      "[role=tabpanel] .nx-inspector__field > :is(label, .nx-inspector__field-name)"
+    );
+    labels.forEach(label => {
+      if (label.getClientRects().length === 0) return;
+      const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.textContent ?? "";
+        for (const match of text.matchAll(/\S+/g)) {
+          const range = document.createRange();
+          range.setStart(node, match.index);
+          range.setEnd(node, match.index + match[0].length);
+          const lines = new Set(
+            [...range.getClientRects()].map(rect => Math.round(rect.top))
+          );
+          if (lines.size > 1) broken.push(match[0]);
+        }
+      }
+    });
+    return broken;
+  });
+}
+
+/**
  * The visible rows of the tab shown whose control reaches past its column,
  * into the end slot or out of the row: each by its label words and by how
  * many pixels it reaches over. The column ends the end slot and the gap
@@ -339,9 +370,12 @@ test.describe("the block panel's rows", () => {
     // strip, a number with its unit), which then stays clear of the end slot
     // (the test below); with room for every control, the column is one.
     for (const width of [520]) {
-      await setInspectorWidth(page, inspector, width);
       for (const name of ["section", "button", "heading"] as const) {
+        // Chosen at the default width, where the canvas shows each block's
+        // corner clear of its neighbours, then measured at `width`.
+        await setInspectorWidth(page, inspector, 320);
         await select(page, inspector, name);
+        await setInspectorWidth(page, inspector, width);
         const starts: Record<string, Record<string, number>> = {};
         for (const tab of ["Content", "Advanced", "Style"] as const) {
           const handle = inspector.getByRole("tab", { name: tab, exact: true });
@@ -368,17 +402,25 @@ test.describe("the block panel's rows", () => {
     }
   });
 
-  test("keep every Style control in its column, clear of the end slot, at the panel's narrowest", async ({
+  test("keep every Style control in its column, clear of the end slot, and every label's words whole, at the narrowest and default widths", async ({
     page,
   }) => {
     const inspector = await openBuilder(page);
-    const narrow = await setInspectorWidth(page, inspector, 300);
-    expect(narrow).toBeGreaterThan(300);
-    for (const name of Object.keys(BLOCKS) as BlockName[]) {
-      await select(page, inspector, name);
-      await inspector.getByRole("tab", { name: "Style", exact: true }).click();
-      await openSections(inspector);
-      expect(await overreaching(inspector), name).toEqual([]);
+    for (const width of [300, 320]) {
+      for (const name of Object.keys(BLOCKS) as BlockName[]) {
+        // Chosen at the default width, then measured at `width`.
+        await setInspectorWidth(page, inspector, 320);
+        await select(page, inspector, name);
+        const reached = await setInspectorWidth(page, inspector, width);
+        if (width === 300) expect(reached).toBeGreaterThan(300);
+        await inspector
+          .getByRole("tab", { name: "Style", exact: true })
+          .click();
+        await openSections(inspector);
+        const at = `${name} at ${reached}`;
+        expect(await overreaching(inspector), at).toEqual([]);
+        expect(await brokenWords(inspector), at).toEqual([]);
+      }
     }
   });
 
