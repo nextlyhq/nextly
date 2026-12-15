@@ -110,25 +110,46 @@ type Route = "direct" | "rest";
  * (`page_builder__form_usage`) beside its class, component and token usage,
  * to record which forms it places. Measured on each dialect, with the
  * "System writes" activity row taken by a warm-up publish first.
+ *
+ * One fewer on each route (from 80/87, 86/94 and 90/97) since a page's text
+ * is stored as typed (`sanitize: false` on the pages collection,
+ * nextlyhq/nextly#5913): core's sanitizing hook no longer reads the
+ * collection's registry row for its fields on a page's write.
+ *
+ * Two more on the REST save since a save that sends the stored address back
+ * unchanged keeps it exactly as stored (nextlyhq/nextly#5914): the update
+ * reads the page's stored per-language slug to compare, a read of the
+ * collection's registry row for its per-language table and one of that
+ * table. The Direct API publish sends no slug and reads neither. Each
+ * change measured on SQLite at the commit before it and at it; the pins
+ * measured on each dialect.
  */
 const PINS: Readonly<Record<TestDialect, Readonly<Record<Route, number>>>> = {
-  sqlite: { direct: 80, rest: 87 },
-  postgresql: { direct: 86, rest: 94 },
-  mysql: { direct: 90, rest: 97 },
+  sqlite: { direct: 79, rest: 88 },
+  postgresql: { direct: 85, rest: 95 },
+  mysql: { direct: 89, rest: 98 },
 };
 
 /**
  * The reads the server makes at most once per interval rather than once per
  * request, by the table each reads: the stored languages (each second), the
- * stored schema version (each two) and the session's standing (each five).
- * Whether a publish pays one depends on how long ago the last was paid, so
- * they are held to a bound of their own rather than to the pin: each at most
- * twice, as a publish that runs past an interval pays it again.
+ * stored schema version (each two), the session's standing (each five) and
+ * the site's general settings (each two, `GENERAL_SETTINGS_READ_INTERVAL_MS`),
+ * which a REST answer reads for the time zone it writes dates in
+ * (`configuredTimezone`). Whether a publish pays one depends on how long ago
+ * the last was paid, so they are held to a bound of their own rather than to
+ * the pin: each at most twice, as a publish that runs past an interval pays
+ * it again.
  */
-const TIMED_READS = ["nextly_languages", "nextly_meta", "nextly_rbac_epoch"];
+const TIMED_READS = [
+  "nextly_languages",
+  "nextly_meta",
+  "nextly_rbac_epoch",
+  "site_settings",
+];
 
-/** The most reads on a timer one publish sends. */
-const MOST_TIMED_READS = 2 * TIMED_READS.length;
+/** The most reads of each table on a timer one publish sends. */
+const MOST_READS_PER_TIMER = 2;
 
 /**
  * Reads of the components the page places: one query per form, in the check
@@ -366,7 +387,14 @@ describe.each(getConfiguredTestDialects())(
           expect(sent.statements.length - timed.length, route).toBe(
             PINS[dialect][route]
           );
-          expect(timed.length, route).toBeLessThanOrEqual(MOST_TIMED_READS);
+          // Each table on its own, so a read that stops following its
+          // interval fails here rather than hiding under the others' room.
+          for (const table of TIMED_READS) {
+            expect(
+              naming(sent.statements, table).length,
+              `${route}: ${table}`
+            ).toBeLessThanOrEqual(MOST_READS_PER_TIMER);
+          }
           expect(naming(sent.statements, "dc_components").length, route).toBe(
             COMPONENT_READS
           );

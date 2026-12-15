@@ -1687,7 +1687,50 @@ describe("a Reset beside a picker mid-gesture", () => {
     fireEvent.click(other);
     await settle();
 
+    // Two steps of history, in the order the author made them: the gesture,
+    // then the Reset. Each write is one step, so the first Undo takes back
+    // the Reset, the most recent edit, and the colour stays.
     expect(editor.applyAll).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(editor.applyAll.mock.calls[0])).toContain("#ff0000");
+    expect(JSON.stringify(editor.applyAll.mock.calls[1])).not.toContain(
+      "linkColor"
+    );
+  });
+
+  it("writes the gesture before a value typed in ANOTHER field after the press", async () => {
+    /*
+     * The same order for an edit made in another field rather than by a
+     * button: the press into that field ends the picker's gesture, so the
+     * colour typed there next is the later step, and the first Undo takes
+     * back what was typed, not the colour composed before it.
+     */
+    const editor = mountWithResets([
+      { property: "color" },
+      { property: "color", descendant: "a" },
+    ]);
+    await dragTo("#ff0000");
+
+    // The link colour's own field, by the colour it holds.
+    const other = [...document.querySelectorAll("input")].find(
+      field => field.value.toLowerCase() === "#22c55e"
+    );
+    expect(other).toBeDefined();
+    if (other === undefined) return;
+    // Pressed as a browser presses it: focus goes with the press, then the
+    // click; then the author types there and finishes with Enter.
+    await act(async () => {
+      fireEvent.pointerDown(other, { button: 0 });
+      other.focus();
+      fireEvent.click(other);
+    });
+    fireEvent.change(other, { target: { value: "#00ff00" } });
+    fireEvent.keyDown(other, { key: "Enter" });
+    await settle();
+
+    const writes = editor.applyAll.mock.calls.map(call => JSON.stringify(call));
+    const gesture = writes.findIndex(write => write.includes("#ff0000"));
+    const typed = writes.findIndex(write => write.includes("#00ff00"));
+    expect(gesture).toBeGreaterThanOrEqual(0);
+    expect(typed).toBeGreaterThan(gesture);
   });
 });

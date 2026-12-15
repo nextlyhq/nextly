@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { readPluginCatalogue } from "../../../plugins/catalogue/catalogue";
 import type { PluginSiteFacts } from "../../../plugins/declaration/fits-site";
 import { CliError } from "../../errors/cli-error";
 import { FIXTURE_REGISTRY } from "../__tests__/fixtures/plugins/registry";
@@ -160,5 +161,65 @@ describe("newerFittingVersion", () => {
   it("passes over a newer version that does not fit", () => {
     const { found } = fixture("@acme/two-versions", "1.0.0");
     expect(newerFittingVersion(found, "1.0.0", SITE)).toBeUndefined();
+  });
+});
+
+describe("an archived Labs plugin", () => {
+  /** Two Labs plugins: Charts archived, Maps not. */
+  const catalogue = readPluginCatalogue({
+    format: 1,
+    plugins: [
+      {
+        package: "@nextly-labs/charts",
+        shortName: "charts",
+        description: "Charts on a page",
+        archived: { reason: "Nextly's own charts do this now." },
+      },
+      {
+        package: "@nextly-labs/maps",
+        shortName: "maps",
+        description: "Maps on a page",
+      },
+    ],
+  });
+  /** A package.json that fits SITE, so only the archived mark can refuse it. */
+  const fitting = {
+    keywords: ["nextly-plugin"],
+    nextly: { format: 1, core: ">=0.0.1", databases: ["sqlite"] },
+  };
+
+  it("is refused before anything is installed, with the reason it was archived", () => {
+    let refused: unknown;
+    try {
+      checkPluginFits({
+        name: "@nextly-labs/charts",
+        version: "0.0.4",
+        manifest: fitting,
+        site: SITE,
+        catalogue,
+      });
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(CliError);
+    expect((refused as CliError).code).toBe("PLUGIN_ARCHIVED");
+    expect((refused as CliError).what).toBe(
+      "@nextly-labs/charts is archived, so it can't be added."
+    );
+    expect((refused as CliError).why).toBe(
+      "Nextly's own charts do this now. Nothing was installed or changed."
+    );
+  });
+
+  it("leaves a Labs plugin that isn't archived to its fit, as before", () => {
+    expect(
+      checkPluginFits({
+        name: "@nextly-labs/maps",
+        version: "0.0.4",
+        manifest: fitting,
+        site: SITE,
+        catalogue,
+      })
+    ).toMatchObject({ fit: { fits: true } });
   });
 });

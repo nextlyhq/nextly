@@ -43,6 +43,8 @@ import { useBlockClipboardVerbs } from "../canvas/block-clipboard-verbs";
 import {
   CANVAS_ESCAPE_PRIORITY,
   escapeOutcome,
+  inFloatingLayer,
+  isTextEntry,
   modalIsOpen,
   pressOrigin,
   returnFocusToCanvas,
@@ -134,6 +136,20 @@ export type {
   SharedStyleVerbHost,
 } from "./keyboard-actions-options";
 export { MOVE_KEYS } from "./keyboard-announcements";
+
+/**
+ * Whether Undo or Redo pressed here is the page's: not where text is being
+ * typed (a text field, a box of text, a block's words), whose own history
+ * serves the caret and keeps the keystroke, nor in an open menu or list,
+ * which acts on what it was opened for and must not see that change under
+ * it. Where it is the page's, the browser's own undo is held back.
+ */
+function historyKey(event: KeyboardEvent): boolean {
+  const origin = pressOrigin(event);
+  if (isTextEntry(origin) || inFloatingLayer(origin)) return false;
+  event.preventDefault();
+  return true;
+}
 
 /**
  * The keys the editor binds to delete and duplicate the selected block:
@@ -694,13 +710,27 @@ export function useBlockKeyboardActions({
         // the caret. The document's history resumes owning `mod+z` the moment
         // the edit commits, which is also when there is a document change worth
         // undoing.
-        whenTyping: false,
+        //
+        // Declined over TEXT ENTRY only, not everything the shortcut manager
+        // counts as typing: it counts a menu's trigger too (`role=combobox`,
+        // for its type-ahead on bare letters), which has no history of its
+        // own, and the spacing rows hand focus back to theirs after a number
+        // or a Reset, so the author's very next undo must reach the page.
+        // The press is read in `run`, where its target is known; the default
+        // is prevented only where the page's history takes the key. A press
+        // declined there still ends at the document (the manager stops it),
+        // which costs nothing today: the field's own undo is its default
+        // action, and the editors that keep their own history listen on
+        // their own elements, before the document.
+        whenTyping: true,
+        preventDefault: false,
         // No selection required: undo acts on the document's history, not on
         // whatever happens to be selected — and the commonest thing to undo is
         // a deletion, which leaves a different block selected than the one the
         // edit touched.
         when: () => latest.current.canUndo,
-        run: () => {
+        run: (event: KeyboardEvent) => {
+          if (!historyKey(event)) return;
           // Said once the step has taken effect: a shared style change is
           // undone by a write, which can be refused.
           void Promise.resolve(latest.current.undo()).then(done => {
@@ -708,34 +738,24 @@ export function useBlockKeyboardActions({
           });
         },
       },
-      {
-        // Both spellings: `mod+shift+z` is the convention on macOS and in most
-        // editors, `mod+y` is the Windows one. Neither is wrong and authors
-        // arrive with whichever they learned.
-        keys: "mod+shift+z",
+      // Both spellings: `mod+shift+z` is the convention on macOS and in most
+      // editors, `mod+y` is the Windows one. Neither is wrong and authors
+      // arrive with whichever they learned. Same reason as `mod+z` above: a
+      // redo taken from the caret rewinds the wrong history, and it is
+      // declined over text entry alone.
+      ...["mod+shift+z", "mod+y"].map(keys => ({
+        keys,
         description: "Redo the last undone change",
-        // Same reason as `mod+z` above: a redo taken from the caret rewinds the
-        // wrong history. `mod+shift+z` opens on a modifier too, so it inherits
-        // the same firing default and needs the same refusal.
-        whenTyping: false,
+        whenTyping: true,
+        preventDefault: false,
         when: () => latest.current.canRedo,
-        run: () => {
+        run: (event: KeyboardEvent) => {
+          if (!historyKey(event)) return;
           void Promise.resolve(latest.current.redo()).then(done => {
             if (done) announce("Redone");
           });
         },
-      },
-      {
-        keys: "mod+y",
-        description: "Redo the last undone change",
-        whenTyping: false,
-        when: () => latest.current.canRedo,
-        run: () => {
-          void Promise.resolve(latest.current.redo()).then(done => {
-            if (done) announce("Redone");
-          });
-        },
-      },
+      })),
     ],
     [announce, deleteSelected, deletes, duplicateSelected, selectAll]
   );
