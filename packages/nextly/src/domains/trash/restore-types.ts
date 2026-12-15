@@ -56,6 +56,12 @@ export interface RestoreDeps {
     slug: string,
     id?: string
   ): Promise<(RestoreCollection & { slug: string }) | undefined>;
+  /**
+   * Whether the caller may read a deleted document of the collection `slug`:
+   * a conflicting value of an entry the deletion took with the trashed one is
+   * answered only then. Left out for trusted code, which may read every one.
+   */
+  mayReadDeleted?(slug: string): Promise<boolean>;
   /** Every field group's table and fields, as they are now. */
   fieldGroups(): Promise<
     readonly {

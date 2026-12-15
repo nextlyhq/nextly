@@ -1179,7 +1179,7 @@ async function membersConflicts(
   record: TrashRecord,
   members: readonly RestoreMember[],
   groups: readonly RestoreFieldGroup[],
-  dialect: SupportedDialect
+  at: { dialect: SupportedDialect; valuesHidden: ReadonlySet<string> }
 ): Promise<TrashConflict[]> {
   const found: TrashConflict[] = [];
   for (const member of members) {
@@ -1201,17 +1201,20 @@ async function membersConflicts(
       memberRecord(record, member),
       member.collection,
       groups,
-      dialect
+      at.dialect
     );
+    const hidden = at.valuesHidden.has(member.slug);
     found.push(
       ...conflictsAnswered(
         member.slug,
         conflicts,
         member.collection.fields,
         member.sensitive
-      ).map(conflict => ({
+      ).map(({ value, ...conflict }) => ({
         ...conflict,
         field: `${member.slug}.${conflict.field}`,
+        // A value of a collection the caller may not read is never shown.
+        ...(hidden || value === undefined ? {} : { value }),
       }))
     );
   }
@@ -1366,6 +1369,14 @@ export async function restoreTrashedEntry(
     );
   }
   const restoring = restoringOf(first, members);
+  // The collections of what the deletion took that the caller may not read,
+  // asked on the pool before the transaction: their values are never shown.
+  const valuesHidden = new Set<string>();
+  for (const member of members) {
+    if (deps.mayReadDeleted && !(await deps.mayReadDeleted(member.slug))) {
+      valuesHidden.add(member.slug);
+    }
+  }
   return deps.adapter.transaction(async tx => {
     // Locked and read again: a restore or an emptying that committed since
     // the read above leaves nothing to restore.
@@ -1397,7 +1408,10 @@ export async function restoreTrashedEntry(
       record,
       members,
       groups,
-      deps.adapter.getCapabilities().dialect
+      {
+        dialect: deps.adapter.getCapabilities().dialect,
+        valuesHidden,
+      }
     );
     if (conflicts.length > 0 || memberConflicts.length > 0) {
       return {

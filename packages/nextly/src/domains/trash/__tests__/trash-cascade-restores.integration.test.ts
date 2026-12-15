@@ -25,6 +25,10 @@ import { randomUUID } from "node:crypto";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  grantTo,
+  userWhoMay,
+} from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { lockingReads } from "../../../database/locking-reads";
 import { container } from "../../../di/container";
@@ -112,6 +116,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
     BOOKS,
     [
       { name: "title", type: "text" },
+      { name: "isbn", type: "text", unique: true },
       pointsAt("writtenBy", AUTHORS, "cascade"),
     ],
     { status: true }
@@ -403,6 +408,39 @@ describe.each(getConfiguredTestDialects())(
       expect(restored).not.toHaveProperty("notPutBack");
       const linked = ((await read(t, NOTES, note))?.books ?? []) as unknown[];
       expect(linked.map(idOf).sort()).toEqual([...books].sort());
+    });
+
+    it("never shows a taken value of an entry it took to a person who may not read its collection", async () => {
+      const t = await boot(dialect);
+      const author = await make(t, AUTHORS, { name: "Private" });
+      await make(t, BOOKS, { title: "Kept", isbn: "978-1", writtenBy: author });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      // Another book takes the kept book's unique value meanwhile.
+      await make(t, BOOKS, { title: "Since", isbn: "978-1" });
+      // May read and restore authors, and may not read books.
+      const reader = await userWhoMay(t, "trashgrp-reader", "read", [AUTHORS]);
+      await grantTo(t, reader, "restore", [AUTHORS]);
+
+      const asReader = (
+        await t.nextly.trash.restore({
+          id: author,
+          user: { id: reader },
+          overrideAccess: false,
+        })
+      ).item;
+      expect(asReader).toMatchObject({
+        restored: false,
+        conflicts: [{ field: `${BOOKS}.isbn` }],
+      });
+      const [hidden] = asReader.restored ? [] : asReader.conflicts;
+      expect(hidden).not.toHaveProperty("value");
+      // Trusted code is shown the value.
+      expect((await t.nextly.trash.restore({ id: author })).item).toMatchObject(
+        {
+          restored: false,
+          conflicts: [{ field: `${BOOKS}.isbn`, value: "978-1" }],
+        }
+      );
     });
 
     it("invalidates the cached reads of the entries it took, and of what points at them", async () => {

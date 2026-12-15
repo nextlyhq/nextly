@@ -1066,6 +1066,17 @@ export async function restoreFor(
       collectionOf,
       fieldGroups,
       entityFieldsOf: source => sources.fieldsOf(source),
+      // Asked as a listing asks it, of each collection of what the deletion
+      // took: a value of one the caller may not read is never answered.
+      ...(caller.overrideAccess === true
+        ? {}
+        : {
+            mayReadDeleted: (slug: string) =>
+              mayReadDeletedDocument(
+                { kind: "collection", slug },
+                readerOf(caller)
+              ),
+          }),
       // Each release changed records it as the person, or key, who restored.
       withdrawFromReleases: (tx, entry) =>
         releases.withdrawFromOpenReleasesOn(
