@@ -9,9 +9,9 @@
  * created later under the same slug. So the delete dialog lists them, and the
  * delete removes them with the collection, or not at all.
  *
- * A template names its collection in `collection`. An entry's own design
- * names the collection of its entry in `entryCollection`, and the entry in
- * `entryId`.
+ * A default template names its collection in `collection`, an alternate in
+ * `alternateOf`. An entry's own design names the collection of its entry in
+ * `entryCollection`, and the entry in `entryId`.
  *
  * The plugin's own collections are skipped: none of them is drawn with a
  * template, and deleting one is not this module's to answer for.
@@ -37,6 +37,7 @@
  * @module templates/collection-delete
  */
 import {
+  TEMPLATE_ALTERNATE_OF_FIELD,
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_ENTRY_COLLECTION_FIELD,
   TEMPLATE_ENTRY_ID_FIELD,
@@ -106,6 +107,7 @@ export function holdTemplateCollection<Tx>(
     for (const field of [
       TEMPLATE_COLLECTION_FIELD,
       TEMPLATE_ENTRY_COLLECTION_FIELD,
+      TEMPLATE_ALTERNATE_OF_FIELD,
     ]) {
       const collection = write.data?.[field];
       if (typeof collection !== "string" || collection === "") continue;
@@ -124,11 +126,23 @@ export function holdTemplateCollection<Tx>(
   };
 }
 
-/** The templates rows that name `collection`: its template and own designs. */
+/**
+ * The templates rows that name `collection`: its default, its alternates and
+ * its entries' own designs.
+ */
 function namingCollection(collection: string): Record<string, unknown> {
   return {
-    or: [templateOf(collection), designsOf(collection)],
+    or: [
+      templateOf(collection),
+      alternatesOf(collection),
+      designsOf(collection),
+    ],
   };
+}
+
+/** `collection`'s alternate templates. */
+function alternatesOf(collection: string): Record<string, unknown> {
+  return { [TEMPLATE_ALTERNATE_OF_FIELD]: { equals: collection } };
 }
 
 /** The own designs of `collection`'s entries. */
@@ -244,6 +258,9 @@ export function templateCollectionDelete<Tx>(args: {
       // The own designs first, so deleting the template finds none of them
       // left to empty the link of: see the module's note.
       await deleteEvery(services, transaction, designsOf(slug));
+      // The alternates before the default, which is not deleted while one
+      // remains.
+      await deleteEvery(services, transaction, alternatesOf(slug));
       await deleteEvery(services, transaction, templateOf(slug));
     },
   };
