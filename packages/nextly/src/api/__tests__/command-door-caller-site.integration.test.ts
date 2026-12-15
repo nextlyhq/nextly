@@ -27,6 +27,7 @@ import { createCliCredentialService } from "../../auth/cli-credentials/service";
 import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { requireApiKeyAuth } from "../../auth/middleware";
 import { account, minute } from "../../cli/__tests__/helpers/local-people";
+import { getService } from "../../di/service-access";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import { AI_ACCESS_META_KEY } from "../../domains/command-door/ai-access-level";
 import { currentSiteEnvironment } from "../../domains/environments/current";
@@ -125,6 +126,8 @@ for (const dialect of getConfiguredTestDialects()) {
           operations: () => Promise.resolve(list),
           actorFor: siteActorFor(site.adapter),
           siteState: commandDoorSiteReads,
+          // The site's one run record, as the live door hands it; this suite runs no long operation.
+          runs: () => getService("dataRuns"),
         })
       );
       const response = await door(
