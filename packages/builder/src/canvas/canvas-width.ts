@@ -312,14 +312,79 @@ export function widthForBreakpoint(
 export const DESKTOP_PREVIEW_WIDTH = 1280;
 
 /**
+ * The kind of screen a device is, from the widest width it styles: a phone up
+ * to 640, a tablet up to 1024, a computer past that.
+ *
+ * Read off the width rather than the name, which is whatever the site called
+ * it. One answer for the glyph a device is drawn with and the width it is
+ * previewed at, so a device drawn as a phone is previewed as one.
+ */
+export type DeviceKind = "phone" | "tablet" | "computer";
+
+/** The widest a phone's screen size reaches; past it, a tablet. */
+const PHONE_WIDEST = 640;
+/** The widest a tablet's screen size reaches; past it, a computer. */
+const TABLET_WIDEST = 1024;
+
+/** @experimental */
+export function deviceKind(bound: number): DeviceKind {
+  if (bound <= PHONE_WIDEST) return "phone";
+  if (bound <= TABLET_WIDEST) return "tablet";
+  return "computer";
+}
+
+/**
+ * The width each kind of device is previewed at: a typical screen of its
+ * kind, not the edge of its range. A phone is about 390px wide (an iPhone 14
+ * or 15), a tablet about 820px (an iPad Air or a 10th-generation iPad), and a
+ * computer is previewed at Desktop's own 1280.
+ *
+ * A sample, not a limit: where the site's layout switches is still its own
+ * screen sizes, and a width is always brought inside the device's range
+ * ({@link typicalPreviewWidth}), so the layout shown is the one being styled.
+ */
+const TYPICAL_PREVIEW_WIDTHS: Readonly<Record<DeviceKind, number>> =
+  Object.freeze({
+    phone: 390,
+    tablet: 820,
+    computer: DESKTOP_PREVIEW_WIDTH,
+  });
+
+/**
+ * The width a bounded device is previewed at: the typical width for its kind,
+ * brought inside the widths it styles, from one past the next narrower bound
+ * up to its own.
+ *
+ * Inside, because the switcher's whole promise is that the layout on screen
+ * is the layout of the device being styled: a Tablet up to 768 shown at 820
+ * would be showing Desktop. So a site whose own sizes don't hold the typical
+ * width gets the nearest width that does: a Tablet up to 768 is shown at 768,
+ * a phone size up to 360 at 360, and a Tablet from 901 at 901.
+ *
+ * @experimental
+ */
+export function typicalPreviewWidth(
+  bound: number,
+  narrowerBound: number | undefined
+): number {
+  const lowest = (narrowerBound ?? 0) + 1;
+  return Math.min(
+    bound,
+    Math.max(lowest, TYPICAL_PREVIEW_WIDTHS[deviceKind(bound)])
+  );
+}
+
+/**
  * The width the canvas lays a device out at, which the zoom then fits into
  * the room the panels leave.
  *
- * A bounded breakpoint is shown at its own bound, the widest width at which
- * it applies, rather than at some device's width: that is the width whose
- * layout the author is styling. The base is shown at 1280, or one pixel past
- * the widest bound on a site whose widest bound reaches 1280, so the base
- * preview never sits inside a narrower breakpoint.
+ * A bounded breakpoint is shown at a typical screen of its kind, inside the
+ * widths it styles ({@link typicalPreviewWidth}): with the built-in screen
+ * sizes, Tablet at 820 and Mobile at 390. Not at its own bound, the widest
+ * width at which it applies: Mobile at 640 is the widest phone there is, and
+ * a preview there hides what a real phone shows. The base is shown at 1280,
+ * or one pixel past the widest bound on a site whose widest bound reaches
+ * 1280, so the base preview never sits inside a narrower breakpoint.
  *
  * `undefined` for an id the site does not define as a viewport breakpoint,
  * and on a site with no viewport breakpoints at all, where there is nothing
@@ -334,7 +399,10 @@ export function previewWidth(
   if (id === BASE_BREAKPOINT) {
     return Math.max(DESKTOP_PREVIEW_WIDTH, (tiers[0]?.maxWidth ?? 0) + 1);
   }
-  return tiers.find(tier => tier.id === id)?.maxWidth;
+  const index = tiers.findIndex(tier => tier.id === id);
+  const tier = tiers[index];
+  if (tier === undefined) return undefined;
+  return typicalPreviewWidth(tier.maxWidth, tiers[index + 1]?.maxWidth);
 }
 
 /** The narrowest width the canvas previews a page at: a small phone. */

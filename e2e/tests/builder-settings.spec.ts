@@ -401,8 +401,10 @@ test.describe("Settings", () => {
 
       // The device chosen is now Tablet, shown as the active button.
       const chosen = devices(page).getByRole("radio", { checked: true });
-      await expect(chosen).toHaveAccessibleName("Tablet · up to 1024px");
-      await expect(page.locator("[data-nx-active-width]")).toHaveText("1024px");
+      await expect(chosen).toHaveAccessibleName(
+        "Tablet · up to 1024px · previewed at 820px"
+      );
+      await expect(page.locator("[data-nx-active-width]")).toHaveText("820px");
 
       await paintText(page);
       const saved = entryWrite(page, id);
@@ -432,7 +434,9 @@ test.describe("Settings", () => {
       // measured it; read the buttons after that, not while it is drawing.
       await expect(
         devices(page).getByRole("radio", { checked: true })
-      ).toHaveAccessibleName(/^Desktop · \d+px and wider$/);
+      ).toHaveAccessibleName(
+        /^Desktop · \d+px and wider · previewed at \d+px$/
+      );
       const labels = await devices(page)
         .getByRole("radio")
         .evaluateAll(radios =>
@@ -452,7 +456,9 @@ test.describe("Settings", () => {
       await saveBreakpoints(page, dialog);
       await closeSettings(page);
 
-      // The narrowest goes in the menu; the three buttons are unchanged.
+      // The narrowest goes in the menu; the three buttons are unchanged, but
+      // for Mobile's preview width, which moves up inside the widths it now
+      // styles (401 to 640): at 390 it would show the Small phone layout.
       await expect(devices(page).getByRole("radio")).toHaveCount(3);
       await expect
         .poll(() =>
@@ -462,12 +468,18 @@ test.describe("Settings", () => {
               radios.map(radio => radio.getAttribute("aria-label"))
             )
         )
-        .toEqual(labels);
+        .toEqual(
+          labels.map(label =>
+            label?.startsWith("Mobile ·")
+              ? label.replace(/previewed at \d+px$/, "previewed at 401px")
+              : label
+          )
+        );
       const more = page.getByRole("button", { name: /^More devices/ });
       await more.click();
       await page.getByRole("menuitemradio", { name: /^Small phone/ }).click();
       await expect(more).toHaveAccessibleName(
-        "More devices, styling Small phone · up to 400px"
+        "More devices, styling Small phone · up to 400px · previewed at 390px"
       );
 
       await paintText(page);

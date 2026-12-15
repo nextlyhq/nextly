@@ -114,6 +114,8 @@ export const SCREEN_SIZE_WORDS = {
   everyWidth: "every width",
   // The width field's label, read with its row: "Tablet · up to [1024] px".
   upTo: "up to",
+  // A device's width on the canvas, after its screen size: "previewed at 820px".
+  previewedAt: "previewed at",
   // The device buttons keep their names.
   desktop: "Desktop",
   tablet: "Tablet",
@@ -147,6 +149,18 @@ export function screenSizeUpTo(width: number): string {
  */
 export function describeScreenSize(label: string, range: string): string {
   return `${label} · ${range}`;
+}
+
+/**
+ * A device button's name and tooltip: its screen size, then the width the
+ * canvas previews it at, a sample inside that range rather than its edge:
+ * "Tablet · up to 1024px · previewed at 820px".
+ */
+export function describeDevicePreview(
+  screenSize: string,
+  width: number
+): string {
+  return `${screenSize} · ${SCREEN_SIZE_WORDS.previewedAt} ${String(width)}px`;
 }
 
 /**

@@ -23,6 +23,14 @@
  * failure preset widths exist to avoid. The function is evaluated per mint, on
  * the server, where the current value is readable.
  *
+ * ## Why a device is offered at a typical width, not at its bound
+ *
+ * As the editor's canvas previews it: a sample, not a limit. Tablet is offered
+ * at 820 and Mobile at 390 with the built-in sizes, never at 1024 and 640, the
+ * widest screens of each range, where a phone preview hides what a real phone
+ * shows. The width is always inside the device's own range, so the frame
+ * shows the layout the label names.
+ *
  * @module preview-viewports
  */
 import type { BreakpointContext, BreakpointSet } from "@nextlyhq/blocks-engine";
@@ -81,8 +89,14 @@ export function siteStyleViewports(
     if (!labels.has(key)) labels.set(key, def.label);
   }
 
-  return breakpointContexts(breakpoints)
-    .map(context => offerableViewport(context, labels))
+  const contexts = breakpointContexts(breakpoints);
+  const bounds = contexts.flatMap(context =>
+    context.axis === "viewport" && typeof context.maxWidth === "number"
+      ? [context.maxWidth]
+      : []
+  );
+  return contexts
+    .map(context => offerableViewport(context, labels, bounds))
     .filter((viewport): viewport is PreviewViewport => viewport !== null);
 }
 
@@ -105,7 +119,8 @@ function labelKey(id: string, maxWidth: number | undefined): string {
  */
 function offerableViewport(
   context: BreakpointContext,
-  labels: ReadonlyMap<string, string>
+  labels: ReadonlyMap<string, string>,
+  bounds: readonly number[]
 ): PreviewViewport | null {
   if (context.axis !== "viewport") return null;
 
@@ -119,7 +134,37 @@ function offerableViewport(
   const label = labels.get(labelKey(context.id, context.maxWidth));
   if (label === undefined || label.trim() === "") return null;
 
-  return { label, width: context.maxWidth };
+  return { label, width: sampleWidth(context.maxWidth, bounds) };
+}
+
+/** The widest a phone's screen size reaches; past it, a tablet. */
+const PHONE_WIDEST = 640;
+/** The widest a tablet's screen size reaches; past it, a computer. */
+const TABLET_WIDEST = 1024;
+/** A typical phone (about 390px), tablet (about 820px) and computer (1280px). */
+const TYPICAL_WIDTH = { phone: 390, tablet: 820, computer: 1280 } as const;
+
+/**
+ * The width a device is offered at: the typical width for its kind of screen,
+ * brought inside the widths it styles, from one past the next narrower bound
+ * up to its own. A Tablet up to 768 is offered at 768, a phone size up to 360
+ * at 360.
+ *
+ * The editor canvas's own rule (`previewWidth` in the builder's
+ * `canvas-width.ts`), restated because this runs on the server, where the
+ * builder's client entry cannot be imported; `preview-viewports.test.ts`
+ * holds the two to the same answers, so the preview and the canvas never
+ * show a device at different widths.
+ */
+function sampleWidth(bound: number, bounds: readonly number[]): number {
+  const narrower = Math.max(0, ...bounds.filter(other => other < bound));
+  const typical =
+    bound <= PHONE_WIDEST
+      ? TYPICAL_WIDTH.phone
+      : bound <= TABLET_WIDEST
+        ? TYPICAL_WIDTH.tablet
+        : TYPICAL_WIDTH.computer;
+  return Math.min(bound, Math.max(narrower + 1, typical));
 }
 
 /**
