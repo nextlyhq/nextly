@@ -96,17 +96,10 @@ export async function settleTemplateClaims(
         ? data
         : recordOf(write.originalData);
   joinPending(write);
-  const designed = designedEntry(data) ?? designedEntry(before);
-  if (designed !== null) {
-    await settleDesignClaims(deps, write, designed, data, before);
+  if (await settledAsOneEntrysOrAlternate(deps, write, { data, before })) {
     return;
   }
-  const alternateOf =
-    alternateCollectionOf(data) ?? alternateCollectionOf(before);
-  if (alternateOf !== null) {
-    await settleAlternateClaims(deps, write, alternateOf, { data, before });
-    return;
-  }
+
   if (write.operation !== "delete") judgeStoredAddress(deps, data, before);
   const tx = write.transaction;
   for (const change of servingChanges(write.operation, data, before, deps)) {
@@ -123,6 +116,29 @@ export async function settleTemplateClaims(
         : null;
     await settleUnserved(deps, tx, change.collection, address);
   }
+}
+
+/**
+ * Settle a write to an entry's own design or to an alternate template,
+ * answering whether it was one: neither serves a collection as its default
+ * does, so the rest of a template's settling is not theirs.
+ */
+async function settledAsOneEntrysOrAlternate(
+  deps: EntryClaimsDeps,
+  write: HostWrite,
+  rows: { readonly data: Row; readonly before: Row | null }
+): Promise<boolean> {
+  const { data, before } = rows;
+  const designed = designedEntry(data) ?? designedEntry(before);
+  if (designed !== null) {
+    await settleDesignClaims(deps, write, designed, data, before);
+    return true;
+  }
+  const alternateOf =
+    alternateCollectionOf(data) ?? alternateCollectionOf(before);
+  if (alternateOf === null) return false;
+  await settleAlternateClaims(deps, write, alternateOf, rows);
+  return true;
 }
 
 /** The collection `row` is an alternate template of, or null. */
