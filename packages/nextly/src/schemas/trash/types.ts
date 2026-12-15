@@ -97,7 +97,10 @@ export interface DeletedWithMember {
   tableName: string;
   entryId: string;
   /** Its rows, kept as the trashed entry's are. */
-  stored: Pick<TrashedEntry, "tables" | "links" | "languageRevisions">;
+  stored: Pick<
+    TrashedEntry,
+    "tables" | "links" | "languageRevisions" | "incoming"
+  >;
 }
 
 /** The kinds of entity whose rows can point at an entry. */

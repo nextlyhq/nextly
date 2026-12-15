@@ -20,6 +20,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { sql } from "drizzle-orm";
 
 import { NextlyError } from "../../errors/nextly-error";
+import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import type { DeletedWithMember } from "../../schemas/trash";
 import { cascadingKeys } from "../collections/services/entry-still-referenced";
 import { querySqlRows } from "../schema/pipeline/classifier/count-helpers";
@@ -100,7 +101,6 @@ export async function captureDeletedWith(
         collections ??= await collectionsByTable(tx);
         const child = collections.get(key.table);
         if (child === undefined) continue;
-        if (depth > MAX_DEPTH) throw tooMuch(root, members.length, depth);
         const rows = await querySqlRows<{ id: string | number }>(
           reads.getDrizzle(),
           context.dialect,
@@ -112,6 +112,9 @@ export async function captureDeletedWith(
           const seenKey = `${key.table}\u0000${entryId}`;
           if (seen.has(seenKey)) continue;
           seen.add(seenKey);
+          // Asked only of an entry not reached yet, so a cycle closing, or a
+          // last level with nothing below it, never counts as one too deep.
+          if (depth > MAX_DEPTH) throw tooMuch(root, members.length, depth);
           if (members.length >= MAX_MEMBERS) {
             throw tooMuch(root, members.length + 1, depth);
           }
@@ -123,15 +126,26 @@ export async function captureDeletedWith(
             fields: child.fields,
           });
           if (captured === undefined) continue;
+          // Only the rows the database removes with it: its own row and its
+          // rows per language, and its links (junction rows). Its field-group
+          // rows and its records in core tables (media usage, pins, version
+          // marks) have no key, stay where they are, and are not put back.
+          const removed = new Set([
+            key.table,
+            `${key.table}${STORAGE_FORMAT.companionSuffix}`,
+          ]);
           members.push({
             collection: child.slug,
             ...(child.id === undefined ? {} : { collectionId: child.id }),
             tableName: key.table,
             entryId,
             stored: {
-              tables: captured.tables,
+              tables: captured.tables.filter(kept => removed.has(kept.table)),
               links: captured.links,
               languageRevisions: captured.languageRevisions,
+              // What other entries held pointing at it, which the delete
+              // cleared or removed: put back as the entry's own is.
+              incoming: captured.incoming,
             },
           });
           next.push({ tableName: key.table, entryId });

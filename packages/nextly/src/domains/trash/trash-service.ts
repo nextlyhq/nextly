@@ -69,6 +69,7 @@ import {
   TRASH_RESTORE_ACTION,
 } from "./trash-actions";
 import {
+  deletedWithCounts,
   collectionsHoldingItem,
   labelFieldsOf,
   listItemOfRecord,
@@ -1166,7 +1167,21 @@ export async function describeEmptyFor(
     records.push(...items);
     const last = items.at(-1);
     if (items.length < DESCRIBE_PAGE || last === undefined) {
-      return labelsAnswered(caller, records);
+      // What each would take for good with it: the entries its deletion
+      // took, which go with it, so a person is told before they empty.
+      const counts = await deletedWithCounts(
+        adapter(),
+        records.map(record => record.id)
+      );
+      return labelsAnswered(
+        caller,
+        records.map(record => {
+          const count = counts.get(record.id);
+          return count === undefined
+            ? record
+            : { ...record, deletedWith: count };
+        })
+      );
     }
     after = { trashedAt: last.trashedAt, id: last.id };
   }

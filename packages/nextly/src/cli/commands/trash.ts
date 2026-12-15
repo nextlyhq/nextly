@@ -441,6 +441,17 @@ interface ListedItem {
   itemId: string;
   scopeSlug: string;
   label: string | null;
+  /** How many entries its deletion took with it, which go for good with it. */
+  deletedWith?: number;
+}
+
+/** The entries an item's deletion took with it, which an emptying removes with it, named. */
+function withTaken(item: ListedItem): string {
+  const count = item.deletedWith ?? 0;
+  if (count === 0) return "";
+  return count === 1
+    ? ", and 1 entry deleted with it,"
+    : `, and ${count} entries deleted with it,`;
 }
 
 /** A trashed item as a dry run's line names it. */
@@ -551,7 +562,7 @@ export async function runTrashEmptyCommand(
       });
       const changes: DryRunChange[] = removed.map(item => ({
         action: "remove",
-        target: `${itemTarget(item)} for good`,
+        target: `${itemTarget(item)}${withTaken(item)} for good`,
       }));
       reportDryRun(logger, { changes });
       return;

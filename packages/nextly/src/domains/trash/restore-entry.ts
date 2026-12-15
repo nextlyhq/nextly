@@ -1346,6 +1346,8 @@ export interface RestoreMember {
   collection: RestoreCollection;
   /** Its fields' hidden and password paths, which a conflict never shows the value of. */
   sensitive: ReadonlySet<string>;
+  /** Its relation columns, by table, as its collection has them now. */
+  columns: RelationColumns;
 }
 
 /**
@@ -1386,6 +1388,7 @@ async function membersOf(
       kept,
       collection,
       sensitive: new Set(sensitiveFieldPaths(fields)),
+      columns: relationColumnsOf(collection, groups),
     });
   }
   return members;
@@ -1402,31 +1405,55 @@ function memberRecord(record: TrashRecord, member: RestoreMember): TrashRecord {
   };
 }
 
+/** What putting the members back did: the relation fields it emptied, and what it left out. */
+interface MembersPutBack {
+  cleared: Set<string>;
+  leftOut: number;
+}
+
 /**
- * Each member's rows put back after the entry's own, in the order they were found, so each comes
- * back after what it points at; then its language counters, and its own many-to-many links.
- * Answers how many of its links could not be put back.
+ * Each member put back after the entry's own rows, in passes, so nothing is asked of a member
+ * not back yet:
+ * 1. every member's rows, in the order found (each after what it points at), with each relation
+ *    to a target gone since emptied, as the entry's own are, and its language counters;
+ * 2. every member's own many-to-many links;
+ * 3. what other entries held pointing at each member, where that still holds.
+ * Answers the fields emptied, by `<collection>.<field>`, and how many links or references could
+ * not be put back.
  */
 async function putBackMembers(
   tx: TransactionContext,
   deps: RestoreDeps,
   members: readonly RestoreMember[],
-  targetTables: ReadonlyMap<string, string | undefined>
-): Promise<number> {
+  targetTables: ReadonlyMap<string, string | undefined>,
+  holds: ReadonlyMap<string, (kept: KeptIncoming) => boolean>
+): Promise<MembersPutBack> {
+  const cleared = new Set<string>();
   let leftOut = 0;
   for (const member of members) {
-    const { kept, collection } = member;
+    const { kept, collection, columns } = member;
+    const gone = await goneTargets(
+      tx,
+      { ...kept.stored, document: {} },
+      columns,
+      targetTables,
+      { slug: kept.collection, id: kept.entryId }
+    );
     for (const table of kept.stored.tables) {
       await putBackTable(
         tx,
         deps,
         table.table,
-        table.rows.map(row =>
-          rowToPutBack(table.table, row, {
+        table.rows.map(row => {
+          const back = rowToPutBack(table.table, row, {
             ...collection,
             slug: kept.collection,
-          })
-        )
+          });
+          for (const field of clearGone(table.table, back, columns, gone)) {
+            cleared.add(`${kept.collection}.${field}`);
+          }
+          return back;
+        })
       );
     }
     await putBackLanguageRevisions(
@@ -1435,6 +1462,8 @@ async function putBackMembers(
       `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`,
       kept.stored.languageRevisions ?? []
     );
+  }
+  for (const { kept } of members) {
     for (const links of kept.stored.links) {
       leftOut += await putBackLinks(
         tx,
@@ -1445,7 +1474,18 @@ async function putBackMembers(
       );
     }
   }
-  return leftOut;
+  for (const { kept } of members) {
+    const still = holds.get(kept.entryId);
+    if (still === undefined) continue;
+    leftOut += await putBackIncoming(
+      tx,
+      deps.adapter,
+      othersOnly(kept.stored.incoming ?? [], kept.tableName, kept.entryId),
+      kept.entryId,
+      still
+    );
+  }
+  return { cleared, leftOut };
 }
 
 /**
@@ -1543,9 +1583,10 @@ export async function restoreTrashedEntry(
     ...new Set([
       ...targetSlugsOf(columns),
       ...jsonTargetSlugsOf(jsonColumns),
-      ...members.flatMap(member =>
-        member.kept.stored.links.map(links => links.targetSlug)
-      ),
+      ...members.flatMap(member => [
+        ...member.kept.stored.links.map(links => links.targetSlug),
+        ...targetSlugsOf(member.columns),
+      ]),
     ]),
   ]);
   const holds = await incomingStillHolding(
@@ -1553,6 +1594,18 @@ export async function restoreTrashedEntry(
     first.scopeSlug,
     deps.entityFieldsOf
   );
+  // Whether each reference to a member still holds, decided as the entry's own are.
+  const memberHolds = new Map<string, (kept: KeptIncoming) => boolean>();
+  for (const member of members) {
+    memberHolds.set(
+      member.kept.entryId,
+      await incomingStillHolding(
+        member.kept.stored.incoming ?? [],
+        member.kept.collection,
+        deps.entityFieldsOf
+      )
+    );
+  }
   return deps.adapter.transaction(async tx => {
     // Locked and read again: a restore or an emptying that committed since
     // the read above leaves nothing to restore.
@@ -1637,6 +1690,16 @@ export async function restoreTrashedEntry(
       collection: record.scopeSlug,
       id: record.itemId,
     });
+    // And every entry the deletion took with it: each comes back a draft
+    // too, never published by a release it was scheduled in.
+    for (const member of members) {
+      takenOut.push(
+        ...(await deps.withdrawFromReleases(tx, {
+          collection: member.kept.collection,
+          id: member.kept.entryId,
+        }))
+      );
+    }
     // Every relation of every row put back whose target is gone since.
     const gone = await goneTargets(tx, record.stored, columns, targetTables, {
       slug: record.scopeSlug,
@@ -1648,16 +1711,18 @@ export async function restoreTrashedEntry(
     });
     // What the deletion took with it, after the entry, so what points at the
     // entry has it to point at.
-    const membersLinksLeftOut = await putBackMembers(
+    const membersPutBack = await putBackMembers(
       tx,
       deps,
       members,
-      targetTables
+      targetTables,
+      memberHolds
     );
+    for (const field of membersPutBack.cleared) cleared.add(field);
     // And the references kept in a JSON list whose target is gone since,
     // put back as they were and counted.
     const linksLeftOut =
-      membersLinksLeftOut +
+      membersPutBack.leftOut +
       (await putBackReferences(tx, deps, record, targetTables, holds)) +
       (await danglingJsonReferences(
         tx,

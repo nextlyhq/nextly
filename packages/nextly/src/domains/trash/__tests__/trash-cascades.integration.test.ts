@@ -34,6 +34,7 @@ perLanguageStorageSuite();
 const AUTHORS = "trashcas_authors";
 const BOOKS = "trashcas_books";
 const NOTES = "trashcas_notes";
+const PUBLISHERS = "trashcas_publishers";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -63,9 +64,19 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
   vi.stubEnv("NODE_ENV", "development");
   current = await createTestNextly({ dialect });
   await builderCollection(AUTHORS, [{ name: "name", type: "text" }]);
+  await builderCollection(PUBLISHERS, [{ name: "name", type: "text" }]);
   await builderCollection(BOOKS, [
     { name: "title", type: "text" },
     { name: "isbn", type: "text", unique: true },
+    {
+      name: "publishedBy",
+      type: "relationship",
+      options: {
+        target: PUBLISHERS,
+        relationType: "manyToOne",
+        onDelete: "set null",
+      },
+    },
     {
       name: "writtenBy",
       type: "relationship",
@@ -84,6 +95,15 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
       type: "relationship",
       options: {
         target: AUTHORS,
+        relationType: "manyToOne",
+        onDelete: "set null",
+      },
+    },
+    {
+      name: "aboutBook",
+      type: "relationship",
+      options: {
+        target: BOOKS,
         relationType: "manyToOne",
         onDelete: "set null",
       },
@@ -179,6 +199,77 @@ describe.each(getConfiguredTestDialects())(
         ],
       });
       expect(await stillThere(t, AUTHORS, author)).toBe(false);
+    });
+
+    it("keeps one copy of what it took through a delete, a restore, and a second of each", async () => {
+      const t = await boot(dialect);
+      const author = await make(t, AUTHORS, { name: "Ada" });
+      const book = await make(t, BOOKS, { title: "Notes", writtenBy: author });
+      for (let round = 0; round < 2; round += 1) {
+        await t.nextly.delete({ collection: AUTHORS, id: author });
+        expect(
+          (await t.nextly.trash.restore({ id: author })).item
+        ).toMatchObject({ restored: true });
+      }
+      const books = await t.nextly.find({ collection: BOOKS, depth: 0 });
+      expect(books.items.map(item => String(item.id))).toEqual([book]);
+      expect((await t.nextly.trash.list({})).items).toEqual([]);
+    });
+
+    it("says, before an emptying, how many entries each takes with it for good", async () => {
+      const t = await boot(dialect);
+      const author = await make(t, AUTHORS, { name: "Ada" });
+      await make(t, BOOKS, { title: "One", writtenBy: author });
+      await make(t, BOOKS, { title: "Two", writtenBy: author });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+
+      const { removed } = (await t.nextly.trash.empty({ describe: true })).item;
+      expect(removed).toEqual([
+        expect.objectContaining({ itemId: author, deletedWith: 2 }),
+      ]);
+    });
+
+    it("empties what it took's relation to an entry deleted since, and says so", async () => {
+      const t = await boot(dialect);
+      const author = await make(t, AUTHORS, { name: "Ada" });
+      const publisher = await make(t, PUBLISHERS, { name: "Press" });
+      const book = await make(t, BOOKS, {
+        title: "Notes",
+        writtenBy: author,
+        publishedBy: publisher,
+      });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      await t.nextly.delete({ collection: PUBLISHERS, id: publisher });
+      await t.nextly.trash.empty({ collection: PUBLISHERS });
+
+      expect((await t.nextly.trash.restore({ id: author })).item).toMatchObject(
+        {
+          restored: true,
+          notPutBack: { relationsCleared: [`${BOOKS}.publishedBy`] },
+        }
+      );
+      const back = (await t.nextly.findByID({
+        collection: BOOKS,
+        id: book,
+        depth: 0,
+      })) as Record<string, unknown>;
+      expect(back.publishedBy ?? null).toBeNull();
+    });
+
+    it("points another entry back at what it took, where that entry was emptied by the delete", async () => {
+      const t = await boot(dialect);
+      const author = await make(t, AUTHORS, { name: "Ada" });
+      const book = await make(t, BOOKS, { title: "Notes", writtenBy: author });
+      const note = await make(t, NOTES, { body: "On it", aboutBook: book });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+
+      await t.nextly.trash.restore({ id: author });
+      const back = (await t.nextly.findByID({
+        collection: NOTES,
+        id: note,
+        depth: 0,
+      })) as Record<string, unknown>;
+      expect(String(back.aboutBook)).toBe(book);
     });
   }
 );
