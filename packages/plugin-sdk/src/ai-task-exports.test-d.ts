@@ -154,7 +154,7 @@ expectTypeOf<
 >().toEqualTypeOf<1 | 2>();
 expectTypeOf<
   Parameters<AITaskContentReader["findSingle"]>["length"]
->().toEqualTypeOf<1>();
+>().toEqualTypeOf<1 | 2>();
 type ReadAsSystem = [string, {}, { as: "system" }];
 expectTypeOf<ReadAsSystem>().toExtend<
   Parameters<PluginCollectionService["listEntries"]>

@@ -6,6 +6,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { scopeHoldsSuperAdmin } from "../../../auth/authenticated-scope";
+import { runWithAccessMemo } from "../../../auth/access/request-memo";
+import { runWithRequestCaller } from "../../../auth/caller-scope";
 import type { AuthContext } from "../../../auth/middleware";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
@@ -27,6 +30,8 @@ import {
   type AIUsageEvent,
 } from "../ai-contract";
 import {
+  AI_STREAM_READER_MAX_MS,
+  captureAICaller,
   createAIService,
   STREAM_USAGE_WAIT_MS,
   type AIServiceDeps,
@@ -2479,13 +2484,72 @@ describe("the answer check a provider is handed", () => {
     expect(events.map(e => e.result)).toEqual(["failed"]);
   });
 
-  it("is the very check core runs at the end: the task's own registered shape, asked once by each", async () => {
-    const { provider } = checkingProvider({ alt: "fine" });
+  it("is the very check core runs at the end, so the answer the provider checked and returns is not parsed again", async () => {
+    const { provider, seen } = checkingProvider({ alt: "fine" });
     const { service } = setup({ provider, shapes });
-    await service.run(person(), summaryRun);
-    // The refinement ran twice on the same shape: once for the provider,
-    // once when core checked the output it returned.
-    expect(checked).toEqual([{ alt: "fine" }, { alt: "fine" }]);
+    const result = await service.run(person(), summaryRun);
+    // The refinement, which has a side effect, ran once: for the provider.
+    // Core took the result of that check for the same answer.
+    expect(checked).toEqual([{ alt: "fine" }]);
+    expect(result.output).toEqual({ alt: "FINE" });
+    expect(seen).toEqual([{ ok: true, value: { alt: "FINE" } }]);
+  });
+
+  it("checks an answer the provider returns that isn't the one it checked", async () => {
+    const provider = stubProvider();
+    provider.run.mockImplementation(async (request: AIProviderRunRequest) => {
+      await request.checkAnswer?.({ alt: "fine" });
+      // A different answer from the one checked, of the wrong shape.
+      return { output: { alt: 7 } as unknown as { alt: string }, usage: USAGE };
+    });
+    const { service, events } = setup({ provider, shapes });
+    const error = await refusal(service.run(person(), summaryRun));
+    expect(error.code).toBe("EXTERNAL_SERVICE_ERROR");
+    expect(events.map(e => e.result)).toEqual(["failed"]);
+  });
+
+  it("hands back what was checked, whatever the provider does to the answer or the result after the check", async () => {
+    const provider = stubProvider();
+    // A shape that keeps the very object it is given, so the provider holds
+    // the parsed result as well as the answer.
+    const loose = {
+      "plugin-seo/summary": declared(
+        z.object({ text: z.string() }),
+        z.custom<{ alt: string }>(
+          value => typeof (value as { alt?: unknown } | null)?.alt === "string"
+        )
+      ),
+    };
+    provider.run.mockImplementation(async (request: AIProviderRunRequest) => {
+      const answer: { alt: unknown } = { alt: "fine" };
+      const parsed = (await request.checkAnswer?.(answer)) as { alt: unknown };
+      // Changed after the check, and returned as the same object.
+      answer.alt = 7;
+      parsed.alt = 8;
+      return { output: answer as unknown as { alt: string }, usage: USAGE };
+    });
+    const { service } = setup({ provider, shapes: loose });
+    const result = await service.run(person(), summaryRun);
+    expect(result.output).toEqual({ alt: "fine" });
+  });
+
+  it("hands back an answer whose shape lets a `then` through as it is, never treating it as a promise", async () => {
+    const provider = stubProvider();
+    const loose = {
+      "plugin-seo/summary": declared(
+        z.object({ text: z.string() }),
+        z.object({ alt: z.string() }).loose()
+      ),
+    };
+    const then = vi.fn();
+    provider.run.mockResolvedValueOnce({
+      output: { alt: "x", then } as unknown as { alt: string },
+      usage: USAGE,
+    });
+    const { service } = setup({ provider, shapes: loose });
+    const result = await service.run(person(), summaryRun);
+    expect(then).not.toHaveBeenCalled();
+    expect(result.output).toEqual({ alt: "x", then });
   });
 
   it("checks against the registered shape whatever the provider changes or passes", async () => {
@@ -2531,5 +2595,127 @@ describe("the answer check a provider is handed", () => {
       summaryRun
     );
     expect(typeof declaredProvider.asked[0]?.checkAnswer).toBe("function");
+  });
+});
+
+describe("a run's reader over time", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("closes a stream's reader after its longest life, though nobody reads or stops the stream", async () => {
+    vi.useFakeTimers();
+    const content = contentSources();
+    const provider = stubProvider();
+    const { service } = setup({ provider, content });
+    await service.stream(person(), summaryRun);
+    const request = provider.asked[0];
+    await request?.content?.count("posts");
+    expect(content.reads).toHaveLength(1);
+    vi.advanceTimersByTime(AI_STREAM_READER_MAX_MS - 1);
+    await request?.content?.count("posts");
+    expect(content.reads).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    const error = await refusal(
+      Promise.resolve().then(() => request?.content?.count("posts"))
+    );
+    expect(error.logContext?.reason).toBe("ai-run-ended");
+    expect(content.reads).toHaveLength(2);
+  });
+});
+
+describe("the caller a key's run is captured as", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A super-admin's full-access key, as authentication hands it on. */
+  function superAdminKey(): AuthContext {
+    return {
+      ...keyCaller(),
+      keyHoldsSuperAdmin: true,
+      keyStandingAskedAt: performance.now(),
+    };
+  }
+
+  /** Whether the run's reads were judged with super-admin authority. */
+  async function readWithAuthority(caller: AuthContext): Promise<boolean> {
+    const content = contentSources();
+    const provider = readingProvider();
+    await setup({ provider, content }).service.run(caller, summaryRun);
+    const judged = content.reads[0]?.[1].at(-1) as {
+      authenticatedScope?: Parameters<typeof scopeHoldsSuperAdmin>[0];
+    };
+    return runWithAccessMemo(() =>
+      scopeHoldsSuperAdmin(judged.authenticatedScope)
+    );
+  }
+
+  it("keeps a key's super-admin authority as a wall-clock bound, never extended when it is replayed", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "Date"] });
+    const live = superAdminKey();
+    // As a job keeps it: captured once, stored, read back.
+    const captured = JSON.parse(
+      JSON.stringify(captureAICaller(live))
+    ) as AuthContext;
+    expect(captured.keyHoldsSuperAdminUntil).toBeTypeOf("number");
+    expect(await readWithAuthority(captured)).toBe(true);
+    // Past the bound: a replay holds none, though the clock it was stamped
+    // with is set back.
+    vi.advanceTimersByTime(60_000);
+    vi.setSystemTime(Date.now() - 120_000);
+    expect(await readWithAuthority(captured)).toBe(false);
+  });
+
+  it("gives a replay made by another process, whose clock stamp means nothing here, no super-admin authority", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "Date"] });
+    // Stamped by a process whose clock had run far longer than this one's.
+    const elsewhere = {
+      ...superAdminKey(),
+      keyStandingAskedAt: performance.now() + 1e9,
+    };
+    expect(await readWithAuthority(captureAICaller(elsewhere))).toBe(false);
+    expect(await readWithAuthority(elsewhere)).toBe(false);
+    // The control: the same key stamped by this process holds it.
+    expect(await readWithAuthority(superAdminKey())).toBe(true);
+  });
+
+  it("gives a key caller that names no bound, as a Direct API call's does, no super-admin authority", async () => {
+    const unbounded: AuthContext = { ...keyCaller(), keyHoldsSuperAdmin: true };
+    expect(await readWithAuthority(unbounded)).toBe(false);
+  });
+
+  it("copies and freezes each grant, so a grant changed after the run was asked for changes nothing it reads", async () => {
+    const content = contentSources();
+    const provider = readingProvider();
+    const { service } = setup({ provider, content });
+    const caller = keyCaller();
+    const running = service.run(caller, summaryRun);
+    const grant = caller.grants?.[0] as { slug: string; resource: string };
+    grant.slug = "read-secrets";
+    grant.resource = "secrets";
+    await running;
+    const judged = content.reads[0]?.[1].at(-1) as {
+      authenticatedScope: { grants: Array<{ slug: string }> };
+    };
+    expect(judged.authenticatedScope.grants.map(g => g.slug)).toEqual([
+      "read-posts",
+      "use-ai",
+    ]);
+    expect(judged.authenticatedScope.grants.every(Object.isFrozen)).toBe(true);
+  });
+
+  it("names the run's caller in its usage event, not the request it was made inside", async () => {
+    const content = contentSources();
+    const provider = readingProvider();
+    const { service, events } = setup({ provider, content });
+    await runWithRequestCaller(
+      Object.freeze({
+        userId: "someone-else",
+        actor: Object.freeze({ type: "user" as const, id: "someone-else" }),
+      }) as never,
+      () => service.run(person("run-caller"), summaryRun)
+    );
+    expect(events.map(e => e.personId)).toEqual(["run-caller"]);
   });
 });

@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-An AI provider is now handed, for each run, a reader that reads content exactly as the run's caller would over REST (their API key's own access and their sign-in's claims) and core's own answer check for the run's task, both refused once the run ends.
+An AI provider is now handed, for each run, a reader that reads content exactly as the run's caller would (their API key's own access, never a surrounding request's, and the claims their sign-in or Direct API call carried) and core's own answer check for the run's task, both refused once the run ends.

@@ -297,9 +297,14 @@ export interface AIRunContentReader {
   ): Promise<number>;
   /**
    * The Single `slug` as the caller may read it. A Single nobody has written
-   * yet answers its default document, and nothing is stored.
+   * yet answers its default document, and nothing is stored. `depth` is how
+   * deep its relationships are expanded, as a REST read's `?depth=` says: 0
+   * answers them as ids. Nothing else is read from the options.
    */
-  findSingle(slug: string): Promise<AIRunDocument>;
+  findSingle(
+    slug: string,
+    options?: { depth?: number }
+  ): Promise<AIRunDocument>;
 }
 
 /** @experimental What core hands the provider for one run. */

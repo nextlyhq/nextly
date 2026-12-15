@@ -18,6 +18,7 @@ import {
   apiKeyScope,
   apiKeyScopeAllows,
   apiKeyScopeFrom,
+  keyAuthorityLapsesAtWallClock,
   keyCallerHoldsSuperAdmin,
   narrowScope,
   scopeGrants,
@@ -343,6 +344,74 @@ describe("a key's super-admin authority over time", () => {
     runWithAccessMemo(() => {
       expect(scopeHoldsSuperAdmin(scope)).toBe(false);
     });
+  });
+});
+
+describe("a key's super-admin authority as a wall-clock time", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const grants = [{ slug: "read-posts", action: "read", resource: "posts" }];
+  const lifetime = SESSION_CUTOFF_SECONDS * 1000 - SESSION_STANDING_TTL_MS;
+
+  it("is when the scope's own bound lapses, counted from the standing's ask", () => {
+    vi.useFakeTimers({ toFake: ["performance", "Date"] });
+    const askedAt = performance.now();
+    vi.advanceTimersByTime(1_000);
+    expect(
+      keyAuthorityLapsesAtWallClock({
+        keyHoldsSuperAdmin: true,
+        keyStandingAskedAt: askedAt,
+      })
+    ).toBe(Date.now() - 1_000 + lifetime);
+  });
+
+  it("is the maker's role expiry where that comes first", () => {
+    vi.useFakeTimers({ toFake: ["performance", "Date"] });
+    const until = Date.now() + 1_000;
+    expect(
+      keyAuthorityLapsesAtWallClock({
+        keyHoldsSuperAdmin: true,
+        keyStandingAskedAt: performance.now(),
+        keyHoldsSuperAdminUntil: until,
+      })
+    ).toBe(until);
+  });
+
+  it("gives a scope made from it no authority past it, however late it is made", () => {
+    vi.useFakeTimers({ toFake: ["performance", "Date"] });
+    const lapses = keyAuthorityLapsesAtWallClock({
+      keyHoldsSuperAdmin: true,
+      keyStandingAskedAt: performance.now(),
+    });
+    // Kept as a wall-clock bound, and made into a scope after it.
+    vi.advanceTimersByTime(lifetime + 1);
+    const late = apiKeyScopeFrom({
+      grants,
+      keyHoldsSuperAdmin: true,
+      keyHoldsSuperAdminUntil: lapses,
+    });
+    runWithAccessMemo(() => {
+      expect(scopeHoldsSuperAdmin(late)).toBe(false);
+    });
+  });
+
+  it.each([
+    ["holds none", { keyHoldsSuperAdmin: false }],
+    ["names no bound at all", { keyHoldsSuperAdmin: true }],
+    [
+      "is past its bound",
+      { keyHoldsSuperAdmin: true, keyStandingAskedAt: -1e9 },
+    ],
+    [
+      "was stamped by a clock ahead of this process's",
+      { keyHoldsSuperAdmin: true, keyStandingAskedAt: 1e12 },
+    ],
+  ])("is undefined for a caller that %s", (_what, caller) => {
+    vi.useFakeTimers({ toFake: ["performance", "Date"] });
+    expect(
+      keyAuthorityLapsesAtWallClock(caller)
+    ).toBeUndefined();
   });
 });
 

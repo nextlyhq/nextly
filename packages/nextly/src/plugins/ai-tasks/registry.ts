@@ -18,6 +18,7 @@ import { z } from "zod";
 
 import { runWithAccessMemo } from "../../auth/access/request-memo";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
+import { runDetachedFromRequest } from "../../auth/caller-scope";
 import { createErrorFromSingleResult } from "../../direct-api/namespaces/helpers";
 import {
   AI_MODEL_ROLES,
@@ -43,6 +44,7 @@ import type {
   AITaskClaims,
   AITaskContentReader,
   AITaskContext,
+  AITaskReadOptions,
   AITaskDeclaration,
   AITaskPerson,
   AITaskResultTarget,
@@ -443,16 +445,39 @@ export function createAITaskContext(sources: {
     scope === null
       ? ({ as: "user", user } as const)
       : ({ as: "user", user, authenticatedScope: scope } as const);
+  // Each read on its own, outside the request it may be made inside: the
+  // plugin services fall back to a key scope the request pinned when a call
+  // names none, so a session's read would be judged by that key's grants.
+  // The key's own scope, where the caller has one, is named on the read.
+  // Only the read: the code that follows it runs in the request as it was.
   const reader: AITaskContentReader = Object.freeze({
     listEntries: (collection: string, options?: AITaskListOptions) =>
-      content.listEntries(collection, options, asPerson),
+      runDetachedFromRequest(() =>
+        content.listEntries(collection, options, asPerson)
+      ),
     findEntryById: (collection: string, id: string) =>
-      content.findEntryById(collection, id, asPerson),
+      runDetachedFromRequest(() =>
+        content.findEntryById(collection, id, asPerson)
+      ),
     count: (collection: string, options?: AITaskCountOptions) =>
-      content.count(collection, options, asPerson),
-    findSingle: (slug: string) => readSingleAs(singles, slug, asPerson),
+      runDetachedFromRequest(() =>
+        content.count(collection, options, asPerson)
+      ),
+    findSingle: (slug: string, options?: AITaskReadOptions) =>
+      runDetachedFromRequest(() =>
+        readSingleAs(singles, slug, depthOf(options), asPerson)
+      ),
   });
   return Object.freeze({ content: reader });
+}
+
+/**
+ * The depth a read's options name, and nothing else of them: a task's options
+ * are not the service's, so whatever else it passes is not read.
+ */
+function depthOf(options: AITaskReadOptions | undefined): number | undefined {
+  const depth = (options as { depth?: unknown } | undefined)?.depth;
+  return typeof depth === "number" ? depth : undefined;
 }
 
 /**
@@ -466,6 +491,7 @@ export function createAITaskContext(sources: {
 async function readSingleAs(
   singles: AITaskSinglesSource | undefined,
   slug: string,
+  depth: number | undefined,
   asPerson: ServiceOpts
 ): Promise<SingleDocument> {
   if (singles === undefined) {
@@ -484,6 +510,9 @@ async function readSingleAs(
           authenticatedScope: resolved.authenticatedScope,
           createIfMissing: false,
           whenAbsent: "default",
+          // Named only when the task named it, so the read's own default
+          // holds otherwise, as a REST read with no `?depth=` gets it.
+          ...(depth === undefined ? {} : { depth }),
         });
         if (!result.success) throw createErrorFromSingleResult(result);
         if (result.data === undefined) {
