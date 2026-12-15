@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-In the page builder, the Style tab's settings are drawn in the same rows as the Content and Advanced tabs': the same label column, labels that take a second line instead of being cut with "…", and the Reset in the same place at the row's end. A Style setting's control now starts where a Content setting's does. A background image, a shadow, the minimum and maximum sizes and a position's offsets keep their labels above their fields. Nothing a setting stores or does changes.
+In the page builder, the Style tab's settings are drawn in the same rows as the Content and Advanced tabs': the same label column, labels that take a second line instead of being cut with "…", and the Reset in the same place at the row's end. A Style setting's control now starts where a Content setting's does. A background image, a shadow, the minimum and maximum sizes and a position's offsets keep their labels above their fields. A colour no longer leaves an empty band under its row, a text decoration's Style… stays beside its icons, and a gap such as "16 → 20 px" is shown whole. Nothing a setting stores or does changes.
