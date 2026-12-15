@@ -4,7 +4,9 @@ description: Sign the nextly command line in to a live site through your browser
 ---
 
 <Callout type="warn">
-`nextly login`, `nextly logout`, the `agents` configuration block and the sign-in routes are experimental. Their names and options may change before they are marked stable.
+  `nextly login`, `nextly logout`, the `agents` configuration block and the
+  sign-in routes are experimental. Their names and options may change before
+  they are marked stable.
 </Callout>
 
 `nextly login` signs this command line in to a live site as you. You approve the sign-in in the site's admin, where you are already signed in, so the command line never asks for your password and never accepts one or a token, from an option or anywhere else.
@@ -42,6 +44,8 @@ Approve only a sign-in you started yourself. Anyone can send you a link to the s
 Phone sign-in is on unless the site's configuration turns it off:
 
 ```ts title="nextly.config.ts"
+import { defineConfig } from "nextly";
+
 export default defineConfig({
   agents: { phoneSignIn: false },
 });
