@@ -15,11 +15,9 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import {
-  deviceKind,
   editedBreakpointAtWidth,
   offeredTiers,
   previewWidth,
-  typicalPreviewWidth,
 } from "./canvas-width";
 
 const viewport = (
@@ -98,22 +96,5 @@ describe("the width each device is previewed at", () => {
     const set = viewport(["tablet", 1024], ["watch", 280]);
     expect(previewWidth(set, "watch")).toBe(280);
     expectEachInsideItsRange(set);
-  });
-});
-
-describe("the kind of screen a device is", () => {
-  it("changes kind exactly past 640 and past 1024", () => {
-    expect(deviceKind(640)).toBe("phone");
-    expect(deviceKind(641)).toBe("tablet");
-    expect(deviceKind(1024)).toBe("tablet");
-    expect(deviceKind(1025)).toBe("computer");
-  });
-
-  it("takes the typical width only inside the range, both ends included", () => {
-    expect(typicalPreviewWidth(640, undefined)).toBe(390);
-    expect(typicalPreviewWidth(640, 389)).toBe(390);
-    expect(typicalPreviewWidth(640, 390)).toBe(391);
-    expect(typicalPreviewWidth(390, undefined)).toBe(390);
-    expect(typicalPreviewWidth(389, undefined)).toBe(389);
   });
 });

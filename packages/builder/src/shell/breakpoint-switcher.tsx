@@ -40,6 +40,7 @@ import {
   BASE_BREAKPOINT,
   type BreakpointId,
   type BreakpointSet,
+  deviceKind,
 } from "@nextlyhq/blocks-engine";
 import {
   DropdownMenu,
@@ -55,7 +56,6 @@ import * as React from "react";
 import { PreviewWidthText } from "../canvas/canvas-preview-width-field";
 import {
   baseWidth,
-  deviceKind,
   offeredTiers,
   previewWidth,
   previewWidthRange,
@@ -105,8 +105,8 @@ export interface BreakpointSwitcherProps {
 /**
  * The glyph for a device, chosen by the width it applies at rather than by
  * its name, which is whatever the site called it: the same kind of screen
- * its preview width is chosen by (`deviceKind`), so a device drawn as a phone
- * is previewed as one.
+ * its preview width is chosen by (the engine's `deviceKind`), so a device
+ * drawn as a phone is previewed as one.
  */
 export function tierIcon(
   bound: number | undefined

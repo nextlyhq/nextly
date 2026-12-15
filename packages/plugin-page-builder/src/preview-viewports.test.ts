@@ -216,8 +216,9 @@ describe("the width each device is offered at", () => {
   });
 
   it("agrees with the width the editor's canvas previews each device at", () => {
-    // Restated here for the server; held to the canvas's own answers so the
-    // preview and the canvas never show one device at two widths.
+    // Both read the engine's rule, each from its own view of the site's
+    // sizes (the compiler's contexts here, the switcher's tiers there): held
+    // to the same answers so the two never show one device at two widths.
     const sets = [
       BUILT_IN_BREAKPOINTS,
       set([
