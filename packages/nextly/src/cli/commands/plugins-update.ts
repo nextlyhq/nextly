@@ -38,6 +38,7 @@
  * nextly plugins update --all
  * ```
  */
+import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -57,6 +58,7 @@ import {
 } from "../../plugins/catalogue/catalogue";
 import { resolvePluginName } from "../../plugins/catalogue/resolve";
 import { pluginTierOf } from "../../plugins/catalogue/tier";
+import { getCoreVersion } from "../../plugins/core-version";
 import {
   pluginFitsSite,
   type PluginSiteFacts,
@@ -66,6 +68,7 @@ import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
 import type { CommandContext } from "../context";
 import { projectPath } from "../dry-run";
 import { exitWithError } from "../errors";
+import type { CliErrorCode } from "../errors";
 import {
   pluginAddOnSite,
   pluginConfigNotEditable,
@@ -79,8 +82,10 @@ import {
   updateTargetUnclear,
 } from "../errors/areas/plugins";
 import { CliError } from "../errors/cli-error";
+import type { OutputMode } from "../render/output-mode";
 import { runRendered } from "../render/run-rendered";
 import { exitRun } from "../usage-data/exit";
+import { environmentDialect } from "../utils/adapter";
 import { clearConfigCache, findNextlyConfig } from "../utils/config-loader";
 import { answered } from "../utils/prompt-cancelled";
 
@@ -93,7 +98,6 @@ import {
   projectSite,
   repeatedFlags,
   shellWord,
-  siteFactsOf,
   type AddSources,
   type Planned,
   type Registered,
@@ -102,7 +106,10 @@ import {
 import { nameOf } from "./generate-widget/bindings";
 import { readProgram } from "./generate-widget/config-edit";
 import { ApplyStopped, type StepDone } from "./plugins-add/apply";
-import { newerFittingVersion } from "./plugins-add/fit-check";
+import {
+  isNextlyPluginManifest,
+  newerFittingVersion,
+} from "./plugins-add/fit-check";
 import {
   findInstalledPackage,
   type PackageManifest,
@@ -720,7 +727,7 @@ async function planUpdate(
   const added = await addedPackage(cwd, target.package);
   if (added === undefined) throw pluginNotAdded(target.package);
   const site = await projectSite(
-    await (sources.site ?? (() => siteFactsOf(cwd, options)))(),
+    await (sources.site ?? (() => installedSiteFacts(cwd)))(),
     cwd,
     []
   );
@@ -918,32 +925,57 @@ async function updateOne(
   return outcome;
 }
 
-/** Every plugin the project has added, by package, in the order the config registers them. */
-async function addedPlugins(
-  cwd: string,
-  options: ResolvedUpdateOptions,
-  sources: UpdateSources
-): Promise<UpdateTarget[]> {
-  const site =
-    sources.site === undefined
-      ? await siteFactsOf(cwd, options)
-      : await sources.site();
-  const targets: UpdateTarget[] = [];
-  for (const name of Object.keys(site.plugins)) {
-    if ((await addedPackage(cwd, name)) !== undefined) {
-      targets.push({ package: name });
+/**
+ * The site as the update reads it: this Nextly, the database the environment
+ * names, and each Nextly plugin the project's package.json lists, at the
+ * version installed. Read from package files alone, never by loading the
+ * config: a process keeps the code of a plugin it has loaded, so a plugin
+ * loaded before its newer version is installed would stay the older one for
+ * every step after the install, its migrations included.
+ */
+async function installedSiteFacts(cwd: string): Promise<PluginSiteFacts> {
+  const manifest = await readFile(join(cwd, "package.json"), "utf8")
+    .then(text => JSON.parse(text) as Record<string, unknown>)
+    .catch((): Record<string, unknown> => ({}));
+  const names = ["dependencies", "devDependencies"].flatMap(field => {
+    const deps = manifest[field];
+    return typeof deps === "object" && deps !== null ? Object.keys(deps) : [];
+  });
+  const plugins: Record<string, string> = {};
+  for (const name of names) {
+    const installed = await findInstalledPackage(cwd, name);
+    const version = installed?.manifest.version;
+    if (
+      installed !== undefined &&
+      typeof version === "string" &&
+      isNextlyPluginManifest(installed.manifest)
+    ) {
+      plugins[name] = version;
     }
   }
-  return targets;
+  const named = environmentDialect(process.env);
+  return {
+    nextlyVersion: getCoreVersion(),
+    database: "dialect" in named ? named.dialect : undefined,
+    plugins,
+  };
+}
+
+/** The lines a run prints as text, and none under `--json`. */
+function printerFor(options: ResolvedUpdateOptions) {
+  return (lines: string[]) => {
+    if (options.json !== true && lines.length > 0) {
+      process.stdout.write(`${lines.join("\n")}\n`);
+    }
+  };
 }
 
 /**
- * Runs `nextly plugins update <given>`, or every added plugin's with `--all`:
- * refuses a saved site, then updates each in turn, stopping at the first
- * that fails or is refused.
+ * Runs `nextly plugins update <given>`: refuses a saved site, then plans the
+ * plugin's update and, once approved, applies it.
  */
 export async function runUpdate(
-  given: string | undefined,
+  given: string,
   options: ResolvedUpdateOptions,
   context: CommandContext,
   sources: UpdateSources = {}
@@ -953,40 +985,161 @@ export async function runUpdate(
   if (options.site !== undefined) throw pluginAddOnSite(options.site, "update");
   if (options.json === true) setNonInteractive(true);
   context.logger.header("Update a plugin");
-  const print = (lines: string[]) => {
-    if (options.json !== true && lines.length > 0) {
-      process.stdout.write(`${lines.join("\n")}\n`);
-    }
+  const outcome = await updateOne(
+    targetOf(given),
+    cwd,
+    options,
+    context,
+    sources,
+    printerFor(options)
+  );
+  return {
+    result: { plugins: [outcome.entry] },
+    exitCode: outcome.exitCode,
+    ...(outcome.error === undefined ? {} : { error: outcome.error }),
   };
-  const targets =
-    options.all === true
-      ? await addedPlugins(cwd, options, sources)
-      : given === undefined
-        ? []
-        : [targetOf(given)];
-  const plugins: PluginUpdateEntry[] = [];
-  for (const target of targets) {
-    const outcome = await updateOne(
-      target,
-      cwd,
-      options,
-      context,
-      sources,
-      print
-    );
-    plugins.push(outcome.entry);
-    if (outcome.exitCode !== 0) {
-      return {
-        result: { plugins },
-        exitCode: outcome.exitCode,
-        error: outcome.error,
-      };
-    }
+}
+
+/** Updates one plugin by its package name, as `runUpdateAll` asks for each. */
+export type UpdateOneRun = (name: string) => Promise<UpdateOutcome>;
+
+/**
+ * Runs `nextly plugins update --all`: refuses a saved site, then updates each
+ * plugin the project has added through `runOne`, in turn, stopping at the
+ * first that fails or is refused.
+ */
+export async function runUpdateAll(
+  options: ResolvedUpdateOptions,
+  context: CommandContext,
+  runOne: UpdateOneRun,
+  sources: Pick<UpdateSources, "site"> = {}
+): Promise<UpdateOutcome> {
+  const cwd = resolve(options.cwd ?? process.cwd());
+  if (options.site !== undefined) throw pluginAddOnSite(options.site, "update");
+  const site = await (sources.site ?? (() => installedSiteFacts(cwd)))();
+  const names = Object.keys(site.plugins);
+  if (names.length === 0) {
+    context.logger.header("Update a plugin");
+    printerFor(options)([
+      "This project has added no plugins. Nothing was changed.",
+    ]);
   }
-  if (options.all === true && targets.length === 0) {
-    print(["This project has added no plugins. Nothing was changed."]);
+  const plugins: PluginUpdateEntry[] = [];
+  for (const name of names) {
+    const outcome = await runOne(name);
+    plugins.push(...outcome.result.plugins);
+    if (outcome.exitCode !== 0) {
+      return { ...outcome, result: { plugins } };
+    }
   }
   return { result: { plugins }, exitCode: 0 };
+}
+
+/** A problem as a `--json` document carries it. */
+interface DocumentProblem {
+  code: string;
+  message: string;
+  cause: string | null;
+  next: string | null;
+}
+
+/**
+ * Updates each plugin of `--all` in a process of its own, as `nextly plugins
+ * update <name>` with the same flags: a plugin whose code one update loaded
+ * stays that code for the rest of its process, so the next plugin's update
+ * starts where nothing is loaded yet. As text the run shares the terminal,
+ * its question included; under `--json` its document is read back for its
+ * entries and its error.
+ */
+function updateInItsOwnProcess(
+  options: ResolvedUpdateOptions,
+  mode: OutputMode
+): UpdateOneRun {
+  const cwd = resolve(options.cwd ?? process.cwd());
+  const flags = [
+    "--cwd",
+    cwd,
+    ...(options.config === undefined
+      ? []
+      : ["--config", resolve(cwd, options.config)]),
+    ...(options.option ?? []).flatMap(value => ["--option", value]),
+    ...(options.yes === true ? ["--yes"] : []),
+    ...(options.plan === true ? ["--plan"] : []),
+    ...(options.dryRun === true ? ["--dry-run"] : []),
+    ...(options.quiet === true ? ["--quiet"] : []),
+    ...(mode === "json" ? ["--json"] : []),
+  ];
+  return name =>
+    new Promise((done, failed) => {
+      const child = spawn(
+        process.execPath,
+        [
+          ...process.execArgv,
+          process.argv[1] ?? "",
+          "plugins",
+          "update",
+          name,
+          ...flags,
+        ],
+        {
+          stdio: mode === "json" ? ["ignore", "pipe", "inherit"] : "inherit",
+        }
+      );
+      let output = "";
+      child.stdout?.on("data", chunk => (output += String(chunk)));
+      child.on("error", failed);
+      child.on("close", code => {
+        const exitCode = code ?? 1;
+        if (mode !== "json") {
+          done({ result: { plugins: [] }, exitCode });
+          return;
+        }
+        try {
+          const document = JSON.parse(output) as {
+            result: PluginUpdateResult | null;
+            errors: DocumentProblem[];
+          };
+          const [problem] = document.errors;
+          done({
+            result: document.result ?? { plugins: [] },
+            exitCode,
+            ...(problem === undefined
+              ? {}
+              : {
+                  error: new CliError(problem.code as CliErrorCode, {
+                    what: problem.message,
+                    why: problem.cause ?? "",
+                    next: problem.next ?? "",
+                  }),
+                }),
+          });
+        } catch (error) {
+          // A run that wrote no document ended before it could say why.
+          failed(
+            NextlyError.internal({
+              logContext: {
+                what: "plugins update --all",
+                plugin: name,
+                exitCode,
+                reason: error instanceof Error ? error.message : String(error),
+              },
+            })
+          );
+        }
+      });
+    });
+}
+
+/** Runs the command as asked: one plugin in this process, or each of `--all` in its own. */
+function runAsked(
+  name: string | undefined,
+  options: ResolvedUpdateOptions,
+  context: CommandContext,
+  mode: OutputMode
+): Promise<UpdateOutcome> {
+  return name === undefined
+    ? runUpdateAll(options, context, updateInItsOwnProcess(options, mode))
+    : runUpdate(name, options, context);
 }
 
 /** The action of `nextly plugins update`, loaded when it runs. */
@@ -996,20 +1149,24 @@ export async function updateAction(
   cmd: Command
 ) {
   const { context, mode, resolved } = actionOptions(cmdOptions, cmd);
-
   if ((name === undefined) === (resolved.all !== true)) {
     exitWithError(context.logger, updateTargetUnclear(name), 2);
   }
   if (mode === "text") {
     let outcome: UpdateOutcome | undefined;
     try {
-      outcome = await runUpdate(name, resolved, context);
+      outcome = await runAsked(name, resolved, context, mode);
     } catch (error) {
       exitWithError(context.logger, error, updateExitCodeOf(error));
     }
     // A run stopped part-way has said so and put its files back; it ends as
-    // interrupted. Any other error is printed in the CLI's shape.
-    if (outcome?.error !== undefined && outcome.exitCode !== 130) {
+    // interrupted. Any other error is printed in the CLI's shape, but not
+    // twice: an update run in its own process printed its own.
+    if (
+      outcome?.error !== undefined &&
+      outcome.exitCode !== 130 &&
+      name !== undefined
+    ) {
       exitWithError(
         context.logger,
         outcome.error,
@@ -1027,10 +1184,11 @@ export async function updateAction(
     mode,
     run: async () => {
       try {
-        const { result, exitCode, error } = await runUpdate(
+        const { result, exitCode, error } = await runAsked(
           name,
           resolved,
-          context
+          context,
+          mode
         );
         return {
           exitCode,

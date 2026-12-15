@@ -30,6 +30,7 @@ import {
 import {
   movedImport,
   runUpdate,
+  runUpdateAll,
   type PluginUpdateEntry,
   type UpdateCommandOptions,
 } from "./plugins-update";
@@ -199,7 +200,7 @@ const site =
 
 /** Runs the update of `given` with `options`, against the fixture registry and `plugins` registered. */
 function update(
-  given: string | undefined,
+  given: string,
   options: UpdateCommandOptions,
   plugins: Record<string, string> = { "@acme/notes": "1.0.0" },
   extra: { catalogue?: typeof GRADUATED } = {}
@@ -452,5 +453,96 @@ describe("what changes between two declarations", () => {
       added: [],
       removed: ["calls api.notes.example"],
     });
+  });
+});
+
+describe("--all", () => {
+  it("updates each added plugin in turn through its own run, and stops at the first that fails", async () => {
+    const asked: string[] = [];
+    const outcome = await runUpdateAll(
+      { cwd },
+      createContext({ noColor: true, quiet: true }),
+      async name => {
+        asked.push(name);
+        return name === "@acme/b"
+          ? {
+              result: {
+                plugins: [
+                  {
+                    package: name,
+                    outcome: "up-to-date",
+                    version: "1.0.0",
+                    newer: null,
+                  },
+                ],
+              },
+              exitCode: 2,
+              error: new CliError("PLUGIN_NOT_ADDED", {
+                what: "x",
+                why: "y",
+                next: "z",
+              }),
+            }
+          : {
+              result: {
+                plugins: [
+                  {
+                    package: name,
+                    outcome: "up-to-date",
+                    version: "1.0.0",
+                    newer: null,
+                  },
+                ],
+              },
+              exitCode: 0,
+            };
+      },
+      {
+        site: site({
+          "@acme/a": "1.0.0",
+          "@acme/b": "1.0.0",
+          "@acme/c": "1.0.0",
+        }),
+      }
+    );
+    expect(asked).toEqual(["@acme/a", "@acme/b"]);
+    expect(outcome.exitCode).toBe(2);
+    expect(outcome.error?.code).toBe("PLUGIN_NOT_ADDED");
+    expect(outcome.result.plugins.map(each => each.package)).toEqual([
+      "@acme/a",
+      "@acme/b",
+    ]);
+  });
+
+  it("refuses --site before it runs any update", async () => {
+    const asked: string[] = [];
+    await expect(
+      runUpdateAll(
+        { cwd, site: "production" },
+        createContext({ noColor: true, quiet: true }),
+        async name => {
+          asked.push(name);
+          return { result: { plugins: [] }, exitCode: 0 };
+        },
+        { site: site({ "@acme/a": "1.0.0" }) }
+      )
+    ).rejects.toMatchObject({ code: "PLUGIN_ADD_ON_SITE" });
+    expect(asked).toEqual([]);
+  });
+
+  it("reads the plugins from the project's packages, never by loading its config", async () => {
+    await project(V1);
+    const asked: string[] = [];
+    await runUpdateAll(
+      { cwd },
+      createContext({ noColor: true, quiet: true }),
+      async name => {
+        asked.push(name);
+        return { result: { plugins: [] }, exitCode: 0 };
+      }
+    );
+    // The config imports nextly/config, which this folder does not have:
+    // loading it would have failed the run.
+    expect(asked).toEqual(["@acme/notes"]);
   });
 });
