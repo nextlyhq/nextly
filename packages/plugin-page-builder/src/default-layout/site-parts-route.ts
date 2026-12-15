@@ -49,6 +49,8 @@ import {
   type SitePartOption,
   type SitePartsRead,
 } from "../library-contract";
+import { DEFAULT_COMPONENT_STORE, type ComponentStore } from "../library-route";
+import { hostStoreOf, storeIsOwn } from "../plugin-definition/options";
 import { MANAGE_SITE_PERMISSION } from "../site-settings";
 
 import { SITE_PART_FIELDS } from "./part-fields";
@@ -88,23 +90,19 @@ interface PartsSlugs extends DefaultLayoutSlugs {
 }
 
 /**
- * Where component definitions are kept, as the plugin was told
- * (`componentReadiness.collection`): a host's own store, or, where none is
- * named, the plugin's Components. The defaults name components of that
- * store, as the page route and the builder read them.
+ * The resolved slugs. The defaults name components of the store the plugin
+ * was told (`componentReadiness.collection`), as the page route and the
+ * builder read them: a host's own store, or the plugin's Components, under
+ * the host's rename.
  */
-export interface SitePartsStore {
-  readonly collection?: string;
-}
-
 function slugsOf(
   ctx: SitePartsRouteContext,
-  store: SitePartsStore
+  store: ComponentStore
 ): PartsSlugs {
   return {
     layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
     components:
-      store.collection ??
+      hostStoreOf(store) ??
       ctx.self.collections[COMPONENTS_SLUG] ??
       COMPONENTS_SLUG,
     settings:
@@ -231,7 +229,7 @@ async function partOptions(
 export async function readSiteParts(
   ctx: SitePartsRouteContext,
   nextly: SitePartsDirectApi,
-  store: SitePartsStore = {}
+  store: ComponentStore = DEFAULT_COMPONENT_STORE
 ): Promise<SitePartsRead> {
   const slugs = slugsOf(ctx, store);
   const settings = await readLayoutSettings(nextly, slugs);
@@ -239,12 +237,7 @@ export async function readSiteParts(
   const footer = storedChoice(settings, "footer");
   const [headerOptions, footerOptions] = await Promise.all(
     PAGE_PARTS.map(part =>
-      partOptions(
-        nextly,
-        slugs.components,
-        part,
-        store.collection === undefined
-      )
+      partOptions(nextly, slugs.components, part, storeIsOwn(store))
     )
   );
   const chosen = [header, footer].flatMap(choice =>
@@ -355,7 +348,7 @@ export async function saveSiteParts(
   req: Request,
   ctx: SitePartsRouteContext,
   nextly: SitePartsDirectApi,
-  store: SitePartsStore = {}
+  store: ComponentStore = DEFAULT_COMPONENT_STORE
 ): Promise<Response> {
   const slugs = slugsOf(ctx, store);
   // Preconditions first: nothing below runs for a caller who may not put a
@@ -476,7 +469,9 @@ async function requireComponentPublisher(
 }
 
 /** The two routes, under the site permission, over the component store. */
-export function sitePartsRoutes(store: SitePartsStore = {}): [
+export function sitePartsRoutes(
+  store: ComponentStore = DEFAULT_COMPONENT_STORE
+): [
   {
     method: "GET";
     path: string;

@@ -128,6 +128,18 @@ describe("reading the site's header and footer", () => {
   });
 });
 
+describe("a store named as the plugin's own Components", () => {
+  it("still offers only the components marked for each part", async () => {
+    const { nextly } = site(HEADERS);
+    const read = await readSiteParts(CTX, nextly, {
+      collection: "components",
+      field: "content",
+    });
+    expect(read.options.header.map(option => option.id)).toEqual(["h1", "h2"]);
+    expect(read.options.footer.map(option => option.id)).toEqual(["f1"]);
+  });
+});
+
 describe("a host that keeps its components in a store of its own", () => {
   /** A Direct API over two collections, recording which each read asks. */
   function twoStores() {
@@ -168,7 +180,7 @@ describe("a host that keeps its components in a store of its own", () => {
 
   it("offers and saves the host's components, not the plugin's own", async () => {
     const { nextly, asked, stored } = twoStores();
-    const store = { collection: "site-blocks" };
+    const store = { collection: "site-blocks", field: "content" };
     const read = await readSiteParts(CTX, nextly, store);
     expect(read.options.header.map(option => option.id)).toEqual(["b1", "b2"]);
     await saveSiteParts(
