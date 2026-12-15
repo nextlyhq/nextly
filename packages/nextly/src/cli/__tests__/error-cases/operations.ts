@@ -22,12 +22,47 @@ import {
   operationStoppedAtChangedTarget,
 } from "../../errors/areas/operations";
 
+import { approvalAnswerOf } from "../../../domains/agent-access/policy/approval-answer";
 import {
-  doorLevelRefusal,
-  personOnlyRefusal,
-} from "../../../domains/command-door/door-level";
+  decide,
+  type PolicyCaller,
+  type PolicyInput,
+} from "../../../domains/agent-access/policy/policy";
+import { personOnlyRefusal } from "../../../domains/command-door/door-level";
 
 import type { ErrorCases } from "./types";
+
+/**
+ * The refusal the approval policy answers `input` with, as a door hands it to the run path, for
+ * a run of `nextly media orphans`.
+ */
+function policyRefusal(input: Partial<PolicyInput>): unknown {
+  const question: PolicyInput = {
+    operation: {
+      id: "media.orphans",
+      level: "change",
+      effects: {
+        destroys: false,
+        idempotent: true,
+        outside: false,
+        spendsAi: false,
+      },
+    },
+    plan: null,
+    caller: "agent-pass",
+    door: "site",
+    environment: "production",
+    aiAccess: "full",
+    locked: false,
+    ...input,
+  };
+  const answer = approvalAnswerOf(decide(question), {
+    command: ["media", "orphans"],
+    level: question.operation.level,
+    setting: question.locked ? "off" : question.aiAccess,
+  });
+  return answer.kind === "refuse" ? answer.error : answer;
+}
 
 export const OPERATION_CASES = {
   OPERATION_DOOR_REFUSED: () =>
@@ -36,11 +71,20 @@ export const OPERATION_CASES = {
   APPROVALS_NOT_AVAILABLE: () =>
     approvalsNotAvailable(["media", "orphans"], "critical", "site"),
   // As the command door's approval rules refuse an agent pass's change at Read only.
-  AI_ACCESS_LEVEL_EXCEEDED: () =>
-    doorLevelRefusal("agent-pass", "read-only", {
-      command: ["media", "orphans"],
-      level: "change",
-    }),
+  AI_ACCESS_LEVEL_EXCEEDED: () => policyRefusal({ aiAccess: "read-only" }),
+  // As the approval policy refuses an agent pass through the command door at Off.
+  RUN_REFUSED_AI_ACCESS_OFF: () => policyRefusal({ aiAccess: "off" }),
+  // As the approval policy refuses a change of 40 items on the live site, with no safety copy.
+  SAFETY_COPY_NOT_AVAILABLE: () =>
+    policyRefusal({ caller: "api-key", plan: { items: 40 } }),
+  // As the approval policy refuses an agent pass asked about on this machine's own door.
+  CALLER_NOT_ON_DOOR: () => policyRefusal({ door: "local" }),
+  // As the approval policy refuses the command line on this machine asked about a live site.
+  NOT_A_LOCAL_DATABASE: () =>
+    policyRefusal({ caller: "local-cli", door: "local" }),
+  // As the approval policy refuses a caller of a kind it does not know.
+  UNKNOWN_CALLER: () =>
+    policyRefusal({ caller: "robot" as unknown as PolicyCaller }),
   // As the command door's approval rules refuse an agent pass an act kept for a person.
   OPERATION_KEPT_FOR_PERSON: () =>
     personOnlyRefusal("agent-pass", {

@@ -123,7 +123,9 @@ export const contentUpdateLike = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
-  plan: () => Promise.resolve(UNCHANGED_PLAN),
+  // A draft write keeps the entry's earlier version, so it removes nothing
+  // for good, as the content update's plan will say.
+  plan: () => Promise.resolve({ ...UNCHANGED_PLAN, removesForGood: false }),
   run: () => Promise.resolve({ updated: 1 }),
 });
 

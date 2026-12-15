@@ -618,6 +618,33 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A run the approval policy refused before anything was changed, under the
+   * policy's own code (each one in `NEXTLY_ERROR_STATUS`, with its status):
+   * AI access Off, a caller through a door it never comes through, the
+   * command line's own machine asked about a database elsewhere, a caller of
+   * an unknown kind, or a run that needs a safety copy no version can take
+   * yet. The message is the policy's own sentence, which names no person,
+   * key or value.
+   *
+   * @experimental
+   */
+  static approvalPolicyRefusal(opts: {
+    code:
+      | "RUN_REFUSED_AI_ACCESS_OFF"
+      | "CALLER_NOT_ON_DOOR"
+      | "NOT_A_LOCAL_DATABASE"
+      | "UNKNOWN_CALLER"
+      | "SAFETY_COPY_NOT_AVAILABLE";
+    message: string;
+  }): NextlyError {
+    return new NextlyError({
+      code: opts.code,
+      publicMessage: opts.message,
+      logContext: { reason: "approval-policy-refusal" },
+    });
+  }
+
+  /**
    * An agent's run refused because it is above what the site's AI access
    * level lets agents run. The message names the level, what it lets agents
    * run, the run's own level and where the level is changed: the agent's
