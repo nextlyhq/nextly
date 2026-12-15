@@ -170,13 +170,17 @@ export function registerSetsRetirement(args: {
       throw setsGone(layouts);
     }
   });
-  ctx.hooks.on("beforeChange", pages, raw => {
-    const hook = raw as HookParts;
-    if (!retirement.carried || isCarryOver(hook.context)) return undefined;
-    const data = hook.data;
-    if (typeof data !== "object" || data === null) return undefined;
-    return withoutRetiredPageFields(data as Record<string, unknown>);
-  });
+  // Before validation, so the field's own checks never judge a set the
+  // write no longer stores.
+  for (const phase of ["beforeCreate", "beforeUpdate"] as const) {
+    ctx.hooks.on(phase, pages, raw => {
+      const hook = raw as HookParts;
+      if (!retirement.carried || isCarryOver(hook.context)) return undefined;
+      const data = hook.data;
+      if (typeof data !== "object" || data === null) return undefined;
+      return withoutRetiredPageFields(data as Record<string, unknown>);
+    });
+  }
   ctx.hooks.on("afterRead", pages, raw => {
     const hook = raw as HookParts;
     if (!retirement.carried || isCarryOver(hook.context)) return undefined;
