@@ -65,7 +65,7 @@ const TIME_COLUMNS = ["approvedAt", "deniedAt", "spentAt"] as const;
  * Drivers hand an integer back as a number, a bigint or a numeric string
  * depending on the dialect and its settings.
  */
-function storedNumber(value: unknown): number | null {
+export function storedNumber(value: unknown): number | null {
   if (typeof value === "number") return value;
   if (typeof value !== "bigint" && typeof value !== "string") return null;
   const read = Number(value);

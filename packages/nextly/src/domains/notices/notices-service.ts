@@ -662,6 +662,8 @@ export class NoticesService {
    * @returns how many items this call took away
    * @experimental
    */
+  // Reached through an area's own handle on the service (`domains/agent-access/approvals`).
+  // fallow-ignore-next-line unused-class-member
   async remove<TData>(input: {
     kind: NoticeKind<TData>;
     subjectId: string;

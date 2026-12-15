@@ -29,7 +29,7 @@ import {
 } from "./run-approved";
 
 /** The run kind's name, as its runs are recorded. */
-export const APPROVAL_RUN_KIND = "approvals.run";
+const APPROVAL_RUN_KIND = "approvals.run";
 
 type ApprovalRunInput = { requestId: string };
 type ApprovalRunPosition = { next: number };

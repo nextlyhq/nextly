@@ -241,6 +241,8 @@ export class ApprovalRequests {
    * The requests made through one sign-in and the passes made from it,
    * newest first.
    */
+  // Reached through the store a door is handed (`api/approvals/requester-routes`).
+  // fallow-ignore-next-line unused-class-member
   async listForFamily(
     familyId: string,
     limit = 50
@@ -385,6 +387,8 @@ export class ApprovalRequests {
    *
    * @experimental
    */
+  // Reached through the runner's dependencies (`./approval-run-kind`).
+  // fallow-ignore-next-line unused-class-member
   saveResults(
     row: ApprovalRequestRow,
     results: readonly ApprovalItemResult[]

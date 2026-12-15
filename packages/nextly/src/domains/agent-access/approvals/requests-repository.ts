@@ -19,6 +19,7 @@
  */
 import type { WhereClause } from "@nextlyhq/adapter-drizzle/types";
 
+import { storedNumber } from "../../../auth/cli-sign-in/database-store";
 import { APPROVAL_REQUESTS_TABLE } from "../../../schemas/approval-requests/table-name";
 import {
   APPROVAL_REQUEST_STATES,
@@ -88,18 +89,6 @@ export interface RequestMove {
 }
 
 const byId = (id: string) => ({ column: "id", op: "=", value: id }) as const;
-
-/**
- * A stored whole number (a time in milliseconds) as a number. Drivers hand
- * an integer back as a number, a bigint or a numeric string depending on the
- * dialect and its settings.
- */
-function storedNumber(value: unknown): number | null {
-  if (typeof value === "number") return value;
-  if (typeof value !== "bigint" && typeof value !== "string") return null;
-  const read = Number(value);
-  return Number.isFinite(read) ? read : null;
-}
 
 /** A stored JSON value: parsed where a driver hands text back. */
 function storedJson(value: unknown): unknown {

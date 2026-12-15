@@ -56,15 +56,6 @@ export function statesBefore(
 }
 
 /**
- * Whether a request in `state` is over: nothing moves it again.
- *
- * @experimental
- */
-export function isEndedState(state: ApprovalRequestState): boolean {
-  return REQUEST_MOVES[state].length === 0;
-}
-
-/**
  * Whether a request made at `createdAt` that still waits is over by its clock
  * at `now`: at its end and after, it reads as expired, written or not.
  *
