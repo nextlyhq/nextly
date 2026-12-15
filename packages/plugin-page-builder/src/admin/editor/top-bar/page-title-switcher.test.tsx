@@ -119,6 +119,29 @@ describe("the title switcher", () => {
     ).toBeTruthy();
   });
 
+  it('calls a page with an empty title "Untitled", here and in Recent', async () => {
+    visit(page("a", "  "));
+    render(
+      <PageTitleSwitcher
+        title=""
+        current={page("b", "")}
+        userId="u1"
+        unsavedWork={false}
+        onAllPages={() => {}}
+      />
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Untitled: switch page" })
+    );
+    const items = screen.getAllByRole("menuitem").map(item => item.textContent);
+    expect(items).toEqual([
+      "+ New page…",
+      "Untitled",
+      "Untitled",
+      "All pages…",
+    ]);
+  });
+
   it("offers the pages edited before this one, newest first, and opens one", async () => {
     visit(page("a", "Home"), page("b", "Pricing"));
     render(
