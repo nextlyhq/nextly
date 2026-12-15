@@ -334,52 +334,70 @@ export function pageBuilderContent(
         if (row[TEMPLATE_COLLECTION_FIELD] !== collection) return null;
         return drawnWith(row);
       },
-      readFor: async (collection, id, locale) => {
-        const key = entryDesignKey(collection, id);
-        const picked = await pickedBy(await nextly(), picks, key);
-        // The own design, the picked alternate and the collection's default
-        // in one read: the first two are found by unique fields and the
-        // alternate by its id, so at most one row answers each, even where
-        // the database compares text loosely, and three rows are all there
-        // are.
-        const { items } = await (
-          await nextly()
-        ).find({
-          collection: templates,
-          where: {
-            or: [
-              { [TEMPLATE_ENTRY_FIELD]: { equals: key } },
-              { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
-              ...(picked === null ? [] : [{ id: { equals: picked } }]),
-            ],
-          },
-          status: "published",
-          overrideAccess: false,
-          select: DESIGN_SELECT,
-          limit: 3,
-          depth: 0,
-          ...(locale === undefined ? {} : { locale }),
-        });
-        const rows = items as readonly Record<string, unknown>[];
-        // Compared again exactly, as `read` compares: the own design, then
-        // the pick where it names an alternate of this collection, then the
-        // default.
-        const row = await drawingDesign(
-          rows.find(found => found[TEMPLATE_ENTRY_FIELD] === key),
-          () =>
-            rows.find(
-              found =>
-                picked !== null &&
-                String(found.id) === picked &&
-                found[TEMPLATE_ALTERNATE_OF_FIELD] === collection
-            ),
-          () =>
-            rows.find(found => found[TEMPLATE_COLLECTION_FIELD] === collection)
-        );
-        return row === null ? null : drawnWith(row);
-      },
+      readFor: async (collection, id, locale) =>
+        readEntryDesign(
+          await nextly(),
+          { templates, picks },
+          { collection, id },
+          locale
+        ),
     },
   };
+}
+
+/**
+ * The design an entry is drawn with: its own published design, else the
+ * published alternate template it picked, else its collection's published
+ * default, each read as the public reads it, or null. The content route and
+ * the form receiver both draw an entry through this one read, so a form is
+ * found in the design its page shows.
+ */
+export async function readEntryDesign(
+  api: PageBuilderContentDirectApi,
+  stores: { readonly templates: string; readonly picks: string },
+  entry: { readonly collection: string; readonly id: string },
+  locale: string | undefined
+): Promise<PageBuilderContentTemplate | null> {
+  const { collection, id } = entry;
+  const key = entryDesignKey(collection, id);
+  const picked = await pickedBy(api, stores.picks, key);
+  // The own design, the picked alternate and the collection's default
+  // in one read: the first two are found by unique fields and the
+  // alternate by its id, so at most one row answers each, even where
+  // the database compares text loosely, and three rows are all there
+  // are.
+  const { items } = await api.find({
+    collection: stores.templates,
+    where: {
+      or: [
+        { [TEMPLATE_ENTRY_FIELD]: { equals: key } },
+        { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
+        ...(picked === null ? [] : [{ id: { equals: picked } }]),
+      ],
+    },
+    status: "published",
+    overrideAccess: false,
+    select: DESIGN_SELECT,
+    limit: 3,
+    depth: 0,
+    ...(locale === undefined ? {} : { locale }),
+  });
+  const rows = items as readonly Record<string, unknown>[];
+  // Compared again exactly, as `read` compares: the own design, then
+  // the pick where it names an alternate of this collection, then the
+  // default.
+  const row = await drawingDesign(
+    rows.find(found => found[TEMPLATE_ENTRY_FIELD] === key),
+    () =>
+      rows.find(
+        found =>
+          picked !== null &&
+          String(found.id) === picked &&
+          found[TEMPLATE_ALTERNATE_OF_FIELD] === collection
+      ),
+    () => rows.find(found => found[TEMPLATE_COLLECTION_FIELD] === collection)
+  );
+  return row === null ? null : drawnWith(row);
 }
 
 /**

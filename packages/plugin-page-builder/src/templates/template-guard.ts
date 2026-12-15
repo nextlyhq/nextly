@@ -553,6 +553,11 @@ export interface TemplateGuardSetup {
   readonly holderOf: TemplateHolderRead;
   /** A collection's templates, its default and its alternates, by name. */
   readonly templatesOf: CollectionTemplatesRead;
+  /**
+   * The title template `id`'s working draft holds, read as the system, or
+   * null where no working draft waits: what a publish puts live.
+   */
+  readonly workingDraftTitleOf: (id: string) => Promise<string | null>;
   /** The reads and writes an entry's pick is kept with. */
   readonly picks: PickServices<PluginCollectionTransaction>;
   /** Whether `collection` holds an entry `id`, in any state, read as the system. */
@@ -947,8 +952,8 @@ export function noDefaultMessage(collection: string): string {
 
 /**
  * Judge a collection's template's name against the collection's other
- * templates, where the write gives one (every create does, an update only
- * when it renames). An own design is named for its entry and is not judged.
+ * templates, where the write gives one (see {@link nameProblem}). An own
+ * design is named for its entry and is not judged.
  */
 async function judgeName(
   setup: TemplateGuardSetup,
@@ -956,35 +961,79 @@ async function judgeName(
   row: Record<string, unknown>,
   original: Record<string, unknown> | null
 ): Promise<void> {
-  const data = recordOf(context.data) ?? {};
-  if (original !== null && !Object.prototype.hasOwnProperty.call(data, "title"))
-    return;
-  if (
-    original !== null &&
-    nameKeyOf(original.title) === nameKeyOf(data.title)
-  ) {
-    return;
-  }
-  const collection =
-    typeof row[TEMPLATE_COLLECTION_FIELD] === "string" &&
-    row[TEMPLATE_COLLECTION_FIELD] !== ""
-      ? row[TEMPLATE_COLLECTION_FIELD]
-      : row[TEMPLATE_ALTERNATE_OF_FIELD];
-  if (typeof collection !== "string" || collection === "") return;
   // Inside a transaction the read would wait on the connection it holds
   // (see `skipsReads`): a template action asked the name before it opened
   // one, and a name, unlike a default, is not held by the database, so a
   // write made inside another's transaction is let through unasked rather
   // than refused.
   if (context.executor !== undefined) return;
+  const problem = await nameProblem(
+    setup,
+    row,
+    original,
+    recordOf(context.data) ?? {}
+  );
+  if (problem !== null) throw templateNameRefusal(problem);
+}
+
+/**
+ * Why the name `data` gives template `row` is refused, or null where it is
+ * free or the write gives none. Every create gives one; an update gives one
+ * when it renames, and a publish that sends no title gives its working
+ * draft's, since that is the name it puts live: a draft renamed under a name
+ * free at the time may meet a template given that name since.
+ */
+async function nameProblem(
+  setup: TemplateGuardSetup,
+  row: Record<string, unknown>,
+  original: Record<string, unknown> | null,
+  data: Record<string, unknown>
+): Promise<string | null> {
+  const collection = namedCollectionOf(row);
+  if (collection === null) return null;
   const self = typeof original?.id === "string" ? original.id : null;
-  const problem = sameNameProblem(
+  let given: unknown = row.title;
+  if (original !== null) {
+    given = Object.prototype.hasOwnProperty.call(data, "title")
+      ? data.title
+      : data.status === "published" && self !== null
+        ? await setup.workingDraftTitleOf(self)
+        : null;
+    if (given === null || nameKeyOf(given) === nameKeyOf(original.title)) {
+      return null;
+    }
+  }
+  return sameNameProblem(
     collection,
-    row.title,
+    given,
     await setup.templatesOf(collection),
     self
   );
-  if (problem !== null) throw templateNameRefusal(problem);
+}
+
+/**
+ * Why publishing template `row` would put live a name another of its
+ * collection's templates has, asked as the publish's guard asks it, or
+ * null. A template action asks it before its dry run's transaction, inside
+ * which the guard does not read.
+ */
+export function publishNameProblem(
+  setup: TemplateGuardSetup,
+  row: Record<string, unknown>
+): Promise<string | null> {
+  return nameProblem(setup, row, row, { status: "published" });
+}
+
+/** The collection a template is named among: its default's or its alternate's. */
+function namedCollectionOf(row: Record<string, unknown>): string | null {
+  for (const field of [
+    TEMPLATE_COLLECTION_FIELD,
+    TEMPLATE_ALTERNATE_OF_FIELD,
+  ]) {
+    const value = row[field];
+    if (typeof value === "string" && value !== "") return value;
+  }
+  return null;
 }
 
 /**

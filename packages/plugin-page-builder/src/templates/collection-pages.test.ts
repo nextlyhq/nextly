@@ -69,6 +69,7 @@ describe("the Design card and the Pages panel", () => {
       readCollection: async slug => records[slug] ?? null,
       holderOf: async () => null,
       templatesOf: async () => [],
+      workingDraftTitleOf: async () => null,
       picks: noPickServices(),
       entryExists: async () => true,
       holdEntry: async () => true,

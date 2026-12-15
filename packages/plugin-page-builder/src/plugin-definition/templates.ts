@@ -91,6 +91,28 @@ export function installTemplates(ctx: InitContext, def: Definition): string {
       ctx.services.ownCollections,
       templates
     ),
+    workingDraftTitleOf: async id => {
+      const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+      const nextly = (await getCachedNextly()) as unknown as {
+        findByID(args: Record<string, unknown>): Promise<unknown>;
+      };
+      // The working draft laid over the live row, as the system: a read of
+      // a template with none waiting answers the live row, unmarked.
+      const pending = await nextly.findByID({
+        collection: templates,
+        id,
+        draft: true,
+        overrideAccess: true,
+        depth: 0,
+      });
+      const row = pending as { _isWorkingDraft?: unknown; title?: unknown };
+      return typeof pending === "object" &&
+        pending !== null &&
+        row._isWorkingDraft === true &&
+        typeof row.title === "string"
+        ? row.title
+        : null;
+    },
     holdEntry: (tx, collection, id) =>
       ctx.services.collections.holdEntryInTransaction(tx, collection, id),
     // Read as the system and in any state: whether the entry exists is

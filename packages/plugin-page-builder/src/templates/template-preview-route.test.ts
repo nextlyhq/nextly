@@ -552,6 +552,7 @@ describe("the list route reads AS THE CALLER", () => {
         templatesCollection: "templates",
         holderOf: async () => null,
         templatesOf: async () => [],
+        workingDraftTitleOf: async () => null,
         picks: noPickServices(),
         // An own design's lookups and the address reads, which the
         // preview's list never makes.

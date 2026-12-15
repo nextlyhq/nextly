@@ -60,6 +60,7 @@ function guard(
     readCollection,
     holderOf: () => Promise.resolve(null),
     templatesOf: async () => [],
+    workingDraftTitleOf: async () => null,
     picks: noPickServices(),
     entryExists: () => Promise.resolve(true),
     holdEntry: () => Promise.resolve(true),

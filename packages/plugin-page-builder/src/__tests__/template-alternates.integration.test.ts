@@ -248,6 +248,48 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    it("refuses to publish a working draft renamed to a name another template was given since", async () => {
+      const t = await boot();
+      const { cookie } = await holding(t, DESIGNER);
+      await template(t, cookie, "default", "Jobs");
+      const plain = await template(t, cookie, "plain", "Jobs · Plain");
+      // A status-less save of the published alternate is held as its
+      // working draft, so the live name is still "Jobs · Plain".
+      await t.nextly.update({
+        collection: TEMPLATES_SLUG,
+        id: plain,
+        data: asOverwrite({ title: "Jobs · Featured" }),
+        overrideAccess: true,
+      });
+      expect((await templateRow(t, plain)).title).toBe("Jobs · Plain");
+      expect(
+        (
+          await act(cookie, {
+            kind: "create-template",
+            collection: "posts",
+            title: "Jobs · Featured",
+          })
+        ).status
+      ).toBe(200);
+
+      const message =
+        'The collection \\"posts\\" already has a template named \\"Jobs · Featured\\"';
+      const asked = await act(
+        cookie,
+        { kind: "publish-template", id: plain },
+        true
+      );
+      expect(asked.status).toBe(200);
+      expect(JSON.stringify(asked.body)).toContain(message);
+      const published = await act(cookie, {
+        kind: "publish-template",
+        id: plain,
+      });
+      expect(published.status).toBeGreaterThanOrEqual(400);
+      expect(JSON.stringify(published.body)).toContain(message);
+      expect((await templateRow(t, plain)).title).toBe("Jobs · Plain");
+    });
+
     it("holds one default per collection when two writes race for it", async () => {
       const t = await boot();
       const write = () =>

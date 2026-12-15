@@ -122,6 +122,7 @@ import {
 import {
   addressCollectionProblem,
   addressHolderProblem,
+  publishNameProblem,
   sameNameProblem,
   secondTemplateRefusal,
   templateCollectionProblem,
@@ -648,6 +649,12 @@ async function publishTemplate(
   const data = withVersionFrom({ status: "published" }, documentVersionOf(row));
   const collections = ctx.services.collections;
   if (dryRun) {
+    // The name the publish puts live, asked before the dry run's
+    // transaction, inside which the guard does not read it.
+    const taken = await publishNameProblem(guard, row);
+    if (taken !== null) {
+      return dryRunAnswer("publish-template", asked, [taken], by);
+    }
     // A collection's template, not an entry's own design: what its publish
     // reaches is read in the same transaction, after its write.
     const drawn = stringOf(row[TEMPLATE_COLLECTION_FIELD]);

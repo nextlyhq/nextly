@@ -361,6 +361,7 @@ describe("a collection a hook names after the guard", () => {
           : null,
       holderOf: async () => null,
       templatesOf: async () => [],
+      workingDraftTitleOf: async () => null,
       picks: noPickServices(),
       holdEntry: async () => true,
       entryExists: async () => true,

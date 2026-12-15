@@ -42,6 +42,7 @@ function setup(
     }),
     holderOf: async () => null,
     templatesOf: async () => [],
+    workingDraftTitleOf: async () => null,
     picks: noPickServices(),
     declaredAddresses: new Map([["posts", "/blog"]]),
     holdEntry: async () => true,

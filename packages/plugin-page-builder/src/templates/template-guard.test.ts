@@ -41,6 +41,7 @@ function setup(
     readCollection: async slug => (slug === "posts" ? POSTS : null),
     holderOf: async () => null,
     templatesOf: async () => [],
+    workingDraftTitleOf: async () => null,
     picks: noPickServices(),
     holdEntry: async () => true,
     entryExists: async (collection, id) =>
@@ -748,6 +749,50 @@ describe("an own design made a template", () => {
       })
     );
     expect(refused.code).toBe("VALIDATION_ERROR");
+  });
+});
+
+describe("publishing a template's working draft", () => {
+  const alternate = {
+    id: "a1",
+    title: "Jobs · Plain",
+    alternateOf: "posts",
+    collection: null,
+    entry: null,
+    status: "published",
+  };
+  const withRival = (draftTitle: string | null) =>
+    setup({
+      holderOf: async () => ({ id: "t1", title: "Jobs" }),
+      templatesOf: async () => [
+        { id: "t1", title: "Jobs", isDefault: true },
+        { id: "a2", title: "Jobs · Featured", isDefault: false },
+        { id: "a1", title: "Jobs · Plain", isDefault: false },
+      ],
+      workingDraftTitleOf: async () => draftTitle,
+    });
+
+  it("is refused where the draft renamed it to a name another template took since", async () => {
+    const refused = await refusalOf(() =>
+      guardWrite(withRival("jobs · featured"), {
+        operation: "update",
+        originalData: alternate,
+        data: { status: "published" },
+      })
+    );
+    expect(messagesOf(refused)).toEqual([
+      'The collection "posts" already has a template named "Jobs · Featured". Give this one another name.',
+    ]);
+  });
+
+  it("goes ahead where the draft keeps its name, renames it to a free one, or none waits", async () => {
+    for (const draftTitle of ["Jobs · Plain", "Jobs · Bright", null]) {
+      await guardWrite(withRival(draftTitle), {
+        operation: "update",
+        originalData: alternate,
+        data: { status: "published" },
+      });
+    }
   });
 });
 
