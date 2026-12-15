@@ -181,7 +181,10 @@ export async function readPagesSearch(
       ? mergeByCollection(hits, request.limit)
       : mergeByTitle(hits, request.limit);
   const items = await withStates(merged.items, sources, reads);
-  return { items, meta: mergedMeta(request, sources, hits, merged.taken) };
+  return {
+    items,
+    meta: mergedMeta(request, sources, hits, merged.taken, primary),
+  };
 }
 
 /**
@@ -696,7 +699,9 @@ function mergedMeta(
   request: PagesSearchRequest,
   sources: readonly PageCollection[],
   hits: readonly CollectionHits[],
-  taken: readonly number[]
+  taken: readonly number[],
+  /** The plugin's own Pages collection, marked among the collections. */
+  primary: string
 ): PagesSearchMeta {
   const at: Record<string, number> = {};
   let hasNext = false;
@@ -719,6 +724,7 @@ function mergedMeta(
         ...(source.pluralLabel === undefined
           ? {}
           : { pluralLabel: source.pluralLabel }),
+        ...(source.slug === primary ? { primary: true as const } : {}),
         total: read.total,
         hasNext: more,
       });

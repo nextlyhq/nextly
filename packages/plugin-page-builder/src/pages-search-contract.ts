@@ -206,6 +206,11 @@ export interface PagesSearchCollection {
   /** The collection's plural name, where it names one. */
   readonly pluralLabel?: string;
   /**
+   * Present on the plugin's own Pages collection, the one the builder's
+   * "New page" makes a page in; absent on every other.
+   */
+  readonly primary?: true;
+  /**
    * How many of its pages match that this caller may open: an UPPER BOUND,
    * exact once the search read the collection to its end, read as
    * `meta.total` is (see {@link PagesSearchResponse}).

@@ -683,7 +683,13 @@ describe("the merged answer", () => {
       nextBefore: expect.any(String),
       // Each collection's own count beside the total of both.
       collections: [
-        { slug: "pages", label: "Page", total: 4, hasNext: true },
+        {
+          slug: "pages",
+          label: "Page",
+          primary: true,
+          total: 4,
+          hasNext: true,
+        },
         { slug: "landing", label: "Landing page", total: 2, hasNext: false },
       ],
     });
@@ -1707,7 +1713,13 @@ describe("each page collection's own count", () => {
 
     // Two groups counted apart, never one count of 8 for both.
     expect(answer.meta.collections).toEqual([
-      { slug: "pages", label: "pages", total: 3, hasNext: false },
+      {
+        slug: "pages",
+        label: "pages",
+        primary: true,
+        total: 3,
+        hasNext: false,
+      },
       { slug: "posts", label: "posts", total: 5, hasNext: false },
     ]);
   });
@@ -1727,7 +1739,13 @@ describe("each page collection's own count", () => {
     // rows it took, goes on too, each still counted whole.
     expect(answer.items).toHaveLength(PAGES_SEARCH_LIMIT_MAX);
     expect(answer.meta.collections).toEqual([
-      { slug: "pages", label: "pages", total: 25, hasNext: true },
+      {
+        slug: "pages",
+        label: "pages",
+        primary: true,
+        total: 25,
+        hasNext: true,
+      },
       { slug: "posts", label: "posts", total: 5, hasNext: true },
     ]);
   });
@@ -1747,7 +1765,7 @@ describe("each page collection's own count", () => {
     const answer = await readPagesSearch(request(), reads);
 
     expect(answer.meta.collections).toEqual([
-      { slug: "pages", label: "Page", total: 0, hasNext: false },
+      { slug: "pages", label: "Page", primary: true, total: 0, hasNext: false },
       {
         slug: "posts",
         label: "Post",
@@ -1771,7 +1789,13 @@ describe("each page collection's own count", () => {
     const answer = await readPagesSearch(request(), reads);
 
     expect(answer.meta.collections).toEqual([
-      { slug: "pages", label: "pages", total: 1, hasNext: false },
+      {
+        slug: "pages",
+        label: "pages",
+        primary: true,
+        total: 1,
+        hasNext: false,
+      },
     ]);
     expect(answer.meta.total).toBe(1);
   });
@@ -1807,7 +1831,13 @@ describe("each page collection's own count", () => {
 
     expect(answer.items.map(item => item.id)).toEqual(["a"]);
     expect(answer.meta.collections).toEqual([
-      { slug: "pages", label: "pages", total: 1, hasNext: false },
+      {
+        slug: "pages",
+        label: "pages",
+        primary: true,
+        total: 1,
+        hasNext: false,
+      },
     ]);
   });
 
@@ -1945,7 +1975,7 @@ describe("a search that names no collection, as every caller before", () => {
       nextBefore: expect.any(String) as string,
     });
     expect(collections).toEqual([
-      { slug: "pages", label: "pages", total: 2, hasNext: true },
+      { slug: "pages", label: "pages", primary: true, total: 2, hasNext: true },
       { slug: "landing", label: "landing", total: 3, hasNext: true },
     ]);
   });
