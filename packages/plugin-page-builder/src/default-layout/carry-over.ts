@@ -121,7 +121,7 @@ export const SETS_CARRY_OVER_CONTEXT_KEY = "pageBuilder.setsCarryOver";
 
 /** Why each page changed, as its history keeps it. */
 export const CARRY_OVER_REASON =
-  "Header & footer sets were retired: this page now chooses its header and footer itself, drawing what it drew.";
+  "Headers and footers moved into components: this page now chooses its header and footer itself, drawing what it drew.";
 
 /** How many pages one listing read asks for. */
 const PAGE_SIZE = 100;
