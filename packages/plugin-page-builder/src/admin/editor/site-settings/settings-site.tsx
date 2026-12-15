@@ -118,7 +118,7 @@ function EditorPreferences({ children }: { children: ReactNode }): JSX.Element {
   return (
     <section
       aria-labelledby="settings-preferences-title"
-      className="nx-pb-page-settings__section mt-6 border-t border-border pt-4"
+      className="nx-pb-page-settings__section nx-pb-settings-preferences"
     >
       <h3 id="settings-preferences-title" className="nx-pb-setting__title">
         {EDITOR_PREFERENCES_TITLE}
