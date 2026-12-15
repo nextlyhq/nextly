@@ -39,7 +39,7 @@ import {
   type FormatAction,
   type FormatSelection,
   type FormatTarget,
-  type FormatWordStyles,
+  type FormatInlineStyles,
 } from "./format-bar-state";
 import { useWordColourForms } from "./word-colours";
 
@@ -464,7 +464,7 @@ describe("how an editor holds the site's colors on words", () => {
 
   it("is said to the passages opened on the canvas only while something says it", () => {
     const store = createFormatBarStore();
-    const formsOf = (): FormatWordStyles => ({
+    const formsOf = (): FormatInlineStyles => ({
       draw: style => style,
       store: style => style,
       keepPasted: () => "",

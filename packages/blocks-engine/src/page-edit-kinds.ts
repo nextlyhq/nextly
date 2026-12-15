@@ -53,9 +53,9 @@ import {
   type UnionShape,
 } from "./style/catalog-types";
 import { CSS_WIDE_KEYWORDS } from "./style/css-value-vocabulary";
+import { inlineStylesIn } from "./style/inline-styles-in";
 import { siteColourId, styleColours } from "./style/site-colour";
 import { styleUnionVariant } from "./style/validate-style-value";
-import { wordStylesIn } from "./style/word-styles-in";
 
 /** The kinds of change, in the order a refusal names them. */
 export const PAGE_EDIT_KINDS = [
@@ -305,7 +305,7 @@ function kindsAgainst(
  */
 function ownWordColours(values: unknown): Set<string> {
   const found = new Set<string>();
-  for (const style of wordStylesIn(values)) {
+  for (const style of inlineStylesIn(values)) {
     for (const { property, value } of styleColours(style)) {
       const colour = value.toLowerCase();
       if (siteColourId(value) !== undefined) continue;

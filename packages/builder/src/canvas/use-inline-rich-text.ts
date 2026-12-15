@@ -57,7 +57,7 @@ import {
   type FormatSession,
   type FormatStyleProperty,
   type FormatTurnInto,
-  type FormatWordStyles,
+  type FormatInlineStyles,
 } from "./format-bar-state";
 import { formatTurnInto } from "./format-turn-into";
 import {
@@ -339,7 +339,7 @@ interface AttachOptions {
   /** A whole passage's selection, told as it moves and changes. */
   readonly onSelection?: (state: FormatSelection) => void;
   /** How the words' own colours are stored, drawn and pasted. */
-  readonly styles?: FormatWordStyles;
+  readonly styles?: FormatInlineStyles;
 }
 
 /** The bar's verbs on a session, when the editor offers all of them. */

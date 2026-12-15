@@ -34,9 +34,9 @@ import { selectNodes } from "../select-nodes";
 import { contentWidthTokenOf } from "./content-width";
 import { customPropertiesReferenced } from "./css-value-check";
 import { MAX_TOKEN_NAME_LENGTH, MAX_TOKEN_PREFIX_LENGTH } from "./declarations";
+import { inlineStylesIn } from "./inline-styles-in";
 import { paddingPresetTokensOf } from "./padding-preset";
 import { siteColourIdsIn } from "./site-colour";
-import { wordStylesIn } from "./word-styles-in";
 
 /** Whether a value is a record a walk may descend into. */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -217,7 +217,7 @@ function addEach(into: Set<string>, from: Iterable<string>): void {
  */
 function wordVariablesIn(values: unknown): Set<string> {
   const found = new Set<string>();
-  for (const style of wordStylesIn(values))
+  for (const style of inlineStylesIn(values))
     addEach(found, siteColourIdsIn(style));
   return found;
 }

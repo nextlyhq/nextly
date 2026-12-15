@@ -2,7 +2,7 @@
  * The styles words hold in stored values: the one walk behind which site
  * colours words use and which colours of their own they take.
  *
- * @module style/word-styles-in
+ * @module style/inline-styles-in
  */
 import { isPlainRecord } from "../plain-record";
 import {
@@ -29,7 +29,7 @@ function* passageStyles(passage: RichTextValue): Generator<string> {
  * sets on a component. Only rich text is read. A plain string that happens to
  * spell a style is words an author typed, and draws as words.
  */
-export function* wordStylesIn(values: unknown): Generator<string> {
+export function* inlineStylesIn(values: unknown): Generator<string> {
   const stack: unknown[] = [values];
   while (stack.length > 0) {
     const value = stack.pop();

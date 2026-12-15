@@ -56,7 +56,7 @@ import { FORMAT_BAR_WORDS, WORD_COLOUR_BUTTONS } from "./format-actions";
 import {
   formatBar,
   type FormatStyleValue,
-  type FormatWordStyles,
+  type FormatInlineStyles,
   type WordColourAction,
 } from "./format-bar-state";
 import { useCanvasTokenModeAt } from "./prefers-dark";
@@ -318,7 +318,7 @@ function ColourRowView({
 }
 
 /** How words hold their colours, on a site that writes its own under `prefix`. */
-function formsUnder(prefix: string): FormatWordStyles {
+function formsUnder(prefix: string): FormatInlineStyles {
   return {
     draw: stored => drawSiteColours(stored, prefix),
     store: storeSiteColours,
@@ -338,7 +338,7 @@ function formsUnder(prefix: string): FormatWordStyles {
  * site's own sheet.
  */
 export function useWordColourForms(blockId: string | null): {
-  readonly forms: FormatWordStyles | undefined;
+  readonly forms: FormatInlineStyles | undefined;
   readonly properties: React.CSSProperties;
 } {
   const inputs = useCanvasInputs();

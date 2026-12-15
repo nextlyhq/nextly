@@ -165,7 +165,7 @@ export interface FormatSession {
  * canvas: what a stored style is drawn as, the stored form of what is drawn,
  * and what a paste keeps of one.
  */
-export interface FormatWordStyles {
+export interface FormatInlineStyles {
   readonly draw: (stored: string) => string;
   readonly store: (drawn: string) => string;
   readonly keepPasted: (stored: string) => string;
@@ -275,9 +275,9 @@ export interface FormatBarStore {
    * the site's styles are known, and read by the surface that opens a
    * passage, which is not.
    */
-  readonly wordForms: () => FormatWordStyles | undefined;
+  readonly wordForms: () => FormatInlineStyles | undefined;
   /** Say them, answering the way to take them back. */
-  readonly serveWordForms: (forms: FormatWordStyles) => () => void;
+  readonly serveWordForms: (forms: FormatInlineStyles) => () => void;
   /** Say whether the site lets words take a colour that is not its own. */
   readonly setCustomColours: (allowed: boolean) => void;
 }
@@ -286,7 +286,7 @@ export interface FormatBarStore {
 export function createFormatBarStore(): FormatBarStore {
   let snapshot = EMPTY;
   let focusHeld = false;
-  let wordForms: FormatWordStyles | undefined;
+  let wordForms: FormatInlineStyles | undefined;
   const listeners = new Set<() => void>();
   // How many surfaces draw the text controls, by the passage they draw for.
   const drawing = new Map<HTMLElement, number>();

@@ -21,7 +21,7 @@ import { Button } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { droppedNote } from "../../canvas/format-actions";
-import type { FormatWordStyles } from "../../canvas/format-bar-state";
+import type { FormatInlineStyles } from "../../canvas/format-bar-state";
 import { richTextChanged } from "../../canvas/inline-rich-text";
 import {
   useCustomWordColours,
@@ -110,7 +110,7 @@ function attachField(
   element: HTMLElement,
   value: unknown,
   mode: ParagraphMode | undefined,
-  styles: FormatWordStyles | undefined
+  styles: FormatInlineStyles | undefined
 ) {
   const options = styles === undefined ? mode : { ...mode, styles };
   return options === undefined

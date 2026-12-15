@@ -51,7 +51,7 @@ import {
   formatBar,
   type FormatSelection,
   type FormatStyleProperty,
-  type FormatWordStyles,
+  type FormatInlineStyles,
 } from "./format-bar-state";
 import { useInlineEditing } from "./use-inline-editing";
 import { useServeWordColours } from "./word-colours";
@@ -129,7 +129,7 @@ interface AttachedWith {
   readonly paragraph?: {
     readonly onSelection?: (state: FormatSelection) => void;
   };
-  readonly styles?: FormatWordStyles;
+  readonly styles?: FormatInlineStyles;
 }
 
 const runsOf = (value: unknown): Run[] =>
