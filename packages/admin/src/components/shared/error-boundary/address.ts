@@ -25,11 +25,16 @@ function subscribeToAddress(onChange: () => void): () => void {
   };
 }
 
-/** The path the browser is at, or nothing on the server. */
-export function useAddressPath(): string {
+/**
+ * The address the browser is at, path and query, or nothing on the server.
+ * The query counts: one screen draws different things by it (the field a
+ * document's view edits, `?field=`), and an error shown for one is not the
+ * other's.
+ */
+export function useAddress(): string {
   return useSyncExternalStore(
     subscribeToAddress,
-    () => window.location.pathname,
+    () => window.location.pathname + window.location.search,
     () => ""
   );
 }

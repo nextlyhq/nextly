@@ -95,4 +95,37 @@ describe("PluginComponentBoundary", () => {
     expect(screen.getByText("the next entry's view")).toBeInTheDocument();
     window.history.replaceState(null, "", "/");
   });
+
+  it("clears its failure when only the address's query moves (another field of the same entry)", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    window.history.replaceState(
+      null,
+      "",
+      "/admin/collections/pages/1/builder?field=content"
+    );
+    let broken = true;
+    const Flaky = (): React.JSX.Element => {
+      if (broken) throw new Error("plugin blew up");
+      return <div>the other field's view</div>;
+    };
+    render(
+      <PluginComponentBoundary componentPath="@p/x#Flaky">
+        <Flaky />
+      </PluginComponentBoundary>
+    );
+    expect(screen.getByText(/failed to load/i)).toBeInTheDocument();
+    broken = false;
+
+    act(() => {
+      window.history.pushState(
+        null,
+        "",
+        "/admin/collections/pages/1/builder?field=sidebar"
+      );
+      window.dispatchEvent(new CustomEvent("locationchange"));
+    });
+
+    expect(screen.getByText("the other field's view")).toBeInTheDocument();
+    window.history.replaceState(null, "", "/");
+  });
 });

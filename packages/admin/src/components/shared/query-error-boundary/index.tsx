@@ -8,7 +8,7 @@ import {
   ErrorBoundary,
   type ErrorBoundaryProps,
 } from "@admin/components/shared/error-boundary";
-import { useAddressPath } from "@admin/components/shared/error-boundary/address";
+import { useAddress } from "@admin/components/shared/error-boundary/address";
 
 /**
  * QueryErrorBoundary Component Props
@@ -165,7 +165,7 @@ export function QueryErrorBoundary({
   // drawn rather than the last one's error. A screen with a parameter (one
   // workflow, then another) is the same component, so its boundary is not
   // remounted on its own.
-  const pathname = useAddressPath();
+  const pathname = useAddress();
   return (
     <QueryErrorResetBoundary>
       {({ reset }) => (

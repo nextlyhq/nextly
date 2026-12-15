@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { useT } from "@admin/lib/i18n/I18nProvider";
 
 import { ErrorBoundary } from "../error-boundary";
-import { useAddressPath } from "../error-boundary/address";
+import { useAddress } from "../error-boundary/address";
 
 interface PluginComponentBoundaryProps {
   /** The component path being rendered (shown in the fallback for diagnosis). */
@@ -72,7 +72,7 @@ export function PluginComponentBoundary({
   fallback,
   onError,
 }: PluginComponentBoundaryProps): ReactNode {
-  const address = useAddressPath();
+  const address = useAddress();
   return (
     <ErrorBoundary
       {...(onError === undefined ? {} : { onError: () => onError() })}
