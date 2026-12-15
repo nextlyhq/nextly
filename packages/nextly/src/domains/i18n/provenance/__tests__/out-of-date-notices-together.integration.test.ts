@@ -225,6 +225,23 @@ async function told(): Promise<string[]> {
   return [...new Set(rows.map(row => row.userId))].sort();
 }
 
+/** The changed language each stored translation item names, in its stored snapshot. */
+async function sourcesTold(): Promise<string[]> {
+  const rows = await app().adapter.select<{ data: unknown }>(NOTICES_TABLE, {
+    columns: ["data"],
+    where: {
+      and: [{ column: "kind", op: "=", value: "i18n.translation-out-of-date" }],
+    },
+  });
+  return rows.map(row => {
+    const data: unknown =
+      typeof row.data === "string" ? JSON.parse(row.data) : row.data;
+    return typeof data === "object" && data !== null && "source" in data
+      ? String(data.source)
+      : "";
+  });
+}
+
 /** Counts each read of the changed languages' source values from here on. */
 function countSourceReads(): () => number {
   const select = vi.spyOn(app().adapter, "select");
@@ -328,7 +345,10 @@ describe.each(getConfiguredTestDialects())(
 
       it("leaves out a change whose savepoint rolled back, and keeps one whose savepoint committed", async () => {
         await page();
-        await settleTogether(() =>
+        // Where the dialect has no savepoints (MySQL), a nested part joins its transaction flat,
+        // and its failure dooms the whole: nothing of it commits, so nobody is told.
+        const savepoints = app().adapter.getCapabilities().supportsSavepoints;
+        const gathered = settleTogether(() =>
           app().adapter.transaction(async () => {
             await settle("en");
             await app()
@@ -339,8 +359,15 @@ describe.each(getConfiguredTestDialects())(
               .catch(() => undefined);
           })
         );
-        expect(await told()).toEqual(["tara"]);
-        expect(reads.records).toBe(1);
+        if (savepoints) {
+          await gathered;
+          expect(await told()).toEqual(["tara"]);
+          expect(reads.records).toBe(1);
+        } else {
+          await expect(gathered).rejects.toThrow("the French part is undone");
+          expect(await told()).toEqual([]);
+          expect(reads.records).toBe(0);
+        }
 
         await page();
         await settleTogether(() =>
@@ -408,6 +435,57 @@ describe.each(getConfiguredTestDialects())(
           })
         ).rejects.toBe(afterHook);
         expect(await told()).toEqual(["tara"]);
+      });
+
+      it("settles a change that joined in time but committed after the gathering settled, once it commits", async () => {
+        await page();
+        let later: Promise<void> | undefined;
+        await settleTogether(async () => {
+          await settle("en");
+          // Started by the change and not waited for: its transaction joins the gathering, then
+          // commits only after the gathering has settled.
+          later = app().adapter.transaction(async () => {
+            await settle("fr");
+            await new Promise(resolve => setTimeout(resolve, 50));
+          });
+          await new Promise(resolve => setTimeout(resolve, 5));
+        });
+        await later;
+        expect(await told()).toEqual(["finn", "tara"]);
+      });
+
+      it("names the changed language that is news to a translator, not one they were told of before", async () => {
+        await page();
+        // Tara's Urdu title is made from the English, her body from the French.
+        reads.given = [
+          {
+            locale: "ur",
+            fieldPath: "title",
+            sourceLocale: "en",
+            actorKind: "user",
+            actorId: "tara",
+          },
+          {
+            locale: "ur",
+            fieldPath: "body",
+            sourceLocale: "fr",
+            actorKind: "user",
+            actorId: "tara",
+          },
+        ];
+        // Told of the English first.
+        await settleTogether(async () => {
+          await settle("en");
+        });
+        expect(await sourcesTold()).toEqual(["en"]);
+
+        // Then both languages settle together: the English says nothing new to her, the French
+        // does, so her item names the French though the English comes first in the site's order.
+        await settleTogether(async () => {
+          await settle("en");
+          await settle("fr");
+        });
+        expect(await sourcesTold()).toEqual(["fr"]);
       });
 
       it("settles a change made after the gathering ended on its own", async () => {

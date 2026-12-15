@@ -79,11 +79,14 @@ interface PendingChange {
 /**
  * The changes one {@link settleTogether} gathers, in the order they were made, settled together
  * once they have committed. Closed once its settlement is queued: a change made after that, by
- * work the gathered change started and did not wait for, is settled on its own.
+ * work the gathered change started and did not wait for, is settled on its own. Settled once its
+ * pass has taken the changes confirmed by then: one that joined in time but commits later, in a
+ * transaction of work it did not wait for, is settled on its own once it commits.
  */
 interface Batch {
   changes: PendingChange[];
   closed: boolean;
+  settled: boolean;
 }
 
 /** The batch the calling flow's changes join, while a {@link settleTogether} is gathering them. */
@@ -110,13 +113,17 @@ export async function settleTranslationNoticesAfterCommit(
   if (!container.has("adapter")) return;
   const adapter = container.get<DrizzleAdapter>("adapter");
   const joined = openBatch();
-  const batch = joined ?? { changes: [], closed: false };
+  const batch = joined ?? { changes: [], closed: false, settled: false };
   const pending: PendingChange = { change, confirmed: false };
   batch.changes.push(pending);
   // Held to the commit of the part that made the change, and dropped by the adapter where that
-  // part or the transaction around it rolls back: the batch settles only what was kept.
-  await afterCommit(adapter, () => {
+  // part or the transaction around it rolls back: the batch settles only what was kept. A change
+  // that commits after its batch has settled is settled on its own, then.
+  await afterCommit(adapter, async () => {
     pending.confirmed = true;
+    if (batch.settled) {
+      await settleBatch({ changes: [pending], closed: true, settled: false });
+    }
   });
   if (joined === undefined) await settleOnceCommitted(adapter, batch);
 }
@@ -126,16 +133,17 @@ export async function settleTranslationNoticesAfterCommit(
  * ({@link settleTranslationNoticesAfterCommit}) are settled in one pass once it commits. A
  * `settleTogether` inside another joins the outer one, which settles them all.
  *
- * The pass is queued after `work` whatever its outcome, and settles only the changes that
- * committed: `work` may have committed before it failed (an after-hook that throws once its
- * transaction is done), and a change rolled back is never confirmed. Queuing it sends no statement
- * and never fails `work`: `work`'s own result or error reaches the caller unchanged.
+ * The pass follows `work` whatever its outcome, and settles only the changes that committed:
+ * `work` may have committed before it failed (an after-hook that throws once its transaction is
+ * done), and a change rolled back is never confirmed. Inside a transaction the pass is held to its
+ * commit and sends nothing now; outside one, it runs here, after `work`, before this returns. It
+ * never fails `work`: `work`'s own result or error reaches the caller unchanged.
  *
  * @experimental
  */
 export async function settleTogether<T>(work: () => Promise<T>): Promise<T> {
   if (openBatch() !== undefined) return work();
-  const batch: Batch = { changes: [], closed: false };
+  const batch: Batch = { changes: [], closed: false, settled: false };
   try {
     return await gathering.run(batch, work);
   } finally {
@@ -176,8 +184,12 @@ function logFailure(stage: string, error: unknown): void {
   });
 }
 
-/** The batch's committed changes, settled document by document. */
+/**
+ * The batch's committed changes, settled document by document. Marked settled as it takes them,
+ * so a change confirmed after this settles on its own.
+ */
 async function settleBatch(batch: Batch): Promise<void> {
+  batch.settled = true;
   const byDocument = new Map<string, TranslationChange[]>();
   for (const { change, confirmed } of batch.changes) {
     if (!confirmed) continue;
@@ -361,19 +373,34 @@ function translatorsByLanguage(
   const languages = new Set(siteLanguages());
   const behind: BehindByLanguage = new Map();
   for (const record of records) {
-    if (record.sourceLocale === null) continue;
-    if (!changed.has(record.sourceLocale)) continue;
-    if (record.locale === record.sourceLocale) continue;
-    if (!languages.has(record.locale)) continue;
-    if (record.actorKind !== "user" || record.actorId === null) continue;
+    const told = toldOf(record, changed, languages);
+    if (told === null) continue;
     const people =
       behind.get(record.locale) ?? new Map<string, Map<string, string>>();
-    const paths = people.get(record.actorId) ?? new Map<string, string>();
-    paths.set(record.fieldPath, record.sourceLocale);
-    people.set(record.actorId, paths);
+    const paths = people.get(told.userId) ?? new Map<string, string>();
+    paths.set(record.fieldPath, told.source);
+    people.set(told.userId, paths);
     behind.set(record.locale, people);
   }
   return behind;
+}
+
+/**
+ * Who a record tells, and of which changed language: the person who wrote a value of one of the
+ * site's languages, made from a changed language; null for any other record.
+ */
+function toldOf(
+  record: OutOfDateRecord,
+  changed: ReadonlySet<string>,
+  languages: ReadonlySet<string>
+): { userId: string; source: string } | null {
+  const source = record.sourceLocale;
+  if (source === null || !changed.has(source) || record.locale === source) {
+    return null;
+  }
+  if (!languages.has(record.locale)) return null;
+  if (record.actorKind !== "user" || record.actorId === null) return null;
+  return { userId: record.actorId, source };
 }
 
 /** One live value of a changed language: its fingerprint and when it was written. */
@@ -461,18 +488,20 @@ function announcementDigest(
 }
 
 /**
- * Whether `now` says anything the person's item did not: a value they are behind that it never
+ * The paths of `now` the person's item did not say: a value they are behind that it never
  * announced, or one that has changed since it did. Values brought up to date since drop out of
  * `now` and say nothing, nor does a value someone else's text is behind.
  */
-function announcesNews(
+function newsOf(
   now: Announcement,
   announced: Announcement | undefined
-): boolean {
-  if (announced === undefined) return true;
-  return Object.entries(now).some(
-    ([path, value]) =>
-      !Object.hasOwn(announced, path) || announced[path] !== value
+): string[] {
+  return Object.entries(now).flatMap(([path, value]) =>
+    announced === undefined ||
+    !Object.hasOwn(announced, path) ||
+    announced[path] !== value
+      ? [path]
+      : []
   );
 }
 
@@ -511,7 +540,10 @@ async function mayStillTranslate(
 interface ToTell {
   userId: string;
   announced: Announcement;
-  /** The changed language the item names: the first, in the site's order, of those they are behind. */
+  /**
+   * The changed language the item names: the first, in the site's order, of those whose values
+   * are news to them.
+   */
   source: string;
 }
 
@@ -533,8 +565,8 @@ async function peopleToTell(
 ): Promise<ToTell[]> {
   const now = [...people].map(([userId, paths]) => ({
     userId,
+    paths,
     announcement: announcementOf(sources, paths),
-    source: inSiteOrder(paths.values())[0],
   }));
   const items = await notices.recordedData(
     TRANSLATION_OUT_OF_DATE_NOTICE,
@@ -544,11 +576,18 @@ async function peopleToTell(
       occurrence: TRANSLATION_OUT_OF_DATE_OCCURRENCE,
     }))
   );
-  return now.flatMap(({ userId, announcement, source }, at): ToTell[] => {
+  return now.flatMap(({ userId, paths, announcement }, at): ToTell[] => {
     const announced = items[at]?.data?.announced;
-    return announcesNews(announcement, announced)
-      ? [{ userId, announced: { ...announced, ...announcement }, source }]
-      : [];
+    const news = newsOf(announcement, announced);
+    if (news.length === 0) return [];
+    return [
+      {
+        userId,
+        announced: { ...announced, ...announcement },
+        // Named by what is news to them: a value they were told of before names no change now.
+        source: inSiteOrder(news.map(path => paths.get(path) ?? ""))[0],
+      },
+    ];
   });
 }
 
@@ -568,19 +607,28 @@ async function changersOf(
     if (actor.type === "user") people.add(actor.id);
     if (actor.type === "apiKey") keys.add(actor.id);
   }
-  if (keys.size === 0) return people;
+  for (const owner of await keyOwnersOf(adapter, keys)) people.add(owner);
+  return people;
+}
+
+/** The owners of the API keys `keys`, by user id; none where they cannot be read. */
+async function keyOwnersOf(
+  adapter: DrizzleAdapter,
+  keys: ReadonlySet<string>
+): Promise<string[]> {
+  if (keys.size === 0) return [];
   try {
     const owners = await adapter.select<{ userId: unknown }>(API_KEYS_TABLE, {
       columns: ["userId"],
       where: { and: [{ column: "id", op: "IN", value: [...keys] }] },
     });
-    for (const { userId } of owners) {
-      if (typeof userId === "string" && userId !== "") people.add(userId);
-    }
+    return owners.flatMap(({ userId }) =>
+      typeof userId === "string" && userId !== "" ? [userId] : []
+    );
   } catch (error) {
     logFailure("key-owner", error);
+    return [];
   }
-  return people;
 }
 
 /**

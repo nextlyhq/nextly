@@ -1401,10 +1401,10 @@ function logSettleFailure(stage: string, error: unknown): void {
  * Settles the document's translation items once the change has committed. Loaded when first
  * asked: the access questions it asks reach the collection services, which import this module.
  *
- * Never fails the change it reports: it runs inside the change's transaction, so loading the
- * module, finding the adapter and queueing the work are all caught and logged here, and none of
- * them sends a statement of its own, which on PostgreSQL would leave the transaction aborted even
- * once caught.
+ * Never fails the change it reports: loading the module, finding the adapter and queueing the
+ * work are all caught and logged here. Inside the change's transaction none of them sends a
+ * statement, which on PostgreSQL would leave the transaction aborted even once caught; the work
+ * itself waits for the commit, and runs at once only where no transaction is open.
  */
 export async function settleAfterCommit(change: {
   document: Pick<ProvenanceWrite, "scopeKind" | "scopeSlug" | "entryId">;
