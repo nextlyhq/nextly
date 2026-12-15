@@ -316,11 +316,13 @@ export const KITCHEN_SINK_DOCUMENT: BlockDocument = {
               caption: "An image can carry a caption.",
             },
           },
+          // A named icon: version 2 stores whether an icon is decorative, and
+          // one with a label is read out, so it says so.
           {
             id: "ks-icon",
             type: "core/icon",
-            version: 1,
-            props: { icon: "lucide:star", label: "A star" },
+            version: 2,
+            props: { icon: "lucide:star", decorative: false, label: "A star" },
           },
           // A gallery admits only images, which is the asymmetry it documents:
           // `core/image` declares no parent, so an image is placeable anywhere.
@@ -459,7 +461,9 @@ export const KITCHEN_SINK_DOCUMENT: BlockDocument = {
           {
             id: "ks-form",
             type: "core/form",
-            version: 2,
+            // Version 3 sends each field under the name written into it, which
+            // every field below already has.
+            version: 3,
             props: {
               submitText: "Send",
               fields: [
