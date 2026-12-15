@@ -429,6 +429,26 @@ export function SizeValue(props: ValueFieldProps): React.JSX.Element {
  */
 type SizeMode = "fixed" | "fluid" | "custom";
 
+/**
+ * What the last Fixed size was made from, and the length it was given, so
+ * Fluid can bring it back while that length is unchanged (`SizeModes`).
+ */
+interface MadeFixed {
+  readonly fixed: string;
+  readonly from: string;
+  readonly mode: SizeMode;
+  readonly sizes: FluidSizes;
+}
+
+/**
+ * Where a size editor keeps its {@link MadeFixed}: its own by default, or a
+ * holder its parent keeps for longer, as a text style keeps one per device
+ * so looking at another device doesn't drop it.
+ */
+export interface MadeFixedHolder {
+  current: MadeFixed | undefined;
+}
+
 /** Which of the three a stored size is. */
 function sizeModeOf(value: string, sizes: FluidSizes | undefined): SizeMode {
   if (sizes !== undefined) return "fluid";
@@ -477,11 +497,14 @@ const SIZE_CHOICES = ["fixed", "fluid"] as const;
 export function SizeModes({
   heading,
   fluid,
+  remembered,
   ...field
 }: ValueFieldProps & {
   /** The words over the switch: "Size", or "Light" beside a dark value. */
   heading: string;
   fluid: FluidHook;
+  /** Where what Fixed replaced is kept; absent, the editor keeps its own. */
+  remembered?: MadeFixedHolder;
 }): React.JSX.Element {
   const headingId = React.useId();
   // The sentence saying what Fixed keeps, which its two buttons answer.
@@ -493,12 +516,10 @@ export function SizeModes({
   // A switch to Fixed waiting for "Keep": the stored value it was asked on,
   // so a value changed meanwhile drops the offer rather than overwriting it.
   const [asked, setAsked] = React.useState<string | undefined>(undefined);
-  // What the last Fixed size here was made from, and the length it was
-  // given, so Fluid can bring it back while that length is unchanged.
-  const madeFixed = React.useRef<
-    | { fixed: string; from: string; mode: SizeMode; sizes: FluidSizes }
-    | undefined
-  >(undefined);
+  // What the last Fixed size here was made from, so Fluid can bring it
+  // back: kept by the parent where it hands a holder, else here.
+  const own = React.useRef<MadeFixed | undefined>(undefined);
+  const madeFixed = remembered ?? own;
   const keeping =
     asked !== undefined && asked === field.value && mode !== "fixed"
       ? startingSizes(fluid, range)
