@@ -19,7 +19,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-let locale: { rtl: boolean; code?: string | null } | null = null;
+let locale: {
+  rtl: boolean;
+  code?: string | null;
+  documentLocalized?: boolean;
+} | null = null;
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useDocumentLocale: () => locale,
@@ -206,13 +210,25 @@ describe("the editor's site canvas", () => {
     );
   });
 
-  it("writes the page in the direction of the language being edited", () => {
-    locale = { rtl: true };
+  it("writes a translated page in the direction of the language being edited", () => {
+    locale = { rtl: true, documentLocalized: true };
     const { result, rerender } = renderHook(() => useSiteCanvas({}));
     expect(result.current.canvasDir).toBe("rtl");
-    locale = { rtl: false };
+    locale = { rtl: false, documentLocalized: true };
     rerender();
     expect(result.current.canvasDir).toBe("ltr");
+  });
+
+  it("names no direction for a page in no language of its own, so its own words decide", () => {
+    // An Urdu page in a collection that is not translated, on a site whose
+    // default language is English: the site's language is not the page's.
+    locale = { rtl: false, code: null, documentLocalized: false };
+    const { result, rerender } = renderHook(() => useSiteCanvas({}));
+    expect(result.current.canvasDir).toBeUndefined();
+    // And on a site with no languages at all.
+    locale = null;
+    rerender();
+    expect(result.current.canvasDir).toBeUndefined();
   });
 });
 
