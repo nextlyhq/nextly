@@ -12,7 +12,14 @@
  */
 import { apiErrorMessage, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { useCan } from "@nextlyhq/plugin-sdk/client";
-import { useCallback, useContext, useMemo } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import type { SiteStyleData } from "../../../site-style";
@@ -194,4 +201,67 @@ export function useDesignChanges(
     [refetch, history, reloadWhereNoEditor]
   );
   return { items, mayChange, settle, publish, discard };
+}
+
+/**
+ * Where a screen's opening read of the waiting changes stands: not asked,
+ * being made, made, or failed. Only a made read lets the changes be
+ * published or discarded, since a failed one leaves the earlier answer,
+ * which may lack the edit just saved.
+ */
+export type SettlePhase = "idle" | "settling" | "ready" | "failed";
+
+/** A screen's opening read of the waiting changes, and asking it again. */
+export interface SettleState {
+  readonly phase: SettlePhase;
+  /** Why the read failed, while it has. */
+  readonly problem: string | null;
+  /** Makes the read (again): held saves written, the site style read afresh. */
+  readonly start: () => void;
+  /** Forgets the read, as a list closing does. */
+  readonly reset: () => void;
+}
+
+/** What a failed opening read says. */
+export const SETTLE_FAILED =
+  "The design changes couldn't be read. Try again to see what waits.";
+
+/**
+ * The opening read the list and Settings' refused step both make before
+ * they act: the one place that decides whether their buttons may act. An
+ * answer for a read since replaced, or for a screen gone, changes nothing.
+ */
+export function useSettle(settle: DesignChanges["settle"]): SettleState {
+  const [phase, setPhase] = useState<SettlePhase>("idle");
+  const [problem, setProblem] = useState<string | null>(null);
+  const turn = useRef(0);
+  useEffect(
+    () => () => {
+      turn.current += 1;
+    },
+    []
+  );
+  const start = useCallback(() => {
+    const asked = ++turn.current;
+    setPhase("settling");
+    setProblem(null);
+    settle().then(
+      () => {
+        if (turn.current === asked) setPhase("ready");
+      },
+      () => {
+        if (turn.current !== asked) return;
+        // The read's own words name a transport fault; what the author
+        // needs is that nothing can act yet, and how to go on.
+        setProblem(SETTLE_FAILED);
+        setPhase("failed");
+      }
+    );
+  }, [settle]);
+  const reset = useCallback(() => {
+    turn.current += 1;
+    setPhase("idle");
+    setProblem(null);
+  }, []);
+  return { phase, problem, start, reset };
 }

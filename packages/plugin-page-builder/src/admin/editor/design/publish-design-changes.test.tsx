@@ -25,7 +25,11 @@ import {
   type EditorSiteStyle,
 } from "../../../site-style-drafts";
 
-import { designChangeItems, type DesignChanges } from "./design-changes";
+import {
+  designChangeItems,
+  SETTLE_FAILED,
+  type DesignChanges,
+} from "./design-changes";
 import {
   DESIGN_CHANGES_WORDS,
   PublishDesignChangesView,
@@ -252,18 +256,33 @@ describe("opening the list", () => {
     );
   });
 
-  it("says when the list could not be read, rather than offering an older one", async () => {
+  it("says when the list could not be read, acts on nothing, and reads again on Try again", async () => {
+    let fail = true;
     const changes = changesOf({
       settle: vi.fn(async () => {
-        throw new Error("The site style could not be read.");
+        if (fail) throw new Error("The site style could not be read.");
+        return [];
       }),
     });
     render(<PublishDesignChangesView changes={changes} />);
     fireEvent.click(
       screen.getByRole("button", { name: /Publish design changes/ })
     );
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "The site style could not be read."
-    );
+    expect((await screen.findByRole("alert")).textContent).toBe(SETTLE_FAILED);
+    // The earlier answer may lack the edit just saved: nothing acts on it.
+    const publish = screen.getByRole("button", {
+      name: "Publish 3 changes",
+    }) as HTMLButtonElement;
+    const discardOne = screen.getByRole("button", {
+      name: "Discard the change to Brand color",
+    }) as HTMLButtonElement;
+    expect(publish.disabled).toBe(true);
+    expect(discardOne.disabled).toBe(true);
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(publish.disabled).toBe(false));
+    expect(discardOne.disabled).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(changes.settle).toHaveBeenCalledTimes(2);
   });
 });

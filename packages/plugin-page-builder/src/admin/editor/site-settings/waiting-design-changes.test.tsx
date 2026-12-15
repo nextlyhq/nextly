@@ -20,6 +20,7 @@ import {
 } from "../../../site-style-drafts";
 import {
   designChangeItems,
+  SETTLE_FAILED,
   type DesignChanges,
 } from "../design/design-changes";
 import { DESIGN_CHANGES_WORDS } from "../design/publish-design-changes";
@@ -157,6 +158,39 @@ describe("the design changes a refused screen-size change waits on", () => {
     expect(changes.publish).not.toHaveBeenCalled();
     answer();
     await waitFor(() => expect(publish.disabled).toBe(false));
+  });
+
+  it("acts on nothing after a failed opening read, and reads again on Try again", async () => {
+    let fail = true;
+    const changes = changesOf({
+      settle: vi.fn(async () => {
+        if (fail) throw new Error("The site style could not be read.");
+        return [];
+      }),
+    });
+    render(
+      <WaitingDesignChangesView
+        changes={changes}
+        again={WAITING_DESIGN_CHANGES_WORDS.saveAgain}
+        onDone={() => {}}
+      />
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(SETTLE_FAILED);
+    const publish = screen.getByRole("button", {
+      name: "Publish design changes",
+    }) as HTMLButtonElement;
+    const discard = screen.getByRole("button", {
+      name: "Discard",
+    }) as HTMLButtonElement;
+    expect(publish.disabled).toBe(true);
+    expect(discard.disabled).toBe(true);
+    fireEvent.click(publish);
+    expect(changes.publish).not.toHaveBeenCalled();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(publish.disabled).toBe(false));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(changes.settle).toHaveBeenCalledTimes(2);
   });
 
   it("publishes every waiting change, then returns to the screen sizes", async () => {

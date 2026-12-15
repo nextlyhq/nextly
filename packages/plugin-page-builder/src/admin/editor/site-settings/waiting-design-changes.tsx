@@ -22,7 +22,11 @@ import { Button } from "@nextlyhq/ui";
 import { useEffect, useMemo, useState, type JSX } from "react";
 
 import { readSiteStyleRecord } from "../../../site-style-record";
-import { useDesignChanges, type DesignChanges } from "../design/design-changes";
+import {
+  useDesignChanges,
+  useSettle,
+  type DesignChanges,
+} from "../design/design-changes";
 import {
   DESIGN_CHANGES_WORDS,
   DesignChangeText,
@@ -41,6 +45,7 @@ export const WAITING_DESIGN_CHANGES_WORDS = {
   undoAgain: "undo the removal again",
   publish: "Publish design changes",
   discard: "Discard",
+  retry: "Try again",
 } as const;
 
 /** What a refused step is in the middle of: a publish or a discard. */
@@ -51,33 +56,6 @@ function wordsOf(error: unknown, fallback: string): string {
   return error instanceof Error && error.message !== ""
     ? error.message
     : fallback;
-}
-
-/**
- * Whether the opening read is still being made: every held save written and
- * the site style read afresh, so what the block names is what a publish
- * names back. A read that fails says so through `fail`.
- */
-function useSettling(
-  settle: DesignChanges["settle"],
-  fail: (words: string) => void
-): boolean {
-  const [settling, setSettling] = useState(true);
-  useEffect(() => {
-    let live = true;
-    settle()
-      .catch((error: unknown) => {
-        if (live) fail(wordsOf(error, "The design changes couldn't be read."));
-      })
-      .finally(() => {
-        if (live) setSettling(false);
-      });
-    return () => {
-      live = false;
-    };
-    // Made once, as the block appears: both are kept steady by their owners.
-  }, [settle, fail]);
-  return settling;
 }
 
 /**
@@ -181,7 +159,11 @@ export function WaitingDesignChangesView({
   const { items, mayChange, settle, publish, discard } = changes;
   const [busy, setBusy] = useState<Busy>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const settling = useSettling(settle, setProblem);
+  // Read afresh as it appears, every held save written first, so what it
+  // names is what a publish names back. Nothing acts on an older answer.
+  const read = useSettle(settle);
+  const { start } = read;
+  useEffect(() => start(), [start]);
 
   if (!items.some(item => item.key.startsWith("style:"))) return null;
 
@@ -219,11 +201,21 @@ export function WaitingDesignChangesView({
           {problem}
         </p>
       )}
+      {read.phase === "failed" ? (
+        <div className="nx-pb-design-changes__footer">
+          <p role="alert" className="nx-pb-design-changes__problem">
+            {read.problem}
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={start}>
+            {WAITING_DESIGN_CHANGES_WORDS.retry}
+          </Button>
+        </div>
+      ) : null}
       <WaitingActions
         count={items.length}
         mayChange={mayChange}
         again={again}
-        working={settling || busy !== null}
+        working={read.phase !== "ready" || busy !== null}
         busy={busy}
         onDiscard={() => void run("discard", () => discard(items))}
         onPublish={() => void run("publish", () => publish(items))}
