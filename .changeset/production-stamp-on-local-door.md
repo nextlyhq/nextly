@@ -35,6 +35,7 @@ If your database is stamped `production`:
 
 - a critical run, or one that removes data for good, is refused with `PRODUCTION_DATABASE_REFUSED` (exit code 2), naming the stamp, and nothing changes. A run that removes data counts as for good unless its plan says otherwise.
 - reads and ordinary writes still run.
+- a command that may be refused this way starts the site without its own start-up writes (no schema sync from your local configuration, no workflow follow-up), so a refusal leaves the database exactly as it was.
 - to run it anyway, add `--production-database` to that one command. It is a flag only, never read from a file or a setting, and only commands that can be refused this way take it. It acts only on a database reached on your machine: given with `--site`, it is refused with `INPUT_REFUSED` (exit code 2) and nothing is sent.
 
 If the stamp can't be read (its read fails, or it was written in a form this release can't read), the database may be production's, so the same runs are refused, saying the stamp couldn't be read, with the same `--production-database` to go ahead. A database with no stamp (no table for it, or none in it), or one stamped `local` or `staging`, runs everything as before. See the environments docs for how a database gets its stamp.

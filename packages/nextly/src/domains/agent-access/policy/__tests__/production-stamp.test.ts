@@ -24,6 +24,7 @@ import type {
 import {
   decide,
   mayRefuseForProductionStamp,
+  mayRefuseOnThisMachine,
   type PolicyInput,
   type PolicyPlan,
 } from "../policy";
@@ -263,5 +264,87 @@ describe("the answer from a declaration alone", () => {
         effects: DESTROYS,
       })
     ).toBe(true);
+  });
+});
+
+describe("the question asked before the site starts", () => {
+  const critical = {
+    doors: ["local"] as const,
+    level: "critical" as const,
+    effects: PLAIN,
+  };
+
+  it("says a run may be refused on a production stamp or one that couldn't be read, without leave", () => {
+    for (const databaseStamp of ["production", "unreadable"] as const) {
+      expect(
+        mayRefuseOnThisMachine({ databaseStamp, operation: critical }),
+        databaseStamp
+      ).toBe(true);
+      expect(
+        mayRefuseOnThisMachine({
+          databaseStamp,
+          productionDatabase: true,
+          operation: critical,
+        }),
+        `${databaseStamp} with leave`
+      ).toBe(false);
+    }
+  });
+
+  it("says no for a database that isn't stamped production, and for a plain command", () => {
+    for (const databaseStamp of [
+      undefined,
+      null,
+      "local",
+      "staging",
+    ] as const) {
+      expect(
+        mayRefuseOnThisMachine({ databaseStamp, operation: critical }),
+        String(databaseStamp)
+      ).toBe(false);
+    }
+    expect(
+      mayRefuseOnThisMachine({
+        databaseStamp: "production",
+        operation: { doors: ["local"], level: "change", effects: PLAIN },
+      })
+    ).toBe(false);
+  });
+
+  it("covers every run the stamp refuses, before the run is planned", () => {
+    for (const databaseStamp of [
+      null,
+      "local",
+      "production",
+      "unreadable",
+    ] as const) {
+      for (const productionDatabase of [false, true]) {
+        for (const level of ["read", "change", "critical"] as const) {
+          for (const effects of [PLAIN, DESTROYS]) {
+            const answer = decide(
+              onThisMachine(databaseStamp, level, effects, {
+                productionDatabase,
+              })
+            );
+            const before = mayRefuseOnThisMachine({
+              databaseStamp,
+              productionDatabase,
+              operation: { doors: ["local"], level, effects },
+            });
+            if (answer.kind === "refuse") {
+              expect(
+                before,
+                JSON.stringify({
+                  databaseStamp,
+                  productionDatabase,
+                  level,
+                  effects,
+                })
+              ).toBe(true);
+            }
+          }
+        }
+      }
+    }
   });
 });

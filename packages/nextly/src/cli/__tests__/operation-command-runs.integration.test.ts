@@ -882,6 +882,56 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("starts a run the production stamp may refuse plan-only: refused, it syncs no schema and follows up no workflow", async () => {
+      const { postId, reviewedId } = await changedSince();
+      await stampAs(dialect, "production");
+      const purge = writeOperation({
+        id: `${FIXTURE_POSTS}.purge`,
+        command: [FIXTURE_POSTS, "purge"],
+        summary: "Purge the posts",
+        level: "critical",
+        permission: { kind: "permission", name: `delete-${FIXTURE_POSTS}` },
+        run: vi.fn(() => Promise.resolve({ id: "purged" })),
+      });
+      const withPurge = [...operations, purge];
+
+      const refused = await nextly(
+        [FIXTURE_POSTS, "purge", "--id", postId, "--json"],
+        withPurge
+      );
+      expect(refused.code, refused.out).toBe(2);
+      expect(refused.document?.errors).toMatchObject([
+        { code: "PRODUCTION_DATABASE_REFUSED" },
+      ]);
+      expect(purge.run).not.toHaveBeenCalled();
+      // The local configuration's new collection got no table, and the changed workflow withdrew
+      // no approval: the start made none of its writes before the refusal.
+      expect(await startEffects(dialect, reviewedId)).toEqual({
+        approved: true,
+        notesTable: false,
+      });
+
+      // The control: with this run's leave, the run goes ahead from a full start, which syncs the
+      // schema and follows up the workflows.
+      const leave = await nextly(
+        [
+          FIXTURE_POSTS,
+          "purge",
+          "--id",
+          postId,
+          "--production-database",
+          "--json",
+        ],
+        withPurge
+      );
+      expect(leave.code, leave.out).toBe(0);
+      expect(purge.run).toHaveBeenCalledTimes(1);
+      expect(await startEffects(dialect, reviewedId)).toEqual({
+        approved: false,
+        notesTable: true,
+      });
+    });
+
     it("refuses an editor before the site starts: the refused run syncs nothing", async () => {
       const { reviewedId } = await changedSince();
       await choose("ed");

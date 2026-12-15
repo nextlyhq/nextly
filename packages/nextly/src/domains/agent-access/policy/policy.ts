@@ -458,6 +458,43 @@ export function mayRefuseForProductionStamp(operation: {
 }
 
 /**
+ * Whether a database's stamp asks for this run's leave: it is stamped
+ * production, or its stamp couldn't be read, and no leave was given. The one
+ * test of the stamp, which the run-time rule and the start's question share.
+ */
+function stampAsksLeave(
+  stamp: PolicyDatabaseStamp,
+  productionDatabase: boolean
+): boolean {
+  return (
+    (stamp === "production" || stamp === "unreadable") && !productionDatabase
+  );
+}
+
+/**
+ * Whether a run of `operation` on this machine, on a database with this
+ * stamp and this run's leave, may be refused for the stamp, asked before
+ * the run is planned: before the site starts, so a start that would write
+ * (a schema sync, a workflow follow-up) can start plan-only instead, and a
+ * refusal leaves the database as it found it. A superset of the run-time
+ * answer, as {@link mayRefuseForProductionStamp} is.
+ *
+ * @experimental
+ */
+export function mayRefuseOnThisMachine(question: {
+  readonly databaseStamp?: PolicyDatabaseStamp;
+  readonly productionDatabase?: boolean;
+  readonly operation: Parameters<typeof mayRefuseForProductionStamp>[0];
+}): boolean {
+  return (
+    stampAsksLeave(
+      stampOf(question.databaseStamp),
+      question.productionDatabase === true
+    ) && mayRefuseForProductionStamp(question.operation)
+  );
+}
+
+/**
  * A database stamped production, reached as if it were on this machine (an
  * SSH tunnel, a cloud SQL proxy or a forwarded port at 127.0.0.1), or one
  * whose stamp couldn't be read and so may be production's: a critical run,
@@ -471,10 +508,8 @@ function productionStamp({
   plan,
   operation,
 }: Settled): PolicyAnswer | null {
+  if (!stampAsksLeave(databaseStamp, productionDatabase)) return null;
   const unread = databaseStamp === "unreadable";
-  if ((databaseStamp !== "production" && !unread) || productionDatabase) {
-    return null;
-  }
   if (level !== "critical" && !removesForGood(plan, operation.effects)) {
     return null;
   }
