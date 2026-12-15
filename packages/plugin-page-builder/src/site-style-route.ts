@@ -25,8 +25,9 @@
  *
  * ## What it answers
  *
- * The four stored sections exactly as the Single holds them and nothing more,
- * read past the Single's own permission. Every published page compiles the
+ * The four stored sections exactly as the Single holds them, and the design
+ * changes waiting to be published (the values the live site still uses in
+ * their place, by key), read past the Single's own permission. Every published page compiles the
  * same sections into the CSS a visitor is served, so they are not a secret
  * from someone allowed to edit what those pages show. The usage index and
  * where-used counts are not part of the answer. Writes are untouched: they go
@@ -48,16 +49,14 @@ import {
   declaredSingleSlugs,
   isOrphanedSingle,
 } from "./declared-singles";
-import {
-  SITE_STYLE_ROUTE_PATH,
-  type StoredSiteStyle,
-} from "./library-contract";
+import { SITE_STYLE_ROUTE_PATH } from "./library-contract";
 import type { ComponentStore } from "./library-route";
 import { builderBlocksFields } from "./nested-blocks-fields";
 import {
   registryRecords,
   type PageCollectionsContext,
 } from "./pages-search-route";
+import type { EditorSiteStyle } from "./site-style-drafts";
 import {
   readStoredSiteStyleVersioned,
   SITE_STYLE_SLUG,
@@ -292,21 +291,28 @@ export async function readSiteStyleForEditor(
   ctx: SiteStyleRouteContext,
   nextly: SiteStyleReader,
   store: Pick<ComponentStore, "collection">
-): Promise<StoredSiteStyle> {
+): Promise<EditorSiteStyle> {
   if (!(await mayReadSiteStyle(ctx, store))) {
     throw NextlyError.forbidden({
       logContext: { reason: "site-style-read-needs-editing-rights" },
     });
   }
-  const { stored, rev } = await readStoredSiteStyleVersioned({
+  const { stored, rev, changes } = await readStoredSiteStyleVersioned({
     nextly,
     slug: ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG,
     // Past the Single's own permission: the caller was admitted above.
     overrideAccess: true,
   });
+  // The sections as the builder draws them, design changes still waiting
+  // included, with what waits beside them: "Publish design changes" lists
+  // them from the same read the canvas draws, so the two never disagree.
   // The version the same read gave, so the editor's saves made from this
   // answer are refused rather than written over a save made in between.
-  return rev === undefined ? stored : { ...stored, _rev: rev };
+  return {
+    ...stored,
+    ...(rev === undefined ? {} : { _rev: rev }),
+    designChanges: changes,
+  };
 }
 
 /**
