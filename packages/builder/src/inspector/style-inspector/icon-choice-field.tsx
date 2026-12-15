@@ -59,10 +59,13 @@ import {
   Circle,
   Crop,
   Columns3,
+  Eye,
   EyeOff,
   Grid2x2,
   Minus,
   MoreHorizontal,
+  PanelRight,
+  PanelRightDashed,
   Play,
   Plus,
   RectangleHorizontal,
@@ -72,14 +75,14 @@ import {
   Strikethrough,
   Underline,
   WrapText,
+  X,
   createLucideIcon,
   type LucideIcon,
 } from "lucide-react";
 import * as React from "react";
 
 import { TEXT_STYLE_CASES } from "../../panels/design/text-style-parts";
-import { ChromeTooltip } from "../../shared/chrome-tooltip";
-import { CssHint, useFieldDescription } from "../css-hint";
+import { CssHint, OptionWrites, useFieldDescription } from "../css-hint";
 import { arrowTo } from "../segment-choices";
 
 import { InheritedValue } from "./inherited-value";
@@ -97,6 +100,45 @@ import {
 const Overline = createLucideIcon("overline", [
   ["path", { d: "M5 3h14", key: "line" }],
   ["circle", { cx: "12", cy: "14", r: "6", key: "letter" }],
+]);
+
+/**
+ * A border's line styles, each drawn as the line it makes across the icon:
+ * lucide draws no dashed, dotted or double line.
+ */
+const LineSolid = createLucideIcon("line-solid", [
+  ["path", { d: "M3 12h18", key: "line" }],
+]);
+const LineDashed = createLucideIcon("line-dashed", [
+  ["path", { d: "M3 12h4", key: "dash-1" }],
+  ["path", { d: "M10 12h4", key: "dash-2" }],
+  ["path", { d: "M17 12h4", key: "dash-3" }],
+]);
+const LineDotted = createLucideIcon("line-dotted", [
+  ["path", { d: "M4 12h.01", key: "dot-1" }],
+  ["path", { d: "M8 12h.01", key: "dot-2" }],
+  ["path", { d: "M12 12h.01", key: "dot-3" }],
+  ["path", { d: "M16 12h.01", key: "dot-4" }],
+  ["path", { d: "M20 12h.01", key: "dot-5" }],
+]);
+const LineDouble = createLucideIcon("line-double", [
+  ["path", { d: "M3 9h18", key: "line-1" }],
+  ["path", { d: "M3 15h18", key: "line-2" }],
+]);
+
+/**
+ * A size you set: a span between two stops, as a design tool draws a fixed
+ * width or height, across for a width and down for a height.
+ */
+export const FixedAcross: LucideIcon = createLucideIcon("fixed-across", [
+  ["path", { d: "M4 6v12", key: "start" }],
+  ["path", { d: "M20 6v12", key: "end" }],
+  ["path", { d: "M4 12h16", key: "span" }],
+]);
+export const FixedDown: LucideIcon = createLucideIcon("fixed-down", [
+  ["path", { d: "M6 4h12", key: "start" }],
+  ["path", { d: "M6 20h12", key: "end" }],
+  ["path", { d: "M12 4v16", key: "span" }],
 ]);
 
 /** The icons the mapping names, by their lucide export name. */
@@ -136,9 +178,16 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   ChevronDown,
   Columns3,
   Crop,
+  Eye,
   EyeOff,
   Grid2x2,
+  LineDashed,
+  LineDotted,
+  LineDouble,
+  LineSolid,
   Minus,
+  PanelRight,
+  PanelRightDashed,
   Play,
   Plus,
   RectangleHorizontal,
@@ -149,6 +198,7 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   Underline,
   Overline,
   WrapText,
+  X,
 };
 
 /**
@@ -274,6 +324,8 @@ export function IconChoiceField({
     inherited: shownInherited,
     iconFor,
   });
+  // What each icon writes, from the field it is drawn in, under its name.
+  const optionWrites = React.useContext(OptionWrites);
   const { help, helpId, describedByAll } = useAppliedHelp(
     group,
     current ?? shownInherited,
@@ -298,9 +350,14 @@ export function IconChoiceField({
               const Icon = ICONS[option.icon] ?? Circle;
               const letters = lettersOf(group, option);
               return (
-                // Below the icons, over the next row: above, it covered the
-                // value of the row before.
-                <ChromeTooltip key={option.value} content={option.label}>
+                // Its name, then what it writes. The icon's own: the field's,
+                // which says what the stored value writes, stays closed while
+                // the author is on an icon, so one tooltip shows at a time.
+                <CssHint
+                  key={option.value}
+                  summary={option.label}
+                  writes={optionWrites?.(option.value)}
+                >
                   <button
                     ref={button => {
                       buttons.current[index] = button;
@@ -323,6 +380,7 @@ export function IconChoiceField({
                     }
                     onClick={() => onCommit(checked ? null : option.value)}
                     onKeyDown={event => onKeyDown(event, index)}
+                    onPointerMove={keepFromField}
                   >
                     {letters === undefined ? (
                       <Icon
@@ -340,7 +398,7 @@ export function IconChoiceField({
                       </span>
                     )}
                   </button>
-                </ChromeTooltip>
+                </CssHint>
               );
             })}
           </div>
@@ -363,6 +421,16 @@ export function IconChoiceField({
       </div>
     </TooltipProvider>
   );
+}
+
+/**
+ * Keeps a pointer move on an icon from the field around it, whose own tooltip
+ * would otherwise open beside the icon's. Keyboard focus needs no stop: the
+ * icon's tooltip takes the keyboard's arrival first, so the field's stays
+ * closed, and the field still hears the focus it shows its source line on.
+ */
+function keepFromField(event: React.PointerEvent): void {
+  event.stopPropagation();
 }
 
 /** One icon choice: its value, its name in words, and its lucide icon. */

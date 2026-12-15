@@ -71,6 +71,25 @@ describe("the create-nextly-app command line", () => {
     expect((await parse(["my-app"])).options?.git).toBe(false);
   });
 
+  // The scaffold adds them once the project is installed; a run that drops
+  // them here ends with a project that has none of them.
+  it("--features and --languages reach the scaffold, and a Website's features otherwise", async () => {
+    const given = await parse([
+      "my-app",
+      "--yes",
+      "--start",
+      "blank",
+      "--features",
+      "seo,forms,languages",
+      "--languages",
+      "fr",
+    ]);
+    expect(given.options?.features).toEqual(["seo", "forms", "languages"]);
+    expect(given.options?.languages).toEqual(["en", "fr"]);
+    const website = await parse(["my-app", "--yes", "--start", "website"]);
+    expect(website.options?.features).toEqual(["page-builder", "seo", "forms"]);
+  });
+
   it("a misspelt new flag is refused with the nearest suggested", async () => {
     const result = await parse(["my-app", "--strat", "website"]);
     expect(result.exitCode).toBe(1);
