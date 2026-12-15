@@ -946,7 +946,7 @@ prefixes (`hook-point-reserved`), outside the plugin's slug
 ### Admin places
 
 Admin pages have named places a plugin can add to (`@experimental`). Core names
-one per page, and the entry form within the edit pages: `dashboard`, `collection.list`, `collection.edit`, `single.edit`,
+one per page, and the entry form within the edit pages: `dashboard`, `collection.list`, `collection.list.actions` (the actions beside a list's title), `collection.edit`, `single.edit`,
 `entry.form`, `settings`, `user.detail`, `account` and `login`, exported as
 `CORE_ADMIN_PLACES`. A place id is typed `AdminPlaceId`, a closed set, so a
 misspelled place does not compile.
@@ -1087,12 +1087,12 @@ panel sections to the admin's places (`@experimental`). Each is declared as
 data under `contributes.admin.contributions`, names its place and its kind,
 and the place must take that kind:
 
-| Place                                | Takes                                        |
-| ------------------------------------ | -------------------------------------------- |
-| `dashboard`, `entry.form`, `login`   | `block`                                      |
-| `collection.list`                    | `block`, `column`, `rowAction`, `bulkAction` |
-| `collection.edit`, `single.edit`     | `block`, `tab`, `sidebarSection`             |
-| `settings`, `user.detail`, `account` | `block`, `tab`                               |
+| Place                                                         | Takes                                        |
+| ------------------------------------------------------------- | -------------------------------------------- |
+| `dashboard`, `entry.form`, `login`, `collection.list.actions` | `block`                                      |
+| `collection.list`                                             | `block`, `column`, `rowAction`, `bulkAction` |
+| `collection.edit`, `single.edit`                              | `block`, `tab`, `sidebarSection`             |
+| `settings`, `user.detail`, `account`                          | `block`, `tab`                               |
 
 A plugin's own place (`contributes.admin.places`) takes the kinds its
 `accepts` names, blocks alone when it names none.
@@ -1144,8 +1144,11 @@ banners under it, `document-bar`, and the editor, the fields with the side
 panel, `editor`; settings and a user's detail page name the page's own
 content `content`, the account page names its profile card `profile`, the
 entry form names its fields `fields`, the entry list names its header
-`toolbar` and its list `table`, and the login page names the sign-in form
-`form`. A plugin that replaces the login page's `form`
+`toolbar` and its list `table`, the actions beside the list's title name its
+New button `create` (a block that replaces it, such as a menu of the kinds of
+entry to create, is drawn only to readers it is sent to, so give it the
+create permission as its `requiredPermission`), and the login page names the
+sign-in form `form`. A plugin that replaces the login page's `form`
 takes over sign-in for the site.
 
 **The dashboard.** Its blocks stand around the page's own two, the welcome
