@@ -25,6 +25,7 @@ import {
   type SensitiveFieldSource,
 } from "../webhooks/sensitive-fields";
 
+import { captureDeletedWith } from "./capture-deleted-with";
 import { captureEntry, type CapturedField } from "./capture-entry";
 import { fieldHasReadRule } from "./field-read-rule";
 import { trashActorColumns } from "./trash-actor";
@@ -140,20 +141,33 @@ export async function moveEntryToTrash(
   // The rows as they stand now, which the delete removes: on MySQL a plain
   // read answers from the transaction's first snapshot, and would keep an
   // older copy than the one deleted if a save committed since.
-  const captured = await captureEntry(
-    lockingReads(tx, db.getCapabilities().dialect),
+  const reads = lockingReads(tx, db.getCapabilities().dialect);
+  const captured = await captureEntry(reads, {
+    collection: input.collection,
+    tableName: input.tableName,
+    entryId: input.entryId,
+    fields: input.fields,
+    fieldGroupTables: fieldGroups.map(group => group.tableName),
+    fieldGroups,
+    tableExists: table => db.tableExistsThrough(tx, table),
+    dialect: db.getCapabilities().dialect,
+  });
+  if (captured === undefined) return { trashed: false };
+  // What the delete takes with the entry, through relations the database
+  // deletes with their target, kept whole beside it, so one restore brings
+  // them all back. Read before anything is removed; refused, before then,
+  // where it is more than the trash keeps whole.
+  const deletedWith = await captureDeletedWith(
+    tx,
+    reads,
+    { tableName: input.tableName, entryId: input.entryId },
     {
-      collection: input.collection,
-      tableName: input.tableName,
-      entryId: input.entryId,
-      fields: input.fields,
       fieldGroupTables: fieldGroups.map(group => group.tableName),
       fieldGroups,
       tableExists: table => db.tableExistsThrough(tx, table),
       dialect: db.getCapabilities().dialect,
     }
   );
-  if (captured === undefined) return { trashed: false };
   const trashedAt = input.now ?? new Date();
   const trashId = randomUUID();
   // Hidden and password values left out, as every delivery leaves them out:
@@ -172,6 +186,7 @@ export async function moveEntryToTrash(
     label: labelled?.label ?? null,
     stored: {
       ...captured,
+      ...(deletedWith.length === 0 ? {} : { deletedWith }),
       ...(input.collectionId === undefined
         ? {}
         : { collectionId: input.collectionId }),

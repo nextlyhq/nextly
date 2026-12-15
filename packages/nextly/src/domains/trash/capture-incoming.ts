@@ -71,7 +71,7 @@ interface RegistryRow {
 }
 
 /** A registry row's stored fields, from either form a driver returns. */
-function storedFields(value: unknown): CapturedField[] {
+export function storedFields(value: unknown): CapturedField[] {
   const parsed: unknown =
     typeof value === "string" ? (JSON.parse(value) as unknown) : value;
   return Array.isArray(parsed) ? (parsed as CapturedField[]) : [];

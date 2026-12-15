@@ -32,18 +32,33 @@ export interface EntryReferrer {
   count: number;
 }
 
-/** A key that refuses a delete of the rows it points at: its referencing table and column. */
-interface RefusingKey {
+/** A single-column key referencing a table: its referencing table and column, and its action. */
+interface ReferencingColumn {
   table: string;
   column: string;
+  /** What deleting the referenced row does to the referencing rows. */
+  onDelete: "cascade" | "set null" | "set default" | "refuse";
 }
 
-/** The single-column keys referencing `table` whose delete action refuses the delete. */
-async function refusingKeys(
+/** A SQLite `on_delete` spelling as a key's action. */
+function sqliteAction(action: string): ReferencingColumn["onDelete"] {
+  const upper = action.toUpperCase();
+  if (upper === "CASCADE") return "cascade";
+  if (upper === "SET NULL") return "set null";
+  if (upper === "SET DEFAULT") return "set default";
+  return "refuse";
+}
+
+/**
+ * Every single-column key referencing `table`, with what deleting a row of it does: one read of
+ * the catalogue, which the keys that refuse a delete and the keys that delete with it are both
+ * taken from. A key of several columns is left out.
+ */
+async function referencingColumns(
   db: unknown,
   dialect: SupportedDialect,
   table: string
-): Promise<RefusingKey[]> {
+): Promise<ReferencingColumn[]> {
   if (dialect === "sqlite") {
     // One join over `sqlite_master` reads every table's outgoing keys (as `readReferencingTables`
     // does); a key of several columns has a row per column, so only one-column keys are kept.
@@ -67,23 +82,59 @@ async function refusingKeys(
       byKey.set(id, [...(byKey.get(id) ?? []), row]);
     }
     return [...byKey.values()].flatMap(parts =>
-      parts.length === 1 && refuses(parts[0].on_delete)
-        ? [{ table: parts[0].child, column: parts[0].column_name }]
+      parts.length === 1
+        ? [
+            {
+              table: parts[0].child,
+              column: parts[0].column_name,
+              onDelete: sqliteAction(parts[0].on_delete),
+            },
+          ]
         : []
     );
   }
   const keys = await readReferencingKeys(db, dialect, { table });
   return keys.flatMap(key =>
-    key.onDelete === "none" && key.columns.length === 1
-      ? [{ table: key.child, column: key.columns[0] }]
+    key.columns.length === 1
+      ? [
+          {
+            table: key.child,
+            column: key.columns[0],
+            onDelete: key.onDelete === "none" ? "refuse" : key.onDelete,
+          },
+        ]
       : []
   );
 }
 
-/** Whether a SQLite `on_delete` spelling leaves the referencing rows alone, and so refuses. */
-function refuses(action: string): boolean {
-  const upper = action.toUpperCase();
-  return upper === "RESTRICT" || upper === "NO ACTION";
+/** A key that refuses a delete of the rows it points at: its referencing table and column. */
+type RefusingKey = Pick<ReferencingColumn, "table" | "column">;
+
+/** The single-column keys referencing `table` whose delete action refuses the delete. */
+async function refusingKeys(
+  db: unknown,
+  dialect: SupportedDialect,
+  table: string
+): Promise<RefusingKey[]> {
+  return (await referencingColumns(db, dialect, table))
+    .filter(key => key.onDelete === "refuse")
+    .map(({ table: child, column }) => ({ table: child, column }));
+}
+
+/**
+ * The single-column keys referencing `table` that delete their rows with the row they point at
+ * (`cascade`): what a delete of one of its rows takes with it, which the trash keeps.
+ *
+ * @experimental
+ */
+export async function cascadingKeys(
+  db: unknown,
+  dialect: SupportedDialect,
+  table: string
+): Promise<RefusingKey[]> {
+  return (await referencingColumns(db, dialect, table))
+    .filter(key => key.onDelete === "cascade")
+    .map(({ table: child, column }) => ({ table: child, column }));
 }
 
 /** How many rows of `key`'s table point at `entryId`. */

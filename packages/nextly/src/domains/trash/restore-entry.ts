@@ -29,6 +29,7 @@ import { MEDIA_USAGE_TABLE } from "../../schemas/media-usage/table-name";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import {
   TRASH_TABLE,
+  type DeletedWithMember,
   type KeptIncoming,
   type KeptRow,
   type TrashedEntry,
@@ -1335,6 +1336,116 @@ export interface RestorePreflight {
   record: TrashRecord;
   collection: RestoreCollection;
   groups: readonly RestoreFieldGroup[];
+  /** The entries its deletion took with it, each with its collection as it is now. */
+  members: readonly RestoreMember[];
+}
+
+/** An entry the deletion took with the trashed one, and its collection as it is now. */
+export interface RestoreMember {
+  kept: DeletedWithMember;
+  collection: RestoreCollection;
+  /** Its fields' hidden and password paths, which a conflict never shows the value of. */
+  sensitive: ReadonlySet<string>;
+}
+
+/**
+ * The entries `record`'s deletion took with it, each with its collection as it is now: refused,
+ * writing nothing, where one's collection is gone, was made again, or stores its entries
+ * elsewhere, as the entry's own is, since putting back only part of what was deleted together
+ * would leave relations pointing at nothing.
+ */
+async function membersOf(
+  deps: Pick<RestoreDeps, "collectionOf" | "fieldGroups">,
+  record: TrashRecord,
+  groups: readonly RestoreFieldGroup[],
+  trashId: string
+): Promise<RestoreMember[]> {
+  const members: RestoreMember[] = [];
+  for (const kept of record.stored.deletedWith ?? []) {
+    const collection = await deps.collectionOf(kept.collection);
+    const same =
+      collection !== undefined &&
+      collection.tableName === kept.tableName &&
+      (kept.collectionId === undefined ||
+        collection.id === undefined ||
+        collection.id === kept.collectionId);
+    if (!same) {
+      throw NextlyError.conflict({
+        message: `This entry was deleted together with an entry of "${kept.collection}", and that collection is gone, was made again, or stores its entries elsewhere now, so they cannot be restored.`,
+        logContext: {
+          trashId,
+          member: kept.entryId,
+          reason: "restore-member-collection-changed",
+        },
+      });
+    }
+    const fields = await expandComponentFields(collection.fields, slug =>
+      Promise.resolve(groups.find(group => group.slug === slug)?.fields ?? null)
+    );
+    members.push({
+      kept,
+      collection,
+      sensitive: new Set(sensitiveFieldPaths(fields)),
+    });
+  }
+  return members;
+}
+
+/** A member as a record of its own, for the checks a record is asked. */
+function memberRecord(record: TrashRecord, member: RestoreMember): TrashRecord {
+  return {
+    ...record,
+    scopeSlug: member.kept.collection,
+    itemId: member.kept.entryId,
+    // Only its rows are asked of; it carries no document or references of its own.
+    stored: { ...member.kept.stored, incoming: [], document: {} },
+  };
+}
+
+/**
+ * Each member's rows put back after the entry's own, in the order they were found, so each comes
+ * back after what it points at; then its language counters, and its own many-to-many links.
+ * Answers how many of its links could not be put back.
+ */
+async function putBackMembers(
+  tx: TransactionContext,
+  deps: RestoreDeps,
+  members: readonly RestoreMember[],
+  targetTables: ReadonlyMap<string, string | undefined>
+): Promise<number> {
+  let leftOut = 0;
+  for (const member of members) {
+    const { kept, collection } = member;
+    for (const table of kept.stored.tables) {
+      await putBackTable(
+        tx,
+        deps,
+        table.table,
+        table.rows.map(row =>
+          rowToPutBack(table.table, row, {
+            ...collection,
+            slug: kept.collection,
+          })
+        )
+      );
+    }
+    await putBackLanguageRevisions(
+      tx,
+      deps.adapter.getCapabilities().dialect,
+      `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`,
+      kept.stored.languageRevisions ?? []
+    );
+    for (const links of kept.stored.links) {
+      leftOut += await putBackLinks(
+        tx,
+        deps.adapter,
+        links,
+        kept.entryId,
+        targetTables.get(links.targetSlug)
+      );
+    }
+  }
+  return leftOut;
 }
 
 /**
@@ -1386,7 +1497,8 @@ export async function restorePreflight(
   const groups = await deps.fieldGroups();
   refuseGroupRowsPlacedElsewhere(first, collection, groups, trashId);
   await refuseTablesGoneSince(deps, first);
-  return { record: first, collection, groups };
+  const members = await membersOf(deps, first, groups, trashId);
+  return { record: first, collection, groups, members };
 }
 
 /**
@@ -1413,6 +1525,7 @@ export async function restoreTrashedEntry(
     record: first,
     collection,
     groups,
+    members,
   } = await restorePreflight(deps, input.trashId);
   // The fields the restore's event is stripped by, with every field group's
   // own as it is now, as any write's event is: a value in a group made hidden
@@ -1427,7 +1540,13 @@ export async function restoreTrashedEntry(
     STORAGE_FORMAT.companionSuffix
   );
   const targetTables = await targetTablesOf(deps, first, [
-    ...new Set([...targetSlugsOf(columns), ...jsonTargetSlugsOf(jsonColumns)]),
+    ...new Set([
+      ...targetSlugsOf(columns),
+      ...jsonTargetSlugsOf(jsonColumns),
+      ...members.flatMap(member =>
+        member.kept.stored.links.map(links => links.targetSlug)
+      ),
+    ]),
   ]);
   const holds = await incomingStillHolding(
     first.stored.incoming ?? [],
@@ -1459,16 +1578,56 @@ export async function restoreTrashedEntry(
       groups,
       deps.adapter.getCapabilities().dialect
     );
-    if (conflicts.length > 0) {
+    // So with each entry the deletion took with it: one whose id is taken
+    // again, or one of whose unique values is, refuses the whole restore.
+    const memberConflicts: TrashConflict[] = [];
+    for (const member of members) {
+      const { kept } = member;
+      if (
+        (await idsPresent(tx, member.collection.tableName, [kept.entryId])).size
+      ) {
+        throw NextlyError.conflict({
+          message: `An entry with the id "${kept.entryId}" is in "${kept.collection}" already, and this entry was deleted together with it, so they cannot be restored.`,
+          logContext: {
+            trashId: input.trashId,
+            member: kept.entryId,
+            reason: "restore-member-id-taken",
+          },
+        });
+      }
+      const found = await conflictsOf(
+        tx,
+        memberRecord(record, member),
+        member.collection,
+        groups,
+        deps.adapter.getCapabilities().dialect
+      );
+      // Named by the member's collection, so a person knows which entry to free it on.
+      memberConflicts.push(
+        ...conflictsAnswered(
+          kept.collection,
+          found,
+          member.collection.fields,
+          member.sensitive
+        ).map(conflict => ({
+          ...conflict,
+          field: `${kept.collection}.${conflict.field}`,
+        }))
+      );
+    }
+    if (conflicts.length > 0 || memberConflicts.length > 0) {
       return {
         result: {
           restored: false,
-          conflicts: conflictsAnswered(
-            record.scopeSlug,
-            conflicts,
-            collection.fields,
-            new Set(sensitiveFieldPaths(eventFields))
-          ),
+          conflicts: [
+            ...conflictsAnswered(
+              record.scopeSlug,
+              conflicts,
+              collection.fields,
+              new Set(sensitiveFieldPaths(eventFields))
+            ),
+            ...memberConflicts,
+          ],
         },
       };
     }
@@ -1487,9 +1646,18 @@ export async function restoreTrashedEntry(
       columns,
       gone,
     });
+    // What the deletion took with it, after the entry, so what points at the
+    // entry has it to point at.
+    const membersLinksLeftOut = await putBackMembers(
+      tx,
+      deps,
+      members,
+      targetTables
+    );
     // And the references kept in a JSON list whose target is gone since,
     // put back as they were and counted.
     const linksLeftOut =
+      membersLinksLeftOut +
       (await putBackReferences(tx, deps, record, targetTables, holds)) +
       (await danglingJsonReferences(
         tx,
