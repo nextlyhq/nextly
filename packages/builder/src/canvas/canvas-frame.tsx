@@ -22,7 +22,8 @@
  * **One iframe element for the life of the editor.** It is never re-keyed: a
  * new iframe starts from a blank page before its content loads — visibly in
  * Firefox — and everything portalled into the old one is lost with it.
- * Changing device changes its width, nothing else.
+ * Changing device changes its width, nothing else, and the part of the page
+ * in view stays in view across it (`frame-place.ts`).
  *
  * **`srcdoc`, never a blob URL.** The admin's content security policy allows
  * frames from its own origin only, which a blob is not; a `srcdoc` document is
@@ -81,6 +82,7 @@ import {
 } from "./canvas-width";
 import { FIT_ZOOM, usableScale, type CanvasZoom } from "./canvas-zoom";
 import { isHTMLElement } from "./dom-kind";
+import { FramePlaceKeeper } from "./frame-place";
 import {
   CANVAS_FRAME_BOX_ATTRIBUTE,
   CANVAS_LAYER_ATTRIBUTE,
@@ -460,6 +462,15 @@ function FramedCanvas({
         />
       </div>
       <FramePage mountPoint={mountPoint}>{children}</FramePage>
+      {/* The part of the page in view, kept while the width changes: read in
+          the moment before this render changes the frame's width. */}
+      <FramePlaceKeeper
+        root={mountPoint}
+        width={width}
+        scale={scale}
+        held={resizing}
+        settled={settled}
+      />
     </div>
   );
 }

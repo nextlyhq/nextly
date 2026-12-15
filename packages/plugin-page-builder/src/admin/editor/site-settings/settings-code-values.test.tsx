@@ -37,6 +37,13 @@ vi.mock("../../settings/general-tab", () => ({
 vi.mock("./site-code-settings", () => ({
   SiteCodeSection: (): JSX.Element => <section aria-label="Site code" />,
 }));
+// Settings' Fonts tab reads the site's style, and nobody here may change
+// the site's design: who sees which tab is tested with the tabs themselves.
+vi.mock("../../fonts/fonts-tab", () => ({ SiteFontsTab: () => null }));
+vi.mock("@nextlyhq/plugin-sdk/client", async importOriginal => ({
+  ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk/client")>()),
+  useCan: () => false,
+}));
 const writePluginRoute = vi.fn(async () => ({
   message: "",
   item: {
@@ -90,6 +97,7 @@ function draw(tab: "screenSizes" | "code"): void {
         refresh: () => {},
       }}
       initialTab={tab}
+      onShown={() => {}}
       guard={NO_GUARD}
       onClose={() => {}}
     />

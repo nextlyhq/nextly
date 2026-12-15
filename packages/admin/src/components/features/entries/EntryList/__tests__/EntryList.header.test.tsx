@@ -146,7 +146,9 @@ describe("EntryList header", () => {
   it("keeps a singular that is an acronym as written", async () => {
     state.label = "FAQ";
     renderWithProviders(<EntryList collectionSlug="notes" />);
-    expect(await screen.findByRole("button", { name: "New FAQ" })).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: "New FAQ" })
+    ).toBeVisible();
   });
 
   it("shows no API button until it is turned on in Columns", async () => {
@@ -184,7 +186,9 @@ describe("EntryList header", () => {
   it("starts the trail at Dashboard on a list no plugin's entry holds", async () => {
     renderWithProviders(<EntryList collectionSlug="notes" />);
     const trail = await screen.findByRole("navigation", { name: "Breadcrumb" });
-    expect(within(trail).getByRole("link", { name: /Dashboard/ })).toBeVisible();
+    expect(
+      within(trail).getByRole("link", { name: /Dashboard/ })
+    ).toBeVisible();
   });
 
   it("starts the trail at the plugin whose own entry lists the collection", async () => {

@@ -27,7 +27,10 @@ import {
   storedUseCheck,
   storeLifecycle,
 } from "../component-delete/guards";
-import { componentDeleteRoutes } from "../component-delete/route";
+import {
+  componentDeleteRoutes,
+  pagesChoosingPart,
+} from "../component-delete/route";
 import {
   componentFactsRoute,
   componentStoreShape,
@@ -548,6 +551,21 @@ export function installComponentRemoval(
         componentDeleteRewriteService(requireRewriteInstall)
       ),
       lifecycle,
+      // A delete made any other way names the pages that chose the
+      // component as their own header or footer, as Delete component does.
+      partPages: {
+        collection: ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
+        choosing: async id => {
+          // Imported at call time, as the page-reach count does, so the
+          // entry stays free of the runtime graph.
+          const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+          return pagesChoosingPart(
+            await getCachedNextly(),
+            ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
+            id
+          );
+        },
+      },
     });
   }
   state.rewriteInstall = rewriteInstallFor(
@@ -563,7 +581,8 @@ export function installComponentRemoval(
  * How many pages a change to a component reaches, for one request: through
  * other components by the usage index, and through the header and footer
  * pages draw, read live, the site's default included. The banner over a
- * component's own view and the Components list's "Used on" both say it.
+ * component's own view, the Components list's "Used on" and Delete
+ * component's refusal all say it.
  */
 function pageReachOf(
   def: Definition
@@ -762,6 +781,9 @@ export function routesForComponents(
     // refuses every write that does not come through here.
     componentDelete: componentDeleteRoutes({
       store: componentStoreOf(opts),
+      // A used component's refusal says on how many pages, by the count
+      // the Components list's "Used on" says.
+      pageReach: pageReachOf(def),
       install: () => {
         const installed = requireRewriteInstall();
         return {

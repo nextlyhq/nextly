@@ -43,6 +43,7 @@ import {
 import { registeredBlocks } from "@nextlyhq/blocks-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { composingKey } from "../inspector/commit-on-enter";
 import type { EditorState } from "../store/editor-state";
 
 import { useCanvasFrame } from "./canvas-frame-context";
@@ -1336,11 +1337,34 @@ export function useInlineRichText(
       }
       commit();
     };
+    /*
+     * Enter in words that take their line breaks on Shift+Enter (a heading's)
+     * ends the edit, as it did when a heading was typed as plain text;
+     * Shift+Enter is the break, which the editor types. Heard before the
+     * editor's own key handling, in the capture phase, since the editor
+     * turns Enter into a line break in one paragraph. Whether the value
+     * takes breaks is read from its schema at the press, as the plain-text
+     * editor reads it. Not while an input method is composing, whose Enter
+     * picks a word (Safari's confirming Enter included). Enter only finishes: where the write is refused it tries
+     * again, and never lets the typed words go, which only a second Escape
+     * does.
+     */
+    const onEnterKey = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.shiftKey || composingKey(event)) {
+        return;
+      }
+      if (passageNow(editorRef.current, editing)?.lineBreaks !== true) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.repeat) return;
+      commit();
+    };
 
     /*
      * Leaving the passage finishes the edit, as it does for plain text. Enter
-     * is deliberately NOT an exit here: a passage holds paragraphs, so Enter
-     * belongs to the value. Nor is moving to the format bar: an author pressing
+     * is NOT an exit here, except in a heading's words (above): a passage
+     * holds paragraphs, and a Text its line breaks, so Enter belongs to the
+     * value. Nor is moving to the format bar: an author pressing
      * its buttons, or typing a link's address, is still editing.
      */
     const onBlur = () => {
@@ -1353,6 +1377,7 @@ export function useInlineRichText(
       if (live?.element === element) live.caret = selectionOffsetIn(element);
     };
     element.ownerDocument.addEventListener("selectionchange", trackCaret);
+    element.addEventListener("keydown", onEnterKey, true);
     element.addEventListener("keydown", onArrowKey);
     element.addEventListener("keydown", onKeyDown);
     element.addEventListener("blur", onBlur);
@@ -1418,6 +1443,7 @@ export function useInlineRichText(
         report(settleCarried(editorRef.current, pending));
       }
       element.ownerDocument.removeEventListener("selectionchange", trackCaret);
+      element.removeEventListener("keydown", onEnterKey, true);
       element.removeEventListener("keydown", onArrowKey);
       element.removeEventListener("keydown", onKeyDown);
       element.removeEventListener("blur", onBlur);

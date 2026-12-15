@@ -19,6 +19,10 @@ import {
 afterEach(cleanup);
 
 let request: SettingsTabRequest | null = null;
+/** Where the site's Settings, as last drawn, hands focus back as it closes. */
+let siteReturn: (() => HTMLElement | null) | null = null;
+/** The shell's own choice: its Settings button, as the gear opened it. */
+const gear = document.createElement("button");
 
 function Host({
   open,
@@ -36,12 +40,15 @@ function Host({
           open,
           openedBy,
           onOpenChange: vi.fn(),
-          returnFocus: () => null,
+          returnFocus: () => gear,
         }}
         page={pageOpen => (
           <p data-testid="page">{pageOpen ? "page open" : "page closed"}</p>
         )}
-        site={tab => <p data-testid="site">{`site on ${tab}`}</p>}
+        site={(tab, returnFocus) => {
+          siteReturn = returnFocus;
+          return <p data-testid="site">{`site on ${tab}`}</p>;
+        }}
       />
     </SettingsTabRequestContext.Provider>
   );
@@ -84,9 +91,64 @@ describe("the editor's Settings door", () => {
     act(() => request?.askSite());
     rerender(<Host open openedBy="request" />);
     expect(shown()).toBe("page closed | site on screenSizes");
-    expect(request?.siteAsked()).toBe(false);
+    expect(request?.siteAsked()).toBeUndefined();
     rerender(<Host open={false} openedBy="request" />);
     rerender(<Host open openedBy="request" />);
     expect(shown()).toBe("page open | -");
+  });
+
+  it("opens the site's Settings on the tab asked for, as Manage fonts asks for Fonts", () => {
+    const { rerender } = render(<Host open={false} openedBy="request" />);
+    act(() => request?.askSite("fonts"));
+    rerender(<Host open openedBy="request" />);
+    expect(shown()).toBe("page closed | site on fonts");
+    expect(request?.siteAsked()).toBeUndefined();
+    // Asked while Page settings is open, it moves there too.
+    rerender(<Host open={false} openedBy="request" />);
+    rerender(<Host open openedBy="request" />);
+    expect(shown()).toBe("page open | -");
+    act(() => request?.askSite("fonts"));
+    rerender(<Host open openedBy="request" />);
+    expect(shown()).toBe("page closed | site on fonts");
+  });
+
+  it("hands focus back to the control that asked for the site's Settings, and to the shell's choice once it is gone", () => {
+    const asker = document.createElement("button");
+    document.body.append(asker);
+    asker.focus();
+    const { rerender } = render(<Host open={false} openedBy="request" />);
+    act(() => request?.askSite("fonts"));
+    rerender(<Host open openedBy="request" />);
+    expect(siteReturn?.()).toBe(asker);
+    // Gone by the time Settings closes: the shell's own choice.
+    asker.remove();
+    expect(siteReturn?.()).toBe(gear);
+    // Opened by the gear, with nothing asked: the shell's choice again.
+    document.body.append(asker);
+    asker.focus();
+    rerender(<Host open={false} openedBy="request" />);
+    rerender(<Host open openedBy="rail" />);
+    expect(shown()).toBe("page closed | site on general");
+    expect(siteReturn?.()).toBe(gear);
+    asker.remove();
+  });
+
+  it("hands focus to Manage fonts as Design draws it now, where Design was drawn afresh meanwhile", () => {
+    const manage = (): HTMLButtonElement => {
+      const button = document.createElement("button");
+      button.setAttribute("data-fonts-manage", "");
+      document.body.append(button);
+      return button;
+    };
+    const asker = manage();
+    asker.focus();
+    const { rerender } = render(<Host open={false} openedBy="request" />);
+    act(() => request?.askSite("fonts"));
+    rerender(<Host open openedBy="request" />);
+    asker.remove();
+    const redrawn = manage();
+    expect(siteReturn?.()).toBe(redrawn);
+    redrawn.remove();
+    expect(siteReturn?.()).toBe(gear);
   });
 });
