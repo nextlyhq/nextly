@@ -1,0 +1,453 @@
+/**
+ * `nextly plugins update`, planned in process against a fixture registry and
+ * a project made in a temporary folder: what it refuses before reading
+ * anything, an Official plugin that moves only with Nextly, a plugin with
+ * nothing newer that fits, the plan of what changes between two versions, a
+ * Labs plugin that graduated, and the approval nobody gave. The apply itself
+ * is the add's, run end to end by `plugins-update.integration.test.ts`.
+ */
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { parse } from "@babel/parser";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { readPluginCatalogue } from "../../plugins/catalogue/catalogue";
+import { getCoreVersion } from "../../plugins/core-version";
+import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
+import { createContext } from "../context";
+import { CliError } from "../errors/cli-error";
+
+import { fixtureRegistry } from "./__tests__/fixtures/plugins/registry";
+import {
+  pluginUpdateChanges,
+  pluginUpdatePlanText,
+  type PluginUpdatePlan,
+} from "./plugins-add/plan";
+import {
+  movedImport,
+  runUpdate,
+  type PluginUpdateEntry,
+  type UpdateCommandOptions,
+} from "./plugins-update";
+
+const prompt = vi.hoisted(() => ({ terminal: false }));
+
+vi.mock("../../domains/schema/migrate/can-prompt", async () => ({
+  ...(await vi.importActual<
+    typeof import("../../domains/schema/migrate/can-prompt")
+  >("../../domains/schema/migrate/can-prompt")),
+  canPrompt: () => prompt.terminal,
+  setNonInteractive: () => {},
+}));
+
+/** A declaration that fits any site of this checkout, with `more` over it. */
+const declared = (more: Record<string, unknown> = {}) => ({
+  format: 1,
+  core: ">=0.0.2-alpha.0",
+  databases: ["postgresql", "mysql", "sqlite"],
+  plugin: { export: "notesPlugin" },
+  ...more,
+});
+
+/** One version's package.json, as the registry and node_modules hold it. */
+const version = (
+  name: string,
+  number: string,
+  nextly: Record<string, unknown>
+) => ({
+  name,
+  version: number,
+  type: "module",
+  exports: "./index.js",
+  keywords: ["nextly-plugin"],
+  nextly,
+});
+
+const V1 = version(
+  "@acme/notes",
+  "1.0.0",
+  declared({
+    tables: ["items"],
+    commands: ["notes.list"],
+    access: { content: { reads: ["posts"] } },
+  })
+);
+
+/** The newer version: a table, an env var, a file, a command and access more. */
+const V2 = version(
+  "@acme/notes",
+  "2.0.0",
+  declared({
+    tables: ["items", "tags"],
+    commands: ["notes.list", "notes.tag"],
+    env: [
+      {
+        name: "NOTES_COLOR",
+        description: "The colour notes are shown in",
+        required: false,
+        secret: false,
+      },
+    ],
+    files: [{ from: "templates/page.tsx", to: "app/notes/page.tsx" }],
+    access: {
+      content: { reads: ["posts"] },
+      outbound: ["api.notes.example"],
+    },
+  })
+);
+
+/** A version no site of this checkout fits. */
+const V3 = version("@acme/notes", "3.0.0", declared({ core: ">=99.0.0" }));
+
+const entry = (name: string, versions: Record<string, unknown>[]) => ({
+  name,
+  "dist-tags": { latest: String(versions.at(-1)?.version) },
+  versions: Object.fromEntries(versions.map(each => [each.version, each])),
+  time: { created: "2025-06-01T00:00:00.000Z" },
+});
+
+const LABS = version("@nextly-labs/notes", "0.3.0", declared());
+const OFFICIAL = version(
+  "@nextlyhq/plugin-notes",
+  "0.4.0",
+  declared({ plugin: { export: "officialNotes" }, tables: ["items"] })
+);
+
+const PACKAGES = {
+  "@acme/notes": entry("@acme/notes", [V1, V2, V3]),
+  "@acme/fixed": entry("@acme/fixed", [
+    version("@acme/fixed", "1.0.0", declared()),
+    version("@acme/fixed", "2.0.0", declared({ core: ">=99.0.0" })),
+  ]),
+  "@nextly-labs/notes": entry("@nextly-labs/notes", [LABS]),
+  "@nextlyhq/plugin-notes": entry("@nextlyhq/plugin-notes", [OFFICIAL]),
+};
+
+/** The catalogue a release ships once the Labs notes plugin graduated. */
+const GRADUATED = readPluginCatalogue({
+  format: 1,
+  plugins: [
+    {
+      package: "@nextly-labs/notes",
+      shortName: "notes",
+      description: "Notes",
+      graduatedTo: "@nextlyhq/plugin-notes",
+    },
+  ],
+});
+
+let cwd: string;
+
+beforeEach(async () => {
+  cwd = await mkdtemp(join(tmpdir(), "nextly-plugins-update-"));
+  prompt.terminal = false;
+});
+
+afterEach(async () => {
+  await rm(cwd, { recursive: true, force: true });
+});
+
+/** A project that has added `manifest`, registered in its config as `local` from its package. */
+async function project(
+  manifest: Record<string, unknown>,
+  local = "notesPlugin"
+): Promise<void> {
+  const name = String(manifest.name);
+  await writeFile(
+    join(cwd, "package.json"),
+    JSON.stringify({
+      name: "site",
+      private: true,
+      scripts: {
+        build: `nextly migrate && nextly plugins install ${name} && next build`,
+      },
+      dependencies: { [name]: String(manifest.version) },
+    })
+  );
+  await writeFile(
+    join(cwd, "nextly.config.ts"),
+    `import { defineConfig } from "nextly/config";\nimport { ${local} } from "${name}";\n\nexport default defineConfig({\n  plugins: [${local}],\n});\n`
+  );
+  const dir = join(cwd, "node_modules", ...name.split("/"));
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "package.json"), JSON.stringify(manifest));
+}
+
+/** Every file the project holds, by path, with its content. */
+async function files(): Promise<Record<string, string>> {
+  const read = async (path: string) =>
+    existsSync(join(cwd, path)) ? await readFile(join(cwd, path), "utf8") : "";
+  return {
+    "package.json": await read("package.json"),
+    "nextly.config.ts": await read("nextly.config.ts"),
+    ".env": await read(".env"),
+    "app/notes/page.tsx": await read("app/notes/page.tsx"),
+  };
+}
+
+/** The site as the fit reads it: this Nextly, SQLite, and the plugins registered. */
+const site =
+  (plugins: Record<string, string>) => async (): Promise<PluginSiteFacts> => ({
+    nextlyVersion: getCoreVersion(),
+    database: "sqlite",
+    plugins,
+  });
+
+/** Runs the update of `given` with `options`, against the fixture registry and `plugins` registered. */
+function update(
+  given: string | undefined,
+  options: UpdateCommandOptions,
+  plugins: Record<string, string> = { "@acme/notes": "1.0.0" },
+  extra: { catalogue?: typeof GRADUATED } = {}
+) {
+  const registry = fixtureRegistry({ packages: PACKAGES });
+  const run = runUpdate(
+    given,
+    { ...options, cwd },
+    createContext({ noColor: true, quiet: true }),
+    { registry, site: site(plugins), ...extra }
+  );
+  return { registry, run };
+}
+
+/** The plan of the only plugin a run updated. */
+function planOf(entries: PluginUpdateEntry[]): PluginUpdatePlan {
+  const [first] = entries;
+  if (first === undefined || !("plan" in first)) {
+    throw new Error("the run made no plan");
+  }
+  return first.plan;
+}
+
+describe("what is refused or left before a plan", () => {
+  it("refuses --site before it reads anything", async () => {
+    await project(V1);
+    const before = await files();
+    const { registry, run } = update("@acme/notes", { site: "production" });
+    await expect(run).rejects.toMatchObject({
+      code: "PLUGIN_ADD_ON_SITE",
+      what: 'A plugin can\'t be updated on the site "production".',
+    });
+    await expect(run).rejects.toMatchObject({
+      next: "Run `nextly plugins update` without `--site` on your machine, commit the change, and deploy it.",
+    });
+    expect(registry.asked).toEqual([]);
+    expect(await files()).toEqual(before);
+  });
+
+  it("says an Official plugin moves with Nextly, gives nextly upgrade, and asks the registry nothing", async () => {
+    const { registry, run } = update("seo", {});
+    const outcome = await run;
+    expect(outcome.exitCode).toBe(0);
+    expect(outcome.result.plugins).toEqual([
+      {
+        package: "@nextlyhq/plugin-seo",
+        outcome: "moves-with-nextly",
+        upgrade: "nextly upgrade",
+      },
+    ]);
+    expect(registry.asked).toEqual([]);
+  });
+
+  it("refuses a plugin the project has not added", async () => {
+    await project(V1);
+    const { run } = update("@acme/other", {});
+    await expect(run).rejects.toMatchObject({ code: "PLUGIN_NOT_ADDED" });
+  });
+
+  it("leaves a plugin at its newest fitting version, naming a newer one that doesn't fit", async () => {
+    await project(version("@acme/fixed", "1.0.0", declared()));
+    const { run } = update("@acme/fixed", {}, { "@acme/fixed": "1.0.0" });
+    const outcome = await run;
+    expect(outcome.exitCode).toBe(0);
+    const [first] = outcome.result.plugins;
+    expect(first).toMatchObject({
+      outcome: "up-to-date",
+      version: "1.0.0",
+      newer: { version: "2.0.0" },
+    });
+    expect(
+      first?.outcome === "up-to-date" ? first.newer?.reasons.join(" ") : ""
+    ).toContain(">=99.0.0");
+  });
+});
+
+describe("the plan of what changes", () => {
+  it("moves to the newest version that fits, skipping one that doesn't, and shows only what changes", async () => {
+    await project(V1);
+    const before = await files();
+    const { run } = update("@acme/notes", { plan: true });
+    const outcome = await run;
+    expect(outcome.exitCode).toBe(0);
+    const plan = planOf(outcome.result.plugins);
+    expect(plan.update).toMatchObject({
+      kind: "version",
+      from: { package: "@acme/notes", version: "1.0.0" },
+      to: { package: "@acme/notes", version: "2.0.0" },
+      tables: { added: ["tags"], removed: [] },
+      commands: { added: ["notes.tag"], removed: [] },
+      access: { added: ["calls api.notes.example"], removed: [] },
+      env: ["NOTES_COLOR"],
+      files: ["app/notes/page.tsx"],
+    });
+    expect(plan.config.change).toBe("listed");
+    expect(plan.applyCommand).toBe(
+      `nextly plugins update @acme/notes@2.0.0 --cwd ${cwd} --yes`
+    );
+    const text = pluginUpdatePlanText(plan);
+    expect(text).toContain("Updating @acme/notes 1.0.0 → @acme/notes 2.0.0");
+    expect(text).toContain(
+      "  ~ package      @acme/notes 1.0.0 → 2.0.0 (exact)"
+    );
+    expect(text).toContain(
+      "  + tables       tags → migrations; back up your database first"
+    );
+    expect(text).toContain("  + commands     notes.tag");
+    expect(text).toContain("  + access       new: calls api.notes.example");
+    expect(text.some(line => line.includes("NOTES_COLOR="))).toBe(true);
+    expect(text.some(line => line.includes("app/notes/page.tsx"))).toBe(true);
+    // A plan changes nothing.
+    expect(await files()).toEqual(before);
+  });
+
+  it("plans the version asked for", async () => {
+    await project(V1);
+    const { run } = update("@acme/notes@2.0.0", { plan: true });
+    expect(planOf((await run).result.plugins).update.to.version).toBe("2.0.0");
+  });
+
+  it("refuses a version asked for that doesn't fit, before anything changes", async () => {
+    await project(V1);
+    const before = await files();
+    const { run } = update("@acme/notes@3.0.0", { plan: true });
+    await expect(run).rejects.toMatchObject({ code: "PLUGIN_DOES_NOT_FIT" });
+    expect(await files()).toEqual(before);
+  });
+
+  it("without --yes and with no terminal, refuses with the command that applies it, changing nothing", async () => {
+    await project(V1);
+    const before = await files();
+    const { run } = update("@acme/notes", {});
+    const outcome = await run;
+    expect(outcome.exitCode).toBe(2);
+    expect(outcome.result.plugins[0]?.outcome).toBe("refused");
+    expect(outcome.error).toBeInstanceOf(CliError);
+    expect(outcome.error).toMatchObject({
+      code: "PLUGIN_UPDATE_NEEDS_APPROVAL",
+      next: `Read the plan, then run \`nextly plugins update @acme/notes@2.0.0 --cwd ${cwd} --yes\` to apply it.`,
+    });
+    expect(await files()).toEqual(before);
+  });
+});
+
+describe("a Labs plugin that graduated", () => {
+  it("plans the move to its Official package in one plan, the import moved and the Labs package taken out", async () => {
+    await project(LABS);
+    const before = await files();
+    const { run } = update(
+      "@nextly-labs/notes",
+      { plan: true },
+      { "@nextly-labs/notes": "0.3.0" },
+      { catalogue: GRADUATED }
+    );
+    const plan = planOf((await run).result.plugins);
+    expect(plan.update).toMatchObject({
+      kind: "graduation",
+      from: { package: "@nextly-labs/notes", version: "0.3.0" },
+      to: { package: "@nextlyhq/plugin-notes", version: "0.4.0" },
+      tables: { added: ["items"] },
+    });
+    expect(plan.config).toMatchObject({
+      change: "move",
+      diff: [
+        '- import { notesPlugin } from "@nextly-labs/notes";',
+        '+ import { officialNotes as notesPlugin } from "@nextlyhq/plugin-notes";',
+      ],
+    });
+    expect(plan.applyCommand).toBe(
+      `nextly plugins update @nextly-labs/notes --cwd ${cwd} --yes`
+    );
+    const text = pluginUpdatePlanText(plan);
+    expect(text).toContain(
+      "@nextly-labs/notes has graduated: it is now the Official plugin @nextlyhq/plugin-notes. This update moves the site to it, keeping the plugin's data."
+    );
+    expect(text).toContain("  - package      @nextly-labs/notes@0.3.0");
+    expect(text).toContain(
+      "  + package      @nextlyhq/plugin-notes@0.4.0 (exact)"
+    );
+    expect(await files()).toEqual(before);
+  });
+});
+
+describe("moving a config's import to another package", () => {
+  const text = [
+    'import type { Thing } from "@nextly-labs/notes";',
+    "import { notesPlugin, helper } from '@nextly-labs/notes';",
+    'import { other } from "@acme/other";',
+    "export default defineConfig({ plugins: [notesPlugin] });",
+  ].join("\n");
+
+  it("moves value imports, renames the export keeping the local name, and leaves type imports and others", () => {
+    expect(
+      movedImport({
+        text,
+        parser: parse,
+        from: "@nextly-labs/notes",
+        to: "@nextlyhq/plugin-notes",
+        fromExport: "notesPlugin",
+        toExport: "officialNotes",
+      })
+    ).toBe(
+      [
+        'import type { Thing } from "@nextly-labs/notes";',
+        "import { officialNotes as notesPlugin, helper } from '@nextlyhq/plugin-notes';",
+        'import { other } from "@acme/other";',
+        "export default defineConfig({ plugins: [notesPlugin] });",
+      ].join("\n")
+    );
+  });
+
+  it("answers nothing for a config that imports nothing from the package", () => {
+    expect(
+      movedImport({
+        text,
+        parser: parse,
+        from: "@acme/missing",
+        to: "@acme/elsewhere",
+        fromExport: undefined,
+        toExport: undefined,
+      })
+    ).toBeUndefined();
+  });
+});
+
+describe("what changes between two declarations", () => {
+  it("counts no access as new against a version that declared none", () => {
+    const changes = pluginUpdateChanges({
+      kind: "version",
+      from: { package: "@acme/notes", version: "1.0.0" },
+      to: { package: "@acme/notes", version: "2.0.0" },
+      before: undefined,
+      after: undefined,
+    });
+    expect(changes.access).toEqual({ added: [], removed: [] });
+  });
+
+  it("names what the newer version no longer declares", () => {
+    const changes = pluginUpdateChanges({
+      kind: "version",
+      from: { package: "@acme/notes", version: "1.0.0" },
+      to: { package: "@acme/notes", version: "2.0.0" },
+      before: V2.nextly as never,
+      after: V1.nextly as never,
+    });
+    expect(changes.tables).toEqual({ added: [], removed: ["tags"] });
+    expect(changes.access).toEqual({
+      added: [],
+      removed: ["calls api.notes.example"],
+    });
+  });
+});

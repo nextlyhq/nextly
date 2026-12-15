@@ -47,6 +47,10 @@ import {
   pluginHasInstallScript,
   pluginDeclarationDisagrees,
   pluginAddFailed,
+  pluginNotAdded,
+  pluginUpdateFailed,
+  pluginUpdateNeedsApproval,
+  updateTargetUnclear,
 } from "../../errors/areas/plugins";
 import { CliError } from "../../errors/cli-error";
 
@@ -215,6 +219,23 @@ export const PLUGIN_CASES = {
       name: "@acme/seo",
       step: "types",
       reason: "It ended with exit code 1, after the error printed above.",
+      restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
+      reinstalled: true,
+    }),
+  PLUGIN_NOT_ADDED: () => pluginNotAdded("@acme/notes"),
+  PLUGIN_UPDATE_TARGET_UNCLEAR: () => updateTargetUnclear(undefined),
+  PLUGIN_UPDATE_NEEDS_APPROVAL: () =>
+    pluginUpdateNeedsApproval(
+      "@acme/notes",
+      "nextly plugins update @acme/notes@2.0.0 --yes",
+      "no-terminal"
+    ),
+  PLUGIN_UPDATE_FAILED: () =>
+    pluginUpdateFailed({
+      name: "@acme/notes",
+      from: "1.0.0",
+      step: "database",
+      reason: 'relation "missing" does not exist',
       restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
       reinstalled: true,
     }),

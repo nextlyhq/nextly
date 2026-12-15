@@ -212,7 +212,7 @@ export interface AddCommandOptions {
   yes?: boolean;
 }
 
-interface ResolvedAddOptions extends AddCommandOptions {
+export interface ResolvedAddOptions extends AddCommandOptions {
   cwd?: string;
   config?: string;
   verbose?: boolean;
@@ -313,7 +313,7 @@ function targetOf(given: string, cwd: string): AddTarget {
 }
 
 /** The package as read, before anything is installed, and where from. */
-interface ReadPackage {
+export interface ReadPackage {
   name: string;
   version: string | undefined;
   manifest: PackageManifest;
@@ -467,7 +467,7 @@ function readTarget(
  * plugins it registers can't be checked, and the steps after the install
  * would meet the same refusal with the package already in.
  */
-async function siteFactsOf(
+export async function siteFactsOf(
   cwd: string,
   options: ResolvedAddOptions
 ): Promise<PluginSiteFacts> {
@@ -716,7 +716,7 @@ async function readToCheck(
  * project. Files read from another folder name another project's database,
  * so it is left unchecked, and the plan says so.
  */
-async function projectSite(
+export async function projectSite(
   site: PluginSiteFacts,
   cwd: string,
   notes: string[]
@@ -788,8 +788,24 @@ function pinnedName(given: string, read: ReadPackage): string {
   return pinned ? `${read.name}@${read.version}` : given;
 }
 
+/**
+ * What `nextly plugins update` changes in the plan and the apply, so it runs
+ * through them rather than beside them; `add` itself passes none.
+ */
+export interface AddHooks {
+  /** Read the version asked for from the registry, and install it, though the plugin is added already. */
+  readonly update?: boolean;
+  /** The command that applies the plan without a question, from the pinned name. */
+  readonly applyCommand?: (pinned: string) => string;
+  /** Steps run in place of add's own. */
+  readonly install?: (ran: { install: boolean }) => Promise<StepDone>;
+  readonly config?: (registered: Registered) => Promise<StepDone>;
+  /** The env vars and files to apply, where they are not all the package declares. */
+  readonly declared?: Partial<PluginPackageDeclaration>;
+}
+
 /** The plan, and what the run needs of it to go on. */
-interface Planned {
+export interface Planned {
   plan: PluginAddPlan;
   read: ReadPackage;
 }
@@ -798,11 +814,12 @@ interface Planned {
  * Reads, checks and plans, refusing before anything changes: the name, the
  * package, whether it is a plugin and fits, the options and the config.
  */
-async function planAdd(
+export async function planAdd(
   given: string,
   cwd: string,
   options: ResolvedAddOptions,
-  sources: AddSources
+  sources: AddSources,
+  hooks: AddHooks = {}
 ): Promise<Planned> {
   const registry = sources.registry ?? pluginRegistry({ cwd });
   const target = targetOf(given, cwd);
@@ -815,7 +832,13 @@ async function planAdd(
     notes
   );
   const added = site.plugins[target.kind === "package" ? target.name : ""];
-  const read = await readToCheck(target, added, cwd, options, registry);
+  const read = await readToCheck(
+    target,
+    hooks.update ? undefined : added,
+    cwd,
+    options,
+    registry
+  );
   notes.push(...read.notes);
   // A plugin's own install scripts are never run: one that declares any is
   // refused before anything is installed.
@@ -865,7 +888,9 @@ async function planAdd(
         dependencyBuildScriptNote(detectPackageManager(cwd).manager, each)
       ),
     ],
-    applyCommand: applyCommand(pinnedName(given, read), options),
+    applyCommand: (
+      hooks.applyCommand ?? (pinned => applyCommand(pinned, options))
+    )(pinnedName(given, read)),
   });
   return { plan, read };
 }
@@ -873,7 +898,7 @@ async function planAdd(
 // ── Applying it: one step, and the way back ──────────────────────────────────
 
 /** What the run learned from the installed package: how it is registered, with what, and the plugin that makes. */
-interface Registered {
+export interface Registered {
   registration: Registration;
   values: Record<string, string>;
   plugin: PluginShape;
@@ -1084,18 +1109,20 @@ async function loadsWithPlugin(
  * project's package manager. A plugin already added and installed is left as
  * it is: nothing is installed again.
  */
-async function installStep(
+export async function installStep(
   planned: Planned,
   cwd: string,
   options: ResolvedAddOptions,
   context: CommandContext,
-  ran: { install: boolean }
+  ran: { install: boolean },
+  update = false
 ): Promise<StepDone> {
   const { plan, read } = planned;
   if (read.install === undefined) {
     return { outcome: "skipped", detail: "the package is installed already" };
   }
   if (
+    !update &&
     plan.alreadyAdded !== null &&
     (await findInstalledPackage(cwd, read.name)) !== undefined
   ) {
@@ -1268,7 +1295,7 @@ function removeCommand(pluginName: string, packageName: string, cwd: string) {
 }
 
 /** Quotes a value for the shell where it needs it. */
-const shellWord = (value: string): string =>
+export const shellWord = (value: string): string =>
   /^[\w@./:=+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 
 /** The command that applies the plan without a question, as the person ran it plus `--yes`. */
@@ -1329,11 +1356,12 @@ async function approved(
  * and answers what was done, its differences from the plan, what to do next
  * and how to remove it again.
  */
-async function apply(
+export async function apply(
   planned: Planned,
   cwd: string,
   options: ResolvedAddOptions,
-  context: CommandContext
+  context: CommandContext,
+  hooks: AddHooks = {}
 ): Promise<{ applied: PluginAddApplied; exitCode: number; error?: unknown }> {
   const name = planned.read.name;
   const ran = { install: false };
@@ -1343,14 +1371,16 @@ async function apply(
   // The env vars and files the plan was made from, applied as they stand then.
   const reading = readPluginPackageDeclaration(planned.read.manifest);
   const declared: Partial<PluginPackageDeclaration> =
-    reading.kind === "declared" ? reading.declaration : {};
+    hooks.declared ?? (reading.kind === "declared" ? reading.declaration : {});
   const outcome = await applyPlan({
     cwd,
     touches: await touchedPaths(cwd, options, planned.plan),
     steps: [
       {
         step: "install",
-        run: () => installStep(planned, cwd, options, context, ran),
+        run: () =>
+          hooks.install?.(ran) ??
+          installStep(planned, cwd, options, context, ran, hooks.update),
       },
       {
         step: "declaration",
@@ -1366,7 +1396,9 @@ async function apply(
       },
       {
         step: "config",
-        run: () => register(name, registered as Registered, cwd, options),
+        run: () =>
+          hooks.config?.(registered as Registered) ??
+          register(name, registered as Registered, cwd, options),
       },
       { step: "env", run: () => runEnvStep(cwd, name, declared.env) },
       {
@@ -1518,7 +1550,7 @@ const REFUSALS: ReadonlySet<string> = new Set([
 ]);
 
 /** The exit code a run that failed with `error` ends with. */
-function exitCodeOf(error: unknown): 1 | 2 {
+export function exitCodeOf(error: unknown): 1 | 2 {
   return error instanceof CliError && REFUSALS.has(error.code) ? 2 : 1;
 }
 

@@ -1,0 +1,24 @@
+---
+title: PLUGIN_UPDATE_TARGET_UNCLEAR
+description: "`nextly plugins update` was given both a plugin name and `--all`, or neither."
+---
+
+## Cause
+
+`nextly plugins update` was given both a plugin name and `--all`, or neither.
+
+`nextly plugins update` updates one plugin you name, or, with `--all`, every plugin the project has added, one after another. Given both, or neither, it can't tell which you meant, so it refused before reading anything and ended with exit code 2.
+
+## Fix
+
+- To update one plugin, name it: `nextly plugins update <name>`.
+- To update every plugin the project has added, run `nextly plugins update --all`.
+
+## Example
+
+```text
+✗ `nextly plugins update` was not told which plugin to update.
+  Why:  It updates one named plugin, or every plugin the project has added with `--all`, never both. Nothing was changed.
+  Next: Name one plugin to update, or pass --all to update every plugin: "nextly plugins update <name>" or "nextly plugins update --all".
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-target-unclear  (PLUGIN_UPDATE_TARGET_UNCLEAR)
+```
