@@ -121,12 +121,85 @@ describe("a Form's Fields", () => {
     ]);
   });
 
-  it("adds a field with '+ Add field', and opens it", () => {
+  it("adds a field with '+ Add field', its name written as it is added", () => {
     const editor = mount();
     fireEvent.click(screen.getByRole("button", { name: "+ Add field" }));
     const fields = written(editor).fields as unknown[];
     expect(fields).toHaveLength(4);
-    expect(fields[3]).toEqual({ label: "New field", type: "text" });
+    expect(fields[3]).toEqual({
+      label: "New field",
+      name: "new-field",
+      type: "text",
+    });
+  });
+
+  it("numbers each new field, so new rows can be told apart", () => {
+    const base = (form.defaultProps as { fields: unknown[] }).fields;
+    const added = (fields: unknown[]) => {
+      const editor = mount({ fields });
+      fireEvent.click(screen.getByRole("button", { name: "+ Add field" }));
+      cleanup();
+      return (written(editor).fields as { label: string; name: string }[]).at(
+        -1
+      );
+    };
+    const second = added([...base, { label: "New field", name: "new-field" }]);
+    expect(second).toEqual({
+      label: "New field 2",
+      name: "new-field-2",
+      type: "text",
+    });
+    const third = added([
+      ...base,
+      { label: "New field", name: "new-field" },
+      { label: "New field 2", name: "new-field-2" },
+    ]);
+    expect(third?.label).toBe("New field 3");
+    expect(third?.name).toBe("new-field-3");
+  });
+
+  it("keeps a field's name when its label is renamed, for a field stored without one", () => {
+    const editor = mount({ fields: [{ label: "Email", type: "email" }] });
+    fireEvent.click(screen.getByRole("button", { name: /^Email/ }));
+    const label = screen.getByLabelText("Label");
+    fireEvent.change(label, { target: { value: "Work email" } });
+    fireEvent.blur(label);
+    expect(written(editor).fields).toEqual([
+      { label: "Work email", name: "email", type: "email" },
+    ]);
+  });
+
+  it("moves each field with its own name, for fields of one label stored without one", () => {
+    const editor = mount({ fields: [{ label: "Email" }, { label: "Email" }] });
+    const [first] = screen.getAllByRole("button", { name: "Move Email" });
+    fireEvent.keyDown(first!, { key: "ArrowDown" });
+    expect(
+      (written(editor).fields as { name: string }[]).map(field => field.name)
+    ).toEqual(["email-2", "email"]);
+  });
+
+  it("keeps a long unbroken label whole on hover", () => {
+    const long = "W".repeat(300);
+    mount({ fields: [{ label: long, name: "long" }, { label: "Email" }] });
+    const row = within(fieldsList()).getAllByRole("listitem")[0]!;
+    const words = row.querySelector(".nx-form-fields__label");
+    expect(words?.getAttribute("title")).toBe(long);
+    // Cut within the row and reached by Tab: measured in the browser
+    // (`builder-form-long-words.spec.ts`), since jsdom lays nothing out.
+  });
+
+  it("writes the name a field is sent under where the one stored is taken, so a move cannot swap them", () => {
+    const editor = mount({
+      fields: [
+        { label: "Email", name: "email" },
+        { label: "Work email", name: "email" },
+      ],
+    });
+    const handle = screen.getByRole("button", { name: "Move Work email" });
+    fireEvent.keyDown(handle, { key: "ArrowUp" });
+    expect(
+      (written(editor).fields as { name: string }[]).map(field => field.name)
+    ).toEqual(["email-2", "email"]);
   });
 
   it("opens a field to edit its label, type and Required", () => {
@@ -137,11 +210,13 @@ describe("a Form's Fields", () => {
     fireEvent.blur(label);
     expect((written(editor).fields as unknown[])[2]).toEqual({
       label: "Your question",
+      name: "message",
       type: "textarea",
     });
     fireEvent.click(screen.getByRole("switch", { name: "Required" }));
     expect((written(editor).fields as unknown[])[2]).toEqual({
       label: "Message",
+      name: "message",
       type: "textarea",
       required: true,
     });
@@ -160,6 +235,7 @@ describe("a Form's Fields", () => {
     act(() => finishFieldEdit());
     expect((written(editor).fields as unknown[])[2]).toEqual({
       label: "Your question",
+      name: "message",
       type: "textarea",
     });
   });
@@ -270,19 +346,29 @@ describe("a Form's Fields", () => {
       ],
     });
     fireEvent.click(screen.getByRole("button", { name: /^Work email/ }));
-    expect(screen.getByText("Sent as email-2.")).toBeDefined();
+    expect(
+      (screen.getByLabelText("Name sent with the form") as HTMLInputElement)
+        .value
+    ).toBe("email-2");
   });
 
-  it("adds no field past the most a form draws", () => {
+  it("adds no field past the most a form draws, and says why beside the button", () => {
     mount({
       fields: Array.from({ length: 100 }, (_, index) => ({
         label: `F${index}`,
       })),
     });
-    expect(
-      (screen.getByRole("button", { name: "+ Add field" }) as HTMLButtonElement)
-        .disabled
-    ).toBe(true);
+    const add = screen.getByRole("button", {
+      name: "+ Add field",
+    }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    const note = screen.getByText("A form holds up to 100 fields.");
+    expect(add.getAttribute("aria-describedby")).toBe(note.id);
+  });
+
+  it("says nothing of the limit below it", () => {
+    mount();
+    expect(screen.queryByText("A form holds up to 100 fields.")).toBeNull();
   });
 
   it("moves within the list, and never past either end", () => {

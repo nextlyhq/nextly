@@ -13,6 +13,8 @@
   "i18n:restore",
   "info",
   "init",
+  "job",
+  "jobs",
   "login",
   "logout",
   "media",

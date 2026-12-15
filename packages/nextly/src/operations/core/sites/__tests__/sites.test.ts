@@ -13,6 +13,10 @@
  * - `list` lists them by name, as text and as the one JSON document; `remove` removes one, and
  *   refuses a name not saved.
  * - A file the command line can't read is refused, naming it, and left as it is.
+ * - `add --env` saves the environment the person expects the site to be in; a second site saved
+ *   as production is refused, naming the first, before the site is called. `list` shows each
+ *   one's saved environment. A key the command line does not know, in an entry or beside
+ *   `sites`, survives every change.
  *
  * What separates a correct `add` from a plausible broken one: saving what the site sent (its
  * sign-in block, say) rather than the three fields; saving before the document is checked; and
@@ -235,6 +239,136 @@ describe("nextly sites add", () => {
   });
 });
 
+describe("nextly sites add --env", () => {
+  it("saves the environment the person expects the site to be in", async () => {
+    const run = await sites("add", "staging", site.url, "--env", "staging");
+    expect(run.code).toBe(0);
+    expect(run.stdout.split("\n")[0]).toBe(
+      `Saved "staging": ${site.url}, running Nextly 0.0.2-alpha.90, expected to be staging.`
+    );
+    expect(savedFile()).toEqual({
+      sites: { staging: { url: site.url, issuer: site.url, env: "staging" } },
+    });
+    const json = await sites(
+      "add",
+      "live",
+      site.url,
+      "--env",
+      "production",
+      "--json"
+    );
+    expect(documentOf(json.stdout).result).toMatchObject({
+      name: "live",
+      env: "production",
+    });
+  });
+
+  it("refuses a second production site, naming the first, before calling the site", async () => {
+    expect(
+      (await sites("add", "live", site.url, "--env", "production")).code
+    ).toBe(0);
+    const before = savedFile();
+    const calls = site.requests.length;
+    const run = await sites("add", "shop", site.url, "--env", "production");
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("SITE_PRODUCTION_TAKEN");
+    expect(run.stderr).toContain(
+      `This project already saves "live" (${site.url}) as its production site. "shop" was not saved.`
+    );
+    expect(savedFile()).toEqual(before);
+    expect(site.requests.length).toBe(calls);
+    // Refused in the plan as well: a dry run names the same refusal.
+    const dry = await sites(
+      "add",
+      "shop",
+      site.url,
+      "--env",
+      "production",
+      "--dry-run"
+    );
+    expect(dry.code).toBe(1);
+    expect(dry.stderr).toContain("SITE_PRODUCTION_TAKEN");
+  });
+
+  it("saves a second site of any other environment, and one with none (the control)", async () => {
+    expect(
+      (await sites("add", "live", site.url, "--env", "production")).code
+    ).toBe(0);
+    expect(
+      (await sites("add", "staging", site.url, "--env", "staging")).code
+    ).toBe(0);
+    expect((await sites("add", "qa", site.url, "--env", "staging")).code).toBe(
+      0
+    );
+    expect((await sites("add", "other", site.url)).code).toBe(0);
+    expect(
+      Object.keys((savedFile() as { sites: object }).sites).sort()
+    ).toEqual(["live", "other", "qa", "staging"]);
+  });
+
+  it("refuses an environment that is not one of the three, before calling anything", async () => {
+    const run = await sites("add", "preview", site.url, "--env", "preview");
+    expect(run.code).toBe(1);
+    expect(site.requests).toEqual([]);
+    expect(savedFile()).toBeUndefined();
+  });
+
+  it("lists each saved site's saved environment, as text and in the document", async () => {
+    expect(
+      (await sites("add", "live", site.url, "--env", "production")).code
+    ).toBe(0);
+    expect((await sites("add", "other", site.url)).code).toBe(0);
+    const text = await sites("list");
+    expect(text.stdout).toBe(
+      `live   ${site.url}  saved as production\nother  ${site.url}\n`
+    );
+    const json = await sites("list", "--json");
+    expect(documentOf(json.stdout).result).toEqual({
+      items: [
+        { name: "live", url: site.url, issuer: site.url, env: "production" },
+        { name: "other", url: site.url, issuer: site.url, env: null },
+      ],
+    });
+  });
+
+  it("keeps every key it does not know, in an entry and beside the sites, through an add and a remove", async () => {
+    writeFileSync(
+      join(project, "nextly.sites.json"),
+      JSON.stringify({
+        version: 2,
+        sites: {
+          live: {
+            url: site.url,
+            issuer: site.url,
+            env: "preview",
+            region: "eu",
+          },
+          old: { url: site.url, issuer: site.url },
+        },
+      })
+    );
+    expect(
+      (await sites("add", "staging", site.url, "--env", "staging")).code
+    ).toBe(0);
+    expect((await sites("remove", "old")).code).toBe(0);
+    expect(savedFile()).toEqual({
+      version: 2,
+      sites: {
+        // An environment this command line does not know is kept as written, and read as none.
+        live: { url: site.url, issuer: site.url, env: "preview", region: "eu" },
+        staging: { url: site.url, issuer: site.url, env: "staging" },
+      },
+    });
+    const json = await sites("list", "--json");
+    expect(documentOf(json.stdout).result).toMatchObject({
+      items: [
+        { name: "live", env: null },
+        { name: "staging", env: "staging" },
+      ],
+    });
+  });
+});
+
 describe("a site's own text in the terminal", () => {
   it("refuses a document whose version is not a version, printing none of its escape sequences", async () => {
     const document = fixtureDocument(site.url);
@@ -258,6 +392,7 @@ describe("a site's own text in the terminal", () => {
           url: "https://example.com",
           issuer: "https://example.com",
           nextly: `0.0.2${ESCAPES}`,
+          env: null,
         },
         { color: false, again: [] }
       ) ?? [];
@@ -283,8 +418,8 @@ describe("nextly sites list and remove", () => {
     const json = await sites("list", "--json");
     expect(documentOf(json.stdout).result).toEqual({
       items: [
-        { name: "live", url: site.url, issuer: site.url },
-        { name: "staging", url: site.url, issuer: site.url },
+        { name: "live", url: site.url, issuer: site.url, env: null },
+        { name: "staging", url: site.url, issuer: site.url, env: null },
       ],
     });
     const page = await sites(

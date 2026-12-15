@@ -43,7 +43,14 @@ const CONTENT: Record<string, readonly string[]> = {
     "ariaLabel",
     "icon",
   ],
-  "core/icon": ["icon", "label", "href", "entryCollection", "entryId"],
+  "core/icon": [
+    "icon",
+    "decorative",
+    "label",
+    "href",
+    "entryCollection",
+    "entryId",
+  ],
   "core/quote": [
     "text",
     "attribution",

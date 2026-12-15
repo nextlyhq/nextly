@@ -22,6 +22,7 @@ import { gotoAdmin } from "./support/admin";
 import { chooseFromMainMenu } from "./support/document-bar";
 import { LOCK } from "./support/locks";
 import { createEntry } from "./support/runtime-collection";
+import { openPageSettings } from "./support/settings-doors";
 import { test } from "./support/test";
 
 // The Continue card and the pin read and write the file's own dashboard.
@@ -214,11 +215,7 @@ test.describe("the builder's ⋯ menu", () => {
     await builderOpen(page);
     await deleteSecondHeading(page);
 
-    await page
-      .getByRole("navigation", { name: "Editor panels" })
-      .getByRole("button", { name: "Settings" })
-      .click();
-    const settings = page.getByRole("dialog", { name: /^Page settings · / });
+    const settings = await openPageSettings(page);
     await expect(
       settings.getByText("Saved with the page when you Save or Publish.")
     ).toBeVisible();
