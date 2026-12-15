@@ -577,6 +577,29 @@ export const singleDocumentKeys = {
 };
 
 /**
+ * A Single's document was changed: its own read, every Single document read
+ * and the dashboard refetch. One answer for every path that writes the
+ * document (a save, a restore made from a document view), so none can leave
+ * a read the other refreshed. Resolves once they have, for a caller that must
+ * know when the new copy has arrived.
+ */
+export async function refreshAfterSingleDocumentChange(
+  queryClient: QueryClient,
+  slug: string
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: singleDocumentKeys.detail(slug),
+    }),
+    // Also the general Single documents list.
+    queryClient.invalidateQueries({ queryKey: singleDocumentKeys.all() }),
+    // And the dashboard's reads, the Content overview's among them, which
+    // name who edited each Single last and when.
+    queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+  ]);
+}
+
+/**
  * Single document data type.
  * Re-export from singleApi for convenience.
  */
@@ -794,17 +817,7 @@ export function useUpdateSingleDocument(
       });
     },
     onSuccess: () => {
-      // Invalidate the document cache
-      void queryClient.invalidateQueries({
-        queryKey: singleDocumentKeys.detail(slug),
-      });
-      // Also invalidate the general single documents list
-      void queryClient.invalidateQueries({
-        queryKey: singleDocumentKeys.all(),
-      });
-      // And the dashboard's reads, the Content overview's among them, which
-      // name who edited each Single last and when.
-      void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      void refreshAfterSingleDocumentChange(queryClient, slug);
     },
     // The editor reports the failure itself. A refusal because the Single was
     // removed from code also reads its schema again, so an editor opened

@@ -66,6 +66,7 @@ import {
   editedLanguageUntranslated,
   effectiveEntryStatus,
 } from "@admin/components/features/entries/EntryForm/entry-address";
+import { useSingleViewHistory } from "@admin/components/features/entries/EntryForm/entry-view-history";
 import { EntryFormContent } from "@admin/components/features/entries/EntryForm/EntryFormContent";
 import {
   EntryFormContextProvider,
@@ -1148,6 +1149,18 @@ export function SingleForm({
     ...(editingLanguage ? { language: editingLanguage } : {}),
     ...(editingLocale ? { locale: editingLocale } : {}),
   });
+  // The Single's history as a document view places it, with its restore: the
+  // same History a collection entry's view offers, read at the Single's own
+  // address.
+  const viewHistory = useSingleViewHistory({
+    single: schema,
+    fields: schema.fields,
+    documentId: document.id ? String(document.id) : "",
+    editingLocale: editingLocale ?? null,
+    mayEdit,
+    writesRefused: removedFromCode,
+    document,
+  });
   // The version's values are read over every declared field, the withheld
   // ones too: a drawn field's condition may name one of them.
   const viewedVersionHost = useViewedVersion(
@@ -2147,8 +2160,13 @@ export function SingleForm({
                         // bar to place.
                         <DocumentLanguagesScope button={languagesButton}>
                           <DocumentViewBody
-                            // With the form's own body, for the view to show.
-                            view={{ ...documentView, details: fieldColumn }}
+                            // With the form's own body, for the view to show,
+                            // and the Single's history for the view's own bar.
+                            view={{
+                              ...documentView,
+                              details: fieldColumn,
+                              history: viewHistory,
+                            }}
                             target={{ singleSlug: schema.slug }}
                             form={form}
                             lock={lock}
