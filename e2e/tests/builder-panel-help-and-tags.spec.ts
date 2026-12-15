@@ -519,7 +519,9 @@ test.describe("the block panel's rows", () => {
       const group = inspector.locator('[data-section="typography"]');
       // The tag the text style gives its values, in its few words.
       await expect(
-        group.locator("[data-source-tag]", { hasText: /^Text style$/ }).first()
+        group
+          .locator("[data-source-tag]", { hasText: /^from Text style$/ })
+          .first()
       ).toBeVisible();
       const wrapped = await group.evaluate(section =>
         [

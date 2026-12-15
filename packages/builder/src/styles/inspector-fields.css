@@ -1172,7 +1172,7 @@
 }
 
 /*
- * "Find a setting" and "Only changed", under the tabs on every tab: the field
+ * "Find a setting" and "Set here", under the tabs on every tab: the field
  * takes the row, the toggle keeps its words, and both fit at 280px.
  */
 .nx-settings-search {

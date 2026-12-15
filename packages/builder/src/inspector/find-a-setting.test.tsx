@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * "Find a setting" and "Only changed" at the top of the block panel, with
+ * "Find a setting" and "Set here" at the top of the block panel, with
  * the real editor: what each tab shows while the panel is filtered, what it
  * says when nothing matches, and that clearing gives back the panel as the
  * author left it.
@@ -261,9 +261,13 @@ describe("Find a setting", () => {
   });
 });
 
-describe("Only changed", () => {
+describe("Set here", () => {
   function toggle(): HTMLElement {
-    return screen.getByRole("button", { name: "Only changed" });
+    return screen.getByRole("button", { name: "Set here" });
+  }
+
+  function showAll(): HTMLElement | null {
+    return screen.queryByRole("button", { name: "Show all settings" });
   }
 
   it("is a pressed button", () => {
@@ -271,6 +275,36 @@ describe("Only changed", () => {
     expect(toggle().getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(toggle());
     expect(toggle().getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("offers Show all settings while it is on, which turns it off", () => {
+    mount();
+    openTab("Style");
+    // Off: every setting is shown, so there is nothing to offer.
+    expect(showAll()).toBeNull();
+    fireEvent.click(toggle());
+    expect(shownProperties()).toEqual(["backgroundColor"]);
+    const back = showAll();
+    if (back === null) throw new Error("no Show all settings");
+    fireEvent.click(back);
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    // The rest of the open sections' settings are back.
+    expect(shownProperties().length).toBeGreaterThan(1);
+    expect(showAll()).toBeNull();
+    // The line goes with the filter, so focus goes to the toggle.
+    expect(document.activeElement).toBe(toggle());
+  });
+
+  it("offers Show all settings on every tab, and leaves a typed search", () => {
+    mount();
+    fireEvent.click(toggle());
+    type("label");
+    for (const name of ["Content", "Style", "Advanced"]) {
+      openTab(name);
+      expect(showAll()).not.toBeNull();
+    }
+    fireEvent.click(showAll() as HTMLElement);
+    expect(search().value).toBe("label");
   });
 
   it("keeps in Style what is set here, and says where else, with links", () => {

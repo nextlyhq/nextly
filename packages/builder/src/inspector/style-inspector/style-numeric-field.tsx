@@ -48,7 +48,7 @@ import {
   InheritedValue,
 } from "./inherited-value";
 import { useLabelScrub } from "./label-scrub";
-import { SourceTag, type SourceTagWords } from "./source-tag";
+import { InFieldTag, type SourceTagWords } from "./source-tag";
 import type { CommitOutcome } from "./style-field-surroundings";
 import { keywordLabel } from "./style-keyword-labels";
 import {
@@ -341,32 +341,6 @@ function useInFieldTag(
   if (shown) last.current = words;
   else if (!typing) last.current = undefined;
   return shown ? { words, held: false } : { words: last.current, held: true };
-}
-
-/**
- * The source tag of the value in force, in the box beside the value it
- * marks, while the field holds no value of its own. Hidden from assistive
- * technology, which hears the source in the field's name from the label's
- * own tag; the label's is drawn out of sight while this one shows.
- */
-function InFieldTag({
-  words,
-  held,
-}: {
-  words: SourceTagWords | undefined;
-  /** Whether it only holds its place, the field having a value now. */
-  held: boolean;
-}): React.JSX.Element | null {
-  if (words === undefined) return null;
-  return (
-    <span
-      className="nx-style-inspector__in-field-tag"
-      aria-hidden="true"
-      data-held={held ? "" : undefined}
-    >
-      <SourceTag {...words} />
-    </span>
-  );
 }
 
 /**

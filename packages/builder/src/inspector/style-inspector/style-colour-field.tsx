@@ -66,6 +66,7 @@ import {
   type ColourListing,
 } from "./colour-picker-choices";
 import { InheritedName, InheritedValue } from "./inherited-value";
+import { InFieldSource } from "./source-tag";
 import type { CommitOutcome } from "./style-field-surroundings";
 import { useDraft, TextField, useTypesLive } from "./style-text-field";
 import {
@@ -506,6 +507,9 @@ export function ColourField({
                 onCommit={typedCommit}
               />
             </InheritedNameHint>
+            {/* Where an inherited colour comes from, after its name in the
+                box: "Primary from site". */}
+            <InFieldSource />
           </TypedColourSuggestions>
         ) : (
           <ColourUnlink

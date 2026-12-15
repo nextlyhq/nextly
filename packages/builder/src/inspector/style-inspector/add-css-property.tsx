@@ -42,14 +42,9 @@ import { StylePropertyFields } from "./style-property-fields";
  * Panel state, like a section's folds: what the author chose to look at, not
  * anything the page stores. A property holding a value is drawn whatever this
  * says, so it hides nothing set; it starts empty for the next block.
- *
- * `used` says the author has added or removed a property on this block, so
- * the section they are working in stays open, as a section holding a value
- * opens, even once its last value is removed.
  */
 export function useAddedProperties(nodeId: string): {
   readonly added: ReadonlySet<string>;
-  readonly used: boolean;
   readonly add: (id: string) => void;
   readonly remove: (id: string) => void;
 } {
@@ -69,8 +64,6 @@ export function useAddedProperties(nodeId: string): {
     });
   return {
     added: mine ? held.ids : EMPTY,
-    // A change made here for this block, which only an add or a remove makes.
-    used: mine && held.ids !== EMPTY,
     add: id => change(ids => ids.add(id)),
     remove: id => change(ids => ids.delete(id)),
   };
@@ -107,6 +100,7 @@ export function CssPropertiesSection({
       <SectionHeading
         label={label}
         holdsValues={extras.some(each => each.row.set)}
+        setCount={extras.filter(each => each.row.set).length}
       />
       <AccordionContent>
         <CssPropertiesBody
@@ -386,7 +380,10 @@ function AddCssProperty({
  */
 function keepInPanel(element: HTMLElement): void {
   let panel = element.parentElement;
-  while (panel !== null && !/(auto|scroll)/.test(getComputedStyle(panel).overflowY)) {
+  while (
+    panel !== null &&
+    !/(auto|scroll)/.test(getComputedStyle(panel).overflowY)
+  ) {
     panel = panel.parentElement;
   }
   if (panel === null) return;

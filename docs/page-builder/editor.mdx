@@ -22,7 +22,9 @@ opens it in the editor, with nothing to fill in or save first.
 A collection with two Page Builder fields names the one its entries open on:
 
 ```ts
-admin: { mainField: "body" }
+admin: {
+  mainField: "body";
+}
 ```
 
 Startup is refused, naming the collection and both fields, when it names none,
@@ -554,10 +556,18 @@ In Advanced:
 
 Each tab is a list of sections divided by lines. Click a section's name to fold it or open
 it; any number can be open at once. A dot beside a section's name means it holds a value
-for the block you're editing. Sections stay as you left them, for every block and the
-next time you open the editor. A section you've never folded opens if it holds a value or
-is the tab's first. **Expand all** and **Collapse all** in the panel's **⋯** menu fold
-every section of the tab you're on.
+for the block you're editing, and a Style section says how many: **Spacing · 2 set**.
+Sections stay as you left them, for every block and the next time you open the editor. A
+section you've never folded opens only if it's the tab's first; holding a value doesn't
+open it. **Expand all** and **Collapse all** in the panel's **⋯** menu fold every section
+of the tab you're on.
+
+In Style, a dot before a setting's name marks a value set on this block at the device and
+state you're editing, and is always shown. The ↺ button at the end of its row removes that
+value. Clicking a setting's name only puts you in its field: it never resets or changes
+the value. A value that comes from somewhere else shows in the field, easy to read, with
+where it comes from beside the name: **from Hero style**, **from site default**, or
+**From Desktop** for a value set on a wider screen size, which takes you there.
 
 Every control says what it writes. Hover it, or reach it with the keyboard, and a tooltip
 shows the CSS or HTML it sets: `min-height: 120px`, `<section>`, `id`. The tooltip stays
@@ -574,10 +584,11 @@ Content"). Press <kbd>/</kbd> anywhere in the panel outside a text field to jump
 field, and <kbd>Esc</kbd> or ✕ to clear it; your sections come back as you left them. The
 search stays while you select other blocks.
 
-**Only changed**, beside it, shows only what the block holds a value for: in Content and
+**Set here**, beside it, shows only what the block holds a value for: in Content and
 Advanced, settings you've set; in Style, values at the device and state you're editing.
-A line says where else the block holds styles ("Also changed on Tablet (2) · Hover (1)"),
-and each part of it switches to that device or state. With both on, a setting must meet
+While it's on, it looks pressed, and **Show all settings** under it turns it off. A line
+says where else the block holds styles ("Also changed on Tablet (2) · Hover (1)"), and
+each part of it switches to that device or state. With both on, a setting must meet
 both.
 
 The Style tab lists its sections in the same order for every block: Block style, Layout,

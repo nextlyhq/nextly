@@ -155,10 +155,7 @@ export function StyleSections({
   // Drawn wherever the block has any Style section, so the tab always ends
   // the same way.
   const css = sections.length === 0 ? undefined : arranged.extras;
-  const { open, onOpenChange } = useTabFolds(
-    "style",
-    styleFolds(placed, css, added.used)
-  );
+  const { open, onOpenChange } = useTabFolds("style", styleFolds(placed, css));
   return (
     <RevealedRows.Provider value={revealed}>
       <HeightChoicesOffered.Provider value={offersHeightChoices(placed)}>
@@ -293,9 +290,9 @@ type StyleSectionItemProps = {
   readOnlyReason: string | undefined;
 } & StyleFieldSurroundings;
 
-/** Whether any of a section's properties holds a value. */
-function holdsValues(section: StyleSection): boolean {
-  return section.properties.some(property => property.set);
+/** How many of a section's properties hold a value where they are edited. */
+function setCount(section: StyleSection): number {
+  return section.properties.filter(property => property.set).length;
 }
 
 /**
@@ -312,20 +309,21 @@ function sameClosedSection(
     before.hidden === after.hidden &&
     before.section.key === after.section.key &&
     before.section.label === after.section.label &&
-    holdsValues(before.section) === holdsValues(after.section)
+    setCount(before.section) === setCount(after.section)
   );
 }
 
 /**
  * One section: its heading, and while it is open, its fields.
  *
- * **The header marks a section that holds values** with a dot and the words
- * "has values" for a screen reader, so an author can see which sections they
- * have touched without opening each one, and the dot is never colour alone.
+ * **The header marks a section that holds values** with how many ("Spacing
+ * · 2 set"), a dot and the words "has changes" for a screen reader, so an
+ * author can see which sections they have touched without opening each one,
+ * and the dot is never colour alone.
  *
  * Kept as it is while it stays closed and its heading reads the same, so a
  * selection rebuilds only the sections that change: the open one, and any
- * whose dot comes or goes.
+ * whose count changes.
  */
 const StyleSectionItem: React.NamedExoticComponent<StyleSectionItemProps> =
   React.memo(function StyleSectionItem({
@@ -343,7 +341,8 @@ const StyleSectionItem: React.NamedExoticComponent<StyleSectionItemProps> =
       >
         <SectionHeading
           label={section.label}
-          holdsValues={holdsValues(section)}
+          holdsValues={setCount(section) > 0}
+          setCount={setCount(section)}
         />
         <AccordionContent>
           <SectionBody
@@ -581,25 +580,11 @@ const WIDTH_PROPERTY = "width";
  */
 function styleFolds(
   placed: readonly StyleSection[],
-  css: ReturnType<typeof arrangeCssProperties>["extras"] | undefined,
-  used: boolean
-): { key: string; label: string; holdsValue: boolean }[] {
+  css: ReturnType<typeof arrangeCssProperties>["extras"] | undefined
+): { key: string; label: string }[] {
   return [
-    ...placed.map(section => ({
-      key: section.key,
-      label: section.label,
-      holdsValue: holdsValues(section),
-    })),
-    ...(css === undefined
-      ? []
-      : [
-          {
-            ...CSS_PROPERTIES_SECTION,
-            // Kept open once the author works in it, so removing its last
-            // value doesn't close the section they are using.
-            holdsValue: used || css.some(each => each.row.set),
-          },
-        ]),
+    ...placed.map(section => ({ key: section.key, label: section.label })),
+    ...(css === undefined ? [] : [CSS_PROPERTIES_SECTION]),
   ];
 }
 

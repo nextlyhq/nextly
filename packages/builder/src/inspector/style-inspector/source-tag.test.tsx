@@ -310,14 +310,14 @@ describe("a source tag in a state other than Normal", () => {
 });
 
 describe("the source tag", () => {
-  it("shows its few words, and is named by the whole source", () => {
+  it("shows its few words after from, and is named by the whole source", () => {
     render(
       <SourceTag tag="H1 · site text" full="Comes from Site text: Heading 1" />
     );
     const tag = screen.getByRole("note", {
       name: "Comes from Site text: Heading 1",
     });
-    expect(tag.textContent).toBe("H1 · site text");
+    expect(tag.textContent).toBe("from H1 · site text");
   });
 
   it("says the whole source in its tooltip", async () => {
@@ -429,7 +429,7 @@ describe("a value that comes from a variable", () => {
     );
     if (field === null) throw new Error("no Background color");
     const tag = field.querySelector("[data-source-tag]");
-    expect(tag?.textContent).toBe("Hero style");
+    expect(tag?.textContent).toBe("from Hero style");
     expect(field.querySelector("input")?.placeholder).toBe("Surface");
     expect(tag?.getAttribute("aria-label")).toBe(
       "Comes from Hero block style, as the Surface variable"

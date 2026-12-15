@@ -177,7 +177,7 @@ test.describe("every state shows what it inherits", () => {
       expectNamed(shown.hint);
       expect(shown.painted, state).not.toBe("");
       expect(shown.inherited, state).toBe(true);
-      expect(shown.tag, state).toBe("Block defaults");
+      expect(shown.tag, state).toBe("from Block defaults");
     }
   });
 
@@ -191,7 +191,7 @@ test.describe("every state shows what it inherits", () => {
     expect(shown.value).toBe("");
     expectNamed(shown.hint);
     expect(shown.painted).not.toBe("");
-    expect(shown.tag).toBe("Normal");
+    expect(shown.tag).toBe("from Normal");
   });
 
   test("a placed Button wearing Secondary names the style, in Hover and Disabled, with the code name only under Show CSS names", async ({
@@ -217,7 +217,7 @@ test.describe("every state shows what it inherits", () => {
       expect(shown.value, state).toBe("");
       expectNamed(shown.hint);
       expect(shown.painted, state).not.toBe("");
-      expect(shown.tag, state).toBe("Secondary style");
+      expect(shown.tag, state).toBe("from Secondary style");
     }
 
     // The variable's code name, only while CSS names are shown.

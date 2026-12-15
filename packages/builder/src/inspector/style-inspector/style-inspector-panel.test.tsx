@@ -1251,14 +1251,21 @@ describe("sections", () => {
     expect(effects.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("opens a section that holds a value, whatever its place", () => {
+  it("keeps a section holding a value closed, saying how many it holds", () => {
     const styles = {
       base: { [BASE_BREAKPOINT]: { opacity: 0.5 } },
     } as NodeStyles;
     mount({ spacing: true, effects: true }, styles);
+    const effects = screen.getByRole("button", { name: /Effects/ });
+    // Holding a value is no reason to open: the heading says it instead.
+    expect(effects.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      effects.querySelector(".nx-style-inspector__section-count")?.textContent
+    ).toBe("· 1 set");
+    // CONTROL: the first section still opens for being first.
     expect(
       screen
-        .getByRole("button", { name: /Effects/ })
+        .getByRole("button", { name: /Spacing/ })
         .getAttribute("aria-expanded")
     ).toBe("true");
   });
