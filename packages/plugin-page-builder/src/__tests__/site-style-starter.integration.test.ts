@@ -29,12 +29,13 @@ import {
 import {
   compileSiteSheet,
   DEFAULT_FLUID_RANGE,
+  fluidValue,
   resolveSiteTokens,
 } from "@nextlyhq/blocks-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { pageBuilder } from "../plugin";
-import { siteSheet, type SiteStyleData } from "../site-style";
+import { codeSiteStyle, siteSheet, type SiteStyleData } from "../site-style";
 import { loadSiteStyle } from "../site-style-load";
 import {
   STARTER_DESIGN_VALUES,
@@ -375,6 +376,35 @@ describe.each(getConfiguredTestDialects())(
       expect(css).not.toContain(
         typeSizeWritten("h1", "clamp(2rem, 1.6087rem + 1.7391vw, 3rem)")
       );
+    });
+
+    it("grows H1 to H3 across a fluid range the host's code locks, and stores that same range", async () => {
+      // A range the code locks: the record's own is never read over it, and
+      // a write may store only the code's own value.
+      const range = { min: 400, max: 1440 };
+      const host = {
+        tokens: { tokens: [], fluidRange: { value: range, locked: true } },
+      };
+      const t = await startOn([pageBuilder({ siteStyle: host })]);
+
+      const doc = await recordOnceStored(t);
+      const held = readStoredJson(doc?.tokens) as {
+        fluidRange?: unknown;
+        tokens?: { name: string; values: { light: string } }[];
+      };
+      // Not refused by the lock: the starter stores the code's own range.
+      expect(held.fluidRange).toEqual(range);
+      const grown = fluidValue({ small: 32, large: 48 }, range);
+      expect(
+        held.tokens?.find(token => token.name === "font-size.h1")?.values.light
+      ).toBe(grown);
+      // CONTROL: the default range would give another size.
+      expect(grown).not.toBe(
+        fluidValue({ small: 32, large: 48 }, DEFAULT_FLUID_RANGE)
+      );
+      // And the pages publish H1 grown across the locked range.
+      const css = await publishedCss(t, codeSiteStyle(host));
+      expect(css).toContain(typeSizeWritten("h1", grown));
     });
 
     it("seeds nothing where the host's code supplies radius values and type sizes", async () => {

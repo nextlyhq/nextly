@@ -470,6 +470,46 @@ describe("a size, Fixed or Fluid", () => {
     expect(soft?.values.light).toBe(fluidValue({ small: 8, large: 16 }, RANGE));
   });
 
+  it("in H1's own editor, beside its line height, keeps 48px on Keep and gets 32 to 48px back on Fluid", async () => {
+    // A new site's H1, paired with its line height as the Text tab lists it.
+    const heading: SiteTokenSet = {
+      tokens: [
+        {
+          name: "font-size.h1",
+          kind: "dimension",
+          values: { light: fluidValue({ small: 32, large: 48 }, RANGE) },
+          fluid: { small: 32, large: 48 },
+        },
+        { name: "line-height.h1", kind: "number", values: { light: "1.2" } },
+      ],
+    };
+    const onChange = vi.fn();
+    render(<Hosted tokens={heading} onChange={onChange} />);
+    const editor = await openEditor(/^H1/);
+    // CONTROL: the pair's editor, with its line height beside the size.
+    expect(within(editor).getByLabelText("Line height, light")).toHaveProperty(
+      "value",
+      "1.2"
+    );
+
+    fireEvent.click(choice(editor, "Fixed"));
+    expect(fixedNote(editor).textContent).toContain(
+      "Fixed keeps 48px on every screen."
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(within(editor).getByRole("button", { name: "Keep 48px" }));
+    expect(savedValue(onChange, "font-size.h1")).toBe("48px");
+
+    fireEvent.click(choice(editor, "Fluid"));
+    const h1 = savedSet(onChange).tokens.find(
+      token => token.name === "font-size.h1"
+    );
+    expect(h1?.fluid).toEqual({ small: 32, large: 48 });
+    expect(h1?.values.light).toBe(fluidValue({ small: 32, large: 48 }, RANGE));
+    // The line height is left as it was.
+    expect(savedValue(onChange, "line-height.h1")).toBe("1.2");
+  });
+
   it("made Fixed and then changed, grows from its new size when made Fluid", async () => {
     const onChange = vi.fn();
     render(<Hosted tokens={SIZES} onChange={onChange} />);
