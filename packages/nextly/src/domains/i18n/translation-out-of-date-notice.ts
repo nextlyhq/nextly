@@ -40,7 +40,7 @@ import { defineNoticeKind, type NoticeToJudge } from "../notices/notice-kinds";
 import { appLocalization } from "./configured-locales";
 
 /** What a translation item is about: one language of one document. */
-export const TRANSLATION_SUBJECT_TYPE = "document-language";
+const TRANSLATION_SUBJECT_TYPE = "document-language";
 
 /**
  * The one occurrence a translation item has: the item is the language's standing state, so a
