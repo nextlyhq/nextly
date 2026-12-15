@@ -19,6 +19,7 @@ import {
   type BreakpointSet,
   type NodeStyles,
   type StyleState,
+  type StyleValue,
 } from "@nextlyhq/blocks-engine";
 import { Input, Switch } from "@nextlyhq/ui";
 import { Columns3, Grid2x2, Rows3 } from "lucide-react";
@@ -27,6 +28,7 @@ import * as React from "react";
 import { offeredTiers } from "../../canvas/canvas-width";
 import { chainedStyleOp, COLUMNS_ROW } from "../../canvas/columns-layout";
 import { GAP_WORDS } from "../../glossary/words";
+import type { EditorState } from "../../store/editor-state";
 import { compiledViewportOrder } from "../../styles/breakpoints";
 import {
   LAYOUT_CSS_NAMES,
@@ -65,7 +67,7 @@ import {
   type SharedStyleChange,
 } from "../../styles/shared-style-target";
 import type { SideOrientation } from "../../styles/side-orientation";
-import { readStyleValue } from "../../styles/style-values";
+import { readStyleValue, type StyleAddress } from "../../styles/style-values";
 import { useChoiceLine } from "../choice-line";
 import { layoutWritesText } from "../code-hints";
 import { CssHint } from "../css-hint";
@@ -1187,6 +1189,147 @@ const SPACE_ORDER = ["gap", "rowGap", "columnGap"] as const;
 /** The properties the gap draws, out of the section's own fields. */
 export const SPACE_PROPERTIES: ReadonlySet<string> = new Set(SPACE_ORDER);
 
+/** Whether styles set any space at the edited address. */
+function setsSpace(
+  styles: NodeStyles | undefined,
+  state: StyleState,
+  breakpoint: string
+): boolean {
+  return SPACE_ORDER.some(
+    property =>
+      readStyleValue(styles, { state, breakpoint, property, path: [] }) !==
+      undefined
+  );
+}
+
+/** The flex column a Stack that spaces nothing in flow becomes for its gap. */
+function columnSteps(
+  state: StyleState,
+  breakpoint: string
+): { address: StyleAddress; value: StyleValue }[] {
+  return [
+    {
+      address: { state, breakpoint, property: "display", path: [] },
+      value: "flex",
+    },
+    {
+      address: { state, breakpoint, property: "flexDirection", path: [] },
+      value: "column",
+    },
+  ];
+}
+
+/**
+ * The editor such a Stack writes its space through: a space set there also
+ * writes the flex column, in the same op, so it applies and one undo takes
+ * both back. A style op holds the node's whole styles, so the last one for
+ * the node is extended.
+ */
+function columnOnSpace(
+  editor: EditorState,
+  nodeId: string,
+  state: StyleState,
+  breakpoint: string
+): EditorState {
+  return {
+    ...editor,
+    applyAll: ops => {
+      const node = findNode(editor.document.nodes, nodeId);
+      const at = ops.findLastIndex(
+        op =>
+          op.kind === "update" &&
+          op.id === nodeId &&
+          op.patch?.styles !== undefined
+      );
+      const last = at === -1 ? undefined : ops[at];
+      const styles =
+        last?.kind === "update"
+          ? (last.patch?.styles as NodeStyles)
+          : undefined;
+      if (
+        node === undefined ||
+        last === undefined ||
+        !setsSpace(styles, state, breakpoint)
+      ) {
+        return editor.applyAll(ops);
+      }
+      const flexed = chainedStyleOp(
+        { ...node, styles },
+        columnSteps(state, breakpoint)
+      );
+      return editor.applyAll(
+        ops.map((op, index) => (index === at ? (flexed ?? op) : op))
+      );
+    },
+  };
+}
+
+/** The shared style such a Stack writes its space through, likewise. */
+function sharedColumnOnSpace(
+  target: Extract<StyleTarget, { kind: "shared" }>,
+  state: StyleState,
+  breakpoint: string,
+  policy: StyleFieldSurroundings["policy"]
+): StyleTarget {
+  return {
+    ...target,
+    write: change => {
+      const write = change(target.style.styles);
+      if (
+        write.kind !== "write" ||
+        !setsSpace(write.styles, state, breakpoint)
+      ) {
+        return target.write(change);
+      }
+      return target.write(
+        combined([
+          change,
+          ...columnSteps(state, breakpoint).map(step =>
+            sharedStyleChange(step.address, step.value, policy)
+          ),
+        ])
+      );
+    },
+  };
+}
+
+/**
+ * Whether a block type spaces its blocks in block flow: it declares a
+ * default gap (`childGap`), which the page writes as the top margin of each
+ * block after the first, and which a gap set on the block replaces there.
+ * The same definition the page's stylesheet is compiled from.
+ */
+function spacesFlow(blockType: string | undefined): boolean {
+  return blockType !== undefined && getBlock(blockType)?.childGap !== undefined;
+}
+
+/**
+ * The editor and target the gap writes through: the panel's own, so a gap
+ * leaves the layout as it is. Only a Stack in block flow of a type that
+ * spaces nothing in flow (one laid out as a grid by default, such as the
+ * Accordion and the Form) still writes its flex column beside the gap, since
+ * a gap there would otherwise reach no block.
+ */
+function spaceWriters(
+  surroundings: StyleFieldSurroundings,
+  reading: ArrangeReading,
+  target: StyleTarget,
+  blockType: string | undefined
+): { editor: EditorState; written: StyleTarget } {
+  const { arrange } = reading;
+  if (arrange.mode !== "stack" || arrange.flex || spacesFlow(blockType)) {
+    return { editor: surroundings.editor, written: target };
+  }
+  const { state, breakpoint, nodeId, policy } = surroundings;
+  return {
+    editor: columnOnSpace(surroundings.editor, nodeId, state, breakpoint),
+    written:
+      target.kind === "shared"
+        ? sharedColumnOnSpace(target, state, breakpoint, policy)
+        : target,
+  };
+}
+
 /**
  * What the gap fields read of where their value comes from, with the space
  * a container puts between its blocks where nothing else sets the gap.
@@ -1266,6 +1409,12 @@ function GapFields({
     surroundings.editor.document.nodes,
     surroundings.nodeId
   )?.type;
+  const { editor, written } = spaceWriters(
+    surroundings,
+    reading,
+    target,
+    blockType
+  );
   // One reading for as long as what it reads is the same, so the fields
   // drawn with it keep theirs.
   const spaced = Object.keys(space).length > 0;
@@ -1276,7 +1425,7 @@ function GapFields({
   );
   if (drawn.length === 0) return null;
   return (
-    <StyleTargetContext.Provider value={target}>
+    <StyleTargetContext.Provider value={written}>
       {/* A block's own fields: the canvas follows what is typed in them. */}
       <TypesLiveContext.Provider value={true}>
         {drawn.map(property => (
@@ -1285,6 +1434,7 @@ function GapFields({
             property={property}
             namesSection={false}
             {...surroundings}
+            editor={editor}
             provenanceOf={provenanceOf}
           />
         ))}

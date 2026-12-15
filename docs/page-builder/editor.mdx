@@ -1368,6 +1368,10 @@ the container holding them, set per container or by the spacing variables:
   (Stack), the gap is the space above every block after the first, as the default
   is; laid out flex or grid, it is the container's `gap`. CSS itself spaces only
   flex and grid with `gap`, so in normal flow the page writes it as that top margin.
+  A gap set while the container is a Row or Grid belongs to that layout: where the
+  container becomes a Stack on a narrower device, set the gap there to space its
+  blocks. The Accordion and the Form have no default gap in normal flow, so setting
+  a gap on either as a Stack still lays it out as a flex column.
 - **Columns** and **Gallery** space their columns and images with a wider gap.
 - **Rich text** spaces its own paragraphs, headings and lists, inside the block.
 - **Section** pads its content above, below and beside it. **Card** pads its content.

@@ -458,6 +458,25 @@ describe("the space between a container's blocks", () => {
     }
   });
 
+  it("still lays out a Stack that spaces nothing in flow as a flex column for its gap", () => {
+    // An Accordion is a grid by default and has no gap of its own in block
+    // flow, so a gap set on it as a Stack would reach no block.
+    mount(
+      { base: { base: { display: "block" } } },
+      BASE_BREAKPOINT,
+      "core/accordion"
+    );
+    const input = gapInput();
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "24" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(stored()).toEqual({
+      display: "flex",
+      flexDirection: "column",
+      gap: "24px",
+    });
+  });
+
   it("is called Gap on a Stack, a Row and a Grid, with its hint", async () => {
     for (const mode of ["Stack", "Row", "Grid"]) {
       mount();

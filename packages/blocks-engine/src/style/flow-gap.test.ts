@@ -123,28 +123,63 @@ describe("a block's own gap in block flow", () => {
     ]);
   });
 
-  it("keeps the margin off wherever the block is flex or grid, and its gap on in flow", () => {
-    // Flex at the desktop size, back in flow on a phone, with one gap: the
-    // margin is 0 where the gap is CSS `gap`, and reads the gap in flow.
+  it("keeps a gap written beside a flex or grid display that layout's, in flow at other sizes too", () => {
+    // A Grid with a gap on desktop, a Stack on a phone, as a page could be
+    // stored before: on the phone the blocks keep the type's gap, as they did.
     const out = css([
       holding("stack", {
         base: {
-          base: { display: "flex", gap: "32px" },
+          base: { display: "grid", gap: "32px" },
           mobile: { display: "block" },
         },
       }),
     ]);
+    expect(out).not.toContain(FLOW_GAP_PROPERTY);
+    expect(out).toContain(
+      [
+        "@media (max-width: 640px) {",
+        `  ${childrenOf("stack")} { margin-block-start: ${TYPE_GAP} }`,
+      ].join("\n")
+    );
+  });
+
+  it("spaces a Stack by its gap, and keeps the margin off where it turns flex", () => {
+    // A Stack with a gap on desktop that is a Row on tablets: the margin is
+    // 0 there, where the same gap is CSS `gap`.
+    const out = css([
+      holding("stack", {
+        base: { base: { gap: "32px" }, tablet: { display: "flex" } },
+      }),
+    ]);
+    // The tablet's margin (inside its query), then the gap, at every size.
     expect(rulesAt(out, childrenOf("stack"))).toEqual([
       `${childrenOf("stack")} { margin-block-start: 0 }`,
-      `${childrenOf("stack")} { ${READ} }`,
       `${childrenOf("stack")} { ${FLOW_GAP_PROPERTY}: 32px }`,
+    ]);
+    // The margin's 0 is the tablet's alone.
+    const tablet = out.slice(out.indexOf("@media (max-width: 1024px) {"));
+    expect(tablet.slice(0, tablet.indexOf("\n}"))).toContain(
+      `  ${childrenOf("stack")} { margin-block-start: 0 }`
+    );
+  });
+
+  it("spaces a Stack set at a narrower size by the gap set there", () => {
+    const out = css([
+      holding("stack", {
+        base: {
+          base: { display: "grid", gap: "32px" },
+          mobile: { display: "block", gap: "12px" },
+        },
+      }),
     ]);
     expect(out).toContain(
       [
         "@media (max-width: 640px) {",
         `  ${childrenOf("stack")} { ${READ} }`,
+        `  ${childrenOf("stack")} { ${FLOW_GAP_PROPERTY}: 12px }`,
       ].join("\n")
     );
+    expect(out).not.toContain(`${FLOW_GAP_PROPERTY}: 32px`);
   });
 
   it("leaves the gap to the cascade where display and gap change at different sizes", () => {
@@ -204,16 +239,27 @@ describe("a block's own gap in block flow", () => {
     );
   });
 
-  it("writes nothing in flow for a gap only flex or grid can take", () => {
-    // A negative length is a margin and never a gap; a row and a column are a
-    // gap and never one margin. The type's own rule is left as it was.
-    for (const gap of ["-8px", "8px 16px", "normal"]) {
+  it("spaces flow as CSS gap would: normal is none, a row and a column by the row", () => {
+    const cases: [string, string][] = [
+      ["normal", "0"],
+      ["8px 16px", "8px"],
+    ];
+    for (const [gap, margin] of cases) {
       const out = css([holding("stack", at("base", { gap }))]);
-      expect(rulesAt(out, TYPE_FLOW), gap).toEqual([
-        `${TYPE_FLOW} { margin-block-start: ${TYPE_GAP} }`,
+      expect(rulesAt(out, childrenOf("stack")), gap).toEqual([
+        `${childrenOf("stack")} { ${FLOW_GAP_PROPERTY}: ${margin} }`,
       ]);
-      expect(out, gap).not.toContain(FLOW_GAP_PROPERTY);
     }
+  });
+
+  it("writes nothing in flow for a value gap refuses, as it lays out nothing", () => {
+    // A negative length is a margin and never a gap. The type's own rule is
+    // left as it was.
+    const out = css([holding("stack", at("base", { gap: "-8px" }))]);
+    expect(rulesAt(out, TYPE_FLOW)).toEqual([
+      `${TYPE_FLOW} { margin-block-start: ${TYPE_GAP} }`,
+    ]);
+    expect(out).not.toContain(FLOW_GAP_PROPERTY);
   });
 
   it("is not written for a block type that spaces nothing in flow", () => {

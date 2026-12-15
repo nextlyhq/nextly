@@ -2,15 +2,17 @@
  * Pages compile to the stylesheet they compiled to before a block's own gap
  * spaced its blocks in flow, wherever no gap can reach block flow.
  *
- * Two pages, each held to the bytes the engine of `dev` at ffa3b9b4b0
+ * Two pages, each held to the bytes the engine of `dev` at 3ee9e2f6bb
  * compiled it to (`fixtures/flow-gap-before-*.txt`, held as written, never
  * read back from the compiler now):
  *
  * - one with containers, shared styles, a ★ look and type defaults that lay
  *   blocks out but state no gap;
- * - one as the panel wrote a gap before, always together with a flex column at
- *   the same breakpoint and state: on a block, at a narrower size, on hover,
- *   in a shared style and in a type's defaults.
+ * - one as the panel wrote a gap before, always together with a flex column or
+ *   a grid at the same breakpoint and state: on a block, at a narrower size,
+ *   on hover, in a shared style and in a type's defaults; and a Grid with a
+ *   gap that is a Stack at a narrower size, or worn by a Stack, where that gap
+ *   reached no block in flow.
  */
 import { readFileSync } from "node:fs";
 
@@ -146,6 +148,28 @@ const FLEX_COLUMN = page([
           classes: ["c-spaced"],
           slots: texts("shared"),
         }),
+        // A Grid with a gap, made a Stack on phones.
+        node(
+          "gridded",
+          "core/box",
+          {
+            base: {
+              base: { display: "grid", gap: "20px" },
+              mobile: { display: "block" },
+            },
+          },
+          { slots: texts("gridded") }
+        ),
+        // A Stack wearing a shared style that is a Grid with a gap.
+        node(
+          "worn-grid",
+          "core/box",
+          { base: { base: { display: "block" } } },
+          {
+            classes: ["c-grid"],
+            slots: texts("worn-grid"),
+          }
+        ),
       ],
     },
   }),
@@ -161,6 +185,12 @@ const FLEX_COLUMN_CONTEXT = {
       orderIndex: 0,
       styles: { base: { mobile: column("24px") } },
     },
+    {
+      id: "c-grid",
+      slug: "grid",
+      orderIndex: 1,
+      styles: { base: { base: { display: "grid", gap: "20px" } } },
+    },
   ],
 } as unknown as StyleCompileContext;
 
@@ -169,7 +199,7 @@ describe("pages where no gap reaches block flow", () => {
     expect(compilePageCss(NO_GAP, NO_GAP_CONTEXT).css).toBe(before("no-gap"));
   });
 
-  it("compile as before when every gap was stored with a flex column", () => {
+  it("compile as before when every gap was stored with a flex column or a grid", () => {
     expect(compilePageCss(FLEX_COLUMN, FLEX_COLUMN_CONTEXT).css).toBe(
       before("flex-column")
     );

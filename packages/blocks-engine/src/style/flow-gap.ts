@@ -27,10 +27,13 @@
  * therefore resets the property on every child it spaces before any gap sets
  * it, so each container's gap reaches its own children and no deeper.
  *
- * Written only for the container types on a page where some style states a
- * gap that can reach block flow ({@link statesFlowGap}). Every other page,
- * and every page saved while the panel wrote a gap together with a flex
- * column, compiles to the stylesheet it compiled to before.
+ * A gap written beside a flex or grid display, at the same breakpoint and
+ * state, stays that layout's gap and spaces nothing in flow: it is what the
+ * panel wrote while a gap could only work there, so a page stored then draws
+ * as it did, at every size. The variable form is written only for the
+ * container types on a page where some style states a gap that spaces flow
+ * ({@link statesFlowGap}); every other page compiles to the stylesheet it
+ * compiled to before.
  *
  * Every rule here is keyed on {@link CHILD_GAP_CLASS}, as the type's own gap
  * rules are, so taking that one class off still takes the whole gap out of the
@@ -49,10 +52,12 @@ import { isPlainRecord } from "../plain-record";
 
 import { childGapForms } from "./child-gap";
 import type { BreakpointContext } from "./compile-page-breakpoints";
-import { displayAt, FLOW_CHILDREN, spacesWithGap } from "./compile-page-nodes";
+import { displayAt, spacesWithGap } from "./compile-page-nodes";
+import { asciiLower } from "./css-identifier";
+import { splitCssTokens } from "./css-value-syntax";
 import { compileStyleValues, type Declaration } from "./declarations";
 import { CHILD_GAP_CLASS } from "./node-class";
-import { type PartRoute, routedFlowChildren } from "./part-routing";
+import { flowChildren, type PartRoute } from "./part-routing";
 import type { CssRule } from "./serialize";
 
 /** The property a gap sets on the blocks its container spaces in flow. */
@@ -80,21 +85,51 @@ export function flowReadingOwnGap(flow: readonly Declaration[]): Declaration[] {
 }
 
 /**
+ * The row of a gap: the first of a row and a column (`8px 16px`), else the
+ * value. Blocks in flow stack as rows, so the row is what spaces them.
+ */
+function rowOf(gap: unknown): unknown {
+  if (typeof gap !== "string") return gap;
+  const parts = splitCssTokens(gap.trim());
+  return parts.length === 2 && !parts.some(part => part.includes("("))
+    ? parts[0]
+    : gap;
+}
+
+/**
  * The margin a gap stated at one breakpoint's values spaces flow children by,
- * or nothing. The gap alone: rows and columns set apart are a Grid's, and a
- * Stack offers one gap, so a row gap left from a Grid stays unused in flow, as
- * the catalog says (`applies`). Compiled through both forms a container's gap
- * takes, as the type's own is, so a value only one of them accepts (a
- * negative length, `normal`, a row and a column) spaces nothing in flow.
+ * or nothing.
+ *
+ * - A gap written beside a flex or grid display, at the same breakpoint and
+ *   state, is that layout's gap and spaces nothing in flow: it is what the
+ *   panel wrote while a gap could only work there, so a page stored then
+ *   draws as it did wherever that container is in flow.
+ * - The gap alone: rows and columns set apart are a Grid's, and a Stack offers
+ *   one gap, so a row gap left from a Grid stays unused in flow, as the
+ *   catalog says (`applies`).
+ * - What CSS `gap` makes of it, in flow: `normal` is no space, as it is on a
+ *   flex or grid container; a row and a column space by the row; a value
+ *   `gap` refuses (a negative length) spaces nothing, as it lays out nothing.
  */
 function flowGapAt(values: unknown, tokenPrefix: string): string | undefined {
   if (!isPlainRecord(values) || !Object.hasOwn(values, "gap")) {
     return undefined;
   }
-  const forms = childGapForms(values.gap);
-  const spaced = compileStyleValues(forms.spaced, "/gap", tokenPrefix);
+  const display = displayAt(values, tokenPrefix);
+  if (display !== undefined && spacesWithGap(display)) return undefined;
+  const spaced = compileStyleValues({ gap: values.gap }, "/gap", tokenPrefix);
   if (spaced.declarations.length === 0) return undefined;
-  return compileStyleValues(forms.flow, "/gap", tokenPrefix).declarations.find(
+  if (
+    typeof values.gap === "string" &&
+    asciiLower(values.gap.trim()) === "normal"
+  ) {
+    return "0";
+  }
+  return compileStyleValues(
+    childGapForms(rowOf(values.gap)).flow,
+    "/gap",
+    tokenPrefix
+  ).declarations.find(
     declaration => declaration.property === "margin-block-start"
   )?.value;
 }
@@ -113,56 +148,22 @@ function valuesAt(
     : undefined;
 }
 
-/** What one breakpoint and state of a style envelope says of flow. */
-interface FlowReading {
-  /** It states a gap that block flow can take. */
-  readonly gap: boolean;
-  /** It states a flex or grid display. */
-  readonly laidOut: boolean;
-  /** It states a display that is neither. */
-  readonly flowDisplay: boolean;
-}
-
-/** {@link FlowReading} of one breakpoint's values. */
-function readFlow(values: unknown, tokenPrefix: string): FlowReading {
-  const display = displayAt(values, tokenPrefix);
-  const laidOut = display !== undefined && spacesWithGap(display);
-  return {
-    gap: flowGapAt(values, tokenPrefix) !== undefined,
-    laidOut,
-    flowDisplay: display !== undefined && !laidOut,
-  };
-}
-
-/** Each breakpoint and state of a style envelope, read for flow. */
-function flowReadings(
-  styles: unknown,
-  contexts: readonly BreakpointContext[],
-  tokenPrefix: string
-): FlowReading[] {
-  return STYLE_STATES.flatMap(state =>
-    contexts.map(context =>
-      readFlow(valuesAt(styles, state, context), tokenPrefix)
-    )
-  );
-}
-
 /**
- * Whether a style envelope states a gap that can reach block flow: a gap at
- * some breakpoint and state where it states no flex or grid display, or a gap
- * anywhere while it also states a display that is neither. A gap only ever
- * written together with a flex or grid display, which is what the panel used
- * to write, lays its children out with `gap` wherever it is in force.
+ * Whether a style envelope states a gap that spaces block flow at some
+ * breakpoint and state ({@link flowGapAt}). A gap only ever written together
+ * with a flex or grid display, which is what the panel used to write, never
+ * does.
  */
 function statesFlowGap(
   styles: unknown,
   contexts: readonly BreakpointContext[],
   tokenPrefix: string
 ): boolean {
-  const readings = flowReadings(styles, contexts, tokenPrefix);
-  if (!readings.some(reading => reading.gap)) return false;
-  return readings.some(
-    reading => (reading.gap && !reading.laidOut) || reading.flowDisplay
+  return STYLE_STATES.some(state =>
+    contexts.some(
+      context =>
+        flowGapAt(valuesAt(styles, state, context), tokenPrefix) !== undefined
+    )
   );
 }
 
@@ -230,22 +231,6 @@ function spacedByOwnGap(
 }
 
 /**
- * The children a container's gap sets the property on: every child after the
- * first, inside the parts that lay out its blocks as well, the same children
- * the type's flow rule spaces and resets.
- */
-function gapReaders(
-  container: string,
-  state: string,
-  routes: readonly PartRoute[]
-): string[] {
-  return [
-    `${container}${state} ${FLOW_CHILDREN}`,
-    ...routedFlowChildren(container, state, routes),
-  ];
-}
-
-/**
  * The rules a style envelope's gap writes for the flow children of
  * `container`: one per state and breakpoint that states a gap, state outside
  * and breakpoint inside, the order `layoutModeRules` writes a display in, at
@@ -268,7 +253,10 @@ export function flowGapRules(
       if (value === undefined) continue;
       rules.push({
         ...(context.atRule === undefined ? {} : { atRule: context.atRule }),
-        selector: `${anchor} :where(${gapReaders(
+        // The children the same container's display rules decide the margin
+        // of (`layoutModeRules`), so a gap reaches exactly the blocks whose
+        // flow margin it is.
+        selector: `${anchor} :where(${flowChildren(
           container,
           stateSelectors[state],
           routes
