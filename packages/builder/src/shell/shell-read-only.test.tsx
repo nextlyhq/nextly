@@ -55,13 +55,16 @@ function storeWithLayersOpen(): PreferenceStore & { value: () => string } {
 function Shell({
   readOnly,
   store,
+  request,
 }: {
   readOnly: boolean;
   store: PreferenceStore;
+  request?: { panel: "pages"; count: number };
 }): React.JSX.Element {
   return (
     <BuilderShell
       readOnly={readOnly}
+      {...(request === undefined ? {} : { openPanelRequest: request })}
       onExit={() => {}}
       store={store}
       onZoomChange={() => {}}
@@ -115,6 +118,33 @@ describe("the shell for a document the person may only read", () => {
     expect(screen.queryByText("layers panel")).toBeNull();
     expect(screen.queryByText("inspector body")).toBeNull();
     expect(JSON.parse(store.value())).toMatchObject(JSON.parse(before));
+  });
+
+  it("opens no panel asked for from outside, and keeps the author's sides as left", () => {
+    const store = storeWithLayersOpen();
+    const { rerender } = render(<Shell readOnly store={store} />);
+    const before = store.value();
+
+    rerender(
+      <Shell readOnly store={store} request={{ panel: "pages", count: 1 }} />
+    );
+
+    expect(screen.queryByText("pages panel")).toBeNull();
+    expect(JSON.parse(store.value())).toMatchObject(JSON.parse(before));
+  });
+
+  it("opens a panel asked for from outside for a document they may change", () => {
+    // CONTROL: the same request, editable.
+    const store = storeWithLayersOpen();
+    const { rerender } = render(<Shell readOnly={false} store={store} />);
+    rerender(
+      <Shell
+        readOnly={false}
+        store={store}
+        request={{ panel: "pages", count: 1 }}
+      />
+    );
+    expect(screen.getByText("pages panel")).toBeTruthy();
   });
 
   it("draws both sides, as the author left them, for a document they may change", () => {

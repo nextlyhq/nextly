@@ -232,7 +232,9 @@ export function BuilderShell({
    */
   const handledPanelRequest = React.useRef<number | undefined>(undefined);
   React.useEffect(() => {
-    if (openPanelRequest === undefined) return;
+    // A read-only document's shell draws no panel, and a request leaves the
+    // author's own side preferences as they were.
+    if (openPanelRequest === undefined || props.readOnly === true) return;
     /*
      * Nothing is applied until THIS store's read has landed, and that ordering
      * is the whole of this guard.
@@ -269,7 +271,7 @@ export function BuilderShell({
     if (handledPanelRequest.current === openPanelRequest.count) return;
     handledPanelRequest.current = openPanelRequest.count;
     update(current => withPanelOpened(current, openPanelRequest));
-  }, [openPanelRequest, update, loadedFromCurrentStore]);
+  }, [openPanelRequest, update, loadedFromCurrentStore, props.readOnly]);
 
   // The style guide opens Design on an item's tab the way a request does.
   const showDesignTab = React.useCallback(

@@ -373,7 +373,8 @@ const PageBarStart = React.memo(function PageBarStart({
         userId={userId}
         // "+ New page…" asks about it before leaving the page.
         unsavedWork={unsavedWork}
-        onAllPages={onAllPages}
+        // The Pages panel, where the editor draws panels.
+        onAllPages={editingOnly(readOnly, onAllPages)}
       />
       {location === undefined ? null : <FieldLocation location={location} />}
       <DocumentStatusPill stepsAside />
@@ -417,6 +418,14 @@ function bindingsOrViewOnly(
   ) : (
     <ViewOnlyMark because={readOnly} />
   );
+}
+
+/** `action` for an editor that edits, nothing on a page that may only be looked at. */
+function editingOnly<Action>(
+  readOnly: EditorReadOnly | undefined,
+  action: Action
+): Action | undefined {
+  return readOnly === undefined ? action : undefined;
 }
 
 /** Undo and redo, but nothing to take back on a page that may only be looked at. */

@@ -61,6 +61,8 @@ let admin: APIRequestContext;
 let reader: LimitedUser;
 let page: Page;
 let pageId: string;
+/** Every claim of a document lock the reader's page asks the server for. */
+const claims: string[] = [];
 
 test.beforeAll(async ({ browser, playwright }, testInfo) => {
   const baseURL = testInfo.project.use.baseURL;
@@ -72,6 +74,13 @@ test.beforeAll(async ({ browser, playwright }, testInfo) => {
   reader = await signInAsLimitedUser(browser, admin, baseURL, ["read-pages"]);
   pageId = await savePage(admin);
   page = await reader.context.newPage();
+  // Watched from the first request, so a claim made and let go again while
+  // the editor settles is seen, not only one still held at the end.
+  page.on("request", request => {
+    const { pathname } = new URL(request.url());
+    if (request.method() === "POST" && pathname === "/admin/api/document-lock")
+      claims.push(request.url());
+  });
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 
@@ -133,6 +142,8 @@ test.describe("a page someone may only read", () => {
   });
 
   test("takes no lock, so an editor can claim the page while it is open", async () => {
+    // The reader's page never asked for one, through every step above.
+    expect(claims).toEqual([]);
     const document = {
       scopeKind: "collection",
       slug: "pages",

@@ -86,6 +86,14 @@ export interface OpenableCollection {
 export interface OpenRequest {
   /** Whether the reader may update the document. */
   canUpdate: boolean;
+  /**
+   * Whether the reader may not update the document in any language, so it
+   * is read-only for them wherever it opens: only then does a view that
+   * draws a document read-only (`opensForReaders`) open for them. Someone
+   * who may update only some languages is not such a reader, and keeps the
+   * form. Absent, they are not.
+   */
+  readsOnly?: boolean;
   /** The language asked for, when one is. */
   locale?: string;
   /** The site's default language, when the site has languages. */
@@ -452,13 +460,15 @@ export function documentAddress(
 
 /**
  * Whether `view` opens for the person asking: anyone who may update the
- * document, or a reader where the view draws a document read-only for them.
+ * document, or someone who may only read it where the view draws a document
+ * read-only for them.
  */
 function opensFor(
   request: OpenRequest,
   view: RegisteredDocumentView | undefined
 ): boolean {
-  return request.canUpdate || view?.opensForReaders === true;
+  if (request.canUpdate) return true;
+  return request.readsOnly === true && view?.opensForReaders === true;
 }
 
 /**

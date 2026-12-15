@@ -326,7 +326,8 @@ describe("the two ways back to the form", () => {
 });
 
 describe("a reader who may not update the document", () => {
-  const reader = { canUpdate: false, defaultLocale: "en" };
+  // In no language: the document is read-only for them wherever it opens.
+  const reader = { canUpdate: false, readsOnly: true, defaultLocale: "en" };
   const page = { fields: [title, blocks("content")] };
   // The same view, drawing a document read-only for readers.
   const READ_BUILDER: RegisteredDocumentView = {
@@ -374,6 +375,18 @@ describe("a reader who may not update the document", () => {
     expect(
       open({ ...page, admin: { opensIn: "review" } }, reader, "posts")
     ).toBe("/admin/collections/posts/42");
+  });
+
+  it("keeps the form for someone who may update only other languages", () => {
+    // Not a reader: the view would open editable for them, and edit the
+    // default language they may not change.
+    views = [READ_BUILDER, REVIEW];
+    expect(open(page, { canUpdate: false, defaultLocale: "en" })).toBe(
+      "/admin/collections/pages/42"
+    );
+    expect(
+      open(page, { canUpdate: false, readsOnly: false, defaultLocale: "en" })
+    ).toBe("/admin/collections/pages/42");
   });
 
   it("still opens the translation page in a language other than the default", () => {

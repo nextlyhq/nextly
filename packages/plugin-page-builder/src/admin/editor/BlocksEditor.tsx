@@ -1206,7 +1206,13 @@ function usePageChecking<TFieldValues extends FieldValues>({
     definitions: view.canvasRender.definitions,
     locale: mount.locale,
   });
-  return { pageChecks, twoRegions, pageFacts };
+  // Its "Change in Page settings" edits the page, so none for a page that may
+  // only be looked at.
+  return {
+    pageChecks,
+    twoRegions: whileEditing(mount.readOnly, twoRegions, undefined),
+    pageFacts,
+  };
 }
 
 /**

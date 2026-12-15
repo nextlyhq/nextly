@@ -18,6 +18,11 @@ import type { EditorView } from "../editor-view";
 
 import { useEditorTopBar, type TopBarPage } from "./editor-top-bar";
 
+/** What the title switcher was last handed. */
+const titleProps = vi.hoisted(() => ({
+  current: undefined as { onAllPages?: unknown } | undefined,
+}));
+
 const details = vi.hoisted(() => ({
   current: null as { shown: boolean; show: (shown: boolean) => void } | null,
 }));
@@ -43,7 +48,10 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
 }));
 vi.mock("./history-buttons", () => ({ HistoryButtons: mark("undo-redo") }));
 vi.mock("./page-title-switcher", () => ({
-  PageTitleSwitcher: mark("title"),
+  PageTitleSwitcher: (props: { onAllPages?: unknown }) => {
+    titleProps.current = props;
+    return <i data-mark="title" />;
+  },
 }));
 vi.mock("./editor-more-menu", () => ({ EditorMoreMenu: mark("more") }));
 vi.mock("./editor-search", () => ({ SearchButton: mark("search") }));
@@ -329,9 +337,15 @@ describe("the bar of a page the person may only look at", () => {
     );
   });
 
+  it("offers no All pages… in the title's menu, which opens a panel", () => {
+    render(<Bar readOnly="access" />);
+    expect(titleProps.current?.onAllPages).toBeUndefined();
+  });
+
   it("draws no mark and keeps every tool for someone who may edit", () => {
     // CONTROL: the same bar, editable.
     render(<Bar />);
+    expect(titleProps.current?.onAllPages).toBeTypeOf("function");
     expect(screen.queryByTestId("builder-view-only")).toBeNull();
     expect(column("start")).toEqual(
       expect.arrayContaining(["undo-redo", "bindings"])
