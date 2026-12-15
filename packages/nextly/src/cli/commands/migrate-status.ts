@@ -414,9 +414,6 @@ export async function runMigrateStatus(
   context: CommandContext
 ): Promise<void> {
   const { logger } = context;
-  // With --check, 2 is the verdict "out of step"; settings that name two databases leave nothing
-  // to judge, so their refusal ends 1, could not tell.
-  setRefusalStatus(options.check === true ? 1 : 2);
 
   if (!options.json) {
     logger.header("Migrate Status");
@@ -1601,6 +1598,9 @@ export async function migrateStatusAction(
 ): Promise<void> {
   const { context, options } = commandRun(cmdOptions, cmd);
   const resolvedOptions: ResolvedMigrateStatusOptions = options;
+  // With --check, 2 is the verdict "out of step"; settings that name two databases leave nothing
+  // to judge, so their refusal ends 1, could not tell.
+  setRefusalStatus(options.check === true ? 1 : 2);
 
   try {
     await runMigrateStatus(resolvedOptions, context);
