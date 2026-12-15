@@ -37,8 +37,12 @@ export interface DeclaredPackage {
   fromRegistry: boolean;
 }
 
-/** Whether a package is one of Nextly's, which version together. */
-function isNextlyPackage(name: string): boolean {
+/**
+ * Whether a package is one of Nextly's, which version together: `nextly` and
+ * every `@nextlyhq/*` package. `nextly plugins add` reads the same answer to
+ * record such a package at exactly the version it installs.
+ */
+export function isNextlyPackage(name: string): boolean {
   return name === "nextly" || name.startsWith("@nextlyhq/");
 }
 
