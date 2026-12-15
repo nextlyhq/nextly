@@ -1,18 +1,54 @@
+import { alertBudgetsReached } from "../../budgets/notices";
+import { runCostMicroUsd } from "../../budgets/price-store";
+import { monthOf } from "../../ledger/month";
+import { ledgerRowOf, writeLedgerRow } from "../../ledger/record";
+import { ledgerOf } from "../../ledger/started";
+import { startedByOf } from "../../ledger/started-by";
 import type { RunRecord } from "../types";
 
 import type { StepDeps } from "./deps";
 
 /**
- * The usage step: the run's record, however it ended, for the ledger row
- * kept here. Core already emits the run's usage event once the pipeline
- * hands back, carrying what the run used and how many fields it left out
- * (`fieldsLeftOut`), so until the ledger is in place there is nothing more
- * to record. The pipeline's record says `answered` for a run whose answer
- * core then refuses: the event's result is the run's own.
+ * The usage step: the run's row in the ledger, however an admitted run
+ * ended, with what it used and its estimated cost at the price in effect
+ * that day (null when its model has no price), then an alert for each budget
+ * of the run's that has reached 80% or 100% this month. A run refused before
+ * it was admitted spent nothing and has no row. Core emits the run's usage
+ * event as well, once the pipeline hands back. The pipeline's record says
+ * `answered` for a run whose answer core then refuses: the event's result is
+ * the run's own.
+ *
+ * A runtime whose plugin never started has no ledger to write to.
  */
-export function recordUsage(
-  _record: RunRecord,
-  _deps: StepDeps
+export async function recordUsage(
+  record: RunRecord,
+  deps: StepDeps
 ): Promise<void> {
-  return Promise.resolve();
+  const ledger = ledgerOf(deps.runtime);
+  if (ledger === undefined || record.result === "refused") return;
+  const at = new Date();
+  const cost = await runCostMicroUsd(
+    ledger.db,
+    deps.runtime.options.providers,
+    {
+      provider: record.provider,
+      model: record.model,
+      tokensIn: record.usage.tokensIn,
+      tokensOut: record.usage.tokensOut,
+    },
+    at
+  );
+  const row = ledgerRowOf(record, at, cost, startedByOf(record));
+  if (row === null) return;
+  await writeLedgerRow(ledger.db, row);
+  await alertBudgetsReached(
+    ledger,
+    deps.runtime,
+    {
+      personId: record.personId,
+      owner: record.task.owner,
+      name: record.task.name,
+    },
+    monthOf(at)
+  );
 }

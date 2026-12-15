@@ -1,0 +1,309 @@
+import { createHash } from "node:crypto";
+
+import {
+  defineNoticeKind,
+  pluginAdminSlug,
+  type NoticeKind,
+} from "@nextlyhq/plugin-sdk";
+import { z } from "zod";
+
+import { monthName, monthOf, MONTH, startsAgainOn } from "../ledger/month";
+import { ledgerOf, type LedgerSite } from "../ledger/started";
+import type { SpendScope } from "../ledger/totals";
+import { AI_PLUGIN_NAME } from "../name";
+import { AI_PERMISSION_REFS } from "../permissions";
+import type { AIRuntime } from "../runtime";
+
+import { formatUsd } from "./money";
+import {
+  BUDGET_MARKS,
+  budgetsFor,
+  type AppliedBudget,
+  type BudgetMark,
+  type Budgets,
+  type BudgetSubject,
+} from "./rules";
+import { budgetsInMonth, budgetStatuses } from "./status";
+import { readBudgets } from "./store";
+
+/** The budget alerts' kind key, in the package's own namespace. */
+export const BUDGET_NOTICE_KEY: string = `${pluginAdminSlug(AI_PLUGIN_NAME)}.budget`;
+
+/**
+ * What a budget alert records: which budget (the site's, one person's, one
+ * task's), the month, the mark it reached and the limit then. Never what was
+ * run or sent, and nothing that changes while the alert stands, so a repeat
+ * of the same mark records nothing new.
+ */
+interface BudgetNoticeData {
+  scope: "site" | "person" | "task";
+  personId: string | null;
+  taskOwner: string | null;
+  taskName: string | null;
+  month: string;
+  mark: BudgetMark;
+  limitMicroUsd: number;
+}
+
+// Typed by the interface above, so the declaration names the data without
+// reading the schema, and the two can't drift apart.
+const BUDGET_NOTICE_DATA: z.ZodType<BudgetNoticeData> = z.object({
+  scope: z.enum(["site", "person", "task"]),
+  personId: z.string().nullable(),
+  taskOwner: z.string().nullable(),
+  taskName: z.string().nullable(),
+  month: z.string().regex(MONTH),
+  mark: z.union([z.literal(80), z.literal(100)]),
+  limitMicroUsd: z.number().int().nonnegative(),
+});
+
+/** The budget alerts' kind, as the plugin declares it. */
+export type BudgetNoticeKind = Extract<
+  NoticeKind<BudgetNoticeData>,
+  { intent: "operational" }
+>;
+
+/**
+ * A task's budget as an alert's subject names it: a hash of its owner and
+ * name, as the two together can be longer than a subject's id may be.
+ */
+function taskKey(owner: string, name: string): string {
+  return createHash("sha256")
+    .update(`${owner}\n${name}`)
+    .digest("hex")
+    .slice(0, 40);
+}
+
+/** A budget, as an alert's subject names it. */
+function scopeKey(scope: SpendScope): string {
+  switch (scope.kind) {
+    case "site":
+      return "site";
+    case "person":
+      return `person:${scope.personId}`;
+    case "task":
+      return `task:${taskKey(scope.owner, scope.name)}`;
+  }
+}
+
+/**
+ * The subject of one budget's alert for one mark in one month: one alert per
+ * budget, per mark, per month, so a run recorded again, or two runs reaching
+ * a mark at once, never make a second.
+ */
+function subjectOf(month: string, mark: BudgetMark, scope: SpendScope): string {
+  return `${month}|${mark}|${scopeKey(scope)}`;
+}
+
+/** What one alert says. */
+function wordsOf(data: BudgetNoticeData): { title: string; body: string } {
+  const whose =
+    data.scope === "site"
+      ? "The site's monthly AI budget"
+      : data.scope === "person"
+        ? `The monthly AI budget of the person ${data.personId ?? ""}`
+        : `The monthly AI budget of the task ${data.taskOwner ?? ""}/${data.taskName ?? ""}`;
+  const after =
+    data.mark === 100
+      ? "The runs it covers are refused until"
+      : "It starts again on";
+  return {
+    title: `${whose} is ${data.mark}% used`,
+    body: `${monthName(data.month)}: at least ${data.mark}% of its ${formatUsd(data.limitMicroUsd)} limit is used (estimated). ${after} ${startsAgainOn(data.month)} (UTC)${data.mark === 100 ? ", unless the budget is raised" : ""}.`,
+  };
+}
+
+/**
+ * Of `subjectIds`, the alerts whose budget is no longer at their mark: of a
+ * month that has ended, of a budget since removed, or of one raised above
+ * what is used. Asked by the Inbox when it reads open alerts, so an alert
+ * closes once the month changes without anyone saving anything. Answers none
+ * before the plugin has started, and the alerts stay open.
+ */
+async function fixedOf(
+  runtime: AIRuntime,
+  subjectIds: readonly string[]
+): Promise<ReadonlySet<string>> {
+  const ledger = ledgerOf(runtime);
+  if (ledger === undefined) return new Set();
+  const month = monthOf(new Date());
+  const budgets = await readBudgets(ledger.db);
+  const fixed = new Set<string>();
+  const standing: { subjectId: string; mark: BudgetMark; budget: AppliedBudget }[] = [];
+  for (const subjectId of subjectIds) {
+    const [subjectMonth, mark, ...key] = subjectId.split("|");
+    const budget = budgetsInMonth(budgets, personOf(key.join("|"))).find(
+      each => scopeKey(each.scope) === key.join("|")
+    );
+    const reached = BUDGET_MARKS.find(each => String(each) === mark);
+    if (subjectMonth !== month || budget === undefined || reached === undefined) {
+      fixed.add(subjectId);
+    } else {
+      standing.push({ subjectId, mark: reached, budget });
+    }
+  }
+  const statuses = await budgetStatuses(
+    ledger.db,
+    month,
+    standing.map(each => each.budget)
+  );
+  for (const [index, each] of standing.entries()) {
+    if (!statuses[index]?.marksReached.includes(each.mark)) {
+      fixed.add(each.subjectId);
+    }
+  }
+  return fixed;
+}
+
+/** The person a subject's budget key names, as a list of one, or none. */
+function personOf(key: string): string[] {
+  return key.startsWith("person:") ? [key.slice("person:".length)] : [];
+}
+
+/** One kind per runtime, so the kind a site declares is the one its alerts use. */
+const kinds = new WeakMap<AIRuntime, BudgetNoticeKind>();
+
+/**
+ * The budget alerts' kind for `runtime`'s plugin: an alert in the Inbox for
+ * everyone who may manage the AI settings, when a monthly budget reaches 80%
+ * and again 100% of its limit, open until the month ends or the budget is
+ * raised past what is used.
+ */
+export function budgetNoticeKind(runtime: AIRuntime): BudgetNoticeKind {
+  const held = kinds.get(runtime);
+  if (held !== undefined) return held;
+  const kind = defineNoticeKind({
+    key: BUDGET_NOTICE_KEY,
+    intent: "operational",
+    label: "AI budget used",
+    subjectType: "ai-budget",
+    data: BUDGET_NOTICE_DATA,
+    render: data => wordsOf(data),
+    audience: {
+      action: AI_PERMISSION_REFS.manage.action,
+      resource: AI_PERMISSION_REFS.manage.resource,
+    },
+    resolve: subjectIds => fixedOf(runtime, subjectIds),
+  });
+  kinds.set(runtime, kind);
+  return kind;
+}
+
+/** An alert's snapshot for `budget` reaching `mark` in `month`. */
+function dataOf(
+  budget: AppliedBudget,
+  month: string,
+  mark: BudgetMark
+): BudgetNoticeData {
+  const { scope } = budget;
+  return {
+    scope: scope.kind,
+    personId: scope.kind === "person" ? scope.personId : null,
+    taskOwner: scope.kind === "task" ? scope.owner : null,
+    taskName: scope.kind === "task" ? scope.name : null,
+    month,
+    mark,
+    limitMicroUsd: budget.limitMicroUsd,
+  };
+}
+
+/**
+ * Brings `applied`'s alerts for `month` in line with what is used: an alert
+ * for each mark a budget has reached, and, with `fixUnreached`, each mark it
+ * hasn't marked fixed. Recording is idempotent (one alert per budget, mark
+ * and month), so it is asked whenever a mark may stand, never only when it
+ * was just crossed: two runs crossing it at once, or a retry, still make one.
+ */
+async function bringAlertsInLine(
+  ledger: LedgerSite,
+  runtime: AIRuntime,
+  month: string,
+  applied: readonly AppliedBudget[],
+  fixUnreached: boolean
+): Promise<void> {
+  const notices = ledger.notices;
+  if (notices === undefined || applied.length === 0) return;
+  const kind = budgetNoticeKind(runtime);
+  for (const status of await budgetStatuses(ledger.db, month, applied)) {
+    for (const mark of BUDGET_MARKS) {
+      const subjectId = subjectOf(month, mark, status.budget.scope);
+      if (status.marksReached.includes(mark)) {
+        await notices.record(kind, {
+          subjectId,
+          occurrence: "reached",
+          data: dataOf(status.budget, month, mark),
+        });
+      } else if (fixUnreached) {
+        await notices.resolve(kind, { subjectId });
+      }
+    }
+  }
+}
+
+/**
+ * After a run's row is written: an alert for each budget that applies to it
+ * and has reached a mark this month. Never throws: the alert tells the owner
+ * about the run and is no part of it, so a failure is logged and the run
+ * stands.
+ */
+export async function alertBudgetsReached(
+  ledger: LedgerSite,
+  runtime: AIRuntime,
+  subject: BudgetSubject,
+  month: string
+): Promise<void> {
+  try {
+    const applied = budgetsFor(await readBudgets(ledger.db), subject);
+    await bringAlertsInLine(ledger, runtime, month, applied, false);
+  } catch (error) {
+    ledger.logger.warn("An AI budget alert could not be recorded", {
+      kind: "ai-budget-alert-not-recorded",
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
+ * After the budgets are saved: this month's alerts for the budgets before and
+ * after, in line with the new limits. A budget raised past what is used, or
+ * removed, has its alerts fixed; one lowered to a mark already used gets its
+ * alert. `personIds` are the people who used AI this month, the only ones a
+ * per-person budget can have alerts for. Never throws: the budgets are saved
+ * whether or not their alerts could be brought in line.
+ */
+export async function alertBudgetsSaved(
+  ledger: LedgerSite,
+  runtime: AIRuntime,
+  month: string,
+  before: Budgets,
+  after: Budgets,
+  personIds: readonly string[]
+): Promise<void> {
+  try {
+    const now = budgetsInMonth(after, personIds);
+    const kept = new Set(now.map(budget => scopeKey(budget.scope)));
+    // A budget gone from the settings holds nothing back any more, so each
+    // of its marks is fixed.
+    const gone = budgetsInMonth(before, personIds).filter(
+      budget => !kept.has(scopeKey(budget.scope))
+    );
+    await bringAlertsInLine(ledger, runtime, month, now, true);
+    const notices = ledger.notices;
+    if (notices === undefined) return;
+    const kind = budgetNoticeKind(runtime);
+    for (const budget of gone) {
+      for (const mark of BUDGET_MARKS) {
+        await notices.resolve(kind, {
+          subjectId: subjectOf(month, mark, budget.scope),
+        });
+      }
+    }
+  } catch (error) {
+    // The budgets are saved either way; their alerts catch up at the next
+    // run recorded, or when the Inbox next reads them.
+    ledger.logger.warn("The AI budget alerts could not be brought up to date", {
+      kind: "ai-budget-alerts-not-updated",
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
