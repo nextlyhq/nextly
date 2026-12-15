@@ -10,7 +10,7 @@
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
-import { block, clickBlock } from "./canvas/editor-driver";
+import { block, canvasRoot, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
 import { createEntry } from "./support/runtime-collection";
@@ -24,8 +24,35 @@ const HEADING = "00000000-0000-4000-8000-00000000f001";
 const ACCESS_REASON =
   "Your access lets you view this page, but not change it. If you need to change it, ask an admin.";
 
-/** A draft page holding one heading. */
-async function savePage(api: APIRequestContext): Promise<string> {
+/** The words a published component placed on the page draws. */
+const FROM_COMPONENT = `From a component ${RUN}`;
+
+/** A published component drawing one heading, made by the super-admin. */
+async function saveComponent(api: APIRequestContext): Promise<string> {
+  return createEntry(api, "components", {
+    title: `Reader promo ${RUN}`,
+    slug: `reader-promo-${RUN}`,
+    status: "published",
+    content: {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "promo-heading",
+          type: "core/heading",
+          version: 1,
+          props: { text: FROM_COMPONENT, level: "h3" },
+        },
+      ],
+    },
+  });
+}
+
+/** A draft page holding one heading and one placed component. */
+async function savePage(
+  api: APIRequestContext,
+  componentId: string
+): Promise<string> {
   return createEntry(api, "pages", {
     title: TITLE,
     slug: `view-only-${RUN}`,
@@ -39,6 +66,12 @@ async function savePage(api: APIRequestContext): Promise<string> {
           type: "core/heading",
           version: 1,
           props: { text: "Read me", level: "h2" },
+        },
+        {
+          id: "00000000-0000-4000-8000-00000000f002",
+          type: "nextly/component-instance",
+          version: 1,
+          props: { componentId },
         },
       ],
     },
@@ -75,7 +108,7 @@ test.beforeAll(async ({ browser, playwright }, testInfo) => {
     storageState: await fileAccount(baseURL, testInfo),
   });
   reader = await signInAsLimitedUser(browser, admin, baseURL, ["read-pages"]);
-  pageId = await savePage(admin);
+  pageId = await savePage(admin, await saveComponent(admin));
   page = await reader.context.newPage();
   // Watched from the first request, so a claim made and let go again while
   // the editor settles is seen, not only one still held at the end.
@@ -132,7 +165,7 @@ test.describe("a page someone may only read", () => {
         .getByRole("button", { name: /^Preview/ })
         .first()
     ).toBeVisible();
-    // A page placing no component warns of no component it cannot read.
+    // The components it places are read, so no note warns of any missing.
     await expect(page.getByText(/components could not be loaded/)).toHaveCount(
       0
     );
@@ -140,8 +173,56 @@ test.describe("a page someone may only read", () => {
     await expect(
       page.getByText("Click a block to select it", { exact: true })
     ).toBeVisible();
+    // A component the page places is drawn from its published definition,
+    // though this reader may not read components themselves.
+    await expect(
+      (await canvasRoot(page)).getByText(FROM_COMPONENT)
+    ).toBeVisible({ timeout: 30_000 });
     await clickBlock(page, HEADING);
     await expect(page.getByRole("toolbar", { name: /block/i })).toHaveCount(0);
+  });
+
+  test("fits its bar on one row at 1280, the mark's word stepping aside where it must", async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(viewOnly(page)).toBeVisible();
+    // Two frames, so the bar has measured itself at this width.
+    await page.evaluate(
+      () =>
+        new Promise(resolve =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        )
+    );
+    const clashes = await bar(page).evaluate(header => {
+      const parts = [
+        ...header.querySelectorAll<HTMLElement>(
+          "button, [role=button], a[href], [data-testid=builder-view-only]"
+        ),
+      ].filter(element => {
+        const own = element.getBoundingClientRect();
+        return own.width > 0 && own.height > 0;
+      });
+      const found: string[] = [];
+      parts.forEach((one, index) => {
+        const a = one.getBoundingClientRect();
+        for (const other of parts.slice(index + 1)) {
+          if (one.contains(other) || other.contains(one)) continue;
+          const b = other.getBoundingClientRect();
+          const wide = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+          const tall = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (wide > 0.5 && tall > 0.5) {
+            found.push(
+              `${one.getAttribute("aria-label") ?? one.textContent?.trim()} × ${other.getAttribute("aria-label") ?? other.textContent?.trim()}`
+            );
+          }
+        }
+      });
+      return found;
+    });
+    expect(clashes).toEqual([]);
+    // The mark keeps its eye and its reason, whether or not its word shows.
+    await expect(viewOnly(page).locator("svg")).toBeVisible();
+    await expect(viewOnly(page)).toHaveAttribute("title", ACCESS_REASON);
+    await page.setViewportSize({ width: 1440, height: 900 });
   });
 
   test("reads the page's fields in Details, still View only", async () => {

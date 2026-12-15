@@ -51,6 +51,7 @@ import { CanvasFirstAddChoosers } from "./canvas-first-add-choosers";
 import { CanvasFormStates } from "./canvas-form-states";
 import { CanvasImageStates } from "./canvas-image-states";
 import { previewedCanvas } from "./canvas-preview-mode";
+import { EntryFramed } from "./entry-frame";
 import { CanvasLoading, SiteLayoutNote } from "./site-canvas";
 import { findSitePagesIn } from "./site-pages-client";
 import { EditorPageInserters } from "./starter-pages-client";
@@ -340,7 +341,11 @@ function viewOnlyCanvasRegion(view: EditorView): React.JSX.Element {
             </>
           }
         >
-          <Canvas {...drawnCanvasProps(view)} />
+          {/* Inside the shared frame the site draws the entry in, as the
+              editing canvas draws it. */}
+          <EntryFramed kind={view.initialDocument.kind}>
+            <Canvas {...drawnCanvasProps(view)} />
+          </EntryFramed>
         </CanvasFrame>
       )}
     </>
@@ -613,36 +618,40 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
               </>
             }
           >
-            <Canvas
-              {...drawnCanvasProps(view)}
-              // A list note's "Choose a field": the list selected and the
-              // author taken to its first sort row.
-              onListSortField={editor.askSortField}
-              // An Entry content note's "Replace with Rich text connected
-              // to …": a Rich text block connected to the field the note
-              // names, in its place.
-              onUseRichText={(id, field) =>
-                replaceWithRichTextBody(editor, id, field)
-              }
-              dragHandlers={drag.handlers}
-              // Where the site default shows no header or footer: the band
-              // saying so, with its ways to fill it.
-              emptyRegions={view.emptyRegionBands.bands}
-              // A double-click on a region, or Enter on it while selected,
-              // edits it in place, for someone who may edit components; and
-              // the region being edited, drawn from its live document with
-              // its blocks addressed, the page around it inert under the dim.
-              {...regionEditingProps(view)}
-              // The same object those handlers came from, forwarded whole.
-              // The canvas draws what the pointer currently means — which
-              // block is in flight, which container is receiving it — and
-              // decides none of it.
-              drag={drag}
-              // The pointer route into typing a block's text. Its keyboard
-              // counterpart is the Enter binding, registered in the same
-              // place so a surface cannot gain one without the other.
-              onDoubleClick={view.preview.onDoubleClick}
-            />
+            {/* The shared frame the site draws this entry inside, drawn
+                greyed above and below its design, out of reach. */}
+            <EntryFramed kind={view.initialDocument.kind}>
+              <Canvas
+                {...drawnCanvasProps(view)}
+                // A list note's "Choose a field": the list selected and the
+                // author taken to its first sort row.
+                onListSortField={editor.askSortField}
+                // An Entry content note's "Replace with Rich text connected
+                // to …": a Rich text block connected to the field the note
+                // names, in its place.
+                onUseRichText={(id, field) =>
+                  replaceWithRichTextBody(editor, id, field)
+                }
+                dragHandlers={drag.handlers}
+                // Where the site default shows no header or footer: the band
+                // saying so, with its ways to fill it.
+                emptyRegions={view.emptyRegionBands.bands}
+                // A double-click on a region, or Enter on it while selected,
+                // edits it in place, for someone who may edit components; and
+                // the region being edited, drawn from its live document with
+                // its blocks addressed, the page around it inert under the dim.
+                {...regionEditingProps(view)}
+                // The same object those handlers came from, forwarded whole.
+                // The canvas draws what the pointer currently means — which
+                // block is in flight, which container is receiving it — and
+                // decides none of it.
+                drag={drag}
+                // The pointer route into typing a block's text. Its keyboard
+                // counterpart is the Enter binding, registered in the same
+                // place so a surface cannot gain one without the other.
+                onDoubleClick={view.preview.onDoubleClick}
+              />
+            </EntryFramed>
           </CanvasFrame>
         </BlockContextMenu>
       )}

@@ -23,6 +23,10 @@ import { cn } from "@admin/lib/utils";
 
 import { useFieldWithheld } from "../../versions/withheld-fields-context";
 import { holdsTranslatedText, sourceValueAt } from "../container-text";
+import {
+  RestoredFieldMark,
+  useRestoredFieldMark,
+} from "../EntryForm/DocumentRestoreContext";
 import { useEntryLocale } from "../EntryLocaleContext";
 import { UseSourceButton } from "../TranslationMode/UseSourceButton";
 
@@ -298,6 +302,18 @@ export function FieldWrapper({
   // is a cue that does not rest on colour, so the note does not read as an
   // empty, disabled input; the text alone carries the meaning.
   const isWithheld = useFieldWithheld(fieldPath);
+  // A value restored from a version and not saved yet: marked right after the
+  // label, beside it rather than inside it, so the field keeps its own name.
+  const restoredFrom = useRestoredFieldMark(fieldPath ?? fieldName);
+  const besideLabel = (labelNode: JSX.Element): JSX.Element =>
+    restoredFrom === null ? (
+      labelNode
+    ) : (
+      <div className="flex flex-wrap items-center gap-2">
+        {labelNode}
+        <RestoredFieldMark source={restoredFrom} />
+      </div>
+    );
   const control = isWithheld ? (
     <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
       <Lock className="size-3.5 shrink-0" aria-hidden="true" />
@@ -423,20 +439,22 @@ export function FieldWrapper({
         <div className="grid gap-1.5 leading-none">
           {/* Outside the label, for the reason given in the vertical layout. */}
           {sharedHint}
-          <Label
-            htmlFor={fieldId}
-            className={cn(
-              "flex items-center gap-2 text-sm font-medium text-foreground",
-              error && "text-destructive"
-            )}
-          >
-            {label}
-            {isRequired && (
-              <span className="text-danger-text ml-1" aria-hidden="true">
-                *
-              </span>
-            )}
-          </Label>
+          {besideLabel(
+            <Label
+              htmlFor={fieldId}
+              className={cn(
+                "flex items-center gap-2 text-sm font-medium text-foreground",
+                error && "text-destructive"
+              )}
+            >
+              {label}
+              {isRequired && (
+                <span className="text-danger-text ml-1" aria-hidden="true">
+                  *
+                </span>
+              )}
+            </Label>
+          )}
           {description && (
             <p className="text-xs text-muted-foreground leading-relaxed">
               {description}
@@ -509,36 +527,38 @@ export function FieldWrapper({
           "fixing", and the a11y reason above rules out the obvious move. */}
       {sharedHint}
 
-      {isGroup ? (
-        <span
-          id={groupLabelId}
-          className={cn(
-            "flex items-center gap-2 text-sm font-medium text-foreground",
-            error && "text-destructive"
-          )}
-        >
-          {label}
-          {isRequired && (
-            <span className="text-danger-text ml-1" aria-hidden="true">
-              *
-            </span>
-          )}
-        </span>
-      ) : (
-        <Label
-          htmlFor={fieldId}
-          className={cn(
-            "flex items-center gap-2 text-sm font-medium text-foreground",
-            error && "text-destructive"
-          )}
-        >
-          {label}
-          {isRequired && (
-            <span className="text-danger-text ml-1" aria-hidden="true">
-              *
-            </span>
-          )}
-        </Label>
+      {besideLabel(
+        isGroup ? (
+          <span
+            id={groupLabelId}
+            className={cn(
+              "flex items-center gap-2 text-sm font-medium text-foreground",
+              error && "text-destructive"
+            )}
+          >
+            {label}
+            {isRequired && (
+              <span className="text-danger-text ml-1" aria-hidden="true">
+                *
+              </span>
+            )}
+          </span>
+        ) : (
+          <Label
+            htmlFor={fieldId}
+            className={cn(
+              "flex items-center gap-2 text-sm font-medium text-foreground",
+              error && "text-destructive"
+            )}
+          >
+            {label}
+            {isRequired && (
+              <span className="text-danger-text ml-1" aria-hidden="true">
+                *
+              </span>
+            )}
+          </Label>
+        )
       )}
 
       {/* The default language's value, shown while translating another
