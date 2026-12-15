@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A keyboard user entering a tab list after clicking one of its tabs lands on the selected tab in one Tab press again, with no extra stop on the list itself; the page builder's block panel tabs are one such list. A menu that shows what each choice writes, such as a container's HTML tag, keeps the chosen value inside the field at the panel's narrowest: the words are cut with an ellipsis and the tag stays whole.
+A keyboard user entering a tab list after clicking one of its tabs lands on the selected tab in one Tab press again, with no extra stop on the list itself; the page builder's block panel tabs are one such list. A menu that shows what each choice writes, such as a container's HTML tag, keeps the chosen value inside the field at any panel width: the tag always shows whole, with the choice's words beside it where some of them fit, and alone where they do not.

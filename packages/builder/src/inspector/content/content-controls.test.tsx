@@ -260,7 +260,9 @@ describe("what an author reads", () => {
     const closed = getByRole("combobox", { name: "HTML tag" });
     // The whole of it is still the field's text, as a screen reader reads it.
     expect(closed.textContent).toBe("Generic boxdiv");
-    const option = closed.querySelector(".nx-inspector__option");
+    const option = closed.querySelector(
+      '[data-slot="select-value"] > .nx-inspector__option'
+    );
     expect(
       option?.querySelector(":scope > .nx-inspector__option-words")?.textContent
     ).toBe("Generic box");
