@@ -14,6 +14,7 @@ import {
   siteNotSaved,
   siteNotSignedIn,
   siteOperationNotOffered,
+  siteProductionTaken,
   siteSignInElsewhere,
   sitesFileDamaged,
   siteUnreachable,
@@ -26,6 +27,7 @@ const SITE = "https://example.com";
 export const SITE_CASES = {
   SITE_NAME_TAKEN: () => siteNameTaken("live", SITE),
   SITE_NOT_SAVED: () => siteNotSaved("staging", ["live"]),
+  SITE_PRODUCTION_TAKEN: () => siteProductionTaken("shop", "live", SITE),
   SITES_FILE_DAMAGED: () => sitesFileDamaged(`${PROJECT}/nextly.sites.json`),
   SITE_UNREACHABLE: () => siteUnreachable(SITE),
   AI_ACCESS_OFF: () => aiAccessOff(SITE),

@@ -84,7 +84,7 @@ describe("the review of a Website run", () => {
         "    Email                            Settings → Email, with a test send",
         "  Detected",
         "    Package manager                  pnpm                                Change",
-        "    Git repository                   Yes (set up in a later release)     Change",
+        "    Git repository                   Yes, with a first commit            Change",
         "    Usage data: on · change",
         "      Anonymous: never your name, code, file paths or secrets. https://nextlyhq.com/docs/telemetry",
         "",
@@ -130,14 +130,14 @@ describe("the review of a Plugin run", () => {
         "REVIEW",
         "◆ Check your answers before anything is created",
         "  Project",
-        "    Project name                 my-nextly-site                   Change",
-        "    How do you want to start?    Plugin                           Change",
+        "    Project name                 my-nextly-site              Change",
+        "    How do you want to start?    Plugin                      Change",
         "  Coding tools",
-        "    Set up coding tools?         Claude Code, Cursor, Codex       Change",
-        "    Add their permission rules?  Yes                              Change",
+        "    Set up coding tools?         Claude Code, Cursor, Codex  Change",
+        "    Add their permission rules?  Yes                         Change",
         "  Detected",
-        "    Package manager              pnpm                             Change",
-        "    Git repository               Yes (set up in a later release)  Change",
+        "    Package manager              pnpm                        Change",
+        "    Git repository               Yes, with a first commit    Change",
         "    Usage data: on · change",
         "      Anonymous: never your name, code, file paths or secrets. https://nextlyhq.com/docs/telemetry",
         "",
@@ -233,7 +233,7 @@ describe("the focus", () => {
     ]);
     const onDatabase = plain(reviewFrame(model, 2)).split("\n");
     expect(onDatabase).toContain(
-      "  › Set up coding tools?         Claude Code, Cursor, Codex       Change"
+      "  › Set up coding tools?         Claude Code, Cursor, Codex  Change"
     );
     const onUsage = plain(reviewFrame(model, 6)).split("\n");
     expect(onUsage).toContain("  › Usage data: on · change");

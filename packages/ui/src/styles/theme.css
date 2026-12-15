@@ -811,8 +811,8 @@
   --nx-primary-foreground: oklch(1 0 0);
   /* white */
   /* The primary button's hover: the fill moved 15% toward its label. Black
-   * has no room to deepen, so it lifts to #262626, and the white label still
-   * reads at 15.13:1. A brand's hover is written with its fill by the
+   * has no room to deepen, so it lifts to a near-black grey, and the white
+   * label still reads at 15.13:1. A brand's hover is written with its fill by the
    * branding stylesheet, which moves a mid-tone fill AWAY from its label. */
   --nx-primary-hover: color-mix(
     in srgb,
@@ -1166,7 +1166,8 @@
   --nx-primary: oklch(1 0 0); /* High contrast White for dark mode */
   --nx-primary-foreground: oklch(0 0 0);
   /* Restated so it mixes from this mode's fill and label: white has no room
-   * to lighten, so it dims to #d9d9d9, and the black label reads at 14.88:1. */
+   * to lighten, so it dims to a light grey, and the black label reads at
+   * 14.88:1. */
   --nx-primary-hover: color-mix(
     in srgb,
     var(--nx-primary),

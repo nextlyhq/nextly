@@ -392,11 +392,32 @@ describe("the canvas frame", () => {
     loadPage(frame);
     const root = frame.contentDocument?.documentElement;
     expect(root?.getAttribute("dir")).toBe("rtl");
+    // Named on the root, so the content takes it from there.
+    expect(frame.contentDocument?.body.hasAttribute("dir")).toBe(false);
+  });
 
-    // With no direction of its own, the editor document's is the nearest.
-    document.documentElement.dir = "ltr";
-    rerender(<CanvasFrame width={1280} title="Home" source={TEST_SOURCE} />);
+  it("writes a page with no direction named in its own words' direction, never the admin's", () => {
+    // An admin written right to left (Urdu, say) editing a page that names
+    // no direction: the admin's direction says nothing of the page's words.
+    document.documentElement.dir = "rtl";
+    const { container, rerender } = render(
+      <CanvasFrame width={1280} title="Home" source={TEST_SOURCE} />
+    );
+    const frame = frameIn(container);
+    loadPage(frame);
+    const root = frame.contentDocument?.documentElement;
+    const content = frame.contentDocument?.body;
+    expect(root?.hasAttribute("dir")).toBe(false);
+    // The content, where the page's own words are, decides: the first
+    // letter that has a direction, as HTML's `dir="auto"` reads it.
+    expect(content?.getAttribute("dir")).toBe("auto");
+
+    // Named once more, the content takes the named direction again.
+    rerender(
+      <CanvasFrame width={1280} title="Home" source={TEST_SOURCE} dir="ltr" />
+    );
     expect(root?.getAttribute("dir")).toBe("ltr");
+    expect(content?.hasAttribute("dir")).toBe(false);
     document.documentElement.removeAttribute("dir");
   });
 

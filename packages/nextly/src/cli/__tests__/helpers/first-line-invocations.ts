@@ -43,6 +43,12 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "i18n:restore": ["--collection", "fl_posts"],
     info: [],
     init: [],
+    jobs: [],
+    // A run ID as a site's run record makes one; the run is stopped before anything reads it.
+    "jobs cancel": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    "jobs get": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    "jobs list": [],
+    "jobs resume": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
     login: ["https://first-line.invalid"],
     logout: ["https://first-line.invalid"],
     media: [],
