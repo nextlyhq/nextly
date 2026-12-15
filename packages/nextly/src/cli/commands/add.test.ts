@@ -54,6 +54,8 @@ const install = vi.hoisted(() => ({
   confirmed: [] as { message: string; initialValue?: boolean }[],
   // Whether type generation ends the process, as it does on its own failure.
   typesExit: false,
+  // Whether type generation writes Zod schemas too.
+  zod: false,
   // The project an install writes into, as a package manager changes
   // package.json and the lockfile before it fails.
   writesInto: undefined as string | undefined,
@@ -86,6 +88,7 @@ vi.mock("../utils/config-loader", async () => ({
           name => ({ name })
         ),
         typescript: { outputFile: "./src/types/generated/nextly-types.ts" },
+        db: { schemasDir: "./src/db/schemas" },
       },
     };
   },
@@ -172,6 +175,15 @@ vi.mock("./generate-types", () => ({
     );
     await made(folderOf(file), { recursive: true });
     await wrote(file, "generated\n");
+    // And the Zod schemas, where the config turns them on.
+    if (install.zod) {
+      const { generatedZodDir } = await import(
+        "../../shared/lib/generated-output-paths"
+      );
+      const zod = generatedZodDir(projectOf(), "./src/db/schemas");
+      await made(zod, { recursive: true });
+      await wrote(join(zod, "posts.ts"), "export const posts = 1;\n");
+    }
     if (install.typesExit) process.exit(1);
   },
 }));
@@ -332,6 +344,7 @@ describe("nextly plugins add", () => {
     install.confirm = true;
     install.confirmed = [];
     install.typesExit = false;
+    install.zod = false;
     install.writesInto = undefined;
     projectOf = () => project;
     output = [];
@@ -780,6 +793,23 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(existsSync(join(project, "src"))).toBe(false);
       expect(output.join("\n")).toContain("(PLUGIN_ADD_FAILED)");
       expect(install.steps).not.toContain("plugins install @acme/p");
+    });
+
+    it("after the types, puts back the Zod schemas generation wrote", async () => {
+      await installed(PLAIN);
+      install.zod = true;
+      install.unhealthy = true;
+      // A schema the project had before stays as it was.
+      const { generatedZodDir } = await import(
+        "../../shared/lib/generated-output-paths"
+      );
+      const zod = generatedZodDir(project, "./src/db/schemas");
+      await mkdir(zod, { recursive: true });
+      await writeFile(join(zod, "posts.ts"), "export const posts = 0;\n");
+      expect(await add({ skipInstall: true })).toBe(1);
+      expect(await readFile(join(zod, "posts.ts"), "utf8")).toBe(
+        "export const posts = 0;\n"
+      );
     });
 
     it("at the health check, after the database step, reports the run failed and puts the files back", async () => {

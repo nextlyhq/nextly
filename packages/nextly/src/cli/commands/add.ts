@@ -67,7 +67,14 @@ import {
 import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
 import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
 import type { PluginDefinition } from "../../plugins/plugin-context";
-import { generatedTypesFile } from "../../shared/lib/generated-output-paths";
+import {
+  generatedTypesFile,
+  generatedZodDir,
+} from "../../shared/lib/generated-output-paths";
+import {
+  DEFAULT_DB_CONFIG,
+  DEFAULT_TYPESCRIPT_CONFIG,
+} from "../../shared/types/config";
 import {
   createContext,
   type CommandContext,
@@ -1142,19 +1149,28 @@ async function touchedPaths(
 ): Promise<SnapshotPaths> {
   const detected = detectPackageManager(cwd);
   const config = configFileOf(cwd, options);
-  let generated = "src/types/generated";
+  // Where generation writes: the types file's folder, which the block
+  // manifest and the component map share, and the Zod schemas' folder. Read
+  // from the config as the generator reads them; the defaults where it does
+  // not load now (the steps then refuse it).
+  let typescript: { outputFile: string } = DEFAULT_TYPESCRIPT_CONFIG;
+  let db: { schemasDir: string } = DEFAULT_DB_CONFIG;
   try {
     const { config: loaded } = await loadConfig({
       configPath: options.config,
       cwd,
     });
-    generated = dirname(generatedTypesFile(cwd, loaded.typescript.outputFile));
+    typescript = loaded.typescript;
+    db = loaded.db;
   } catch {
-    // A config that does not load now is refused by the steps; the default
-    // folder is kept meanwhile.
+    // Kept at the defaults.
   } finally {
     clearConfigCache();
   }
+  const generated = [
+    dirname(generatedTypesFile(cwd, typescript.outputFile)),
+    generatedZodDir(cwd, db.schemasDir),
+  ];
   return {
     files: [
       join(cwd, "package.json"),
@@ -1164,7 +1180,7 @@ async function touchedPaths(
       ...(config === undefined ? [] : [config]),
       ...ENV_FILES.map(name => join(cwd, name)),
     ],
-    folders: [generated],
+    folders: generated,
   };
 }
 
@@ -1300,6 +1316,8 @@ async function apply(
       },
       {
         step: "declaration",
+        // It may wait at a prompt for an option, and starts nothing.
+        stopsAtOnce: true,
         run: async () => {
           registered = await planRegistration(name, cwd, options);
           return {

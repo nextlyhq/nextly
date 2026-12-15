@@ -161,6 +161,42 @@ describe("applyPlan", () => {
     expect(await files()).toEqual(BEFORE);
   });
 
+  it("puts every file back when a step waiting at a prompt is cancelled and the run is ended from a timer", async () => {
+    const list = steps();
+    // As a cancelled prompt does: it never settles, and a timer ends the run.
+    list[1] = {
+      step: "declaration",
+      run: () => {
+        ran.push("declaration");
+        setTimeout(() => process.exit(130), 20);
+        return new Promise(() => {});
+      },
+    };
+    const { applied, exitCode } = await apply(list);
+    expect(exitCode).toBe(130);
+    expect(applied.status).toBe("stopped");
+    expect(applied.failedStep).toBe("declaration");
+    expect(await files()).toEqual(BEFORE);
+    expect(reinstalls).toBe(1);
+  });
+
+  it("ends a step that stops at once when the run is stopped while it waits", async () => {
+    const list = steps();
+    list[1] = {
+      step: "declaration",
+      stopsAtOnce: true,
+      run: () => {
+        ran.push("declaration");
+        setTimeout(() => process.emit("SIGINT", "SIGINT"), 20);
+        return new Promise(() => {});
+      },
+    };
+    const { applied, exitCode } = await apply(list);
+    expect(exitCode).toBe(130);
+    expect(applied.failedStep).toBe("declaration");
+    expect(await files()).toEqual(BEFORE);
+  });
+
   it("ends as interrupted when the install was stopped", async () => {
     const { applied, exitCode } = await apply(
       steps("install", () => {

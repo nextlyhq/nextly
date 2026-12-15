@@ -22,7 +22,11 @@ import { resolve } from "node:path";
 import type { CommandContext } from "../../context";
 import { environmentFolder } from "../../environment";
 
-import { takeFileSnapshot, type SnapshotPaths } from "./file-snapshot";
+import {
+  takeFileSnapshot,
+  type FileSnapshot,
+  type SnapshotPaths,
+} from "./file-snapshot";
 import type { HealthCheckItem } from "./health-check";
 import {
   PLUGIN_ADD_APPLY_STEPS,
@@ -42,6 +46,12 @@ export interface StepDone {
 export interface ApplyStep {
   step: PluginAddApplyStep;
   run(): Promise<StepDone>;
+  /**
+   * Whether a stop signal ends the step at once: a step that may wait at a
+   * prompt, and starts nothing that must finish before the files are put
+   * back. Any other step finishes, or stops what it started, first.
+   */
+  stopsAtOnce?: boolean;
 }
 
 /** A step that ended because the run was stopped while it ran. */
@@ -78,47 +88,85 @@ class StepEndedRun extends Error {
 /** The exit code of an interrupt: 128 + SIGINT. */
 const STOPPED_EXIT = 130;
 
-/**
- * `work`, with `process.exit` raising `StepEndedRun` instead of ending the
- * process while it runs. The commands the steps reuse (type generation, the
- * database step) end the run on their own failures; the apply must still put
- * the files back first.
- */
-async function withExitAsFailure<T>(work: () => Promise<T>): Promise<T> {
-  // The property as it was, put back as it was, whatever stands there now.
-  const exit = Object.getOwnPropertyDescriptor(process, "exit");
-  process.exit = (code?: string | number | null): never => {
-    throw new StepEndedRun(Number(code ?? process.exitCode ?? 0));
-  };
-  try {
-    return await work();
-  } finally {
-    if (exit !== undefined) Object.defineProperty(process, "exit", exit);
-  }
-}
-
 /** The signals that stop the run. */
 const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /**
- * `work`, with a stop signal recorded rather than ending the process: the
- * step under way finishes or is stopped (a package manager is passed the
- * signal), and the apply then goes the way back. `work` is handed a check of
- * whether one came.
+ * What the apply holds while it runs, from the copy to the end of the way
+ * back: a stop signal recorded rather than ending the process, and
+ * `process.exit` made a failure of the step under way.
+ *
+ * The commands the steps reuse end the run on their own failures (type
+ * generation, the database step), and a cancelled prompt ends it from a
+ * timer, outside any step's call; either way the files must be put back
+ * first. A call within a step's own code still stops that code (it throws);
+ * a call from anywhere else, which then reaches the process as an uncaught
+ * error, is taken as that step's failure and goes no further.
  */
-async function listeningForStop<T>(
-  work: (stopped: () => boolean) => Promise<T>
-): Promise<T> {
+interface ApplyGuard {
+  /** Whether a stop signal came. */
+  stopped(): boolean;
+  /**
+   * `work` raced against the run ending: `process.exit` rejects it with the
+   * code; a stop signal rejects it too where `stopsAtOnce`, for a step that
+   * waits on nothing that must finish first, such as a prompt.
+   */
+  during<T>(work: () => Promise<T>, stopsAtOnce: boolean): Promise<T>;
+  release(): void;
+}
+
+/** Takes hold of the stop signals and `process.exit` for the apply. */
+function holdRun(): ApplyGuard {
   let stopped = false;
+  let endStep: ((error: Error) => void) | undefined;
+  let stopsAtOnce = false;
   const onSignal = (): void => {
     stopped = true;
+    if (stopsAtOnce) endStep?.(new ApplyStopped());
+  };
+  // The property as it was, put back as it was, whatever stands there now.
+  const exit = Object.getOwnPropertyDescriptor(process, "exit");
+  const exitNow = (code: number): void => {
+    if (exit !== undefined) Object.defineProperty(process, "exit", exit);
+    process.exit(code);
+  };
+  // Another uncaught error still ends the run, as Node would end it.
+  const onUncaught = (error: unknown): void => {
+    if (error instanceof StepEndedRun) return;
+    process.stderr.write(
+      `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`
+    );
+    exitNow(1);
+  };
+  process.exit = (code?: string | number | null): never => {
+    const ended = new StepEndedRun(Number(code ?? process.exitCode ?? 0));
+    endStep?.(ended);
+    throw ended;
   };
   for (const signal of STOP_SIGNALS) process.on(signal, onSignal);
-  try {
-    return await work(() => stopped);
-  } finally {
-    for (const signal of STOP_SIGNALS) process.off(signal, onSignal);
-  }
+  process.on("uncaughtException", onUncaught);
+  process.on("unhandledRejection", onUncaught);
+  return {
+    stopped: () => stopped,
+    async during<T>(work: () => Promise<T>, atOnce: boolean): Promise<T> {
+      const ended = new Promise<never>((_, reject) => {
+        endStep = reject;
+      });
+      stopsAtOnce = atOnce;
+      try {
+        return await Promise.race([work(), ended]);
+      } finally {
+        endStep = undefined;
+        stopsAtOnce = false;
+      }
+    },
+    release() {
+      for (const signal of STOP_SIGNALS) process.off(signal, onSignal);
+      process.off("uncaughtException", onUncaught);
+      process.off("unhandledRejection", onUncaught);
+      if (exit !== undefined) Object.defineProperty(process, "exit", exit);
+    },
+  };
 }
 
 /** A failure's reason, in words. */
@@ -205,10 +253,14 @@ async function runStep(
   work: ApplyStep,
   at: PluginAddApplied["steps"][number],
   run: StepsRun,
-  stopped: () => boolean
+  guard: ApplyGuard
 ): Promise<Failure | undefined> {
+  const stopped = () => guard.stopped();
   try {
-    const done = await withExitAsFailure(() => work.run());
+    const done = await guard.during(
+      () => work.run(),
+      work.stopsAtOnce === true
+    );
     at.outcome = done.outcome;
     at.detail = done.detail ?? null;
     run.health = done.health ?? run.health;
@@ -226,7 +278,7 @@ async function runStep(
 /** Runs each step in order until one fails or the run is stopped. */
 async function runSteps(
   input: readonly ApplyStep[],
-  stopped: () => boolean
+  guard: ApplyGuard
 ): Promise<StepsRun> {
   const run: StepsRun = {
     steps: PLUGIN_ADD_APPLY_STEPS.filter(step =>
@@ -237,9 +289,9 @@ async function runSteps(
   for (const work of input) {
     const at = run.steps.find(each => each.step === work.step);
     if (at === undefined) continue;
-    run.failure = stopped()
+    run.failure = guard.stopped()
       ? failureOf(work.step, undefined, true)
-      : await runStep(work, at, run, stopped);
+      : await runStep(work, at, run, guard);
     if (run.failure !== undefined) return run;
   }
   return run;
@@ -252,45 +304,58 @@ async function runSteps(
  */
 export async function applyPlan(input: ApplyInput): Promise<ApplyOutcome> {
   const snapshot = await takeFileSnapshot(input.cwd, input.touches);
-  return listeningForStop(async stopped => {
-    const { steps, health, failure } = await runSteps(input.steps, stopped);
-    if (failure === undefined) {
-      return {
-        applied: {
-          status: "done",
-          steps,
-          failedStep: null,
-          reason: null,
-          packages: await input.installedPackages(),
-          health,
-          restored: [],
-          reinstalled: false,
-        },
-        exitCode: 0,
-      };
-    }
-    const restored = await snapshot.restore();
-    // After the restore, the lockfile says again what `node_modules` should
-    // hold; only an install that ran can have changed it.
-    const reinstall = await input.reinstall();
+  // Held until the way back is done: an exit a step set off (a cancelled
+  // prompt's timer) must not end the run while the files go back.
+  const guard = holdRun();
+  try {
+    return await finish(input, snapshot, await runSteps(input.steps, guard));
+  } finally {
+    guard.release();
+  }
+}
+
+/** The outcome of the steps: done, or the files put back and `node_modules` installed again. */
+async function finish(
+  input: ApplyInput,
+  snapshot: FileSnapshot,
+  { steps, health, failure }: StepsRun
+): Promise<ApplyOutcome> {
+  if (failure === undefined) {
     return {
       applied: {
-        status: failure.exitCode === STOPPED_EXIT ? "stopped" : "failed",
+        status: "done",
         steps,
-        failedStep: failure.step,
-        reason:
-          reinstall === "failed"
-            ? `${failure.reason} node_modules could not be installed again from the restored lockfile: run your package manager's install.`
-            : failure.reason,
-        packages: [],
+        failedStep: null,
+        reason: null,
+        packages: await input.installedPackages(),
         health,
-        restored,
-        reinstalled: reinstall === "ran",
+        restored: [],
+        reinstalled: false,
       },
-      exitCode: failure.exitCode,
-      error: failure.error,
+      exitCode: 0,
     };
-  });
+  }
+  const restored = await snapshot.restore();
+  // After the restore, the lockfile says again what `node_modules` should
+  // hold; only an install that ran can have changed it.
+  const reinstall = await input.reinstall();
+  return {
+    applied: {
+      status: failure.exitCode === STOPPED_EXIT ? "stopped" : "failed",
+      steps,
+      failedStep: failure.step,
+      reason:
+        reinstall === "failed"
+          ? `${failure.reason} node_modules could not be installed again from the restored lockfile: run your package manager's install.`
+          : failure.reason,
+      packages: [],
+      health,
+      restored,
+      reinstalled: reinstall === "ran",
+    },
+    exitCode: failure.exitCode,
+    error: failure.error,
+  };
 }
 
 /**
