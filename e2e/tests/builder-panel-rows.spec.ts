@@ -17,6 +17,7 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
+import { selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasBlock } from "./support/canvas-frame";
 import { test } from "./support/test";
@@ -114,7 +115,13 @@ async function select(
   inspector: Locator,
   name: BlockName
 ): Promise<void> {
-  await canvasBlock(page, BLOCKS[name].id).first().click();
+  // Near its top corner: an empty Section's middle holds its add prompt,
+  // which a click there opens instead of selecting the Section.
+  await canvasBlock(page, BLOCKS[name].id)
+    .first()
+    .click({ position: { x: 6, y: 6 } });
+  // That block, not whichever was selected before.
+  await expect.poll(() => selection(page)).toEqual([BLOCKS[name].id]);
   await expect(inspector.locator("[data-block-card]")).toBeVisible();
 }
 
