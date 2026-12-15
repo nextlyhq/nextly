@@ -1,17 +1,18 @@
 /**
- * The first header an author publishes takes the starter's place in the site
- * default, once, and the builder says so: "<Name> now shows on every page.",
- * "Pages that chose a different header keep theirs." and "Change in Header &
- * footer", which opens the Pages panel at its Header & footer sets. A second
- * header published later changes nothing and says nothing.
+ * The first header an author publishes takes the starter's place as the
+ * site's default header, once, and the builder says so: "<Name> now shows on
+ * every page.", "Pages that chose a different header keep theirs." and
+ * "Change in Header & footer", which opens the Pages panel. The site's default
+ * footer stays the starter's. A second header published later changes nothing
+ * and says nothing.
  *
  * It runs by itself, on a fresh database whose fill is still to come (every
  * other run spends the fill as it starts, `support/claim-first-fill`), so the
- * site default is the boot's own seed, holding the untouched starter. This
- * spec holds the site default's lock, and puts the starter back in Main when
- * it is done. The fill happens once per site, so no later publish in the run
- * fills Main again; and only someone's publish fills, so the playground's own
- * seeded header never does.
+ * site's default header and footer are the boot's own seed, the untouched
+ * starter ones. This spec holds the site default's lock, and puts the starter
+ * back as the site's default header when it is done. The fill happens once per
+ * site, so no later publish in the run fills the default again; and only
+ * someone's publish fills, so the playground's own seeded header never does.
  *
  * Its run's dev server is started for it alone, so nothing has compiled the
  * builder before it: a component used nowhere in particular, which fills
@@ -25,47 +26,27 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import {
+  component,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "./support/site-parts";
 import { fileAccount, test } from "./support/test";
 
 test.describe.configure({ mode: "serial", lock: [LOCK.siteDefaultLayout] });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 const FIRST = `Acme header ${STAMP}`;
 const SECOND = `Second header ${STAMP}`;
 const ANYWHERE = `Anywhere component ${STAMP}`;
 
-interface Choices {
-  items: {
-    id: string;
-    title: string;
-    regions: { area: string; componentId: string }[];
-  }[];
-  meta: { defaultLayout: string | null };
-}
-
-/** Main as the boot seeded it, read before this spec changed anything. */
-let seeded: { id: string; areas: Record<string, string> } | undefined;
-
-async function choices(api: APIRequestContext): Promise<Choices> {
-  const answer = await api.get(`${PLUGIN}/layouts/choices`);
-  expect(answer.ok(), `choices: ${answer.status()}`).toBe(true);
-  return (await answer.json()) as Choices;
-}
-
-/** The default set's areas, as `{ area: componentId }`. */
-async function defaultAreas(
-  api: APIRequestContext
-): Promise<{ id: string; areas: Record<string, string> }> {
-  const { items, meta } = await choices(api);
-  const set = items.find(item => item.id === meta.defaultLayout);
-  if (set === undefined) throw new Error("no default set");
-  return {
-    id: set.id,
-    areas: Object.fromEntries(set.regions.map(r => [r.area, r.componentId])),
-  };
-}
+/**
+ * The site's default header and footer as the boot seeded them, read before
+ * this spec changed anything.
+ */
+let seeded: SiteParts | undefined;
 
 /**
  * A draft component holding one heading, used as the header when `area` says
@@ -170,36 +151,27 @@ test.afterAll(async ({ browser }) => {
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    // The starter back in Main, as the boot seeded it.
-    const restored = await page.request.patch(
-      `${API}/collections/layouts/entries/${seeded.id}`,
-      {
-        data: {
-          areas: Object.entries(seeded.areas).map(([area, component]) => ({
-            area,
-            component,
-          })),
-          status: "published",
-          _overwrite: true,
-        },
-      }
-    );
-    expect(
-      restored.ok(),
-      `restoring Main: ${restored.status()} ${await restored.text()}`
-    ).toBe(true);
+    // The starter back as the site's default, as the boot seeded it.
+    await setSiteParts(page, seeded);
   } finally {
     await page.close();
   }
 });
 
-test("the first header published in the builder takes the starter's place in Main, and says so", async ({
+test("the first header published in the builder takes the starter's place as the site's default header, and says so", async ({
   page,
 }) => {
   await gotoAdmin(page, "/");
-  seeded = await defaultAreas(page.request);
-  const starterHeader = seeded.areas.header;
-  expect(starterHeader, "Main holds the starter header").toBeTruthy();
+  seeded = await readSiteParts(page.request);
+  const starterHeader =
+    seeded.header?.kind === "component" ? seeded.header.id : undefined;
+  expect(
+    starterHeader,
+    "the site's default header is the starter"
+  ).toBeTruthy();
+  expect(seeded.footer?.kind, "the site's default footer is the starter").toBe(
+    "component"
+  );
 
   const first = await draftComponent(page.request, FIRST, "header");
   await publishInBuilder(page, first);
@@ -214,32 +186,31 @@ test("the first header published in the builder takes the starter's place in Mai
   const link = toast.getByRole("button", { name: "Change in Header & footer" });
   await expect(link).toBeVisible();
 
-  const after = await defaultAreas(page.request);
-  expect(after.id).toBe(seeded.id);
-  expect(after.areas).toEqual({ ...seeded.areas, header: first });
+  // The header filled; the footer, which no publish filled, is the starter's.
+  expect(await readSiteParts(page.request)).toEqual({
+    header: component(first),
+    footer: seeded.footer,
+  });
   // The starter stays in Components, published.
   expect(await statusOf(page.request, starterHeader ?? "")).toBe("published");
 
-  // In the builder, the link opens the Pages panel at its sets.
+  // In the builder, the link opens the Pages panel.
   await link.click();
   await expect(
     page
       .getByRole("navigation", { name: "Editor panels" })
       .getByRole("button", { name: "Pages" })
   ).toHaveAttribute("aria-pressed", "true");
-  await expect(
-    page.getByRole("list", { name: "Headers & footers" })
-  ).toBeVisible();
 });
 
 test("a second header published later changes nothing and says nothing", async ({
   page,
 }) => {
   await gotoAdmin(page, "/");
-  const before = await defaultAreas(page.request);
+  const before = await readSiteParts(page.request);
   const second = await draftComponent(page.request, SECOND, "header");
   await publishInBuilder(page, second);
   // Asked and answered: nothing was waiting, so nothing is said.
   await expect(page.getByText(/now shows on every page\./)).toBeHidden();
-  expect(await defaultAreas(page.request)).toEqual(before);
+  expect(await readSiteParts(page.request)).toEqual(before);
 });

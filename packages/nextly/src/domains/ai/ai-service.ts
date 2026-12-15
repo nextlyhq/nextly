@@ -14,10 +14,33 @@
  */
 import { z } from "zod";
 
+import {
+  type AuthenticatedScope,
+  keyAuthorityLapsesAtWallClock,
+} from "../../auth/authenticated-scope";
 import type { AuthContext } from "../../auth/middleware";
+import { accountIsActive } from "../../auth/session/session-standing";
+import { getService } from "../../di/service-access";
 import { NextlyError } from "../../errors/nextly-error";
+import {
+  createAITaskContext,
+  type AITaskRunDeclaration,
+  type AITaskSinglesSource,
+} from "../../plugins/ai-tasks/registry";
+import type {
+  AITaskClaims,
+  AITaskContentReader,
+  AITaskPerson,
+} from "../../plugins/ai-tasks/types";
+import { pluginRouteScope } from "../../plugins/routes/route-caller";
+import type { PluginCollectionService } from "../../plugins/service-opts";
+import { consoleLogger } from "../../shared/types";
+import type { AuthUserId } from "../../types/auth";
+import type { ApiKeyStanding } from "../auth/services/api-key-service";
+import { detachedSnapshot } from "../widgets/detached-snapshot";
 
 import {
+  AI_FIELDS_LEFT_OUT_MAX,
   AI_MODEL_ROLES,
   AI_LOCK_OFF,
   AI_LOCK_VARIABLE,
@@ -29,6 +52,7 @@ import {
   type AIProvider,
   type AIProviderRunRequest,
   type AIProviderStream,
+  type AIRunContentReader,
   type AIRunResult,
   type AIRunTarget,
   type AIRunUsage,
@@ -50,6 +74,11 @@ export interface AIServiceDeps {
   provider(): AIProvider | undefined;
   /** Whether the site's environment turns AI off. */
   turnedOff(): boolean;
+  /**
+   * The plugins the boot kept quiet while AI is turned off, by name, as it
+   * recorded them: read, never judged again here.
+   */
+  quietPlugins(): readonly string[];
   /** The registered tasks. */
   tasks(): readonly AITaskRef[];
   /** Whether the caller holds one permission, judged on the grant alone. */
@@ -88,17 +117,165 @@ export interface AIServiceDeps {
   emit(event: AIUsageEvent): Promise<void>;
   now(): Date;
   /**
-   * The shapes a registered task declares, read to check a run at this
-   * boundary: its input before the provider is asked, the provider's output
-   * before it is handed back. Undefined for a task with no declaration.
+   * A registered task's declaration, read once per run: its shapes check the
+   * run at this boundary (its input before the provider is asked, the
+   * provider's output before it is handed back), and the provider is handed
+   * the description of it the start made. Undefined for a task with no
+   * declaration.
    */
-  declaration?(task: AITaskRef): AITaskShapes | undefined;
+  declaration?(task: AITaskRef): AITaskRunDeclaration | undefined;
+  /**
+   * What a run's reader reads through, asked once per run. Absent where
+   * nothing can read, and the run's request then carries no reader.
+   */
+  contentSources?(): AIRunContentSources;
+  /**
+   * Where a run asks again whether its caller still stands, before each read
+   * and each model call. Absent, the process's own: the key service and the
+   * account standing sessions read, which is what a run must ask; a test
+   * hands its own.
+   */
+  callerStanding?: AICallerStanding;
 }
 
-/** The input and output shapes a task declares, as zod schemas. */
-export interface AITaskShapes {
-  input: z.ZodType;
-  output: z.ZodType;
+/**
+ * @experimental Where a run asks again whether the caller it captured still
+ * stands: the answers authentication would give the same caller now.
+ */
+export interface AICallerStanding {
+  /** The key's standing now, by its id, as authentication would judge it. */
+  keyStanding(keyId: string): Promise<ApiKeyStanding>;
+  /** Whether the person's account is active, read as sessions read it. */
+  accountIsActive(userId: string): Promise<boolean>;
+}
+
+/**
+ * The process's own answers: the key service's lookup by id, which judges a
+ * key as authentication does, and the account-standing cache sessions and
+ * keys are judged through, so a run's caller is cached no longer than a
+ * request's would be. A process with no services registered fails the
+ * lookup, and the run is refused.
+ */
+const LIVE_CALLER_STANDING: AICallerStanding = {
+  keyStanding: keyId => getService("apiKeyService").keyStandingById(keyId),
+  accountIsActive,
+};
+
+/**
+ * Why a captured caller no longer stands, for the run's record. The caller is
+ * told none of it: every cause is answered alike.
+ */
+type AICallerRefusal =
+  | "key-revoked"
+  | "key-expired"
+  | "key-changed"
+  | "account-inactive"
+  | "standing-unreadable";
+
+/** A key's refusal by authentication, as a run records it. */
+const KEY_REFUSAL: Readonly<
+  Record<Exclude<ApiKeyStanding["verdict"], "active">, AICallerRefusal>
+> = {
+  revoked: "key-revoked",
+  // A key whose row is gone (its creator's account deleted with it) stands
+  // no more than a revoked one.
+  unknown: "key-revoked",
+  expired: "key-expired",
+  "creator-inactive": "account-inactive",
+};
+
+/** The same values, each counted once, in any order. */
+function sameSet(left: readonly string[], right: readonly string[]): boolean {
+  const a = [...new Set(left)].sort();
+  const b = [...new Set(right)].sort();
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
+/** A grant's identity: its slug with the action and resource it grants. */
+const grantIdentity = (grant: {
+  slug: string;
+  action: string;
+  resource: string;
+}): string => JSON.stringify([grant.slug, grant.action, grant.resource]);
+
+/**
+ * Whether the key acts now with exactly the authority the caller captured:
+ * the same creator, the same roles and the same grants. Any difference,
+ * narrower or wider, is a change, since the run would otherwise go on with
+ * an authority the key no longer has, or one it never had when the caller
+ * was captured. A caller captured with slugs alone is compared on the slugs.
+ */
+function keyUnchanged(
+  caller: AuthContext,
+  now: Extract<ApiKeyStanding, { verdict: "active" }>
+): boolean {
+  if (now.userId !== caller.userId) return false;
+  if (!sameSet(caller.roles, now.roles)) return false;
+  return caller.grants === undefined
+    ? sameSet(
+        caller.permissions,
+        now.grants.map(grant => grant.slug)
+      )
+    : sameSet(caller.grants.map(grantIdentity), now.grants.map(grantIdentity));
+}
+
+/** Why `caller` no longer stands, or undefined while they do. */
+async function whyCallerFell(
+  caller: AuthContext,
+  standing: AICallerStanding
+): Promise<AICallerRefusal | undefined> {
+  if (caller.authMethod !== "api-key") {
+    return (await standing.accountIsActive(caller.userId))
+      ? undefined
+      : "account-inactive";
+  }
+  // A key caller that names no key (a Direct API scope, which carries no
+  // id) can't be looked up, and an authority nobody can ask about is not
+  // carried on.
+  if (caller.apiKeyId === undefined) return "standing-unreadable";
+  const now = await standing.keyStanding(caller.apiKeyId);
+  if (now.verdict !== "active") return KEY_REFUSAL[now.verdict];
+  return keyUnchanged(caller, now) ? undefined : "key-changed";
+}
+
+/**
+ * Ask again whether a run's captured caller stands as authentication would
+ * judge them now, and refuse when they don't or when it can't be told.
+ *
+ * Refused with authentication's own answer, the same whatever the cause, so
+ * the caller (and a provider passing the refusal on) learns nothing of a key,
+ * a person or why; the cause, the person and the key go in the log context,
+ * for the run's record.
+ */
+async function recheckCaller(
+  caller: AuthContext,
+  standing: AICallerStanding
+): Promise<void> {
+  let cause: AICallerRefusal | undefined;
+  try {
+    cause = await whyCallerFell(caller, standing);
+  } catch {
+    cause = "standing-unreadable";
+  }
+  if (cause === undefined) return;
+  throw NextlyError.authRequired({
+    logContext: {
+      reason: "ai-run-caller-no-longer-stands",
+      cause,
+      userId: caller.userId,
+      ...(caller.apiKeyId === undefined ? {} : { apiKeyId: caller.apiKeyId }),
+    },
+  });
+}
+
+/**
+ * What a run's reader reads through: the collection service a plugin is
+ * handed, and the Singles service, so a run's reads are judged by the gate
+ * every plugin read is.
+ */
+export interface AIRunContentSources {
+  content: PluginCollectionService;
+  singles: AITaskSinglesSource;
 }
 
 /** A task named by its owner and name. */
@@ -149,6 +326,15 @@ export interface AIService {
   embed(caller: AICaller, args: AIEmbedArgs): Promise<AIEmbedOutput>;
   /** Refuse a caller who may not start, cancel or resume a bulk job. */
   checkBulkJob(caller: AICaller): Promise<void>;
+  /**
+   * @experimental Refuse a caller who doesn't stand as authentication would
+   * judge them now: the check a run's reads and `recheckCaller` ask. For a
+   * key caller, its key by its id must be active, made by the same person,
+   * and act with exactly the roles and grants the caller carries. Asked
+   * where a caller is put together rather than authenticated, as the Direct
+   * API's from a key scope and the key's id, before a run is made as them.
+   */
+  confirmCaller(caller: AuthContext): Promise<void>;
 }
 
 const NO_USAGE: AIRunUsage = {
@@ -174,7 +360,7 @@ function notConfiguredError(reason: AINotConfiguredReason): NextlyError {
     publicMessage:
       reason === "turned-off"
         ? `AI is turned off for this site, by ${AI_LOCK_VARIABLE}=${AI_LOCK_OFF} where it is deployed or ai: "${AI_LOCK_OFF}" in its Nextly config. Nothing in the admin turns it back on; AI's settings are kept.`
-        : "AI isn't set up on this site. Add @nextlyhq/ai to the plugins in your Nextly config.",
+        : "AI isn't set up on this site. Add @nextlyhq/plugin-ai to the plugins in your Nextly config.",
     logContext: { reason: `ai-${reason}` },
   });
 }
@@ -192,12 +378,40 @@ function noModelError(task: AITaskRef): NextlyError {
  * and never negative, and the cost is whole millionths of a dollar, so one
  * faulty answer cannot corrupt what listeners sum.
  */
-const usageSchema = z.object({
-  model: z.string().max(200).nullable(),
-  tokensIn: z.number().int().nonnegative(),
-  tokensOut: z.number().int().nonnegative(),
-  estimatedCostMicroUsd: z.number().int().nonnegative().nullable(),
-});
+const usageSchema = z
+  .object({
+    model: z.string().max(200).nullable(),
+    tokensIn: z.number().int().nonnegative(),
+    tokensOut: z.number().int().nonnegative(),
+    estimatedCostMicroUsd: z.number().int().nonnegative().nullable(),
+    // A count alone: an object keeps only the keys it declares, so field
+    // names or values a provider reports beside it never reach a listener.
+    // Unlike the tokens and the cost, a bad count is dropped rather than
+    // failing the run: it is a note about the request, and refusing it would
+    // lose what the run was paid for. Logged without the value, which might
+    // be the very names it must not carry.
+    fieldsLeftOut: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(AI_FIELDS_LEFT_OUT_MAX)
+      // -0 passes the checks above; listeners summing or comparing counts
+      // should see a plain 0.
+      .transform(count => (count === 0 ? 0 : count))
+      .optional()
+      .catch(() => {
+        consoleLogger.warn(
+          "An AI provider reported a count of fields left out that isn't a whole number in range; it was dropped.",
+          { reason: "ai-usage-fields-left-out-unreadable" }
+        );
+        return undefined;
+      }),
+  })
+  // A dropped count leaves no `fieldsLeftOut: undefined` behind, so the
+  // usage and its event read the same as when none was reported.
+  .transform(({ fieldsLeftOut, ...usage }) =>
+    fieldsLeftOut === undefined ? usage : { ...usage, fieldsLeftOut }
+  );
 
 /** The provider's status: for each role it names, whether it has a model. */
 const providerStatusSchema = z.object({
@@ -269,14 +483,18 @@ function readAnswer<T>(schema: z.ZodType<T>, answer: unknown): T {
  * A provider's answer read with a task's own output shape, which a plugin
  * wrote and may refine or transform asynchronously: parsed on zod's async
  * path, which also runs a synchronous shape.
+ *
+ * Handed back inside a wrapper: an answer a loose shape lets a `then`
+ * through on would otherwise be taken for a promise when this one settles,
+ * and its `then` called.
  */
 async function readTaskAnswer(
   shape: z.ZodType,
   answer: unknown
-): Promise<unknown> {
+): Promise<{ value: unknown }> {
   const parsed = await shape.safeParseAsync(answer);
   if (!parsed.success) throw unreadableAnswer(parsed.error.issues);
-  return parsed.data;
+  return { value: parsed.data };
 }
 
 /**
@@ -330,37 +548,300 @@ function fixedArgs(args: AIRunArgs): AIRunArgs {
 }
 
 /**
- * An admitted run: its provider, its task, the task's declared shapes (read
- * once, so the answer is checked against the shapes the input was), and the
- * input the provider is handed, parsed by the task's input shape when it
- * declares one.
+ * An admitted run: its provider, its task, the task's declaration (read once,
+ * so the answer is checked against the shapes the input was, and the
+ * provider is told of the same task), and the input the provider is handed,
+ * parsed by the task's input shape when it declares one.
  */
 interface AdmittedTask {
   provider: AIProvider;
   task: AITaskRef;
-  shapes: AITaskShapes | undefined;
+  shapes: AITaskRunDeclaration | undefined;
   input: unknown;
+}
+
+/**
+ * The caller a run reads as, taken once, when the run is asked for: the
+ * person, the API key's own scope when the run came on one, and the claims
+ * their token carried. Taken from the caller the run was handed, never from
+ * a request around it, so a run with no request (a job, a retry) that is
+ * handed the caller captured when it was first asked for reads as that
+ * caller, and no wider; and a copy, so the caller object changed while the
+ * run is admitted changes nothing it reads.
+ */
+interface AskedCaller {
+  person: AITaskPerson;
+  scope: AuthenticatedScope | null;
+  claims: AITaskClaims;
+  /** The capture itself, which the run asks again about before each read. */
+  captured: AuthContext;
+}
+
+/**
+ * @experimental The caller as a run captures it, and as a job keeps it to run
+ * later as them: a copy, its grants copied and frozen one by one, its claims
+ * deep-copied and frozen, and a key's super-admin authority bound by the
+ * wall-clock time it lapses at, worked out once, here
+ * (`keyHoldsSuperAdminUntil`). A standing's stamp is this process's clock,
+ * which means nothing in another, so a caller kept and replayed later, after
+ * a restart included, never holds the authority past that time; within this
+ * process the stamp still bounds it too, whatever the wall clock is set to.
+ * A key caller with no stamp, as a Direct API call's has none, holds none.
+ *
+ * A replay reads with what was captured: the key's grants as they were, and
+ * the person by their id. Before each of its reads and model calls the run
+ * asks again whether that caller still stands (the key by its id: not
+ * revoked, expired or changed; the account active), and is refused once
+ * they don't.
+ */
+export function captureAICaller(caller: AuthContext): AuthContext {
+  const {
+    keyHoldsSuperAdmin: held,
+    keyHoldsSuperAdminUntil: _until,
+    ...rest
+  } = caller;
+  const lapses = keyAuthorityLapsesAtWallClock(caller);
+  return {
+    ...rest,
+    permissions: [...caller.permissions],
+    roles: [...caller.roles],
+    ...(caller.grants === undefined
+      ? {}
+      : {
+          grants: caller.grants.map(grant =>
+            Object.freeze({
+              slug: grant.slug,
+              action: grant.action,
+              resource: grant.resource,
+            })
+          ),
+        }),
+    // A deep, frozen copy, so claims changed after the capture change
+    // nothing it holds.
+    ...(caller.claims === undefined
+      ? {}
+      : {
+          claims: detachedSnapshot(caller.claims, () => {
+            // A token's claims are JSON, so this cannot fail; were it to, the
+            // run is refused rather than read without them.
+            throw NextlyError.internal({
+              logContext: { reason: "ai-run-claims-uncopyable" },
+            });
+          }),
+        }),
+    // Said only where authentication said it, yes or no, as a scope reads it.
+    ...(held === undefined ? {} : { keyHoldsSuperAdmin: lapses !== undefined }),
+    ...(lapses === undefined ? {} : { keyHoldsSuperAdminUntil: lapses }),
+  };
+}
+
+/** The caller `caller` reads as, or null for trusted code, which reads nothing. */
+function askedCaller(given: AICaller): AskedCaller | null {
+  if (given === null) return null;
+  const caller = captureAICaller(given);
+  return {
+    // The identity as a plugin route hands its person on.
+    person: {
+      id: caller.userId as AuthUserId,
+      email: caller.userEmail ?? "",
+      name: caller.userName ?? null,
+    },
+    // The scope a plugin route judges the same caller with: the key's own
+    // grants and roles, never its owner's; none for a session.
+    scope: pluginRouteScope(caller) ?? null,
+    // Already a frozen copy, made by the capture.
+    claims: caller.claims ?? null,
+    captured: caller,
+  };
+}
+
+/**
+ * Whether a run is still going. Its reader and its answer check work only
+ * while it is, so a provider that keeps them can do nothing with them once
+ * the run has ended, however it ended.
+ */
+interface RunLease {
+  open: boolean;
+  /** What closes it after its longest life, where it has one. */
+  limit?: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * @experimental The longest a run's reader and answer check stay open, a
+ * run's or a stream's: a stream nobody reads to its end or stops never
+ * ends, nor does a run whose provider never answers, and neither's reader
+ * may outlive it for good.
+ */
+export const AI_RUN_READER_MAX_MS = 10 * 60_000;
+
+/** A run's lease, closed when it ends or after its longest life, if sooner. */
+function openLease(): RunLease {
+  const lease: RunLease = { open: true };
+  lease.limit = setTimeout(() => closeLease(lease), AI_RUN_READER_MAX_MS);
+  // A lease left to time out must not keep the process running.
+  lease.limit.unref?.();
+  return lease;
+}
+
+/** End a run's lease: its reader and its answer check refuse from now on. */
+function closeLease(lease: RunLease): void {
+  lease.open = false;
+  if (lease.limit !== undefined) clearTimeout(lease.limit);
+}
+
+/**
+ * The answers a run's provider checked, each beside a copy of what the check
+ * made of it, so an answer the provider returns after checking it is not
+ * parsed a second time: a shape's refinements and transforms run once. Kept
+ * by the answer the provider handed the check (the very object, or the same
+ * value) and by the result it was handed back, when that is an object, so
+ * either one returned is found. A copy, so nothing the provider does to the
+ * answer or the result afterwards changes what core hands back.
+ */
+type CheckedAnswers = Map<unknown, { value: unknown }>;
+
+/**
+ * Core's check of one answer for the provider: a copy of the answer taken
+ * before anything is awaited is what is parsed, so a provider changing the
+ * answer while the check runs changes nothing it checks or keeps. A good
+ * answer is kept; one refused, or one that can't be copied, is no longer
+ * kept, so the end check parses it again.
+ */
+async function checkForProvider(
+  shapes: AITaskRunDeclaration,
+  checked: CheckedAnswers,
+  answer: unknown
+): Promise<{ value: unknown }> {
+  let copy: { answer: unknown } | undefined;
+  try {
+    copy = { answer: structuredClone(answer) };
+  } catch {
+    copy = undefined;
+  }
+  // Forgotten before the check: a second check of a changed answer must not
+  // leave the first one's result to be taken for it.
+  checked.delete(answer);
+  const result = await checkedOutput(shapes, copy?.answer ?? answer);
+  if (copy !== undefined) {
+    try {
+      const kept = { value: structuredClone(result.value) };
+      checked.set(answer, kept);
+      if (typeof result.value === "object" && result.value !== null) {
+        checked.set(result.value, kept);
+      }
+    } catch {
+      // Not kept: the end check parses this answer again.
+    }
+  }
+  // The wrapper itself, never its value: a parsed answer with a `then` must
+  // not be taken for a promise when this one settles.
+  return result;
+}
+
+/** `work`, while the run is going; refused, before any work, once it has ended. */
+async function whileRunning<T>(
+  lease: RunLease,
+  work: () => Promise<T>
+): Promise<T> {
+  stillRunning(lease);
+  return work();
+}
+
+/** Refuse once the run has ended. */
+function stillRunning(lease: RunLease): void {
+  if (!lease.open) {
+    throw NextlyError.forbidden({ logContext: { reason: "ai-run-ended" } });
+  }
+}
+
+/**
+ * The task's own output shape checking an answer: the one check, which core
+ * runs on a run's output once the provider returns and the provider runs
+ * through `checkAnswer` before it writes or keeps one. No check for a task
+ * core holds no declaration for.
+ */
+function checkedOutput(
+  shapes: AITaskRunDeclaration | undefined,
+  output: unknown
+): Promise<{ value: unknown }> {
+  return shapes === undefined
+    ? Promise.resolve({ value: output })
+    : readTaskAnswer(shapes.output, output);
 }
 
 /**
  * What the provider is handed for one admitted task run. The input is the
  * admitted one, not the caller's: what the task's shape strips, defaults or
  * transforms is what the provider sees. The task is a copy, so a provider
- * that changes it changes nothing the next run or the status reads.
+ * that changes it changes nothing the next run or the status reads. The
+ * declaration is this task's alone, described and frozen when it was registered.
+ *
+ * The reader reads as the caller the run was asked for, and with the answer
+ * check and the caller's recheck works only while `lease` is open. The
+ * recheck is the one each read asks first, handed to the provider to ask
+ * before each model call; for trusted server code it asks nothing. The check is bound here to the
+ * shapes the run was admitted with, which the registry holds: it takes the
+ * answer alone, so nothing the provider passes or changes on the request
+ * alters which shape it checks with.
  */
 function providerRequest(
-  caller: AICaller,
   args: AIRunArgs,
-  admitted: AdmittedTask
+  admitted: AdmittedTask,
+  run: {
+    asked: AskedCaller | null;
+    reader: RunReader;
+    recheck: (caller: AuthContext) => Promise<void>;
+    lease: RunLease;
+    checked: CheckedAnswers;
+  },
+  kind: "run" | "stream"
 ): AIProviderRunRequest {
+  const { asked, reader, recheck, lease, checked } = run;
+  // The lease is asked again once the caller has been: the run may have
+  // ended while the recheck waited, and what follows it (a read) must not
+  // start then.
+  const recheckAsked = async (): Promise<void> => {
+    await whileRunning(lease, () =>
+      asked === null ? Promise.resolve() : recheck(asked.captured)
+    );
+    stillRunning(lease);
+  };
+  const content =
+    asked === null ? undefined : reader(asked, recheckAsked, lease);
+  const { shapes } = admitted;
   return {
     task: { ...admitted.task },
     input: admitted.input,
     target: args.target ?? null,
-    personId: caller?.userId ?? null,
+    personId: asked === null ? null : String(asked.person.id),
     agent: args.agent ?? null,
+    ...(shapes === undefined
+      ? {}
+      : { declaration: shapes.providerDeclaration }),
+    ...(content === undefined ? {} : { content }),
+    recheckCaller: recheckAsked,
+    // A stream's text is not checked against the output shape, so it has no
+    // answer to check.
+    ...(shapes === undefined || kind === "stream"
+      ? {}
+      : {
+          checkAnswer: (output: unknown) =>
+            whileRunning(lease, () =>
+              checkForProvider(shapes, checked, output)
+            ),
+        }),
   };
 }
+
+/**
+ * A run's reader for `asked`, asking `recheckCaller` before each read, while
+ * `lease` is open, or none where nothing reads.
+ */
+type RunReader = (
+  asked: AskedCaller,
+  recheckCaller: () => Promise<void>,
+  lease: RunLease
+) => AIRunContentReader | undefined;
 
 /**
  * How long a stopped or broken stream's usage is waited for. The provider
@@ -383,6 +864,42 @@ async function usageWithin(usage: Promise<AIRunUsage>): Promise<AIRunUsage> {
 }
 
 export function createAIService(deps: AIServiceDeps): AIService {
+  const standing = deps.callerStanding ?? LIVE_CALLER_STANDING;
+  /** Ask again whether a run's captured caller stands. */
+  const recheck = (caller: AuthContext): Promise<void> =>
+    recheckCaller(caller, standing);
+
+  /**
+   * A run's reader: the task reader made as the caller the run was asked for
+   * (`createAITaskContext`), each read refused once the run has ended.
+   */
+  const runReader: RunReader = (asked, recheck, lease) => {
+    const sources = deps.contentSources?.();
+    if (sources === undefined) return undefined;
+    const { person, scope, claims } = asked;
+    const { content } = createAITaskContext({
+      ...sources,
+      person,
+      scope,
+      claims,
+      recheckCaller: recheck,
+    });
+    const reader: AITaskContentReader = {
+      listEntries: (collection, options) =>
+        whileRunning(lease, () => content.listEntries(collection, options)),
+      findEntryById: (collection, id) =>
+        whileRunning(lease, () => content.findEntryById(collection, id)),
+      count: (collection, options) =>
+        whileRunning(lease, () => content.count(collection, options)),
+      findSingle: (slug, options) =>
+        whileRunning(lease, () => content.findSingle(slug, options)),
+    };
+    // The task reader's own type, held by the compiler to what the contract
+    // tells a provider it is handed.
+    const forProvider: AIRunContentReader = Object.freeze(reader);
+    return forProvider;
+  };
+
   /** Why AI is not configured, or undefined when it is. */
   function notConfigured(): AINotConfiguredReason | undefined {
     if (deps.turnedOff()) return "turned-off";
@@ -525,7 +1042,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
   /** A run's input parsed by its task's input shape, or refused. */
   async function parsedInput(
     task: AITaskRef,
-    shapes: AITaskShapes,
+    shapes: AITaskRunDeclaration,
     given: unknown
   ): Promise<unknown> {
     const parsed = await shapes.input.safeParseAsync(given);
@@ -630,7 +1147,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
   function streamed(
     caller: AICaller,
     args: AIRunArgs,
-    stream: AIProviderStream
+    stream: AIProviderStream,
+    lease: RunLease
   ): AsyncIterable<string> {
     const source = stream.text[Symbol.asyncIterator]();
     // Handled from the moment the stream is accepted: a usage that fails
@@ -668,6 +1186,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
       used: () => AIRunUsage | Promise<AIRunUsage>
     ) => {
       if (ending === undefined) {
+        // The run has ended, however it ended: its reader reads no more.
+        closeLease(lease);
         ending = (async () => {
           await emitEnd(
             "stream",
@@ -808,6 +1328,12 @@ export function createAIService(deps: AIServiceDeps): AIService {
       return {
         configured: reason === undefined,
         ...(reason === undefined ? {} : { reason }),
+        // Only while AI is turned off: the plugins kept quiet for it, so the
+        // admin can leave their kept but unenforced permissions off the
+        // roles screen. Absent otherwise, as no plugin is quiet for AI then.
+        ...(reason === "turned-off"
+          ? { quietPlugins: [...deps.quietPlugins()] }
+          : {}),
         roles,
         permissions,
         tasks,
@@ -816,39 +1342,75 @@ export function createAIService(deps: AIServiceDeps): AIService {
 
     run(caller, given) {
       const args = fixedArgs(given);
+      const lease = openLease();
+      const checked: CheckedAnswers = new Map();
+      let asked: AskedCaller | null = null;
       return withUsageEvent(
         "run",
         caller,
         args.task,
         args.agent,
-        admission => admitTask(caller, args, admission),
+        async admission => {
+          // Before anything is awaited: the caller as the run was asked for.
+          asked = askedCaller(caller);
+          const admitted = await admitTask(caller, args, admission);
+          // Core asks again itself, once, before the provider is asked, so a
+          // caller who no longer stands reaches no provider whatever the
+          // provider does with `recheckCaller`.
+          if (asked !== null) await recheck(asked.captured);
+          return admitted;
+        },
         async (admitted, spent) => {
-          const outcome = readAnswer(
-            runOutcomeSchema,
-            await admitted.provider.run(providerRequest(caller, args, admitted))
-          );
-          // Read, so its usage is known: told even if the answer is refused.
-          spent(outcome.usage);
-          // The provider's output, checked against the task's own output
-          // shape: an answer that doesn't match is one core can't read, and
-          // the run ends as failed rather than handing it back.
-          const { shapes } = admitted;
-          if (shapes === undefined) return outcome;
-          return {
-            ...outcome,
-            output: await readTaskAnswer(shapes.output, outcome.output),
-          };
+          try {
+            const outcome = readAnswer(
+              runOutcomeSchema,
+              await admitted.provider.run(
+                providerRequest(
+                  args,
+                  admitted,
+                  { asked, reader: runReader, recheck, lease, checked },
+                  "run"
+                )
+              )
+            );
+            // Read, so its usage is known: told even if the answer is refused.
+            spent(outcome.usage);
+            // The provider's output, checked against the task's own output
+            // shape by the check the provider was handed: an answer that
+            // doesn't match is one core can't read, and the run ends as
+            // failed rather than handing it back.
+            // An answer the provider already checked is not parsed again:
+            // the result of that check, as it was made, is the output.
+            const reused = checked.get(outcome.output);
+            const { value } =
+              reused ?? (await checkedOutput(admitted.shapes, outcome.output));
+            return { ...outcome, output: value };
+          } finally {
+            // Ended, however it ended: its reader and its check refuse now,
+            // and nothing it checked is kept.
+            closeLease(lease);
+            checked.clear();
+          }
         }
       );
     },
 
     async stream(caller, given) {
       const args = fixedArgs(given);
+      // A stream nobody reads to its end or stops never ends, so its reader
+      // is closed after its longest life whatever happens to the stream.
+      const lease = openLease();
       const admission: Admission = { providerFailed: false };
       let admitted: AdmittedTask;
+      let asked: AskedCaller | null;
       try {
+        // Before anything is awaited: the caller as the run was asked for.
+        asked = askedCaller(caller);
         admitted = await admitTask(caller, args, admission);
+        // Once by core before the provider is asked, as for a run.
+        if (asked !== null) await recheck(asked.captured);
       } catch (error) {
+        closeLease(lease);
         await emitEnd(
           "stream",
           caller,
@@ -865,11 +1427,23 @@ export function createAIService(deps: AIServiceDeps): AIService {
         // the run as failed rather than throwing with no event.
         const stream = readStream(
           await admitted.provider.stream(
-            providerRequest(caller, args, admitted)
+            providerRequest(
+              args,
+              admitted,
+              {
+                asked,
+                reader: runReader,
+                recheck,
+                lease,
+                checked: new Map(),
+              },
+              "stream"
+            )
           )
         );
-        return streamed(caller, args, stream);
+        return streamed(caller, args, stream, lease);
       } catch (error) {
+        closeLease(lease);
         await emitEnd(
           "stream",
           caller,
@@ -898,6 +1472,9 @@ export function createAIService(deps: AIServiceDeps): AIService {
               logContext: { reason: "ai-no-model-for-role", role: "embedding" },
             });
           }
+          // Text goes to a model for this caller, so they are asked again
+          // first, as a run's are; trusted code names none.
+          if (caller !== null) await recheck(captureAICaller(caller));
           return provider;
         },
         async provider => {
@@ -924,6 +1501,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
         }
       );
     },
+
+    confirmCaller: recheck,
 
     async checkBulkJob(caller) {
       const provider = requireProvider();

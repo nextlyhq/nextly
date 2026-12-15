@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 Editing a collection template says what an edit reaches. The Previewing strip over a collection template's canvas is now one bar, drawn in the warning amber the header-editing bar uses: "Editing the Post template · changes show on 40 posts · Previewing", then the post picker it kept, with "New post" and Shift+Alt+Down/Up. The count is exact, the posts that follow the template, and hovering or focusing it says how many have a design of their own. An entry's own design keeps its plain Previewing row.

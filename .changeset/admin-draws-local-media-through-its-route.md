@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/tsconfig": patch
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
-"@nextlyhq/mcp": patch
 ---
 
 The admin now draws local media through its own media route, `/admin/api/media/file/uploads/...`, instead of the public `/uploads/...` address. Its session is scoped to `/admin` and never reaches `/uploads`. So the media library, upload fields, rich-text images, user avatars and the other admin screens keep showing images on a site whose visitors may not read media. The route checks that the signed-in person may read the file's collection, and its answers are kept privately.

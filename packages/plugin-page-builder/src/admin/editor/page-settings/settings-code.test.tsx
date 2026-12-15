@@ -120,7 +120,7 @@ describe("the Code tab", () => {
     show({ head: "<meta name=a content=b>" });
     expect(
       screen.getByText(
-        "Code added to this page only. Site-wide code lives in Site settings."
+        "Code added to this page only. Site-wide code is in Settings › Code."
       )
     ).toBeTruthy();
     expect((head() as HTMLTextAreaElement).value).toBe(
@@ -208,7 +208,7 @@ describe("the Code tab's CSS box", () => {
     show(undefined, "h1 { color: teal; }");
     expect(
       screen.getByText(
-        "CSS for this page only. Site-wide CSS lives in Site settings."
+        "CSS for this page only. Site-wide CSS is in Settings › Code."
       )
     ).toBeTruthy();
     expect((cssBox() as HTMLTextAreaElement).value).toBe("h1 { color: teal; }");

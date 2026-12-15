@@ -33,6 +33,7 @@ import {
   activePostgresSchema,
   DEFAULT_POSTGRES_SCHEMA,
 } from "../../domains/schema/services/postgres-schema";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import type { DatabaseTarget } from "../database-target";
 import { databaseTarget, databaseText } from "../database-target";
 import { localOwnerSettingsUnreadable } from "../errors/areas/local-owner";
@@ -86,15 +87,17 @@ export function databaseIn(
   } catch {
     // A folder that cannot be resolved (removed under the run) is read as given.
   }
+  // The URL a command connects with, as the run's line names its database.
+  const url = schemaDatabaseUrl(process.env)?.url;
   const target = databaseTarget({
-    url: process.env.DATABASE_URL,
+    url,
     dialect: process.env.DB_DIALECT,
     env: process.env,
     folder: real,
   });
   return {
     ...target,
-    identity: databaseIdentity(target, process.env.DATABASE_URL, real),
+    identity: databaseIdentity(target, url, real),
   };
 }
 

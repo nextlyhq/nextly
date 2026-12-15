@@ -2,8 +2,8 @@
  * The command line's runner refuses, before it reads anything, a run it can't take: the project's
  * configuration is never loaded and no database is opened.
  *
- * - `--site` on a command whose operation runs through the site's command door: this version
- *   can't reach it, exit 1;
+ * - `--site` on a command whose operation runs through the site's command door: the run goes to
+ *   that saved site, reading no database here; one the project does not save, exit 2;
  * - a database not on this machine, outside a deploy pipeline: refused naming `--site`, exit 2;
  *   in a deploy pipeline, an operation not on the deploy door is refused naming its doors, exit 2,
  *   and one on it can't be reached yet, exit 1;
@@ -53,11 +53,17 @@ vi.mock("../../cli/utils/config-loader", async importOriginal => ({
   },
 }));
 
+// Both ways the runner opens a database count: a run that changes nothing (a read, a dry run)
+// opens it read-only, any other run as every command does.
 vi.mock("../../cli/utils/adapter", async importOriginal => ({
   ...(await importOriginal<typeof import("../../cli/utils/adapter")>()),
   createCliAdapter: () => {
     reached.database += 1;
     return Promise.reject(new Error("a database was opened"));
+  },
+  openDryRunAdapter: () => {
+    reached.database += 1;
+    return Promise.reject(new Error("a database was opened read-only"));
   },
 }));
 
@@ -130,7 +136,21 @@ const STATUS = readOperation({
   doors: ["local", "deploy"],
   permission: { kind: "maintenance", reason: "Reads the schema's state" },
 });
-const OPERATIONS: OperationDefinition[] = [LIST, CREATE, REMOTE, STATUS];
+/** Project work: a read of nothing but this machine, run with no site data reached. */
+const PROJECT = readOperation({
+  id: "schema.pull",
+  command: ["schema", "pull"],
+  doors: ["local"],
+  permission: { kind: "project", reason: "Writes files in the project" },
+  run: () => Promise.resolve({ items: [{ id: "written" }] }),
+});
+const OPERATIONS: OperationDefinition[] = [
+  LIST,
+  CREATE,
+  REMOTE,
+  STATUS,
+  PROJECT,
+];
 
 beforeEach(() => {
   reached.config = 0;
@@ -144,15 +164,22 @@ afterEach(() => {
   _resetEnvCache();
 });
 
-/** `nextly <args> --json` against `database`: its exit code and its one document. */
+/**
+ * `nextly <args> --json` against `database`, or with no database setting at all where it is
+ * null: its exit code and its one document.
+ */
 async function nextly(
   args: string[],
-  database: string = LOCAL_DATABASE
+  database: string | null = LOCAL_DATABASE
 ): Promise<{ code: number; document: JsonDocument<unknown> }> {
-  vi.stubEnv("DATABASE_URL", database);
+  vi.stubEnv("DATABASE_URL", database ?? undefined);
   vi.stubEnv(
     "DB_DIALECT",
-    database.startsWith("file:") ? "sqlite" : "postgresql"
+    database === null
+      ? undefined
+      : database.startsWith("file:")
+        ? "sqlite"
+        : "postgresql"
   );
   _resetEnvCache();
   const stdout: string[] = [];
@@ -202,20 +229,20 @@ function readNothing(): void {
 }
 
 describe("the runner's door", () => {
-  it("can't reach a saved site yet: exit 1, nothing read", async () => {
+  it("goes to the saved site --site names, reading no database: one not saved is exit 2", async () => {
     const { code, document } = await nextly([
       "widgets",
       "list",
       "--site",
       "live",
     ]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(document).toMatchObject({
       ok: false,
-      exitCode: 1,
-      target: { door: "site" },
+      exitCode: 2,
+      target: { door: "site", site: { name: "live", role: "live" } },
     });
-    expect(firstError(document).code).toBe("OPERATION_DOOR_NOT_AVAILABLE");
+    expect(firstError(document).code).toBe("SITE_NOT_SAVED");
     readNothing();
   });
 
@@ -270,6 +297,37 @@ describe("the runner's door", () => {
     // The stand-in loader refuses, so the run ends as one that could not run.
     expect(code).toBe(1);
     expect(reached.config).toBe(1);
+  });
+});
+
+describe("the runner's project work", () => {
+  it("runs with no database setting and no configuration, reading neither", async () => {
+    const { code, document } = await nextly(["schema", "pull"], null);
+    expect(code).toBe(0);
+    expect(document).toMatchObject({
+      ok: true,
+      operation: "schema.pull",
+      result: { items: [{ id: "written" }] },
+      target: { door: "local" },
+      actor: { person: null },
+    });
+    readNothing();
+  });
+
+  it("runs beside a live database setting, which it never reaches", async () => {
+    const { code, document } = await nextly(["schema", "pull"], LIVE_DATABASE);
+    expect(code).toBe(0);
+    expect(document.target).toEqual({ door: "local" });
+    readNothing();
+  });
+
+  it("still refuses work on the site's data with no database setting (the control)", async () => {
+    const { code, document } = await nextly(["widgets", "list"], null);
+    expect(code).toBe(1);
+    expect(document.ok).toBe(false);
+    // The configuration is the first thing such a run reads; the stand-in loader refuses.
+    expect(reached.config).toBe(1);
+    expect(reached.database).toBe(0);
   });
 });
 

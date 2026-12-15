@@ -35,17 +35,17 @@ import pc from "picocolors";
 
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
 import { projectUsesSrcLayout } from "../../shared/lib/generated-output-paths";
+import {
+  createContext,
+  type CommandContext,
+  type GlobalOptions,
+} from "../context";
 import { reportDryRun, type DryRunChange } from "../dry-run";
 import { exitWithError } from "../errors";
 import {
   initAnswersRequired,
   projectAlreadyInitialized,
 } from "../errors/areas/commands";
-import {
-  createContext,
-  type CommandContext,
-  type GlobalOptions,
-} from "../program";
 import { answered as answeredOrCancelled } from "../utils/prompt-cancelled";
 
 /**
@@ -205,9 +205,10 @@ export async function runInit(
 /**
  * The answer to one of init's questions. Ctrl+C at either one stops the run
  * before anything is written: it says so, and the run ends as interrupted,
- * exit 130 (`answered` in prompt-cancelled).
+ * exit 130 (`answered` in prompt-cancelled). A cancel arrives as clack's
+ * `CANCEL_SYMBOL`, so `T` is the answer alone.
  */
-function answered<T>(value: T | symbol): Promise<T> {
+function answered<T>(value: T | typeof clack.CANCEL_SYMBOL): Promise<T> {
   if (clack.isCancel(value)) clack.cancel("Setup cancelled.");
   return answeredOrCancelled(value);
 }

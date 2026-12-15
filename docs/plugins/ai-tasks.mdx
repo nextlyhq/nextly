@@ -68,7 +68,9 @@ Each start reads the tasks of the plugins that start. A start is refused, naming
 - your plugin declares two tasks with the same `name`;
 - a task has no `input` shape;
 - a task has no `output` shape;
-- a task's `role` is missing or isn't one of the five.
+- a task's `role` is missing or isn't one of the five;
+- a task's `version` isn't a whole number of 1 or more, its `instructions` are empty, its `reads` isn't a list of field names, or its `resultGoesTo` isn't one of the three;
+- a task's `input` or `output` shape can't be described as JSON Schema, such as a lazy part that builds a new schema each time or two parts sharing one `id`.
 
 A plugin that provides AI (`provides: ["ai"]`) can't have a `setup` function, and every start refuses one that does, with AI on or off: while AI is turned off that plugin stays quiet and none of its start-up or request code runs, `setup` included, so it declares its collections, permissions, services and schema in `contributes`.
 
@@ -82,5 +84,8 @@ Every run is checked against your task's own shapes:
 - The model's answer is parsed with your `output` shape. An answer that doesn't match ends the run as failed. One that matches is handed on as parsed, without keys your shape doesn't declare.
 - Both shapes may refine or transform asynchronously; Nextly waits for them.
 - A streamed run's input is checked the same way. Its text arrives in pieces, so it isn't checked against your `output` shape.
+- The AI package is handed a frozen copy of this task's declaration and of no other task's, made once at start: its `version`, `instructions`, `reads`, `resultGoesTo`, `cacheable` and `abilities`, with your `input` and `output` shapes as JSON Schema. Parts JSON Schema can't express, such as a date or a transform's result, are left open, and Nextly still checks them with your shapes. Your `toResult` stays with Nextly, which runs it on the checked output.
+- The AI package reads the run's content only through the reader Nextly hands it for that run (`listEntries`, `findEntryById`, `count` and `findSingle`). Each read is judged as the caller's own REST read would be: as the person, by an API key's own access rather than its owner's, and with the claims their sign-in carried. A run is checked with Nextly's own `checkAnswer` against your `output` shape before its result is written or kept, and the reader and the check stop working once the run ends. One known limit: a collection's `access.read` rule that decides on a claim refuses until access rules are handed claims, through every door alike; a read hook is handed them now.
+- Nextly checks once, before it asks the AI package for anything, and again before each read, whether the run's caller still stands; the AI package calls the run's `recheckCaller` before each model call for the same check. An API key that has since been revoked, has expired, or has had its role or grants changed, or an account (the person's, or the key creator's) that has been deactivated, stops the run with a plain refusal that names no key or reason. The key's own row is read each time; an account's standing is read through the same cache sign-ins use, so a deactivation is seen at once on the server that made it and within 10 seconds on any other. This holds for a run replayed later from a captured caller too, and a Direct API run made with an API key's scope names that key by `apiKeyId`. The id must be the key the scope came from: `nextly.access.checkApiKey` returns both, as `actor` and `apiKeyId`, and a scope built by hand, or one named by another key's id (even a key with the same owner, role and grants), is refused.
 
 Setting `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in its configuration, keeps your tasks registered but refuses every run.

@@ -108,6 +108,12 @@ const BASE_TEXT: Pairing[] = [
     label: "primary on-color",
   },
   {
+    fg: "--nx-primary-foreground",
+    bg: "--nx-primary-hover",
+    kind: "text",
+    label: "primary on-color (hovered fill)",
+  },
+  {
     fg: "--nx-secondary-foreground",
     bg: "--nx-secondary",
     kind: "text",
@@ -416,6 +422,22 @@ const INFO_ALERT: Pairing[] = ["--color-background", "--color-card"].map(
   })
 );
 
+// The focused select item: the primary's tint marks the focus, drawn on the
+// popover the list paints, and the words stay the foreground colour. The
+// primary is a fill colour, and on a site whose brand primary is a mid-tone
+// it falls short of AA as small text on the tint in both modes, so the item
+// does not draw the primary as its words. The branded pair is measured in
+// this suite's own branded cases, which resolve the brand the way the admin's
+// stylesheet writes it; this table resolves theme.css and holds the defaults.
+const SELECT_FOCUS: Pairing = {
+  fg: "--nx-foreground",
+  bg: "--color-primary",
+  bgAlpha: 0.05,
+  bgOver: "--color-popover",
+  kind: "text",
+  label: "focused select item text on the primary's tint over the popover",
+};
+
 // Boundaries + focus (3:1). Alpha borders are composited over their surface.
 //
 // Scope: only boundaries WCAG 1.4.11 actually reaches — those required to
@@ -642,7 +664,54 @@ const STATUS_TOKEN_PAIRS: Pairing[] = STATUS_TOKENS.flatMap((s): Pairing[] => [
   },
 ]);
 
+// The environment mark: the environment's name in its own ink, and the site's
+// label and the address in the page's words, on the strip's tinted surface;
+// the strip's edge against the page it rules off; and HELD's words on its red.
+// A held strip is the danger surface, whose text pairs are held above. The
+// strip's hover is a ring, never a fill, so these hold hovered too.
+const ENVIRONMENT_MARK: Pairing[] = [
+  ...(["local", "staging"] as const).flatMap((environment): Pairing[] => [
+    {
+      fg: `--nx-environment-${environment}`,
+      bg: `--nx-environment-${environment}-surface`,
+      kind: "text",
+      label: `${environment}'s name on its strip`,
+    },
+    {
+      fg: "--nx-foreground",
+      bg: `--nx-environment-${environment}-surface`,
+      kind: "text",
+      label: `the site's label on the ${environment} strip`,
+    },
+    {
+      fg: "--nx-muted-foreground",
+      bg: `--nx-environment-${environment}-surface`,
+      kind: "text",
+      label: `the address on the ${environment} strip`,
+    },
+    {
+      fg: `--nx-environment-${environment}`,
+      bg: "--nx-background",
+      kind: "ui",
+      label: `the ${environment} strip's edge on the page`,
+    },
+  ]),
+  {
+    fg: "--nx-muted-foreground",
+    bg: "--nx-danger-surface",
+    kind: "text",
+    label: "the address on a held strip",
+  },
+  {
+    fg: "--nx-held-foreground",
+    bg: "--nx-held-solid",
+    kind: "text",
+    label: "HELD on its red",
+  },
+];
+
 export const PAIRINGS: Pairing[] = [
+  ...ENVIRONMENT_MARK,
   ...STATUS_TOKEN_PAIRS,
   ...CHART_MARKS,
   ...BASE_TEXT,
@@ -657,6 +726,7 @@ export const PAIRINGS: Pairing[] = [
   ...ALERT_ACCENT,
   ...PRIMARY_BADGE,
   ...INFO_ALERT,
+  SELECT_FOCUS,
   ...BOUNDARIES,
 ];
 
@@ -670,6 +740,11 @@ export interface Exclusion {
  * exact coverage boundary instead of inferring it from silence.
  */
 export const EXCLUSIONS: Exclusion[] = [
+  {
+    token: "--nx-tint-<name>-fg on --nx-tint-<name>-bg (plugin tiles)",
+    reason:
+      "Asserted, but not from this table: `plugin-tile-tints.test.ts` reads every tint the theme declares and holds each tile's glyph to the graphic minimum in both modes. Listing the tints here as well would be a second copy of the palette that could miss one the theme declares.",
+  },
   {
     token: "--nx-{success,warning,danger,info}-border",
     reason:

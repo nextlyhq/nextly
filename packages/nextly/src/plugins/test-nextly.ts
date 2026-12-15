@@ -36,6 +36,7 @@ import {
 import { getService } from "../di/service-access";
 import { Nextly, resetNextlyInstance } from "../direct-api/nextly";
 import { resetEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
+import { forgetSiteEnvironmentDecisions } from "../domains/environments/current";
 import { normalizeLocalization } from "../domains/i18n/config/normalize";
 import type {
   LanguageAddressRule,
@@ -71,7 +72,10 @@ import { companionReadinessWarmedForTests } from "../init/warm-companion-readine
 import { resetDispatcherForTests } from "../route-handler/auth-handler";
 import type { Logger } from "../services/shared";
 import { _resetEnvCache } from "../shared/lib/env";
-import type { SecurityConfig } from "../shared/types/config";
+import type {
+  AdminEnvironmentConfig,
+  SecurityConfig,
+} from "../shared/types/config";
 import type { SingleConfig } from "../singles/config/types";
 import { getImageProcessor } from "../storage/image-processor";
 import type { StoragePlugin } from "../storage/types";
@@ -343,6 +347,14 @@ export interface CreateTestNextlyOptions {
    * @experimental Until the widget SDK's test helpers settle.
    */
   widgets?: AdminDashboardConfig["widgets"];
+  /**
+   * The site's own name for its environment and the safety defaults its
+   * config changes, as `admin.environment` in a site config: read as a start
+   * reads them, so a test can check what a changed default does.
+   *
+   * @experimental With the environments.
+   */
+  environment?: AdminEnvironmentConfig;
   /** Code-first singles. */
   singles?: SingleConfig[];
   /** Code-first field groups. */
@@ -456,6 +468,28 @@ interface ProvisionedDatabase {
 }
 
 /**
+ * The variables besides `DATABASE_URL` that name a database (`shared/lib/database-url`): the
+ * direct URL paired with it, and `POSTGRES_URL` and its own direct URL.
+ */
+const OTHER_DATABASE_URLS = [
+  "DATABASE_URL_UNPOOLED",
+  "POSTGRES_URL",
+  "POSTGRES_URL_NON_POOLING",
+] as const;
+
+/**
+ * Removes the other variables naming a database for an instance's life, after `snapshotEnv`
+ * recorded them: a direct URL left in the environment (from `vercel env pull`, say) is paired
+ * with the `DATABASE_URL` a boot sets, so work that connects directly would reach the developer's
+ * database rather than the test's.
+ */
+function withoutOtherDatabaseUrls(): void {
+  for (const name of OTHER_DATABASE_URLS) {
+    Reflect.deleteProperty(process.env, name);
+  }
+}
+
+/**
  * Capture the environment variables a boot is about to change, and return the
  * function that puts them back.
  *
@@ -470,6 +504,9 @@ function snapshotEnv(): () => void {
   const previousDialect = process.env.DB_DIALECT;
   const previousSecret = process.env.NEXTLY_SECRET;
   const previousEnvironment = process.env.NEXTLY_ENV;
+  const previousOtherUrls = OTHER_DATABASE_URLS.map(
+    name => [name, process.env[name]] as const
+  );
   // One-shot. `destroy()` may be called more than once, and a repeat must not
   // reapply a snapshot that has already been honoured — by then the values it
   // holds are stale, and whatever set the environment since (the next test's
@@ -487,6 +524,10 @@ function snapshotEnv(): () => void {
     else process.env.NEXTLY_SECRET = previousSecret;
     if (previousEnvironment === undefined) delete process.env.NEXTLY_ENV;
     else process.env.NEXTLY_ENV = previousEnvironment;
+    for (const [name, value] of previousOtherUrls) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else Object.assign(process.env, { [name]: value });
+    }
     _resetEnvCache();
   };
 }
@@ -666,6 +707,7 @@ async function provisionDatabase(
   let server: TestAdapter | undefined;
   let databaseExists = false;
   try {
+    withoutOtherDatabaseUrls();
     process.env.DATABASE_URL = serverUrl;
     process.env.DB_DIALECT = dialect;
     giveTestSecret();
@@ -804,6 +846,10 @@ export async function createTestNextly(
   resetWebhookActivation();
   resetPluginRouteRegistry();
   resetNextlyInstance();
+  // The site's environment is decided once per adapter for the process; a
+  // boot is a start of its own, so an adapter the caller boots again is
+  // decided afresh, with this boot's config.
+  forgetSiteEnvironmentDecisions();
   // The REST dispatcher is cached for the process and keeps the adapter it was
   // built on. A previous instance's adapter is disconnected by now, so its
   // dispatcher would answer this instance's REST requests from a closed
@@ -932,6 +978,7 @@ async function defaultSqliteAdapter(
   // (env.DATABASE_URL access) passes without a configured database — SQLite
   // needs no DATABASE_URL, and production-only checks are skipped under test.
   process.env.DB_DIALECT = "sqlite";
+  withoutOtherDatabaseUrls();
   giveTestSecret();
   giveTestEnvironment();
   // Same reason as the provisioned path: a previous boot on another dialect
@@ -1007,6 +1054,22 @@ function seedingStart(): { settle: (failure?: unknown) => void } {
 }
 
 /**
+ * The site config's `admin` block a test's options give: its own widgets and
+ * its environment, where it names either; nothing otherwise.
+ */
+function adminConfigOf(
+  opts: Pick<CreateTestNextlyOptions, "widgets" | "environment">
+): { admin?: NextlyServiceConfig["admin"] } {
+  if (opts.widgets === undefined && opts.environment === undefined) return {};
+  return {
+    admin: {
+      ...(opts.widgets ? { dashboard: { widgets: opts.widgets } } : {}),
+      ...(opts.environment ? { environment: opts.environment } : {}),
+    },
+  };
+}
+
+/**
  * The boot itself, split out so a failure anywhere in it can release the
  * database its caller created.
  */
@@ -1044,10 +1107,9 @@ async function bootServices(
       pluginConsent: opts.pluginConsent,
       ...(opts.storagePlugins ? { storagePlugins: opts.storagePlugins } : {}),
       collections: opts.collections,
-      // A site's own widgets reach boot where a site config puts them.
-      ...(opts.widgets
-        ? { admin: { dashboard: { widgets: opts.widgets } } }
-        : {}),
+      // A site's own widgets and environment reach boot where a site config
+      // puts them.
+      ...adminConfigOf(opts),
       singles: opts.singles,
       fieldGroups: opts.fieldGroups,
       ...(opts.workflows === undefined ? {} : { workflows: opts.workflows }),

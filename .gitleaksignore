@@ -1,0 +1,7 @@
+# Findings gitleaks reports in commits that are already in history, and that are
+# not secrets. A fingerprint is commit:path:rule:line. Rewording a value later
+# can't clear these, because a scan of a range still reads the old commit.
+#
+# #5895: a word-made fake NEXTLY_SECRET in the AI plugin's key tests. Its values
+# were reworded into plain words in a later commit.
+de8ae083d2ec034a383ffd4c73964d3e70d4662e:packages/plugin-ai/src/keys/keys.integration.test.ts:generic-api-key:50

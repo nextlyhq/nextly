@@ -1,0 +1,24 @@
+---
+title: SITE_NOT_SAVED
+description: "The site name given is not one this project saves a site under, so nothing was changed."
+---
+
+## Cause
+
+The site name given is not one this project saves a site under, so nothing was changed.
+
+The name given is not in the project's `nextly.sites.json`. Names are the ones `nextly sites add` saved, in this project; a teammate's newly saved site appears once their change to the file is pulled.
+
+## Fix
+
+- Run `nextly sites list` to see the names this project saves.
+- Save the site with `nextly sites add <name> <url>`.
+
+## Example
+
+```text
+✗ This project saves no site as "staging". Nothing was changed.
+  Why:  The sites saved in nextly.sites.json are: live.
+  Next: Run `nextly sites list` to see them, or `nextly sites add <name> <url>` to save one.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-not-saved  (SITE_NOT_SAVED)
+```

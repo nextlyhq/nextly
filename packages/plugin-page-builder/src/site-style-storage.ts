@@ -42,9 +42,15 @@ import {
   type StoredSiteStyle,
 } from "./library-contract";
 import {
+  codeLocks,
+  codeSiteStyle,
   resolveSiteStyle,
+  sameSettingValue,
   siteCssPrefix,
+  siteSetting,
+  type SiteSettingKey,
   type SiteStyleData,
+  type SiteStyleOptions,
 } from "./site-style";
 import { fluidClassesFollowRange } from "./site-style-fluid-classes";
 import {
@@ -130,6 +136,97 @@ export function refuseBreakpointsOutsideSettings(hook: {
     publicMessage: BREAKPOINTS_OUTSIDE_SETTINGS,
     logContext: { reason: "site-breakpoints-outside-settings" },
   });
+}
+
+/** What a refused change to a setting the site's code locks is told, by setting. */
+const LOCKED_SETTING_WORDS: Readonly<Record<SiteSettingKey, string>> = {
+  breakpoints:
+    "Screen sizes are set by your developer in the site's code, so they can't be changed here.",
+  prefix:
+    "The CSS variable prefix is set by your developer in the site's code, so it can't be changed here.",
+  fluidRange:
+    "The fluid text range is set by your developer in the site's code, so it can't be changed here.",
+  darkMode:
+    "Dark mode is set by your developer in the site's code, so it can't be changed here.",
+};
+
+/**
+ * The refusal of a change to a setting the site's code locks, from any
+ * route: the Settings routes before they read anything, and the Single's
+ * own guard for every other write.
+ */
+function lockedSettingRefusal(key: SiteSettingKey): NextlyError {
+  return new NextlyError({
+    code: "FORBIDDEN",
+    publicMessage: LOCKED_SETTING_WORDS[key],
+    logContext: { reason: "site-setting-locked-in-code", setting: key },
+  });
+}
+
+/**
+ * Refuse a route's change to `key` where the site's code locks it, before
+ * the route reads or counts anything.
+ */
+export function refuseLockedSetting(
+  defaults: Pick<SiteStyleData, "locked"> | undefined,
+  key: SiteSettingKey
+): void {
+  if (codeLocks(defaults, key)) throw lockedSettingRefusal(key);
+}
+
+/** The section of the Single a setting is stored in. */
+function sectionOfSetting(key: SiteSettingKey): "breakpoints" | "tokens" {
+  return key === "breakpoints" ? "breakpoints" : "tokens";
+}
+
+/** The setting `key` as a stored or sent section holds it, SQLite's text included. */
+function storedSetting(key: SiteSettingKey, section: unknown): unknown {
+  const held = readStoredJson(section);
+  if (key === "breakpoints") {
+    // Read through the section's own check, so a malformed set is left to
+    // the field's validation to refuse, never misread here.
+    const set = checkStoredBreakpoints(held).value;
+    return siteSetting(
+      key,
+      undefined,
+      set === undefined || set === null ? undefined : { breakpoints: set }
+    ).stored;
+  }
+  return isPlainRecord(held) ? held[key] : undefined;
+}
+
+/**
+ * Refuse a write to this Single that stores a value of a setting the site's
+ * code locks, from any door and anyone, the server's own code included: a
+ * lock is the code's say over that setting.
+ *
+ * A write that leaves the setting as stored passes (so a Design save carrying
+ * an older change through is not refused for it, though the site does not
+ * use it), as does one clearing it, and one storing the code's own value,
+ * which changes nothing the site draws.
+ */
+function lockedSettingsGuard(
+  defaults: SiteStyleData | undefined
+): (hook: {
+  data?: Record<string, unknown>;
+  originalData?: Record<string, unknown>;
+}) => void {
+  return hook => {
+    const data = hook.data;
+    if (data === undefined) return;
+    for (const key of defaults?.locked ?? []) {
+      const section = sectionOfSetting(key);
+      if (!Object.hasOwn(data, section)) continue;
+      const next = storedSetting(key, data[section]);
+      if (next === undefined) continue;
+      if (sameSettingValue(key, next, siteSetting(key, defaults, undefined).code)) {
+        continue;
+      }
+      const before = storedSetting(key, hook.originalData?.[section]);
+      if (before !== undefined && sameSettingValue(key, next, before)) continue;
+      throw lockedSettingRefusal(key);
+    }
+  };
 }
 
 /** What any other write that changes the site's CSS variable prefix is told. */
@@ -837,7 +934,11 @@ export function siteStyleSingle(
     // change is made rather than what is wrong with a value it may not set.
     hooks: {
       beforeValidate: [
-        // First, so every guard below judges the classes it remakes: a text
+        // A setting the site's code locks is refused before anything else
+        // judges the write: whichever door it came through, the answer is
+        // that the code sets it.
+        lockedSettingsGuard(policy.defaults),
+        // Next, so every guard below judges the classes it remakes: a text
         // style's fluid size follows a change of the range in this same write.
         fluidClassesFollowRange(policy.defaults, sharedStyleName),
         refuseBreakpointsOutsideSettings,
@@ -867,6 +968,12 @@ export function siteStyleSingle(
     // version, a version diff and the autosave recovery point all resolve to
     // `read` on this slug. None of those is emitted into a public page.
     admin: {
+      // Kept out of the admin's Content menu and table: its form shows these
+      // settings as JSON text, and they are edited in the builder's Design
+      // panel and Settings instead. Hidden only from navigation; the Single
+      // keeps its route, its API and its permissions, as the plugin's other
+      // two Singles do.
+      hidden: true,
       icon: "Palette",
       description:
         "Site-wide variables, fonts, shared styles and screen sizes for pages built from blocks.",
@@ -1006,7 +1113,11 @@ export async function readStoredSiteStyleVersioned(
  */
 export async function loadSiteStyle(args: {
   nextly: SiteStyleReader;
-  defaults?: SiteStyleData;
+  /**
+   * The site style the site's code states, as `pageBuilder({ siteStyle })`
+   * takes it: hand both the same object.
+   */
+  defaults?: SiteStyleOptions;
   /** The Single's RESOLVED slug, where a host renamed it. */
   slug?: string;
 }): Promise<SiteStyleData> {
@@ -1032,7 +1143,10 @@ export async function loadSiteStyleVersioned(
     overrideAccess: true,
     ...(args.slug === undefined ? {} : { slug: args.slug }),
   });
-  return { style: resolvedSiteStyleOf(stored, args.defaults), rev };
+  return {
+    style: resolvedSiteStyleOf(stored, codeSiteStyle(args.defaults)),
+    rev,
+  };
 }
 
 /** The site style a stored record resolves to over the code's defaults. */

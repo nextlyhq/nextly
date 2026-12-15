@@ -84,6 +84,7 @@ export type {
   ConnectionEncryption,
   ConnectionInspection,
   DatabaseCapabilities,
+  ExactCollation,
   PoolStats,
 } from "./capabilities";
 

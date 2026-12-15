@@ -1,0 +1,24 @@
+---
+title: PRODUCTION_DATABASE_REFUSED
+description: "This machine's command line was asked for a critical or data-losing run on a database stamped production, or whose stamp couldn't be read, without that run's leave, so nothing was changed."
+---
+
+## Cause
+
+This machine's command line was asked for a critical or data-losing run on a database stamped production, or whose stamp couldn't be read, without that run's leave, so nothing was changed.
+
+On the machine the database is on, the command line runs every operation without asking. Whether a database is on this machine is read from its address, and an address can look local and still reach production's database: an SSH tunnel, a cloud SQL proxy or a forwarded port all answer at `127.0.0.1`. So the command line also reads the environment stamp the database itself carries, which a site's first start or a deploy's first `nextly migrate` writes and which no command changes (see [Environments](/docs/environments#the-stamp)). On a database stamped `production`, a critical run, or one that removes data for good, is refused unless that one run is given leave with `--production-database`. The same holds where the stamp couldn't be read (the read failed, or the stamp is in a form this release can't read): it may be production's, so it is never taken for no stamp. A database with no table for the stamp, or no stamp in it, has none. Reads and ordinary writes still run, and a database with no stamp, or one stamped `local`, runs everything as before. The leave is a flag on the one command, never a setting, so nothing can give it for every run.
+
+## Fix
+
+- If you mean to run it on production's database, run the same command again with `--production-database`.
+- Otherwise point `DATABASE_URL` at a development copy of the database, where every run goes ahead without asking.
+
+## Example
+
+```text
+✗ This database is stamped production, though its address is on this machine, and this run removes data for good, so nothing was changed. If you mean to run it on production's database, run the same command again with --production-database.
+  Why:  A database's address can look local and still be production's, reached through an SSH tunnel, a cloud SQL proxy or a forwarded port. The stamp the database carries says what it is, wherever it is reached from, so a run that can't be undone there asks for this run's leave first.
+  Next: Or point DATABASE_URL at a development copy of the database, where every run goes ahead without asking.
+  Docs: https://nextlyhq.com/docs/cli/errors/production-database-refused  (PRODUCTION_DATABASE_REFUSED)
+```

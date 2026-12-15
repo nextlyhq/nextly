@@ -649,7 +649,7 @@ export const SHARED_STYLE_DARK_UNREADABLE = "Hard to read in dark mode";
 const KIND_WORDS: Record<SharedStyleKind, readonly [string, string]> = {
   pages: ["page", "pages"],
   components: ["component", "components"],
-  patterns: ["saved section", "saved sections"],
+  patterns: ["section", "sections"],
   layouts: ["header & footer", "headers & footers"],
 };
 

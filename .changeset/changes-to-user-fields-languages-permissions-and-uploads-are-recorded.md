@@ -12,7 +12,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-form-builder": patch
 "@nextlyhq/plugin-page-builder": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 More of the site's changes of state are now recorded, each in the same transaction as the

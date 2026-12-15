@@ -1,27 +1,33 @@
 /**
- * The spacing box: margin and padding drawn as one box in the Style tab.
- * Which properties form it, and the keyboard half of its sides.
+ * Padding and Margin as the Style tab's Spacing draws them: which properties
+ * are drawn as rows, how their four sides pair into the rows, and what each
+ * row reads. The rows themselves are drawn in `spacing-box-fields.tsx`, and
+ * each row's picker in `spacing-side.tsx`.
  *
- * A side resets by key rather than by Tab: its reset is out of the Tab order,
- * so typing round the box goes side to side, and Alt+Backspace in the side
- * does what its reset does. The key, the reset leaving the Tab order and the
- * side's description of the key are all decided from one question, whether
- * the field is drawn inside the spacing box, so they cannot disagree.
+ * Linked, a property is two rows, "Top & bottom" and "Sides", each writing
+ * its pair of sides as one; split, it is four, Top, Right, Bottom and Left.
+ * Linking again keeps the top and left values. Drawing only: the sides are
+ * stored as they always were, one value each, so a page draws the same
+ * whichever way the panel shows them.
  *
  * @module spacing-box
  */
 
-import type { StyleValue } from "@nextlyhq/blocks-engine";
-import { detectApplePlatform } from "@nextlyhq/ui";
-import * as React from "react";
+import {
+  isTokenRef,
+  sameStyleValue,
+  type StyleValue,
+} from "@nextlyhq/blocks-engine";
 
-import { spokenKeyHint } from "../../shell/key-hint";
+import { logicalSideFor } from "../../canvas/spacing-drag";
+import { SPACING_ROW_WORDS } from "../../glossary/editor-words";
 import type { SideOrientation } from "../../styles/side-orientation";
-import { sideBoxFor } from "../../styles/style-sides";
+import type { StyleControl } from "../../styles/style-controls";
+import { logicalSideGroup, type LogicalSide } from "../../styles/style-sides";
 
 import type { InspectedStyleProperty } from "./style-inspector";
 
-/** Margin and padding drawn as one box, and what the section shows besides. */
+/** Margin and padding drawn as rows, and what the section shows besides. */
 interface SpacingRings {
   readonly margin: InspectedStyleProperty | undefined;
   readonly padding: InspectedStyleProperty;
@@ -29,26 +35,26 @@ interface SpacingRings {
 }
 
 /**
- * Whether the spacing section draws its box model, and from which properties.
+ * Whether the spacing section draws its rows, and from which properties.
  *
- * Drawn when padding is shown, offered and drawn as a box, which needs the
- * element's axes; margin joins as the outer ring under the same conditions.
- * Anything else the section shows is drawn as before, beneath the box.
+ * Drawn when padding is shown, offered, and set side by side; margin joins
+ * under the same conditions. Anything else the section shows is drawn as
+ * before, beneath the rows. A property the block no longer offers keeps its
+ * own fields, which can only clear what it holds.
  */
 export function spacingRings(
-  shown: readonly InspectedStyleProperty[],
-  orientation: SideOrientation | undefined
+  shown: readonly InspectedStyleProperty[]
 ): SpacingRings | undefined {
-  const ring = (key: string) =>
+  const rows = (key: string) =>
     shown.find(
       property =>
         property.property === key &&
         property.offered &&
-        sideBoxFor(property.controls, orientation).boxed
+        logicalSideGroup(property.controls) !== undefined
     );
-  const padding = ring("padding");
+  const padding = rows("padding");
   if (padding === undefined) return undefined;
-  const margin = ring("margin");
+  const margin = rows("margin");
   return {
     margin,
     padding,
@@ -57,141 +63,176 @@ export function spacingRings(
 }
 
 /**
- * Fields drawn compact: the spacing box's sides, which take a value typed
- * with its unit, show no unit menu, say "–" while unset rather than a hint
- * there is no room for, and reset by key.
+ * The axes rows are named by while the canvas has not said which way the
+ * element runs: a page of horizontal lines read left to right, as most are.
  */
-export const CompactSides: React.Context<boolean> = React.createContext(false);
+const READ_LEFT_TO_RIGHT: SideOrientation = {
+  writingMode: "horizontal-tb",
+  direction: "ltr",
+};
 
-/**
- * The id of a spacing-box side's description, which names its reset key: one
- * spelling for the field that writes it and the input that reads it.
- */
-function sideKeysId(fieldId: string): string {
-  return `${fieldId}-keys`;
+/** One row: its name, and the sides it sets as one. */
+export interface SpacingRow {
+  /** A key that stays the same while the row is drawn. */
+  readonly key: string;
+  readonly label: string;
+  readonly controls: readonly StyleControl[];
 }
 
-/** The side a field draws, when it is drawn inside the spacing box. */
-function spacingBoxSide(
-  side: string | undefined,
-  inSpacingBox: boolean
-): string | undefined {
-  return inSpacingBox ? side : undefined;
+/** The side a control sets. */
+export function sideOfControl(control: StyleControl): LogicalSide {
+  return control.path[0] as LogicalSide;
+}
+
+/** Going round the box as an author names the edges. */
+const ROUND = ["top", "right", "bottom", "left"] as const;
+
+/** Words for a side on its own row: "Top", or its logical name. */
+const SIDE_WORDS = {
+  top: SPACING_ROW_WORDS.top,
+  right: SPACING_ROW_WORDS.right,
+  bottom: SPACING_ROW_WORDS.bottom,
+  left: SPACING_ROW_WORDS.left,
+} as const;
+
+/**
+ * A property's rows: linked, the block sides then the inline sides, named
+ * by the edges they are on ("Top & bottom", "Sides"); split, each side on
+ * its own row, Top, Right, Bottom, Left.
+ *
+ * @param controls - the property's four sides
+ * @param orientation - the edited element's axes, or none while unknown
+ * @param linked - whether the sides are drawn as linked pairs
+ */
+export function spacingRows(
+  controls: readonly StyleControl[],
+  orientation: SideOrientation | undefined,
+  linked: boolean
+): readonly SpacingRow[] {
+  const axes = orientation ?? READ_LEFT_TO_RIGHT;
+  const sides = logicalSideGroup(controls) ?? controls;
+  if (!linked) {
+    const edge = (control: StyleControl) =>
+      edgeOf(sideOfControl(control), axes);
+    const round = [...sides].sort(
+      (a, b) => ROUND.indexOf(edge(a)) - ROUND.indexOf(edge(b))
+    );
+    return round.map(control => ({
+      key: control.path.join("."),
+      label: SIDE_WORDS[edge(control)],
+      controls: [control],
+    }));
+  }
+  // Each pair start first, as the sides are read: top then bottom.
+  const onAxis = (axis: "block" | "inline") =>
+    sides
+      .filter(control => sideOfControl(control).startsWith(axis))
+      .sort(
+        (a, b) =>
+          Number(sideOfControl(a).endsWith("End")) -
+          Number(sideOfControl(b).endsWith("End"))
+      );
+  // The block sides are top and bottom where lines run across, and the
+  // sides where they run down; "Top & bottom" is listed first either way.
+  const across = ["top", "bottom"].includes(edgeOf("blockStart", axes));
+  const pairs = [
+    { key: "block", controls: onAxis("block"), upright: across },
+    { key: "inline", controls: onAxis("inline"), upright: !across },
+  ].sort((a, b) => Number(b.upright) - Number(a.upright));
+  return pairs.map(pair => ({
+    key: pair.key,
+    label: pair.upright
+      ? SPACING_ROW_WORDS.topAndBottom
+      : SPACING_ROW_WORDS.sides,
+    controls: pair.controls,
+  }));
 }
 
 /**
- * The key handler of a spacing-box side, which resets by key rather than by
- * Tab: its reset is out of the Tab order, so typing round the box goes side
- * to side, and Alt+Backspace in the side does what the reset does when there
- * is a value here to reset. Named in the side's description. `undefined` for
- * a field that is not a side.
+ * The physical edge a logical side lands on, read from the canvas's own
+ * mapping of an edge to its side (`logicalSideFor`), so the rows and the
+ * canvas's handles name each edge the same way in every writing mode.
  */
-function sideResetKeyDown(
-  side: string | undefined,
-  stored: StyleValue | undefined,
-  readOnly: boolean,
-  reset: () => void
-): ((event: React.KeyboardEvent<HTMLDivElement>) => void) | undefined {
-  if (side === undefined) return undefined;
-  const resettable = stored !== undefined && !readOnly;
-  return event => {
-    if (!resettable || !isResetKey(event)) return;
-    // From this field only. React carries a key press out of a portal to the
-    // component that opened it, so Alt+Backspace (delete a word) in the
-    // variables list's search would otherwise reset the side behind it.
-    if (!event.currentTarget.contains(event.target as Node)) return;
-    // Taken from the field, where Alt+Backspace would otherwise delete the
-    // word before the caret: here it is the side's reset.
-    event.preventDefault();
-    reset();
+function edgeOf(
+  side: LogicalSide,
+  axes: SideOrientation
+): (typeof ROUND)[number] {
+  return ROUND.find(edge => logicalSideFor(edge, axes) === side) ?? "top";
+}
+
+/**
+ * The side of each pair whose value linking keeps, the top and the left as
+ * the element's axes place them, with the side across from it.
+ */
+export function linkingKeeps(
+  controls: readonly StyleControl[],
+  orientation: SideOrientation | undefined
+): readonly { readonly keep: LogicalSide; readonly across: LogicalSide }[] {
+  const axes = orientation ?? READ_LEFT_TO_RIGHT;
+  const kept = (start: LogicalSide, end: LogicalSide) => {
+    const edge = edgeOf(end, axes);
+    return edge === "top" || edge === "left"
+      ? { keep: end, across: start }
+      : { keep: start, across: end };
   };
+  const has = (side: LogicalSide) =>
+    controls.some(control => sideOfControl(control) === side);
+  return [
+    kept("blockStart", "blockEnd"),
+    kept("inlineStart", "inlineEnd"),
+  ].filter(pair => has(pair.keep) && has(pair.across));
+}
+
+/** What a side shows: a value set where it is edited, or the one in force. */
+export interface SideShown {
+  /** Set where it is edited, so it is marked and can be reset. */
+  readonly own: boolean;
+  readonly value: StyleValue | undefined;
+  /** Where a value in force comes from, in a few words; none for one set here. */
+  readonly source: string | undefined;
+  /** The same in full, as a tooltip says it, where the cascade names it. */
+  readonly full?: string | undefined;
+}
+
+/** What a row shows: one value, or "Mixed" where its sides differ. */
+export type RowShown =
+  | ({ readonly kind: "one" } & SideShown)
+  | { readonly kind: "mixed"; readonly own: boolean };
+
+/** Whether two values a side shows are the same value. */
+function sameShown(
+  a: StyleValue | undefined,
+  b: StyleValue | undefined,
+  normalize: (value: StyleValue | undefined) => StyleValue
+) {
+  // Each as a side would store it, so a variable held here and the same
+  // variable in force as the CSS reading it are one value.
+  const [x, y] = [normalize(a), normalize(b)];
+  if (isTokenRef(x) !== isTokenRef(y)) return false;
+  return sameStyleValue(x, y);
 }
 
 /**
- * A spacing-box side's description, which its input names: how to reset it
- * from the keyboard now that its reset is not a Tab stop. Hidden, so it is
- * read as the side's description and not again, between the fields, by a
- * screen reader reading the panel through. Nothing for a field that is not a
- * side.
+ * What a row shows from its sides: their one value where every side shows the
+ * same, marked as set here where any side holds it here, else "Mixed",
+ * marked likewise.
  */
-function SideResetKeys({
-  side,
-  fieldId,
-}: {
-  side: string | undefined;
-  fieldId: string;
-}): React.JSX.Element | null {
-  /*
-   * The key in words as this keyboard names it (Option+Delete on Apple,
-   * Alt+Backspace elsewhere): spoken text, where glyphs are skipped. Resolved after mounting:
-   * a server render has no platform to ask, and a hint naming the wrong key
-   * is worse than none for the moment before it is known.
-   */
-  const [apple, setApple] = React.useState<boolean | null>(null);
-  React.useEffect(() => {
-    setApple(detectApplePlatform());
-  }, []);
-  if (side === undefined) return null;
-  const keys = apple === null ? null : spokenKeyHint(RESET_KEYS, apple);
-  return (
-    <span id={sideKeysId(fieldId)} hidden>
-      {keys === null ? null : `${keys} resets this side.`}
-    </span>
-  );
-}
-
-/** A side's reset key, as the shortcut grammar spells it. */
-const RESET_KEYS = "alt+Backspace";
-
-/** Alt+Backspace and no other modifier: a side's reset key. */
-function isResetKey(event: React.KeyboardEvent): boolean {
-  return (
-    event.key === "Backspace" &&
-    event.altKey &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.shiftKey
-  );
-}
-
-/**
- * What a value field is described by: the refusal of what was typed, if any,
- * and for a side of the spacing box its reset key as well.
- */
-export function fieldDescribedBy(
-  refusal: string | undefined,
-  side: boolean,
-  fieldId: string
-): string | undefined {
-  const ids = side ? [refusal, sideKeysId(fieldId)] : [refusal];
-  const joined = ids.filter(id => id !== undefined).join(" ");
-  return joined === "" ? undefined : joined;
-}
-
-/**
- * A field's side-of-the-spacing-box keys, in one: its key handler, whether its
- * reset leaves the Tab order, and the description naming the key. Decided
- * once, from whether the field is drawn in the spacing box, so the three
- * agree; a side box drawn on its own keeps a reset to Tab to.
- */
-export function sideKeysFor(
-  side: string | undefined,
-  /** Whether the field is drawn in the spacing box: {@link CompactSides}. */
-  inSpacingBox: boolean,
-  stored: StyleValue | undefined,
-  readOnly: boolean,
-  fieldId: string,
-  /** The field's write, which a reset calls with `null`. */
-  commit: (value: null) => unknown
-): {
-  onKeyDown: ((event: React.KeyboardEvent<HTMLDivElement>) => void) | undefined;
-  resetByKey: boolean;
-  hint: React.JSX.Element | null;
-} {
-  const boxSide = spacingBoxSide(side, inSpacingBox);
-  return {
-    onKeyDown: sideResetKeyDown(boxSide, stored, readOnly, () => commit(null)),
-    resetByKey: boxSide !== undefined,
-    hint: <SideResetKeys side={boxSide} fieldId={fieldId} />,
-  };
+export function rowShown(
+  sides: readonly SideShown[],
+  /** A value as a side would store it, for comparing two sides. */
+  normalize: (value: StyleValue | undefined) => StyleValue
+): RowShown {
+  const [first, ...rest] = sides;
+  if (first === undefined) {
+    return { kind: "one", own: false, value: undefined, source: undefined };
+  }
+  const own = sides.some(side => side.own);
+  if (!rest.every(side => sameShown(side.value, first.value, normalize))) {
+    return { kind: "mixed", own };
+  }
+  // Set here on one side and in force on the other, the same value reads
+  // as set here: the row is what the author chose.
+  return own
+    ? { kind: "one", own, value: first.value, source: undefined }
+    : { kind: "one", ...first };
 }

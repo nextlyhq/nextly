@@ -30,6 +30,34 @@ export type PluginArchiveTable = NonNullable<
  */
 export type PluginArchiveLabel = PluginArchiveTable["labels"][string];
 
+/**
+ * A table's rows labelled by one column's value, as core labels its own
+ * key-value tables.
+ */
+export type PluginArchiveRowLabels = NonNullable<PluginArchiveTable["rows"]>;
+
+/**
+ * What a row rule or a settings key is labelled: one of the six labels, or
+ * `{ label: "runtime", keptInBackups: true }`, in a backup and never in an
+ * export.
+ */
+export type PluginArchiveRowLabel = NonNullable<
+  ReturnType<PluginArchiveRowLabels["labelFor"]>
+>;
+
+/** How one of the plugin's collections or Singles is labelled. */
+export type PluginArchiveEntity = NonNullable<
+  PluginArchiveDeclaration["collections"]
+>[string];
+
+/**
+ * A field that holds ids though it is not a relationship: `{ collection }`,
+ * or a visit over its value.
+ */
+export type PluginArchiveFieldReference = NonNullable<
+  PluginArchiveEntity["references"]
+>[string];
+
 /** One page of rows, as a table's `export` is asked for it. */
 export type PluginArchivePage = Parameters<PluginArchiveTable["export"]>[1];
 

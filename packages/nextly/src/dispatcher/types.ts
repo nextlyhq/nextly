@@ -30,6 +30,8 @@ export type ServiceType =
   // The site's "Share anonymous usage data" switch; its handler owns its auth
   // (@experimental).
   | "usageData"
+  // The site's AI access setting; its handler owns its auth (@experimental).
+  | "aiAccess"
   // Whether the site is held, for the admin's held banner; its handler owns
   // its auth (@experimental).
   | "environment"
@@ -61,7 +63,13 @@ export type ServiceType =
   | "scheduledWork"
   // The Activity log's read: its list, one row and its filters; its handler
   // owns its auth (@experimental).
-  | "activityLogRead";
+  | "activityLogRead"
+  // The command line's sign-in to a site and a person's list of them
+  // (@experimental); its handler owns its auth.
+  | "cliSignIn"
+  // Deleted entries: list, restore, empty (@experimental); its handler
+  // authenticates and the trash service decides access.
+  | "trash";
 
 export type OperationType =
   | "single"

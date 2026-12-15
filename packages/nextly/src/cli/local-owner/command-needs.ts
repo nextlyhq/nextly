@@ -8,6 +8,9 @@
  * (`permitted.ts`). The two workflow
  * commands are judged per collection and Single by the commands themselves, since what they may
  * list or move depends on which ones hold stranded documents: their entry needs nothing here.
+ * The three trash commands are judged per collection by the trash, as REST judges them, since
+ * which collection a restore reaches is known only once its record is read: theirs need nothing
+ * here either.
  *
  * Every command that acts as a person has an entry; a test holds the two lists to each other.
  *
@@ -108,6 +111,12 @@ export const COMMAND_NEEDS: Readonly<
   "media reindex-usage": () => [system(SYSTEM_WRITE_POLICY.media.update)],
   // Stores admin thumbnails and records them on media items: an update.
   "media make-thumbnails": () => [system(SYSTEM_WRITE_POLICY.media.update)],
+  // Judged per collection by the trash itself, as REST judges them: which collections' deleted
+  // entries the person may read, and `restore-<collection>` or `empty-<collection>` once the
+  // record or collection is known, which only the command reads.
+  "trash empty": () => [],
+  "trash list": () => [],
+  "trash restore": () => [],
   // The retention pass the admin's drain route runs, held to that route's grant.
   "webhooks:prune": () => [system(WEBHOOK_DRAIN_GRANT)],
   // Judged per collection and Single by the commands themselves.

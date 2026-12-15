@@ -7,6 +7,7 @@
  * @module decoration-field.test
  */
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -23,6 +24,7 @@ import {
 } from "./decoration-field";
 import { InheritedValue } from "./inherited-value";
 import { SectionHeld } from "./section-held";
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 beforeAll(() => {
   // Radix's select and popover measure and scroll, which jsdom does not do.
@@ -460,5 +462,40 @@ describe("spell-check in the style popover", () => {
         "false"
       );
     }
+  });
+});
+
+describe("its popover, which keeps what is typed however it closes", () => {
+  /** Open the popover, and wait the tick after which it hears a press outside. */
+  async function openAndSettle(): Promise<void> {
+    openStyle();
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  }
+
+  it("keeps a thickness still being typed when a click outside closes it", async () => {
+    const onCommit = mount("underline");
+    await openAndSettle();
+    const thickness = screen.getByRole("textbox", { name: "Thickness" });
+    act(() => thickness.focus());
+    fireEvent.input(thickness, { target: { value: "3px" } });
+    await act(async () => pressOutside());
+    expect(screen.queryByRole("textbox", { name: "Thickness" })).toBeNull();
+    expect(onCommit).toHaveBeenLastCalledWith("underline 3px");
+  });
+
+  it("puts a thickness being typed back on Escape and stays open; the next Escape closes it", async () => {
+    const onCommit = mount("underline 2px");
+    await openAndSettle();
+    const thickness = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Thickness",
+    });
+    act(() => thickness.focus());
+    fireEvent.input(thickness, { target: { value: "5px" } });
+    fireEvent.keyDown(thickness, { key: "Escape" });
+    expect(screen.getByRole("textbox", { name: "Thickness" })).toBe(thickness);
+    expect(thickness.value).toBe("2px");
+    fireEvent.keyDown(thickness, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Thickness" })).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
   });
 });

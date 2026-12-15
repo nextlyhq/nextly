@@ -31,7 +31,10 @@
  */
 
 import { NextlyError } from "../../../errors/nextly-error";
-import type { SearchDefault } from "../../environments/defaults";
+import type {
+  ChangeableDefault,
+  SearchDefault,
+} from "../../environments/defaults";
 import type { SiteEnvironment } from "../../environments/environments";
 import type { HeldReasonView } from "../../environments/held/reason";
 import type {
@@ -62,10 +65,12 @@ export interface SystemHealthData {
   /** The running version against its release channel's newest. */
   latest: LatestVersion;
   /**
-   * Whether the server runs in production, and the site's own name for the
-   * deployment (`admin.environment.label`), when it gives one.
+   * Whether the server runs in production, the site's own name for the
+   * deployment (`admin.environment.label`) when it gives one, and the site's
+   * environment (`site`), from the environment service, absent where it could
+   * not be read.
    */
-  environment: { production: boolean; label?: string };
+  environment: { production: boolean; label?: string; site?: SiteEnvironment };
   /**
    * Whether the site is held, and why (`environments/held`): a danger item
    * while it is. Null when it could not be read, never read as not held.
@@ -83,6 +88,18 @@ export interface SystemHealthData {
    * @experimental
    */
   search: { environment: SiteEnvironment; indexing: SearchDefault } | null;
+  /**
+   * The safety defaults the site's config changed (`admin.environment.defaults`),
+   * for the environment it changed them in: each shows on the card as sent
+   * normally, "changed in config". Absent where the config changed none or
+   * it could not be read, which shows no change rather than a wrong one.
+   *
+   * @experimental
+   */
+  changedDefaults?: {
+    environment: SiteEnvironment;
+    changed: ChangeableDefault[];
+  };
   /** The database, its round trip, and whether its connection is encrypted. */
   database: DatabaseHealth;
   migrations: {

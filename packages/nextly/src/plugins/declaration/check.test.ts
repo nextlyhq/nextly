@@ -72,6 +72,23 @@ describe("a plugin's suite checking its declaration", () => {
     );
   });
 
+  /**
+   * A site reads past a key the format does not name; the author's check
+   * does not, so a misspelt key fails in the plugin's own tests.
+   */
+  it("names a key the format does not have, which a site would read past", () => {
+    expect(
+      checkPluginPackageDeclaration(
+        manifest({ collection: ["notes"] }),
+        fixturePlugin()
+      )
+    ).toEqual([
+      expect.stringMatching(
+        /^The declaration does not parse: nextly: .*collection/
+      ),
+    ]);
+  });
+
   it("names each problem with a declaration that does not parse", () => {
     expect(
       checkPluginPackageDeclaration(

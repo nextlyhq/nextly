@@ -12,14 +12,43 @@ import {
   rewriteStoredReferences,
   type RewriteDb,
 } from "../rewrite-stored-references";
+import type { ReferenceMap } from "../reference-map";
 
 const A = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0a01";
 const NEW_A = "9a9a9a9a-0000-4000-8000-00000000000a";
 const ENTRY = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0b01";
 
+/** A condition of a read, as the rewrite writes one. */
+interface Condition {
+  column?: string;
+  op?: string;
+  value?: unknown;
+}
+
+/** Whether `row` meets an `IN` or a `LIKE` condition, as a database judges it. */
+function meets(row: Record<string, unknown>, condition: Condition): boolean {
+  const held = row[condition.column as string];
+  if (condition.op === "IN") {
+    return (condition.value as unknown[]).includes(held);
+  }
+  // `%` is any run of characters and `_` any one; the rest stands for itself.
+  const pattern = String(condition.value)
+    .split("")
+    .map(char =>
+      char === "%"
+        ? ".*"
+        : char === "_"
+          ? "."
+          : char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    )
+    .join("");
+  return typeof held === "string" && new RegExp(`^${pattern}$`, "s").test(held);
+}
+
 /**
  * A database that serves each table's rows once (a second page is empty) and
- * records every write.
+ * records every write. A read naming rows by `IN` or `LIKE` answers only the
+ * rows it names, as a database would.
  */
 function servingDb(rows: Record<string, Record<string, unknown>[]>): {
   db: RewriteDb;
@@ -33,19 +62,25 @@ function servingDb(rows: Record<string, Record<string, unknown>[]>): {
     select: (
       table: string,
       options: {
-        where?: { and?: { column?: string; op?: string; value?: unknown }[] };
+        where?: { and?: Condition[]; or?: Condition[] };
         forUpdate?: boolean;
       } = {}
     ) => {
       reads.push({ table, forUpdate: options.forUpdate === true });
-      // A lookup by `IN` answers only the rows it names, as a database would.
-      const lookups = (options.where?.and ?? []).filter(c => c.op === "IN");
-      if (lookups.some(c => c.column === "id" || c.column === "url")) {
+      const named = (conditions: Condition[] | undefined) =>
+        (conditions ?? []).filter(
+          c =>
+            (c.op === "IN" || c.op === "LIKE") &&
+            (c.column === "id" || c.column === "url")
+        );
+      const all = named(options.where?.and);
+      const any = named(options.where?.or);
+      if (all.length > 0 || any.length > 0) {
         return Promise.resolve(
-          (rows[table] ?? []).filter(row =>
-            lookups.every(c =>
-              (c.value as unknown[]).includes(row[c.column as string])
-            )
+          (rows[table] ?? []).filter(
+            row =>
+              all.every(c => meets(row, c)) &&
+              (any.length === 0 || any.some(c => meets(row, c)))
           )
         );
       }
@@ -128,6 +163,108 @@ describe("rewriteStoredReferences", () => {
     expect(updates).toEqual([]);
   });
 
+  // An address the map names moves with a query or a fragment after it too,
+  // so a media item here serving it so holds what the map moves.
+  it("refuses a map moving an address a media item on this site serves with a query or a fragment after it", async () => {
+    const moves = {
+      addresses: new Map([
+        [
+          "https://cdn.example/icon.svg",
+          "https://cdn.staging.example/icon.svg",
+        ],
+      ]),
+    };
+    for (const url of [
+      "https://cdn.example/icon.svg?download=1",
+      "https://cdn.example/icon.svg#dark",
+    ]) {
+      const { db, updates } = servingDb({ media: [{ id: A, url }] });
+      await expect(
+        rewriteStoredReferences(
+          { db, site: noSite, maxParamsPerQuery: 100 },
+          moves
+        )
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(updates).toEqual([]);
+    }
+    // The control: one serving another file with a query after it holds
+    // nothing the map moves.
+    const { db } = servingDb({
+      media: [{ id: A, url: "https://cdn.example/icon.svg.bak?download=1" }],
+    });
+    await expect(
+      rewriteStoredReferences(
+        { db, site: noSite, maxParamsPerQuery: 100 },
+        moves
+      )
+    ).resolves.toEqual({ changedRows: {} });
+  });
+
+  // Only an address the site's own media serves is held: a source address no
+  // media item here has is rewritten, beside one a media item does serve.
+  it("rewrites a moved address no media item on this site serves", async () => {
+    const body = (src: string) => ({
+      root: { children: [{ src }, { src: "/uploads/other.png" }] },
+    });
+    const { db, updates } = servingDb({
+      media: [{ id: A, url: "/uploads/other.png" }],
+      dc_posts: [{ id: ENTRY, body: JSON.stringify(body("/uploads/a.png")) }],
+    });
+    const result = await rewriteStoredReferences(
+      {
+        db,
+        site: {
+          collections: [
+            {
+              slug: "posts",
+              table: "dc_posts",
+              fields: [
+                { type: "richText", name: "body" } as unknown as FieldConfig,
+              ],
+            },
+          ],
+          singles: [],
+          fieldGroups: [],
+        },
+        maxParamsPerQuery: 100,
+      },
+      {
+        addresses: new Map([["/uploads/a.png", "https://cdn.example/a.png"]]),
+      }
+    );
+    expect(result).toEqual({ changedRows: { dc_posts: 1 } });
+    const written = updates.find(u => u.table === "dc_posts");
+    expect(JSON.parse(String(written?.changes.body))).toEqual(
+      body("https://cdn.example/a.png")
+    );
+  });
+
+  // An id is asked of its collection's table, and a collection the site
+  // doesn't have has none to ask: the map is refused rather than trusted.
+  it("refuses a map moving an id in a collection the site doesn't have", async () => {
+    // Pins are read whatever collections the site has, so this one would be
+    // moved if the map went ahead.
+    const { db, updates } = servingDb({
+      nextly_version_pins: [
+        {
+          id: "p1",
+          scopeKind: "collection",
+          scopeSlug: "products",
+          entryId: A,
+          holder: "shared-publish-base",
+          slot: "en",
+        },
+      ],
+    });
+    await expect(
+      rewriteStoredReferences(
+        { db, site: noSite, maxParamsPerQuery: 100 },
+        { ids: new Map([["products", new Map([[A, NEW_A]])]]) }
+      )
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(updates).toEqual([]);
+  });
+
   // A version keeps the fields its document had when it was saved; one since
   // removed or renamed is still a reference.
   it("rewrites a moved id or address under a snapshot key the schema no longer has", async () => {
@@ -163,6 +300,8 @@ describe("rewriteStoredReferences", () => {
                 { type: "text", name: "title" } as unknown as FieldConfig,
               ],
             },
+            // The collection the map moves ids in, which no field names now.
+            { slug: "people", table: "dc_people", fields: [] },
           ],
           singles: [],
           fieldGroups: [],
@@ -319,6 +458,13 @@ describe("rewriteStoredReferences", () => {
 
   it("refuses a map that moves an id or an address to one it moves again", async () => {
     const B = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0a02";
+    // `posts` is a collection the site has, so the map is judged by the
+    // one-step rule alone and not refused for naming an unknown collection.
+    const postsSite = {
+      collections: [{ slug: "posts", table: "dc_posts", fields: [] }],
+      singles: [],
+      fieldGroups: [],
+    };
     for (const map of [
       {
         ids: new Map([
@@ -341,7 +487,7 @@ describe("rewriteStoredReferences", () => {
       const { db, updates } = servingDb({});
       await expect(
         rewriteStoredReferences(
-          { db, site: noSite, maxParamsPerQuery: 100 },
+          { db, site: postsSite, maxParamsPerQuery: 100 },
           map
         )
       ).rejects.toMatchObject({ code: "CONFLICT" });
@@ -358,6 +504,94 @@ describe("rewriteStoredReferences", () => {
         }
       )
     ).resolves.toEqual({ changedRows: {} });
+  });
+
+  // An address moves by the address before its query or fragment, and one on
+  // a site the map moves moves to the new site, so a value the rewrite
+  // stores can be one the map moves again though no key names another's
+  // value: a second run would store something else.
+  it("refuses a map whose rewrite would move again what it stores, by a query, a fragment or a site it moves", async () => {
+    const maps: Record<string, ReferenceMap> = {
+      "a value whose address before its query the map moves": {
+        addresses: new Map([
+          ["/uploads/a.svg", "/uploads/b.svg?v=2"],
+          ["/uploads/b.svg", "/uploads/c.svg"],
+        ]),
+      },
+      "a stored query carried onto a value the map moves with it": {
+        addresses: new Map([
+          ["/uploads/a.svg", "/uploads/b.svg"],
+          ["/uploads/b.svg?v=2", "/uploads/c.svg"],
+        ]),
+      },
+      "a stored fragment carried onto a value the map moves with it": {
+        addresses: new Map([
+          ["/uploads/a.svg", "/uploads/b.svg"],
+          ["/uploads/b.svg#dark", "/uploads/c.svg"],
+        ]),
+      },
+      "a site moved to one the map moves on": {
+        origins: new Map([
+          ["https://a.example", "https://b.example"],
+          ["https://b.example", "https://c.example"],
+        ]),
+      },
+      "a value on a site the map moves": {
+        addresses: new Map([
+          ["/uploads/x.png", "https://a.example/uploads/y.png"],
+        ]),
+        origins: new Map([["https://a.example", "https://b.example"]]),
+      },
+      "an address on the new site the map moves on": {
+        addresses: new Map([["https://b.example/uploads/y.png", "/m/y.png"]]),
+        origins: new Map([["https://a.example", "https://b.example"]]),
+      },
+    };
+    for (const [why, map] of Object.entries(maps)) {
+      const { db, updates } = servingDb({});
+      await expect(
+        rewriteStoredReferences(
+          { db, site: noSite, maxParamsPerQuery: 100 },
+          map
+        ),
+        why
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(updates, why).toEqual([]);
+    }
+    // The controls: a value with a query whose address before it the map
+    // doesn't move, one file's two versions, and a copy's own pairs, each
+    // stored once and left as they are by a second run.
+    for (const map of [
+      {
+        addresses: new Map([
+          ["/uploads/a.svg", "/uploads/b.svg?v=2"],
+          ["/uploads/other.svg", "/m/other.svg"],
+        ]),
+      },
+      {
+        addresses: new Map([
+          ["https://cdn.example/x.png?v=1", "https://cdn.example/x.png?v=2"],
+        ]),
+      },
+      {
+        addresses: new Map([
+          ["/uploads/logo.png", "https://cdn.example/staging/logo-1.png"],
+          [
+            "https://a.example/uploads/logo.png",
+            "https://cdn.example/staging/logo-1.png",
+          ],
+        ]),
+        origins: new Map([["https://a.example", "https://b.example"]]),
+      },
+    ]) {
+      const { db } = servingDb({});
+      await expect(
+        rewriteStoredReferences(
+          { db, site: noSite, maxParamsPerQuery: 100 },
+          map
+        )
+      ).resolves.toEqual({ changedRows: {} });
+    }
   });
 
   it("rewrites a removed child of a group the schema still has, in a snapshot", async () => {
@@ -421,7 +655,16 @@ describe("rewriteStoredReferences", () => {
       ],
     });
     await rewriteStoredReferences(
-      { db, site: noSite, maxParamsPerQuery: 100 },
+      {
+        db,
+        // The site has the collection whose entry moves.
+        site: {
+          collections: [{ slug: "posts", table: "dc_posts", fields: [] }],
+          singles: [],
+          fieldGroups: [],
+        },
+        maxParamsPerQuery: 100,
+      },
       { ids: new Map([["posts", new Map([[ENTRY, NEW_ENTRY]])]]) }
     );
     expect(

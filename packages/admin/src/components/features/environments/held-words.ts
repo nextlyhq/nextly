@@ -16,8 +16,10 @@
 
 import { isRecord, isText } from "../dashboard/answer-guards";
 
-/** One of the three environments, as the server names them. */
-export type HeldEnvironment = "local" | "staging" | "production";
+import {
+  isHeldEnvironment,
+  type HeldEnvironment,
+} from "./environment-mark-model";
 
 /** Where the deploy's environment came from. */
 export type HeldSource = "config" | "host" | "database-location";
@@ -40,15 +42,10 @@ export type HeldReason =
 /** A piece of a sentence: words, or a setting or command shown as code. */
 export type HeldWords = Array<string | { code: string }>;
 
-const ENVIRONMENTS: readonly HeldEnvironment[] = [
-  "local",
-  "staging",
-  "production",
-];
-
-/** Whether `value` names one of the three environments. */
-export const isHeldEnvironment = (value: unknown): value is HeldEnvironment =>
-  ENVIRONMENTS.some(environment => environment === value);
+// The three environments are named where the environment mark, in the shell
+// every page shares, reads them: these words load only with the routes that
+// say them.
+export { isHeldEnvironment, type HeldEnvironment };
 
 /** Whether `value` names where an environment came from. */
 export const isHeldSource = (value: unknown): value is HeldSource =>
@@ -172,26 +169,39 @@ export function heldSentence(
   }
 }
 
-/** What waits, by kind, as the server counts it. */
+/**
+ * What waits, by kind, as the server counts it: one of core's own kinds, or
+ * a held bulk send or a plugin's held side effect, named by the words its
+ * declarer gave (`words`).
+ */
 export interface HeldWaiting {
   kind: string;
   count: number;
+  words?: { one: string; other: string };
 }
 
-/** Each kind's words, one and many. */
+/** Each of core's own kinds' words, one and many. */
 const KIND_WORDS: Readonly<Record<string, [string, string]>> = {
   email: ["email", "emails"],
   "webhook-delivery": ["webhook delivery", "webhook deliveries"],
 };
 
+/** A kind's words, one and many: its declarer's, else core's own; none for a kind this admin can't name. */
+function kindWords(item: HeldWaiting): [string, string] | undefined {
+  if (item.words !== undefined) return [item.words.one, item.words.other];
+  return Object.hasOwn(KIND_WORDS, item.kind)
+    ? KIND_WORDS[item.kind]
+    : undefined;
+}
+
 /** The banner's waiting line: each kind with any held, or nothing yet. */
 export function waitingLine(waiting: readonly HeldWaiting[]): string {
-  const parts = waiting
-    .filter(item => item.count > 0 && Object.hasOwn(KIND_WORDS, item.kind))
-    .map(item => {
-      const [one, many] = KIND_WORDS[item.kind];
-      return `${item.count} ${item.count === 1 ? one : many}`;
-    });
+  const parts = waiting.flatMap(item => {
+    const words = item.count > 0 ? kindWords(item) : undefined;
+    if (words === undefined) return [];
+    const [one, many] = words;
+    return [`${item.count} ${item.count === 1 ? one : many}`];
+  });
   return `Waiting: ${parts.length === 0 ? "nothing yet" : parts.join(" · ")}`;
 }
 

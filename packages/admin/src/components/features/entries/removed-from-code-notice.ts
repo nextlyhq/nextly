@@ -89,6 +89,8 @@ export function removedFromCodeNotice(
   entity: RemovedEntity,
   state: RemovedFromCodeState | undefined
 ): RemovedFromCodeNoticeText {
+  if (state?.state === "plugin-removed")
+    return pluginRemovedNotice(entity, state.plugin);
   const noun = entity.kind === "single" ? "Single" : "collection";
   const readable = removedEntityHasNoTable({
     removedFromCode: true,
@@ -103,6 +105,28 @@ export function removedFromCodeNotice(
       `“${entity.label}” is no longer in the configuration: nextly.config.ts ` +
       `does not declare the ${noun} “${entity.slug}”.${readable}`,
     step: stepFor(state),
+  };
+}
+
+/**
+ * The notice for an entity a plugin no longer in the configuration brought:
+ * the plugin named, and adding it back as the way on. No retirement step is
+ * named, since its data is kept until someone chooses to drop it.
+ */
+function pluginRemovedNotice(
+  entity: RemovedEntity,
+  plugin: string
+): RemovedFromCodeNoticeText {
+  const single = entity.kind === "single";
+  return {
+    summary:
+      `“${entity.label}” comes from the plugin “${plugin}”, which is no longer in ` +
+      `nextly.config.ts. ${single ? "It" : "Its entries"} can be read, but not changed.`,
+    step: [
+      `To change ${single ? "it" : "them"}, add the plugin back to `,
+      { code: "nextly.config.ts" },
+      ".",
+    ],
   };
 }
 

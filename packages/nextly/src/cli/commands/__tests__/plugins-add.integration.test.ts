@@ -51,6 +51,8 @@ const NOTES = {
     version: "1.0.0",
     type: "module",
     exports: "./index.js",
+    // A Nextly plugin says so; `nextly plugins add` refuses a package that doesn't.
+    keywords: ["nextly-plugin"],
     nextly: {
       plugin: {
         export: "notesPlugin",
@@ -116,8 +118,20 @@ function recordedInstalls(root: string): string[] {
   }
 }
 
+/**
+ * Runs `nextly <args>` with no one to ask. An add is approved with `--yes`,
+ * which a run without a terminal needs to apply its plan.
+ */
 const nextly = (args: string[], cwd: string) =>
-  runNextly([...args, "--non-interactive"], cwd, ENV);
+  runNextly(
+    [
+      ...args,
+      ...(args[0] === "plugins" && args[1] === "add" ? ["--yes"] : []),
+      "--non-interactive",
+    ],
+    cwd,
+    ENV
+  );
 
 describe("nextly plugins add in sites made from the templates", () => {
   let base: string;
@@ -251,7 +265,7 @@ describe("nextly plugins add in sites made from the templates", () => {
         ["tags", { plugin: { export: "tagsPlugin" } }],
         [
           "future",
-          { format: 2, core: "^9.0.0", plugin: { export: "tagsPlugin" } },
+          { format: 3, core: "^9.0.0", plugin: { export: "tagsPlugin" } },
         ],
       ] as const;
       for (const [name, nextlyKey] of packages) {
@@ -264,6 +278,7 @@ describe("nextly plugins add in sites made from the templates", () => {
             version: "1.0.0",
             type: "module",
             exports: "./index.js",
+            keywords: ["nextly-plugin"],
             nextly: nextlyKey,
           })
         );

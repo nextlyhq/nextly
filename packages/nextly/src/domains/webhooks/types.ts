@@ -48,6 +48,10 @@ export const WEBHOOK_EVENT_TYPES = [
   "release.published",
   "release.stopped",
   "release.cancelled",
+  // Data runs: an import, restore, pull or push that wrote entries ended. One
+  // event per run in place of the per-entry events its writes did not send.
+  // Experimental, as its payload (`DataImportedWebhookEventData`) is.
+  "data.imported",
 ] as const;
 
 /**
@@ -130,6 +134,39 @@ export interface ReleaseWebhookEventData {
   /** `release.scheduled` for a reschedule only: the time it had before. */
   previousScheduledAt?: string;
 }
+
+/**
+ * How many documents a data run created and wrote over in one collection or
+ * Single.
+ *
+ * @experimental
+ */
+export type DataImportedCount = {
+  created: number;
+  updated: number;
+};
+
+/**
+ * The `data` of a `data.imported` event: the run, how it ended, and how many
+ * documents it wrote in each collection and Single, by slug. Counts only,
+ * never a document's content or id; a collection or Single that opts out of
+ * webhooks is left out.
+ *
+ * @experimental
+ */
+export type DataImportedWebhookEventData = {
+  /** The data run's id. */
+  runId: string;
+  /** What kind of run it was (`import`, `restore`, `pull`, ...). */
+  kind: string;
+  /**
+   * `finished` when the run did all its work; `cancelled` when it was
+   * stopped part-way, and the counts are what it wrote before it stopped.
+   */
+  outcome: "finished" | "cancelled";
+  collections: Record<string, DataImportedCount>;
+  singles: Record<string, DataImportedCount>;
+};
 
 /**
  * What a stored static header's value is replaced with when an endpoint is
@@ -243,6 +280,23 @@ export type WebhookResource =
     }
   | {
       /**
+       * A data run's own event (`data.imported`), by the run's id. Kept out
+       * of `WEBHOOK_RESOURCE_KINDS`, as a release's kind is, so a
+       * collection's curated `emit` can never claim it. Never a `collection`
+       * or `slug`: the collections it wrote are in the event's data, and a
+       * collection-scoped endpoint is matched against those
+       * (`matchesFilter`).
+       *
+       * @experimental
+       */
+      kind: "run";
+      id: string;
+      collection?: never;
+      slug?: never;
+      locale?: string;
+    }
+  | {
+      /**
        * An event a plugin recorded, of a type it declares. `plugin` is its
        * admin slug. Never a `collection`, so a collection-scoped endpoint
        * never receives one, even from a plugin slugged as a collection is.
@@ -312,6 +366,15 @@ export interface WebhookEvent {
    * published. Additive + optional: existing subscribers are unaffected.
    */
   statusChange?: { from: string | null; to: string };
+  /**
+   * Where a created entry came back from: `"trash"` on the `entry.created`
+   * event of an entry restored from the trash, with its id, languages and
+   * history as they were. Absent on every other event, a plain create's
+   * included, so existing subscribers see nothing new.
+   *
+   * @experimental
+   */
+  restoredFrom?: "trash";
   /**
    * Whether the action this event describes succeeded.
    *

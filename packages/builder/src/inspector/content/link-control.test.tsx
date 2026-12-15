@@ -46,6 +46,7 @@ import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { commitLinkChanges } from "./link-control";
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -310,6 +311,22 @@ describe("the link group", () => {
     expect(screen.getByLabelText("Label")).toBeDefined();
   });
 
+  it("heads each collection's pages with the collection's name as it was typed", async () => {
+    // A collection's name is the site's, not the picker's own label: it takes
+    // the typed-name style (no capitals), as a colour group's heading does.
+    mount("acme/heading", {}, { findLinkTargets: targetsService() });
+    await typeInto("pric");
+    const heading = document.getElementById(
+      within(screen.getByRole("listbox"))
+        .getByRole("group", { name: "Landing pages" })
+        .getAttribute("aria-labelledby") ?? ""
+    );
+    expect(heading?.textContent).toBe("Landing pages");
+    expect(heading?.classList.contains("nx-vars__group-name--typed")).toBe(
+      true
+    );
+  });
+
   it("chooses with the keyboard: arrows move, Enter writes the page's path", async () => {
     const editor = mount(
       "acme/heading",
@@ -527,6 +544,74 @@ describe("the link group", () => {
     fireEvent.change(search(), { target: { value: "example.com" } });
     fireEvent.keyDown(search(), { key: "Enter" });
     expect(written(editor)).toEqual({ link: "https://example.com" });
+  });
+});
+
+describe("the link's popup, which keeps what is typed however it closes", () => {
+  /** Open the list, and wait the tick after which it hears a press outside. */
+  async function openAndSettle(): Promise<void> {
+    fireEvent.click(trigger());
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  }
+
+  /** The author types `text` into the search, focus in it. */
+  function typeAddress(text: string): void {
+    act(() => search().focus());
+    fireEvent.input(search(), { target: { value: text } });
+  }
+
+  it("writes an address typed and left by a click outside", async () => {
+    const editor = mount("acme/heading", {}, undefined);
+    await openAndSettle();
+    typeAddress("https://example.com/about");
+    await act(async () => pressOutside());
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(written(editor)).toEqual({ href: "https://example.com/about" });
+  });
+
+  it("writes a domain typed and left, as the address it offers", async () => {
+    const editor = mount("acme/heading", {}, undefined);
+    await openAndSettle();
+    typeAddress("example.com");
+    await act(async () => pressOutside());
+    expect(written(editor)).toEqual({ href: "https://example.com" });
+  });
+
+  it("writes nothing when a stored address is opened and left untouched, even one it would spell otherwise", async () => {
+    // A bare domain stored before addresses were completed: opening the
+    // popup and leaving it must not rewrite it as "https://example.com".
+    const editor = mount("acme/heading", { href: "example.com" }, undefined);
+    await openAndSettle();
+    await act(async () => pressOutside());
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(editor.apply).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing for words left in the search: a search, not an address", async () => {
+    const editor = mount(
+      "acme/heading",
+      {},
+      {
+        findLinkTargets: targetsService(),
+      }
+    );
+    await openAndSettle();
+    typeAddress("pricing");
+    await act(async () => pressOutside());
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(editor.apply).not.toHaveBeenCalled();
+  });
+
+  it("puts the address back on Escape while typing, and stays open", async () => {
+    const editor = mount("acme/heading", { href: "/pricing" }, undefined);
+    await openAndSettle();
+    expect((search() as HTMLInputElement).value).toBe("/pricing");
+    typeAddress("/pricing-2026");
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect((search() as HTMLInputElement).value).toBe("/pricing");
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(editor.apply).not.toHaveBeenCalled();
   });
 });
 

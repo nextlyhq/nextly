@@ -1,0 +1,24 @@
+---
+title: PLUGIN_ADD_FAILED
+description: "A step of `nextly plugins add` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile."
+---
+
+## Cause
+
+A step of `nextly plugins add` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile.
+
+After you approve the plan, `nextly plugins add` applies it as one step: it installs the packages, checks the declaration, registers the plugin in `nextly.config.ts`, adds the build step, generates types, loads the config with the plugin, applies its schema to the database, and runs a health check. One of these steps failed, or the health check found a problem, and the message names the step and why. Every project file the run had changed or added was put back as it was (`package.json`, the lockfile, `nextly.config.ts`, env files, the build script, generated types), and `node_modules` was installed again from the restored lockfile when the install had run. What the database step had already applied is not undone by the command.
+
+## Fix
+
+- Fix what the reason names: a file that can't be written, a config that no longer loads with the plugin, a type generation error, a database that can't be reached.
+- Run the command again. Nothing from the failed run is left in your project files.
+
+## Example
+
+```text
+✗ Adding @acme/seo failed at its types step.
+  Why:  It ended with exit code 1, after the error printed above. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
+  Next: Fix what the reason names, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-failed  (PLUGIN_ADD_FAILED)
+```

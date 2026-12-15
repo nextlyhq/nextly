@@ -14,6 +14,7 @@ import { CommanderError, type Command } from "commander";
 import { loadProgramEnvironment } from "./environment";
 import { runRefusal } from "./errors/run-refusal";
 import { createProgram } from "./program";
+import { isBareRun } from "./render/overview";
 import { CommandRunUsage } from "./usage-data/run";
 
 /** What a caller other than the entry point adds to a run. */
@@ -53,6 +54,15 @@ export async function runCli(
   usage.throwRefusals(program);
 
   try {
+    // `nextly` with nothing after it shows the project, its target and the command groups
+    // (`render/overview.ts`), with the environment files read for the target, and sends no usage
+    // data, as a help screen sends none.
+    if (isBareRun(argv)) {
+      loadProgramEnvironment(program);
+      const { showOverview } = await import("./render/overview");
+      await showOverview(process.cwd());
+      return;
+    }
     await program.parseAsync([...argv]);
   } catch (error) {
     // Commander's help and version answers, and its refusals of the words typed, come back here

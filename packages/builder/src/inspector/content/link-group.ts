@@ -204,6 +204,35 @@ export function addressFor(typed: string): string | undefined {
 }
 
 /**
+ * The address typed text is by its shape alone, or `undefined` for text that
+ * reads as words: what a link's popup keeps when it closes with text typed
+ * and nothing chosen. A path, a web address, a bare domain, `mailto:`,
+ * `tel:` or `#…` is an address; other words are a search for a page, and
+ * keeping them as a relative address would link where nobody meant.
+ */
+export function typedAddress(typed: string): string | undefined {
+  const trimmed = typed.trim();
+  const shaped = linkKindOf(trimmed) !== undefined || BARE_HOST.test(trimmed);
+  return shaped ? addressFor(trimmed) : undefined;
+}
+
+/**
+ * Keep the address `typed` holds as the picker closes with nothing chosen:
+ * picked, where it is an address by its shape (`typedAddress`) and not the
+ * link already stored. Words are a search, and keep nothing.
+ */
+export function keepTyped(
+  typed: string,
+  value: LinkValue,
+  onPick: (pick: LinkPick) => void
+): void {
+  const href = typedAddress(typed);
+  if (href === undefined) return;
+  if (value.kind === "address" && value.href === href) return;
+  onPick({ kind: "address", href });
+}
+
+/**
  * The `rel` flags offered as checkboxes under "Tell search engines", in the
  * order they are listed: nofollow first, as the one most asked for. Each
  * says what it tells them, with the line under it; the stored token stays
@@ -340,4 +369,21 @@ export function withChanges(
     else next[name] = value;
   }
   return next;
+}
+
+/**
+ * What the new-tab switch stores. Off clears the target rather than storing
+ * `_self`: the same tab is what a link does with none. Unless the block's
+ * own default is a new tab, which a cleared target falls back to: then off
+ * is stored as `_self`, or it would not stay off.
+ */
+export function newTabValue(
+  on: boolean,
+  target: string,
+  props: readonly EditableProp[]
+): string | undefined {
+  if (on) return "_blank";
+  const fallsBackToNewTab =
+    props.find(prop => prop.name === target)?.defaultValue === "_blank";
+  return fallsBackToNewTab ? "_self" : undefined;
 }

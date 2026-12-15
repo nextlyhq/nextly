@@ -12,7 +12,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-form-builder": patch
 "@nextlyhq/plugin-page-builder": patch
@@ -27,7 +26,6 @@
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
-"@nextlyhq/mcp": patch
 ---
 
 Share preview link and Preview work again on a Single that isn't translated but has a text field. Every site keeps text values per language, so a link to such a Single has to name a language, and the admin sent none: every link was refused with "A localized single needs a locale". The Single's schema read now carries the server's own answer in `previewLinkLanguage` (experimental): whether a link must name a language, and the site's default language. The admin names the language being edited, or that default, wherever a language is needed. On a site that declares no languages the default is `en`.

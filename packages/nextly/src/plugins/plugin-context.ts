@@ -45,7 +45,19 @@ import {
   useRecipientDigester,
 } from "../domains/email/queued-send-changes";
 import { pluginKeyScope, scopedSender } from "../domains/email/send-claims";
+import type {
+  BulkSendDeclaration,
+  BulkSendDecision,
+} from "../domains/environments/bulk-sends/declare";
+import {
+  registerBulkSendKind,
+  registerHeldKind,
+  type BulkSendHandlers,
+  type HeldKindDeclaration,
+} from "../domains/environments/bulk-sends/registry";
+import type { DeclaringMeta } from "../domains/environments/bulk-sends/store";
 import type { SiteEnvironment } from "../domains/environments/environments";
+import { deployProductionAddresses } from "../domains/environments/production-addresses";
 import type { FieldGroupRegistryService } from "../domains/field-groups/services/field-group-registry-service";
 import type { JobRegistry } from "../domains/jobs/job-registry";
 import type { JobsPassDatabase } from "../domains/jobs/jobs-runner";
@@ -130,6 +142,7 @@ import {
   type PluginTransactionHandles,
 } from "./database/plugin-database";
 import { linkedTransaction } from "./database/plugin-transaction-link";
+import type { PluginTileTint } from "./declaration/tints";
 import type {
   HookPointContext,
   HookPointNameOf,
@@ -152,6 +165,7 @@ import { type PluginConfig, pluginConfigView } from "./plugin-config-view";
 import {
   bootNameOf,
   NO_PLUGIN_GRANTS,
+  privateHostsFor,
   type PluginGrants,
 } from "./plugin-consent";
 import { currentDependencies } from "./plugin-dependencies";
@@ -208,6 +222,11 @@ import {
   createPluginReceivedWebhooks,
   type ReceivedWebhooksAdapter,
 } from "./security/received-webhooks";
+import {
+  createPluginlessSealedValues,
+  createPluginSealedValues,
+  type PluginSealedValues,
+} from "./security/sealed-values";
 import type { PluginSelf } from "./self";
 import { resolvePluginSelf } from "./self";
 import { methodFacade } from "./service-facade";
@@ -872,6 +891,32 @@ export interface PluginSiteReading {
 }
 
 /**
+ * @experimental A plugin's bulk and scheduled sends (`ctx.site.bulkSends`): a
+ * send to many people, or one scheduled for later (a newsletter, a campaign),
+ * held unsent while the site is not production or is held, and listed in
+ * Settings › Environments until a person releases or discards it.
+ */
+export interface PluginBulkSends {
+  /**
+   * Declare what releasing and discarding this plugin's held sends of `kind`
+   * does, and what one is called. Call it when the plugin starts, before
+   * declaring a send of that kind. `release` sends it now through core's
+   * email (`ctx.services.email`), which follows the site's email rule; it
+   * must send, never declare the send again.
+   */
+  handle(kind: string, handlers: BulkSendHandlers): void;
+  /**
+   * Ask before a bulk or scheduled send. `{ held: false }`: the site is
+   * production and not held, so send it now. `{ held: true, id }`: it is
+   * held, and nothing is to be sent; a person's Release later calls the
+   * kind's `release`. Declaring the same `ref` again holds it once, and a
+   * send already held stays held, for a person to release, even once the
+   * site sends normally.
+   */
+  declare(send: BulkSendDeclaration): Promise<BulkSendDecision>;
+}
+
+/**
  * @experimental The read-only `site` view of the plugin context.
  */
 export interface PluginSiteView {
@@ -882,6 +927,23 @@ export interface PluginSiteView {
    * asking then decides it.
    */
   read(): Promise<PluginSiteReading>;
+  /** This plugin's bulk and scheduled sends, held outside production. */
+  readonly bulkSends: PluginBulkSends;
+  /**
+   * Declare a kind of outgoing side effect this plugin holds itself while the
+   * site is held (a search ping), so what waits counts it beside core's own:
+   * the held banner and Settings › Environments. The plugin keeps what it
+   * holds in its own package; `count` answers how many wait now.
+   */
+  declareHeld(kind: string, held: HeldKindDeclaration): void;
+  /**
+   * The site's production addresses, the origins its real visitors use, as
+   * the deploy names them in `NEXTLY_PRODUCTION_ADDRESSES`: http(s) origins,
+   * in order, each once; none where it names none. Read from the deploy
+   * alone, with no database, so a plugin may read it anywhere, a save's
+   * transaction included, and never reads the variable itself.
+   */
+  readonly productionAddresses: readonly string[];
 }
 
 export interface PluginContext {
@@ -1011,11 +1073,11 @@ export interface PluginContext {
   logger: Logger;
 
   /**
-   * @experimental The site this plugin runs in: its environment and whether it is
-   * held, to read and never to set. A plugin with outgoing side effects of its
-   * own (search pings, a newsletter) holds them outside `production` and while
-   * the site is held; email sent through core's email service follows core's
-   * rules without the plugin asking.
+   * @experimental The site this plugin runs in: its environment, whether it is
+   * held and its production addresses, to read and never to set. A plugin
+   * with outgoing side effects of its own (search pings, a newsletter) holds
+   * them outside `production` and while the site is held; email sent through
+   * core's email service follows core's rules without the plugin asking.
    */
   site: PluginSiteView;
 
@@ -1209,6 +1271,18 @@ export interface PluginSecurityApi {
   readonly digests: KeyedDigests;
   /** Verifying the webhooks the plugin receives, in a common scheme or its own. */
   readonly webhooks: PluginReceivedWebhooks;
+  /**
+   * Sealing and opening the plugin's own secret values, such as an API key
+   * kept in one of its tables, under the site's secret and bound to the
+   * plugin's name and the path given.
+   *
+   * On every plugin's context, like `digests` and `secrets`, rather than
+   * behind a capability: it reaches only the plugin's own data, bound to its
+   * boot name under the site's secret, so it widens nothing a reviewer reads
+   * a manifest for. `capabilities.secrets` names settings paths that core
+   * encrypts, and needs a settings schema, so it is not a switch for this.
+   */
+  readonly sealed: PluginSealedValues;
 }
 
 /** @experimental Writing one plugin's declared audit events. */
@@ -1321,12 +1395,44 @@ export interface PluginAdminAppearance {
    * surface on its own.
    */
   iconAsset?: string;
+  /**
+   * @experimental The tint of the plugin's tile on the Plugins screen, where
+   * its icon sits on a solid tile: one of eight names (`PLUGIN_TILE_TINTS`),
+   * each defined for light and dark by the admin's theme, never a colour
+   * value. Without one, or with a name outside the eight, the tile is slate.
+   * The rail's icons stay one colour whatever this says. Mirrored by the
+   * declaration's `admin.tint`.
+   */
+  tint?: PluginTileTint;
   /** Custom label override (defaults to plugin name) */
   label?: string;
   /** Badge text shown next to the plugin name (e.g., "Beta", "New") */
   badge?: string;
   /** Badge variant for styling */
   badgeVariant?: "default" | "secondary" | "destructive" | "outline";
+}
+
+/**
+ * @experimental Where a plugin's setup lives (`PluginAdminConfig.setup`).
+ */
+export interface PluginAdminSetup {
+  /**
+   * The page that holds the plugin's setup: one of its own pages, written as
+   * `/admin/plugins/<slug>/<path>`, where `<path>` is a
+   * `contributes.admin.pages` entry's `path`. A value naming anything else is
+   * ignored, as if the plugin named no setup page.
+   */
+  page: string;
+  /**
+   * The path of one of the plugin's own `GET` routes (`contributes.routes`)
+   * that answers how many of its setup steps are done and how many there are,
+   * as `{ done, total }` (`pluginSetupProgress` in the plugin SDK builds it).
+   * The count is read from the route when the Plugins screen is drawn, with
+   * the route's own permission, rather than carried in the admin's start-up
+   * data, so starting the admin reads no plugin's state. Without it the
+   * screen shows no progress. A path naming no such route is ignored.
+   */
+  progress?: string;
 }
 
 /**
@@ -1374,16 +1480,22 @@ export {
  */
 export interface PluginAdminConfig {
   /**
-   * Immutable sidebar placement for this plugin's items.
+   * Where this plugin's menu items appear, for each item that names no place
+   * of its own (a menu item's `section` names one per item).
    *
    * Use `AdminPlacement` constants for TypeScript autocomplete:
-   * - `AdminPlacement.COLLECTIONS` (Collections section)
-   * - `AdminPlacement.SINGLES` (Singles section)
-   * - `AdminPlacement.USERS` (Users inner sidebar)
-   * - `AdminPlacement.SETTINGS` (Settings inner sidebar)
-   * - `AdminPlacement.PLUGINS` (Plugins section, default)
+   * - `AdminPlacement.STANDALONE` (the main menu, as the plugin's own item)
+   * - `AdminPlacement.COLLECTIONS` (inside Collections)
+   * - `AdminPlacement.SINGLES` (inside Singles)
+   * - `AdminPlacement.USERS` (inside Users)
+   * - `AdminPlacement.SETTINGS` (inside Settings)
+   * - `AdminPlacement.NONE` (no menu, by choice)
    *
-   * If not set, falls back to `"plugins"`.
+   * If not set, an item that names no place either gets no menu link: its
+   * page opens by its address, from links inside the plugin's own pages and,
+   * as the plugin's main page, from its "Open", and a development start warns
+   * about it. There is no Plugins place. A place never grants access: each
+   * page's own permission decides who sees it.
    */
   placement?: AdminPlacement;
 
@@ -1419,8 +1531,10 @@ export interface PluginAdminConfig {
     | "settings";
 
   /**
-   * Where the plugin's own rail item goes when it is opened, for a plugin
-   * placed `AdminPlacement.STANDALONE`. Written the way a menu item's `to` is:
+   * The plugin's main page: where its own rail item goes when it is opened,
+   * for a plugin placed `AdminPlacement.STANDALONE`, and where the Plugins
+   * screen's "Open" button will go, wherever its items are placed, once that
+   * screen draws one. Written the way a menu item's `to` is:
    *
    * - one of the plugin's own pages, as `/admin/plugins/<slug>/<path>`, where
    *   `<path>` is a `contributes.admin.pages` entry's `path`;
@@ -1448,6 +1562,47 @@ export interface PluginAdminConfig {
    * ```
    */
   landing?: string;
+
+  /**
+   * @experimental The plugin's settings page: where the Plugins screen's
+   * "Settings" button will go once that screen draws one; this mark is read
+   * now so a plugin can declare it ahead. One of the plugin's own pages, as `/admin/plugins/<slug>/<path>`, where
+   * `<path>` is a `contributes.admin.pages` entry's `path`; it may be placed
+   * anywhere, or nowhere, like any other page.
+   *
+   * A reader who may not open it (a page whose `requiredPermission` they
+   * lack) is sent where "Settings" would go without it. A value naming
+   * anything else is ignored, as if unset, and reported at start-up in
+   * development.
+   *
+   * @example
+   * ```ts
+   * admin: {
+   *   placement: AdminPlacement.STANDALONE,
+   *   landing: "/admin/plugins/analytics/overview",
+   *   settingsPage: "/admin/plugins/analytics/settings",
+   * }
+   * ```
+   */
+  settingsPage?: string;
+
+  /**
+   * @experimental Where the plugin's setup lives, and how the running plugin
+   * reports how far along it is. The Plugins screen points to `page` while
+   * setup is unfinished, and lists no steps of its own: they stay on the
+   * plugin's page. Mirrored by the declaration's `admin.setup`.
+   *
+   * @example
+   * ```ts
+   * admin: {
+   *   setup: {
+   *     page: "/admin/plugins/analytics/overview",
+   *     progress: "/setup-progress",
+   *   },
+   * }
+   * ```
+   */
+  setup?: PluginAdminSetup;
 
   /** Plugin description shown on the plugin settings page */
   description?: string;
@@ -1579,6 +1734,14 @@ export interface PluginDefinition<W extends AnyWidget = AnyWidget> {
    * wired.
    */
   enabled?: boolean;
+
+  /**
+   * @experimental That this plugin sends email, and why, in a few words a
+   * site's owner reads in the setup card's email step ("your forms need it").
+   * Its package declaration says the same (`sendsEmail`), and the declaration
+   * check compares the two.
+   */
+  sendsEmail?: { reason: string };
 
   /**
    * @experimental What this plugin may do beyond its own tables and routes.
@@ -2300,8 +2463,12 @@ export interface PluginCapabilities {
   /**
    * Hosts `ctx.fetch` may reach: an exact hostname or one leading `*.`
    * wildcard. Absent means `ctx.fetch` is not available at all.
+   *
+   * `timeoutSeconds` is how long one request may take, redirects included: a
+   * whole number from 1 to 300, 30 when left out. The host's own function
+   * limit still applies, so a long model call belongs in a background job.
    */
-  net?: { outbound: string[] };
+  net?: { outbound: string[]; timeoutSeconds?: number };
   /**
    * Declares that the plugin runs raw SQL. Default false. Without it,
    * `ctx.db.raw` has no `execute` or `run`; with it, `ctx.db.raw` is the live
@@ -2501,14 +2668,68 @@ function fieldsBySlug<R extends { slug: string }, F>(
   return new Map(records.map(record => [record.slug, fieldsOf(record)]));
 }
 
+/** The owner core's own declarations are kept under, in a context with no plugin. */
+const CORE_SENDS_OWNER = "nextly";
+
+/** The longest name a kind of held send or side effect may have. */
+const MAX_HELD_KIND = 64;
+
+/** `words`, checked: what a held kind is called, one and many, each with text in it. */
+function heldWordsOf(words: unknown, what: string): void {
+  const ok =
+    typeof words === "object" &&
+    words !== null &&
+    ["one", "other"].every(key => {
+      const value = (words as Record<string, unknown>)[key];
+      return typeof value === "string" && value.trim() !== "";
+    });
+  if (!ok) {
+    throw NextlyError.invalidInput({
+      message: `${what} needs \`words\`: what one is called and what many are, such as { one: "newsletter", other: "newsletters" }.`,
+    });
+  }
+}
+
+/** `kind`, checked: a name with text in it, of at most 64 characters. */
+function heldKindOf(kind: unknown, what: string): string {
+  if (
+    typeof kind !== "string" ||
+    kind.trim() === "" ||
+    kind.length > MAX_HELD_KIND
+  ) {
+    throw NextlyError.invalidInput({
+      message: `${what} needs a kind: a name of 1 to ${MAX_HELD_KIND} characters.`,
+    });
+  }
+  return kind.trim();
+}
+
 /**
  * The context's `site` view: the environment service's answer, narrowed to
  * what a plugin reads and frozen, so a plugin can neither set the environment
  * nor change
  * the answer another reader gets. The service is loaded on the first read,
- * so a context that never asks does not load it.
+ * so a context that never asks does not load it. The production addresses
+ * are the deploy's, read from the process at each ask, as the plugins read
+ * them before core held them: they need no database, and a test that names
+ * them after the start is answered with them.
+ *
+ * What the plugin declares about the sends it holds is kept under its name
+ * (`owner`), and taken back before the plugin starts again, as its hooks are.
  */
-function pluginSiteView(): PluginSiteView {
+function pluginSiteView(
+  pluginName: string | undefined,
+  /**
+   * The registration's own `nextly_meta`, where held sends are kept: an older
+   * registration's callback, run after a reload, keeps to its own database.
+   */
+  heldSendStore: () => DeclaringMeta
+): PluginSiteView {
+  const owner = pluginName ?? CORE_SENDS_OWNER;
+  /** Take a registration back when the plugin starts again. */
+  const tracked = (undo: () => void): void => {
+    if (pluginName !== undefined) recordPluginSubscription(pluginName, undo);
+  };
   return Object.freeze({
     async read(): Promise<PluginSiteReading> {
       const { currentSiteEnvironment } = await import(
@@ -2519,6 +2740,54 @@ function pluginSiteView(): PluginSiteView {
         environment: state.environment,
         held: state.held,
       });
+    },
+    bulkSends: Object.freeze({
+      handle(kind: string, handlers: BulkSendHandlers): void {
+        const name = heldKindOf(kind, "ctx.site.bulkSends.handle");
+        heldWordsOf(handlers?.words, "ctx.site.bulkSends.handle");
+        // Checked by kind, not called: a plugin written without types can
+        // hand anything here.
+        if (
+          typeof handlers.release !== "function" ||
+          !["function", "undefined"].includes(typeof handlers.discard)
+        ) {
+          throw NextlyError.invalidInput({
+            message:
+              "ctx.site.bulkSends.handle needs `release`, a function that sends one now, and an optional `discard`.",
+          });
+        }
+        tracked(registerBulkSendKind(owner, name, handlers));
+      },
+      async declare(send: BulkSendDeclaration): Promise<BulkSendDecision> {
+        // Loaded on the first declaration, as the environment service is.
+        const { declareBulkSend, siteSendsNow } = await import(
+          "../domains/environments/bulk-sends/declare"
+        );
+        return declareBulkSend(
+          {
+            meta: heldSendStore(),
+            // Whether the site sends now, as `read()` answers its environment.
+            sendsNow: siteSendsNow,
+            now: () => new Date(),
+          },
+          owner,
+          send
+        );
+      },
+    }),
+    declareHeld(kind: string, held: HeldKindDeclaration): void {
+      const name = heldKindOf(kind, "ctx.site.declareHeld");
+      heldWordsOf(held?.words, "ctx.site.declareHeld");
+      if (typeof held.count !== "function") {
+        throw NextlyError.invalidInput({
+          message:
+            "ctx.site.declareHeld needs `count`, a function answering how many wait now.",
+        });
+      }
+      tracked(registerHeldKind(owner, name, held));
+    },
+    get productionAddresses(): readonly string[] {
+      return deployProductionAddresses();
     },
   });
 }
@@ -3032,8 +3301,16 @@ export function createPluginContext(
   });
 
   // Built once per context rather than per call: it closes over the
-  // allowlist, and nothing about it changes between requests.
-  const pluginFetch = plugin ? createPluginFetchFor(plugin) : undefined;
+  // allowlist, and nothing about it changes between requests. The owner's
+  // private hosts come from the consent read before any `setup` ran, under
+  // the name the boot resolved, never from `config.security`, which a
+  // transformer may have rewritten.
+  const pluginFetch = plugin
+    ? createPluginFetchFor(
+        plugin,
+        privateHostsFor(config.pluginConsent, bootNameOf(plugin))
+      )
+    : undefined;
   const pluginPrincipals = plugin ? createPluginPrincipals(plugin) : undefined;
   const pluginLimits = plugin ? createPluginLimits(plugin) : undefined;
   // Whose secrets and webhook types this context reaches: the plugin's, or
@@ -3369,6 +3646,19 @@ export function createPluginContext(
             env.NEXTLY_SECRET_PREVIOUS
           ),
       }),
+      // Bound to this plugin's boot name, so it opens only what this plugin
+      // sealed. The secrets are read per call, as its settings read them, so
+      // a rotation applies at once. A context built without a plugin (the
+      // auth strategies', an app hook's) gets one that refuses: those share
+      // one owner, and a package's auth strategy is handed one, so it could
+      // otherwise open what another of them sealed.
+      sealed: plugin
+        ? createPluginSealedValues({
+            owner,
+            current: () => env.NEXTLY_SECRET,
+            secrets: () => pluginSettingsSecrets(env),
+          })
+        : createPluginlessSealedValues(),
     },
     // Kept within this plugin's name, which decides the types it may record.
     // The adapter is read per call and through this context's own resolver,
@@ -3378,7 +3668,7 @@ export function createPluginContext(
     // The site's environment and held state, read-only. A plain frozen object,
     // as it holds no per-request state; the environment service keeps the one
     // answer.
-    site: pluginSiteView(),
+    site: pluginSiteView(pluginName, () => getServiceFn("metaService")),
     webhooks: createPluginWebhooks(
       owner,
       () => asSecretsAdapter(getServiceFn("adapter")),

@@ -34,9 +34,12 @@
  */
 import { z } from "zod";
 
+import { AdminPlacement } from "../admin-placement";
+import { MAX_TIMEOUT_SECONDS } from "../runtime/outbound-timeout";
 import { isValidRange } from "../semver-range";
 
 import { PLUGIN_PACKAGE_DECLARATION_FORMAT } from "./format-version";
+import { PLUGIN_TILE_TINTS } from "./tints";
 
 export { PLUGIN_PACKAGE_DECLARATION_FORMAT };
 
@@ -106,11 +109,25 @@ const relativePath = z
     "must be a relative path with forward slashes that stays inside its folder"
   );
 
-/** An option the install asks for, given to the plugin's call as a literal. */
+/**
+ * An option the install asks for, given to the plugin's call as a literal.
+ *
+ * An option is never secret: its value is written into `nextly.config.ts`,
+ * which is committed. `secret` is a key the format names so that every reader
+ * refuses `secret: true`, the site's lenient reader included, which would
+ * otherwise read past it as an unknown key. A secret is declared under `env`
+ * with `secret: true` instead.
+ */
 const OPTION = z
   .object({
     description: text,
     format: z.enum(["text", "url"]).optional(),
+    secret: z
+      .literal(false, {
+        error:
+          "an option can't be secret: its value is written into nextly.config.ts, which is committed. Declare the secret under `env` with `secret: true`",
+      })
+      .optional(),
   })
   .strict();
 
@@ -196,8 +213,8 @@ const CONFLICTING_FILE = z
 
 /**
  * What the plugin may access, in the words of `capabilities` (`outbound`,
- * `secrets`, `rawSql`, `login`) plus the content it reads and writes and the
- * public addresses it adds to the site.
+ * `timeoutSeconds`, `secrets`, `rawSql`, `login`) plus the content it reads
+ * and writes and the public addresses it adds to the site.
  */
 const ACCESS = z
   .object({
@@ -212,6 +229,8 @@ const ACCESS = z
       z.string().regex(/^\/\S*$/, "must be a path starting with /")
     ).optional(),
     outbound: uniqueList(text).optional(),
+    // Optional, so it keeps format 1: left out, a request has the default.
+    timeoutSeconds: z.int().min(1).max(MAX_TIMEOUT_SECONDS).optional(),
     secrets: uniqueList(text).optional(),
     rawSql: z.boolean().optional(),
     login: z.boolean().optional(),
@@ -225,6 +244,102 @@ const PLUGINS = z
     conflicts: uniqueList(packageName).optional(),
   })
   .strict();
+
+/**
+ * That the plugin sends email, and why, in a few words a site's owner reads
+ * ("your forms need it"). Optional, so it keeps format 1: a declaration
+ * without it is read as before, and a reader that does not know it reads the
+ * rest (`readPluginPackageDeclaration`).
+ */
+const SENDS_EMAIL = z.object({ reason: text }).strict();
+
+/**
+ * An admin page's path under the plugin's namespace, as a
+ * `contributes.admin.pages` entry's `path` writes it: words joined by `/`,
+ * with no leading slash, query or hash.
+ */
+const PAGE_PATH = z
+  .string()
+  .regex(
+    /^[\w.-]+(?:\/[\w.-]+)*$/,
+    "must be a page's path under the plugin, such as overview or reports/monthly"
+  );
+
+/**
+ * The places a page can be drawn in, as the plugin's admin config names
+ * them. There is no Plugins place.
+ */
+const PAGE_PLACES = [
+  AdminPlacement.STANDALONE,
+  AdminPlacement.COLLECTIONS,
+  AdminPlacement.SINGLES,
+  AdminPlacement.USERS,
+  AdminPlacement.SETTINGS,
+  AdminPlacement.NONE,
+] as const;
+
+/**
+ * One admin page the plugin adds, and the place it appears in the menus.
+ * `place` left out means the page names no place: it gets no menu link, as
+ * the definition draws it.
+ */
+const ADMIN_PAGE = z
+  .object({ path: PAGE_PATH, place: z.enum(PAGE_PLACES).optional() })
+  .strict();
+
+/**
+ * Where the plugin shows in the admin, so the catalogue can say it before
+ * anything is installed: its admin pages and each one's place, its main page
+ * (one of those pages, or one of its collections), its settings page, its
+ * icon and the tint of its tile, and the page that holds its setup. Mirrors
+ * the plugin's own admin config, which the comparison checks it against.
+ */
+const ADMIN = z
+  .object({
+    pages: z
+      .array(ADMIN_PAGE)
+      .refine(
+        pages => new Set(pages.map(page => page.path)).size === pages.length,
+        "names a page more than once"
+      )
+      .optional(),
+    main: z
+      .union([
+        PAGE_PATH,
+        z
+          .object({
+            collection: z.string().regex(NAME, "must be a collection's slug"),
+          })
+          .strict(),
+      ])
+      .optional(),
+    settings: PAGE_PATH.optional(),
+    setup: PAGE_PATH.optional(),
+    // A Lucide icon's name, as `admin.appearance.icon` gives it.
+    icon: text.optional(),
+    // A name from the fixed palette, never a colour. Left out, the tile is slate.
+    tint: z.enum(PLUGIN_TILE_TINTS).optional(),
+  })
+  .strict()
+  .superRefine((admin, ctx) => {
+    // The main, settings and setup pages are pages the plugin declares here,
+    // so the catalogue can say where each button goes.
+    const declared = new Set((admin.pages ?? []).map(page => page.path));
+    const marks = [
+      ["main", typeof admin.main === "string" ? admin.main : undefined],
+      ["settings", admin.settings],
+      ["setup", admin.setup],
+    ] as const;
+    for (const [key, path] of marks) {
+      if (path !== undefined && !declared.has(path)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message: `names the page "${path}", which admin.pages does not list`,
+        });
+      }
+    }
+  });
 
 /**
  * A declaration in format 1. Every field but `format`, `core` and `databases`
@@ -266,9 +381,11 @@ export const PLUGIN_PACKAGE_DECLARATION_SCHEMA = z
       .object({ install: z.boolean(), uninstall: z.boolean() })
       .strict()
       .optional(),
-    liveSwitch: z.boolean().optional(),
     access: ACCESS.optional(),
     beforeRemove: z.array(text).optional(),
+    sendsEmail: SENDS_EMAIL.optional(),
+    // Optional, so it keeps format 1: a declaration without it is read as before.
+    admin: ADMIN.optional(),
   })
   .strict();
 
@@ -285,6 +402,9 @@ export type PluginPackageRegistration = z.infer<typeof REGISTRATION>;
 
 /** @experimental An option the install asks for. */
 export type PluginPackageInstallOption = z.infer<typeof OPTION>;
+
+/** @experimental Where the plugin shows in the admin, as its declaration says. */
+export type PluginPackageAdmin = z.infer<typeof ADMIN>;
 
 /** @experimental Content types named by slug, or a scope of them. */
 export type PluginContentTarget = z.infer<typeof CONTENT_TARGET>;

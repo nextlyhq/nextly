@@ -159,6 +159,9 @@ describe.each(getConfiguredTestDialects())(
               singles: [
                 {
                   slug: "landing",
+                  // Two Page Builder fields, so the Single names the one it
+                  // opens on, or the boot refuses it.
+                  admin: { mainField: "content" },
                   fields: [
                     { name: "title", type: "text" },
                     { name: "content", type: BLOCKS_TYPE },

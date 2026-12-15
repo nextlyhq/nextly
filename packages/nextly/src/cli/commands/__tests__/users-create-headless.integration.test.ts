@@ -226,13 +226,16 @@ describe.each(getConfiguredTestDialects())(
           "✓ Created the first administrator, sam@example.com, with no password yet.",
           USAGE_OFF,
           expect.stringMatching(
-            /^ℹ Start the site, then open this link before \S+ to set the password, then sign in with it\. It works once\.$/
+            /^ℹ Start the site, then open this path on the address the site is served on, the one `next dev` or your host shows, before \S+ to set the password, then sign in with it\. It works once\.$/
           ),
         ]);
         expect(lines).toHaveLength(4);
         expect(run.stderr).not.toContain(FAILED_RETIREMENT);
         expect(run.stderr).not.toContain("[auth]");
-        const link = new URL(lines.at(-1) ?? "");
+        // No address is configured, so the link is the path to open on the
+        // site, with no guessed host in front of it.
+        expect(lines.at(-1)).toMatch(/^\/admin\/reset-password\?/);
+        const link = new URL(lines.at(-1) ?? "", "http://site.invalid");
         expect(link.pathname).toBe("/admin/reset-password");
         expect(link.searchParams.get("for")).toBe("first-admin");
         const token = link.searchParams.get("token") ?? "";

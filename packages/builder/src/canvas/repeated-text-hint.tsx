@@ -379,7 +379,9 @@ function HintQuestion({
         <span>{REPEATED_TEXT_WORDS.hint(entry)}</span>
       </p>
       <div className="flex justify-end gap-1.5">
-        <Button type="button" variant="ghost" size="sm" onClick={onKeep}>
+        {/* "Keep it" backs out, so it is the outline button at Connect's
+            height, as every builder popup's Cancel is. */}
+        <Button type="button" variant="outline" size="sm" onClick={onKeep}>
           {REPEATED_TEXT_WORDS.keep}
         </Button>
         <Button

@@ -22,8 +22,6 @@
  */
 import type { Command } from "commander";
 
-import { announceMode, announceStart } from "./environment";
-
 /**
  * Whether a command that starts with its own line may reach a database: one
  * that may names it when it connects, and the start-up check times it to
@@ -89,15 +87,4 @@ export function declareFirstLine<C extends Command>(
 /** The line `command` declared it starts with, or `undefined` when it declared none. */
 export function declaredFirstLine(command: Command): FirstLine | undefined {
   return DECLARED.get(command);
-}
-
-/**
- * Prints the first line `command` declared, through the writer the program set
- * for the run (nothing under `--quiet`). The database line is printed once a
- * run, so the command's own connection does not print it again.
- */
-export function printFirstLine(command: Command): void {
-  const first = DECLARED.get(command);
-  if (first?.kind === "database") announceMode();
-  else if (first?.kind === "start") announceStart(first.line);
 }
