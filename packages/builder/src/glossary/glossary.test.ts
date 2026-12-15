@@ -366,7 +366,7 @@ describe("the glossary", () => {
     expect(CONNECT_WORDS).toEqual({
       connect: "Connect to a field",
       disconnect: "Disconnect",
-      toFix: "Connected fields to fix",
+      toFix: "Missing fields",
       disconnected: "Disconnected.",
       reconnectOrDisconnect: "Reconnect it, or disconnect it.",
       imageFallbackShown: "Shown when the connected field has no image.",

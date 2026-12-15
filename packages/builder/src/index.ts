@@ -298,6 +298,13 @@ export { blockLabel } from "./panels/add/inserter";
  */
 export { revealNode } from "./canvas/reveal-node";
 /**
+ * @experimental The item an ask for a block's setting names to open that
+ * prop's field picker (`askSetting(id, { tab: "content", id: prop, item })`):
+ * how a host's link to "pick another field" for a broken connection lands
+ * the author in the list of fields.
+ */
+export { FIELD_PICKER_ITEM } from "./bindings/binding-controls";
+/**
  * A binding as a person reads it on this platform ("⌘K" on a Mac, "Ctrl+K"
  * elsewhere), for a host drawing a shortcut hint beside its own control.
  *

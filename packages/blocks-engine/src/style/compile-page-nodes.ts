@@ -178,7 +178,7 @@ const NO_FLOW_GAP: readonly Declaration[] = [
  * block flow. Every flex and grid form counts, including the inline and
  * two-keyword ones (`inline-flex`, `block grid`).
  */
-function spacesWithGap(display: string): boolean {
+export function spacesWithGap(display: string): boolean {
   return /\b(?:flex|grid)\b/.test(display);
 }
 
@@ -234,7 +234,10 @@ export function layoutModeRules(
 }
 
 /** The compiled `display` one breakpoint's values state, if any. */
-function displayAt(values: unknown, tokenPrefix: string): string | undefined {
+export function displayAt(
+  values: unknown,
+  tokenPrefix: string
+): string | undefined {
   if (!isPlainRecord(values) || !Object.hasOwn(values, "display")) {
     return undefined;
   }

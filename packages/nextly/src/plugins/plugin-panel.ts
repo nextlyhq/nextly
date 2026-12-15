@@ -54,7 +54,7 @@ export interface PublishedPluginPanel {
 }
 
 /** The fields a child item may not carry: its parent is what the panel lists. */
-const PARENT_ONLY_FIELDS = ["group", "count", "badge"] as const;
+const PARENT_ONLY_FIELDS = ["group", "count", "badge", "hidesAtZero"] as const;
 
 /**
  * The plugin's panel, checked against what the plugin registers and owns:
@@ -167,7 +167,13 @@ function childWithoutPanelFields(
     return child;
   }
   problems.push({ kind: "panel-child-panel-fields", subject: child.label });
-  const { group: _group, count: _count, badge: _badge, ...rest } = child;
+  const {
+    group: _group,
+    count: _count,
+    badge: _badge,
+    hidesAtZero: _hidesAtZero,
+    ...rest
+  } = child;
   return rest;
 }
 
@@ -186,7 +192,8 @@ function withPanelFields(
 ): PluginMenuItem {
   // Read before the checks below, which narrow `item` by what its type allows.
   const { label } = item;
-  const { group, count, badge, ...fields } = item;
+  // `hidesAtZero` is kept only beside the badge it reads, below.
+  const { group, count, badge, hidesAtZero, ...fields } = item;
   const kept: PluginMenuItemFields = keptGroup(group, scope.known)
     ? { ...fields, group }
     : fields;
@@ -205,9 +212,10 @@ function withPanelFields(
   if (number === undefined) return kept;
   const resolved = resolvedCount(number, scope.plugin, label, problems);
   if (resolved === undefined) return kept;
-  return count === undefined
-    ? { ...kept, badge: resolved }
-    : { ...kept, count: resolved };
+  if (count !== undefined) return { ...kept, count: resolved };
+  return hidesAtZero === true
+    ? { ...kept, badge: resolved, hidesAtZero }
+    : { ...kept, badge: resolved };
 }
 
 /** Whether an item's group is one the plugin declares. */

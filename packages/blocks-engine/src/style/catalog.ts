@@ -440,7 +440,9 @@ export const STYLE_CATALOG: readonly StyleProperty[] = [
   {
     property: "gap",
     group: "layout",
-    appliesWhen: ["flex-or-grid-container"],
+    // In block flow the compiler writes it as the top margin of each block
+    // after the first (`style/flow-gap`), so it applies there too.
+    appliesWhen: ["flex-or-grid-container", "block-container"],
     shape: dimension("gap", {
       keywords: ["normal"],
       maxParts: 2,

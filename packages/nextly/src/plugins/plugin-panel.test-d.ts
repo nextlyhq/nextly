@@ -95,3 +95,34 @@ expectTypeOf<{
   attention: string;
   where: { status: { equals: string } };
 }>().not.toExtend<PluginItemCount>();
+
+// A badge may leave its item out of the panel while it reads 0; absent, the
+// item is shown at 0 as every item was before (the "Bindings to fix" item
+// above carries none and stays valid).
+const hidden: PluginMenuItem = {
+  label: "Missing fields",
+  to: "/admin/plugins/acme/missing",
+  badge: { attention: "acme/bindings-to-fix" },
+  hidesAtZero: true,
+};
+void hidden;
+// The badge's variant: the one an item without a count takes.
+expectTypeOf<
+  Extract<PluginMenuItem, { count?: never }>["hidesAtZero"]
+>().toEqualTypeOf<boolean | undefined>();
+// A quiet count is shown at 0 by what it is: it takes no `hidesAtZero`.
+const quiet = {
+  label: "Q",
+  to: "/x",
+  count: { collection: "patterns" },
+  hidesAtZero: true as const,
+};
+// @ts-expect-error -- a count told to hide at 0
+const hiddenCount: PluginMenuItem = quiet;
+void hiddenCount;
+expectTypeOf<{
+  label: string;
+  to: string;
+  count: { collection: string };
+  hidesAtZero: true;
+}>().not.toExtend<PluginMenuItem>();

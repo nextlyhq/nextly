@@ -244,6 +244,7 @@ export async function runPageAction(
     { anyEntry: true }
   );
   const field = page.field ?? DEFAULT_FIELD;
+  const namedQueries = setup.bindings?.()?.namedQueries;
   const read = await readForAction(ctx, page, field, body.expect);
   const planned = await planAction(
     ctx,
@@ -258,6 +259,7 @@ export async function runPageAction(
         ? {}
         : { templateTarget: read.templateTarget.collection }),
       blocks: setup.blocks,
+      ...(namedQueries === undefined ? {} : { namedQueries }),
     },
     setup
   );
