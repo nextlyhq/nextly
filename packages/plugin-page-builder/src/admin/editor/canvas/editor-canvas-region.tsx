@@ -51,6 +51,7 @@ import { CanvasFirstAddChoosers } from "./canvas-first-add-choosers";
 import { CanvasFormStates } from "./canvas-form-states";
 import { CanvasImageStates } from "./canvas-image-states";
 import { previewedCanvas } from "./canvas-preview-mode";
+import { EntryFramed } from "./entry-frame";
 import { CanvasLoading, SiteLayoutNote } from "./site-canvas";
 import { findSitePagesIn } from "./site-pages-client";
 import { EditorPageInserters } from "./starter-pages-client";
@@ -491,71 +492,75 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
               </>
             }
           >
-            <Canvas
-              // The document as the open variant draws it, in a component's
-              // view, with a selected block it hides on this device drawn
-              // while selected; the document itself otherwise.
-              document={view.reveal.document}
-              rootRef={canvasRoot}
-              onRoot={setCanvasElement}
-              forcedState={shownStyleState}
-              siteStyles={siteSheet(canvasSiteStyle)}
-              selectedId={editor.selectedId}
-              selectedIds={editor.selection.ids}
-              // A block selected on the canvas, or none on its ground, clears
-              // a selected header or footer.
-              onSelect={view.selectedRegion.selectOnCanvas}
-              // A list note's "Choose a field": the list selected and the
-              // author taken to its first sort row.
-              onListSortField={editor.askSortField}
-              // An Entry content note's "Replace with Rich text connected
-              // to …": a Rich text block connected to the field the note
-              // names, in its place.
-              onUseRichText={(id, field) =>
-                replaceWithRichTextBody(editor, id, field)
-              }
-              // The style context and the host policy, derived above so both
-              // are one object with one identity rather than rebuilt per
-              // render.
-              render={canvasRender}
-              dragHandlers={drag.handlers}
-              // The regions of the page's layout, drawn around it from the
-              // published set, as a visitor gets them, and the one selected.
-              regions={view.canvasRegions}
-              // Where the site default shows no header or footer: the band
-              // saying so, with its ways to fill it.
-              emptyRegions={view.emptyRegionBands.bands}
-              selectedRegion={view.selectedRegion.selection.area}
-              onSelectRegion={view.selectedRegion.selection.select}
-              // A double-click on a region, or Enter on it while selected,
-              // edits it in place, for someone who may edit components; and
-              // the region being edited, drawn from its live document with
-              // its blocks addressed, the page around it inert under the dim.
-              {...regionEditingProps(view)}
-              // The conditioned blocks visitors never see, because the page
-              // can't check their conditions: badged in red on the canvas.
-              conditionsUnchecked={view.conditionsUnchecked}
-              // While the author applies the conditions for the previewed
-              // entry: a hidden block drawn as its marker, a shown one badged.
-              {...(view.conditionsApplied === undefined
-                ? {}
-                : { conditionsApplied: view.conditionsApplied })}
-              // The page as drawn, the previewed entry's blocks composed in
-              // once, here, with the conditions judged on it.
-              composed={view.composedDocument}
-              // The same object those handlers came from, forwarded whole.
-              // The canvas draws what the pointer currently means — which
-              // block is in flight, which container is receiving it — and
-              // decides none of it.
-              drag={drag}
-              // The pointer route into typing a block's text. Its keyboard
-              // counterpart is the Enter binding, registered in the same
-              // place so a surface cannot gain one without the other.
-              onDoubleClick={view.preview.onDoubleClick}
-              // On a set's own screen, where any page goes, between its
-              // header and footer.
-              {...placeholderOf(view)}
-            />
+            {/* The shared frame the site draws this entry inside, drawn
+                greyed above and below its design, out of reach. */}
+            <EntryFramed kind={view.initialDocument.kind}>
+              <Canvas
+                // The document as the open variant draws it, in a component's
+                // view, with a selected block it hides on this device drawn
+                // while selected; the document itself otherwise.
+                document={view.reveal.document}
+                rootRef={canvasRoot}
+                onRoot={setCanvasElement}
+                forcedState={shownStyleState}
+                siteStyles={siteSheet(canvasSiteStyle)}
+                selectedId={editor.selectedId}
+                selectedIds={editor.selection.ids}
+                // A block selected on the canvas, or none on its ground, clears
+                // a selected header or footer.
+                onSelect={view.selectedRegion.selectOnCanvas}
+                // A list note's "Choose a field": the list selected and the
+                // author taken to its first sort row.
+                onListSortField={editor.askSortField}
+                // An Entry content note's "Replace with Rich text connected
+                // to …": a Rich text block connected to the field the note
+                // names, in its place.
+                onUseRichText={(id, field) =>
+                  replaceWithRichTextBody(editor, id, field)
+                }
+                // The style context and the host policy, derived above so both
+                // are one object with one identity rather than rebuilt per
+                // render.
+                render={canvasRender}
+                dragHandlers={drag.handlers}
+                // The regions of the page's layout, drawn around it from the
+                // published set, as a visitor gets them, and the one selected.
+                regions={view.canvasRegions}
+                // Where the site default shows no header or footer: the band
+                // saying so, with its ways to fill it.
+                emptyRegions={view.emptyRegionBands.bands}
+                selectedRegion={view.selectedRegion.selection.area}
+                onSelectRegion={view.selectedRegion.selection.select}
+                // A double-click on a region, or Enter on it while selected,
+                // edits it in place, for someone who may edit components; and
+                // the region being edited, drawn from its live document with
+                // its blocks addressed, the page around it inert under the dim.
+                {...regionEditingProps(view)}
+                // The conditioned blocks visitors never see, because the page
+                // can't check their conditions: badged in red on the canvas.
+                conditionsUnchecked={view.conditionsUnchecked}
+                // While the author applies the conditions for the previewed
+                // entry: a hidden block drawn as its marker, a shown one badged.
+                {...(view.conditionsApplied === undefined
+                  ? {}
+                  : { conditionsApplied: view.conditionsApplied })}
+                // The page as drawn, the previewed entry's blocks composed in
+                // once, here, with the conditions judged on it.
+                composed={view.composedDocument}
+                // The same object those handlers came from, forwarded whole.
+                // The canvas draws what the pointer currently means — which
+                // block is in flight, which container is receiving it — and
+                // decides none of it.
+                drag={drag}
+                // The pointer route into typing a block's text. Its keyboard
+                // counterpart is the Enter binding, registered in the same
+                // place so a surface cannot gain one without the other.
+                onDoubleClick={view.preview.onDoubleClick}
+                // On a set's own screen, where any page goes, between its
+                // header and footer.
+                {...placeholderOf(view)}
+              />
+            </EntryFramed>
           </CanvasFrame>
         </BlockContextMenu>
       )}
