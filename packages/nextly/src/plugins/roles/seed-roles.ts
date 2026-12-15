@@ -5,6 +5,7 @@ import { serviceContainerFor } from "../../services/service-container-for";
 import type { Logger } from "../../services/shared";
 
 import type { CollectedRole } from "./collect-roles";
+import { isKeptRole, keepRolesInStep } from "./kept-roles";
 
 /**
  * Seed plugin/app-declared role bundles. Idempotent — a role whose slug
@@ -22,18 +23,35 @@ import type { CollectedRole } from "./collect-roles";
  * made without that permission would lack it for good once it exists. A later
  * run makes it whole. `nextly migrate` seeds so, where a permission may still
  * be on its way (one a workflow seeds, at a start that judges the workflows).
+ *
+ * A role `basedOn` a preset is not made once but kept in step with it
+ * (`kept-roles`), after the presets are seeded. `releaseUndeclared` (true by
+ * default, where `collected` is every plugin the site has, disabled ones
+ * included) releases such a role nothing declares any longer; false where
+ * `collected` is one plugin's, as at a plugin's install.
  */
 export async function seedPluginRoles(
   adapter: DrizzleAdapter,
   collected: CollectedRole[],
   logger: Logger,
-  options: { deferIncomplete?: boolean } = {}
+  options: { deferIncomplete?: boolean; releaseUndeclared?: boolean } = {}
 ): Promise<void> {
-  if (collected.length === 0) return;
-
+  const releaseUndeclared = options.releaseUndeclared ?? true;
+  // Nothing declared and nothing to release: no read at all.
+  if (collected.length === 0 && !releaseUndeclared) return;
   // Loaded when roles are seeded, not by importing this module: the container
   // imports every core service.
   const container = await serviceContainerFor(adapter);
+  await keepRolesInStep(
+    adapter,
+    container,
+    collected.filter(isKeptRole),
+    logger,
+    { releaseUndeclared }
+  );
+
+  const madeOnce = collected.filter(role => !isKeptRole(role));
+  if (madeOnce.length === 0) return;
   const roleService = container.roles;
   const permissionService = container.permissions;
 
@@ -41,7 +59,7 @@ export async function seedPluginRoles(
   const all = await permissionService.listPermissions({ limit: 100000 });
   const slugToId = new Map(all.data.map(p => [p.slug, p.id]));
 
-  for (const role of collected) {
+  for (const role of madeOnce) {
     try {
       const existing = await roleService.findRoleIdBySlug(role.slug);
       if (existing) continue; // idempotent

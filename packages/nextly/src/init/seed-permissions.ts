@@ -235,11 +235,13 @@ export async function seedPermissionsRolesAndPresets(args: {
   }
   // A declared role bundling a permission not seeded yet waits for a run that
   // has it, rather than being made without it for good.
+  // A role kept in step whose plugin is gone is released only where
+  // `config.plugins` is every plugin, as for the Public role's grants above.
   await seedPluginRoles(
     adapter,
     collectRoles(config, config.plugins ?? []),
     logger,
-    { deferIncomplete: true }
+    { deferIncomplete: true, releaseUndeclared: takeBackUndeclared }
   );
 }
 
