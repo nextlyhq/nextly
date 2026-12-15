@@ -481,6 +481,51 @@ for (const dialect of getConfiguredTestDialects()) {
       });
     }, 300_000);
 
+    // A column a plugin added to a core table is no core column Nextly retired: once the owner
+    // rows record it as the plugin's, the core upgrade `nextly migrate` runs keeps it with its
+    // values, the data-loss consent given or not. Read as retired, the consent dropped it.
+    it("nextly migrate's core upgrade keeps a column the plugin added to a core table, with the consent given", async () => {
+      mkdirSync(join(dir, "migrations"));
+      loaded.config = onMigrations(withoutPlugin());
+      await migrateCreate("app");
+      await migrate();
+      await adapter.executeQuery(
+        `ALTER TABLE users ADD COLUMN dpk_note VARCHAR(255)`
+      );
+      const at = dialect === "sqlite" ? "1767225600" : "'2026-01-01 00:00:00'";
+      const no = dialect === "postgresql" ? "false" : "0";
+      await adapter.executeQuery(
+        `INSERT INTO users (id, email, is_active, failed_login_attempts, created_at, updated_at, dpk_note) ` +
+          `VALUES ('dpk-user', 'dpk@example.com', ${no}, 0, ${at}, ${at}, 'Kept')`
+      );
+      await new SchemaOwnersRepository(adapter.getDrizzle(), dialect).upsert([
+        {
+          tableName: "users",
+          elementKind: "column",
+          elementName: "dpk_note",
+          ownerKind: "plugin",
+          ownerId: PLUGIN,
+          migratedBy: "app",
+          ownerVersion: null,
+          schemaVersion: null,
+          state: "active",
+        },
+      ]);
+
+      await command(() =>
+        runMigrate(
+          { cwd: dir, throwOnFailure: true, acceptDataLoss: true } as never,
+          context()
+        )
+      );
+
+      expect(
+        await adapter.executeQuery(
+          `SELECT dpk_note FROM users WHERE id = 'dpk-user'`
+        )
+      ).toEqual([{ dpk_note: "Kept" }]);
+    }, 300_000);
+
     it("a development start's push, the plugin gone: kept, and no state recorded", async () => {
       await start([asWritten()]);
       await writeData();

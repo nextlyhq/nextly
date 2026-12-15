@@ -510,15 +510,27 @@ for (const dialect of getConfiguredTestDialects()) {
       });
     }, 240_000);
 
-    it("names the migration that drops them, and never prune, on a site that keeps migration files", async () => {
+    // Taking a plugin out of the config never drops its data, so neither a migration nor `nextly
+    // prune` is named as the way to remove it: only the plugin's own removal with its data, on a
+    // site with migration files and on one without alike.
+    it("names the plugin's removal with its data, and never a migration or prune, with migration files or without", async () => {
       const site = (config: ReturnType<typeof defineConfig>) => ({
         ...config,
         db: { ...config.db, migrationsDir: "./migrations" },
       });
+      const named = (said: string) => {
+        expect(said).toContain(
+          `nextly plugins remove ${PLUGIN} --data export-drop`
+        );
+        expect(said).toContain(`nextly plugins remove ${PLUGIN} --data drop`);
+        expect(said).not.toContain("migrate:create");
+        expect(said).not.toContain("prune");
+        expect(said).toContain(`${SETTINGS.slug} (${PLUGIN})`);
+      };
       mkdirSync(join(dir, "migrations"));
       // An empty folder is no migration: the site applies its schema directly.
       await dbSync(site(withPlugin()));
-      expect(await dbSync(site(withoutPlugin()))).toContain("nextly prune");
+      named(await dbSync(site(withoutPlugin())));
 
       loaded.config = site(withPlugin());
       setNonInteractive(true);
@@ -527,10 +539,7 @@ for (const dialect of getConfiguredTestDialects()) {
       } finally {
         setNonInteractive(false);
       }
-      const said = await dbSync(site(withoutPlugin()));
-      expect(said).toContain("nextly migrate:create");
-      expect(said).not.toContain("nextly prune");
-      expect(said).toContain(`${SETTINGS.slug} (${PLUGIN})`);
+      named(await dbSync(site(withoutPlugin())));
     }, 240_000);
 
     it("leaves a departed plugin's Single out of every push, as it leaves one the app removed", async () => {
