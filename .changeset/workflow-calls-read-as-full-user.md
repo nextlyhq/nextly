@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A checked `nextly.workflows` call (its review state, a step, an assignment, a move over several documents, and what waits) now judges whether its caller may read each document as the whole user the call names, claims, name and email included, so a read rule or read hook gives it the same answer `nextly.find` gives that user.
+A checked `nextly.workflows` call (its review state, a step, an assignment, a move over several documents, and what waits) and a plugin's `ctx.services.workflows` call now judge whether their caller may read each document as the whole user the call names, claims, name and email included, so a read hook gives them the same answer `nextly.find` gives that user.
