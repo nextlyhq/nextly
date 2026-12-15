@@ -1,8 +1,8 @@
 /**
- * How `migrate:create`'s report groups a migration's changes: an entity's table changes under it
- * only when they change the entity's own table, by its exact name, as the migration's header names
- * it; an entity's settings under it, a removed entity's included; the table changes no entity's
- * own table explains under `other tables`; permissions last. The lines are the pending changes'
+ * How `migrate:create`'s report groups a migration's changes: a change under the entity that owns
+ * the table it changes, by the table's exact name; an entity's settings under it, a removed
+ * entity's included; what else a file deletes beside the table changes, once each; the changes to
+ * tables no entity owns under `other tables`; permissions last. The lines are the pending changes'
  * own (`pendingChangeLines`), so the report and `migrate:check` say a change alike.
  *
  * The expected lines are written out rather than built by the functions that build them, so a
@@ -10,6 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import type { Deletion } from "../../migrate/data-loss-consent";
 import { pendingChangeLines } from "../../pending/pending-changes";
 import type { Operation } from "../../pipeline/diff/types";
 import type { PermissionChange } from "../declared-permissions";
@@ -50,10 +51,16 @@ const settings: EntitySettingsChange[] = [
 const permissions: PermissionChange[] = [
   { kind: "owner", owner: "app", added: ["export-posts"], removed: [] },
 ];
+const owning = (
+  kind: "collection" | "single",
+  slug: string,
+  table: string,
+  ...more: string[]
+) => ({ kind, slug, table, tables: [table, `${table}_locales`, ...more] });
 const entities = [
-  { kind: "collection" as const, slug: "posts", tableName: "dc_posts" },
-  { kind: "collection" as const, slug: "pages", tableName: "dc_pages" },
-  { kind: "single" as const, slug: "home", tableName: "sg_home" },
+  owning("collection", "posts", "dc_posts"),
+  owning("collection", "pages", "dc_pages"),
+  owning("single", "home", "sg_home"),
 ];
 
 describe("what a migration captures", () => {
@@ -68,9 +75,11 @@ describe("what a migration captures", () => {
         reason: "moved into the group stats; its values are copied there first",
       },
     ],
+    deletions: [],
     settings,
     permissions,
     entities,
+    dialect: "postgresql",
   });
 
   it("groups each change under its entity by the exact table name, then other tables, then permissions", () => {
@@ -122,6 +131,102 @@ describe("what a migration captures", () => {
   });
 });
 
+describe("what a migration deletes", () => {
+  const capturesOf = (
+    deletions: Deletion[],
+    more: Partial<Parameters<typeof mainMigrationCaptures>[0]> = {}
+  ) =>
+    mainMigrationCaptures({
+      operations: [],
+      tableOf,
+      moves: [],
+      valueMoves: [],
+      deletions,
+      settings: [],
+      permissions: [],
+      entities: [
+        ...entities,
+        owning("collection", "old", "dc_old", "dc_old_tags"),
+      ],
+      dialect: "postgresql",
+      ...more,
+    });
+
+  it("is listed under the entity that owns the table, and under other tables where none does", () => {
+    expect(
+      capturesOf([
+        { kind: "table", table: "dc_old_locales" },
+        { kind: "table", table: "dc_old_tags" },
+        { kind: "table", table: "dc_old_notes" },
+        {
+          kind: "rows",
+          table: "dc_posts",
+          reason: "rows with no slug removed, so the column can be required",
+        },
+        { kind: "unnamed", description: "what a called function deletes" },
+      ])
+    ).toEqual([
+      {
+        heading: "posts (collection)",
+        lines: [
+          "- rows of dc_posts (rows with no slug removed, so the column can be required)",
+        ],
+      },
+      {
+        heading: "old (collection)",
+        lines: ["- drop_table dc_old_locales", "- drop_table dc_old_tags"],
+      },
+      {
+        heading: "other tables",
+        lines: [
+          "- drop_table dc_old_notes",
+          "- what a called function deletes",
+        ],
+      },
+    ]);
+  });
+
+  it("is said once where a table change names it, and only where it names that very one", () => {
+    expect(
+      capturesOf(
+        [
+          { kind: "table", table: "dc_old" },
+          { kind: "column", table: "dc_posts", column: "views" },
+          { kind: "column", table: "dc_posts", column: "price" },
+          { kind: "column", table: "dc_pages", column: "views" },
+        ],
+        {
+          operations: [
+            dropTable("dc_old"),
+            {
+              type: "drop_column",
+              tableName: "dc_posts",
+              columnName: "views",
+            } as Operation,
+            {
+              type: "change_column_type",
+              tableName: "dc_posts",
+              columnName: "price",
+              fromType: "text",
+              toType: "int4",
+            },
+          ],
+        }
+      ).map(({ heading, lines }) => [heading, lines])
+    ).toEqual([
+      [
+        "posts (collection)",
+        [
+          "- drop_column dc_posts.views",
+          "~ change_column_type dc_posts.price (text -> int4)",
+        ],
+      ],
+      ["pages (collection)", ["- drop_column dc_pages.views"]],
+      ["old (collection)", ["- drop_table dc_old"]],
+    ]);
+  });
+});
+
 describe("what a file beside the migration captures", () => {
   it("names its change by the kind of file, under its entity", () => {
     expect(
@@ -130,6 +235,7 @@ describe("what a file beside the migration captures", () => {
         entity: "fieldGroup",
         slug: "seo",
         table: "comp_seo",
+        deletions: [],
       })
     ).toEqual([
       {
@@ -143,8 +249,42 @@ describe("what a file beside the migration captures", () => {
         entity: "collection",
         slug: "posts",
         table: "dc_posts",
+        deletions: [],
       })[0].lines
     ).toEqual(["~ translations table dc_posts"]);
+  });
+
+  it("names what it drops after its change, but not the old column a type change replaces", () => {
+    const linesOf = (kind: "disable" | "retypes", deletions: Deletion[]) =>
+      besideFileCaptures({
+        kind,
+        entity: "collection",
+        slug: "posts",
+        table: "dc_posts",
+        deletions,
+      })[0].lines;
+
+    expect(
+      linesOf("disable", [
+        {
+          kind: "table",
+          table: "dc_posts_locales",
+          reason: "translation turned off for posts",
+        },
+      ])
+    ).toEqual([
+      "~ translations table dc_posts",
+      "- drop_table dc_posts_locales (translation turned off for posts)",
+    ]);
+    expect(
+      linesOf("retypes", [
+        { kind: "column", table: "dc_posts_locales", column: "price" },
+        { kind: "table", table: "dc_posts_old" },
+      ])
+    ).toEqual([
+      "~ translations column types dc_posts",
+      "- drop_table dc_posts_old",
+    ]);
   });
 });
 

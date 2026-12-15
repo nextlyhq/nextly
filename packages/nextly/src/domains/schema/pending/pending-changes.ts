@@ -14,6 +14,7 @@ import {
   movedColumnNote,
   type PerLanguageMove,
 } from "../../i18n/per-language-move-guidance";
+import type { Deletion } from "../migrate/data-loss-consent";
 import {
   describePermissionChange,
   type PermissionChange,
@@ -205,6 +206,23 @@ export function valueMoveLine(move: {
   reason: string;
 }): string {
   return `~ values of ${move.table}.${move.column}: ${move.reason}`;
+}
+
+/**
+ * Something a file's own statements delete as a line: a table's or column's drop in the words
+ * `describeOp` has for one, with why it goes where the plan knows.
+ */
+export function deletionLine(deletion: Deletion): string {
+  if (deletion.kind === "unnamed") return `- ${deletion.description}`;
+  const why = deletion.reason === undefined ? "" : ` (${deletion.reason})`;
+  switch (deletion.kind) {
+    case "table":
+      return `- drop_table ${deletion.table}${why}`;
+    case "column":
+      return `- drop_column ${deletion.table}.${deletion.column}${why}`;
+    case "rows":
+      return `- rows of ${deletion.table}${why}`;
+  }
 }
 
 /** An entity's settings change as a line. */

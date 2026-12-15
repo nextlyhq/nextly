@@ -26,7 +26,15 @@ import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
-import { defineCollection, defineConfig, number, text } from "../../../config";
+import {
+  defineCollection,
+  defineConfig,
+  defineFieldGroup,
+  fieldGroup,
+  number,
+  relationship,
+  text,
+} from "../../../config";
 import { createAdapter } from "../../../database/factory";
 import { SchemaEventsRepository } from "../../../domains/schema/events/schema-events-repository";
 import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
@@ -62,6 +70,10 @@ const DOCS = "mcr-docs";
 const NOTES = "mcr-notes";
 const DOCS_TABLE = "dc_mcr_docs";
 const NOTES_TABLE = "dc_mcr_notes";
+// Linked to the notes many to many, so it owns a table of links besides its own.
+const LINKS = "mcr-links";
+const LINKS_TABLE = "dc_mcr_links";
+const LINKED_TABLE = "mcr_linked_notes";
 
 let dir: string;
 let instance: TestNextly | undefined;
@@ -133,14 +145,15 @@ function command(): { context: CommandContext; said: string[] } {
 
 /**
  * `nextly migrate:create <name> --non-interactive`, with
- * `--accept-data-loss=<consent>` when given, over `config`, at the next
- * millisecond of 2026-11-12 12:00:00 UTC: the code it exited with (none when
- * it wrote its files), and what it said, one entry per call.
+ * `--accept-data-loss=<consent>` and `options` when given, over `config`, at
+ * the next millisecond of 2026-11-12 12:00:00 UTC: the code it exited with
+ * (none when it wrote its files), and what it said, one entry per call.
  */
 async function migrateCreate(
   config: unknown,
   name: string,
-  consent?: string
+  consent?: string,
+  options: { acceptRenames?: boolean } = {}
 ): Promise<{ code: number | undefined; said: string[] }> {
   loaded.config = config;
   clock += 1;
@@ -156,6 +169,7 @@ async function migrateCreate(
       {
         cwd: dir,
         ...(consent === undefined ? {} : { acceptDataLoss: consent }),
+        ...options,
       },
       context
     );
@@ -233,9 +247,61 @@ const notes = (withViews: boolean) =>
       ...(withViews ? [number({ name: "views" })] : []),
     ],
   });
-const configOf = (collections: unknown[]) =>
+/** `mcr-docs` with a price kept per language, or shared by every language. */
+const priced = (translated: boolean) =>
+  defineCollection({
+    slug: DOCS,
+    fields: [
+      text({ name: "title" }),
+      number({ name: "price", localized: translated }),
+    ],
+  });
+/** `mcr-links`, each entry linked to many notes through a table of its own. */
+const links = () =>
+  defineCollection({
+    slug: LINKS,
+    fields: [
+      number({ name: "rank" }),
+      relationship({
+        name: "related",
+        relationTo: NOTES,
+        options: {
+          relationType: "manyToMany",
+          target: NOTES,
+          junctionTable: LINKED_TABLE,
+        },
+      } as never),
+    ],
+  });
+/** `mcr-docs` with a translated relation to one note, or to many. */
+const referring = (hasMany: boolean) =>
+  defineCollection({
+    slug: DOCS,
+    fields: [
+      text({ name: "title" }),
+      relationship({
+        name: "source",
+        relationTo: NOTES,
+        hasMany,
+        localized: true,
+      } as never),
+    ],
+  });
+/** `mcr-notes` holding the field group `mcr_seo` under `name`. */
+const notesWithGroup = (name: string) =>
+  defineCollection({
+    slug: NOTES,
+    fields: [
+      number({ name: "rank" }),
+      fieldGroup({ name, component: "mcr_seo" }),
+    ],
+  });
+const seoGroup = () =>
+  defineFieldGroup({ slug: "mcr_seo", fields: [number({ name: "weight" })] });
+const configOf = (collections: unknown[], fieldGroups: unknown[] = []) =>
   defineConfig({
     collections,
+    fieldGroups,
     localization: { locales: ["en", "es"], defaultLocale: "en" },
     db: { migrationsDir: "./migrations" },
   } as Parameters<typeof defineConfig>[0]);
@@ -346,6 +412,164 @@ describe.each(getConfiguredTestDialects())(
           `    ${DOCS} (collection)`,
           `      ~ settings ${DOCS}: description`,
           "  migrations/meta/20261112_120000_002_describe.snapshot.json",
+        ].join("\n")
+      );
+      expect(filesListed(report)).toEqual(
+        filesOnDisk().filter(path => !before.includes(path))
+      );
+    });
+
+    // No snapshot records a translations table, so the table changes a run plans never name its
+    // drop: the file holds it all the same, and the report says so.
+    it("a removed translated entity: its translations table's drop is listed under it", async () => {
+      expect(
+        (await migrateCreate(configOf([docs(), notes(true)]), "create")).code
+      ).toBeUndefined();
+
+      const removed = await migrateCreate(
+        configOf([notes(true)]),
+        "remove",
+        DOCS_TABLE
+      );
+      expect(removed.code, removed.said.join("\n")).toBeUndefined();
+      expect(reportOf(removed.said)).toBe(
+        [
+          "Wrote 2 files:",
+          "  migrations/20261112_120000_002_remove.sql",
+          `    ${DOCS} (collection)`,
+          `      - drop_table ${DOCS_TABLE}`,
+          `      - drop_table ${DOCS_TABLE}_locales`,
+          `      ~ settings ${DOCS}: removed`,
+          "  migrations/meta/20261112_120000_002_remove.snapshot.json",
+        ].join("\n")
+      );
+    });
+
+    it("a removed entity with a many-to-many relation: the drop of its links is listed under it", async () => {
+      expect(
+        (await migrateCreate(configOf([links(), notes(true)]), "create")).code
+      ).toBeUndefined();
+
+      const removed = await migrateCreate(
+        configOf([notes(true)]),
+        "remove",
+        LINKS_TABLE
+      );
+      expect(removed.code, removed.said.join("\n")).toBeUndefined();
+      expect(reportOf(removed.said)).toBe(
+        [
+          "Wrote 2 files:",
+          "  migrations/20261112_120000_002_remove.sql",
+          `    ${LINKS} (collection)`,
+          `      - drop_table ${LINKS_TABLE}`,
+          // Dropped where it stands: every collection keeps its text per language, so the file
+          // cannot rule a translations table out.
+          `      - drop_table ${LINKS_TABLE}_locales`,
+          `      - drop_table ${LINKED_TABLE}`,
+          `      ~ settings ${LINKS}: removed`,
+          "  migrations/meta/20261112_120000_002_remove.snapshot.json",
+        ].join("\n")
+      );
+    });
+
+    // A field group's rows are keyed by the field's name in the group's own table, so a rename
+    // changes no column: the file re-keys the rows.
+    it("a renamed field group: the rows the file moves to the new name are listed", async () => {
+      expect(
+        (
+          await migrateCreate(
+            configOf([notesWithGroup("seo")], [seoGroup()]),
+            "create"
+          )
+        ).code
+      ).toBeUndefined();
+
+      const renamed = await migrateCreate(
+        configOf([notesWithGroup("search")], [seoGroup()]),
+        "rename",
+        undefined,
+        { acceptRenames: true }
+      );
+      expect(renamed.code, renamed.said.join("\n")).toBeUndefined();
+      expect(reportOf(renamed.said)).toBe(
+        [
+          "Wrote 2 files:",
+          "  migrations/20261112_120000_002_rename.sql",
+          `    ${NOTES} (collection)`,
+          `      ~ values of ${NOTES_TABLE}.seo: renamed to search; its rows in fg_mcr_seo move to the new name`,
+          `      ~ settings ${NOTES}: fields.search (added), fields.seo (removed)`,
+          "  migrations/meta/20261112_120000_002_rename.snapshot.json",
+        ].join("\n")
+      );
+    });
+
+    // A translated relation's values are on the translations table, which no snapshot records, so
+    // the file converts them with statements the planned table changes do not name.
+    it("a translated relation that becomes many: the conversion on the translations table is listed", async () => {
+      expect(
+        (
+          await migrateCreate(
+            configOf([referring(false), notes(true)]),
+            "create"
+          )
+        ).code
+      ).toBeUndefined();
+
+      const switched = await migrateCreate(
+        configOf([referring(true), notes(true)]),
+        "many",
+        "true"
+      );
+      expect(switched.code, switched.said.join("\n")).toBeUndefined();
+      const types = {
+        sqlite: "text -> text",
+        postgresql: "text -> jsonb",
+        mysql: "varchar(36) -> json",
+      }[dialect];
+      expect(reportOf(switched.said)).toBe(
+        [
+          "Wrote 2 files:",
+          "  migrations/20261112_120000_002_many.sql",
+          `    ${DOCS} (collection)`,
+          `      ~ change_column_type ${DOCS_TABLE}_locales.source (${types})`,
+          `      ~ settings ${DOCS}: fields.source.hasMany`,
+          "  migrations/meta/20261112_120000_002_many.snapshot.json",
+        ].join("\n")
+      );
+    });
+
+    // A field that stops being translated archives its other languages in a file that runs before
+    // the migration, and drops its translated column in one that runs after: the files are listed
+    // as they run, each with what it drops.
+    it("a field leaving translation: the files are listed in the order they run, with the column dropped", async () => {
+      expect(
+        (await migrateCreate(configOf([priced(true), notes(true)]), "create"))
+          .code
+      ).toBeUndefined();
+      const before = filesOnDisk();
+
+      const shared = await migrateCreate(
+        configOf([priced(false), notes(true)]),
+        "share",
+        "true"
+      );
+      expect(shared.code, shared.said.join("\n")).toBeUndefined();
+      const report = reportOf(shared.said);
+      expect(report).toBe(
+        [
+          "Wrote 4 files:",
+          "  migrations/20261112_120000_001_archive_localization_mcr_docs.sql",
+          `    ${DOCS} (collection)`,
+          `      ~ fields leaving translation ${DOCS_TABLE}`,
+          "  migrations/20261112_120000_002_share.sql",
+          `    ${DOCS} (collection)`,
+          `      + add_column ${DOCS_TABLE}.price (${dialect === "sqlite" ? "integer" : "numeric"})`,
+          `      ~ settings ${DOCS}: fields.price.localized`,
+          "  migrations/meta/20261112_120000_002_share.snapshot.json",
+          "  migrations/20261112_120000_003_shared_localization_mcr_docs.sql",
+          `    ${DOCS} (collection)`,
+          `      ~ fields leaving translation ${DOCS_TABLE}`,
+          `      - drop_column ${DOCS_TABLE}_locales.price (price stops being translated in ${DOCS}; its other languages are kept in the archive)`,
         ].join("\n")
       );
       expect(filesListed(report)).toEqual(
