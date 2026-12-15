@@ -22,7 +22,9 @@ opens it in the editor, with nothing to fill in or save first.
 A collection with two Page Builder fields names the one its entries open on:
 
 ```ts
-admin: { mainField: "body" }
+admin: {
+  mainField: "body";
+}
 ```
 
 Startup is refused, naming the collection and both fields, when it names none,
@@ -379,8 +381,10 @@ While you style one of those, the menu's button shows its icon. The buttons neve
 places.
 
 The canvas draws the page at the real width of the device you are styling, scaled to fit
-between the panels, edge to edge: no margin and no shadow around it. A device narrower
-than the space, such as a phone, is centred with a thin line along its edge.
+between the panels with a thin 4px margin and no shadow around it. The margin is where a
+selected block's outline goes when the block meets the page's edge, so the outline never
+covers the block's content. A device narrower than the space, such as a phone, is centred
+with a thin line along its edge.
 
 ## From the entry's form
 
