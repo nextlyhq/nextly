@@ -25,10 +25,9 @@ describe("the translation out-of-date item's kind", () => {
     expect(TRANSLATION_OUT_OF_DATE_NOTICE.label).toBe(
       "Translations out of date"
     );
-    // The Inbox names where an item came from by its key's first part.
-    expect(TRANSLATION_OUT_OF_DATE_NOTICE.key.split(".")[0]).toBe(
-      "translations"
-    );
+    // In the area's namespace, which core keeps for its own kinds; the Inbox
+    // row names that namespace "Translations".
+    expect(TRANSLATION_OUT_OF_DATE_NOTICE.key.split(".")[0]).toBe("i18n");
   });
 
   it("names the document and both languages, as the agreed Inbox row says it", () => {

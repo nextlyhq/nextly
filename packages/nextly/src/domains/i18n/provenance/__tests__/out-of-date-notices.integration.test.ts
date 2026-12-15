@@ -59,7 +59,7 @@ const app = (): TestNextly => {
   return current;
 };
 
-const KIND = "translations.out-of-date";
+const KIND = "i18n.translation-out-of-date";
 
 /** What reading and editing pages, articles and the masthead takes. */
 const EDITS: ReadonlyArray<[string, string]> = [

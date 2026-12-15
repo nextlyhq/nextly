@@ -219,7 +219,7 @@ export function translationNoticeTitle(data: TranslationNoticeData): string {
 
 export const TRANSLATION_OUT_OF_DATE_NOTICE =
   defineNoticeKind<TranslationNoticeData>({
-    key: "translations.out-of-date",
+    key: "i18n.translation-out-of-date",
     // What someone's change means for the reader's own work: listed in For you.
     intent: "activity",
     label: "Translations out of date",
