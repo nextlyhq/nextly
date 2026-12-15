@@ -89,6 +89,7 @@ import {
 import {
   emptiedSetRefusal,
   resolveSiteStyle,
+  codeLocks,
   sameSettingValue,
   siteBreakpoints,
   siteCssPrefix,
@@ -1239,7 +1240,15 @@ async function removalStatuses(
     for (const held of shown) {
       removals.push(await removalStatusOf(held, removal.defaults, service));
     }
-    return { removals, undoable: await undoableOr(service, removal, null) };
+    return {
+      removals,
+      // Putting removed sizes back changes them: not offered where the
+      // site's code locks them, in the settings read and the status read
+      // alike.
+      undoable: codeLocks(removal.defaults, "breakpoints")
+        ? null
+        : await undoableOr(service, removal, null),
+    };
   } catch (error) {
     cascade.logError?.(
       "[page-builder] the breakpoint removals could not be read for Settings.",
@@ -1469,12 +1478,7 @@ export async function readSiteSettings(
     layouts,
     ...(read === undefined
       ? {}
-      : {
-          removals: read.removals,
-          // Putting removed sizes back changes them: not offered where the
-          // site's code locks them.
-          undoable: fromCode.locked ? null : read.undoable,
-        }),
+      : { removals: read.removals, undoable: read.undoable }),
   };
 }
 

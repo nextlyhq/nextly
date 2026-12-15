@@ -40,6 +40,7 @@ import {
   authoredBreakpoints,
   breakpointsOrBuiltIn,
   classesAcrossFluidRange,
+  fluidValue,
   isLook,
   resolveTokenPrefix,
   sameJsonValue,
@@ -414,8 +415,9 @@ export function removedSiteStyleOption(siteStyle: unknown): string | undefined {
  */
 export function resolveSiteStyle(
   defaults?: SiteStyleData,
-  stored?: SiteStyleData
+  storedTier?: SiteStyleData
 ): SiteStyleData {
+  const stored = storedOnLockedRange(defaults, storedTier);
   const tokens = mergeTokens(defaults, stored);
   return siteStyleOf({
     tokens,
@@ -429,6 +431,64 @@ export function resolveSiteStyle(
     // The code's locks go with the style it locks, so a style merged again
     // over another record keeps them.
     ...(defaults?.locked === undefined ? {} : { locked: defaults.locked }),
+  });
+}
+
+/**
+ * The stored tier as it draws across the fluid range the site's code locks:
+ * each size it made with "Fluid…" (a variable's, a Site text row's, a text
+ * style's) made again from its two sizes across the code's range, where the
+ * tier was saved across another one before the lock. The tier as it is
+ * where the code locks no range, or the two ranges agree.
+ */
+function storedOnLockedRange(
+  defaults: SiteStyleData | undefined,
+  stored: SiteStyleData | undefined
+): SiteStyleData | undefined {
+  if (stored === undefined || !codeLocks(defaults, "fluidRange")) {
+    return stored;
+  }
+  // The range the tier's sizes were made across: its own, else the code's.
+  const from = siteFluidRange(stored.tokens, defaults?.tokens);
+  const to = siteFluidRange(undefined, defaults?.tokens);
+  if (from === undefined || to === undefined) return stored;
+  if (from.min === to.min && from.max === to.max) return stored;
+  const tokens = stored.tokens;
+  return siteStyleOf({
+    ...stored,
+    ...(tokens === undefined
+      ? {}
+      : {
+          tokens: {
+            ...tokens,
+            tokens: tokens.tokens.map(token =>
+              token.fluid === undefined
+                ? token
+                : {
+                    ...token,
+                    values: {
+                      ...token.values,
+                      light: fluidValue(token.fluid, to),
+                    },
+                  }
+            ),
+            ...(tokens.siteText === undefined
+              ? {}
+              : {
+                  siteText: Object.fromEntries(
+                    Object.entries(tokens.siteText).map(([role, row]) => [
+                      role,
+                      row?.fluid === undefined
+                        ? row
+                        : { ...row, fontSize: fluidValue(row.fluid, to) },
+                    ])
+                  ),
+                }),
+          },
+        }),
+    ...(stored.classes === undefined
+      ? {}
+      : { classes: classesAcrossFluidRange(stored.classes, from, to) }),
   });
 }
 

@@ -4,7 +4,7 @@
  * read as three values (the code's, the admin's saved change, and whether the
  * code locks it), by one function, and the merge every surface reads uses it.
  */
-import type { BreakpointSet } from "@nextlyhq/blocks-engine";
+import { fluidValue, type BreakpointSet } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -183,6 +183,40 @@ describe("the merge every surface reads", () => {
     );
     expect(locked).toMatchObject({ current: "--brand-", locked: true });
     expect(locked).not.toHaveProperty("changed");
+  });
+});
+
+describe("a fluid range the code locks over one stored before the lock", () => {
+  it("draws the stored fluid sizes across the code's range", () => {
+    const STORED = { min: 400, max: 1200 };
+    const CODE = { min: 360, max: 1280 };
+    const SIZES = { small: 16, large: 24 };
+    const merged = resolveSiteStyle(
+      codeSiteStyle({
+        tokens: { tokens: [], fluidRange: { value: CODE, locked: true } },
+      }),
+      {
+        tokens: {
+          tokens: [
+            {
+              name: "font-size.lead",
+              kind: "dimension",
+              values: { light: fluidValue(SIZES, STORED) },
+              fluid: SIZES,
+            },
+          ],
+          fluidRange: STORED,
+          siteText: {
+            body: { fontSize: fluidValue(SIZES, STORED), fluid: SIZES },
+          },
+        },
+      }
+    );
+    expect(merged.tokens?.fluidRange).toEqual(CODE);
+    expect(merged.tokens?.tokens[0]?.values.light).toBe(fluidValue(SIZES, CODE));
+    expect(merged.tokens?.siteText?.body?.fontSize).toBe(
+      fluidValue(SIZES, CODE)
+    );
   });
 });
 
