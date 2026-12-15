@@ -29,6 +29,7 @@
 import { NextlyError } from "../../../errors/nextly-error";
 import {
   MIGRATE_STEP_COLUMN_NAMES,
+  slugCollationMysql,
   SYSTEM_COLUMNS,
   systemColumnDefaultSql,
   systemColumnDialectType,
@@ -1168,7 +1169,9 @@ export function getSystemColumnDescriptors(
       primaryKey: shape.primaryKey === true,
       ...(defaultSql !== undefined ? { default: defaultSql } : {}),
       ...(shape.default !== undefined ? { defaultValue: shape.default } : {}),
-      ...(shape.collation !== undefined ? { collation: shape.collation } : {}),
+      // Read when asked, not from the declaration: the connected server names
+      // its exact collation (`slugCollationMysql`).
+      ...(shape.comparesExactly ? { collation: slugCollationMysql() } : {}),
     };
   });
 }

@@ -112,6 +112,8 @@ CREATE DATABASE nextly_dev
 
 The Docker setup at the repo root already runs MySQL with `--character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci`.
 
+A collection's `slug` column doesn't take the table's collation: it compares exactly, trailing spaces included, by the server's exact collation. That is `utf8mb4_0900_bin` on MySQL 8.0.17 and later and `utf8mb4_nopad_bin` on MariaDB, which the adapter asks the server for when it connects. On a server whose only exact collation is `utf8mb4_bin` (MySQL 8.0.0 to 8.0.16), which ignores trailing spaces, a schema apply first checks that no two stored slugs differ only by them. If two do, it changes nothing and names them, so you can edit one. See [How addresses are compared](/docs/configuration/collections#how-addresses-are-compared).
+
 ## Connection pool
 
 The adapter uses `mysql2`'s built-in pool. Defaults:
@@ -290,6 +292,8 @@ The adapter reports the following capabilities at runtime:
   supportsOnConflict: true,
   maxParamsPerQuery: 65535,
   maxIdentifierLength: 64,
+  // Known once connected, from the server (experimental):
+  exactCollation: { name: "utf8mb4_0900_bin", padsTrailingSpaces: false },
 }
 ```
 

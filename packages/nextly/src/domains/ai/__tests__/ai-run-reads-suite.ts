@@ -15,11 +15,15 @@
  * code-defined `access.read` rule: such a rule is handed no token claims
  * through any door yet, so a rule on a claim refuses everywhere alike.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { buildClaims } from "../../../auth/jwt/claims";
 import { signAccessToken } from "../../../auth/jwt/sign";
-import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
+import {
+  apiKeyScope,
+  apiKeyScopeFrom,
+} from "../../../auth/authenticated-scope";
 import { runWithCallerScope } from "../../../auth/caller-scope";
 import {
   type AuthContext,
@@ -31,6 +35,7 @@ import {
   relationship,
   text,
 } from "../../../config";
+import { getDialectTables } from "../../../database/index";
 import { NextlyError } from "../../../errors/nextly-error";
 import { definePlugin } from "../../../plugins/plugin-context";
 import {
@@ -48,6 +53,7 @@ import type {
   AIRunContentReader,
   AITaskRef,
 } from "../ai-contract";
+import { captureAICaller } from "../ai-service";
 import { aiService } from "../ai-wiring";
 import { recordAITasks } from "../ai-task-list";
 
@@ -344,6 +350,9 @@ export function describeAIRunReads(dialect: TestDialect): void {
           "read-aiw_plans",
         ]);
         const owner = await personIn(t, "owner", ownerRole);
+        ids.owner = owner;
+        ids.ownerRole = ownerRole;
+        ids.narrowRole = narrowRole;
         ids.tenant = await personIn(t, "tenant", tenantRole);
         const keys = t.getService("apiKeyService");
         const narrow = await keys.createApiKey(owner, {
@@ -729,6 +738,455 @@ export function describeAIRunReads(dialect: TestDialect): void {
             (thrown: unknown) => thrown
           );
         expect(NextlyError.is(error) && error.code).toBe("FORBIDDEN");
+      });
+
+      describe("the run's caller, asked again before each read", () => {
+        /** A new key of the owner's on `roleId`, so no other case shares it. */
+        async function freshKey(name: string, roleId = ids.narrowRole ?? "") {
+          const made = await t
+            .getService("apiKeyService")
+            .createApiKey(ids.owner ?? "", {
+              name,
+              tokenType: "role-based",
+              roleId,
+              expiresIn: "unlimited",
+            });
+          return {
+            id: String(made.meta.id),
+            prefix: made.meta.keyPrefix,
+            headers: { authorization: `Bearer ${made.key}` },
+          };
+        }
+
+        const revoke = (keyId: string) =>
+          t.getService("apiKeyService").revokeApiKey(keyId, ids.owner ?? "");
+
+        /** The key's role column pointed at `roleId`, as a changed key would read. */
+        async function pointKeyAt(keyId: string, roleId: string) {
+          const { apiKeys } = getDialectTables(
+            t.adapter.getCapabilities().dialect
+          );
+          const db = t.adapter.getDrizzle() as unknown as {
+            update(table: unknown): {
+              set(values: Record<string, unknown>): {
+                where(condition: unknown): Promise<unknown>;
+              };
+            };
+          };
+          await db.update(apiKeys).set({ roleId }).where(eq(apiKeys.id, keyId));
+        }
+
+        type Attempt =
+          | { ok: true; value: unknown }
+          | { ok: false; error: unknown };
+
+        async function attempt(work: Promise<unknown>): Promise<Attempt> {
+          try {
+            return { ok: true, value: await work };
+          } catch (error) {
+            return { ok: false, error };
+          }
+        }
+
+        /** One read, `between`, then the same read again, all in one run. */
+        async function readTwice(
+          caller: AuthContext,
+          between: () => Promise<unknown>
+        ) {
+          return readAs(caller, async content => {
+            const read = () =>
+              attempt(content.findEntryById("aiw_notes", ids.note ?? ""));
+            const first = await read();
+            await between();
+            return { first, second: await read() };
+          });
+        }
+
+        /**
+         * Refused as the caller is told it: one coarse answer whatever the
+         * cause, naming no key, person or reason; the cause only in the
+         * record.
+         */
+        function expectRefused(
+          outcome: Attempt,
+          cause: string,
+          private_: readonly string[]
+        ) {
+          expect(outcome.ok).toBe(false);
+          const error = (outcome as { error: unknown }).error;
+          if (!NextlyError.is(error)) throw error;
+          expect(error.code).toBe("AUTH_REQUIRED");
+          expect(error.logContext?.cause).toBe(cause);
+          const told = JSON.stringify({
+            code: error.code,
+            message: error.message,
+            publicMessage: error.publicMessage,
+            publicData: error.publicData ?? null,
+          });
+          for (const detail of [...private_, cause, "revoked", "expired"]) {
+            expect(told).not.toContain(detail);
+          }
+        }
+
+        it("refuses a run's second read once its key is revoked between the two", async () => {
+          const key = await freshKey("revoked mid-run");
+          const caller = await authenticated(key.headers);
+          const { first, second } = await readTwice(caller, () =>
+            revoke(key.id)
+          );
+          expect(first.ok).toBe(true);
+          expectRefused(second, "key-revoked", [
+            key.id,
+            key.prefix,
+            ids.owner ?? "",
+          ]);
+        });
+
+        /**
+         * Replay `captured` as a job's retry would, the provider reading once:
+         * whether the provider was asked at all, and how the run ended.
+         */
+        async function replay(captured: AuthContext) {
+          const asked = ai.state.kept.length;
+          const out = reading(content =>
+            attempt(content.findEntryById("aiw_notes", ids.note ?? ""))
+          );
+          const run = await attempt(
+            aiService().run(captured, {
+              task: { owner: READ.owner, name: READ.name },
+              input: {},
+            })
+          );
+          return {
+            run,
+            read: out.answer,
+            providerAsked: ai.state.kept.length > asked,
+          };
+        }
+
+        it("refuses a captured key caller's replay once the key is revoked after the capture, asking no provider", async () => {
+          const key = await freshKey("revoked before replay");
+          const live = await authenticated(key.headers);
+          // As a job keeps it between attempts: captured, stored, read back.
+          const captured = JSON.parse(
+            JSON.stringify(captureAICaller(live))
+          ) as AuthContext;
+          // Control: the replay reads while the key stands.
+          const standing = await replay(captured);
+          expect(standing.run.ok).toBe(true);
+          expect(standing.read?.ok).toBe(true);
+          await revoke(key.id);
+          const refused = await replay(captured);
+          expect(refused.providerAsked).toBe(false);
+          expectRefused(refused.run, "key-revoked", [key.id, ids.owner ?? ""]);
+        });
+
+        it("refuses a key whose expiry passes between two reads", async () => {
+          const key = await freshKey("expired mid-run");
+          const caller = await authenticated(key.headers);
+          const { apiKeys } = getDialectTables(
+            t.adapter.getCapabilities().dialect
+          );
+          const db = t.adapter.getDrizzle() as unknown as {
+            update(table: unknown): {
+              set(values: Record<string, unknown>): {
+                where(condition: unknown): Promise<unknown>;
+              };
+            };
+          };
+          const { first, second } = await readTwice(caller, () =>
+            db
+              .update(apiKeys)
+              .set({ expiresAt: new Date(Date.now() - 60_000) })
+              .where(eq(apiKeys.id, key.id))
+          );
+          expect(first.ok).toBe(true);
+          expectRefused(second, "key-expired", [key.id]);
+        });
+
+        it("refuses a session run's second read once the person is deactivated between the two", async () => {
+          const person = await personIn(t, "deactivated", ids.ownerRole ?? "");
+          const caller = await authenticated(
+            await sessionCookie(person, "deactivated", [ids.ownerRole ?? ""])
+          );
+          const { first, second } = await readTwice(caller, () =>
+            t.nextly.users.update({
+              id: person,
+              data: { isActive: false },
+            } as never)
+          );
+          expect(first.ok).toBe(true);
+          expectRefused(second, "account-inactive", [
+            person,
+            "deactivated@aiw.test",
+          ]);
+        });
+
+        it("refuses a captured session caller's replay once the person is deactivated after the capture", async () => {
+          const person = await personIn(t, "gone", ids.ownerRole ?? "");
+          const live = await authenticated(
+            await sessionCookie(person, "gone", [ids.ownerRole ?? ""])
+          );
+          const captured = JSON.parse(
+            JSON.stringify(captureAICaller(live))
+          ) as AuthContext;
+          await t.nextly.users.update({
+            id: person,
+            data: { isActive: false },
+          } as never);
+          const replayed = await replay(captured);
+          expect(replayed.providerAsked).toBe(false);
+          expectRefused(replayed.run, "account-inactive", [person]);
+        });
+
+        it("refuses a full-access key's run once its creator's roles change between two reads", async () => {
+          const maker = await personIn(t, "regraded", ids.narrowRole ?? "");
+          const made = await t.getService("apiKeyService").createApiKey(maker, {
+            name: "regraded maker's key",
+            tokenType: "full-access",
+            expiresIn: "unlimited",
+          });
+          const caller = await authenticated({
+            authorization: `Bearer ${made.key}`,
+          });
+          const { first, second } = await readTwice(caller, () =>
+            new ServiceContainer(t.adapter).userRoles.assignRoleToUser(
+              maker,
+              ids.ownerRole ?? ""
+            )
+          );
+          expect(first.ok).toBe(true);
+          expectRefused(second, "key-changed", [String(made.meta.id), maker]);
+        });
+
+        it("refuses a key run's second read once the key's creator is deactivated between the two", async () => {
+          const maker = await personIn(t, "maker", ids.ownerRole ?? "");
+          const made = await t.getService("apiKeyService").createApiKey(maker, {
+            name: "maker's key",
+            tokenType: "role-based",
+            roleId: ids.narrowRole ?? "",
+            expiresIn: "unlimited",
+          });
+          const caller = await authenticated({
+            authorization: `Bearer ${made.key}`,
+          });
+          const { first, second } = await readTwice(caller, () =>
+            t.nextly.users.update({
+              id: maker,
+              data: { isActive: false },
+            } as never)
+          );
+          expect(first.ok).toBe(true);
+          expectRefused(second, "account-inactive", [
+            maker,
+            String(made.meta.id),
+          ]);
+        });
+
+        it("refuses a run's second read once the key's role is changed between the two, even to a wider one", async () => {
+          const key = await freshKey("role changed mid-run");
+          const caller = await authenticated(key.headers);
+          const { first, second } = await readTwice(caller, () =>
+            pointKeyAt(key.id, ids.ownerRole ?? "")
+          );
+          expect(first.ok).toBe(true);
+          expectRefused(second, "key-changed", [key.id]);
+        });
+
+        it("refuses a run's second read once the key's role grants change between the two", async () => {
+          const role = await roleWith(t, "aiw_shifting", [
+            "use-ai",
+            "read-aiw_notes",
+          ]);
+          const key = await freshKey("grants changed mid-run", role);
+          const caller = await authenticated(key.headers);
+          const { first, second } = await readTwice(caller, async () =>
+            t.nextly.roles.setPermissions({
+              roleId: role,
+              permissionIds: await permissionIds(t, [
+                "use-ai",
+                "read-aiw_notes",
+                "read-aiw_private",
+              ]),
+            })
+          );
+          expect(first.ok).toBe(true);
+          expectRefused(second, "key-changed", [key.id]);
+        });
+
+        it("refuses a read, or the run before the provider, when the key's standing can't be read, rather than going on with what was captured", async () => {
+          const key = await freshKey("unreadable standing");
+          const caller = await authenticated(key.headers);
+          const keys = t.getService("apiKeyService");
+          const real = keys.keyStandingById.bind(keys);
+          // Core's own check before the provider reads the key; the read's
+          // check then fails.
+          let asks = 0;
+          const lookup = vi
+            .spyOn(keys, "keyStandingById")
+            .mockImplementation(async keyId => {
+              asks += 1;
+              if (asks === 1) return real(keyId);
+              throw new Error("connection reset");
+            });
+          try {
+            const outcome = await readAs(caller, content =>
+              attempt(content.findEntryById("aiw_notes", ids.note ?? ""))
+            );
+            expect(asks).toBe(2);
+            expectRefused(outcome, "standing-unreadable", [
+              key.id,
+              "connection reset",
+            ]);
+            // Failing from the first ask, the run never reaches the provider.
+            lookup.mockRejectedValue(new Error("connection reset"));
+            const refused = await replay(caller);
+            expect(refused.providerAsked).toBe(false);
+            expectRefused(refused.run, "standing-unreadable", [
+              key.id,
+              "connection reset",
+            ]);
+          } finally {
+            lookup.mockRestore();
+          }
+        });
+
+        it("offers the provider the same check as recheckCaller: it holds while the key stands, refuses once it is revoked, and refuses after the run ends", async () => {
+          const key = await freshKey("rechecked by the provider");
+          const caller = await authenticated(key.headers);
+          const out: { before?: Attempt; after?: Attempt } = {};
+          ai.state.reading = async request => {
+            const recheck = () =>
+              attempt(
+                request.recheckCaller?.() ??
+                  Promise.reject(new Error("the request has no recheckCaller"))
+              );
+            out.before = await recheck();
+            await revoke(key.id);
+            out.after = await recheck();
+            return {};
+          };
+          await aiService().run(caller, {
+            task: { owner: READ.owner, name: READ.name },
+            input: {},
+          });
+          expect(out.before).toEqual({ ok: true, value: undefined });
+          expectRefused(out.after ?? { ok: true, value: null }, "key-revoked", [
+            key.id,
+          ]);
+
+          // A session run's check, kept past the run's end, refuses too.
+          const owner = await authenticated(headers.owner ?? {});
+          ai.state.reading = async request =>
+            (await attempt(request.recheckCaller?.() ?? Promise.reject())).ok;
+          await aiService().run(owner, {
+            task: { owner: READ.owner, name: READ.name },
+            input: {},
+          });
+          const kept = ai.state.kept.at(-1);
+          const ended = await attempt(
+            kept?.recheckCaller?.() ?? Promise.resolve("no recheckCaller")
+          );
+          expect(ended.ok).toBe(false);
+          const error = (ended as { error: unknown }).error;
+          expect(NextlyError.is(error) && error.code).toBe("FORBIDDEN");
+        });
+
+        describe("a Direct API run made for an API key, named by apiKeyId", () => {
+          const task = { owner: READ.owner, name: READ.name };
+
+          /** Run through the Direct API as the owner with `actor`, reading twice. */
+          async function directRun(
+            actor: ReturnType<typeof apiKeyScope>,
+            apiKeyId: string | undefined,
+            between: () => Promise<unknown> = async () => undefined
+          ) {
+            const asked = ai.state.kept.length;
+            const reads: Attempt[] = [];
+            ai.state.reading = async request => {
+              const read = () =>
+                attempt(
+                  request.content?.findEntryById("aiw_notes", ids.note ?? "") ??
+                    Promise.reject(new Error("no reader"))
+                );
+              reads.push(await read());
+              await between();
+              reads.push(await read());
+              return {};
+            };
+            const run = await attempt(
+              t.nextly.ai.run({
+                user: { id: ids.owner ?? "" },
+                actor,
+                ...(apiKeyId === undefined ? {} : { apiKeyId }),
+                task,
+                input: {},
+              })
+            );
+            return { run, reads, providerAsked: ai.state.kept.length > asked };
+          }
+
+          it("refuses a run whose key scope names no key, in plain words naming apiKeyId, before the provider is asked", async () => {
+            const key = await freshKey("direct, unnamed");
+            const scope = apiKeyScopeFrom(await authenticated(key.headers));
+            const { run, providerAsked } = await directRun(scope, undefined);
+            expect(run.ok).toBe(false);
+            const error = (run as { error: unknown }).error;
+            if (!NextlyError.is(error)) throw error;
+            expect(error.code).toBe("VALIDATION_ERROR");
+            expect(error.publicData).toMatchObject({
+              errors: [{ path: "apiKeyId", code: "API_KEY_ID_REQUIRED" }],
+            });
+            expect(providerAsked).toBe(false);
+          });
+
+          it("refuses a key id that is another person's key, or a key whose grants differ from the scope given", async () => {
+            const own = await freshKey("direct, own");
+            const scope = apiKeyScopeFrom(await authenticated(own.headers));
+            const other = await personIn(t, "otherkey", ids.ownerRole ?? "");
+            const theirs = await t
+              .getService("apiKeyService")
+              .createApiKey(other, {
+                name: "someone else's key",
+                tokenType: "role-based",
+                roleId: ids.narrowRole ?? "",
+                expiresIn: "unlimited",
+              });
+            const anotherPersons = await directRun(
+              scope,
+              String(theirs.meta.id)
+            );
+            expect(anotherPersons.providerAsked).toBe(false);
+            expectRefused(anotherPersons.run, "key-changed", [
+              String(theirs.meta.id),
+              other,
+            ]);
+
+            // The owner's own key, named with a scope narrower than its grants.
+            const narrower = apiKeyScope([
+              { slug: "use-ai", action: "use", resource: "ai" },
+              { slug: "read-aiw_notes", action: "read", resource: "aiw_notes" },
+            ]);
+            const mismatched = await directRun(narrower, own.id);
+            expect(mismatched.providerAsked).toBe(false);
+            expectRefused(mismatched.run, "key-changed", [own.id]);
+          });
+
+          it("runs a key that matches its scope, then asks again by its id: revoked mid-run, the next read refuses", async () => {
+            const key = await freshKey("direct, matching");
+            const scope = apiKeyScopeFrom(await authenticated(key.headers));
+            const { run, reads } = await directRun(scope, key.id, () =>
+              revoke(key.id)
+            );
+            expect(run.ok).toBe(true);
+            expect(reads[0]?.ok).toBe(true);
+            expectRefused(
+              reads[1] ?? { ok: true, value: null },
+              "key-revoked",
+              [key.id]
+            );
+          });
+        });
       });
     }
   );

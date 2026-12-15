@@ -57,5 +57,11 @@ export const GENERAL_SAVED = "Settings saved.";
 /** Where General's header and footer could not be read. */
 export const SITE_PARTS_FAILED = "Couldn't load the site header and footer.";
 
+/**
+ * The heading of the builder's own preferences, under the site's tabs:
+ * they are the person's, in this browser, and apply at once.
+ */
+export const EDITOR_PREFERENCES_TITLE = "Only for you";
+
 /** The Code tab's closed part, holding what only a developer changes. */
 export const FOR_DEVELOPERS = "For developers";

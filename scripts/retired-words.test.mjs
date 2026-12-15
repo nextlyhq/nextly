@@ -869,6 +869,11 @@ const DRAWN_TODAY = [
   },
   {
     word: SCREEN_SIZE_WORDS.tablet,
+    // The new screen size's placeholder, read from the glossary.
+    maps: {
+      key: "namePlaceholder",
+      entry: ["SCREEN_SIZE_WORDS", "tablet"],
+    },
     file: "packages/builder/src/shell/breakpoint-editor.tsx",
   },
   {

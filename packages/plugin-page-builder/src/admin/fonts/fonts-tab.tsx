@@ -51,7 +51,7 @@ export function SiteFontsTab(): JSX.Element {
     <div className="nx-builder-tokens nx-fonts-page">
       <TokensStudio
         merged={offerableTokens(read.siteStyle, read.pending, read.error)}
-        supplied={configSiteStyle.tokens}
+        code={configSiteStyle}
         pending={read.pending}
         {...(classes === undefined ? {} : { classes })}
       >

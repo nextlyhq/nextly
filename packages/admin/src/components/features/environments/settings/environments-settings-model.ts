@@ -16,6 +16,7 @@
 
 import { isRecord, isText } from "../../dashboard/answer-guards";
 import type { SearchCheck } from "../../dashboard/system-health-model";
+import { environmentName } from "../environment-mark-words";
 import { heldBannerModel, type HeldBannerModel } from "../held-banner-model";
 import {
   isHeldEnvironment,
@@ -236,15 +237,6 @@ export function parseEnvironmentSettings(
   };
 }
 
-/** The environment's name in the admin: production is "Live". */
-export function environmentName(environment: HeldEnvironment): string {
-  return environment === "production"
-    ? "Live"
-    : environment === "staging"
-      ? "Staging"
-      : "Local";
-}
-
 /** The environment's name inside a sentence: "live", "staging", "local". */
 function environmentWord(environment: HeldEnvironment): string {
   return environmentName(environment).toLowerCase();
@@ -286,8 +278,8 @@ function day(time: Date): string {
   return `${dayMonth(time)} ${time.getFullYear()}`;
 }
 
-/** "14 Nov 2026, 10:02". */
-function stampTime(time: Date): string {
+/** "14 Nov 2026, 10:02", on the reader's own clock. */
+export function stampTime(time: Date): string {
   return `${day(time)}, ${clock(time)}`;
 }
 
@@ -306,7 +298,16 @@ function projectText(project: Stamp["project"]): string | null {
  * Where this site's environment came from, as the Environment row's hint
  * says it.
  */
-export function sourceWords(settings: EnvironmentSettings): Words {
+export function sourceWords(
+  settings: Pick<
+    EnvironmentSettings,
+    | "unknownValue"
+    | "environment"
+    | "source"
+    | "databaseOnThisMachine"
+    | "runMode"
+  >
+): Words {
   if (settings.unknownValue !== null) {
     return [
       { code: "NEXTLY_ENV" },

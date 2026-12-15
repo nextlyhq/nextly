@@ -32,3 +32,19 @@ export { z };
 export function emailCheck(message: string): z.core.$ZodCheckRegex {
   return z.regex(z.regexes.email, message);
 }
+
+/** What {@link optionalOrEmpty} builds. */
+export type OptionalOrEmpty<T extends z.ZodMiniType> = z.ZodMiniUnion<
+  [z.ZodMiniOptional<T>, z.ZodMiniLiteral<"">]
+>;
+
+/**
+ * `schema`, or no value, or "": a form's optional text, which an untouched
+ * input holds as "". The `zod/mini` spelling of the chained API's
+ * `schema.optional().or(z.literal(""))`, judging exactly as it did.
+ */
+export function optionalOrEmpty<T extends z.ZodMiniType>(
+  schema: T
+): OptionalOrEmpty<T> {
+  return z.union([z.optional(schema), z.literal("")]);
+}

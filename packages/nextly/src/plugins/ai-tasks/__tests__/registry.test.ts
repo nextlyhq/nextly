@@ -362,6 +362,8 @@ describe("what a start tells a provider of each task", () => {
 });
 
 describe("the context a task's result function gets", () => {
+  /** A caller who still stands: the run's recheck, answering yes. */
+  const stands = async (): Promise<void> => undefined;
   const person = { id: "u1" as AuthUserId, email: "ana@example.test" };
 
   /** A collection service whose every method records how it was called. */
@@ -390,6 +392,7 @@ describe("the context a task's result function gets", () => {
   it("reads as the person, whatever the task passes after its own arguments", async () => {
     const { calls, content } = service();
     const ctx = createAITaskContext({
+      recheckCaller: stands,
       content: content as never,
       person,
       scope: null,
@@ -418,6 +421,7 @@ describe("the context a task's result function gets", () => {
       { slug: "read-notes", action: "read", resource: "notes" },
     ]);
     const ctx = createAITaskContext({
+      recheckCaller: stands,
       content: content as never,
       person,
       scope,
@@ -434,11 +438,74 @@ describe("the context a task's result function gets", () => {
     ]);
   });
 
+  it("asks the caller again before every read, and reads nothing once they no longer stand", async () => {
+    const { calls, content } = service();
+    const singleReads: string[] = [];
+    const singles = {
+      get: async (slug: string) => {
+        singleReads.push(slug);
+        return { success: true, statusCode: 200, data: { id: "s" } };
+      },
+    };
+    let standing = true;
+    const asked: number[] = [];
+    const ctx = createAITaskContext({
+      recheckCaller: async () => {
+        asked.push(calls.length + singleReads.length);
+        if (!standing) throw NextlyError.authRequired();
+      },
+      content: content as never,
+      singles: () => singles as never,
+      person,
+      scope: null,
+      claims: null,
+    });
+    const reads = [
+      () => ctx.content.listEntries("posts"),
+      () => ctx.content.findEntryById("posts", "p1"),
+      () => ctx.content.count("posts"),
+    ];
+    for (const read of reads) await read();
+    // Asked before each read was made, not after.
+    expect(asked).toEqual([0, 1, 2]);
+    standing = false;
+    // A Single's read too, refused before its source is reached.
+    for (const read of [...reads, () => ctx.content.findSingle("site")]) {
+      const refused = await read().then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      expect(NextlyError.is(refused) && refused.code).toBe("AUTH_REQUIRED");
+    }
+    expect(calls).toHaveLength(3);
+    expect(singleReads).toEqual([]);
+  });
+
+  it("refuses to build one with no way to ask the caller again, rather than reading on what was captured", () => {
+    const { content } = service();
+    let refused: unknown;
+    try {
+      createAITaskContext({
+        recheckCaller: undefined as never,
+        content: content as never,
+        person,
+        scope: null,
+        claims: null,
+      });
+    } catch (error) {
+      refused = error;
+    }
+    expect(NextlyError.is(refused) && refused.logContext?.reason).toBe(
+      "ai-task-context-without-recheck"
+    );
+  });
+
   it("refuses to build one whose caller's scope isn't stated", () => {
     const { content } = service();
     let refused: unknown;
     try {
       createAITaskContext({
+        recheckCaller: stands,
         content: content as never,
         person,
         scope: undefined as never,
@@ -455,6 +522,7 @@ describe("the context a task's result function gets", () => {
   it("holds four reads and no write, and nothing that reaches a model, a key or the network", async () => {
     const { calls, content } = service();
     const ctx = createAITaskContext({
+      recheckCaller: stands,
       content: content as never,
       person,
       scope: null,
@@ -516,6 +584,7 @@ describe("the context a task's result function gets", () => {
       let refused: unknown;
       try {
         createAITaskContext({
+          recheckCaller: stands,
           content: content as never,
           person: who as never,
           scope: null,
@@ -531,6 +600,7 @@ describe("the context a task's result function gets", () => {
   it("carries the caller's claims on the person every read is judged as, the identity winning over a claim of its name", async () => {
     const { calls, content } = service();
     const ctx = createAITaskContext({
+      recheckCaller: stands,
       content: content as never,
       person,
       scope: null,
@@ -556,6 +626,7 @@ describe("the context a task's result function gets", () => {
     let refused: unknown;
     try {
       createAITaskContext({
+        recheckCaller: stands,
         content: content as never,
         person,
         scope: null,
@@ -591,6 +662,7 @@ describe("the context a task's result function gets", () => {
       ["reviewer"]
     );
     const ctx = createAITaskContext({
+      recheckCaller: stands,
       content: content as never,
       singles: source,
       person,
@@ -672,6 +744,7 @@ describe("the context a task's result function gets", () => {
       get: async () => ({ success: true, statusCode: 200, data: { id: "s" } }),
     };
     const ctx = createAITaskContext({
+      recheckCaller: stands,
       content: content as never,
       singles: () => singles as never,
       person,
@@ -726,6 +799,7 @@ describe("the context a task's result function gets", () => {
       },
     };
     const ctx = createAITaskContext({
+      recheckCaller: stands,
       content: content as never,
       singles: () => singles as never,
       person,
@@ -758,6 +832,7 @@ describe("the context a task's result function gets", () => {
   it("refuses a Single read where no Singles service was handed, rather than reading another way", async () => {
     const { content } = service();
     const ctx = createAITaskContext({
+      recheckCaller: stands,
       content: content as never,
       person,
       scope: null,

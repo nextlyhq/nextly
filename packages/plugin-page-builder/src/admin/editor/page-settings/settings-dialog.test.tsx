@@ -707,7 +707,7 @@ describe("Page settings", () => {
       const read = [
         screen.getByRole("textbox", { name: "Title" }),
         screen.getByRole("group", { name: "Address" }),
-        screen.getByText("This is your homepage. /about redirects here."),
+        screen.getByText("/about redirects here."),
         screen.getByRole("group", { name: "Own address" }),
         screen.getByText("Kept for when another page is the homepage."),
       ];

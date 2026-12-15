@@ -196,6 +196,34 @@ describe("the Settings screen's tabs", () => {
     ).toBeTruthy();
   });
 
+  it("marks as selected only the tab that is open, by click and by arrow key alike", async () => {
+    render(<Tabs />);
+    // The selected underline is the trigger's `data-state="active"` style,
+    // so the tab that is open carries it and aria-selected, and no other.
+    const selected = (): string[] =>
+      within(screen.getByRole("tablist"))
+        .getAllByRole("tab")
+        .filter(
+          tab =>
+            tab.getAttribute("aria-selected") === "true" &&
+            tab.getAttribute("data-state") === "active"
+        )
+        .map(tab => tab.textContent ?? "");
+    const inactive = (): number =>
+      within(screen.getByRole("tablist"))
+        .getAllByRole("tab")
+        .filter(tab => tab.getAttribute("data-state") === "inactive").length;
+    expect(selected()).toEqual(["General"]);
+    await userEvent.click(screen.getByRole("tab", { name: "Screen sizes" }));
+    expect(selected()).toEqual(["Screen sizes"]);
+    expect(inactive()).toBe(3);
+    expect(screen.getByRole("tabpanel", { name: "Screen sizes" })).toBeTruthy();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(selected()).toEqual(["Code"]);
+    expect(inactive()).toBe(3);
+    expect(screen.getByRole("tabpanel", { name: "Code" })).toBeTruthy();
+  });
+
   it("keeps the screen sizes on their own tab, saved with the editor's own Save", async () => {
     render(<Tabs />);
     expect(
@@ -208,6 +236,20 @@ describe("the Settings screen's tabs", () => {
     expect(
       screen.getByRole("button", { name: "Save screen sizes" })
     ).toBeTruthy();
+  });
+
+  it("describes each screen size as the device buttons do, under one sentence", async () => {
+    render(<Tabs />);
+    await userEvent.click(screen.getByRole("tab", { name: "Screen sizes" }));
+    const tab = screen.getByRole("tabpanel", { name: "Screen sizes" });
+    expect(
+      within(tab).getByText("The widths at which your styles can change.")
+    ).toBeTruthy();
+    expect(
+      within(tab)
+        .getAllByRole("listitem")
+        .map(row => row.textContent)
+    ).toEqual(["Desktop · 1025px and wider", "Tablet · up to 1024px"]);
   });
 
   it("keeps the CSS variable prefix in a closed For developers part of Code", async () => {
@@ -349,6 +391,55 @@ describe("Settings in the builder", () => {
       "ariaSelected",
       "true"
     );
+  });
+
+  it("draws the editor's own preferences apart from the site's, on every tab and for anyone", async () => {
+    function Host(): JSX.Element {
+      const site = usePluginRoute<SiteSettingsRead>({
+        plugin: "@nextlyhq/plugin-page-builder",
+        path: "/site/settings",
+      });
+      return (
+        <SiteSettingsDialog
+          open
+          onOpenChange={() => {}}
+          site={site}
+          breakpoints={breakpoints}
+          preferences={<p>The shortcuts switch</p>}
+        />
+      );
+    }
+    const { rerender } = render(<Host />);
+    const mine = (): HTMLElement =>
+      screen.getByRole("region", { name: "Only for you" });
+    expect(within(mine()).getByText("The shortcuts switch")).toBeTruthy();
+    // Not inside a tab: the same on Screen sizes as on General.
+    expect(screen.getByRole("tabpanel").contains(mine())).toBe(false);
+    await userEvent.click(screen.getByRole("tab", { name: "Screen sizes" }));
+    expect(within(mine()).getByText("The shortcuts switch")).toBeTruthy();
+    // Someone who may not change the site still has their own preferences.
+    read = { ...READ, mayManageSite: false };
+    rerender(<Host />);
+    expect(within(mine()).getByText("The shortcuts switch")).toBeTruthy();
+  });
+
+  it("draws no preferences part where the host hands none", () => {
+    function Host(): JSX.Element {
+      const site = usePluginRoute<SiteSettingsRead>({
+        plugin: "@nextlyhq/plugin-page-builder",
+        path: "/site/settings",
+      });
+      return (
+        <SiteSettingsDialog
+          open
+          onOpenChange={() => {}}
+          site={site}
+          breakpoints={breakpoints}
+        />
+      );
+    }
+    render(<Host />);
+    expect(screen.queryByRole("region", { name: "Only for you" })).toBeNull();
   });
 
   it("opens on the tab it is asked for", () => {

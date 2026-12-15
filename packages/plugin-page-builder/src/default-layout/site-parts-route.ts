@@ -450,9 +450,19 @@ async function requireComponentPublisher(
   });
 }
 
+/**
+ * What a save is told on a site whose own code draws its header and footer
+ * (`siteHeaderFooter: "code"`): the code decides them, so the default
+ * header and footer are not chosen here.
+ */
+const SITE_PARTS_IN_CODE =
+  "This site's header and footer are set by your developer in the site's code, so they can't be changed here.";
+
 /** The two routes, under the site permission, over the component store. */
 export function sitePartsRoutes(
-  store: ComponentStore = DEFAULT_COMPONENT_STORE
+  store: ComponentStore = DEFAULT_COMPONENT_STORE,
+  /** Whether the site's own code draws its header and footer. */
+  headerFooterInCode = false
 ): [
   {
     method: "GET";
@@ -479,8 +489,17 @@ export function sitePartsRoutes(
       method: "PUT",
       path: SITE_PARTS_ROUTE_PATH,
       requiredPermission: MANAGE_SITE_PERMISSION,
-      handler: async (req, ctx) =>
-        saveSiteParts(req, ctx, await getCachedNextly(), store),
+      handler: async (req, ctx) => {
+        // Refused before anything is read: the site's code draws them.
+        if (headerFooterInCode) {
+          throw new NextlyError({
+            code: "FORBIDDEN",
+            publicMessage: SITE_PARTS_IN_CODE,
+            logContext: { reason: "site-parts-set-in-code" },
+          });
+        }
+        return saveSiteParts(req, ctx, await getCachedNextly(), store);
+      },
     },
   ];
 }

@@ -154,9 +154,10 @@ export function readingLists(prefix: string): object[] {
 
 /**
  * Open the builder on a page with the page data meter showing in the top
- * bar: the page's own count is read from Page settings, then the site's
- * limit is lowered to it, so the page is at its limit and the bar shows the
- * meter, near it. The count is the page's, whatever the list reads.
+ * bar: the page's own count is read from Page checks, which says it at every
+ * level (the meter shows only near the limit), then the site's limit is
+ * lowered to it, so the page is at its limit and the bar shows the meter,
+ * near it. The count is the page's, whatever the list reads.
  */
 export async function openWithMeter(
   page: Page,
@@ -164,18 +165,22 @@ export async function openWithMeter(
   options: { width?: number; height?: number; theme?: Theme } = {}
 ): Promise<{ count: number; limit: number }> {
   await openBuilder(page, id, options);
-  const settingsLine = page.locator('.nx-read-meter[data-place="settings"]');
-  await expect(settingsLine).toHaveText(
-    /^Content this page loads: \d+ of \d+/,
-    {
-      timeout: 60_000,
-    }
-  );
+  await page
+    .locator('[data-topbar="end"]')
+    .getByRole("button", { name: /^(\d+ checks?|Checks)\b/ })
+    .click();
+  const content = page
+    .getByRole("dialog", { name: "Page checks" })
+    .getByRole("region", { name: "Content and data" });
+  await expect(content).toContainText(/Content this page loads: \d+ of \d+/, {
+    timeout: 60_000,
+  });
   const count = Number(
     /Content this page loads: (\d+) of/.exec(
-      (await settingsLine.textContent()) ?? ""
+      (await content.textContent()) ?? ""
     )?.[1]
   );
+  await page.keyboard.press("Escape");
   // One past the count: near the limit (80% or more of it), with every read
   // the page makes still allowed, so the meter is "near", never "over".
   const limit = count + 1;
