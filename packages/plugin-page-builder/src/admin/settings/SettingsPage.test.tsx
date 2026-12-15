@@ -11,15 +11,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SettingsGuard } from "../editor/site-settings/settings-site";
 
 const dirty: boolean[] = [];
+const held: boolean[] = [];
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   LeaveGuard: ({
     isDirty,
+    disabled = false,
     children,
   }: {
     isDirty: boolean;
+    disabled?: boolean;
     children: ReactNode;
   }): JSX.Element => {
     dirty.push(isDirty);
+    held.push(disabled);
     return <>{children}</>;
   },
   usePluginClientConfig: () => undefined,
@@ -61,5 +65,16 @@ describe("the admin's Settings page", () => {
     expect(dirty.at(-1)).toBe(true);
     act(() => guard?.setEditingCode(false));
     expect(dirty.at(-1)).toBe(false);
+  });
+
+  it("offers no discard while a save is in flight, which would still reach the site", () => {
+    render(<PageBuilderSettingsPage />);
+    act(() => guard?.setEditingGeneral(true));
+    act(() => guard?.setSavingGeneral(true));
+    expect(held.at(-1)).toBe(true);
+    act(() => guard?.setSavingGeneral(false));
+    expect(held.at(-1)).toBe(false);
+    act(() => guard?.setSaving(true));
+    expect(held.at(-1)).toBe(true);
   });
 });

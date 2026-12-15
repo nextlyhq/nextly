@@ -243,6 +243,12 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
   };
 });
 
+// Page settings, drawn closed beside the site's Settings, is not this
+// file's to judge.
+vi.mock("./editor/page-settings/settings-dialog", () => ({
+  SettingsDialog: (): null => null,
+}));
+
 // What the site's Settings is told about the breakpoints is what its
 // manager is: recorded from the dialog the gear opens, which the shell
 // renders on every pass.

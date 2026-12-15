@@ -347,6 +347,37 @@ describe("saving the site's header and footer", () => {
     });
   });
 
+  it("says the parts may have changed when it could not put them back", async () => {
+    const components = HEADERS.map(row => ({ ...row }));
+    let writes = 0;
+    const state = site(
+      components,
+      { defaultHeader: "h1" },
+      {
+        afterWrite: () => {
+          writes += 1;
+          const promo = components.find(row => row.id === "h2");
+          if (promo !== undefined) promo.published = false;
+        },
+      }
+    );
+    const failing = {
+      ...state.nextly,
+      updateSingle: async (args: unknown) => {
+        // The put-back meets a newer save and is refused.
+        if (writes > 0) throw new Error("stale");
+        return (state.nextly.updateSingle as (a: unknown) => unknown)(args);
+      },
+    } as SitePartsDirectApi;
+    await expect(
+      saveSiteParts(
+        put({ header: { kind: "component", id: "h2" } }),
+        CTX,
+        failing
+      )
+    ).rejects.toThrow(/may have changed/);
+  });
+
   it("puts the parts back when the component is unpublished while it saves", async () => {
     const components = HEADERS.map(row => ({ ...row }));
     const { nextly, stored } = site(

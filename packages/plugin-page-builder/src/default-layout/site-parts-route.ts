@@ -411,10 +411,13 @@ async function restoreIfUnpublished(
     "[page-builder] a component was unpublished while it was being made a site default; the save was refused",
     { restored }
   );
+  // Said as it is: a part that could not be put back may still name it.
+  const leftAsTheyWere = restored || ours.length === 0;
   throw NextlyError.conflict({
     reason: "state",
-    message:
-      "That component stopped being published, so the site header and footer were left as they were.",
+    message: leftAsTheyWere
+      ? "That component stopped being published, so the site header and footer were left as they were."
+      : "That component stopped being published while it was saved. Check the site header and footer: they may have changed.",
     logContext: { reason: "site-part-raced-unpublish" },
   });
 }

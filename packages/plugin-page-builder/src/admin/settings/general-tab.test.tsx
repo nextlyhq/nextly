@@ -161,6 +161,31 @@ describe("Settings' General tab", () => {
     expect(askChoicesAgain).toHaveBeenCalled();
   });
 
+  it("shows what it saved until the read catches up, with nothing left to save", async () => {
+    saved.mockResolvedValue({
+      ...partsRead,
+      header: { kind: "component", id: "h2" },
+      version: "2",
+    });
+    render(<GeneralTab />);
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Site header" })
+    );
+    await userEvent.click(screen.getByRole("option", { name: "Promo header" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(toasts.success).toHaveBeenCalledWith("Settings saved.")
+    );
+    // The read still holds Main header: the save's own answer is shown.
+    expect(
+      screen.getByRole("combobox", { name: "Site header" }).textContent
+    ).toContain("Promo header");
+    expect(screen.getByRole("button", { name: "Save" })).toHaveProperty(
+      "disabled",
+      true
+    );
+  });
+
   it("sends only what changed: the homepage alone writes no header or footer", async () => {
     render(<GeneralTab />);
     await userEvent.click(screen.getByRole("button", { name: "Homepage: h" }));

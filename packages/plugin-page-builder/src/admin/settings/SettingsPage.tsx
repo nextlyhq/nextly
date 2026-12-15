@@ -36,27 +36,32 @@ import { PageBuilderBreadcrumb } from "../page-breadcrumb";
 import { SETTINGS_INTRO, SETTINGS_TITLE } from "./settings-words";
 
 /**
- * Which tabs hold a draft, as the tabs tell it, and whether any does: the
- * page's leave guard asks while one does.
+ * Which tabs hold a draft or are saving, as the tabs tell it: the page's
+ * leave guard asks while one holds a draft, and not while one saves.
  */
-function useUnsavedTabs(): { unsaved: boolean; guard: SettingsGuard } {
-  const [drafts, setDrafts] = useState<Record<string, boolean>>({});
-  const unsaved = Object.values(drafts).some(Boolean);
+function useUnsavedTabs(): {
+  unsaved: boolean;
+  saving: boolean;
+  guard: SettingsGuard;
+} {
+  const [flags, setFlags] = useState<Record<string, boolean>>({});
+  const unsaved = ["screenSizes", "code", "general"].some(tab => flags[tab]);
+  const saving = ["screenSizes", "code", "general"].some(
+    tab => flags[`${tab}:saving`]
+  );
   const guard = useMemo(() => {
-    const note = (tab: string) => (editing: boolean) =>
-      setDrafts(held =>
-        held[tab] === editing ? held : { ...held, [tab]: editing }
-      );
+    const note = (flag: string) => (on: boolean) =>
+      setFlags(held => (held[flag] === on ? held : { ...held, [flag]: on }));
     return {
       setEditing: note("screenSizes"),
-      setSaving: () => {},
+      setSaving: note("screenSizes:saving"),
       setEditingCode: note("code"),
-      setSavingCode: () => {},
+      setSavingCode: note("code:saving"),
       setEditingGeneral: note("general"),
-      setSavingGeneral: () => {},
+      setSavingGeneral: note("general:saving"),
     };
   }, []);
-  return { unsaved, guard };
+  return { unsaved, saving, guard };
 }
 
 /** Page Builder → Settings. */
@@ -74,11 +79,13 @@ export function PageBuilderSettingsPage(): JSX.Element {
     staleTime: 0,
   });
   const saveBreakpoints = useBreakpointWriter(configSiteStyle);
-  const { unsaved, guard } = useUnsavedTabs();
+  const { unsaved, saving, guard } = useUnsavedTabs();
   return (
     // A link inside the admin, Back or Forward, or closing the tab asks the
     // admin's own unsaved-changes question while a tab holds a draft.
-    <LeaveGuard isDirty={unsaved}>
+    // Not while a save is in flight: it reaches the site whatever a discard
+    // says, so the page offers none until it answers.
+    <LeaveGuard isDirty={unsaved} disabled={saving}>
       <div className="min-h-[calc(100vh-4rem)] w-full max-w-full px-4 py-6 @sm/content:px-6 @sm/content:py-8 @2xl/content:px-8">
         <PageBuilderBreadcrumb page={SETTINGS_TITLE} />
         <div className="mb-6">

@@ -578,18 +578,25 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("Set as homepage… writes the one value Settings › General reads, and says it changed the homepage", async () => {
+      // A page of its own: an earlier case deletes the other page it uses.
+      const chosen = await page(
+        "Chosen from the list",
+        "chosen-from-the-list",
+        "Chosen text",
+        layoutId
+      );
       // "Set as homepage…" on a row of the Pages list: its write, as its
       // dialog sends it.
-      const set = await homeRoute(manager, "POST", { page: otherId });
+      const set = await homeRoute(manager, "POST", { page: chosen });
       expect(set.status).toBe(200);
       expect(set.body.message).toBe("Homepage updated.");
       // General reads the homepage through the same route the list's badge
       // and the builder read: that page, and no other.
       const read = await homeRoute(manager, "GET");
       expect(read.status).toBe(200);
-      expect((read.body.page as { id?: unknown } | null)?.id).toBe(otherId);
+      expect((read.body.page as { id?: unknown } | null)?.id).toBe(chosen);
       // One stored value: the root claim, held by that page alone.
-      expect(await rootClaims()).toEqual([`en ${otherId}`]);
+      expect(await rootClaims()).toEqual([`en ${chosen}`]);
       // Chosen in General (the same write) and read back by the list.
       await homeRoute(manager, "POST", { page: homeId });
       const back = await homeRoute(manager, "GET");

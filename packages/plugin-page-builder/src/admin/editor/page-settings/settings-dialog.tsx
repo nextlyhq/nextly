@@ -212,6 +212,7 @@ function useSettingsTabs({
   const pageFields = usePageFields(fieldName);
   const fields = page ? pageFields : null;
   const tabs = useChosenTab();
+  const request = useContext(SettingsTabRequestContext);
   const placeTabs = usePlaceTabs(
     placeTabsOf(place, () => tabs.choose(GENERAL_TAB))
   );
@@ -230,6 +231,8 @@ function useSettingsTabs({
     placeTabs: offered,
     show: (tab, path) => {
       tabs.show(tab, path);
+      // Page settings, whatever last opened the editor's Settings.
+      request?.askPage();
       onOpenChange(true);
     },
   });

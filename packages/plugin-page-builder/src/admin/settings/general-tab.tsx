@@ -102,8 +102,9 @@ const PARTS = ["header", "footer"] as const;
 
 /**
  * General's one Save: the header and footer in one write, then the
- * homepage. Answers the draft left to try again: empty once all is saved,
- * the homepage alone where only it was refused.
+ * homepage. Answers the draft left to try again (empty once all is saved,
+ * the homepage alone where only it was refused) and, where the header or
+ * footer was saved, the site's answer with them.
  */
 async function saveChanges(
   changes: Draft,
@@ -112,23 +113,44 @@ async function saveChanges(
   version: string | undefined,
   /** Tells the page's own header and footer reads the site's have changed. */
   partsChanged: () => void
-): Promise<Draft> {
+): Promise<{ left: Draft; saved?: SitePartsRead }> {
   const request: SitePartsRequest = {
     ...(changes.header === undefined ? {} : { header: changes.header }),
     ...(changes.footer === undefined ? {} : { footer: changes.footer }),
   };
+  let saved: SitePartsRead | undefined;
   if (Object.keys(request).length > 0) {
     // With the version read, so a change saved since refuses this one.
-    await saveSiteParts(
+    saved = await saveSiteParts(
       version === undefined ? request : { ...request, version }
     );
     // A canvas behind the builder's dialog draws the new header and footer.
     partsChanged();
   }
-  if (changes.homepage === undefined) return {};
+  const withSaved = saved === undefined ? {} : { saved };
+  if (changes.homepage === undefined) return { left: {}, ...withSaved };
   // Undefined is a refusal, which the hook has already reported.
   const chosen = await setHomePage(changes.homepage);
-  return chosen === undefined ? { homepage: changes.homepage } : {};
+  return {
+    left: chosen === undefined ? { homepage: changes.homepage } : {},
+    ...withSaved,
+  };
+}
+
+/**
+ * What General compares its draft with and shows: the save's own answer
+ * until the read it was given over has been read again, then the read.
+ */
+function useSavedParts(read: SitePartsRead | undefined) {
+  const [answer, setAnswer] = useState<{
+    saved: SitePartsRead;
+    over: SitePartsRead | undefined;
+  } | null>(null);
+  const current = answer !== null && answer.over === read ? answer.saved : read;
+  return {
+    current,
+    answered: (saved: SitePartsRead): void => setAnswer({ saved, over: read }),
+  };
 }
 
 export function GeneralTab({
@@ -144,11 +166,12 @@ export function GeneralTab({
     toast.error(error.message || "Couldn't set the homepage.")
   );
   const askChoicesAgain = useAskChoicesAgain();
+  const savedParts = useSavedParts(parts.data);
   // A draft equal to what is saved is no change, so Save stays quiet.
   const changes = changesOf(
     draft,
     home.state === "ready" ? home.page?.id : undefined,
-    parts.data
+    savedParts.current
   );
   const editing = Object.keys(changes).length > 0;
   useEffect(() => onEditingChange?.(editing), [editing, onEditingChange]);
@@ -157,12 +180,13 @@ export function GeneralTab({
   const save = async (): Promise<void> => {
     setSaving(true);
     try {
-      const left = await saveChanges(
+      const { left, saved } = await saveChanges(
         changes,
         setHomePage,
-        parts.data?.version,
+        savedParts.current?.version,
         askChoicesAgain
       );
+      if (saved !== undefined) savedParts.answered(saved);
       setDraft(left);
       if (Object.keys(left).length === 0) toast.success(GENERAL_SAVED);
     } catch (reason) {
@@ -188,6 +212,7 @@ export function GeneralTab({
       <SitePartPickers
         inCode={inCode}
         parts={parts}
+        read={savedParts.current}
         draft={draft}
         disabled={saving}
         onChange={(part, choice) =>
@@ -226,12 +251,15 @@ export function GeneralTab({
 function SitePartPickers({
   inCode,
   parts,
+  read,
   draft,
   disabled,
   onChange,
 }: {
   inCode: boolean;
   parts: SitePartsQuery;
+  /** What is saved, as General shows it. */
+  read: SitePartsRead | undefined;
   draft: Draft;
   disabled: boolean;
   onChange: (part: PagePart, choice: SitePartChoice) => void;
@@ -239,7 +267,6 @@ function SitePartPickers({
   if (inCode) {
     return <p className="nx-pb-setting__note">{HEADER_FOOTER_IN_CODE_LINE}</p>;
   }
-  const read = parts.data;
   if (read === undefined) {
     return parts.error === null ? null : (
       <section className="nx-pb-site-homepage__line">

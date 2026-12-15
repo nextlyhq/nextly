@@ -40,16 +40,23 @@ const refetch = vi.fn();
 // General reads its own routes and is tested on its own; here it says
 // whether it holds a draft, as it does once a choice is made.
 let generalEditing = false;
+let generalSaving = false;
 vi.mock("../../settings/general-tab", () => ({
   GeneralTab: ({
     onEditingChange,
+    onSavingChange,
   }: {
     onEditingChange?: (editing: boolean) => void;
+    onSavingChange?: (saving: boolean) => void;
   }): JSX.Element => {
     useEffect(() => onEditingChange?.(generalEditing), [onEditingChange]);
+    useEffect(() => onSavingChange?.(generalSaving), [onSavingChange]);
     return <p>General's choices</p>;
   },
 }));
+
+/** What the site's settings read answers. */
+let read: SiteSettingsRead;
 
 // The site's code is tested on its own (`site-code-settings.test`).
 vi.mock("./site-code-settings", () => ({
@@ -58,7 +65,7 @@ vi.mock("./site-code-settings", () => ({
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginRoute: () => ({
-    data: READ,
+    data: read,
     pending: false,
     error: null,
     fetching: false,
@@ -107,6 +114,8 @@ function Tabs(): JSX.Element {
 
 beforeEach(() => {
   generalEditing = false;
+  generalSaving = false;
+  read = READ;
 });
 afterEach(cleanup);
 
@@ -187,6 +196,37 @@ describe("Settings in the builder", () => {
     await userEvent.click(screen.getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(dialog).toBeTruthy();
+  });
+
+  it("closes again once the tabs are gone, even if a save was in flight when they went", async () => {
+    generalSaving = true;
+    const onOpenChange = vi.fn();
+    function Host(): JSX.Element {
+      const site = usePluginRoute<SiteSettingsRead>({
+        plugin: "@nextlyhq/plugin-page-builder",
+        path: "/site/settings",
+      });
+      return (
+        <SiteSettingsDialog
+          open
+          onOpenChange={onOpenChange}
+          site={site}
+          breakpoints={breakpoints}
+        />
+      );
+    }
+    const { rerender } = render(<Host />);
+    // The permission goes away while General saves: the tabs give way to
+    // the line saying so, and their save can no longer say it ended.
+    read = { ...READ, mayManageSite: false };
+    rerender(<Host />);
+    expect(
+      screen.getByText(
+        "Only people who manage the site can change its settings."
+      )
+    ).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 
   it("opens on the tab it is asked for", () => {

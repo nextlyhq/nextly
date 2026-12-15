@@ -330,6 +330,22 @@ export function SiteSettingsTabs({
   onClose: () => void;
 }): JSX.Element | null {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  // Without the tabs (a read that failed, or answered "not yours") nothing
+  // is drafted or saving any more: a tab gone mid-save can no longer say so.
+  const showsTabs = site.data?.mayManageSite === true;
+  useEffect(() => {
+    if (showsTabs) return;
+    for (const clear of [
+      guard.setEditing,
+      guard.setSaving,
+      guard.setEditingCode,
+      guard.setSavingCode,
+      guard.setEditingGeneral,
+      guard.setSavingGeneral,
+    ]) {
+      clear(false);
+    }
+  }, [showsTabs, guard]);
   if (site.data === undefined) {
     return site.error === null ? null : (
       <div className="nx-pb-site-tab__failed">
