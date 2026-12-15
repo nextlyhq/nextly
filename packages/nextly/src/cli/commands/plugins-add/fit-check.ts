@@ -14,6 +14,10 @@ import lt from "semver/functions/lt.js";
 import prerelease from "semver/functions/prerelease.js";
 
 import {
+  PLUGIN_CATALOGUE,
+  type PluginCatalogueEntry,
+} from "../../../plugins/catalogue/catalogue";
+import {
   pluginFitsSite,
   type PluginSiteFacts,
   type PluginSiteFit,
@@ -23,6 +27,7 @@ import {
   type PluginPackageDeclarationReading,
 } from "../../../plugins/declaration/read";
 import {
+  pluginArchived,
   pluginDeclarationFormatNewer,
   pluginDeclarationMalformed,
   pluginDoesNotFit,
@@ -129,13 +134,16 @@ export function newerFittingVersion(
 
 /**
  * Checks `manifest`, the package.json of `name` at `version`, against `site`,
- * and refuses before anything changes: a package that is not a Nextly
- * plugin, a declaration this Nextly cannot read, or one that does not fit,
- * naming every reason and, where `found` holds one, the newest earlier
- * version that fits and the command that adds it.
+ * and refuses before anything changes: a Labs plugin the catalogue marks
+ * archived (whatever the version, with the reason), a package that is not a
+ * Nextly plugin, a declaration this Nextly cannot read, or one that does not
+ * fit, naming every reason and, where `found` holds one, the newest earlier
+ * version that fits and the command that adds it. `catalogue` is the one this
+ * release ships unless a caller gives another.
  *
- * @throws CliError PLUGIN_NOT_A_NEXTLY_PLUGIN, PLUGIN_DECLARATION_FORMAT_NEWER,
- *   PLUGIN_DECLARATION_MALFORMED or PLUGIN_DOES_NOT_FIT.
+ * @throws CliError PLUGIN_ARCHIVED, PLUGIN_NOT_A_NEXTLY_PLUGIN,
+ *   PLUGIN_DECLARATION_FORMAT_NEWER, PLUGIN_DECLARATION_MALFORMED or
+ *   PLUGIN_DOES_NOT_FIT.
  */
 export function checkPluginFits(args: {
   name: string;
@@ -143,8 +151,15 @@ export function checkPluginFits(args: {
   manifest: PackageManifest;
   site: PluginSiteFacts;
   found?: RegistryPackage;
+  catalogue?: readonly PluginCatalogueEntry[];
 }): PluginFitCheck {
   const { name, version, manifest, site, found } = args;
+  // Archived is about the package, not a version of it, so it is asked
+  // first: no version of an archived plugin is added, or offered instead.
+  const archived = (args.catalogue ?? PLUGIN_CATALOGUE).find(
+    entry => entry.package === name
+  )?.archived;
+  if (archived !== undefined) throw pluginArchived(name, archived.reason);
   if (!isNextlyPluginManifest(manifest)) {
     throw pluginNotANextlyPlugin(name, version);
   }
