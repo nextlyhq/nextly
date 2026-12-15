@@ -487,7 +487,9 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
     writeMigration("20261127_000001_first.sql", `${P}_first`);
     await migrate();
 
-    const recorder = await recordStatements(adapter, dialect);
+    const recorder = await recordStatements(adapter, dialect, {
+      connections: true,
+    });
     let checked: Checked;
     try {
       checked = await check();
@@ -509,8 +511,8 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
       text => /^select\b/i.test(text) && text.includes("nextly_schema_events")
     );
 
-    // The snapshot is begun read-only, before the first lock read, and ended after the first
-    // ledger read: both are of the moment it began.
+    // The snapshot is begun read-only, before the first lock read, and ended after the last
+    // ledger read: all are of the moment it began.
     expect(begin, said.join("\n")).toBeGreaterThanOrEqual(0);
     if (dialect === "mysql") {
       // MySQL sets the next transaction's isolation and access mode before it starts it.
@@ -522,8 +524,27 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
     expect(end).toBeGreaterThan(begin);
     expect(lockReads[0]).toBeGreaterThan(begin);
     expect(lockReads[0]).toBeLessThan(end);
-    expect(ledgerReads[0]).toBeGreaterThan(begin);
-    expect(ledgerReads[0]).toBeLessThan(end);
+    // The rows the verdict is reached from, each by its own read: the files applied, the rollbacks
+    // and the files removed on purpose. The old Builder marks are read from the same table, so a
+    // read of the table alone would not show that these are in the snapshot.
+    for (const type of ["file_apply", "file_rollback", "file_removed"]) {
+      expect(
+        ledgerReads.filter(index => said[index].includes(`'${type}'`)),
+        type
+      ).toHaveLength(1);
+    }
+    expect(
+      ledgerReads.filter(index => index < begin || index > end),
+      said.join("\n")
+    ).toEqual([]);
+    // On the snapshot's own connection: a read sent to another one meanwhile sees the database live.
+    const snapshot = recorder.calls[begin].connection;
+    expect(snapshot).toBeDefined();
+    for (const index of [lockReads[0], ...ledgerReads]) {
+      expect(recorder.calls[index].connection === snapshot, said[index]).toBe(
+        true
+      );
+    }
     // And read again, live, once the snapshot has ended.
     expect(lockReads.some(index => index > end)).toBe(true);
     expect(checked.code).toBe(0);

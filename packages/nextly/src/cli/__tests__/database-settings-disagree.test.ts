@@ -130,6 +130,8 @@ describe("settings whose DB_DIALECT and DATABASE_URL name different databases", 
         DATABASE_URL: SERVER_URL,
       });
       const output = `${run.stdout}\n${run.stderr}`;
+      // A run ended by a signal has no code, which is not 2 either.
+      expect(run.status, output).not.toBeNull();
       expect(run.status, output).not.toBe(2);
     },
     NEXTLY_RUN_TIMEOUT

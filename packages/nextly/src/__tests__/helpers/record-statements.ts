@@ -40,6 +40,8 @@ export interface RecordedStatement {
   stack?: string;
   /** What `context` answered when the driver was handed it. */
   context?: unknown;
+  /** The driver's connection it was handed to, when recorded with `connections`. */
+  connection?: unknown;
 }
 
 /** What a recorder has seen so far, and how to take it off. */
@@ -146,6 +148,8 @@ export async function recordStatements(
      * store a test sets around the code it wants to tell apart.
      */
     context?: () => unknown;
+    /** Keep which connection each statement went to. */
+    connections?: boolean;
   } = {}
 ): Promise<StatementRecorder> {
   const statements: string[] = [];
@@ -172,6 +176,14 @@ export async function recordStatements(
             values: sqlite ? args : statementValues(args),
             ...(options.stacks === true ? { stack: new Error().stack } : {}),
             ...(options.context ? { context: options.context() } : {}),
+            // A SQLite statement names the database it was prepared on.
+            ...(options.connections === true
+              ? {
+                  connection: sqlite
+                    ? (this as { database?: unknown }).database
+                    : this,
+                }
+              : {}),
           });
         }
         return original.apply(this, args);

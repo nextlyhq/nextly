@@ -258,7 +258,11 @@ describe("could not run", () => {
     const ran = await check(undefined);
 
     expect(ran.code).toBe(1);
-    expect(ran.said.join("\n")).not.toContain("migrate:check OK");
+    // Refused for what this file holds, not for a file the loader did not find.
+    const said = ran.said.join("\n");
+    expect(said).toContain("CONFIG_SYNTAX_ERROR");
+    expect(said).toContain("nextly.config.ts");
+    expect(said).not.toContain("migrate:check OK");
   });
 
   // Where mode bits refuse no read (Windows, or root), the folder cannot be made unreadable.
