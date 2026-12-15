@@ -375,19 +375,11 @@ interface WriteScope {
 
 const writeScope = new AsyncLocalStorage<WriteScope>();
 
-/** One stored instance a host write removes, and where its field sits. */
+/** One stored instance a host write removes, and its field group. */
 interface RemovedInstance {
   readonly slug: string;
   readonly fields: FieldConfig[];
   readonly row: ComponentRow;
-  readonly path: string;
-}
-
-/** Where an instance of a field-group field sits: by place in a list. */
-function listedPath(field: FieldGroupFieldConfig, index: number): string {
-  const listed =
-    field.repeatable === true || (field.components?.length ?? 0) > 0;
-  return listed ? `${field.name}[${index}]` : field.name;
 }
 
 /** The stored rows of `existing` that the instances a write sends leave out. */
@@ -411,27 +403,38 @@ function rowsLeftOut(
 function listLeftOut(
   existing: readonly ComponentRow[],
   instances: readonly unknown[],
-  list: { slug: string; fields: FieldConfig[]; fieldName: string }
+  list: { slug: string; fields: FieldConfig[] }
 ): RemovedInstance[] {
   return rowsLeftOut(existing, instances).map(row => ({
     slug: list.slug,
     fields: list.fields,
     row,
-    path: `${list.fieldName}[${existing.indexOf(row)}]`,
   }));
 }
 
-/** The instances of a dynamic zone, across its field groups' tables, that a write leaves out. */
+/**
+ * The instances of a dynamic zone, across its field groups' tables, that a
+ * write leaves out: as the zone's save decides, a sent instance keeps the
+ * stored one only where its id names it and its type is stored in the same
+ * table; one sent as another type replaces it.
+ */
 function zoneLeftOut(
   existing: ReadonlyMap<string, { row: ComponentRow; tableName: string }>,
   metas: ReadonlyMap<string, DynamicFieldGroupRecord>,
-  instances: readonly unknown[],
-  fieldName: string
+  instances: readonly unknown[]
 ): RemovedInstance[] {
   const stored = [...existing.values()];
+  const kept = instances.filter(instance => {
+    if (typeof instance !== "object" || instance === null) return false;
+    const id = (instance as { id?: unknown }).id;
+    const type = readFieldGroupType(instance);
+    const entry = typeof id === "string" ? existing.get(id) : undefined;
+    const meta = type === undefined ? undefined : metas.get(type);
+    return entry !== undefined && meta?.tableName === entry.tableName;
+  });
   return rowsLeftOut(
     stored.map(entry => entry.row),
-    instances
+    kept
   ).flatMap(row => {
     const tableName = existing.get(row.id)?.tableName;
     const found = [...metas].find(([, meta]) => meta.tableName === tableName);
@@ -442,7 +445,6 @@ function zoneLeftOut(
             slug: found[0],
             fields: found[1].fields,
             row,
-            path: `${fieldName}[${stored.findIndex(each => each.row === row)}]`,
           },
         ];
   });
@@ -2138,7 +2140,6 @@ export class FieldGroupMutationService extends BaseService {
         listLeftOut(existing, instances, {
           slug: componentSlug,
           fields: componentFields,
-          fieldName,
         }),
         req
       );
@@ -2271,7 +2272,6 @@ export class FieldGroupMutationService extends BaseService {
         listLeftOut(existing, instances, {
           slug: componentSlug,
           fields: componentFields,
-          fieldName,
         }),
         req
       );
@@ -2461,7 +2461,7 @@ export class FieldGroupMutationService extends BaseService {
       // written, so a refused removal stores nothing.
       await this.refuseRemovedInstances(
         params.write,
-        zoneLeftOut(globalExistingMap, metaCache, instances, fieldName),
+        zoneLeftOut(globalExistingMap, metaCache, instances),
         req
       );
 
@@ -2648,7 +2648,7 @@ export class FieldGroupMutationService extends BaseService {
       // written, so a refused removal stores nothing.
       await this.refuseRemovedInstances(
         params.write,
-        zoneLeftOut(globalExistingMap, metaCache, instances, fieldName),
+        zoneLeftOut(globalExistingMap, metaCache, instances),
         req
       );
 
@@ -3475,7 +3475,9 @@ export class FieldGroupMutationService extends BaseService {
   private async storedInstance(
     slug: string,
     instanceId: string,
-    componentFields: readonly FieldConfig[]
+    componentFields: readonly FieldConfig[],
+    /** See `translatedRow`'s `everyField`. */
+    everyField = false
   ): Promise<Record<string, unknown>> {
     const instance = {
       ...storedFieldValues(
@@ -3487,7 +3489,8 @@ export class FieldGroupMutationService extends BaseService {
     const translated = await this.translatedRow(
       slug,
       instanceId,
-      componentFields
+      componentFields,
+      everyField
     );
     if (translated) {
       fillCompanionFields({
@@ -3526,7 +3529,12 @@ export class FieldGroupMutationService extends BaseService {
   private async translatedRow(
     slug: string,
     instanceId: string,
-    componentFields: readonly FieldConfig[]
+    componentFields: readonly FieldConfig[],
+    /**
+     * Read the row for translated leaves too, not only containers: what a
+     * removed instance held in the write's language, judged before it goes.
+     */
+    everyField = false
   ): Promise<
     | {
         row: Record<string, unknown> | undefined;
@@ -3538,6 +3546,7 @@ export class FieldGroupMutationService extends BaseService {
     const scope = writeScope.getStore();
     if (!scope || !this.localization) return undefined;
     if (
+      !everyField &&
       !componentFields.some(field =>
         Array.isArray((field as { fields?: unknown }).fields)
       )
@@ -3659,18 +3668,30 @@ export class FieldGroupMutationService extends BaseService {
       return;
     }
     const issues: ValidationIssue[] = [];
-    for (const { slug, fields, row, path } of removed) {
+    for (const { slug, fields, row } of removed) {
       const nested = await this.nestedComponentsOf(fields);
       if (!holdsJudgedField(fields, nested)) continue;
-      const stored = await this.storedInstance(slug, String(row.id), fields);
-      const dropped = droppedWith(fields, stored, path, nested);
+      const storedId = String(row.id);
+      // Every translated field too: a translated Page Builder field is kept
+      // on the companion row alone.
+      const stored = await this.storedInstance(slug, storedId, fields, true);
+      // At the instance's own paths, as its other issues are told.
+      const dropped = droppedWith(fields, stored, "", nested);
       if (dropped.length === 0) continue;
+      const found = await validateDroppedFields(dropped, {
+        mode: "update",
+        req: req ?? {},
+        ...(nested === undefined ? {} : { componentFields: nested }),
+        ...instanceValidationWrite(host, fields),
+      });
+      // Told as the instance's other issues are: a field the writer may not
+      // read is named without its value.
       issues.push(
-        ...(await validateDroppedFields(dropped, {
-          mode: "update",
-          req: req ?? {},
-          ...(nested === undefined ? {} : { componentFields: nested }),
-          ...instanceValidationWrite(host, fields),
+        ...(await this.instanceIssuesTheWriterMaySee(found, {
+          instance: stored,
+          componentFields: fields,
+          slug,
+          storedId,
         }))
       );
     }
@@ -3778,9 +3799,7 @@ export class FieldGroupMutationService extends BaseService {
               parent.parentTable,
               field.name
             );
-      rows.forEach((row, index) =>
-        held.push({ slug, fields, row, path: listedPath(field, index) })
-      );
+      for (const row of rows) held.push({ slug, fields, row });
     }
     return held;
   }

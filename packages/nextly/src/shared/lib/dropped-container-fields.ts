@@ -340,7 +340,7 @@ function levelDrops(
 ): void {
   for (const field of atLevel(fields)) {
     const name = field.name!;
-    const at = `${path}.${name}`;
+    const at = fieldPath(path, name);
     // Sent: a judging field is judged by its own validator as written.
     if (Object.hasOwn(written, name)) {
       if (holdsJudged(field, walk.components)) {
@@ -383,6 +383,11 @@ export function droppedWith<F extends ContainedField>(
   return walk.out as DroppedField<F>[];
 }
 
+/** A field's path under `path`, or its own name at the top. */
+function fieldPath(path: string, name: string): string {
+  return path === "" ? name : `${path}.${name}`;
+}
+
 /** Every judging field in a dropped row, group or instance. */
 function everythingIn(
   fields: readonly ContainedField[],
@@ -391,7 +396,7 @@ function everythingIn(
   walk: Walk
 ): void {
   for (const field of atLevel(fields)) {
-    dropsOf(field, stored[field.name!], `${path}.${field.name!}`, walk);
+    dropsOf(field, stored[field.name!], fieldPath(path, field.name!), walk);
   }
 }
 

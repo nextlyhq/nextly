@@ -304,3 +304,181 @@ describe.each(getConfiguredTestDialects())(
     });
   }
 );
+
+describe.each(getConfiguredTestDialects())(
+  "a Page Builder field removed with a zone's instance, a translation, or out of the writer's sight (%s)",
+  (dialect: TestDialect) => {
+    let current: TestNextly | undefined;
+
+    afterEach(async () => {
+      await current?.destroy();
+      current = undefined;
+    });
+
+    async function boot(): Promise<TestNextly> {
+      current = await createTestNextly({
+        dialect,
+        plugins: [pageBuilder()],
+        seedPublic: true,
+        localization: { locales: ["en", "de"], defaultLocale: "en" },
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "card",
+            fields: [
+              text({ name: "caption" }),
+              { name: "body", type: BLOCKS_TYPE } as never,
+            ],
+          }),
+          defineFieldGroup({
+            slug: "plain",
+            fields: [text({ name: "caption" })],
+          }),
+          defineFieldGroup({
+            slug: "worded",
+            fields: [
+              text({ name: "caption" }),
+              { name: "body", type: BLOCKS_TYPE, localized: true } as never,
+            ],
+          }),
+          defineFieldGroup({
+            slug: "sealed",
+            fields: [
+              text({ name: "caption" }),
+              {
+                name: "body",
+                type: BLOCKS_TYPE,
+                access: { read: () => false },
+              } as never,
+            ],
+          }),
+        ],
+        collections: [
+          {
+            slug: SLUG,
+            fields: [
+              { name: "title", type: "text" },
+              fieldGroup({
+                name: "zone",
+                components: ["card", "plain"],
+                repeatable: true,
+              }),
+              fieldGroup({ name: "worded", component: "worded" }),
+              fieldGroup({ name: "sealed", component: "sealed" }),
+            ],
+          } as never,
+        ],
+      });
+      await current.nextly.users.create({
+        email: "owner@example.com",
+        password: "Password123!",
+        data: { name: "Owner", isActive: true },
+      });
+      return current;
+    }
+
+    async function writer(
+      t: TestNextly,
+      ...rights: (keyof typeof ROLE_RIGHTS)[]
+    ): Promise<string> {
+      const id = await person(t, "writer");
+      await grant(t, id, [
+        `read-${SLUG}`,
+        `update-${SLUG}`,
+        ...rights.map(roleRightSlug),
+      ]);
+      return id;
+    }
+
+    const save = (t: TestNextly, who: string, id: string, data: Values) =>
+      t.nextly
+        .update({
+          collection: SLUG,
+          id,
+          data: { ...data, _overwrite: true },
+          user: { id: who },
+          overrideAccess: false,
+        } as never)
+        .then(
+          () => "saved",
+          (error: unknown) => JSON.stringify(error)
+        );
+
+    async function made(t: TestNextly, data: Values): Promise<string> {
+      const created = (await t.nextly.create({
+        collection: SLUG,
+        data: { title: "A story", ...data },
+        overrideAccess: true,
+      })) as unknown as { item: { id: string } };
+      return String(created.item.id);
+    }
+
+    async function storedOf(t: TestNextly, id: string, field: string) {
+      const row = (await t.nextly.findByID({
+        collection: SLUG,
+        id,
+        overrideAccess: true,
+        depth: 0,
+      })) as unknown as Values;
+      return JSON.stringify(row[field]);
+    }
+
+    it("refuses replacing a zone's instance with one of another type, which removes it", async () => {
+      const t = await boot();
+      const words = await writer(t, "content");
+      const id = await made(t, {
+        zone: [{ _componentType: "card", caption: "c", body: page("z1") }],
+      });
+      const before = await storedOf(t, id, "zone");
+      const [held] = JSON.parse(before) as Values[];
+      expect(
+        await save(t, words, id, {
+          zone: [{ id: held!.id, _componentType: "plain", caption: "p" }],
+        })
+      ).toContain(ROLE_RIGHTS.structure.label);
+      expect(await storedOf(t, id, "zone")).toBe(before);
+    });
+
+    it("refuses clearing a component whose Page Builder field is translated", async () => {
+      const t = await boot();
+      const words = await writer(t, "content");
+      const id = await made(t, {
+        worded: { caption: "w", body: page("w1") },
+      });
+      const before = await storedOf(t, id, "worded");
+      expect(await save(t, words, id, { worded: null })).toContain(
+        ROLE_RIGHTS.structure.label
+      );
+      expect(await storedOf(t, id, "worded")).toBe(before);
+    });
+
+    it("names no hidden block when it refuses a removal the writer may not read", async () => {
+      const t = await boot();
+      const every = await writer(
+        t,
+        ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[])
+      );
+      const id = await made(t, {
+        sealed: {
+          caption: "s",
+          body: {
+            formatVersion: 1,
+            kind: "page",
+            nodes: [
+              {
+                id: "x",
+                type: "core/text",
+                version: 1,
+                props: { text: "x" },
+                name: "Hidden plan",
+                locked: true,
+              },
+            ],
+          },
+        },
+      });
+      const said = await save(t, every, id, { sealed: null });
+      expect(said).not.toBe("saved");
+      expect(said).not.toContain("Hidden plan");
+    });
+  }
+);
