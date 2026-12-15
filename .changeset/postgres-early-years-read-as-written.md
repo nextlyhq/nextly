@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-On PostgreSQL, a date or timestamp in the years 1 to 99 now reads back as written. Before, a value such as `0001-01-01` came back as 2001, and `0099-12-31` as 1999,, in `timestamp` and `timestamptz` columns alike.
+On PostgreSQL, a date or timestamp in the years 1 to 99 now reads back as written. Before, a value such as `0001-01-01` came back as 2001, and `0099-12-31` as 1999, in `timestamp` and `timestamptz` columns alike.
