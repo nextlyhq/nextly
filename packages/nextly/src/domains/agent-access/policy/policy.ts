@@ -185,13 +185,29 @@ export interface PolicyInput {
  */
 export type PolicyRefusalCode = Extract<
   keyof typeof NEXTLY_ERROR_STATUS,
-  | "RUN_REFUSED_AI_ACCESS_OFF"
-  | "AI_ACCESS_LEVEL_EXCEEDED"
-  | "SAFETY_COPY_NOT_AVAILABLE"
-  | "NOT_A_LOCAL_DATABASE"
-  | "CALLER_NOT_ON_DOOR"
-  | "UNKNOWN_CALLER"
+  (typeof REFUSAL_CODES)[number]
 >;
+
+/** The codes the policy refuses with, the one list its refusal type is drawn from. */
+const REFUSAL_CODES = [
+  "RUN_REFUSED_AI_ACCESS_OFF",
+  "AI_ACCESS_LEVEL_EXCEEDED",
+  "SAFETY_COPY_NOT_AVAILABLE",
+  "NOT_A_LOCAL_DATABASE",
+  "CALLER_NOT_ON_DOOR",
+  "UNKNOWN_CALLER",
+] as const;
+
+/**
+ * Every code the policy refuses with, for a door that maps refusals to an outcome (the command
+ * line's exit code on a saved site), so a new refusal reaches it with nothing else to remember.
+ * Each is one of Nextly's error codes: a listed name that isn't one fails to compile here.
+ *
+ * @experimental
+ */
+export const POLICY_REFUSAL_CODES: readonly PolicyRefusalCode[] = Object.freeze(
+  [...REFUSAL_CODES]
+);
 
 /**
  * What the policy answers.

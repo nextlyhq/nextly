@@ -30,6 +30,7 @@
 import { z } from "zod";
 
 import type { DiscoveryDocument } from "../../api/command-door/discovery/document";
+import { POLICY_REFUSAL_CODES } from "../../domains/agent-access/policy/policy";
 import { SITE_ENVIRONMENTS } from "../../domains/environments/environments";
 import { RISK_LEVELS } from "../../operations/definition";
 import { getCoreVersion } from "../../plugins/core-version";
@@ -569,12 +570,8 @@ export function siteRefusalExitCode(error: unknown): 1 | 2 {
     "AI_ACCESS_LEVEL_EXCEEDED",
     "ACTING_PERSON_NOT_PERMITTED",
     "APPROVALS_NOT_AVAILABLE",
-    // The approval policy's own refusals, each before anything changed.
-    "RUN_REFUSED_AI_ACCESS_OFF",
-    "SAFETY_COPY_NOT_AVAILABLE",
-    "CALLER_NOT_ON_DOOR",
-    "NOT_A_LOCAL_DATABASE",
-    "UNKNOWN_CALLER",
+    // The approval policy's own refusals, each before anything changed, read from its one list.
+    ...POLICY_REFUSAL_CODES,
   ].includes(error.code)
     ? 2
     : 1;
