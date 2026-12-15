@@ -295,14 +295,30 @@ describe("a popup that edits a block", () => {
   it("leaves a control's write outside it a step of its own after a choice from its list", async () => {
     render(<Harness />);
     await openPopup();
-    fireEvent.click(screen.getByRole("combobox", { name: "Padding step" }));
-    fireEvent.click(screen.getByRole("option", { name: "48" }));
-    // A choice in the list, drawn in a layer of its own, is a press inside.
+    fireEvent.click(screen.getByRole("button", { name: "Preset 80" }));
+    // The list opened and a choice made in it as a mouse does: pressed down,
+    // let go, clicked. The list is drawn in a layer of its own, outside the
+    // popup's element, so the press in it has to be read as inside.
+    const mouse = { button: 0, pointerType: "mouse", pointerId: 1 };
+    const trigger = screen.getByRole("combobox", { name: "Padding step" });
+    fireEvent.pointerDown(trigger, mouse);
+    fireEvent.click(trigger);
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+    const option = screen.getByRole("option", { name: "48" });
+    await act(async () => {
+      fireEvent.pointerDown(option, mouse);
+      fireEvent.pointerUp(option, mouse);
+      fireEvent.click(option);
+    });
     expect(isOpen()).toBe(true);
+    expect(padding(current())).toBe("48");
     // The list's layer is gone on the next turn, as the popup's own outside
     // press is armed on one.
     await act(() => new Promise(resolve => setTimeout(resolve, 0)));
-    expect(padding(current())).toBe("48");
+    // An edit after the choice: a press in the list read as outside would
+    // have ended the popup's change there, and this would be a step apart.
+    typeIn(field(), "96");
+    fireEvent.keyDown(field(), { key: "Enter" });
     const other = screen.getByRole("button", { name: "Set 120" });
     await act(async () => pressOutside(other));
     expect(isOpen()).toBe(false);
@@ -310,7 +326,7 @@ describe("a popup that edits a block", () => {
     act(() => {
       void current().undo();
     });
-    expect(padding(current())).toBe("48");
+    expect(padding(current())).toBe("96");
     act(() => {
       void current().undo();
     });
