@@ -550,7 +550,7 @@ async function expectControls(
   );
   await view.keyboard.press("Escape");
 
-  // Spacing: the empty Radius group's one-click add.
+  // Spacing: the empty Radius group's add.
   await panel.getByRole("tab", { name: /^Spacing/ }).click();
   await openDesignGroup(panel, "Radius");
   await expect(

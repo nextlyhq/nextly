@@ -6,8 +6,9 @@
  *   radius values, Round reading "pill". Renaming M, changing XL and
  *   removing Round are kept over a reload, as for any variable.
  * - A site with no starter values (as an existing site upgraded) is offered
- *   "Add the starter spacing and radius" in its empty Radius group: one
- *   press adds the twelve, and one Undo takes them all back.
+ *   "Add the starter spacing and radius" in its empty Radius group: it says
+ *   what it would add first, adds the twelve once that is confirmed, and one
+ *   Undo takes them all back.
  *
  * Captures of both in light and dark, each in a fresh browser context in
  * that scheme with the theme left on System, go to the test's output
@@ -191,7 +192,7 @@ test("a new site lists the starter steps and corners, and keeps a rename, a chan
   }
 });
 
-test("a site with no starter values adds all twelve in one click, and one Undo takes them back", async ({
+test("a site with no starter values is shown all twelve before they are added, and one Undo takes them back", async ({
   page,
 }) => {
   test.setTimeout(300_000);
@@ -216,6 +217,16 @@ test("a site with no starter values adds all twelve in one click, and one Undo t
     ).toBeVisible();
 
     await add.click();
+    // Named first, with nothing added: the list behind stays as it was.
+    const summary = page.getByRole("dialog", { name: ADD });
+    await expect(
+      summary.getByRole("listitem").filter({ hasText: "Spacing steps" })
+    ).toContainText(STEPS.join(", "));
+    await expect(
+      summary.getByRole("listitem").filter({ hasText: "Radius" })
+    ).toContainText(CORNERS.join(", "));
+    expect(await names(panel, "radius")).toEqual([]);
+    await summary.getByRole("button", { name: "Add 12 values" }).click();
     await expect.poll(() => names(panel, "spacing-steps")).toEqual(STEPS);
     await expect.poll(() => names(panel, "radius")).toEqual(CORNERS);
     await expect(add).toHaveCount(0);

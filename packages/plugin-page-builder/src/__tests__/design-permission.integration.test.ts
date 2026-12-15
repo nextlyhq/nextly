@@ -4,7 +4,7 @@
  *
  * Paste colors, moving several colors to a group, removing them, importing
  * colors into a chosen group, a new block style made from another, and the
- * starter spacing and radius added in one click each end in a write the
+ * starter spacing and radius added as one change each end in a write the
  * panel hides from such a role. Hiding a control is not the guard: the
  * server is. So each write is sent here to the endpoint the panel writes
  * through, the site style's section save, with a body of the shape that

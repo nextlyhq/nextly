@@ -770,9 +770,9 @@ export function fontRoleNamed(
 
 /**
  * The starter spacing steps and corner sizes a new site starts with: the
- * empty Radius group's one-click add for a site that has none, the import
- * preview's offer to drop them while they are unchanged and unused, and how
- * a corner large enough to round any block reads.
+ * empty Radius group's add for a site that has none, the import preview's
+ * offer to drop them while they are unchanged and unused, and how a corner
+ * large enough to round any block reads.
  */
 export const STARTER_VALUE_WORDS = {
   add: "Add the starter spacing and radius",
@@ -780,6 +780,10 @@ export const STARTER_VALUE_WORDS = {
   removeOnImportNote:
     "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
   startersHeading: "Starter values",
+  // Before they are added: what is left out, and the two ways on.
+  skipped: "Already on this site, left as they are",
+  cancel: "Cancel",
+  addCount: (n: number): string => `Add ${String(n)} value${plural(n)}`,
   pill: "pill",
 } as const;
 
