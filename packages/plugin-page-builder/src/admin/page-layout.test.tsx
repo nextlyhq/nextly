@@ -40,6 +40,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginClientConfig: () => clientConfig,
   // The right panel's other rows, which these tests do not draw.
   useDocumentField: () => null,
+  useDocumentDetails: () => null,
+  useDocumentLifeStage: () => null,
+  useEntryFieldsLayout: () => null,
+  useEntryFieldsPanel: () => null,
   TargetSlot: () => null,
 }));
 
