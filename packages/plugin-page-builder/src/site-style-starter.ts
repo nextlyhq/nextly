@@ -278,6 +278,18 @@ function foundNew(key: JudgedKey): boolean {
   return key[FOUND_KEY] === true;
 }
 
+/** The starter values of each kind the host's code supplies none of. */
+function starterValuesBeside(
+  supplied: SiteTokenSet | undefined,
+  range: FluidRangeWidths
+): SiteToken[] {
+  return [
+    ...(suppliesStarterGroups(supplied) ? [] : STARTER_DESIGN_VALUES),
+    ...(suppliesTypeSizes(supplied) ? [] : headingSizesAcross(range)),
+    ...(suppliesWidths(supplied) ? [] : STARTER_WIDTHS),
+  ];
+}
+
 /**
  * The `tokens` field's default for the definition `key`: while this boot
  * found the site new, the spacing and radius values unless the host's code
@@ -298,11 +310,7 @@ export function firstTokensOf(
     // it: the code's where it sets a valid one, else the default. The
     // record has no range of its own yet, being created now.
     const range = siteFluidRange(undefined, supplied) ?? DEFAULT_FLUID_RANGE;
-    const starter = [
-      ...(suppliesStarterGroups(supplied) ? [] : STARTER_DESIGN_VALUES),
-      ...(suppliesTypeSizes(supplied) ? [] : headingSizesAcross(range)),
-      ...(suppliesWidths(supplied) ? [] : STARTER_WIDTHS),
-    ];
+    const starter = starterValuesBeside(supplied, range);
     if (starter.length === 0) return undefined;
     // By the CSS variable each writes: `space-m` and `space.m` write one.
     const written = (token: SiteToken): string =>

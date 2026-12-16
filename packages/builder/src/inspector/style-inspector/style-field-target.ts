@@ -126,10 +126,7 @@ function writeStyleValue({
   // A type size picked where the block has no line height of its own
   // writes the line height with it, in the same op, so one undo takes both.
   const extra = [...also, ...pairedWrite(value, current.styles, pairFor)];
-  const write =
-    steps === undefined
-      ? styleWrite(current, address, extra, value, policy)
-      : stepsWrite(current, steps, policy);
+  const write = styleWrite(current, address, extra, value, policy, steps);
   if (write.refused !== undefined) {
     setIssue(write.refused);
     return "refused";
@@ -188,14 +185,19 @@ function pairedWrite(
   return paired === undefined ? [] : [paired];
 }
 
-/** The ops that write one address, or several in one op, or clear one. */
+/**
+ * The ops that write one address, or several in one op, or clear one; or, in
+ * place of that value alone, the whole edit its field makes (`steps`).
+ */
 function styleWrite(
   current: Parameters<typeof batchStyleClearOps>[0][number],
   address: StyleAddress,
   also: readonly StyleWriteRequest[],
   value: StyleValue | null,
-  policy: StylePolicy | undefined
+  policy: StylePolicy | undefined,
+  steps: readonly SharedStyleSet[] | undefined
 ): ReturnType<typeof batchStyleClearOps> {
+  if (steps !== undefined) return stepsWrite(current, steps, policy);
   if (value === null) return batchStyleClearOps([current], address, policy);
   if (also.length === 0) {
     return batchStyleWriteOps([current], address, value, policy);

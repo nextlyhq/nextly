@@ -86,7 +86,7 @@ export function planNamedWidth(
 }
 
 /** Whether a value is a reference to one of the site's widths. */
-export function isNamedWidth(
+function isNamedWidth(
   value: StyleValue | null | undefined,
   { isWidth }: Pick<WidthPlaceReading, "isWidth">
 ): boolean {
