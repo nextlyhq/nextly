@@ -100,7 +100,7 @@ describe("what the guard refuses", () => {
 
   it("lets a section placed from the library bring its design, as the server vouches", () => {
     const placed = text("s", {
-      origin: { from: "pattern", id: "p1" },
+      origin: { from: "pattern", id: "p1", digest: "d1" },
       styles: { default: { base: { gap: "inherit" } } },
     } as Partial<BlockNode>);
     const op = { kind: "insert", node: placed, at } as unknown as BuilderOp;
@@ -121,7 +121,7 @@ describe("what the guard refuses", () => {
 
   it("judges a block pasted into a section placed earlier on its own", () => {
     const section = text("sec", {
-      origin: { from: "pattern", id: "p1" },
+      origin: { from: "pattern", id: "p1", digest: "d1" },
       slots: { children: [] },
     } as Partial<BlockNode>);
     const withSection = {
@@ -140,6 +140,57 @@ describe("what the guard refuses", () => {
     } as unknown as BuilderOp;
     const builds: ReadonlySet<PageEditKind> = new Set(["content", "structure"]);
     expect(refusalForEdit(withSection, [op], builds, DEFINITIONS)).toBe(
+      ROLE_RIGHT_WORDS.layout
+    );
+  });
+
+  it("keeps a placed section's design for a child cut from it and pasted elsewhere", () => {
+    const child = text("child", {
+      styles: { default: { base: { gap: "inherit" } } },
+    } as Partial<BlockNode>);
+    const section = text("sec", {
+      origin: { from: "pattern", id: "p1", digest: "d1" },
+      slots: { children: [child] },
+    } as Partial<BlockNode>);
+    const state = {
+      document: PAGE,
+      apply: vi.fn(() => PAGE),
+      applyAll: vi.fn(() => PAGE),
+    } as unknown as EditorState;
+    const placements: BlockNode[] = [];
+    const builds: ReadonlySet<PageEditKind> = new Set(["content", "structure"]);
+    const raise = vi.fn();
+    // The section placed from the library: allowed, and remembered as placed.
+    rightsGuardedState(
+      state,
+      builds,
+      DEFINITIONS,
+      raise,
+      undefined,
+      placements
+    ).apply({
+      kind: "insert",
+      node: section,
+      at,
+    } as unknown as BuilderOp);
+    expect(raise).not.toHaveBeenCalled();
+    expect(placements.map(node => node.id)).toEqual(["sec"]);
+    // Later, its child cut away and pasted as a new block with no origin.
+    const pasted = { ...child, id: "child2" } as BlockNode;
+    const op = { kind: "insert", node: pasted, at } as unknown as BuilderOp;
+    expect(
+      refusalForEdit(
+        PAGE,
+        [op],
+        builds,
+        DEFINITIONS,
+        undefined,
+        undefined,
+        placements
+      )
+    ).toBeUndefined();
+    // Without what the session placed, its spacing would be new.
+    expect(refusalForEdit(PAGE, [op], builds, DEFINITIONS)).toBe(
       ROLE_RIGHT_WORDS.layout
     );
   });

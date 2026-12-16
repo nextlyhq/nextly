@@ -31,7 +31,7 @@ import {
   type EditorAllowedEdits,
   type EditorState,
 } from "@nextlyhq/builder/shell";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 
 /** Where a block came from in the site's library, which brings its design whole. */
 const LIBRARY_ORIGINS: ReadonlySet<unknown> = new Set(["pattern", "component"]);
@@ -93,16 +93,41 @@ export function refusalForEdit(
    * without its design counting: a block cut and pasted back, as the server
    * vouches for a copy of a block its stored forms hold.
    */
-  stored?: BlockDocument
+  stored?: BlockDocument,
+  /**
+   * The blocks placed from the site's library while the editor has been
+   * open, as they were placed: a child of a section placed earlier, cut and
+   * pasted elsewhere, brings the design the section brought, as the server
+   * vouches for it from the library document.
+   */
+  placements: readonly BlockNode[] = []
 ): string | undefined {
   if (allowed === undefined) return undefined;
+  const after = pageAfter(page, ops, limits);
+  if (after === undefined) return undefined;
+  return refusalForDocument(
+    page,
+    after,
+    allowed,
+    definitions,
+    stored,
+    placements
+  );
+}
+
+/** The page `ops` make of `page`, or `undefined` where the engine refuses them. */
+function pageAfter(
+  page: BlockDocument,
+  ops: readonly BuilderOp[],
+  limits?: Parameters<typeof applyOp>[2]
+): BlockDocument | undefined {
   let after = page;
   try {
     for (const op of ops) after = applyOp(after, op, limits).document;
   } catch {
     return undefined;
   }
-  return refusalForDocument(page, after, allowed, definitions, stored);
+  return after;
 }
 
 /** `state`, refusing each edit that makes a kind of change the person may not make. */
@@ -112,19 +137,30 @@ export function rightsGuardedState(
   definitions: PageEditDefinitions,
   raise: (sentence: string) => void,
   /** The page as last saved, whose blocks a pasted copy may bring back. */
-  stored?: BlockDocument
+  stored?: BlockDocument,
+  /**
+   * Where the blocks placed from the library this session are kept, as
+   * placed: each allowed edit adds the ones it places.
+   */
+  placements: BlockNode[] = []
 ): EditorState {
   if (allowed === undefined) return state;
   const refused = (ops: readonly BuilderOp[]): boolean => {
-    const why = refusalForEdit(
-      state.document,
-      ops,
+    const page = state.document;
+    const after = pageAfter(page, ops, state.limits);
+    if (after === undefined) return false;
+    const why = refusalForDocument(
+      page,
+      after,
       allowed,
       definitions,
-      state.limits,
-      stored
+      stored,
+      placements
     );
-    if (why === undefined) return false;
+    if (why === undefined) {
+      placements.push(...libraryPlaced(page, after).nodes);
+      return false;
+    }
     raise(why);
     return true;
   };
@@ -158,9 +194,13 @@ export function useRightsGuard(
   raise: (sentence: string) => void,
   stored?: BlockDocument
 ): EditorState {
+  // The library's blocks placed while this editor is open, kept across
+  // renders as the edits that place them are.
+  const placements = useRef<BlockNode[]>([]).current;
   return useMemo(
-    () => rightsGuardedState(page, allowed, definitions, raise, stored),
-    [page, allowed, definitions, raise, stored]
+    () =>
+      rightsGuardedState(page, allowed, definitions, raise, stored, placements),
+    [page, allowed, definitions, raise, stored, placements]
   );
 }
 
@@ -198,13 +238,15 @@ function refusalForDocument(
   next: BlockDocument,
   allowed: EditorAllowedEdits,
   definitions: PageEditDefinitions,
-  stored?: BlockDocument
+  stored?: BlockDocument,
+  placements: readonly BlockNode[] = []
 ): string | undefined {
   if (allowed === undefined) return undefined;
   const kinds = pageEditKinds(next, [page], {
     definitions,
     vouched: [
       libraryPlaced(page, next),
+      { ...next, nodes: [...placements] },
       ...(stored === undefined ? [] : [stored]),
     ],
   });
