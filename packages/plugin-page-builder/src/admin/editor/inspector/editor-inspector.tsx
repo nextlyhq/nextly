@@ -26,7 +26,6 @@ import {
 import type { CardVerbs, EditorView } from "../editor-view";
 import { SelectedRegionCard } from "../header-footer/region-card";
 import { inspectedVariantsOf } from "../header-footer/region-editing";
-import { SetSettingsPanel } from "../header-footer/set-settings-panel";
 import {
   PageReadMeter,
   type PageDataCount,
@@ -221,11 +220,7 @@ export function editorInspector<TFieldValues extends FieldValues>(
       // comes from and how to change it, in place of the page's settings.
       {...regionCardOf(view)}
       // With nothing selected: the open document's own settings.
-      documentSettings={own =>
-        view.set !== undefined
-          ? setSettingsOf(view, view.set, own, form.control)
-          : settingsWith(own)
-      }
+      documentSettings={own => settingsWith(own)}
     />
   );
   // Around every document, the choice drawn or not, so the panel keeps its
@@ -246,48 +241,23 @@ export function editorInspector<TFieldValues extends FieldValues>(
 /**
  * Whether the panel offers "Page settings | Block": on a page, while what it
  * shows is the page or a block of it. A component, a saved section and a
- * template are their own settings with nothing selected, and a set has no
- * page. A header or footer selected, or edited in place, and a style being
- * edited on its own, are neither the page nor one of its blocks.
+ * template are their own settings with nothing selected. A header or footer
+ * selected, or edited in place, and a style being edited on its own, are
+ * neither the page nor one of its blocks.
  */
-export function offersPageOrBlock(
-  view: Pick<EditorView, "set"> & {
-    initialDocument: Pick<EditorView["initialDocument"], "kind">;
-    editor: { selectedId: string | null };
-    regionEditing: Pick<EditorView["regionEditing"], "area">;
-    selectedRegion: Pick<EditorView["selectedRegion"], "card">;
-    lookEditing: Pick<EditorView["lookEditing"], "look">;
-  }
-): boolean {
-  if (view.initialDocument.kind !== "page" || view.set !== undefined) {
-    return false;
-  }
+export function offersPageOrBlock(view: {
+  initialDocument: Pick<EditorView["initialDocument"], "kind">;
+  editor: { selectedId: string | null };
+  regionEditing: Pick<EditorView["regionEditing"], "area">;
+  selectedRegion: Pick<EditorView["selectedRegion"], "card">;
+  lookEditing: Pick<EditorView["lookEditing"], "look">;
+}): boolean {
+  if (view.initialDocument.kind !== "page") return false;
   if (view.regionEditing.area !== undefined) return false;
   // A selected block is what the panel shows, whatever was chosen before it.
   if (view.editor.selectedId !== null) return true;
   return (
     view.selectedRegion.card === undefined && view.lookEditing.look === null
-  );
-}
-
-/**
- * With nothing selected on a set's screen: the set's settings, or while its
- * header or footer is edited in place, that component's own, as the
- * builder draws them, never the set's around it.
- */
-export function setSettingsOf<TFieldValues extends FieldValues>(
-  view: Pick<EditorView, "regionEditing">,
-  set: NonNullable<EditorView["set"]>,
-  own: React.ReactNode | null,
-  control: Control<TFieldValues>
-): React.ReactNode {
-  if (view.regionEditing.area !== undefined) return own;
-  return (
-    <SetSettingsPanel
-      set={set}
-      control={control as unknown as Control<FieldValues>}
-      onEditArea={view.regionEditing.requestEdit}
-    />
   );
 }
 
@@ -309,13 +279,6 @@ function regionCardOf(view: EditorView): { regionCard?: React.ReactNode } {
           requestEdit === undefined ? undefined : () => requestEdit(facts.area)
         }
         onOpenSettings={view.pages.openSettings}
-        // On a set's own screen the header is chosen in the set's settings,
-        // which clearing the selection shows.
-        onShowSetSettings={
-          view.set === undefined
-            ? undefined
-            : view.selectedRegion.selection.clear
-        }
         // A Single always shows the site's header, chosen in the site's
         // Settings, which its card links to; a page's card never shows the
         // link.

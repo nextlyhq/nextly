@@ -20,7 +20,6 @@ import {
   useDocumentStatus,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
-import { Button, Label } from "@nextlyhq/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
@@ -56,18 +55,9 @@ import { useBuilderRoute } from "./builder-route-read";
 import { askComponentFactsAgain } from "./component-facts-client";
 import { askToEndRegionEditing } from "./editor/header-footer/region-edit-asks";
 import { useHeaderFooterInCode } from "./header-footer-in-code";
-import { HeaderFooterMenu, type MenuSearch } from "./header-footer-menu";
-import { useSetPictures } from "./header-footer-pictures";
-import {
-  layoutPickerView,
-  layoutValue,
-  NO_HEADER_FOOTER_VALUE,
-  SITE_DEFAULT_VALUE,
-  storedFor,
-  type LayoutChoicesState,
-  type LayoutPickerView,
-  type PickerOption,
-  type StoredLayoutChoice,
+import type {
+  LayoutChoicesState,
+  StoredLayoutChoice,
 } from "./layout-choice-view";
 import { PagePartRows, UseAnotherPart, usePartMenu } from "./page-part-rows";
 import {
@@ -86,9 +76,7 @@ import { useRefreshOnReturn } from "./refresh-on-return";
 // The canvas's regions and their cards are drawn in their own module; their
 // names are offered from here, where the editor has always read them.
 export {
-  regionNaming,
   siteRegionName,
-  type EmptyDefaultArea,
   type PageLayoutRegions,
   type RegionCardFacts,
 } from "./page-regions";
@@ -636,145 +624,6 @@ function PartOffer({
 }
 
 /**
- * The "Header & footer" menu for a page not made yet: the same picker, over
- * the New page dialog's own small form, which holds the two values and is
- * known to make a page. "Manage headers & footers" is left out there, since
- * it would leave the dialog and what is typed in it.
- */
-export function NewPageLayoutPicker<T extends FieldValues>({
-  control,
-}: {
-  control: Control<T>;
-}): JSX.Element | null {
-  const stored = useWatchedLayout(control);
-  // None where the site draws its header and footer in code, as on a page.
-  if (useHeaderFooterInCode()) return null;
-  return <Picker control={control} stored={stored} disabled={false} />;
-}
-
-/** Above this many sets the menu is searched rather than scrolled. */
-const SEARCH_ABOVE = 10;
-
-/**
- * How many sets the site has, as the answer lists them. Counted from the
- * answer rather than the menu's rows: the menu draws the default set as
- * "Site default" and drops its named row, so its rows run one short of the
- * sets whenever the page follows the default. Before an answer, the rows
- * named are all there is to count.
- */
-function setCount(state: LayoutChoicesState, view: LayoutPickerView): number {
-  if (state.kind === "ready") return state.choices.items.length;
-  return view.options.filter(
-    option =>
-      option.value !== SITE_DEFAULT_VALUE &&
-      option.value !== NO_HEADER_FOOTER_VALUE
-  ).length;
-}
-
-/**
- * Each option's picture. Every listed set's definitions are asked for once
- * the menu first opens, not before, so a page's form opens with the canvas's
- * own read only; until they arrive, the two sets the page can be drawn inside
- * (its own and the default) are drawn from that read.
- */
-function useOptionPictures(
-  opened: boolean,
-  selected: string | null,
-  state: LayoutChoicesState,
-  /** What a search found, past the list: its sets' definitions, once in. */
-  found: LayoutChoicesResponse["meta"]["regionDefinitions"] | undefined
-): (option: PickerOption) => JSX.Element {
-  const [wanted, setWanted] = useState(false);
-  useEffect(() => {
-    if (opened) setWanted(true);
-  }, [opened]);
-  const { state: all } = useLayoutChoices(wanted, selected, {
-    pictures: true,
-  });
-  const listed =
-    all.kind === "ready"
-      ? all.choices.meta.regionDefinitions
-      : state.kind === "ready"
-        ? state.choices.meta.regionDefinitions
-        : NO_DEFINITIONS;
-  // A search's matches can sit past the list, so their definitions come with
-  // the search's own answer, drawn beside the list's.
-  const definitions = useMemo(
-    () => (found === undefined ? listed : { ...listed, ...found }),
-    [listed, found]
-  );
-  // Answered, or failed: a region still without its definition then draws
-  // the broken-picture icon rather than waiting on a read that is done.
-  const settled = all.kind !== "pending";
-  const picture = useSetPictures(definitions, settled);
-  return option => <>{picture(option.picture)}</>;
-}
-
-const NO_DEFINITIONS: LayoutChoicesResponse["meta"]["regionDefinitions"] = {};
-
-function Picker<T extends FieldValues>({
-  control,
-  stored,
-  disabled,
-}: {
-  control: Control<T>;
-  stored: { layout: unknown; noHeaderFooter: boolean };
-  disabled: boolean;
-}): JSX.Element {
-  // Registered only here, once the form is known to hold both fields.
-  const { field: layoutField, fieldState } = useController({
-    control,
-    name: LAYOUT_FIELD as Path<T>,
-  });
-  const { field: switchField } = useController({
-    control,
-    name: SWITCH_FIELD as Path<T>,
-  });
-  const selected = selectedOf(stored);
-  const { state, retry } = useLayoutChoices(true, selected);
-  const view = layoutPickerView(stored, state);
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const whyId = `${id}-why`;
-  const errorId = `${id}-error`;
-  // A save the server refused for this field, such as a set being removed.
-  // The `layout` field is hidden from the form, so this menu is the only
-  // place the reason can be shown.
-  const refused = fieldState.error?.message;
-
-  const write = useCallback(
-    (next: { layout: unknown; noHeaderFooter: boolean }) => {
-      layoutField.onChange(next.layout);
-      switchField.onChange(next.noHeaderFooter);
-    },
-    [layoutField, switchField]
-  );
-  const choose = (value: string) => write(storedFor(value, stored));
-  const { picture, searchProps } = usePickerSearch(open, stored, view, state);
-
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5" data-slot="page-layout">
-      <Label htmlFor={id}>Header & footer</Label>
-      <HeaderFooterMenu
-        id={id}
-        describedBy={describedByOf(whyId, errorId, refused)}
-        invalid={refused !== undefined}
-        view={view}
-        pending={state.kind === "pending"}
-        disabled={disabled || view.readOnly}
-        open={open}
-        onOpenChange={setOpen}
-        onChoose={choose}
-        picture={picture}
-        {...searchProps}
-      />
-      <WhyLine id={whyId} view={view} state={state} retry={retry} />
-      <RefusedLine id={errorId} refused={refused} />
-    </div>
-  );
-}
-
-/**
  * A header & footer deleted from the Pages panel: a choice of it, not saved
  * yet, goes back to the site's own.
  */
@@ -798,40 +647,6 @@ function useDropDeletedChoice(
       pageChoice.droppers.delete(drop);
     };
   }, [write, follow]);
-}
-
-/**
- * The menu's search and its options' pictures. More sets than ten, or than
- * one answer lists: the menu searches titles on the server, so every set
- * the author may read can be found and chosen.
- */
-function usePickerSearch(
-  open: boolean,
-  stored: StoredLayoutChoice,
-  view: LayoutPickerView,
-  state: LayoutChoicesState
-): {
-  picture: (option: PickerOption) => JSX.Element;
-  /** The menu's `search`, where the menu searches. */
-  searchProps: { search?: MenuSearch };
-} {
-  const capped = state.kind === "ready" && state.choices.meta.more;
-  const searchable = capped || setCount(state, view) > SEARCH_ABOVE;
-  const { definitions: foundDefinitions, ...search } = useLayoutSearch(
-    open && searchable,
-    stored,
-    view
-  );
-  const picture = useOptionPictures(
-    open,
-    selectedOf(stored),
-    state,
-    foundDefinitions
-  );
-  const searchProps = searchable
-    ? { search: { ...search, ...(capped ? { note: CAPPED_NOTE } : {}) } }
-    : {};
-  return { picture, searchProps };
 }
 
 /**
@@ -906,146 +721,6 @@ function useUnsavedChoiceShared<T extends FieldValues>(
     if (!share) return;
     return () => setUnsavedPageChoice(null);
   }, [share]);
-}
-
-/** The menu's description: why the set applies, and a refusal if any. */
-function describedByOf(
-  whyId: string,
-  errorId: string,
-  refused: string | undefined
-): string {
-  return refused === undefined ? whyId : `${whyId} ${errorId}`;
-}
-
-/** The server's reason a save was refused for this field, under the menu. */
-function RefusedLine({
-  id,
-  refused,
-}: {
-  id: string;
-  refused: string | undefined;
-}): JSX.Element | null {
-  if (refused === undefined) return null;
-  return (
-    <p id={id} role="alert" className="text-xs text-destructive">
-      {refused}
-    </p>
-  );
-}
-
-/** How long typing pauses before set titles are searched again. */
-const SEARCH_PAUSE_MS = 200;
-
-/** The words under a capped list, saying how to reach the rest. */
-const CAPPED_NOTE = "Showing the first 200; search to find more.";
-
-/**
- * The menu's search: what is typed, the server's answer for it once the
- * typing pauses, and the options to show.
- *
- * Searching from the first keystroke: what is typed is the query, and until
- * its own answer arrives nothing shown may claim to match it. A search's
- * answer belongs to its own query, so the last one's matches are never shown
- * for the next. Titles are matched by the database, by its own collation, so
- * a search finds what the site's own search would.
- */
-function useLayoutSearch(
-  open: boolean,
-  stored: { layout: unknown; noHeaderFooter: boolean },
-  view: LayoutPickerView
-): MenuSearch & {
-  /** The answered search's set definitions, for its matches' pictures. */
-  definitions: LayoutChoicesResponse["meta"]["regionDefinitions"] | undefined;
-} {
-  const [typed, setTyped] = useState("");
-  const [search, setSearch] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setSearch(typed.trim()), SEARCH_PAUSE_MS);
-    return () => clearTimeout(timer);
-  }, [typed]);
-  const searching = typed.trim() !== "";
-  const { state: found, retry } = useLayoutChoices(
-    open && search !== "",
-    selectedOf(stored),
-    // With the pictures of what it finds, which may be past the list.
-    { search, pictures: true }
-  );
-  const current = searching && search === typed.trim();
-  const answered = current && found.kind === "ready";
-  const failed =
-    current && (found.kind === "failed" || found.kind === "forbidden");
-  const options = !searching
-    ? view.options
-    : found.kind === "ready" && answered
-      ? matchingOptions(stored, found)
-      : [];
-  const definitions =
-    answered && found.kind === "ready"
-      ? found.choices.meta.regionDefinitions
-      : undefined;
-  return {
-    typed,
-    setTyped,
-    searching,
-    answered,
-    failed,
-    options,
-    retry,
-    definitions,
-  };
-}
-
-/**
- * The options a search found: exactly the rows the server says matched.
- *
- * The answer also carries rows the route adds whatever the query (the page's
- * own set and the default), and the view adds the default and "None" to
- * every list; none of those matched, so none is a result, and "No header &
- * footer sets match." can say so. Which rows matched is the server's answer
- * alone: the database compares by its own collation ("cafe" finds "Café" on
- * one dialect), which no comparison here could repeat. The current choice
- * stays in the trigger.
- */
-function matchingOptions(
-  stored: { layout: unknown; noHeaderFooter: boolean },
-  found: Extract<LayoutChoicesState, { kind: "ready" }>
-): PickerOption[] {
-  const matched = new Set(found.choices.meta.matched.map(layoutValue));
-  return layoutPickerView(stored, found).options.filter(option =>
-    matched.has(option.value)
-  );
-}
-
-/** Which set is in effect and why; or the read's own state. */
-function WhyLine({
-  id,
-  view,
-  state,
-  retry,
-}: {
-  id: string;
-  view: LayoutPickerView;
-  state: LayoutChoicesState;
-  retry: () => void;
-}): JSX.Element {
-  if (state.kind === "failed") {
-    return (
-      <p
-        id={id}
-        className="flex items-center gap-2 text-xs text-muted-foreground"
-      >
-        Couldn&apos;t load headers & footers
-        <Button type="button" variant="ghost" size="sm" onClick={retry}>
-          Try again
-        </Button>
-      </p>
-    );
-  }
-  return (
-    <p id={id} className="text-xs text-muted-foreground" aria-live="polite">
-      {state.kind === "pending" ? "Loading headers & footers…" : view.why}
-    </p>
-  );
 }
 
 /**

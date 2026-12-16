@@ -93,16 +93,10 @@ import {
   type OpenPage,
 } from "../design/site-style-studios";
 import type { TextStylesTab as TextStylesTabPart } from "../design/site-text-styles-tab";
-import { readSiteHeaderFooter } from "../header-footer/double-header-notice";
-import {
-  useEmptyRegionBands,
-  type EmptyRegionBands,
-} from "../header-footer/empty-region-bands";
 import {
   usePageRegions,
   type SelectedRegion,
 } from "../header-footer/selected-region";
-import type { SetMode } from "../header-footer/set-regions";
 import {
   checklistStoreFor,
   designFoldsStoreFor,
@@ -176,47 +170,16 @@ const AVAILABLE_PANELS = [
 ] as const;
 
 /**
- * The panels a header & footer set's own screen offers while neither its
- * header nor its footer is edited in place: the set has no page to add to,
- * so Add and Components wait until one of them is.
- */
-const SET_PANELS = ["layers", "pages", "design"] as const;
-
-/**
- * Whether the getting-started card is shown: not on a set's own screen,
- * which has no page to build; and not until the author is known, whose own
- * dismissal is the one to read. `checklist === false` is the only value that
- * turns it off: an absent config and a malformed one both leave it on.
+ * Whether the getting-started card is shown: not until the author is known,
+ * whose own dismissal is the one to read. `checklist === false` is the only
+ * value that turns it off: an absent config and a malformed one both leave
+ * it on.
  */
 function checklistOffered(
-  set: SetMode | undefined,
   clientConfig: EditorMount["clientConfig"],
   store: unknown
 ): boolean {
-  return (
-    set === undefined &&
-    clientConfig?.checklist !== false &&
-    store !== undefined
-  );
-}
-
-/**
- * Whether a page is open, one of the Pages panel's list: not a component or
- * a pattern, and not a set's own screen, whose page is a placeholder.
- */
-function editsAPage(
-  mount: Pick<EditorMount, "initialDocument">,
-  set: SetMode | undefined
-): boolean {
-  return mount.initialDocument.kind === "page" && set === undefined;
-}
-
-/** The left panels offered, by what is being edited. */
-function availablePanelsFor(
-  set: SetMode | undefined,
-  editingRegion: boolean
-): readonly (typeof AVAILABLE_PANELS)[number][] {
-  return set === undefined || editingRegion ? AVAILABLE_PANELS : SET_PANELS;
+  return clientConfig?.checklist !== false && store !== undefined;
 }
 
 /** What `useOfferedLibrary` returns. */
@@ -472,8 +435,7 @@ export interface RequestPanel {
  * shows too, wherever the editor draws Settings and the person may change the
  * site's design, whom that tab is shown to. Otherwise the Fonts screen over
  * the Design panel: read-only for someone who may only read the design, so
- * they keep the view they have, and on a set's own screen, which draws no
- * Settings.
+ * they keep the view they have.
  *
  * @param requestPanel - The editor's panel request
  * @param askSite - Opens the site's Settings on a tab; absent where the
@@ -698,8 +660,6 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
     control: Control<TFieldValues>;
     canvasRoot: HTMLElement | null;
     siteTokens: SiteTokenSet | undefined;
-    /** The header & footer set whose own screen this is, if it is one. */
-    set?: SetMode | undefined;
   }
 ): EditorPanels {
   const { editor, clientConfig } = mount;
@@ -714,8 +674,7 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
     page.control,
     page.canvasRoot,
     { page: mount.page, active: editor },
-    useLookEditing(editor),
-    page.set
+    useLookEditing(editor)
   );
 
   /*
@@ -741,17 +700,18 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
     // Not until the author is known: their own dismissal is the one to read,
     // and a card drawn before it arrives would flash for an author who
     // dismissed it.
-    enabled: checklistOffered(page.set, clientConfig, checklistStore),
+    enabled: checklistOffered(clientConfig, checklistStore),
     ...(checklistStore === undefined ? {} : { store: checklistStore }),
   });
 
   const library = useOfferedLibrary(mount, layoutRegions.cards);
-  const requests = useEditorRequests(editor, page.set !== undefined);
+  const requests = useEditorRequests(editor);
   // Whether the editor's search is open: ⌘K opens it, and so does the top
   // bar's button, so the state sits above both.
   const [searchOpen, setSearchOpen] = useState(false);
   // The Pages panel, and the request its rows send to open Settings.
-  const pages = usePagesPanel(editsAPage(mount, page.set));
+  // Whether a page is open, one of its list: not a component or a pattern.
+  const pages = usePagesPanel(mount.initialDocument.kind === "page");
   // Which look the inspector edits on its own: chosen in the Design panel,
   // left by selecting a block or a header or footer, by the bar's Back, or
   // by Esc. Choosing one leaves a selected header or footer.
@@ -767,20 +727,9 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
     designFolds,
     // Settings is a dialog, not a panel: the entry's fields are drawn in Page
     // settings' General and Fields tabs.
-    availablePanels: availablePanelsFor(
-      page.set,
-      mount.editing.target.kind === "region"
-    ),
+    availablePanels: AVAILABLE_PANELS,
     pageLayout,
     canvasRegions: layoutRegions.canvas,
-    // Where the site default shows no header or footer, the canvas's band
-    // saying so, with its ways to fill it.
-    emptyRegionBands: useEmptyRegionBands({
-      empty: layoutRegions.empty,
-      siteHeaderFooter: readSiteHeaderFooter(clientConfig),
-      followsDefault: layoutRegions.followsDefault,
-      reread: layoutRegions.reread,
-    }),
     siteTokens: page.siteTokens,
     layersRegions: layoutRegions.selectedRegion.layers,
     selectedRegion: layoutRegions.selectedRegion,
@@ -799,14 +748,12 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
  * opened by "/" and by the canvas's add controls, with its way on to Add.
  */
 function useEditorRequests(
-  editor: EditorMount["editor"],
-  /** Whether this is a set's own screen, whose empty page is a placeholder. */
-  pageless: boolean
+  editor: EditorMount["editor"]
 ): PanelRequests & Pick<EditorPanels, "insertPicker" | "browseAll"> {
   const requests = usePanelRequests(editor.selectedId);
   const picker = usePickerPanel(editor, requests.openInsertPanel);
   useAddOnEmptyOpen(
-    opensAddOnEmpty(editor.document, pageless),
+    opensAddOnEmpty(editor.document),
     requests.openAddUnlessHidden
   );
   return { ...requests, ...picker };
@@ -814,17 +761,14 @@ function useEditorRequests(
 
 /**
  * Whether an editor opening on `document` opens Add by itself: an empty
- * document that is not a page, on a screen that has a page to add to (a
- * set's own screen, `pageless`, has none).
+ * document that is not a page.
  *
  * @param document - the document the editor opens on
- * @param pageless - whether this is a set's own screen
  */
 export function opensAddOnEmpty(
-  document: Pick<BlockDocument, "kind" | "nodes">,
-  pageless: boolean
+  document: Pick<BlockDocument, "kind" | "nodes">
 ): boolean {
-  return !pageless && document.kind !== "page" && document.nodes.length === 0;
+  return document.kind !== "page" && document.nodes.length === 0;
 }
 
 /**
@@ -977,8 +921,6 @@ export type EditorPanels = OfferedLibrary &
     pageLayout: ReactNode | null;
     /** The regions of the page's Layout, drawn locked around the page. */
     canvasRegions: readonly CanvasRegion[];
-    /** The bands where the site default shows no header or footer. */
-    emptyRegionBands: EmptyRegionBands;
     /** The site's variables as the panels offer them, once they are read. */
     siteTokens: SiteTokenSet | undefined;
     /** The same regions, as rows in Layers that select them. */

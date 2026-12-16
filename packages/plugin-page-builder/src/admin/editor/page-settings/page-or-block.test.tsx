@@ -196,7 +196,6 @@ describe("where the choice is offered", () => {
   type View = Parameters<typeof offersPageOrBlock>[0];
   const view = (over: Record<string, unknown> = {}): View =>
     ({
-      set: undefined,
       initialDocument: { kind: "page" },
       editor: { selectedId: null },
       regionEditing: { area: undefined },
@@ -221,10 +220,6 @@ describe("where the choice is offered", () => {
       );
     }
   );
-
-  it("is not offered on a set's screen", () => {
-    expect(offersPageOrBlock(view({ set: { id: "main" } }))).toBe(false);
-  });
 
   it("is not offered beside a header or footer, selected or edited in place", () => {
     expect(
