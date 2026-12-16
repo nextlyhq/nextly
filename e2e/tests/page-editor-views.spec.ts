@@ -13,7 +13,12 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { block, clickBlock, selection } from "./canvas/editor-driver";
+import {
+  block,
+  clickBlock,
+  selection,
+  settledBlock,
+} from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import { pageDetails } from "./support/settings-doors";
@@ -111,6 +116,7 @@ test.describe("Page | Details", () => {
 
     // In Page: edit a block's text from the right panel (one edit), zoom
     // in, scroll.
+    await settledBlock(page, "h1");
     await clickBlock(page, "h1");
     await expect.poll(() => selection(page)).toEqual(["h1"]);
     const selected = await selection(page);
