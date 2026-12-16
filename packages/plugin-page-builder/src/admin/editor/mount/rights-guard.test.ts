@@ -5,12 +5,13 @@
  * saying why, and passed through to the state otherwise. A block placed from
  * the site's saved sections brings its design whole, as the server vouches.
  */
-import type {
-  BlockDocument,
-  BlockNode,
-  BuilderOp,
-  PageEditDefinitions,
-  PageEditKind,
+import {
+  COMPONENT_INSTANCE_TYPE,
+  type BlockDocument,
+  type BlockNode,
+  type BuilderOp,
+  type PageEditDefinitions,
+  type PageEditKind,
 } from "@nextlyhq/blocks-engine";
 import { ROLE_RIGHT_WORDS, type EditorState } from "@nextlyhq/builder/shell";
 import { renderHook } from "@testing-library/react";
@@ -175,12 +176,17 @@ describe("what the guard refuses", () => {
     } as unknown as BuilderOp);
     expect(raise).not.toHaveBeenCalled();
     expect(placements.map(node => node.id)).toEqual(["sec"]);
-    // Later, its child cut away and pasted as a new block with no origin.
+    // Later, its child cut away and pasted as a new block with no origin,
+    // the section still on the page, which names the library document.
+    const withSection: BlockDocument = {
+      ...PAGE,
+      nodes: [...PAGE.nodes, { ...section, slots: { children: [] } }],
+    };
     const pasted = { ...child, id: "child2" } as BlockNode;
     const op = { kind: "insert", node: pasted, at } as unknown as BuilderOp;
     expect(
       refusalForEdit(
-        PAGE,
+        withSection,
         [op],
         builds,
         DEFINITIONS,
@@ -190,9 +196,72 @@ describe("what the guard refuses", () => {
       )
     ).toBeUndefined();
     // Without what the session placed, its spacing would be new.
-    expect(refusalForEdit(PAGE, [op], builds, DEFINITIONS)).toBe(
+    expect(refusalForEdit(withSection, [op], builds, DEFINITIONS)).toBe(
       ROLE_RIGHT_WORDS.layout
     );
+  });
+
+  it("vouches for nothing once no block on the page names the section it came from", () => {
+    // The server finds a section's library document by an origin on the
+    // page it is sent; a section cut whole and pasted back has lost its own.
+    const section = text("sec", {
+      origin: { from: "pattern", id: "p1", digest: "d1" },
+      styles: { default: { base: { gap: "inherit" } } },
+    } as Partial<BlockNode>);
+    const placements: BlockNode[] = [section];
+    const builds: ReadonlySet<PageEditKind> = new Set(["content", "structure"]);
+    const { origin: _lost, ...copy } = section as BlockNode & {
+      origin?: unknown;
+    };
+    const pasted = { ...copy, id: "sec2" } as BlockNode;
+    const op = { kind: "insert", node: pasted, at } as unknown as BuilderOp;
+    const judged = (page: BlockDocument) =>
+      refusalForEdit(
+        page,
+        [op],
+        builds,
+        DEFINITIONS,
+        undefined,
+        undefined,
+        placements
+      );
+    expect(judged(PAGE)).toBe(ROLE_RIGHT_WORDS.layout);
+    // While a block placed from it is still on the page, it vouches.
+    expect(
+      judged({ ...PAGE, nodes: [...PAGE.nodes, section] })
+    ).toBeUndefined();
+  });
+
+  it("keeps a detached component's design only while the saved page places that component", () => {
+    // The server finds a component's library document by an instance of it
+    // in the stored form.
+    const left = text("left", {
+      origin: { from: "component", id: "c1" },
+      styles: { default: { base: { gap: "inherit" } } },
+    } as Partial<BlockNode>);
+    const builds: ReadonlySet<PageEditKind> = new Set(["content", "structure"]);
+    const { origin: _lost, ...copy } = left as BlockNode & { origin?: unknown };
+    const op = {
+      kind: "insert",
+      node: { ...copy, id: "left2" },
+      at,
+    } as unknown as BuilderOp;
+    const saved = (componentId: string): BlockDocument => ({
+      ...PAGE,
+      nodes: [
+        {
+          id: "inst",
+          type: COMPONENT_INSTANCE_TYPE,
+          props: { componentId },
+        } as unknown as BlockNode,
+      ],
+    });
+    const judged = (stored: BlockDocument) =>
+      refusalForEdit(PAGE, [op], builds, DEFINITIONS, undefined, stored, [
+        left,
+      ]);
+    expect(judged(saved("c1"))).toBeUndefined();
+    expect(judged(saved("c2"))).toBe(ROLE_RIGHT_WORDS.layout);
   });
 
   it("lets a detached component leave its design, as the server vouches", () => {

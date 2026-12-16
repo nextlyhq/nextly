@@ -18,6 +18,7 @@
  */
 import {
   applyOp,
+  COMPONENT_INSTANCE_TYPE,
   pageEditKinds,
   walkNodes,
   type BlockDocument,
@@ -42,12 +43,60 @@ const LIBRARY_ORIGINS: ReadonlySet<unknown> = new Set(["pattern", "component"]);
  * design the component brought, as the server vouches for both.
  */
 function placedFromLibrary(node: BlockNode): boolean {
+  return LIBRARY_ORIGINS.has(libraryOrigin(node)?.from);
+}
+
+/** A block's library origin, where it has one. */
+function libraryOrigin(
+  node: BlockNode
+): { from: unknown; id: unknown } | undefined {
   const origin = (node as { origin?: unknown }).origin;
-  return (
-    typeof origin === "object" &&
-    origin !== null &&
-    LIBRARY_ORIGINS.has((origin as { from?: unknown }).from)
-  );
+  return typeof origin === "object" && origin !== null
+    ? (origin as { from: unknown; id: unknown })
+    : undefined;
+}
+
+/** The saved sections `document`'s blocks were placed from, by id. */
+function sectionIds(document: BlockDocument): Set<unknown> {
+  const ids = new Set<unknown>();
+  walkNodes(document.nodes, (node: BlockNode) => {
+    const origin = libraryOrigin(node);
+    if (origin?.from === "pattern") ids.add(origin.id);
+  });
+  return ids;
+}
+
+/** The components `document` places, by id. */
+function componentIds(document: BlockDocument | undefined): Set<unknown> {
+  const ids = new Set<unknown>();
+  walkNodes(document?.nodes ?? [], (node: BlockNode) => {
+    if (node.type !== COMPONENT_INSTANCE_TYPE) return;
+    ids.add((node.props as { componentId?: unknown } | undefined)?.componentId);
+  });
+  return ids;
+}
+
+/**
+ * The blocks placed from the library this session that still vouch for
+ * `next`, as the server finds their library documents: a saved section by
+ * a block on the page sent that still names it, a component by an instance
+ * of it the stored form holds. A section cut whole and pasted back has lost
+ * its origin, so it vouches for nothing, as on the save.
+ */
+function stillVouched(
+  placements: readonly BlockNode[],
+  next: BlockDocument,
+  stored: BlockDocument | undefined
+): BlockNode[] {
+  if (placements.length === 0) return [];
+  const sections = sectionIds(next);
+  const components = componentIds(stored);
+  return placements.filter(node => {
+    const origin = libraryOrigin(node);
+    return origin?.from === "pattern"
+      ? sections.has(origin.id)
+      : components.has(origin?.id);
+  });
 }
 
 /** Every block id `document` holds. */
@@ -97,8 +146,8 @@ export function refusalForEdit(
   /**
    * The blocks placed from the site's library while the editor has been
    * open, as they were placed: a child of a section placed earlier, cut and
-   * pasted elsewhere, brings the design the section brought, as the server
-   * vouches for it from the library document.
+   * pasted elsewhere while the section stays, brings the design the section
+   * brought, as the server vouches for it from the library document.
    */
   placements: readonly BlockNode[] = []
 ): string | undefined {
@@ -246,7 +295,7 @@ function refusalForDocument(
     definitions,
     vouched: [
       libraryPlaced(page, next),
-      { ...next, nodes: [...placements] },
+      { ...next, nodes: stillVouched(placements, next, stored) },
       ...(stored === undefined ? [] : [stored]),
     ],
   });
