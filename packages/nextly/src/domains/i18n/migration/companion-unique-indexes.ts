@@ -80,7 +80,9 @@ export function uniqueTranslatedColumns(args: {
   dialect: SupportedDialect;
   builtBy: ColumnOrigin;
 }): UniqueTranslatedColumn[] {
-  return args.fields.flatMap(field => {
+  // The fields a row holds, as `translatedColumnNames` reads them: a group with no name's unique
+  // translated field has a companion column, and so its per-language index.
+  return fieldsStoredOnRow(args.fields).flatMap(field => {
     if (!isUniqueField(field)) return [];
     if (!isFieldLocalized(field, args.entityLocalized)) return [];
     const spec = fieldToLocalizedColumnSpec(field, args.dialect, args.builtBy);
