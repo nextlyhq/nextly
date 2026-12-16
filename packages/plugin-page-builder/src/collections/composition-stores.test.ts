@@ -18,7 +18,6 @@ import { pageBuilder } from "../plugin";
 
 import { LAYOUT_AREAS } from "./areas";
 import { COMPONENTS_SLUG, componentsCollection } from "./components";
-import { LAYOUTS_SLUG, layoutsCollection } from "./layouts";
 import { pagesCollection } from "./pages";
 import { PATTERNS_SLUG, patternsCollection } from "./patterns";
 import { TEMPLATES_SLUG } from "./templates";
@@ -56,7 +55,7 @@ const named = (
 ): DeclaredField | undefined => fields.find(field => field.name === name);
 
 describe("the composition stores reach a running site", () => {
-  it("contributes patterns, components and layouts", () => {
+  it("contributes patterns and components, and no header & footer sets", () => {
     const bySlug = contributedBySlug();
 
     // The control: `pages` has always been contributed, so the three
@@ -66,7 +65,8 @@ describe("the composition stores reach a running site", () => {
 
     expect(bySlug.has(PATTERNS_SLUG)).toBe(true);
     expect(bySlug.has(COMPONENTS_SLUG)).toBe(true);
-    expect(bySlug.has(LAYOUTS_SLUG)).toBe(true);
+    // The sets were dropped, storage and all.
+    expect(bySlug.has("layouts")).toBe(false);
   });
 
   it("names the collection each entry points at, rather than spelling it", () => {
@@ -84,7 +84,7 @@ describe("the composition stores reach a running site", () => {
     expect(entry("Sections")?.collection).toBe(PATTERNS_SLUG);
     expect(entry("Components")?.collection).toBe(COMPONENTS_SLUG);
     // Headers and footers are components: no entry of their own.
-    expect(menu.some(item => item.collection === LAYOUTS_SLUG)).toBe(false);
+    expect(menu.some(item => item.collection === "layouts")).toBe(false);
 
     // The control, and the reason the three above are not simply "every entry
     // names a collection": Pages deliberately names none, so it keeps the
@@ -116,14 +116,6 @@ describe("each document store accepts only its own kind", () => {
     expect(content?.type).toBe("blocks");
     expect(content?.blocks?.kinds).toEqual([kind]);
   });
-
-  it("layouts holds references rather than a document", () => {
-    // A Layout is a set of pointers, so offering it a canvas would offer an
-    // editor for content it does not have.
-    expect(
-      fieldsOf(layoutsCollection()).map(field => field.type)
-    ).not.toContain("blocks");
-  });
 });
 
 describe("every store separates saving from publishing", () => {
@@ -135,7 +127,6 @@ describe("every store separates saving from publishing", () => {
   it.each([
     ["patterns", patternsCollection],
     ["components", componentsCollection],
-    ["layouts", layoutsCollection],
   ])("%s carries a working draft", (_label, build) => {
     const collection = build() as {
       status?: boolean;
@@ -147,62 +138,15 @@ describe("every store separates saving from publishing", () => {
   });
 });
 
-describe("a Layout points at real components", () => {
-  const areasField = () => named(fieldsOf(layoutsCollection()), "areas");
-
-  it("names each area's component as a relationship to the components store", () => {
-    const rowFields = areasField()?.fields ?? [];
-
-    // Derived from the components collection rather than compared against the
-    // string "components": a relationship pointing at a slug nothing declares
-    // resolves to nothing, and a hand-written literal here would keep agreeing
-    // with itself after the collection was renamed.
-    expect(named(rowFields, "component")?.relationTo).toBe(
-      componentsCollection().slug
-    );
-    expect(named(rowFields, "component")?.required).toBe(true);
-  });
-
-  it("holds areas as rows, so a new area costs no column", () => {
-    // The shape is the claim: a `header` field beside a `footer` field would
-    // pass every other assertion in this file and make the third area a
-    // migration.
-    expect(areasField()?.type).toBe("repeater");
-    expect(
-      fieldsOf(layoutsCollection()).map(field => field.name)
-    ).not.toContain("header");
-  });
-
-  it("names the rows Header & footer, never Areas, and draws them as the form's own rows", () => {
-    // The stored rows stay as above. The set's own pickers are gone with its
-    // screens, so the form names no component of the plugin's for them.
-    const field = areasField() as
-      | (DeclaredField & {
-          label?: string;
-          admin?: { component?: string };
-        })
-      | undefined;
-    expect(field?.label).toBe("Header & footer");
-    expect(field?.admin?.component).toBeUndefined();
-  });
-});
-
 describe("the area vocabulary is declared once", () => {
   const optionValues = (field: DeclaredField | undefined) =>
     (field?.options ?? []).map(option => option.value);
 
-  it("offers the same areas on a Layout row and on a component", () => {
-    const rowArea = named(
-      named(fieldsOf(layoutsCollection()), "areas")?.fields ?? [],
-      "area"
-    );
+  it("offers the shared areas on a component", () => {
     const componentArea = named(fieldsOf(componentsCollection()), "area");
 
-    // Both are compared against the shared list rather than against each
-    // other. Two fields that agree prove they were written together; agreeing
-    // with the declaration is what survives one of them being edited alone,
-    // which is the divergence that empties a picker with nothing reporting it.
-    expect(optionValues(rowArea)).toEqual([...LAYOUT_AREAS]);
+    // Compared against the shared list, which is what survives the field
+    // being edited alone.
     expect(optionValues(componentArea)).toEqual([...LAYOUT_AREAS]);
   });
 });
@@ -211,63 +155,11 @@ describe("a name identifies one row", () => {
   it.each([
     ["patterns", patternsCollection],
     ["components", componentsCollection],
-    ["layouts", layoutsCollection],
   ])("%s requires a unique slug", (_label, build) => {
     const slug = named(fieldsOf(build()), "slug");
 
     expect(slug?.required).toBe(true);
     expect(slug?.unique).toBe(true);
-  });
-});
-
-describe("a Layout fills each area once", () => {
-  const validateAreas = () => {
-    const areas = named(fieldsOf(layoutsCollection()), "areas");
-    return areas?.validate;
-  };
-
-  it("refuses two rows claiming the same area", () => {
-    // Not a cosmetic rule. An area is a POSITION, and the resolver reads the
-    // rows to decide what wraps a page: two `header` rows leave it picking
-    // whichever it reaches first, so the same Layout renders a different page
-    // depending on iteration order. The refusal has to happen at the write —
-    // once stored, nothing downstream can tell which row the author meant.
-    expect(
-      validateAreas()?.(
-        [
-          { area: "header", component: "a" },
-          { area: "header", component: "b" },
-        ],
-        { data: {}, req: {} }
-      )
-    ).toBe("The header is chosen twice");
-  });
-
-  it("accepts one row per area", () => {
-    // The control. A validator that refused everything would satisfy the
-    // assertion above while making every Layout unsaveable.
-    expect(
-      validateAreas()?.(
-        [
-          { area: "header", component: "a" },
-          { area: "footer", component: "b" },
-        ],
-        { data: {}, req: {} }
-      )
-    ).toBe(true);
-  });
-
-  it("says nothing about rows whose area is still unset", () => {
-    // Mid-edit: a row added and not yet filled in. Two of them are not two
-    // claims on one area, and reporting a collision here would refuse a save
-    // for a reason the author cannot act on. The `required` on that select is
-    // what speaks to an empty area.
-    expect(
-      validateAreas()?.([{ component: "a" }, { component: "b" }], {
-        data: {},
-        req: {},
-      })
-    ).toBe(true);
   });
 });
 
@@ -411,20 +303,5 @@ describe("exactly one navigation source claims Pages", () => {
           item.to?.startsWith("/admin/plugins/nextlyhq-plugin-page-builder/")
         )
     ).toBe(true);
-  });
-});
-
-describe("a Layout row names no variant", () => {
-  it("offers no variant field", () => {
-    // A component has no variants: nothing declares them, no registry lists
-    // them, and the components collection carries no such field. A free-text
-    // `variant` would accept every string and validate against none, and a
-    // resolver could not tell one that was never built from a typo.
-    const rowFields =
-      named(fieldsOf(layoutsCollection()), "areas")?.fields ?? [];
-
-    // The control: the row does carry the fields it is supposed to, so this
-    // is an assertion about `variant` rather than about an empty row.
-    expect(rowFields.map(field => field.name)).toEqual(["area", "component"]);
   });
 });

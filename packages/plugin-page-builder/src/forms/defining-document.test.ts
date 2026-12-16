@@ -19,7 +19,6 @@ const STORES: DefiningStores = {
   pages: "pages",
   templates: "templates",
   picks: "template-picks",
-  layouts: "layouts",
   components: { collection: "components", field: "content" },
 };
 
@@ -95,7 +94,6 @@ describe("the document a post names", () => {
     ["page:p1", { kind: "page", id: "p1" }],
     ["template:t-1", { kind: "template", id: "t-1" }],
     ["component:c_1", { kind: "component", id: "c_1" }],
-    ["layout:l1:footer", { kind: "layout", id: "l1", area: "footer" }],
   ])("reads %s, and writes it back the same", (value, document) => {
     expect(parseDefiningDocument(value)).toEqual(document);
     expect(definingDocumentValue(document)).toBe(value);
@@ -111,6 +109,9 @@ describe("the document a post names", () => {
     "pages:p1",
     "layout:l1",
     "layout:l1:sidebar",
+    // A header & footer set's area, which a page from before the sets were
+    // dropped may still post: no set is read.
+    "layout:l1:footer",
     `page:${"x".repeat(129)}`,
   ])("names nothing for %j", value => {
     expect(parseDefiningDocument(value)).toBeNull();
@@ -154,29 +155,21 @@ describe("the published node", () => {
     ]);
   });
 
-  it("reads a component, and a set's area, as the renderer reads them", async () => {
+  it("reads a component as the renderer reads it", async () => {
     const { api, reads } = directApi({
       components: [{ id: "c1", content: page([form("f3")]) }],
-      layouts: [{ id: "l1", areas: [{ area: "header", component: "c1" }] }],
     });
-    for (const document of [
-      { kind: "component", id: "c1" },
-      { kind: "layout", id: "l1", area: "header" },
-    ] as DefiningDocument[]) {
-      expect(
-        (await publishedNode(api, STORES, document, "f3", undefined))?.id
-      ).toBe("f3");
-    }
-    // An area the set does not fill holds no form.
     expect(
-      await publishedNode(
-        api,
-        STORES,
-        { kind: "layout", id: "l1", area: "footer" },
-        "f3",
-        undefined
-      )
-    ).toBeNull();
+      (
+        await publishedNode(
+          api,
+          STORES,
+          { kind: "component", id: "c1" },
+          "f3",
+          undefined
+        )
+      )?.id
+    ).toBe("f3");
     for (const read of reads) {
       expect(read).toMatchObject({ status: "published", overrideAccess: true });
     }
