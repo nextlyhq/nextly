@@ -1582,7 +1582,9 @@ admin: {
 - **`replace`**: a plugin offers an alternative to a built-in in `contributes.dashboard.alternatives`,
   and the site puts it in the built-in's place. The default places the alternative where the
   built-in was, at the alternative's own starting size. The built-in is then kept off the
-  dashboard like a hidden widget, and an alternative no `replace` names is never offered.
+  dashboard like a hidden widget, and an alternative no `replace` names is never offered. A
+  widget a plugin stops offering as an alternative, as it must for a retired built-in such as
+  the Content card, is an ordinary widget again: a site that doesn't want it names it in `hide`.
 - **`overrides`**: a new title, description, starting settings, or sizes narrowed within the
   widget's own. An override never widens a widget's sizes; startup refuses one that would.
 

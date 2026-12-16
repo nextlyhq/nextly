@@ -48,6 +48,8 @@ describe("a site config hiding retired cards, started (sqlite)", () => {
   let url: string;
   let dir: string;
   let warned: { kind?: unknown; message?: unknown }[];
+  /** The adapter the case under test started the site on. */
+  let supplied: DrizzleAdapter | undefined;
 
   const adapterFor = (): Promise<DrizzleAdapter> =>
     createAdapter({ type: "sqlite", url } as Parameters<
@@ -87,6 +89,12 @@ describe("a site config hiding retired cards, started (sqlite)", () => {
   afterEach(async () => {
     await shutdownNextly();
     await shutdownServices();
+    // A refused start leaves the adapter this suite supplied connected, as
+    // the caller's to close (`registerServices`), and `shutdownServices` acts
+    // only on a registration that completed. Closed here unless the started
+    // site's shutdown already closed it, before its directory goes.
+    if (supplied?.isConnected() === true) await supplied.disconnect();
+    supplied = undefined;
     resetDispatcherForTests();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
@@ -96,9 +104,10 @@ describe("a site config hiding retired cards, started (sqlite)", () => {
 
   /** Start the site with `dashboard` as its `admin.dashboard`. */
   async function startWith(dashboard: SiteDashboard): Promise<void> {
+    supplied = await adapterFor();
     await getNextly({
       config: sanitizeConfig(defineConfig({ admin: { dashboard } })) as never,
-      adapter: await adapterFor(),
+      adapter: supplied,
     });
     await startSettled();
   }
