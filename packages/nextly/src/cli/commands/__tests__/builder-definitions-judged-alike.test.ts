@@ -220,7 +220,7 @@ describe("a Builder definition whose relationship target is missing", () => {
     const checked = await check(EMPTY);
     const created = await create(EMPTY);
 
-    expect(checked.code).toBe(1);
+    expect(checked.code).toBe(2);
     expect(created.code).toBe(1);
     const refusal = checked.printed.join("\n");
     expect(refusal).toContain("BUILDER_RELATION_TARGET_UNKNOWN");
@@ -254,7 +254,7 @@ describe("a Builder definition whose relationship target is missing", () => {
     const checked = await check(EMPTY);
     const created = await create(EMPTY);
 
-    expect(checked.code).toBe(1);
+    expect(checked.code).toBe(2);
     expect(created.code).toBe(1);
     const refusal = checked.printed.join("\n");
     expect(refusal).toContain("BUILDER_RELATION_TARGET_UNKNOWN");
@@ -377,8 +377,10 @@ describe("a Builder entry removed by hand that another still relates to", () => 
     const checked = await check(EMPTY);
     const created = await create(EMPTY, "after_removal");
 
+    // A finding of the check (exit 2); a refusal of the command that writes (exit 1).
+    expect(checked.code).toBe(2);
+    expect(created.code).toBe(1);
     for (const ran of [checked, created]) {
-      expect(ran.code).toBe(1);
       const refusal = ran.printed.join("\n");
       expect(refusal).toContain("BUILDER_DEFINITION_MISSING");
       expect(refusal).toContain("collection 'authors'");
@@ -489,8 +491,10 @@ describe.each(["sqlite", "postgresql", "mysql"] as const)(
         const checked = await check(EMPTY);
         const created = await create(EMPTY, "after_loss");
 
+        // A finding of the check (exit 2); a refusal of the command that writes (exit 1).
+        expect(checked.code).toBe(2);
+        expect(created.code).toBe(1);
         for (const ran of [checked, created]) {
-          expect(ran.code).toBe(1);
           const refusal = ran.printed.join("\n");
           expect(refusal).toContain("BUILDER_DEFINITION_MISSING");
           expect(refusal).toContain(`${kind} '${slug}'`);
