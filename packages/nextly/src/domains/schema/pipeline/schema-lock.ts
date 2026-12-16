@@ -83,6 +83,7 @@ import {
   observeMigrationLock,
   releaseMigrationClaim,
   withMigrationSession,
+  type LockObservation,
   type MigrationSession,
 } from "../../field-groups/migration/session";
 import { busyTableBounds, type BusyTableBounds } from "../busy-table/bounds";
@@ -98,6 +99,7 @@ import {
   unitComment,
   unitOf,
 } from "./lock-statement-unit";
+import type { SnapshotReads } from "./read-snapshot";
 
 /** The table the one schema lock lives in. */
 export const SCHEMA_LOCK_TABLE = "nextly_schema_lock";
@@ -2642,6 +2644,9 @@ async function readOneLock(
   }
 }
 
+/** Where a lock's rows are read: the adapter (the pool), or a snapshot's connection. */
+type LockReads = Pick<SnapshotReads, "queryStatement">;
+
 /**
  * Who holds the schema lock now, read without taking it.
  *
@@ -2650,18 +2655,29 @@ async function readOneLock(
  * is free, since the first run that claims it creates it. Any lock found held makes the answer
  * held; otherwise any lock that could not be read makes it unknown. The answer can be stale the
  * moment it is read; a run that acts on it takes the lock instead.
+ *
+ * Read inside a read-only snapshot (`inReadSnapshot`), `reads` is the snapshot's, so that what the
+ * lock says and what the ledger says are of the same moment, and `fieldGroup` is the field-group
+ * lock as `observeFieldGroupLock` read it just before the snapshot began. Only an earlier version's
+ * run holds that lock alone (a run of this one takes it inside the schema lock, whose row the
+ * snapshot reads), so, like MySQL's named locks, which are the server's and not rows, it is read
+ * as it is around the snapshot rather than in it: its own read takes a connection of its own,
+ * which inside the snapshot would be a second connection beside the snapshot's.
  */
 export async function readSchemaLockState(
-  adapter: DrizzleAdapter
+  adapter: DrizzleAdapter,
+  inSnapshot?: { reads: LockReads; fieldGroup: LockObservation }
 ): Promise<SchemaLockReading> {
   const dialect = adapter.getCapabilities().dialect;
-  const observed = await observeMigrationLock(adapter, dialect);
+  const reads = inSnapshot?.reads ?? adapter;
+  const observed =
+    inSnapshot?.fieldGroup ?? (await observeFieldGroupLock(adapter));
   const readings = [
     await readOneLock("the schema lock", () =>
-      readSchemaRowHolder(adapter, dialect)
+      readSchemaRowHolder(reads, dialect)
     ),
     await readOneLock("the earlier migrate lock", () =>
-      readEarlierLockHolder(adapter, dialect)
+      readEarlierLockHolder(reads, dialect)
     ),
     // The field-group lock's own read already tells a free lock from one it could not read.
     observed.kind === "unknown"
@@ -2685,14 +2701,24 @@ export async function readSchemaLockState(
     : { state: "unknown", reason: unreadable.join("; ") };
 }
 
+/**
+ * The field-group lock as it is now, read on a connection of its own: the earlier lock
+ * `readSchemaLockState` reports, read by its caller before a snapshot begins.
+ */
+export function observeFieldGroupLock(
+  adapter: DrizzleAdapter
+): Promise<LockObservation> {
+  return observeMigrationLock(adapter, adapter.getCapabilities().dialect);
+}
+
 /** The schema lock's row while a claim on it is live; a table never created holds nothing. */
 async function readSchemaRowHolder(
-  adapter: DrizzleAdapter,
+  reads: LockReads,
   dialect: SupportedDialect
 ): Promise<SchemaLockHolder | null> {
   let state: RowState | undefined;
   try {
-    const rows = await adapter.queryStatement<RawState>(stateQuery(dialect, 0));
+    const rows = await reads.queryStatement<RawState>(stateQuery(dialect, 0));
     state = toState(rows[0]);
   } catch (error) {
     if (isMissingTable(error, dialect)) return null;
@@ -2706,20 +2732,20 @@ async function readSchemaRowHolder(
  * and MySQL's named locks, this database's and the server-wide one earlier versions took.
  */
 async function readEarlierLockHolder(
-  adapter: DrizzleAdapter,
+  reads: LockReads,
   dialect: SupportedDialect
 ): Promise<SchemaLockHolder | null> {
-  if (dialect === "mysql") return readMysqlNamedLockHolder(adapter);
-  if (dialect === "postgresql") return readEarlierMigrateRowHolder(adapter);
+  if (dialect === "mysql") return readMysqlNamedLockHolder(reads);
+  if (dialect === "postgresql") return readEarlierMigrateRowHolder(reads);
   return null;
 }
 
 /** MySQL's named locks: this database's, then the server-wide one earlier versions took. */
 async function readMysqlNamedLockHolder(
-  adapter: DrizzleAdapter
+  reads: LockReads
 ): Promise<SchemaLockHolder | null> {
   const [used] = toRows(
-    await adapter.queryStatement(
+    await reads.queryStatement(
       sql`SELECT IS_USED_LOCK(${MYSQL_MIGRATE_LOCK_NAME}) AS ${id("current")},
             IS_USED_LOCK(${MYSQL_LEGACY_LOCK_NAME}) AS ${id("legacy")}`
     )
@@ -2741,11 +2767,11 @@ async function readMysqlNamedLockHolder(
 
 /** PostgreSQL's earlier migrate row while its lease runs; a table never created holds nothing. */
 async function readEarlierMigrateRowHolder(
-  adapter: DrizzleAdapter
+  reads: LockReads
 ): Promise<SchemaLockHolder | null> {
   let rows: Array<{ owner: string | null; lapses_in: unknown }>;
   try {
-    rows = await adapter.queryStatement(
+    rows = await reads.queryStatement(
       sql`SELECT ${id("owner")},
             ${remainingSecondsExpression("postgresql", "expires_at")} AS ${id("lapses_in")}
           FROM ${id(EARLIER_MIGRATE_LOCK_TABLE)}
