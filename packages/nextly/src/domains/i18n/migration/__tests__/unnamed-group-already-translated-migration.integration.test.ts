@@ -23,7 +23,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { createMySqlAdapter } from "@nextlyhq/adapter-mysql";
 import { createPostgresAdapter } from "@nextlyhq/adapter-postgres";
 import { createSqliteAdapter } from "@nextlyhq/adapter-sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createScratchDatabase,
@@ -36,15 +36,12 @@ import { loadDialectTables } from "../../../../database/dialect-tables";
 import { forgetFieldGroupStorageNames } from "../../../field-groups/storage/resolve-storage-names";
 import { reconcileCore } from "../../../schema/migrate/core-reconcile";
 import {
+  buildDesiredSnapshotFromConfig,
   generateMigration,
   type MinimalConfigEntity,
 } from "../../../schema/migrate-create/generate";
 import { introspectLiveSnapshot } from "../../../schema/pipeline/diff/introspect-live";
 import type { ColumnSpec } from "../../../schema/pipeline/diff/types";
-import {
-  getColumnDescriptor,
-  getComponentRowColumnDescriptor,
-} from "../../../schema/services/field-column-descriptor";
 
 interface TestAdapter {
   connect(): Promise<void>;
@@ -76,6 +73,9 @@ const DIALECTS: {
 ];
 
 const quiet = createLogger({ quiet: true });
+
+// A server database boots and migrates slower than SQLite, the more so beside other runs.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 /** The entity's own translated field, and one inside a group with no name. */
 const FIELDS = [
@@ -204,23 +204,31 @@ for (const entry of DIALECTS) {
        * value on the main row, no `subtitle` in the translations table.
        */
       async function asBeforeTheFix(
-        main: string,
-        fieldGroup: boolean
+        kind: "collection" | "fieldGroup",
+        entity: MinimalConfigEntity
       ): Promise<void> {
-        const describeColumn = fieldGroup
-          ? getComponentRowColumnDescriptor
-          : getColumnDescriptor;
-        const shared = describeColumn(
-          { name: "subtitle", type: "text", localized: false } as Parameters<
-            typeof describeColumn
-          >[0],
-          dialect,
-          fieldGroup ? "fieldGroup" : "codeFirst"
-        );
+        const main = entity.tableName;
+        // The column as the earlier release recorded and created it: the config's own snapshot
+        // of the entity with `subtitle` shared, which is what a field outside the companion had.
+        const asShared = {
+          ...entity,
+          fields: [
+            { name: "headline", type: "text" },
+            { name: "subtitle", type: "text", localized: false },
+          ] as unknown as MinimalConfigEntity["fields"],
+        };
+        const shared = buildDesiredSnapshotFromConfig(
+          kind === "collection" ? [asShared] : [],
+          [],
+          kind === "fieldGroup" ? [asShared] : [],
+          dialect
+        )
+          .tables.find(t => t.name === main)
+          ?.columns.find(c => c.name === "subtitle");
         if (!shared) throw new Error("subtitle has no column");
         const companion = `${main}_locales`;
         await adapter.executeQuery(
-          `ALTER TABLE ${q(main)} ADD COLUMN ${q("subtitle")} ${shared.dialectType}`
+          `ALTER TABLE ${q(main)} ADD COLUMN ${q("subtitle")} ${shared.type}`
         );
         await adapter.executeQuery(
           `ALTER TABLE ${q(companion)} DROP COLUMN ${q("subtitle")}`
@@ -251,7 +259,7 @@ for (const entry of DIALECTS) {
               ...table.columns.filter(
                 c => c.name !== "subtitle" && shape.has(c.name)
               ),
-              ...(shape.has("subtitle") ? [shape.get("subtitle")!] : []),
+              ...(table.name === main ? [shared] : []),
             ];
             if (table.localizedColumns) {
               table.localizedColumns = table.localizedColumns.filter(
@@ -286,7 +294,7 @@ for (const entry of DIALECTS) {
 
           await migrateCreate(kind, entity);
           await migrate();
-          await asBeforeTheFix(main, fieldGroup);
+          await asBeforeTheFix(kind, entity);
           await insert(
             main,
             fieldGroup

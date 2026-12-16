@@ -85,6 +85,10 @@ const WITH_EXTRA = [...FIELDS, { name: "extra", type: "text" }];
 
 const DB = { migrationsDir: "./migrations", uiSchemaFile: "./ui-schema.json" };
 
+// A server database boots, and runs each Builder save, slower than SQLite, the more so beside
+// other runs.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
+
 function quote(dialect: TestDialect, name: string): string {
   return dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
 }
