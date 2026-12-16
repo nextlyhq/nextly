@@ -45,8 +45,14 @@ const GREEN = { value: "#0a5c36", drawn: "rgb(10, 92, 54)" };
 /** A colour that is none of the site's. */
 const OWN = { value: "#00aaff", drawn: "rgb(0, 170, 255)" };
 
+/** A stored variable: its name, and whatever else the site keeps with it. */
+interface Token {
+  name: string;
+  [key: string]: unknown;
+}
+
 interface TokenSet {
-  tokens?: { name: string }[];
+  tokens?: Token[];
   [key: string]: unknown;
 }
 
