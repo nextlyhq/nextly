@@ -131,11 +131,16 @@ export async function refuseWriteOverLeftSave(args: {
   tx?: unknown;
   /** Whether the write inserts a row. */
   creates?: boolean;
+  /**
+   * Whether the write stores the whole document over what stands, a field it names no value for
+   * emptied: it sets every field, whatever `data` names.
+   */
+  wholeDocument?: boolean;
 }): Promise<void> {
   // At a write's entry, what stands is read afresh and kept for its transaction's checks.
   const held = await heldFieldsOf({ ...args, fresh: args.tx === undefined });
   if (held === undefined) return;
-  if (held.whole) throw held.refusal;
+  if (held.whole || args.wholeDocument === true) throw held.refusal;
   if (args.creates === true && held.refusedCreate !== undefined) {
     throw held.refusedCreate;
   }

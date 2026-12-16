@@ -26064,6 +26064,7 @@ export class CollectionMutationService extends BaseService {
     key: RestoreWriteKey
   ): Promise<RestoreWriteAnswer> {
     const { slug, executor, refused } = await openRestoreSeam(
+      this.adapter,
       tx,
       "collection",
       entry,

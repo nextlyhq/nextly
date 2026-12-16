@@ -7584,6 +7584,7 @@ export class SingleMutationService extends BaseService {
     key: RestoreWriteKey
   ): Promise<RestoreWriteAnswer> {
     const { slug, executor, refused } = await openRestoreSeam(
+      this.adapter,
       tx,
       "single",
       entry,

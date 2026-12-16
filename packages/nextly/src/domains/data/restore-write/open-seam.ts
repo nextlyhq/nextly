@@ -1,14 +1,17 @@
 /**
  * What both restore seams do before anything else: refuse a caller that does
  * not hand over the restore write's key, before any read; refuse a write to a
- * collection or Single its code no longer defines, as every write does; and
- * name the answer that refuses this entry.
+ * collection or Single its code no longer defines, or one a Builder save left
+ * part-way holds a field of, as every write does; and name the answer that
+ * refuses this entry.
  *
  * @module domains/data/restore-write/open-seam
  */
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
+import { refuseWriteOverLeftSave } from "../../schema/builder-save/left-save-fields";
 
 import { assertRestoreWriteKey } from "./restore-write-key";
 import { refusalOf } from "./restored-columns";
@@ -30,6 +33,7 @@ export interface OpenedSeam {
 
 /** Open a restore seam for `entry`, or refuse before reading anything. */
 export async function openRestoreSeam(
+  adapter: DrizzleAdapter,
   tx: TransactionContext,
   kind: RestoredEntityKind,
   entry: RestoredEntry,
@@ -38,6 +42,17 @@ export async function openRestoreSeam(
   assertRestoreWriteKey(key);
   const executor = tx.getDrizzle();
   await refuseWriteIfRemovedFromCode(kind, entry.slug, { executor });
+  // A restore writes the whole document, so it sets every field a Builder save
+  // left part-way holds. What one holds was compared before the transaction
+  // opened (`prepareRestore`); one not compared then holds every field.
+  await refuseWriteOverLeftSave({
+    adapter,
+    kind,
+    slug: entry.slug,
+    data: {},
+    tx: executor,
+    wholeDocument: true,
+  });
   return {
     slug: entry.slug,
     executor,
