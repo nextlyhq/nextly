@@ -1,7 +1,9 @@
 /**
  * A change tells its translators exactly when readers are served it, on every dialect, as the read
  * path itself decides: a draft a due release reveals is served, and neither a published document
- * a due release withdraws nor a language the site has removed is.
+ * a due release withdraws nor a language the site has removed is. A release that comes due tells
+ * nobody by itself: its translators hear of it at the next save, or once the release's run
+ * publishes it.
  * Where that question cannot be answered, the change still commits as written, nobody is told,
  * and the failure is logged.
  *
@@ -29,7 +31,12 @@ import type { CollectionRegistryService } from "../../../collections/services/co
 import type { LanguageRegistry } from "../../language-registry";
 import type { NoticesService } from "../../../notices/notices-service";
 import { seedPlainAuthor } from "../../../releases/__tests__/helpers/live-author";
-import { scheduleAsItStands } from "../../../releases/__tests__/helpers/release-writes";
+import {
+  lockServerOf,
+  scheduleAsItStands,
+} from "../../../releases/__tests__/helpers/release-writes";
+import { applyDueReleases } from "../../../releases/apply-due-releases";
+import { createReleaseMutations } from "../../../releases/release-mutations";
 import { ReleasesRepository } from "../../../releases/releases-repository";
 import { person } from "../../../workflows/__tests__/helpers/step-harness";
 import {
@@ -247,6 +254,36 @@ describe.each(getConfiguredTestDialects())(
       );
 
       expect(await storedStatusOf(id)).toBe("draft");
+      expect((await onlyItemOf("tara")).readAt).toBeNull();
+    });
+
+    it("tells of a draft its due release reveals once the release's run publishes it", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const id = await written("posts", "draft");
+      await save("posts", id, "ur", { body: "Hum" }, "tara");
+      await save("posts", id, "en", { body: "We make better things." }, "pat");
+
+      // Due, and served to readers, but nothing saved since: nobody is told yet.
+      await dueRelease(id, "publish");
+      expect(await itemsOf("tara")).toEqual([]);
+
+      // The run, as the drain job performs it, publishes the stored row.
+      await applyDueReleases({
+        repository: new ReleasesRepository(app().adapter),
+        mutations: createReleaseMutations({
+          contentApi: app().nextly,
+          lockServer: lockServerOf(app()),
+        }),
+        runAs: {
+          findUser: async userId => ({ id: userId, isActive: true }),
+          listRoleSlugs: async () => [],
+        },
+      });
+      await settledForTests();
+
+      expect(await storedStatusOf(id)).toBe("published");
       expect((await onlyItemOf("tara")).readAt).toBeNull();
     });
 
