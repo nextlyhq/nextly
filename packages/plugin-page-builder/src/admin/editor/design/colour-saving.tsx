@@ -23,11 +23,11 @@ import {
   withSavedColour,
   type SaveColourVariable,
 } from "@nextlyhq/builder/shell";
-import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { useCallback, useRef, type ReactNode } from "react";
 
 import { tokenOverrideOf } from "../../../site-style";
 import { useSaveSiteStyle } from "../../site-style-client";
+import { useMayChangeDesign } from "../editor-rights";
 import type { EditorView } from "../editor-view";
 
 import { offerableTokens } from "./site-style-studios";
@@ -46,7 +46,7 @@ export function EditorColourSaving({
   view: ColourSavingView;
   children: ReactNode;
 }): React.JSX.Element {
-  const mayChange = useCan("update-site-style");
+  const mayChange = useMayChangeDesign();
   const { save } = useSaveSiteStyle();
   const merged = offerableTokens(
     view.canvasSiteStyle,

@@ -21,6 +21,7 @@ import {
 } from "../inspector/panel-folds-context";
 import type { DesignTab } from "../panels/design/tokens-studio";
 import { OpenDesignTabContext } from "../panels/design/variable-choice";
+import { EditorAllowedEditsContext } from "../rights/editor-rights";
 import {
   browserStore,
   BUILDER_TOKENS_CLASS,
@@ -516,102 +517,106 @@ export function BuilderShell({
               only reach what renders INSIDE this wrapper. Slot content that reads this answers for
               itself; content that PORTALS is contained by `overlayHost` below instead. */}
             <ShellActiveContext.Provider value={shellFits}>
-              {/*
-               * Overlays portal to a host INSIDE the inert wrapper, so `hidden`
-               * and `inert` reach them.
-               *
-               * A portalled dropdown is not a descendant of the region that
-               * opened it, so neither attribute could ever reach it: an open
-               * `Select` stayed visible and clickable on top of the notice
-               * saying the editor was unavailable. Redirecting the portal is a
-               * boundary rather than a rule each control has to remember, which
-               * matters because the set of portalling components is open ended
-               * and the next one added would not know to check.
-               *
-               * WHERE it sits is the whole design, and two placements are wrong
-               * for different reasons. Inside a region clips it: the panel, the
-               * canvas and the inspector are each `overflow-auto`, so a dropdown
-               * opened near a panel edge would be cut off — a silent visual
-               * failure, worse than the interactive one being fixed. Inside the
-               * shell ROOT is also wrong, because that root is
-               * `overflow-hidden`. Here it is a sibling of the shell root:
-               * within the element carrying `hidden`/`inert`, and outside every
-               * box that clips.
-               *
-               * Taken out of flow so it can never affect the layout it sits
-               * beside. It stays a DOM descendant of the inert wrapper, which is
-               * what `inert` follows, and nothing here creates a containing
-               * block, so the fixed-position content each overlay renders is
-               * still positioned against the viewport.
-               *
-               * It is also the editor's token scope for what it holds: outside
-               * the chrome, `var(--nx-builder-panel)` and the other editor
-               * tokens resolve to nothing, and a popup painted with them (the
-               * Add picker) is see-through over the page beneath it.
-               */}
-              <div
-                ref={setOverlayHost}
-                data-slot="builder-overlay-host"
-                className="nx-builder-tokens absolute h-0 w-0"
-              />
-              {/*
-               * `null` until the host mounts, which `usePortalContainer` reads
-               * as "use the default". That is one commit of the old behaviour
-               * rather than a crash, and no overlay can be open that early.
-               */}
-              <PortalProvider container={overlayHost}>
-                {/* Wraps the regions rather than sitting beside them: the
+              {/* The kinds of change the person may make, for every control
+                the shell or its slots draw: one answer, the host's. */}
+              <EditorAllowedEditsContext.Provider value={props.allowedEdits}>
+                {/*
+                 * Overlays portal to a host INSIDE the inert wrapper, so `hidden`
+                 * and `inert` reach them.
+                 *
+                 * A portalled dropdown is not a descendant of the region that
+                 * opened it, so neither attribute could ever reach it: an open
+                 * `Select` stayed visible and clickable on top of the notice
+                 * saying the editor was unavailable. Redirecting the portal is a
+                 * boundary rather than a rule each control has to remember, which
+                 * matters because the set of portalling components is open ended
+                 * and the next one added would not know to check.
+                 *
+                 * WHERE it sits is the whole design, and two placements are wrong
+                 * for different reasons. Inside a region clips it: the panel, the
+                 * canvas and the inspector are each `overflow-auto`, so a dropdown
+                 * opened near a panel edge would be cut off — a silent visual
+                 * failure, worse than the interactive one being fixed. Inside the
+                 * shell ROOT is also wrong, because that root is
+                 * `overflow-hidden`. Here it is a sibling of the shell root:
+                 * within the element carrying `hidden`/`inert`, and outside every
+                 * box that clips.
+                 *
+                 * Taken out of flow so it can never affect the layout it sits
+                 * beside. It stays a DOM descendant of the inert wrapper, which is
+                 * what `inert` follows, and nothing here creates a containing
+                 * block, so the fixed-position content each overlay renders is
+                 * still positioned against the viewport.
+                 *
+                 * It is also the editor's token scope for what it holds: outside
+                 * the chrome, `var(--nx-builder-panel)` and the other editor
+                 * tokens resolve to nothing, and a popup painted with them (the
+                 * Add picker) is see-through over the page beneath it.
+                 */}
+                <div
+                  ref={setOverlayHost}
+                  data-slot="builder-overlay-host"
+                  className="nx-builder-tokens absolute h-0 w-0"
+                />
+                {/*
+                 * `null` until the host mounts, which `usePortalContainer` reads
+                 * as "use the default". That is one commit of the old behaviour
+                 * rather than a crash, and no overlay can be open that early.
+                 */}
+                <PortalProvider container={overlayHost}>
+                  {/* Wraps the regions rather than sitting beside them: the
                     inspector and the panels are `ReactNode` props, so they
                     become descendants of this provider by being RENDERED here,
                     wherever the host created them. */}
-                <NoticeSinkProvider raise={notices.raise}>
-                  <SettingsRequestContext.Provider
-                    value={props.openSettingsRequest}
-                  >
-                    <PanelFoldsContext.Provider value={panelFolds}>
-                      {/* "Manage in Design › Spacing" under a field's saved
+                  <NoticeSinkProvider raise={notices.raise}>
+                    <SettingsRequestContext.Provider
+                      value={props.openSettingsRequest}
+                    >
+                      <PanelFoldsContext.Provider value={panelFolds}>
+                        {/* "Manage in Design › Spacing" under a field's saved
                           values opens Design at that tab, shown if hidden. */}
-                      <OpenDesignTabContext.Provider
-                        value={
-                          // Only where the host draws Design: elsewhere the
-                          // list has no Manage row to send an author nowhere.
-                          props.availablePanels === undefined ||
-                          props.availablePanels.includes("design")
-                            ? showDesignTab
-                            : undefined
-                        }
-                      >
-                        <CssNamesContext.Provider value={cssNames}>
-                          <StyleGuideHost showTab={showDesignTab}>
-                            <ShellRegions
-                              appliedScale={appliedScale}
-                              onZoomPick={onZoomPick}
-                              {...props}
-                              preferences={preferences}
-                              update={update}
-                              active={shellFits}
-                              loadCount={loadCount}
-                              /*
-                               * The caller's `className` stops here: the measuring wrapper
-                               * above carries it. Passing it on would apply the host's grid
-                               * area, height or border a second time, on a box nested inside
-                               * the one already carrying it.
-                               */
-                              className={undefined}
-                            >
-                              {/* The canvas, which the style guide takes the
+                        <OpenDesignTabContext.Provider
+                          value={
+                            // Only where the host draws Design: elsewhere the
+                            // list has no Manage row to send an author nowhere.
+                            props.availablePanels === undefined ||
+                            props.availablePanels.includes("design")
+                              ? showDesignTab
+                              : undefined
+                          }
+                        >
+                          <CssNamesContext.Provider value={cssNames}>
+                            <StyleGuideHost showTab={showDesignTab}>
+                              <ShellRegions
+                                appliedScale={appliedScale}
+                                onZoomPick={onZoomPick}
+                                {...props}
+                                preferences={preferences}
+                                update={update}
+                                active={shellFits}
+                                loadCount={loadCount}
+                                /*
+                                 * The caller's `className` stops here: the measuring wrapper
+                                 * above carries it. Passing it on would apply the host's grid
+                                 * area, height or border a second time, on a box nested inside
+                                 * the one already carrying it.
+                                 */
+                                className={undefined}
+                              >
+                                {/* The canvas, which the style guide takes the
                               place of while it is open. */}
-                              <StyleGuideStage>
-                                {props.children}
-                              </StyleGuideStage>
-                            </ShellRegions>
-                          </StyleGuideHost>
-                        </CssNamesContext.Provider>
-                      </OpenDesignTabContext.Provider>
-                    </PanelFoldsContext.Provider>
-                  </SettingsRequestContext.Provider>
-                </NoticeSinkProvider>
-              </PortalProvider>
+                                <StyleGuideStage>
+                                  {props.children}
+                                </StyleGuideStage>
+                              </ShellRegions>
+                            </StyleGuideHost>
+                          </CssNamesContext.Provider>
+                        </OpenDesignTabContext.Provider>
+                      </PanelFoldsContext.Provider>
+                    </SettingsRequestContext.Provider>
+                  </NoticeSinkProvider>
+                </PortalProvider>
+              </EditorAllowedEditsContext.Provider>
             </ShellActiveContext.Provider>
           </div>
         </div>

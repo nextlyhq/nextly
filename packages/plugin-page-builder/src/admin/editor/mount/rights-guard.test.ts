@@ -1,0 +1,163 @@
+/**
+ * The rights guard: each edit read by the server's own classifier, refused
+ * where it makes a kind of change the person's role lacks the switch for,
+ * saying why, and passed through to the state otherwise. A block placed from
+ * the site's saved sections brings its design whole, as the server vouches.
+ */
+import type {
+  BlockDocument,
+  BlockNode,
+  BuilderOp,
+  PageEditDefinitions,
+  PageEditKind,
+} from "@nextlyhq/blocks-engine";
+import { ROLE_RIGHT_WORDS, type EditorState } from "@nextlyhq/builder/shell";
+import { describe, expect, it, vi } from "vitest";
+
+import { refusalForEdit, rightsGuardedState } from "./rights-guard";
+
+/** A Text block whose `text` is on its Content tab. */
+const DEFINITIONS: PageEditDefinitions = {
+  get: type =>
+    type === "core/text"
+      ? { props: { text: { type: "text", group: "content" } } }
+      : undefined,
+} as PageEditDefinitions;
+
+function text(id: string, extra: Partial<BlockNode> = {}): BlockNode {
+  return {
+    id,
+    type: "core/text",
+    version: 1,
+    props: { text: "Hello" },
+    ...extra,
+  } as BlockNode;
+}
+
+const PAGE: BlockDocument = {
+  formatVersion: 1,
+  kind: "page",
+  nodes: [text("a")],
+} as BlockDocument;
+
+/** Words and images, the role a client gets. */
+const WORDS: ReadonlySet<PageEditKind> = new Set(["content"]);
+
+const at = { index: 1 } as const;
+
+describe("what the guard refuses", () => {
+  it("lets a role that can change words change a block's words", () => {
+    const op: BuilderOp = {
+      kind: "update",
+      id: "a",
+      patch: { props: { text: "Bye" } },
+    };
+    expect(refusalForEdit(PAGE, [op], WORDS, DEFINITIONS)).toBeUndefined();
+  });
+
+  it("refuses adding a block without the structure switch, saying why", () => {
+    const op = { kind: "insert", node: text("b"), at } as unknown as BuilderOp;
+    expect(refusalForEdit(PAGE, [op], WORDS, DEFINITIONS)).toBe(
+      ROLE_RIGHT_WORDS.structure
+    );
+  });
+
+  it("refuses a spacing value of one's own without the layout switch, and lets a named one through", () => {
+    const own: BuilderOp = {
+      kind: "update",
+      id: "a",
+      patch: { styles: { default: { base: { gap: "inherit" } } } },
+    };
+    expect(refusalForEdit(PAGE, [own], WORDS, DEFINITIONS)).toBe(
+      ROLE_RIGHT_WORDS.layout
+    );
+    const named: BuilderOp = {
+      kind: "update",
+      id: "a",
+      patch: {
+        styles: { default: { base: { gap: { $token: "space-4" } } } },
+      },
+    };
+    expect(refusalForEdit(PAGE, [named], WORDS, DEFINITIONS)).toBeUndefined();
+  });
+
+  it("refuses a block's HTML id without the code switch", () => {
+    const op: BuilderOp = {
+      kind: "update",
+      id: "a",
+      patch: { cssId: "hero" },
+    };
+    expect(refusalForEdit(PAGE, [op], WORDS, DEFINITIONS)).toBe(
+      ROLE_RIGHT_WORDS.code
+    );
+  });
+
+  it("lets a section placed from the library bring its design, as the server vouches", () => {
+    const placed = text("s", {
+      origin: { from: "pattern", id: "p1" },
+      styles: { default: { base: { gap: "inherit" } } },
+    } as Partial<BlockNode>);
+    const op = { kind: "insert", node: placed, at } as unknown as BuilderOp;
+    const builds: ReadonlySet<PageEditKind> = new Set(["content", "structure"]);
+    expect(refusalForEdit(PAGE, [op], builds, DEFINITIONS)).toBeUndefined();
+    // The same block typed in, from nowhere, brings layout of its own.
+    const typed = {
+      kind: "insert",
+      node: text("t", {
+        styles: { default: { base: { gap: "inherit" } } },
+      } as Partial<BlockNode>),
+      at,
+    } as unknown as BuilderOp;
+    expect(refusalForEdit(PAGE, [typed], builds, DEFINITIONS)).toBe(
+      ROLE_RIGHT_WORDS.layout
+    );
+  });
+
+  it("refuses nothing for a role that holds every switch", () => {
+    const op = { kind: "insert", node: text("b"), at } as unknown as BuilderOp;
+    expect(refusalForEdit(PAGE, [op], undefined, DEFINITIONS)).toBeUndefined();
+  });
+});
+
+describe("the guarded state", () => {
+  function stateOf(): EditorState {
+    return {
+      document: PAGE,
+      apply: vi.fn(() => PAGE),
+      applyAll: vi.fn(() => PAGE),
+    } as unknown as EditorState;
+  }
+
+  it("refuses a refused edit without applying it, and raises the reason", () => {
+    const state = stateOf();
+    const raise = vi.fn();
+    const guarded = rightsGuardedState(state, WORDS, DEFINITIONS, raise);
+    const op = { kind: "insert", node: text("b"), at } as unknown as BuilderOp;
+
+    expect(guarded.apply(op)).toBeNull();
+    expect(guarded.applyAll([op])).toBeNull();
+    expect(state.apply).not.toHaveBeenCalled();
+    expect(state.applyAll).not.toHaveBeenCalled();
+    expect(raise).toHaveBeenCalledWith(ROLE_RIGHT_WORDS.structure);
+  });
+
+  it("hands an allowed edit to the state as it is", () => {
+    const state = stateOf();
+    const guarded = rightsGuardedState(state, WORDS, DEFINITIONS, vi.fn());
+    const op: BuilderOp = {
+      kind: "update",
+      id: "a",
+      patch: { props: { text: "Bye" } },
+    };
+
+    expect(guarded.apply(op)).toBe(PAGE);
+    expect(state.apply).toHaveBeenCalledWith(op);
+  });
+
+  it("is the state itself for a role that holds every switch", () => {
+    const state = stateOf();
+    expect(rightsGuardedState(state, undefined, DEFINITIONS, vi.fn())).toBe(
+      state
+    );
+  });
+});

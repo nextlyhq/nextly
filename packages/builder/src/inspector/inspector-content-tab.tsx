@@ -21,6 +21,7 @@ import * as React from "react";
 
 import { EMBED_BLOCK_TYPE, embedLinkOp } from "../canvas/embed-states-model";
 import { applyOps, type BuilderOp } from "../op-vocabulary";
+import { HELD_KINDS } from "../rights/held-kinds";
 import {
   useVisitorUnreadable,
   VisitorUnreadableNote,
@@ -47,6 +48,7 @@ import { galleryContentSections } from "./content/gallery-fields";
 import { commitLinkChanges } from "./content/link-control";
 import { MenuPanelContext } from "./content/menu-phone-control";
 import { PropRefusalContext, type PropRefusal } from "./content/prop-refusal";
+import { HeldForRole } from "./held-for-role";
 import {
   blockIsReadOnly,
   builderContentSectionsOf,
@@ -342,6 +344,20 @@ function joinedSections(
 }
 
 /**
+ * A Content section whose every control writes one of the block's props, held
+ * for a person whose role can't change words and images: a change to a prop
+ * on the Content tab is words, as the server reads it (`pageEditKinds`).
+ */
+function heldAsContent(section: PanelSection): PanelSection {
+  return {
+    ...section,
+    body: (
+      <HeldForRole kind={HELD_KINDS.contentProps}>{section.body}</HeldForRole>
+    ),
+  };
+}
+
+/**
  * The Content tab: the block's own inspector where it names one the host
  * loaded, and the generated fields otherwise.
  *
@@ -450,6 +466,8 @@ function ContentSurface({
   const sections = [
     ...joinedSections(
       [
+        // Which form a Form sends is one of its props: words, as the
+        // server reads a change to it.
         ...formSourceSections({
           inspection,
           stored,
@@ -458,7 +476,7 @@ function ContentSurface({
           onCommit: (name, value) => {
             onCommit(name, value);
           },
-        }),
+        }).map(heldAsContent),
         ...builderSectionsOf(inspection, editor, around, reasonId, services),
       ],
       // A section the builder draws as `null` is one the block has no use
@@ -471,12 +489,12 @@ function ContentSurface({
         return body === null || body === undefined
           ? []
           : [
-              {
+              heldAsContent({
                 key: section.label,
                 label: section.label,
                 holdsValue: rowsHoldValue(section.rows),
                 body,
-              },
+              }),
             ];
       })
     ),
@@ -503,7 +521,9 @@ function ContentSurface({
   ];
   const generated =
     sections.length === 0 ? (
-      fieldsFor(contentRowsOf(inspection))
+      <HeldForRole kind={HELD_KINDS.contentProps}>
+        {fieldsFor(contentRowsOf(inspection))}
+      </HeldForRole>
     ) : (
       <PanelSections tab="content" sections={sections} />
     );
@@ -523,11 +543,15 @@ function ContentSurface({
         services={services}
       />
       <CustomInspectorBoundary fallback={generated}>
-        <CustomInspector
-          Inspector={Custom}
-          nodeId={inspection.nodeId}
-          editor={editor}
-        />
+        {/* A block's own inspector writes its props: words, as the
+            server reads them. */}
+        <HeldForRole kind={HELD_KINDS.contentProps}>
+          <CustomInspector
+            Inspector={Custom}
+            nodeId={inspection.nodeId}
+            editor={editor}
+          />
+        </HeldForRole>
         {/*
           A block's own inspector draws its own controls and knows nothing of
           exposing them, so in a component's view its props are listed again

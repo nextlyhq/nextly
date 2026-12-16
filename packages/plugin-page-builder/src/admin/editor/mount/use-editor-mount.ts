@@ -14,6 +14,7 @@ import {
   type DocumentKind,
   type DocumentLimits,
   type LocatedPlacementBreak,
+  type PageEditDefinitions,
 } from "@nextlyhq/blocks-engine";
 import { deepActiveElement, isHTMLElement } from "@nextlyhq/builder";
 import {
@@ -32,6 +33,7 @@ import {
   type OpenPassages,
   type BuilderShellProps,
   type ComponentVerbsHost,
+  type EditorAllowedEdits,
   type EditingTargetState,
   type RegionStateArgs,
   type RefusedEdit,
@@ -80,11 +82,13 @@ import {
   EditorReadOnlyContext,
   type EditorReadOnly,
 } from "../editor-read-only";
+import { useEditorAllowedEdits } from "../editor-rights";
 
 import { shellPreferenceStore } from "./editor-preference-stores";
 import { useKeptEditor, type KeptEditorMount } from "./kept-editor";
 import { useReadOnlyGuard } from "./read-only-guard";
 import { useRestorableEditorState } from "./restore-as-edit";
+import { useActiveRightsGuard, useRightsGuard } from "./rights-guard";
 import { documentFrom, PLUGIN_SOURCE } from "./stored-document";
 import { finishInlineEdit } from "./use-host-commit";
 
@@ -485,31 +489,23 @@ export function useEditorMount(
   const judged = useJudgedEdits(documentLimits, componentLibrary, notices);
   // With a recovery point's restore as one edit, so the author can undo it,
   // and a history kept while the read-only page was drawn (`kept-editor`).
-  const { page, editing, kept, readOnly } = useEditedState(
-    {
-      initialDocument,
-      ...judged,
-      // The SAME map the canvas draws with, so an edit is refused when the page
-      // would no longer compose with it in — every surface reaches the page
-      // through this apply, and this is the one place the reason is known.
-      definitions: componentLibrary.definitions,
-      // What the next save judges locks against, so the editor refuses exactly
-      // what that save would.
-      stored,
-    },
-    kinds,
-    judged,
-    { sentence: pageless, raise: notices.raise }
-  );
-  /*
-   * Which document the editor edits: the page, or a header or footer of its
-   * layout edited in place while the page stays on screen. Everything below
-   * that edits is handed the ACTIVE state, so one switch moves the inline
-   * typing, the verbs and the style history to the header together, and the
-   * page's own state is left exactly as it was.
-   */
-  const editor = editing.active;
-
+  const { page, editing, editor, kept, readOnly, allowedEdits } =
+    useEditedState(
+      {
+        initialDocument,
+        ...judged,
+        // The SAME map the canvas draws with, so an edit is refused when the page
+        // would no longer compose with it in — every surface reaches the page
+        // through this apply, and this is the one place the reason is known.
+        definitions: componentLibrary.definitions,
+        // What the next save judges locks against, so the editor refuses exactly
+        // what that save would.
+        stored,
+      },
+      kinds,
+      judged,
+      { sentence: pageless, raise: notices.raise }
+    );
   /*
    * Typing a block's text on the canvas. The hook owns the caret; which values
    * may be typed into is the block's own declaration, read by the builder, and
@@ -584,6 +580,7 @@ export function useEditorMount(
     offerEditComponent,
     kept,
     readOnly,
+    allowedEdits,
   };
 }
 
@@ -632,6 +629,12 @@ export type EditorMount = {
    * or `undefined` where it is edited: each part leaves out what edits.
    */
   readOnly: EditorReadOnly | undefined;
+  /**
+   * The kinds of change the person may make, where their role narrows them,
+   * or `undefined` for every kind: the shell holds the rest, and the page's
+   * state refuses them (`rights-guard`).
+   */
+  allowedEdits: EditorAllowedEdits;
 };
 
 /**
@@ -651,8 +654,11 @@ function useEditedState(
 ): {
   page: EditorState;
   editing: EditingTargetState;
+  /** The state being edited now, the page's or a header's, guarded alike. */
+  editor: EditorState;
   kept: KeptEditorMount;
   readOnly: EditorReadOnly | undefined;
+  allowedEdits: EditorAllowedEdits;
 } {
   // Why the page may only be looked at, for as long as the editor is open,
   // as the view that opened it says: every edit of it is then refused,
@@ -663,16 +669,38 @@ function useEditedState(
   const kept = useKeptEditor(args.initialDocument);
   // Refusing every edit for someone who may only look at the page, before
   // anything is handed it, so no surface can reach an edit around the guard.
+  // The kinds of change the person's role lets them make, read once: every
+  // edit of a kind outside them is refused, saying why, whichever surface
+  // asked (`rights-guard`), as the server refuses it on a save.
+  const allowedEdits = useEditorAllowedEdits();
   const page = useReadOnlyGuard(
-    usePagelessGuard(
-      useRestorableEditorState({ ...args, keeping: kept.keeping }, kinds),
-      usePagelessRefusal(pageless.sentence, pageless.raise)
+    useRightsGuard(
+      usePagelessGuard(
+        useRestorableEditorState({ ...args, keeping: kept.keeping }, kinds),
+        usePagelessRefusal(pageless.sentence, pageless.raise)
+      ),
+      allowedEdits,
+      BLOCK_DEFINITIONS,
+      pageless.raise
     ),
     readOnly
   );
   const editing = useEditingTarget(page, judged);
   useConnectStyleHistory(editing.active.recordStep);
-  return { page, editing, kept, readOnly };
+  // Which document the editor edits: the page, or a header or footer of its
+  // layout edited in place while the page stays on screen. Everything that
+  // edits is handed this ACTIVE state, so one switch moves the inline typing,
+  // the verbs and the style history to the header together, and the page's
+  // own state is left exactly as it was. A header edited in place is judged
+  // as the page is: its edits of a kind the person may not make are refused.
+  const editor = useActiveRightsGuard(
+    editing.active,
+    page,
+    allowedEdits,
+    BLOCK_DEFINITIONS,
+    pageless.raise
+  );
+  return { page, editing, editor, kept, readOnly, allowedEdits };
 }
 
 /** How an edit of a page that has none of its own is refused. */
@@ -747,6 +775,13 @@ function useJudgedEdits(
     [limits, raise, components, definitions]
   );
 }
+
+/**
+ * The site's blocks as the rights guard reads an edit by: which tab each
+ * prop is on, and what a block starts as, from the registry the editor
+ * draws with, as the server reads a save by its own registry.
+ */
+const BLOCK_DEFINITIONS: PageEditDefinitions = { get: getBlock };
 
 /** What the editor calls a block type, by its registered label. */
 const labelOfType = (type: string): string =>

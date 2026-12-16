@@ -71,7 +71,10 @@ vi.mock("./site-code-settings", () => ({
 let mayChangeDesign = true;
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (action: string) =>
-    action === "update-site-style" ? mayChangeDesign : false,
+    action === "update-site-style" ||
+    action === "edit-page-builder-design-system"
+      ? mayChangeDesign
+      : false,
 }));
 
 // The Fonts tab reads the site's fonts through its own client and is tested

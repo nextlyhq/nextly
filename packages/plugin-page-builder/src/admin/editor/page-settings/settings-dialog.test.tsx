@@ -291,10 +291,22 @@ vi.mock("../../page-layout", () => ({
 // The section's own behaviour is the builder's to test; here it only says
 // when editing starts, as the real one does.
 vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
-  ...(({ EDITOR_WORDS, BASE_DEVICE_LABEL, SITE_CODE_POLICY_DOCS_HREF }) => ({
+  ...(({
     EDITOR_WORDS,
     BASE_DEVICE_LABEL,
     SITE_CODE_POLICY_DOCS_HREF,
+    HELD_KINDS,
+    HeldForRole,
+    editAllowed,
+    useAllowedEdits,
+  }) => ({
+    EDITOR_WORDS,
+    BASE_DEVICE_LABEL,
+    SITE_CODE_POLICY_DOCS_HREF,
+    HELD_KINDS,
+    HeldForRole,
+    editAllowed,
+    useAllowedEdits,
   }))(await importOriginal<typeof import("@nextlyhq/builder/shell")>()),
   BreakpointManager: ({
     status,

@@ -21,7 +21,6 @@ import {
   useUploadMedia,
   WEB_FONT_FORMATS,
 } from "@nextlyhq/plugin-sdk/admin";
-import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { useCallback, useMemo, useRef } from "react";
 
 import { catalogueFileUrl } from "../../../site-fonts/contract";
@@ -30,6 +29,7 @@ import {
   useFontCatalogueClient,
   useSaveSiteStyle,
 } from "../../site-style-client";
+import { useMayChangeDesign } from "../editor-rights";
 import { fontPreviewsStoreFor } from "../mount/editor-preference-stores";
 import { PLUGIN_SOURCE } from "../mount/stored-document";
 
@@ -398,7 +398,7 @@ export function SiteFontsScreen({
   storedPending: boolean;
   unreadableFonts: readonly string[];
 }): React.JSX.Element {
-  const mayChange = useCan("update-site-style");
+  const mayChange = useMayChangeDesign();
   const writer = useFontFaceWriter(storedFaces, storedPending, unreadableFonts);
   const catalogue = useFontCatalogue();
   const studio = useVariablesStudio();

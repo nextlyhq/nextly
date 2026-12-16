@@ -41,6 +41,31 @@ A block placed from a saved section, a duplicate of a block the page already hol
 copy of a page bring their design whole: placing them needs only **Build with approved
 sections and components**.
 
+## In the editor
+
+The page editor reads the same permissions when it opens, and holds what a role may not
+change instead of letting the save refuse it. A held control stays where it is, disabled,
+with a line that says why and who to ask, such as "Your role can change words and images.
+Ask your designer to change the layout."
+
+| Without                            | What the editor holds                                                                                                                               |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Change words, images and links** | A block's Content tab and the settings it puts on its Advanced tab, **Never quote in search results** and the page's search settings              |
+| **Build with approved sections and components** | Adding, moving, duplicating or removing a block, by any way, is refused with the reason                                                  |
+| **Change layout and spacing**      | **Hide on**                                                                                                                                         |
+| **Use custom values**              | Nothing is disabled: a value typed in place of one of the site's named values is refused as it's entered, with the reason, and named values stay  |
+| **Edit the design system**         | The Design panel, read-only with the reason                                                                                                         |
+| **Edit code**                      | The block's HTML id, classes and attributes; custom CSS and page code don't show                                                                    |
+
+Style controls stay usable wherever a role may set some of what they set. Picking one of
+the site's named values, a spacing step included, is changing words and images, so a
+client role can still pick one; a value of its own for spacing or layout is refused as
+it's entered, with the reason. A Style section is disabled only where the role may set
+none of it.
+
+An edit no control covers, such as a key, a paste or a drag, is refused the same way, with
+the reason, before it reaches the page.
+
 ## Publishing
 
 Publishing is not a seventh permission: it is each collection's own **Can publish** level,
