@@ -355,20 +355,23 @@ test("a page's own CSS at the builder's weight overrides a word style; a bare cl
     ].join("\n")
   );
   const heading = page.getByRole("heading", { level: 2 });
+  // Polled on the size as well as the color: the page's CSS draws the red
+  // whatever the design read returns, and the style's own size, which the
+  // CSS leaves alone, shows the published design has arrived.
   await expect
     .poll(
       async () => {
         await page.goto(`/${slug}`);
-        return (await drawn(heading.locator(".nx-w-accent"))).color;
+        return drawn(heading.locator(".nx-w-accent"));
       },
       { timeout: 30_000 }
     )
-    .toBe(CUSTOM_RED_RGB);
-  // The style's own size still applies where the CSS sets none.
-  expect((await drawn(heading.locator(".nx-w-accent"))).ratio).toBe(1.12);
+    .toMatchObject({ ratio: 1.12, color: CUSTOM_RED_RGB });
+  // The lone class loses where the style says something (its size), and
+  // still draws what the style leaves alone (Small print has no color).
   const small = await drawn(heading.locator(".nx-w-small-print"));
   expect(small.ratio).toBe(0.78);
-  expect(small.color).not.toBe(CUSTOM_RED_RGB);
+  expect(small.color).toBe(CUSTOM_RED_RGB);
 });
 
 test("None takes a word style off the selected words", async ({ page }) => {
