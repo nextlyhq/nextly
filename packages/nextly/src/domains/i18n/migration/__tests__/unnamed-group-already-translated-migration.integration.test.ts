@@ -319,6 +319,41 @@ for (const entry of DIALECTS) {
           ]);
         });
       }
+
+      it("brings English's value back to the main row when the field leaves translation", async () => {
+        const main = `dc_docs${tag}`;
+        const companion = `${main}_locales`;
+        const entity: MinimalConfigEntity = {
+          slug: `docs${tag}`,
+          tableName: main,
+          localized: true,
+          fields: FIELDS,
+        };
+        await migrateCreate("collection", entity);
+        await migrate();
+        await insert(main, { id: "'e1'" });
+        await adapter.executeQuery(
+          `INSERT INTO ${q(companion)} (${q("_parent")}, ${q("_locale")}, ${q("headline")}, ${q("subtitle")}) VALUES ('e1', 'en', 'Head', 'Sub'), ('e1', 'es', 'Cabeza', 'Subtítulo')`
+        );
+
+        // The field inside the group with no name is made shared; the collection stays translated.
+        await migrateCreate("collection", {
+          ...entity,
+          fields: [
+            { name: "headline", type: "text" },
+            {
+              type: "group",
+              fields: [{ name: "subtitle", type: "text", localized: false }],
+            },
+          ] as unknown as MinimalConfigEntity["fields"],
+        });
+        await migrate();
+
+        const [row] = await adapter.executeQuery<{ subtitle: unknown }>(
+          `SELECT ${q("subtitle")} AS subtitle FROM ${q(main)} WHERE ${q("id")} = 'e1'`
+        );
+        expect(row?.subtitle).toBe("Sub");
+      });
     }
   );
 }

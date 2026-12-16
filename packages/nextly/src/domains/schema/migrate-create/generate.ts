@@ -3960,7 +3960,9 @@ function fieldsLeavingTranslationIn(
   const previous = previousTranslation(c, kind, previousSnapshot, history);
   if (!previous || previous.columns.size === 0) return [];
   const overlays = new Set(overlayContainersOf(c));
-  return c.fields.flatMap(field => {
+  // The fields a row holds: a translated field inside a group with no name leaves translation as
+  // a top-level one does, and its values come home to the main column it gets.
+  return fieldsStoredOnRow(c.fields).flatMap(field => {
     if (isFieldLocalized(field, true)) return [];
     // A repeater or group translated whole before keeps its column there as its overlay: it keeps
     // one structure in every language now, and the upgrade converts what it holds. It never leaves.
