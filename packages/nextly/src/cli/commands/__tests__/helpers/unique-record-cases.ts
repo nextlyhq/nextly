@@ -416,7 +416,7 @@ export function uniqueRecordCases(
             const files = sqlFiles();
             const now = projectOf(after);
             const checked = await check(now);
-            expect(checked.code, checked.said).toBe(1);
+            expect(checked.code, checked.said).toBe(2);
             expect(checked.said).toContain(`dc_${SLUG}`);
             expect(await startsCheck(now)).toContain(`dc_${SLUG}`);
             // Refused for that or, on per-language storage, by the step before it that would move
