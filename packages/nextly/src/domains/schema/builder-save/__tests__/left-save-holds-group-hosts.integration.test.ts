@@ -53,6 +53,7 @@ describe.each(LEFT_SAVE_SUITES)(
       boot,
       liveColumns,
       rowsNaming,
+      cardStorage,
       versionOf,
       killSave,
       fromAnotherProcess,
@@ -148,7 +149,8 @@ describe.each(LEFT_SAVE_SUITES)(
       t: TestNextly,
       at: (point: string) => boolean
     ): Promise<void> {
-      const schemaVersion = await versionOf(t, "dynamic_components", card);
+      const stored = await cardStorage(t);
+      const schemaVersion = await versionOf(t, stored.registry, card);
       await killSave(t, at, () =>
         dispatchComponents(
           "applyComponentSchemaChanges",
@@ -159,7 +161,7 @@ describe.each(LEFT_SAVE_SUITES)(
             schemaVersion,
             renameResolutions: [
               {
-                tableName: `comp_${card}`,
+                tableName: stored.table,
                 fromColumn: "label",
                 toColumn: "caption",
                 choice: "rename",
@@ -222,17 +224,17 @@ describe.each(LEFT_SAVE_SUITES)(
       async () => {
         const { t, draft, published } = await setUp();
         await killGroupRename(t, afterStatement(renames("label")));
-        expect(
-          await liveColumns(t, `comp_${card}`),
-          `killed at ${killedAt}`
-        ).toContain("caption");
+        const group = (await cardStorage(t)).table;
+        expect(await liveColumns(t, group), `killed at ${killedAt}`).toContain(
+          "caption"
+        );
         const stored = async () => ({
           entries: await t.adapter.executeQuery(
             `SELECT * FROM ${table} ORDER BY slug`
           ),
           single: await t.adapter.executeQuery(`SELECT * FROM single_${hero}`),
           group: await t.adapter.executeQuery(
-            `SELECT * FROM comp_${card} ORDER BY id`
+            `SELECT * FROM ${group} ORDER BY id`
           ),
           draft: await rowsNaming(t, draft),
           published: await rowsNaming(t, published),

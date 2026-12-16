@@ -43,6 +43,7 @@ import type { ServiceContainer } from "../../../../../services";
 import { _resetEnvCache } from "../../../../../shared/lib/env";
 import { namedCollectionLockNames } from "../../../../dynamic-collections/services/dynamic-collection-registry-service";
 import { MIGRATION_LOCK_TABLE } from "../../../../field-groups/migration/session";
+import { resolveFieldGroupRegistryName } from "../../../../field-groups/storage/resolve-storage-names";
 import { splitSqlStatements } from "../../../migrate/split-sql";
 import { parseSqlSections } from "../../../migrate/sql-sections";
 import { withStopPoints } from "../../../migrate/stop-points";
@@ -372,6 +373,23 @@ export function leftSaveSuite({
     return found.sort();
   }
 
+  /**
+   * The registry and the table the field group `card` is kept in on this site, under the names its
+   * storage is on.
+   */
+  async function cardStorage(
+    t: TestNextly
+  ): Promise<{ registry: string; table: string }> {
+    const registry = await resolveFieldGroupRegistryName(t.adapter);
+    const row = await t.adapter.selectOne<{ tableName?: unknown }>(registry, {
+      where: { and: [{ column: "slug", op: "=", value: card }] },
+    });
+    expect(typeof row?.tableName, "the field group is registered").toBe(
+      "string"
+    );
+    return { registry, table: String(row?.tableName) };
+  }
+
   /** The schema version a save of the entity `entity` in `registry` names. */
   async function versionOf(
     t: TestNextly,
@@ -672,6 +690,7 @@ export function leftSaveSuite({
     boot,
     liveColumns,
     rowsNaming,
+    cardStorage,
     versionOf,
     dropHeading,
     renameHeading,

@@ -136,11 +136,36 @@ describe.each(LEFT_SAVE_SUITES)(
     const confirmed = (taken: Taken) => ({
       resolutions: { [taken.column]: { action: "confirm_drop" } },
       confirmedDeletions: [{ field: taken.column, count: 1 }],
+      // Where a text field is added beside the one dropped (`left`), the drop is no rename to it.
+      renameResolutions: [
+        {
+          tableName: `${table}_locales`,
+          fromColumn: taken.column,
+          toColumn: "added",
+          choice: "drop_and_add",
+        },
+      ],
     });
 
     /** The fields each entity keeps beside the one dropped. */
     const kept = (taken: Taken): Field[] =>
       taken === BOX ? [text("heading"), field("note")] : [field("note")];
+
+    /**
+     * Whether a collection's file drops the column in its own transaction, with its registry row,
+     * where the drop is all the translations step would do: PostgreSQL and SQLite. Nothing is then
+     * left for a kill after the file.
+     */
+    const dropsInFile = dialect !== "mysql";
+
+    /**
+     * The fields a killed drop leaves: those kept, and where the file would take the drop with it
+     * (`dropsInFile`), one added, so the translations step has more to do and the drop waits for it.
+     */
+    const left = (entity: Dropped, taken: Taken): Field[] =>
+      dropsInFile && entity.kind === "collection"
+        ? [...kept(taken), text("added")]
+        : kept(taken);
 
     /** The entity the drop is made on, and how it is made. */
     interface Dropped {
@@ -239,7 +264,7 @@ describe.each(LEFT_SAVE_SUITES)(
       await killSave(
         t,
         point => point === at,
-        () => entity.save(t, kept(taken), confirmed(taken))
+        () => entity.save(t, left(entity, taken), confirmed(taken))
       );
       // Before: the column, and the value in it, are still there. The row names the field no more.
       const stored = await storedIn(t, entity, taken.column);
@@ -358,7 +383,7 @@ describe.each(LEFT_SAVE_SUITES)(
 
         // The next save of the entity is refused saying the save was left, never as drift.
         const refused = await saidBy(
-          entity.save(t, [...kept(taken), field("extra")])
+          entity.save(t, [...left(entity, taken), field("extra")])
         );
         expect.soft(refused).toContain("left part-way");
         expect.soft(refused).not.toContain("schema drift");
@@ -381,9 +406,9 @@ describe.each(LEFT_SAVE_SUITES)(
         await settle(t);
         await start();
 
-        await saidBy(entity.save(t, [...kept(taken), field("extra")]));
+        await saidBy(entity.save(t, [...left(entity, taken), field("extra")]));
         await saidBy(
-          entity.save(t, [...kept(taken), taken.field, field("extra")])
+          entity.save(t, [...left(entity, taken), taken.field, field("extra")])
         );
 
         const reads =
@@ -416,6 +441,29 @@ describe.each(LEFT_SAVE_SUITES)(
         await t.adapter.executeQuery(
           `ALTER TABLE ${entity.table}_locales DROP COLUMN ${taken.column}`
         );
+
+        expect((await settle(t)).map(one => one.outcome)).toEqual(["all"]);
+        expect(await recordStands(t)).toBe(false);
+      },
+      300_000
+    );
+
+    // The drop is all the step would do, so the file's transaction took it: a kill after the file
+    // finds the column gone with the registry row's field, and nothing left to settle by hand.
+    it
+      .runIf(dropsInFile)
+      .each(TAKEN.map(taken => [taken.name, taken] as const))(
+      "a collection that drops %s and nothing else is settled whole, its file having dropped the column too",
+      async (_name, taken) => {
+        const entity = entities[0]!;
+        const t = await setUp(entity, taken);
+        await killSave(
+          t,
+          point => point === "companion: before",
+          () => entity.save(t, kept(taken), confirmed(taken))
+        );
+        expect(await storedIn(t, entity, taken.column)).toBe("no such column");
+        expect(await namesField(t, entity, taken.column)).toBe(false);
 
         expect((await settle(t)).map(one => one.outcome)).toEqual(["all"]);
         expect(await recordStands(t)).toBe(false);

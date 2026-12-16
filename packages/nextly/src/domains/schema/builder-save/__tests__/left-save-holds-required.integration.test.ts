@@ -62,21 +62,23 @@ describe.each(LEFT_SAVE_SUITES)(
     /** The statement that runs what the save prepared: the column restated as required. */
     const restates = (statement: string) => /^\s*EXECUTE\b/i.test(statement);
 
-    /** Start the save that makes `note` required, and kill it once its column is. */
-    async function killRequired(t: TestNextly): Promise<void> {
-      const schemaVersion = await versionOf(t);
-      await killSave(t, afterStatement(restates), () =>
-        dispatchCollections(
-          {} as ServiceContainer,
-          "applySchemaChanges",
-          { collectionName: slug },
-          {
-            fields: [field("heading"), { ...field("note"), required: true }],
-            confirmed: true,
-            schemaVersion,
-          }
-        )
+    /** The save that makes `note` required. */
+    async function makeRequired(t: TestNextly): Promise<unknown> {
+      return dispatchCollections(
+        {} as ServiceContainer,
+        "applySchemaChanges",
+        { collectionName: slug },
+        {
+          fields: [field("heading"), { ...field("note"), required: true }],
+          confirmed: true,
+          schemaVersion: await versionOf(t),
+        }
       );
+    }
+
+    /** Start that save, and kill it once its column is. */
+    async function killRequired(t: TestNextly): Promise<void> {
+      await killSave(t, afterStatement(restates), () => makeRequired(t));
     }
 
     /** Whether `note`'s column may be empty, as the database has it. */
@@ -266,39 +268,32 @@ describe.each(LEFT_SAVE_SUITES)(
       600_000
     );
 
+    // A collection with drafts keeps a required field's column one that may be empty, so a save that
+    // makes one required there changes no column: none can stand committed apart from the registry
+    // row, and nothing holds the field. A held draft's publish over a held field is cased where one
+    // is reachable: a rename (`left-save-holds-writes`) and a type change (`left-save-holds-retyped`).
     it.runIf(dialect === "mysql")(
-      "refuses publishing a held draft that sets a field a committed change made required, naming it, with the live entry unchanged",
+      "a collection with drafts has no such stop: making its field required changes no column, and a write that sets it is published",
       async () => {
         const t = await boot({ drafts: true });
-        const created = (await t.nextly.create({
-          collection: slug,
-          data: {
-            title: "Live",
-            slug: "live",
-            heading: "h",
-            note: "live note",
-            status: "published",
-          },
-        } as never)) as { item?: { id?: unknown } };
-        const id = String(created.item?.id);
-        await t.nextly.update({
-          collection: slug,
-          id,
-          data: { note: "held note", _overwrite: true },
-        } as never);
-        await killRequired(t);
-        expect(await noteMayBeEmpty(t), `killed at ${killedAt}`).toBe("NO");
-        const before = await rows(t);
+        await makeRequired(t);
+        expect(await noteMayBeEmpty(t)).toBe("YES");
 
-        const published = { status: "published", _overwrite: true };
-        for (const refused of await fromAnotherProcess([
-          { kind: "update", via: "rest", id, data: published },
-          { kind: "update", via: "api", id, data: published },
-        ])) {
-          expectRefused(refused, "note");
-        }
-        expect(await rows(t), "nothing of either publish is written").toEqual(
-          before
+        const [published] = await fromAnotherProcess([
+          {
+            kind: "write",
+            via: "rest",
+            data: {
+              title: "Live",
+              slug: "live",
+              note: "live note",
+              status: "published",
+            },
+          },
+        ]);
+        expect(published!.ok, JSON.stringify(published)).toBe(true);
+        expect(await rows(t)).toContainEqual(
+          expect.stringContaining('"note":"live note"')
         );
       },
       600_000

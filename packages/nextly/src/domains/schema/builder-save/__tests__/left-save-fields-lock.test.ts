@@ -12,8 +12,17 @@
  * what the guard does with them, on MySQL in development, where it can hold a field.
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
+import { loadDialectTables } from "../../../../database/dialect-tables";
 import { registerEntityRuntimeTables } from "../../../../di/register-runtime-tables";
 import {
   compareBeforeTransaction,
@@ -125,6 +134,10 @@ const create = (data: Record<string, unknown>, inTx = false) =>
 const refused = { code: "BUILDER_SAVE_FIELD_UNSETTLED" };
 
 let made = 0;
+
+// The guard builds a running translations table, which reads the dialect's tables: the adapter
+// stubbed here loads none.
+beforeAll(() => loadDialectTables("mysql"));
 
 beforeEach(() => {
   vi.stubEnv("NODE_ENV", "development");

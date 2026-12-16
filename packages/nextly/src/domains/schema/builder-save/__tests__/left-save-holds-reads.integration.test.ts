@@ -49,6 +49,7 @@ describe.each(LEFT_SAVE_SUITES)(
       boot,
       liveColumns,
       rowsNaming,
+      cardStorage,
       versionOf,
       dropHeading,
       renameHeading,
@@ -317,7 +318,8 @@ describe.each(LEFT_SAVE_SUITES)(
       "refuses every write of a collection that holds a field group a committed rename changed, and the collection's reads, naming the field group",
       async () => {
         const t = await boot({ card: true });
-        const schemaVersion = await versionOf(t, "dynamic_components", card);
+        const stored = await cardStorage(t);
+        const schemaVersion = await versionOf(t, stored.registry, card);
         await killSave(t, afterStatement(renames("label")), () =>
           dispatchComponents(
             "applyComponentSchemaChanges",
@@ -328,7 +330,7 @@ describe.each(LEFT_SAVE_SUITES)(
               schemaVersion,
               renameResolutions: [
                 {
-                  tableName: `comp_${card}`,
+                  tableName: stored.table,
                   fromColumn: "label",
                   toColumn: "caption",
                   choice: "rename",
@@ -339,7 +341,7 @@ describe.each(LEFT_SAVE_SUITES)(
         );
 
         expect(
-          await liveColumns(t, `comp_${card}`),
+          await liveColumns(t, stored.table),
           `killed at ${killedAt}`
         ).toContain("caption");
 
