@@ -1,27 +1,30 @@
 "use client";
 
 /**
- * The admin's Fonts page, at Page Builder → Fonts: the site's Settings,
- * opened on its Fonts tab, so the Fonts menu item and a `/fonts` link land on
- * the one screen that holds the site's fonts.
+ * The admin's Fonts address, `/fonts` under the Page Builder: the site's
+ * Settings, opened on its Fonts tab. It moves there, so a saved `/fonts` link
+ * shows the one screen that holds the site's fonts, with its own name in the
+ * browser tab and its own menu item lit.
  *
  * Registered for those who may change the site's design (`update-site-style`),
- * the permission the Fonts tab is shown by and every font route asks. It is
- * the way into Settings for someone who may change the design but not
- * manage the site, whom the Settings menu item, gated on managing the site,
- * is not listed for.
+ * the permission the Fonts tab is shown by and every font route asks.
  *
  * @module admin/fonts/FontsPage
  */
-import type { JSX } from "react";
+import { useEffect } from "react";
 
-import { PageBuilderSettingsPage } from "../settings/SettingsPage";
+import { SETTINGS_FONTS_HREF } from "../../overview/contract";
 
 /**
- * Page Builder → Fonts.
+ * Moves to Settings, open on Fonts.
  *
- * @returns Settings, open on Fonts
+ * @returns Nothing: Settings draws the screen
  */
-export function FontsPage(): JSX.Element {
-  return <PageBuilderSettingsPage initialTab="fonts" />;
+export function FontsPage(): null {
+  useEffect(() => {
+    // In this entry's place, so Back leaves the screen rather than returning
+    // to an address that only moves forward again.
+    window.history.replaceState(window.history.state, "", SETTINGS_FONTS_HREF);
+  }, []);
+  return null;
 }

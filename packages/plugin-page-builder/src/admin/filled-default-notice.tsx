@@ -15,7 +15,8 @@
  *
  * Mounted by the component's own screens: the builder and the admin's form.
  * "Change in Settings" opens the site's Settings, where the default header
- * and footer are chosen, from either.
+ * and footer are chosen, from either, for those who may choose them there.
+ * Anyone else is told of the fill without it.
  *
  * @module admin/filled-default-notice
  */
@@ -27,7 +28,7 @@ import {
   type DocumentSaveState,
 } from "@nextlyhq/plugin-sdk/admin";
 import { toast } from "@nextlyhq/ui";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import {
   CHANGE_IN_SETTINGS,
@@ -39,22 +40,31 @@ import {
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { SETTINGS_PAGE_HREF } from "../overview/contract";
 
+import { useMayManageSite } from "./may-manage-site";
+
 /** Long enough to read both lines and reach the link. */
 const FILL_NOTICE_MS = 12_000;
 
 /**
  * Say each fill, with the link to the site's Settings, where the default
- * header and footer are changed.
+ * header and footer are changed, for someone who may change them there.
  */
-export function showFillNotices(result: FillNoticesResult): void {
+export function showFillNotices(
+  result: FillNoticesResult,
+  mayManageSite: boolean
+): void {
   for (const fill of result.fills) {
     toast.success(fillHeadline(fill), {
       description: fillDetail(fill),
       duration: FILL_NOTICE_MS,
-      action: {
-        label: CHANGE_IN_SETTINGS,
-        onClick: () => navigateTo(SETTINGS_PAGE_HREF),
-      },
+      ...(mayManageSite
+        ? {
+            action: {
+              label: CHANGE_IN_SETTINGS,
+              onClick: () => navigateTo(SETTINGS_PAGE_HREF),
+            },
+          }
+        : {}),
     });
   }
 }
@@ -80,10 +90,14 @@ async function takeFillNotices(): Promise<FillNoticesResult | undefined> {
  * Ask for, and say, the fills waiting for the author once, right after a
  * component was published from a screen that is not its own: a header
  * published while it is edited in place, from the page it sits on.
+ * `mayManageSite` is asked as the answer comes, so permissions arriving
+ * meanwhile count.
  */
-export async function sayFillNotices(): Promise<void> {
+export async function sayFillNotices(
+  mayManageSite: () => boolean
+): Promise<void> {
   const result = await takeFillNotices();
-  if (result !== undefined) showFillNotices(result);
+  if (result !== undefined) showFillNotices(result, mayManageSite());
 }
 
 /**
@@ -101,12 +115,17 @@ export function useFilledDefaultNotice(documentKind: string): void {
   const live =
     status !== null && status.status === "published" && !status.hasWorkingDraft;
   const stored = storedAtOf(useDocumentActions()?.saveState);
+  // Read as the answer comes, so permissions arriving meanwhile count and
+  // their arrival asks for nothing again.
+  const mayManageSite = useMayManageSite();
+  const mayManageNow = useRef(mayManageSite);
+  mayManageNow.current = mayManageSite;
   useEffect(() => {
     if (!isComponent || !live) return;
     // Said even when this screen has closed by the time the answer comes:
     // the server answers a fill once, so one not said now is never said.
     void takeFillNotices().then(result => {
-      if (result !== undefined) showFillNotices(result);
+      if (result !== undefined) showFillNotices(result, mayManageNow.current);
     });
   }, [isComponent, live, stored]);
 }

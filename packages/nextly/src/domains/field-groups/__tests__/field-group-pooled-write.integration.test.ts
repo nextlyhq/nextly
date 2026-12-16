@@ -10,6 +10,8 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 
+import { NOT_AN_ENTRY_WRITE } from "../../../shared/lib/entry-validation";
+
 import {
   defineCollection,
   defineFieldGroup,
@@ -191,6 +193,7 @@ describe.each(getConfiguredTestDialects())(
           fields: pages.fields as FieldConfig[],
           data: { one: { mark: "a" } },
           access: { overrideAccess: true },
+          write: NOT_AN_ENTRY_WRITE,
         })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     });

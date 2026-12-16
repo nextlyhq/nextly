@@ -140,7 +140,7 @@ test("switching Design tabs leaves the rows' columns where they were", async ({
     }
     // And once the counts are in, which each row says in its name.
     await expect(page.locator(".nx-vars__row").first()).toHaveAccessibleName(
-      /(Used in|Not used|Not counted yet)/,
+      /(Used in|Not used|Still checking)/,
       { timeout: 30_000 }
     );
     const settled = await firstRowColumns(page);

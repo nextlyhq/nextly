@@ -6,7 +6,7 @@ import type { PluginRoute } from "@nextlyhq/plugin-sdk";
 
 import { siteCodeRoutes } from "../site-code/route";
 import { MANAGE_SITE_PERMISSION } from "../site-settings";
-import { mayReadSiteStyle } from "../site-style-route";
+import { mayDrawSiteStyle } from "../site-style-route";
 
 import { componentStoreOf } from "./options";
 import type { Definition } from "./state";
@@ -43,8 +43,9 @@ export function routesForSiteCode(def: Definition): {
           : null;
       },
       // The canvas draws the site's CSS for whoever may read the site style
-      // it draws with: anyone who may edit something the builder opens.
-      mayDrawCss: ctx => mayReadSiteStyle(ctx, componentStoreOf(opts)),
+      // it draws with: anyone who may edit something the builder opens, or
+      // only read it, to see the page view-only as it looks on the site.
+      mayDrawCss: ctx => mayDrawSiteStyle(ctx, componentStoreOf(opts)),
     }),
   };
 }

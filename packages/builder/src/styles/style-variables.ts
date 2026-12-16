@@ -80,15 +80,17 @@ export function tokenForTypedName(
 // the fluid-size maths, which reads lengths too and imports nothing else.
 export { lengthInPx };
 
-/** What a spacing variable is named for: the space between blocks, or inside one. */
-type SpacingUse = "gap" | "padding";
+/** What a spacing value is for: one kind of spacing, or any of them. */
+export type SpacingUse = NonNullable<SiteVariable["purpose"]>;
+
+/** What a spacing value is judged for a field by. */
+type SpacingValue = Pick<SiteVariable, "identity" | "name" | "purpose">;
 
 /**
- * Each use by the words its variables' code names carry: `space.stack` and
- * `space.columns` are gaps, `space.section-y`, `space.gutter` and
- * `space.card` paddings, and a site's own `gap.*` or `*-padding` names say
- * theirs. A name saying neither (a scale step, `space.md`) suits no field
- * above another.
+ * Each use by the words its variables' code names carry, for a value that
+ * doesn't say what it is for: `space.stack` and `space.columns` are gaps,
+ * `space.section-y`, `space.gutter` and `space.card` paddings, and a site's
+ * own `gap.*` or `*-padding` names say theirs.
  */
 const SPACING_USES: readonly (readonly [RegExp, SpacingUse])[] = [
   [/(^|[.-])(gap|stack|columns)($|[.-])/, "gap"],
@@ -98,30 +100,70 @@ const SPACING_USES: readonly (readonly [RegExp, SpacingUse])[] = [
 /** The use a field's property is for, by the property it writes. */
 function fieldUseOf(cssProperty: string): SpacingUse | undefined {
   if (/(^|-)gap$/.test(cssProperty)) return "gap";
+  if (/(^|-)margin(-|$)/.test(cssProperty)) return "margin";
   // A padding wherever the property names one, as the field's offer reads
   // it: a block's own padding written as a custom property is one too.
   return /(^|-)padding(-|$)/.test(cssProperty) ? "padding" : undefined;
 }
 
 /**
- * Whether a spacing variable is named for what this field is for, so it is
- * listed before the rest of the spacing: a gap's values on a gap, a padding's
- * on a padding. A field with no use of its own (a margin) has none suiting it
- * first.
+ * What a spacing value is for: what it says, else what its name does, else
+ * any spacing (a scale step, `space.md`). The one reading every list and
+ * Design's own choice take.
+ */
+export function spacingUseOf(variable: SpacingValue): SpacingUse {
+  if (variable.purpose !== undefined) return variable.purpose;
+  // By its identity too, which a rename leaves alone: a renamed `space.card`
+  // is still the card's padding, unless its new name says another use.
+  for (const spelling of [variable.name, variable.identity]) {
+    const named = SPACING_USES.find(([words]) => words.test(spelling));
+    if (named !== undefined) return named[1];
+  }
+  return "any";
+}
+
+/**
+ * Whether a spacing value fits what this field is for: a gap's values and
+ * those for any on a gap. Every value fits a field with no use of its own
+ * (a width, a Spacer's height).
  */
 export function suitsField(
-  variable: Pick<SiteVariable, "identity" | "name">,
+  variable: SpacingValue,
   cssProperty: string
 ): boolean {
   const use = fieldUseOf(cssProperty);
-  if (use === undefined) return false;
-  // By its identity too, which a rename leaves alone: a renamed
-  // `space.card` is still the card's padding.
-  return SPACING_USES.some(
-    ([words, named]) =>
-      named === use &&
-      (words.test(variable.identity) || words.test(variable.name))
-  );
+  if (use === undefined) return true;
+  const is = spacingUseOf(variable);
+  return is === use || is === "any";
+}
+
+/** The values a field's list shows first, and those it leaves out until asked. */
+interface FieldValues {
+  readonly fitting: readonly SiteVariable[];
+  readonly rest: readonly SiteVariable[];
+}
+
+/**
+ * A field's values as its list offers them: those that fit it, the ones made
+ * for its kind before those for any, and the rest. The value the field holds
+ * now is among the first whatever it is for, so it stays marked in the list.
+ */
+export function valuesForField(
+  offered: readonly SiteVariable[],
+  cssProperty: string,
+  held: string | undefined
+): FieldValues {
+  const use = fieldUseOf(cssProperty);
+  if (use === undefined) return { fitting: offered, rest: [] };
+  const fits = (variable: SiteVariable): boolean =>
+    variable.identity === held || suitsField(variable, cssProperty);
+  const part = (variable: SiteVariable): number =>
+    spacingUseOf(variable) === use ? 0 : 1;
+  return {
+    // A stable sort, so each part keeps the order it was given in.
+    fitting: offered.filter(fits).sort((a, b) => part(a) - part(b)),
+    rest: offered.filter(variable => !fits(variable)),
+  };
 }
 
 /**

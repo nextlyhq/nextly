@@ -47,6 +47,8 @@ interface ContributedViewBase {
   openLabel?: string;
   /** The dialog "+ New" opens, carried only when declared. */
   createDialog?: ComponentPath;
+  /** Carried only when the view opens for readers too. */
+  opensForReaders?: true;
   /** The contributing plugin's name, for the admin's diagnostics. */
   plugin: string;
 }
@@ -111,6 +113,13 @@ function createDialogOf(view: { createDialog?: ComponentPath }): {
     : { createDialog: view.createDialog };
 }
 
+/** `opensForReaders`, carried only when the view opens for readers too. */
+function opensForReadersOf(view: { opensForReaders?: boolean }): {
+  opensForReaders?: true;
+} {
+  return view.opensForReaders === true ? { opensForReaders: true } : {};
+}
+
 /** `opensFirst`, carried only when it asks to open first for a main field. */
 function opensFirstOf(view: object): { opensFirst?: "mainField" } {
   return "opensFirst" in view && view.opensFirst === OPENS_FIRST_MAIN_FIELD
@@ -130,6 +139,7 @@ function viewsOf(plugin: PluginDefinition): ContributedDocumentView[] {
         ...labelOf(documentView),
         ...openLabelOf(documentView),
         ...createDialogOf(documentView),
+        ...opensForReadersOf(documentView),
         plugin: plugin.name,
       }))
   );
@@ -140,6 +150,7 @@ function viewsOf(plugin: PluginDefinition): ContributedDocumentView[] {
     ...labelOf(documentView),
     ...openLabelOf(documentView),
     ...createDialogOf(documentView),
+    ...opensForReadersOf(documentView),
     ...opensFirstOf(documentView),
     plugin: plugin.name,
   }));
@@ -187,6 +198,25 @@ function createDialogReason(view: ContributedDocumentView): string | undefined {
     return `${scopeOf(view)} at "${view.path}" has a createDialog that names no component`;
   }
   return undefined;
+}
+
+/**
+ * Why a declared `opensForReaders` is refused, or `undefined` when it is not.
+ * Read from the declaration through `unknown`, as `opensFirst` is: a value
+ * that is not `true` or `false` (`"yes"`, say) would otherwise be read as
+ * false without a word, and readers would go on opening the form.
+ */
+function opensForReadersReason(
+  declared: object,
+  view: ContributedDocumentView
+): string | undefined {
+  if (!("opensForReaders" in declared)) return undefined;
+  const value: unknown = declared.opensForReaders;
+  if (value === undefined || typeof value === "boolean") return undefined;
+  return (
+    `${scopeOf(view)} at "${view.path}" with \`opensForReaders\` ` +
+    `${JSON.stringify(value)}; it is true or false`
+  );
 }
 
 /** Why one view is refused on its own, or `undefined` when it is not. */
@@ -295,7 +325,8 @@ function assertOwnViews(plugin: PluginDefinition): ContributedDocumentView[] {
     const reason =
       unroutableReason(view) ??
       unownedFieldTypeReason(plugin, view) ??
-      opensFirstReason(declarations[index] ?? {}, view);
+      opensFirstReason(declarations[index] ?? {}, view) ??
+      opensForReadersReason(declarations[index] ?? {}, view);
     if (reason !== undefined) {
       throw documentViewError(plugin.name, reason, { path: view.path });
     }

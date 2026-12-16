@@ -15,11 +15,13 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { foldedLeaf, variablesFor } from "./style-colour";
+import { foldedLeaf, variablesFor, type SiteVariable } from "./style-colour";
 import {
   lengthInPx,
+  spacingUseOf,
   suitsField,
   tokenForTypedName,
+  valuesForField,
   variableValueText,
   variableValueTitle,
   variableSample,
@@ -584,9 +586,15 @@ describe("suitsField", () => {
     ["space.gutter-roomy", "padding-inline-end", true],
     ["space.card", "padding", true],
     ["space.stack", "padding-block-start", false],
-    ["space.md", "gap", false],
-    ["space.md", "padding-block-start", false],
+    // A name that says no use is for any of them.
+    ["space.md", "gap", true],
+    ["space.md", "padding-block-start", true],
+    ["space.md", "margin-block-start", true],
     ["space.card", "margin-block-start", false],
+    ["space.stack", "margin-inline-end", false],
+    // A property that is none of the three takes every value.
+    ["space.card", "height", true],
+    ["space.stack", "width", true],
     ["space.card", "--nx-pb-menu-dropdown-padding", true],
   ] as const)("%s suits %s: %s", (name, css, suits) => {
     expect(suitsField(named(name), css)).toBe(suits);
@@ -596,6 +604,107 @@ describe("suitsField", () => {
     expect(
       suitsField({ identity: "space.card", name: "space.box-inner" }, "padding")
     ).toBe(true);
+  });
+});
+
+describe("what a spacing value is for", () => {
+  const named = (name: string) => ({ identity: name, name });
+
+  it("is what the value says, whatever its name does", () => {
+    expect(spacingUseOf({ ...named("space.card"), purpose: "gap" })).toBe(
+      "gap"
+    );
+    expect(spacingUseOf({ ...named("space.md"), purpose: "margin" })).toBe(
+      "margin"
+    );
+    // "any" is an answer too, not a value that doesn't say.
+    expect(spacingUseOf({ ...named("space.card"), purpose: "any" })).toBe(
+      "any"
+    );
+  });
+
+  it("is read from the name where the value doesn't say, else any", () => {
+    expect(spacingUseOf(named("space.card"))).toBe("padding");
+    expect(spacingUseOf(named("space.columns"))).toBe("gap");
+    expect(spacingUseOf(named("space.md"))).toBe("any");
+  });
+
+  it("follows a new name that says a use over the identity's", () => {
+    expect(spacingUseOf({ identity: "space.card", name: "gap.card" })).toBe(
+      "gap"
+    );
+    expect(spacingUseOf({ identity: "space.card", name: "space.inner" })).toBe(
+      "padding"
+    );
+  });
+
+  it("decides the fields it suits", () => {
+    const card = { ...named("space.card"), purpose: "margin" } as const;
+    expect(suitsField(card, "margin-block-start")).toBe(true);
+    expect(suitsField(card, "padding-block-start")).toBe(false);
+  });
+
+  it("reaches the fields' lists from the site's tokens", () => {
+    const [card] = variablesFor(PADDING_START, {
+      tokens: [
+        {
+          name: "space.card",
+          kind: "dimension",
+          purpose: "gap",
+          values: { light: "24px" },
+        },
+      ],
+    }).filter(variable => variable.name === "space.card");
+    expect(card?.purpose).toBe("gap");
+  });
+});
+
+describe("the values a field's list shows first", () => {
+  const value = (name: string): SiteVariable => ({
+    identity: name,
+    name,
+    label: name,
+    pair: { light: undefined, dark: undefined },
+    kind: "dimension",
+    value: "8px",
+    swatch: undefined,
+  });
+  const OFFERED = [
+    "space.md",
+    "space.card",
+    "space.stack",
+    "space.lg",
+    "space.gutter",
+  ].map(value);
+  const split = (css: string, held?: string) => {
+    const { fitting, rest } = valuesForField(OFFERED, css, held);
+    return [fitting, rest].map(part => part.map(each => each.name));
+  };
+
+  it("are its own kind's, then those for any, and apart from them the rest", () => {
+    expect(split("padding-block-start")).toEqual([
+      ["space.card", "space.gutter", "space.md", "space.lg"],
+      ["space.stack"],
+    ]);
+    expect(split("gap")).toEqual([
+      ["space.stack", "space.md", "space.lg"],
+      ["space.card", "space.gutter"],
+    ]);
+    expect(split("margin-block-start")).toEqual([
+      ["space.md", "space.lg"],
+      ["space.card", "space.stack", "space.gutter"],
+    ]);
+  });
+
+  it("hold the one the field holds now, whatever it is for", () => {
+    expect(split("gap", "space.card")).toEqual([
+      ["space.stack", "space.md", "space.card", "space.lg"],
+      ["space.gutter"],
+    ]);
+  });
+
+  it("are all of them, in their order, for a property that is none of the three", () => {
+    expect(split("height")).toEqual([OFFERED.map(each => each.name), []]);
   });
 });
 

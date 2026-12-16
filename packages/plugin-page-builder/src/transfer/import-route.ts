@@ -70,6 +70,7 @@ import {
   type CompositionRouteSetup,
 } from "../composition-route-kit";
 import { documentVersionOf, withVersionFrom } from "../document-version";
+import { ROLE_RIGHTS } from "../fields/role-rights";
 import { JudgedAndRolledBack, verdictOf } from "../judged-writes";
 import { readingAsUser, type ComponentStore } from "../library-route";
 import {
@@ -496,6 +497,13 @@ async function grantProblems(
       "update",
       slugs.siteStyle,
       "add shared styles and variables to the site style",
+    ],
+    // And the role's design switch, which narrows the site style's update.
+    [
+      plan.classes.create.length > 0 || plan.tokens.create.length > 0,
+      ROLE_RIGHTS.designSystem.action,
+      ROLE_RIGHTS.designSystem.resource,
+      "edit the design system",
     ],
     [
       [...plan.media.values()].some(fate => fate.action === "upload"),

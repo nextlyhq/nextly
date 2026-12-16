@@ -245,6 +245,31 @@ describe.each(getConfiguredTestDialects())(
       expect(await cssRows(t)).toEqual(new Map());
     });
 
+    it("lets someone who may only read pages draw the CSS, and still not save it", async () => {
+      const { t, owner } = await boot();
+      const empty = await sha256Hex("");
+      const saved = await post(owner, ROUTE, {
+        css: "p{color:red}",
+        sha256: empty,
+      });
+      expect(saved.status).toBe(200);
+      const reader = await holding(t, ["read-pages"]);
+
+      // The canvas's read: the CSS alone, as an editor's canvas draws it.
+      expect(
+        await call("GET", reader.cookie, ["site", "css", "drawn"])
+      ).toEqual({ status: 200, body: { css: "p{color:red}" } });
+      // Not the settings read, and not a save.
+      expect((await call("GET", reader.cookie, ROUTE)).status).toBe(403);
+      const before = await cssRows(t);
+      const refused = await post(reader.cookie, ROUTE, {
+        css: "a{}",
+        sha256: await sha256Hex("p{color:red}"),
+      });
+      expect(refused.status).toBe(403);
+      expect(await cssRows(t)).toEqual(before);
+    });
+
     /** A published page at `slug`, as a visitor gets it from the docs' route. */
     async function livePage(
       t: TestNextly,

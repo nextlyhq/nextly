@@ -309,14 +309,28 @@ describe("history on the translation page", () => {
       dialog.getByRole("button", { name: "Restore 1 field" })
     );
 
-    // Closing steps back off the entry opening added, which the form is now
-    // unsaved on.
+    // Beside the document, the panel stays open after a restore, back on its
+    // list, with the restore's notice and Undo at its foot.
+    await waitFor(() => expect(bio()).toHaveValue("Antes"));
+    expect(new URLSearchParams(window.location.search).get("history")).toBe(
+      "1"
+    );
+    // The notice at the panel's foot offers the restore's own Undo.
+    expect(
+      await screen.findByRole("button", { name: "Undo" })
+    ).toBeInTheDocument();
+
+    // Closing it then steps back off the entry opening added, and asks
+    // nothing of the restored text, which stays unsaved in the form.
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Close history" })[0]!
+    );
     await waitFor(() =>
       expect(new URLSearchParams(window.location.search).has("history")).toBe(
         false
       )
     );
-    await waitFor(() => expect(bio()).toHaveValue("Antes"));
+    expect(bio()).toHaveValue("Antes");
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(api.update).not.toHaveBeenCalled();
   });

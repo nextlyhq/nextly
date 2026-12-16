@@ -248,9 +248,9 @@ describe("the gap, where a block's own margin overrides it", () => {
     expect(overridesLine()).toBeNull();
   });
 
-  it("says nothing where the container holds a gap of its own in block flow, which reaches no block", () => {
-    // As a Grid's gap is left once the Box is set back to Stack: the blocks
-    // are still spaced by the default gap, not by the one the field shows.
+  it("says so where the container holds a gap of its own in block flow, which spaces its blocks", () => {
+    // A Stack's own gap is the top margin of each block after the first, as
+    // the default is, so a block's own margin overrides it the same way.
     drawCanvas("block", ["c"]);
     mount(
       pageOf({
@@ -258,7 +258,9 @@ describe("the gap, where a block's own margin overrides it", () => {
       })
     );
     expect(gapRow()).toBeDefined();
-    expect(overridesLine()).toBeNull();
+    expect(overridesLine()).toBe(
+      "Note has its own margin, which overrides this gap."
+    );
   });
 
   it("follows the page: the line goes once the block's margin does", () => {
