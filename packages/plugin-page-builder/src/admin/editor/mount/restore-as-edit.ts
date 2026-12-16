@@ -72,7 +72,13 @@ function canonical(value: unknown): string {
 export function restoreAsEdit(
   editor: Pick<EditorState, "document" | "applyAll">,
   value: unknown,
-  kinds: readonly DocumentKind[] | undefined
+  kinds: readonly DocumentKind[] | undefined,
+  /**
+   * Whether the person's role refuses the restore's change, saying why where
+   * it does: a refused restore is answered as handled, so nothing restores
+   * it another way.
+   */
+  refuse?: (document: BlockDocument, ops: readonly BuilderOp[]) => boolean
 ): boolean {
   if (!hasNodes(value)) return false;
   const next = documentFrom(value, kinds);
@@ -88,6 +94,7 @@ export function restoreAsEdit(
     })),
   ];
   if (ops.length === 0) return true;
+  if (refuse?.(current, ops) === true) return true;
   return editor.applyAll(ops) !== null;
 }
 
@@ -102,9 +109,11 @@ export function restoreAsEdit(
  */
 export function useRestorableEditorState(
   args: UseEditorStateArgs,
-  kinds: readonly DocumentKind[] | undefined
+  kinds: readonly DocumentKind[] | undefined,
+  /** Refuses a restore the person's role may not make (`rights-guard`). */
+  refuse?: (document: BlockDocument, ops: readonly BuilderOp[]) => boolean
 ): EditorState {
   const editor = useEditorState(args);
-  useDocumentRestore(value => restoreAsEdit(editor, value, kinds));
+  useDocumentRestore(value => restoreAsEdit(editor, value, kinds, refuse));
   return editor;
 }

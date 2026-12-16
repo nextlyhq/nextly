@@ -49,13 +49,31 @@ function placedFromLibrary(node: BlockNode): boolean {
   );
 }
 
-/** The blocks of `document` that came from the site's library, as one document. */
-function libraryPlaced(document: BlockDocument): BlockDocument {
-  const nodes: BlockNode[] = [];
+/** Every block id `document` holds. */
+function blockIds(document: BlockDocument): Set<string> {
+  const ids = new Set<string>();
   walkNodes(document.nodes, (node: BlockNode) => {
-    if (placedFromLibrary(node)) nodes.push(node);
+    ids.add(node.id);
   });
-  return { ...document, nodes };
+  return ids;
+}
+
+/**
+ * The blocks the edit places from the site's library, as one document: each
+ * new block that came from it, with what it brought. A block already on the
+ * page vouches for nothing, so a block pasted into a section placed earlier
+ * is judged on its own, as the server judges it against the library.
+ */
+function libraryPlaced(
+  before: BlockDocument,
+  after: BlockDocument
+): BlockDocument {
+  const known = blockIds(before);
+  const nodes: BlockNode[] = [];
+  walkNodes(after.nodes, (node: BlockNode) => {
+    if (!known.has(node.id) && placedFromLibrary(node)) nodes.push(node);
+  });
+  return { ...after, nodes };
 }
 
 /**
@@ -85,7 +103,10 @@ export function refusalForEdit(
   }
   const kinds = pageEditKinds(after, [page], {
     definitions,
-    vouched: [libraryPlaced(after), ...(stored === undefined ? [] : [stored])],
+    vouched: [
+      libraryPlaced(page, after),
+      ...(stored === undefined ? [] : [stored]),
+    ],
   });
   return refusedForRole(allowed, kinds);
 }
@@ -166,5 +187,40 @@ export function useActiveRightsGuard(
     active === page ? undefined : allowed,
     definitions,
     raise
+  );
+}
+
+/**
+ * Whether the person's role refuses a set of ops on `document`, saying why
+ * where it does: the guard's own judgement, for a path that applies to the
+ * page on its own (a recovery point's restore). `undefined` for a role that
+ * may make every kind of change.
+ */
+export function useRightsRefusal(
+  allowed: EditorAllowedEdits,
+  definitions: PageEditDefinitions,
+  raise: (sentence: string) => void,
+  stored?: BlockDocument
+):
+  | ((document: BlockDocument, ops: readonly BuilderOp[]) => boolean)
+  | undefined {
+  return useMemo(
+    () =>
+      allowed === undefined
+        ? undefined
+        : (document, ops) => {
+            const why = refusalForEdit(
+              document,
+              ops,
+              allowed,
+              definitions,
+              undefined,
+              stored
+            );
+            if (why === undefined) return false;
+            raise(why);
+            return true;
+          },
+    [allowed, definitions, raise, stored]
   );
 }

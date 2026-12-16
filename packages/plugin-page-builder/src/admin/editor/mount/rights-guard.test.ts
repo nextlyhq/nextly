@@ -113,6 +113,31 @@ describe("what the guard refuses", () => {
     );
   });
 
+  it("judges a block pasted into a section placed earlier on its own", () => {
+    const section = text("sec", {
+      origin: { from: "pattern", id: "p1" },
+      slots: { children: [] },
+    } as Partial<BlockNode>);
+    const withSection = {
+      ...PAGE,
+      nodes: [...PAGE.nodes, section],
+    } as BlockDocument;
+    // A block with spacing of its own, pasted from another page into the
+    // section placed earlier: the section vouches for nothing it didn't bring.
+    const pasted = text("pasted", {
+      styles: { default: { base: { gap: "inherit" } } },
+    } as Partial<BlockNode>);
+    const op = {
+      kind: "insert",
+      node: pasted,
+      at: { parentId: "sec", slot: "children", index: 0 },
+    } as unknown as BuilderOp;
+    const builds: ReadonlySet<PageEditKind> = new Set(["content", "structure"]);
+    expect(refusalForEdit(withSection, [op], builds, DEFINITIONS)).toBe(
+      ROLE_RIGHT_WORDS.layout
+    );
+  });
+
   it("lets a detached component leave its design, as the server vouches", () => {
     const left = text("d", {
       origin: { from: "component", id: "c1" },

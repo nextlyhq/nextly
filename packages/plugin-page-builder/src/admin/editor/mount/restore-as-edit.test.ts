@@ -15,7 +15,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { useEditorState } from "@nextlyhq/builder/shell";
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { restoreAsEdit } from "./restore-as-edit";
 
@@ -76,6 +76,28 @@ describe("restoreAsEdit", () => {
     expect(ids(result.current.document)).toEqual(["a", "b"]);
     act(() => result.current.redo());
     expect(ids(result.current.document)).toEqual(["c"]);
+  });
+
+  it("answers a restore the person's role refuses as handled, and changes nothing", () => {
+    const { result } = editorOn(page([box("a")]));
+    const before = result.current.document;
+    const refuse = vi.fn(() => true);
+
+    let restored = false;
+    act(() => {
+      restored = restoreAsEdit(
+        result.current,
+        page([box("b")]),
+        ["page"],
+        refuse
+      );
+    });
+
+    // Handled, so no other way restores it, and the page is as it was.
+    expect(restored).toBe(true);
+    expect(refuse).toHaveBeenCalledWith(before, expect.any(Array));
+    expect(ids(result.current.document)).toEqual(["a"]);
+    expect(result.current.undoDepth).toBe(0);
   });
 
   it("declines a recovered page whose settings differ, and changes nothing", () => {

@@ -88,7 +88,11 @@ import { shellPreferenceStore } from "./editor-preference-stores";
 import { useKeptEditor, type KeptEditorMount } from "./kept-editor";
 import { useReadOnlyGuard } from "./read-only-guard";
 import { useRestorableEditorState } from "./restore-as-edit";
-import { useActiveRightsGuard, useRightsGuard } from "./rights-guard";
+import {
+  useActiveRightsGuard,
+  useRightsGuard,
+  useRightsRefusal,
+} from "./rights-guard";
 import { documentFrom, PLUGIN_SOURCE } from "./stored-document";
 import { finishInlineEdit } from "./use-host-commit";
 
@@ -676,7 +680,17 @@ function useEditedState(
   const page = useReadOnlyGuard(
     useRightsGuard(
       usePagelessGuard(
-        useRestorableEditorState({ ...args, keeping: kept.keeping }, kinds),
+        useRestorableEditorState(
+          { ...args, keeping: kept.keeping },
+          kinds,
+          // A recovery point's restore, judged as the guard judges an edit.
+          useRightsRefusal(
+            allowedEdits,
+            BLOCK_DEFINITIONS,
+            pageless.raise,
+            args.stored
+          )
+        ),
         usePagelessRefusal(pageless.sentence, pageless.raise)
       ),
       allowedEdits,
