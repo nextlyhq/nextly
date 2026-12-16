@@ -293,17 +293,31 @@ function itemHref(
 const singleForm = (slug: string) => buildRoute(ROUTES.SINGLE_EDIT, { slug });
 
 /**
- * The item a heading draws first, of the items it draws: its first run of one
- * kind, pinned rows first, as the panel draws each run (`pinnedFirst`).
+ * The item a heading draws first, of the items it draws, passing over one
+ * `skipped` (the Single being left): its runs of one kind in order, pinned
+ * rows first within each, as the panel draws them (`pinnedFirst`).
+ *
+ * The runs are found before anything is passed over, as the panel finds them
+ * from every row it draws: leaving a Single out first would join the runs on
+ * either side of it, and a pin in the later one would jump ahead.
  */
 function firstDrawn(
   items: readonly ContentMenuItem[],
-  isPinned: (item: ContentMenuItem) => boolean
+  isPinned: (item: ContentMenuItem) => boolean,
+  skipped: (item: ContentMenuItem) => boolean
 ): ContentMenuItem | undefined {
-  const kind = items[0]?.kind;
-  const end = items.findIndex(item => item.kind !== kind);
-  const run = end === -1 ? items : items.slice(0, end);
-  return pinnedFirst(run, isPinned)[0];
+  let start = 0;
+  while (start < items.length) {
+    const kind = items[start]?.kind;
+    const after = items.slice(start).findIndex(item => item.kind !== kind);
+    const end = after === -1 ? items.length : start + after;
+    const first = pinnedFirst(items.slice(start, end), isPinned).find(
+      item => !skipped(item)
+    );
+    if (first !== undefined) return first;
+    start = end;
+  }
+  return undefined;
 }
 
 /**
@@ -381,11 +395,14 @@ export function contentLanding({
   }
   const everyday = everydayContentKeys(lists, available);
   for (const group of groups) {
-    const drawn = group.items.filter(item => {
-      const key = contentItemKey(item);
-      return everyday.has(key) && key !== left;
-    });
-    const first = firstDrawn(drawn, isPinned);
+    const drawn = group.items.filter(item =>
+      everyday.has(contentItemKey(item))
+    );
+    const first = firstDrawn(
+      drawn,
+      isPinned,
+      item => contentItemKey(item) === left
+    );
     if (first !== undefined)
       return { kind: "open", href: itemHref(first, singleHref) };
   }

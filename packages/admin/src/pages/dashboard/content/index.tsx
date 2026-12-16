@@ -31,11 +31,15 @@ import { singleLeftFrom } from "@admin/lib/sidebar-landing";
  * Whether the reader may build a collection, so the page offers it: the
  * Schema Builder shows on this site, and the reader holds what a schema change
  * asks, create, update and delete on settings, all of them.
+ *
+ * Only on the site's explicit `true`, as `BuilderGuard` opens the builder:
+ * `undefined` (not answered yet, or the read failed) never says it is on, and
+ * the link would lead to a page that sends the reader back.
  */
 function useMayBuildCollections(): boolean {
   const { hasPermission } = useCurrentUserPermissions();
   const branding = useBranding();
-  return branding.showBuilder !== false && CHANGE_SETTINGS.every(hasPermission);
+  return branding.showBuilder === true && CHANGE_SETTINGS.every(hasPermission);
 }
 
 /** There is nothing here the reader can open, and, to one who may build one, how to start. */

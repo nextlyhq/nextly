@@ -273,6 +273,53 @@ describe("where Content lands for a person leaving a Single by its back link", (
     ).toEqual({ kind: "open", href: "/admin" });
   });
 
+  it("keeps the panel's runs when the Single being left sits between two", () => {
+    // The panel draws Pages, then Homepage, then Posts, each its own run:
+    // Posts' pin lifts it only within its own run, below Pages.
+    const between: ContentMenuGroup[] = [
+      {
+        kind: "group",
+        key: "site",
+        name: "Site",
+        items: [
+          { kind: "collection", slug: "pages" },
+          { kind: "single", slug: "homepage" },
+          { kind: "collection", slug: "posts" },
+        ],
+      },
+    ];
+    const postsPinned = (item: { slug: string }) => item.slug === "posts";
+    // Fails against leaving the Single out before the runs are found: Pages
+    // and Posts would read as one run, and the pin would put Posts first.
+    expect(
+      land(null, {
+        groups: between,
+        isPinned: postsPinned,
+        leaving: "homepage",
+      })
+    ).toEqual({ kind: "open", href: "/admin/collections/pages" });
+    // A run holding only the Single being left is passed over for the next.
+    const homepageAlone: ContentMenuGroup[] = [
+      {
+        kind: "group",
+        key: "site",
+        name: "Site",
+        items: [
+          { kind: "single", slug: "homepage" },
+          { kind: "collection", slug: "pages" },
+          { kind: "collection", slug: "posts" },
+        ],
+      },
+    ];
+    expect(
+      land(null, {
+        groups: homepageAlone,
+        isPinned: postsPinned,
+        leaving: "homepage",
+      })
+    ).toEqual({ kind: "open", href: "/admin/collections/posts" });
+  });
+
   it("still opens a kept list that is not the Single being left", () => {
     expect(land("collection:posts", { leaving: "homepage" })).toEqual({
       kind: "open",

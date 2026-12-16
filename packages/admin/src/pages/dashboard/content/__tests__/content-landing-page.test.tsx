@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   permissions: [] as string[],
   search: {} as Record<string, string | string[] | undefined>,
   asked: [] as unknown[],
+  showBuilder: true as boolean | undefined,
 }));
 const replaceTo = vi.hoisted(() => vi.fn());
 
@@ -36,7 +37,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   }),
 }));
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
-  useBranding: () => ({ showBuilder: true }),
+  useBranding: () => ({ showBuilder: state.showBuilder }),
 }));
 
 import ContentLandingPage from "../index";
@@ -46,6 +47,7 @@ beforeEach(() => {
   state.permissions = [];
   state.search = {};
   state.asked = [];
+  state.showBuilder = true;
 });
 afterEach(() => cleanup());
 
@@ -96,6 +98,29 @@ describe("Content's own address", () => {
         .getByRole("link", { name: /Create a collection/ })
         .getAttribute("href")
     ).toBe("/admin/builder/collections/new");
+  });
+
+  it("offers no collection to build until the site says the builder is on", () => {
+    state.landing = {
+      status: "settled",
+      landing: { kind: "nothing-to-open" },
+    };
+    state.permissions = [...CHANGE_SETTINGS];
+    // Not answered yet, or the read failed: neither says the builder is on,
+    // and the builder's own page would not open, so it is not offered.
+    state.showBuilder = undefined;
+    render(<ContentLandingPage />);
+    expect(screen.getByText("No content you can open")).toBeTruthy();
+    expect(
+      screen.queryByRole("link", { name: /Create a collection/ })
+    ).toBeNull();
+    cleanup();
+    // Turned off by the site: not offered either.
+    state.showBuilder = false;
+    render(<ContentLandingPage />);
+    expect(
+      screen.queryByRole("link", { name: /Create a collection/ })
+    ).toBeNull();
   });
 
   it("says a failed read rather than that there is nothing", () => {
