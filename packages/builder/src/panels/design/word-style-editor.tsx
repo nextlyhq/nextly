@@ -126,7 +126,11 @@ export function WordStyleEditor(
  * sample alone (`wordStylePreviewCss`), the style standing in under the id
  * `sample`, so a site color and a `var()` color look as they will.
  */
-function Sample({ style, tokens }: WordStyleEditorProps): React.JSX.Element {
+function Sample({
+  style,
+  tokens,
+  mode,
+}: WordStyleEditorProps): React.JSX.Element {
   // A class of the sample's own, so its rules reach no other sample.
   const scope = `nx-word-styles__sample-${React.useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const css = wordStylePreviewCss(
@@ -134,7 +138,9 @@ function Sample({ style, tokens }: WordStyleEditorProps): React.JSX.Element {
       ...(tokens ?? { tokens: [] }),
       wordStyles: [{ ...style, id: SAMPLE_ID, name: SAMPLE_NAME }],
     },
-    `.${scope}`
+    `.${scope}`,
+    // The canvas's preview mode, which Design's colors follow.
+    mode
   );
   return (
     <>

@@ -107,14 +107,16 @@ export const WORD_STYLE_DRAWING = {
  * The rules that draw a site's word styles inside `scope`, for a surface
  * away from the canvas, whose sheet is not there (a Rich text's full editor).
  * The site sheet's own rules (`wordStylesCss`), scoped, over the site's
- * variables declared on the scope alone: the light values, and under the
- * admin's dark theme the dark ones, since the page the words are on follows
- * that theme. Every color the sheet keeps is kept here, a `var()` included,
- * and nothing is declared on the admin around it.
+ * variables declared on the scope alone: the light values, then the dark
+ * ones for `mode` "dark" (a surface showing the canvas's preview mode, as
+ * Design does), or, with no `mode`, under the admin's dark theme (a surface
+ * whose page follows that theme). Every color the sheet keeps is kept here,
+ * a `var()` included, and nothing is declared on the admin around it.
  */
 export function wordStylePreviewCss(
   tokens: SiteTokenSet | undefined,
-  scope: string
+  scope: string,
+  mode?: "light" | "dark"
 ): string {
   if (usableWordStyles(tokens?.wordStyles).length === 0) return "";
   const site = resolveSiteTokens(tokens);
@@ -131,9 +133,14 @@ export function wordStylePreviewCss(
       })
       .join(";");
   const dark = declared("dark");
+  // A token without a dark value keeps its light one, as on the page.
+  const darkRules =
+    dark === "" || mode === "light"
+      ? []
+      : [mode === "dark" ? `${scope}{${dark}}` : `.dark ${scope}{${dark}}`];
   return [
     `${scope}{${declared("light")}}`,
-    ...(dark === "" ? [] : [`.dark ${scope}{${dark}}`]),
+    ...darkRules,
     // The sheet's own rules, under the scope in place of a page root.
     ...wordStylesCss(site.wordStyles, prefix, scope)
       .split("\n")

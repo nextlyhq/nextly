@@ -23,12 +23,16 @@ const SITE: SiteTokenSet = {
   ],
 };
 
-function sampleOf(color: unknown): { css: string; words: Element | null } {
+function sampleOf(
+  color: unknown,
+  mode: "light" | "dark" = "light",
+  tokens: SiteTokenSet = SITE
+): { css: string; words: Element | null } {
   const { container } = render(
     <WordStyleEditor
       style={{ name: "Lead", size: 120, color: color as string }}
-      tokens={SITE}
-      mode="light"
+      tokens={tokens}
+      mode={mode}
       readOnly
       onChange={() => undefined}
     />
@@ -49,6 +53,30 @@ describe("a word style's sample", () => {
     expect(css).toMatch(
       /\.nx-w-sample\{color:var\(--site-color-brand\);font-size:1\.2em\}/
     );
+  });
+
+  it("draws the colors of the mode the canvas previews, not the admin's theme", () => {
+    const twoModes: SiteTokenSet = {
+      tokens: [
+        {
+          name: "color.brand",
+          label: "Brand",
+          kind: "color",
+          values: { light: "#0f8f86", dark: "#7fe0d6" },
+        },
+      ],
+    };
+    const dark = sampleOf({ $token: "color.brand" }, "dark", twoModes).css;
+    // The dark value on the sample itself, after the light one, with no
+    // rule waiting on the admin's own dark theme.
+    expect(dark).toContain("--site-color-brand:#7fe0d6");
+    expect(dark.indexOf("--site-color-brand:#7fe0d6")).toBeGreaterThan(
+      dark.indexOf("--site-color-brand:#0f8f86")
+    );
+    expect(dark).not.toMatch(/\.dark /);
+    cleanup();
+    const light = sampleOf({ $token: "color.brand" }, "light", twoModes).css;
+    expect(light).not.toContain("#7fe0d6");
   });
 
   it("draws a site color by its variable, as the page does", () => {
