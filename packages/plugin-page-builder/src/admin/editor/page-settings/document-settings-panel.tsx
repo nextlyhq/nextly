@@ -1,21 +1,27 @@
 "use client";
 
 /**
- * The right panel with nothing selected: the open document's own settings,
- * so clicking off every block never leaves a dead panel, and the panel keeps
- * its width, so the canvas never rescales on a click.
+ * The open document's own settings in the right panel: with nothing
+ * selected, so clicking off every block never leaves a dead panel, and, for a
+ * page, beside a selected block (`page-or-block`). The panel keeps its width,
+ * so the canvas never rescales on a click.
  *
- * Every row edits the entry's own form, as typing in Settings would: the
+ * Every row edits the entry's own form, as typing in its fields would: the
  * page's title in the top bar and the Save button follow at once, and the
  * change is saved with the page's draft. Nothing here is a second copy of a
  * field: the header & footer row is the one picker Settings and the entry
- * page draw, and "All page settings…" opens Settings itself. The search
- * result row is what a plugin that edits SEO draws there (`settings-search`),
- * or, where none does, the builder's own summary.
+ * page draw, and a field the collection marks for the panel is drawn by the
+ * entry form. The rest of a page's fields are in Details, which the last line
+ * names and opens. The search line is what a plugin that edits SEO draws
+ * there (`settings-search`), or, where none does, the builder's own.
+ *
+ * A component, a saved section and a template have no Details: their last row
+ * opens the Settings dialog, which holds the rest of their fields.
  *
  * @module admin/editor/page-settings/document-settings-panel
  */
 import { isInvisibleText, type DocumentKind } from "@nextlyhq/blocks-engine";
+import { EDITOR_WORDS } from "@nextlyhq/builder/shell";
 import {
   useDocumentField,
   useDocumentIdentity,
@@ -49,17 +55,28 @@ import {
   type TitleLimit,
 } from "../shared/title-limit";
 
-import { useSavedAddress, type SettingsAddress } from "./settings-address";
+import { usePagePanel } from "./page-part-focus";
+import { FieldsElsewhere, MarkedFields } from "./panel-fields";
+import { PanelSection } from "./panel-section";
+import { PublishingLine } from "./publishing-line";
+import {
+  beforeSlug,
+  useSavedAddress,
+  type SettingsAddress,
+} from "./settings-address";
 import type { SettingsPlace } from "./settings-place";
 import { SearchPlace } from "./settings-search";
-import { shareTitle } from "./share-preview";
 
-/** Each document's panel heading, and the way to the rest of its settings. */
+/**
+ * Each document's panel heading, and, for one whose other settings are in
+ * the Settings dialog, the way there. A page has none: its other fields are
+ * in Details.
+ */
 export const DOCUMENT_SETTINGS_WORDS: Record<
   DocumentKind,
-  { heading: string; all: string }
+  { heading: string; all?: string }
 > = {
-  page: { heading: "Page settings", all: "All page settings…" },
+  page: { heading: EDITOR_WORDS.pageSettings },
   component: { heading: "Component settings", all: "All component settings…" },
   pattern: {
     heading: "Section settings",
@@ -70,6 +87,14 @@ export const DOCUMENT_SETTINGS_WORDS: Record<
     all: "All template settings…",
   },
 };
+
+/** What a page's rows are called. */
+const PAGE_ROW_WORDS = {
+  url: "Page URL",
+  searchResults: "Search results",
+  /** The search line where no plugin edits SEO. */
+  searchBuilt: "Built from the page's title and URL.",
+} as const;
 
 /** The page fields the panel edits, by their names on every page's form. */
 const TITLE_FIELD = "title";
@@ -82,7 +107,10 @@ export interface DocumentSettingsPanelProps {
   own: ReactNode | null;
   /** The entry's form, which the header & footer picker writes through. */
   control: Control<FieldValues>;
-  /** Opens Settings on its first tab, where the rest of the fields are. */
+  /**
+   * Opens Settings on its first tab, where the rest of the fields of a
+   * document other than a page are.
+   */
   onOpenSettings: () => void;
   /**
    * The page whose saved address the Copy button copies, or null for a
@@ -94,8 +122,14 @@ export interface DocumentSettingsPanelProps {
    * search result; null for a document that offers none.
    */
   place: SettingsPlace | null;
-  /** How much the page reads, in its place after the search result. */
+  /** How much the page reads, in its place after the search line. */
   pageData?: ReactNode;
+  /**
+   * Whether something above the panel already says what it is (the
+   * "Page settings | Block" choice), so the heading is not drawn twice. The
+   * region keeps its name either way.
+   */
+  named?: boolean;
 }
 
 export function DocumentSettingsPanel({
@@ -106,22 +140,32 @@ export function DocumentSettingsPanel({
   address,
   place,
   pageData = null,
+  named = false,
 }: DocumentSettingsPanelProps): JSX.Element {
   const words = DOCUMENT_SETTINGS_WORDS[kind];
   const headingId = useId();
+  const panel = useRef<HTMLElement>(null);
+  usePagePanel(panel, kind === "page");
   const title = useDocumentField(TITLE_FIELD);
   // A Single's title and slug are fixed by its configuration, and its slug
   // is not its address: only an entry of a collection edits them here.
   const fixed = useDocumentIdentity()?.kind !== "collection";
   return (
     <section
-      aria-labelledby={headingId}
+      ref={panel}
+      // Focused where what it was asked to show can't be (`page-part-focus`).
+      tabIndex={-1}
+      {...(named
+        ? { "aria-label": words.heading }
+        : { "aria-labelledby": headingId })}
       className="nx-pb-setting__panel"
       data-document-settings={kind}
     >
-      <h2 id={headingId} className="nx-pb-setting__heading">
-        {words.heading}
-      </h2>
+      {named ? null : (
+        <h2 id={headingId} className="nx-pb-setting__heading">
+          {words.heading}
+        </h2>
+      )}
       {title === null ? null : (
         <TitleRow
           field={title}
@@ -143,24 +187,27 @@ export function DocumentSettingsPanel({
         />
       ) : null}
       {own}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="nx-pb-doc-settings__all"
-        onClick={onOpenSettings}
-      >
-        {words.all}
-      </Button>
+      {words.all === undefined ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="nx-pb-doc-settings__all"
+          onClick={onOpenSettings}
+        >
+          {words.all}
+        </Button>
+      )}
     </section>
   );
 }
 
 /**
- * A page's rows after its title: its address, its header & footer, its
- * search result and its data line. The homepage is reached at `/`: its
- * address and its search result say so, and its own address is the one
- * edited, kept for when another page is the homepage.
+ * A page's rows after its title: its URL, its header & footer, the fields its
+ * collection marks for the panel, its search line, its data line, its
+ * publishing, and where its other fields are. The homepage is reached at `/`:
+ * its URL says so, and its own address is the one edited, kept for when
+ * another page is the homepage.
  */
 function PageRows({
   title,
@@ -182,6 +229,8 @@ function PageRows({
   // reader who may not edit. The picker writes the form directly, so it is
   // told, rather than trusted to ask.
   const held = title !== null && !title.writable;
+  // The field the builder edits, which is the canvas, never a row here.
+  const edited = place?.tabProps.designField;
   return (
     <>
       {home ? <HomeAddressRow address={address} /> : null}
@@ -189,22 +238,23 @@ function PageRows({
         <AddressRow
           field={slug}
           address={address}
-          label={home ? OWN_ADDRESS_LABEL : "Address"}
+          label={home ? OWN_ADDRESS_LABEL : PAGE_ROW_WORDS.url}
         />
       ) : null}
       <PageLayoutPicker control={control} disabled={held} />
-      <SearchPlace
-        place={place}
-        at="panel"
-        plain={
-          <SearchSummary
-            title={titleText(title?.value)}
-            address={address}
-            home={home}
-          />
-        }
-      />
+      <MarkedFields fieldName={edited} />
+      <PanelSection heading={PAGE_ROW_WORDS.searchResults}>
+        <SearchPlace
+          place={place}
+          at="panel"
+          plain={
+            <p className="nx-pb-setting__note">{PAGE_ROW_WORDS.searchBuilt}</p>
+          }
+        />
+      </PanelSection>
       {pageData}
+      <PublishingLine />
+      <FieldsElsewhere fieldName={edited} />
     </>
   );
 }
@@ -316,9 +366,11 @@ function describedByOf(
 }
 
 /**
- * The page's address: its slug, typed into the entry's own field, and the
- * address it is saved at, which Copy copies. A slug changed since the save
- * does not move it until the page is saved, and the line says so.
+ * The page's URL: its slug, typed into the entry's own field, and the
+ * address it is saved at, which Copy copies. What the address has before the
+ * slug is shown before the field, as text: it is not stored with the page,
+ * so it is never typed. A slug changed since the save does not move it until
+ * the page is saved, and the line says so.
  */
 function AddressRow({
   field,
@@ -327,16 +379,27 @@ function AddressRow({
 }: {
   field: DocumentField;
   address: SettingsAddress | null;
-  /** What the slug is named: its address, or the homepage's own address. */
+  /** What the slug is named: the page's URL, or the homepage's own address. */
   label: string;
 }): JSX.Element {
   const id = useId();
   const noteId = `${id}-note`;
+  const beforeId = `${id}-before`;
   const saved = useSavedAddress(address, true).data?.path ?? null;
+  const before = beforeSlug(saved, address?.savedSlug);
+  const describedBy = [
+    before === undefined ? undefined : beforeId,
+    address?.slugChanged === true ? noteId : undefined,
+  ].filter(part => part !== undefined);
   return (
     <div className="nx-inspector__field">
       <Label htmlFor={id}>{label}</Label>
       <div className="nx-pb-doc-settings__address">
+        {before === undefined ? null : (
+          <span id={beforeId} className="nx-pb-doc-settings__before">
+            {before}
+          </span>
+        )}
         <Input
           id={id}
           className="nx-pb-doc-settings__slug"
@@ -345,9 +408,9 @@ function AddressRow({
           spellCheck={false}
           autoCapitalize="none"
           autoCorrect="off"
-          {...(address?.slugChanged === true
-            ? { "aria-describedby": noteId }
-            : {})}
+          aria-describedby={
+            describedBy.length === 0 ? undefined : describedBy.join(" ")
+          }
           onChange={event => field.set(event.target.value)}
           onKeyDown={keepEnterFromThePage}
         />
@@ -376,7 +439,7 @@ function HomeAddressRow({
   return (
     <div className="nx-inspector__field" role="group" aria-labelledby={id}>
       <p id={id} className="nx-inspector__field-name">
-        Address
+        {PAGE_ROW_WORDS.url}
       </p>
       <p className="nx-pb-doc-settings__home-address">
         <span className="nx-pb-setting__mono">/</span>
@@ -420,45 +483,6 @@ function CopyAddress({ path }: { path: string }): JSX.Element {
         className="nx-pb-setting__icon nx-pb-setting__icon--small"
       />
     </Button>
-  );
-}
-
-/**
- * What a search result would show where nothing sets it: the page's title
- * over its address. Only where no plugin edits SEO, so no two summaries of
- * one page can disagree.
- */
-function SearchSummary({
-  title,
-  address,
-  home,
-}: {
-  title: string;
-  address: SettingsAddress | null;
-  /** Whether the page is the homepage, whose result names `/`. */
-  home: boolean;
-}): JSX.Element {
-  const saved = useSavedAddress(address, true).data?.path ?? null;
-  // The homepage's canonical address is the root, which search engines are
-  // given; its own address redirects there.
-  const shown = home ? "/" : saved;
-  return (
-    <section aria-label="Search result" className="nx-inspector__field">
-      <p className="nx-inspector__field-name" aria-hidden="true">
-        Search result
-      </p>
-      <div className="nx-pb-doc-settings__result">
-        {shown === null ? null : (
-          <p className="nx-pb-doc-settings__result-address">{shown}</p>
-        )}
-        <p className="nx-pb-doc-settings__result-title">
-          {shareTitle(undefined, title)}
-        </p>
-      </div>
-      <p className="nx-inspector__note">
-        Built from the page&apos;s title and address.
-      </p>
-    </section>
   );
 }
 

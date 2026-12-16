@@ -38,7 +38,15 @@
  * @module components/entries/EntryForm/DocumentPlaceTabs
  */
 import type { FieldConfig } from "nextly/config";
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from "react";
 import {
   FormProvider,
   useForm,
@@ -62,6 +70,7 @@ import {
 import {
   PlaceTabs,
   type PlaceTabBadge,
+  type PlaceTabEntry,
   type PlaceTabProps,
 } from "@admin/components/shared/target-slot";
 import { usePlaceContentShown } from "@admin/components/shared/target-slot/PlaceTabs";
@@ -438,6 +447,27 @@ function pastVersionPlaceProps(
     : { withheld: false };
 }
 
+/**
+ * Tabs of another place to draw after the edit page's own, in the same strip:
+ * what a document view hands the form's body it shows in place of its own
+ * surface, so the tabs of the view's own place sit beside the form's.
+ */
+export const DocumentPlaceExtraTabs = createContext<
+  readonly PlaceTabEntry[] | undefined
+>(undefined);
+
+/**
+ * A document view's own place's tabs, beside the form's, as `PlaceTabs`
+ * takes them: they edit the live document, so none is drawn over a past
+ * version.
+ */
+function useExtraTabs(viewingPastVersion: boolean): {
+  extraTabs?: readonly PlaceTabEntry[];
+} {
+  const extraTabs = useContext(DocumentPlaceExtraTabs);
+  return extraTabs === undefined || viewingPastVersion ? {} : { extraTabs };
+}
+
 export function DocumentPlaceTabs({
   place,
   form,
@@ -493,6 +523,7 @@ export function DocumentPlaceTabs({
   const t = useT();
   const { openTab, openTabChange } = useDocumentTabAddress();
   const shownTabChange = useContentFieldsCatchUp(form);
+  const extra = useExtraTabs(viewingPastVersion);
   // The counts read the comparison the host resolved — the version's own
   // bar reads it too.
   const versionCounts = usePastVersionTabCounts(
@@ -525,6 +556,7 @@ export function DocumentPlaceTabs({
       // A past version's comparison bar is drawn from inside the content;
       // kept rendered, the content hides itself (`DocumentColumnContent`).
       contentStaysRendered={viewingPastVersion}
+      {...extra}
       {...pastVersionPlaceProps(
         viewingPastVersion,
         versionCounts,

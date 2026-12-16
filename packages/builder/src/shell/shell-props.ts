@@ -206,6 +206,21 @@ export interface BuilderShellProps {
   /** The ancestor breadcrumb, along the bottom bar. */
   breadcrumb?: React.ReactNode;
   /**
+   * A second view of the document, drawn in place of the canvas and the
+   * panels around it while `shown`: the document's own fields, say. The top
+   * bar stays, less the canvas's tools (the host's centre column, the zoom
+   * and the side-panel toggles), and so do its keys; the left bar, both side
+   * panels, the canvas and the bottom bar step aside.
+   *
+   * Neither side is unmounted by a switch. What steps aside is only made
+   * invisible and inert, keeping its size, so the canvas keeps its zoom, its
+   * scroll and its selection and the second view keeps its place. The second
+   * view is drawn from the first time it is shown, and kept after.
+   *
+   * @experimental
+   */
+  details?: { readonly shown: boolean; readonly content: React.ReactNode };
+  /**
    * A card floated over the canvas — the getting-started checklist today.
    *
    * Positioned by the shell rather than passed through `Canvas.overlay`,
@@ -269,5 +284,28 @@ export interface BuilderShellProps {
    * for a case that a new object already solves.
    */
   store?: PreferenceStore;
+  /**
+   * A document the person may look at but not change: the shell leaves out
+   * its editing tools, the left bar with its panels and Settings, the right
+   * panel, and the top bar's buttons and keys that show them, so the canvas
+   * takes the whole width. The top bar, the second view (`details`), the zoom
+   * and the bottom bar stay, so the page can still be looked around. What
+   * the host hands in is the host's to leave editing out of; the shell draws
+   * no tool that would edit. Preferences are left as they were, so the sides
+   * come back as the author left them once they may edit.
+   *
+   * @experimental
+   */
+  readOnly?: boolean;
+  /**
+   * Another way to the document where the shell is given less width than the
+   * editor needs, offered in the notice beside the exit, ahead of it: the
+   * document's own screen, which fits any width, so someone reading it on a
+   * narrow screen can go on reading. Absent, the notice offers the exit
+   * alone. Read only with `onExit`.
+   *
+   * @experimental
+   */
+  narrowAlternative?: { readonly label: string; readonly open: () => void };
   className?: string;
 }

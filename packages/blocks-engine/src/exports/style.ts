@@ -220,6 +220,9 @@ export type { ModeFile, ModesRead } from "../style/dtcg-modes";
 // Whether two tokens say the same thing: one answer for a stored override and
 // for an editor's Reset.
 export { sameJsonValue, sameSiteToken } from "../style/same-token";
+// What a value is for: one check for every reader of stored or imported values.
+export { isTokenPurpose } from "../style/token-purpose";
+export type { TokenPurpose } from "../style/token-purpose";
 // A colour written as a value rather than through a variable, which the
 // inspector marks as not adapted to dark mode.
 export { isRawColour } from "../style/raw-colour";
@@ -536,6 +539,19 @@ export {
   BUILT_IN_BREAKPOINTS,
   inCascadeOrder,
 } from "../style/breakpoint-set";
+
+/**
+ * The width a device is previewed at, a typical screen of its kind inside
+ * the widths it styles. Public because the editor's canvas and the admin's
+ * page preview (on the server) both offer a site's devices at a width, and
+ * must give one device the same one.
+ */
+export {
+  deviceKind,
+  type DeviceKind,
+  TYPICAL_PREVIEW_WIDTHS,
+  typicalPreviewWidth,
+} from "../style/device-preview-width";
 
 /**
  * The value a size made with Fluid… takes, for a site's fluid range. Public

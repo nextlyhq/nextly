@@ -32,7 +32,10 @@ import {
   storesPerLanguage,
 } from "../per-language-storage";
 import { reviewTexts } from "../provenance/container-review";
-import { translationProvenancePresent } from "../provenance/record-provenance";
+import {
+  settleAfterCommit,
+  translationProvenancePresent,
+} from "../provenance/record-provenance";
 import {
   fieldOfPath,
   sourceReaderOf,
@@ -759,6 +762,13 @@ export async function keepCurrent(
       sources,
       now
     );
+    // A translation marked right may be the last of its language out of date: its item is then read.
+    // It changed no value, so nobody is told of it.
+    await settleAfterCommit({
+      document: field.document,
+      locale: field.locale,
+      reviewOnly: true,
+    });
     if (texts !== undefined) {
       await reviewTexts(
         tx,

@@ -676,6 +676,7 @@ export {
   type PluginDeclaration,
   type PluginDefinition,
   type PluginPermission,
+  type PermissionHolding,
   type PluginRole,
   type PluginEmailProvider,
   type PluginEmailTemplate,

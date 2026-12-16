@@ -38,6 +38,8 @@ export const ENTRY_DESIGNS_PARAMS = {
   entry: "entry",
   entries: "entries",
   template: "template",
+  frame: "frame",
+  locale: "locale",
 } as const;
 
 /**
@@ -78,6 +80,29 @@ export interface CollectionTemplate {
   readonly id: string;
   readonly title: string;
   readonly status: TemplateState;
+}
+
+/**
+ * The published design an entry is drawn with on the site, as the page editor
+ * draws it around the entry's own design: its frame.
+ *
+ * @experimental Settles when collection templates ship.
+ */
+export interface EntryFrame {
+  /** The design's id, in the templates collection. */
+  readonly id: string;
+  /** Its name in the admin. */
+  readonly title: string;
+  /** Its PUBLISHED block document, as a visitor's page is drawn with it. */
+  readonly document: unknown;
+  /**
+   * The PUBLISHED definitions of the components it places, nested ones
+   * included, by id: what a visitor's page draws them with, never a working
+   * draft of one.
+   */
+  readonly definitions?: Readonly<Record<string, unknown>>;
+  /** Set where this is the entry's own design, not its collection's. */
+  readonly own?: true;
 }
 
 /** What the read says beside the list. */
@@ -174,6 +199,15 @@ export interface EntryDesignsMeta extends PaginationMeta {
   readonly hasPages: boolean;
   /** The one entry the read was asked about, or null for the collection's list. */
   readonly entry: string | null;
+  /**
+   * Only where the read was asked for it (`frame=1`, with one `entry`): the
+   * published design the site draws that entry with, read as a visitor reads
+   * it, or null where none is published or the caller may not read the
+   * entry. Absent when not asked.
+   *
+   * @experimental Settles when collection templates ship.
+   */
+  readonly frame?: EntryFrame | null;
   /** The templates collection's slug as the site resolved it. */
   readonly templatesCollection: string;
   /** The collection's names, for the words every surface uses. */
@@ -196,6 +230,24 @@ export function entryDesignsPath(collection: string): string {
 /** The read's path for one entry's own design, or none. */
 export function entryDesignPath(collection: string, entry: string): string {
   return `${entryDesignsPath(collection)}&${ENTRY_DESIGNS_PARAMS.entry}=${encodeURIComponent(entry)}`;
+}
+
+/**
+ * The read's path for one entry with its frame (`meta.frame`): the published
+ * design the site draws it with, in `locale` where given, which the page
+ * editor draws around it.
+ *
+ * @experimental Settles when collection templates ship.
+ */
+export function entryFramePath(
+  collection: string,
+  entry: string,
+  locale?: string
+): string {
+  const frame = `${entryDesignPath(collection, entry)}&${ENTRY_DESIGNS_PARAMS.frame}=1`;
+  return locale === undefined
+    ? frame
+    : `${frame}&${ENTRY_DESIGNS_PARAMS.locale}=${encodeURIComponent(locale)}`;
 }
 
 /**

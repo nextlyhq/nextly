@@ -9,6 +9,8 @@
  * refused, so the refusal's "go to this field" finds nothing on screen. The
  * view says how to show one of its fields, and the refusal's message offers
  * "Show me" for each field the view can show, and its usual link otherwise.
+ * Where the view shows the form's own body too, a field the view cannot show
+ * is shown there, which the editor answers itself.
  *
  * @module components/features/entries/EntryForm/field-reveal
  */
@@ -40,19 +42,28 @@ const FieldRevealContext = createContext<FieldRevealRegistry | null>(null);
  * Where a surface below may say how it shows a field, and where the
  * refusal's message asks: the latest function registered is used, read when
  * asked rather than when this renders.
+ *
+ * `fallback` answers for a field the surface cannot show, or while none is
+ * registered: the editor's own way, such as the form's body a document view
+ * shows in place of its surface. Read when asked as well.
  */
 export function FieldRevealScope({
+  fallback,
   children,
 }: {
+  fallback?: FieldReveal | undefined;
   children: ReactNode;
 }): JSX.Element {
   const registered = useRef<FieldReveal | null>(null);
+  const otherwise = useRef(fallback);
+  otherwise.current = fallback;
   const registry = useMemo<FieldRevealRegistry>(
     () => ({
       register: next => {
         registered.current = next;
       },
-      reveal: path => registered.current?.(path) ?? null,
+      reveal: path =>
+        registered.current?.(path) ?? otherwise.current?.(path) ?? null,
     }),
     []
   );

@@ -1338,7 +1338,13 @@ export function addVariable(
 export function labelNewVariable(
   tokens: SiteTokenSet,
   at: number,
-  label: string
+  label: string,
+  /**
+   * What the code name is made from, where that isn't the label: a variable
+   * named from its kind and value says its kind in its prefix already, so
+   * "Radius 12 px" makes `radius.12-px`.
+   */
+  codeWords: string = label
 ): SiteTokenSet {
   const token = tokens.tokens[at];
   if (token === undefined || token.id !== undefined) {
@@ -1346,7 +1352,7 @@ export function labelNewVariable(
   }
   const relabelled = relabelToken(tokens, at, label);
   // The engine's one code-name rule, which an imported name follows too.
-  const slug = codeNameOf(label);
+  const slug = codeNameOf(codeWords);
   if (slug === "") return relabelled;
   const dot = token.name.indexOf(".");
   const prefix = dot === -1 ? token.name : token.name.slice(0, dot);
@@ -1461,7 +1467,8 @@ function withoutId(token: SiteToken): SiteToken {
 /**
  * Words free under `prefix` (and under the line-height prefix too, for a type
  * size), suffixed `-2`, `-3`… when taken. Compared as custom properties, which
- * is the real uniqueness boundary, against names and identities alike.
+ * is the real uniqueness boundary, against names and identities alike. Cut
+ * where the whole name would be longer than one the engine writes.
  */
 function freeWords(
   tokens: SiteTokenSet,
@@ -1474,8 +1481,13 @@ function freeWords(
     !used.has(tokenCustomProperty(`${prefix}.${candidate}`, "")) &&
     (!withLineHeight ||
       !used.has(tokenCustomProperty(`${LINE_HEIGHT_PREFIX}${candidate}`, "")));
-  if (free(words)) return words;
-  for (let n = 2; ; n += 1) {
-    if (free(`${words}-${n}`)) return `${words}-${n}`;
+  const longest = withLineHeight
+    ? Math.max(prefix.length + 1, LINE_HEIGHT_PREFIX.length)
+    : prefix.length + 1;
+  for (let n = 1; ; n += 1) {
+    const tail = n === 1 ? "" : `-${n}`;
+    const room = Math.max(1, MAX_TOKEN_NAME_LENGTH - longest - tail.length);
+    const candidate = `${words.slice(0, room).replace(/-$/, "")}${tail}`;
+    if (free(candidate)) return candidate;
   }
 }

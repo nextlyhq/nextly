@@ -48,6 +48,7 @@ import {
   type LocalizationSource,
   localizationNow,
 } from "../../i18n/localization-source";
+import { settleTranslationsTogether } from "../../i18n/provenance/record-provenance";
 import {
   readInFirstPublishedLanguage,
   readOfEveryLanguage,
@@ -413,7 +414,11 @@ export class SingleEntryService extends BaseService {
       everyLanguageOf(this.localization),
       () =>
         withWriteParts({ shared: movesShared(undefined) }, () =>
-          this.publishAllService.publishAllLocales(slug, options)
+          // Every language it puts live, and each held draft it promotes, is settled in one
+          // pass for the translators once it commits, rather than one pass per language.
+          settleTranslationsTogether(() =>
+            this.publishAllService.publishAllLocales(slug, options)
+          )
         )
     );
     await this.afterWrite(result, options?.disableRevalidate === true);
@@ -493,7 +498,10 @@ export class SingleEntryService extends BaseService {
         if (direction === "publish") {
           return asServiceResult(
             await withRuleLanguage(everyLanguage, () =>
-              this.publishAllService.publishAllLocales(slug, moveOptions)
+              // Settled in one pass for the translators, as a publish of every language is.
+              settleTranslationsTogether(() =>
+                this.publishAllService.publishAllLocales(slug, moveOptions)
+              )
             )
           );
         }

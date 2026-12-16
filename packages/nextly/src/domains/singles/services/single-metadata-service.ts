@@ -3792,7 +3792,7 @@ async function refuseFillsTheirFieldsRefuse(
   // A renamed field keeps its column and its value; only a field new to the table is filled.
   const renamedTo = schemaService.detectFieldRename(oldFields, newFields)?.to
     .name;
-  const { validateEntryData } = await import(
+  const { validateEntryData, NOT_AN_ENTRY_WRITE } = await import(
     "../../../shared/lib/entry-validation"
   );
   const errors: { path: string; code: string; message: string }[] = [];
@@ -3808,6 +3808,9 @@ async function refuseFillsTheirFieldsRefuse(
     if (fill === undefined) continue;
     const issues = await validateEntryData({ [field.name]: fill }, [field], {
       mode: "create",
+      // The value a new field's column is filled with as the schema changes:
+      // the schema's own default, which no one writes.
+      write: NOT_AN_ENTRY_WRITE,
     });
     for (const issue of issues) {
       errors.push({

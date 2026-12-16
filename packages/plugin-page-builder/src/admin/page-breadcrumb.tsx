@@ -2,7 +2,7 @@
 
 /**
  * The breadcrumb of the Page Builder's own admin pages (Fonts, Settings,
- * Connected fields to fix): the admin's own trail, drawn in its top bar as
+ * Missing fields): the admin's own trail, drawn in its top bar as
  * every list and document draws its trail, starting at "Page Builder" and
  * linking to the overview.
  *

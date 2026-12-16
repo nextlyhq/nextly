@@ -41,7 +41,19 @@ export const EDITOR_WORDS = {
   settings: "Settings",
   help: "Help",
   blocks: "Blocks",
+  // The page editor's two views of one page: the page itself, on the canvas,
+  // and its fields; and the switch between them, by its name.
   page: "Page",
+  details: "Details",
+  editorView: "View",
+  // The page's own line among its fields in Details, and the way back to it.
+  pageContent: "Page content and layout",
+  editOnPage: "Edit on page",
+  // What the right panel shows on a page: the page's own settings or the
+  // selected block's; and the choice between them, by its name.
+  pageSettings: "Page settings",
+  block: "Block",
+  panelShows: "Panel shows",
 } as const;
 
 /**
@@ -68,6 +80,8 @@ export const CONVERSION_WORDS = {
   saveAsSection: "Save as section…",
   turnIntoComponent: "Turn into component…",
   detachFromComponent: "Detach from component",
+  // A block's own styles, made a shared style any block can use.
+  saveAsSharedStyle: "Save as shared style…",
 } as const;
 
 /**
@@ -191,6 +205,27 @@ export const STYLE_FOLD_WORDS = {
 } as const;
 
 /**
+ * The block panel's marks for what is set on the block: the filter that
+ * keeps only those values, the way back to every setting while it is on, how
+ * many a section holds ("Spacing · 2 set"), and where a value set elsewhere
+ * comes from ("from Hero style", "from site").
+ */
+export const SET_HERE_WORDS = {
+  /** The filter's name, and the dot beside a value set where it is edited. */
+  setHere: "Set here",
+  /** Offered while the filter is on: turns it off. */
+  showAllSettings: "Show all settings",
+  /** While it is on, where the block holds nothing of its own here. */
+  nothingSetHere: "Nothing set here yet.",
+  /** While it is on, before the devices and states holding values. */
+  alsoSetOn: "Also set on",
+  /** A section heading's count of the values set in it. */
+  sectionCount: (count: number): string => `· ${String(count)} set`,
+  /** A value from elsewhere, by where it comes from. */
+  from: (source: string): string => `from ${source}`,
+} as const;
+
+/**
  * Design's previews of text: the Body row's sample, and what a Default text
  * row that writes nothing says beside the size the canvas measures for it
  * ("16 / 1.5 · site's own"), with its tooltip.
@@ -238,6 +273,63 @@ export const DESIGN_ORDER_WORDS = {
   atBottom: "Already at the bottom",
   spacingSteps: "Spacing steps",
   noSpacingSteps: "No spacing steps yet.",
+} as const;
+
+/**
+ * The form every "+ Add …" of the Design panel opens: what it is titled, what
+ * its button says, the name it suggests, and what it says while it can't add.
+ */
+export const DESIGN_ADD_WORDS = {
+  name: "Name",
+  value: "Value",
+  size: "Size",
+  lineHeight: "Line height",
+  cancel: "Cancel",
+  another: "Add another",
+  added: (name: string): string => `${name} added`,
+  addedTo: (name: string, group: string): string => `${name} added to ${group}`,
+  /** A value the form has none of yet. */
+  noValue: "Type a value first.",
+  /** A field left showing a value that can't be used. */
+  markedValue: "Correct the marked value first.",
+  noFont: "Choose a font first.",
+  chooseFont: "Choose a font",
+  groupNeedsName: "Type a name for the group first.",
+  groupTaken: (name: string): string =>
+    `Another group is already called "${name}".`,
+  forms: {
+    colour: { title: "New color", add: "Add color", example: "Accent" },
+    "type size": {
+      title: "New type size",
+      add: "Add type size",
+      example: "Large",
+    },
+    spacing: { title: "New spacing", add: "Add spacing", example: "Gutter" },
+    radius: { title: "New radius", add: "Add radius", example: "Pill" },
+    shadow: { title: "New shadow", add: "Add shadow", example: "Soft" },
+    dimension: { title: "New size", add: "Add size", example: "Sidebar" },
+    number: { title: "New number", add: "Add number", example: "Columns" },
+    duration: { title: "New duration", add: "Add duration", example: "Quick" },
+    custom: {
+      title: "New custom value",
+      add: "Add custom value",
+      example: "Page grid",
+    },
+    // A font goes by its own family's name, so its form asks for none.
+    fontFamily: { title: "New font", add: "Add font", example: "" },
+    fontWeight: {
+      title: "New font weight",
+      add: "Add font weight",
+      example: "Strong",
+    },
+    group: { title: "New group", add: "Add group", example: "Accent" },
+    "text style": {
+      title: "New text style",
+      add: "Add text style",
+      example: "Intro",
+    },
+  },
+  example: (name: string): string => `For example, ${name}`,
 } as const;
 
 /** Several colours chosen on the Colors tab, and the bar that acts on them. */
@@ -292,6 +384,27 @@ export const CONTRAST_DETAIL_WORDS: Readonly<Record<ContrastLevel, string>> = {
     "Meets AA for large text only (3:1 and up). Body text needs 4.5:1.",
   fail: "Below AA, even for large text, which needs 3:1.",
 };
+
+/**
+ * A new colour's contrast badge: the pair it checked, then a short verdict
+ * per mode. `large` and `low` are cut short to fit the badge, and their
+ * `Rest` is said after them by a screen reader, so both hear the whole words
+ * the table uses.
+ */
+export const CONTRAST_BADGE_WORDS = {
+  contrast: "Contrast",
+  onBackground: "Text on Page background",
+  underText: "Text on this color",
+  light: "Light",
+  dark: "Dark",
+  pass: "AA ✓",
+  large: "Large",
+  largeRest: " text only",
+  low: "Low",
+  lowRest: " contrast",
+  unmeasured: "Can't be measured",
+  close: "Close",
+} as const;
 
 /**
  * The note under a colour written as a value rather than through a variable:
@@ -694,9 +807,9 @@ export function fontRoleNamed(
 
 /**
  * The starter spacing steps and corner sizes a new site starts with: the
- * empty Radius group's one-click add for a site that has none, the import
- * preview's offer to drop them while they are unchanged and unused, and how
- * a corner large enough to round any block reads.
+ * empty Radius group's add for a site that has none, the import preview's
+ * offer to drop them while they are unchanged and unused, and how a corner
+ * large enough to round any block reads.
  */
 export const STARTER_VALUE_WORDS = {
   add: "Add the starter spacing and radius",
@@ -704,6 +817,10 @@ export const STARTER_VALUE_WORDS = {
   removeOnImportNote:
     "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
   startersHeading: "Starter values",
+  // Before they are added: what is left out, and the two ways on.
+  skipped: "Already on this site, left as they are",
+  cancel: "Cancel",
+  addCount: (n: number): string => `Add ${String(n)} value${plural(n)}`,
   pill: "pill",
 } as const;
 
@@ -730,15 +847,12 @@ export const UNIT_MENU_WORDS = {
  * how many saved values fit the field ("◇ 4", the ◇ drawn by its style), and
  * is named for a screen reader by what they are ("Saved spacing: 4"), a
  * name that holds the count it shows; the list ends with the way
- * to where those values are kept ("Manage in Design › Spacing"), and puts the
- * values made for the field first, the rest of their family under "More".
+ * to where those values are kept ("Manage in Design › Spacing").
  */
 export const SAVED_VALUES_WORDS = {
   name: (kind: string, count: number): string =>
     `Saved ${kind}: ${String(count)}`,
   manage: (tab: string): string => `Manage in Design › ${tab}`,
-  suggested: "Suggested",
-  more: "More",
   kinds: {
     spacing: "spacing",
     radius: "corner sizes",
@@ -751,6 +865,19 @@ export const SAVED_VALUES_WORDS = {
     weights: "weights",
     other: "values",
   },
+} as const;
+
+/**
+ * What a saved spacing value is for: the choice in Design › Spacing, and the
+ * end of a padding, margin or gap list, which offers the values for its kind
+ * and then the way to the rest.
+ */
+export const PURPOSE_WORDS = {
+  label: "What it's for",
+  uses: { any: "Any", padding: "Padding", margin: "Margin", gap: "Gap" },
+  showAll: "Show all spacing values…",
+  /** What choosing "Show all spacing values…" does, for a screen reader. */
+  showAllHint: "Adds the other spacing values to this list.",
 } as const;
 
 /**

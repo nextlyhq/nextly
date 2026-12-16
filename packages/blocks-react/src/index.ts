@@ -179,6 +179,7 @@ export type {
   SiteToken,
   SiteTokenSet,
   TokenKind,
+  TokenPurpose,
 } from "@nextlyhq/blocks-engine";
 
 /**

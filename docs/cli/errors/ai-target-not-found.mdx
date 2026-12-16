@@ -1,0 +1,29 @@
+---
+title: AI_TARGET_NOT_FOUND
+description: "The entry or Single an AI task's run names isn't one the site has, or one the run's caller may read, so nothing was read or sent to a model."
+---
+
+## Cause
+
+The entry or Single an AI task's run names isn't one the site has, or one the run's caller may read, so nothing was read or sent to a model.
+
+`@nextlyhq/plugin-ai` reads what a run names only as the run's caller, and only from a collection or Single the site's registry knows, so it can apply what the site never sends. The run was refused before anything was read or sent because one of these held:
+
+- the entry is gone, or the run's caller may not read it (Nextly answers both the same way, as its REST API does);
+- the registry knows no collection or Single by that name;
+- the registry couldn't be read, so what the site holds back couldn't be told.
+
+## Fix
+
+- Check the collection or Single named, and the entry's id.
+- Check that the person, or the API key, the run is for may read it.
+- Run the task again.
+
+## Example
+
+```text
+✗ The AI task "@acme/seo/meta-description" can't run: what this run names in "pages" isn't there, or isn't one its caller may read. Nothing was read or sent to a model.
+  Why:  The AI package reads what a run names only as its caller, and only from a collection or Single the site's registry knows. The entry is gone, the caller may not read it (which Nextly answers the same way, as REST does), or the registry didn't know the name or couldn't be read, so the run doesn't go on as if nothing were held back.
+  Next: Check the collection or Single and the entry's id, and that the person or API key the run is for may read it, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-target-not-found  (AI_TARGET_NOT_FOUND)
+```

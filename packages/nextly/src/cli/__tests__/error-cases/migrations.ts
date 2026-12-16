@@ -78,6 +78,7 @@ import {
   migrationFileEdited,
   migrationSnapshotInvalid,
   migrationSnapshotMissing,
+  migrationsFolderUnreadable,
   resolveModeRequired,
   builderDefinitionIgnored,
   schemaChangeWithoutMigration,
@@ -655,6 +656,11 @@ export const MIGRATION_CASES = {
     }
     throw new Error("expected the snapshot to be refused");
   },
+  MIGRATIONS_FOLDER_UNREADABLE: () =>
+    migrationsFolderUnreadable(
+      MIGRATIONS,
+      `EACCES: permission denied, scandir '${MIGRATIONS}'`
+    ),
   MISSING_MIGRATION: () =>
     snapshotWithoutMigration(
       "20261020_120000_add_posts.snapshot.json",

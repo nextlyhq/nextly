@@ -7,7 +7,7 @@
  *
  * @module @nextlyhq/plugin-page-builder/admin/editor/canvas/editor-canvas-region
  */
-import type { RegionArea } from "@nextlyhq/blocks-engine";
+import { componentUsageIn, type RegionArea } from "@nextlyhq/blocks-engine";
 import { blockNameOf } from "@nextlyhq/builder";
 import {
   AccordionAddQuestion,
@@ -39,8 +39,6 @@ import { canvasNamedQueriesIn } from "../../named-queries-client";
 import type { LibraryReadState } from "../../pattern-library-client";
 import type { EditorView } from "../editor-view";
 import { DoubleHeaderNotice } from "../header-footer/double-header-notice";
-import { EmptyRegionBandsOverlay } from "../header-footer/empty-region-bands";
-import { PAGE_PLACEHOLDER_WORDS } from "../header-footer/set-words";
 import { viewServices } from "../inspector/editor-services";
 import {
   TemplateTextHint,
@@ -51,6 +49,7 @@ import { CanvasFirstAddChoosers } from "./canvas-first-add-choosers";
 import { CanvasFormStates } from "./canvas-form-states";
 import { CanvasImageStates } from "./canvas-image-states";
 import { previewedCanvas } from "./canvas-preview-mode";
+import { EntryFramed } from "./entry-frame";
 import { CanvasLoading, SiteLayoutNote } from "./site-canvas";
 import { findSitePagesIn } from "./site-pages-client";
 import { EditorPageInserters } from "./starter-pages-client";
@@ -162,19 +161,200 @@ function regionEditingProps(view: EditorView): {
   };
 }
 
+/**
+ * The frame the page is drawn in, as both canvases draw it: at the device's
+ * width, zoomed, in the language and the site mode being looked at, inside
+ * the site's own layout where it serves one.
+ */
+function canvasFrameProps(
+  view: EditorView
+): Omit<React.ComponentProps<typeof CanvasFrame>, "overlay" | "children"> {
+  const { canvasRender } = view;
+  // The theme the frame draws the page in, and the tags over it.
+  const previewed = previewedCanvas(view.previewMode, view.preview.previewing);
+  return {
+    width: view.frameWidth,
+    // Any width from a small phone to Desktop, by the handles at the
+    // frame's edges, kept apart from the device every edit goes to.
+    previewWidth: {
+      breakpoints: canvasRender.styleContext.breakpoints,
+      edited: view.editedBreakpoint,
+      deviceWidth: view.deviceWidth,
+      override: view.previewWidth,
+      onChange: view.setPreviewWidth,
+    },
+    zoom: view.zoom,
+    onScale: view.setAppliedScale,
+    title: view.pageTitle,
+    // The language being edited, for a screen reader in the frame, and the
+    // way it is written.
+    lang: view.locale,
+    dir: view.canvasDir,
+    // The site's canvas route, where the site serves one, so the page is
+    // drawn inside the site's own layout and stylesheets.
+    source: view.canvasSource,
+    onSourceFallback: view.onCanvasFallback,
+    // While the site's page is on its way, the same loader the canvas shows
+    // while its style loads, so the canvas is never blank while Layers
+    // already lists the page's blocks.
+    waiting: <CanvasLoading />,
+    // Where the site's own layout draws around the page, for the notice
+    // that visitors may see two headers.
+    onSiteChrome: view.onSiteChrome,
+    // The site mode the author picked, on the frame's document and the frame
+    // element only; nothing picked draws the page's own.
+    theme: previewed.theme,
+    // One row: the variant previewed and the mode picked. Pinned to the
+    // frame's viewport, so it stays in view while the page scrolls rather
+    // than leaving with the page's top.
+    pinned: previewed.tags,
+  };
+}
+
+/**
+ * What both canvases draw of the page: the document, the site's styles, the
+ * selection and the way to change it, the regions of its layout, and the
+ * conditions as the author is looking at them.
+ */
+function drawnCanvasProps(
+  view: EditorView
+): React.ComponentProps<typeof Canvas> {
+  const { editor } = view;
+  return {
+    // The document as the open variant draws it, in a component's view, with
+    // a selected block it hides on this device drawn while selected; the
+    // document itself otherwise.
+    document: view.reveal.document,
+    rootRef: view.canvasRoot,
+    onRoot: view.setCanvasElement,
+    forcedState: view.shownStyleState,
+    siteStyles: siteSheet(view.canvasSiteStyle),
+    selectedId: editor.selectedId,
+    selectedIds: editor.selection.ids,
+    // A block selected on the canvas, or none on its ground, clears a
+    // selected header or footer.
+    onSelect: view.selectedRegion.selectOnCanvas,
+    // The style context and the host policy, derived above so both are one
+    // object with one identity rather than rebuilt per render.
+    render: view.canvasRender,
+    // The regions of the page's layout, drawn around it from the published
+    // set, as a visitor gets them, and the one selected.
+    regions: view.canvasRegions,
+    selectedRegion: view.selectedRegion.selection.area,
+    onSelectRegion: view.selectedRegion.selection.select,
+    // The conditioned blocks visitors never see, because the page can't
+    // check their conditions: badged in red on the canvas.
+    conditionsUnchecked: view.conditionsUnchecked,
+    // While the author applies the conditions for the previewed entry: a
+    // hidden block drawn as its marker, a shown one badged.
+    ...(view.conditionsApplied === undefined
+      ? {}
+      : { conditionsApplied: view.conditionsApplied }),
+    // The page as drawn, the previewed entry's blocks composed in once,
+    // here, with the conditions judged on it.
+    composed: view.composedDocument,
+  };
+}
+
+/**
+ * The marks over the selection: a selected block the page hides on this
+ * device is drawn anyway, and its ring says so; a selected placement's frame
+ * is tagged with the name its Layers row reads.
+ */
+function canvasMarks(view: EditorView): React.JSX.Element {
+  const { editor, canvasRender, componentLibrary } = view;
+  return (
+    <CanvasMarks
+      revealed={view.reveal.ids}
+      device={{
+        breakpoints: canvasRender.styleContext.breakpoints,
+        id: view.editedBreakpoint,
+      }}
+      nameOf={address =>
+        blockNameOf(editor.document, address, componentLibrary.titleOf)
+      }
+      shownLabel={view.conditionsShownLabel}
+    />
+  );
+}
+
+/** Whether the canvas waits: on the site's style, or the first component read. */
+function canvasWaits(view: EditorView): boolean {
+  return (
+    view.siteStylePending ||
+    view.siteStyleError !== null ||
+    view.componentLibrary.state === "pending"
+  );
+}
+
+/** Whether the page drawn places a component, or may: read to its end. */
+function placesComponents(view: EditorView): boolean {
+  const usage = componentUsageIn(view.reveal.document.nodes);
+  return usage.ids.length > 0 || !usage.complete;
+}
+
+/**
+ * The canvas of a page that may only be looked at: drawn in its frame at
+ * each screen size, with a click selecting a block and its marks, and no
+ * control that edits (no toolbar, menu, drag, typing, "+", empty-page start
+ * or header edited in place), nor the repair offer, which is an edit. The
+ * notes that say the canvas may differ from the published page stay.
+ */
+function viewOnlyCanvasRegion(view: EditorView): React.JSX.Element {
+  const { componentLibrary, visitorUnreadable, readMedia, editor } = view;
+  return (
+    <>
+      {/* Only where the page places a component: someone who may only look
+          at a page is often not let read the site's components, and on a
+          page with none the note would warn of nothing. */}
+      {placesComponents(view) ? (
+        <ComponentsUnavailableNote
+          state={componentLibrary.state}
+          retry={componentLibrary.retry}
+        />
+      ) : null}
+      <SiteLayoutNote
+        fallback={view.canvasFallback}
+        onRetry={view.retryCanvas}
+      />
+      {canvasWaits(view) ? (
+        <CanvasGate styleError={view.siteStyleError} />
+      ) : (
+        <CanvasFrame
+          {...canvasFrameProps(view)}
+          overlay={
+            <>
+              {canvasMarks(view)}
+              {/* Why a visitor won't see a bound value, as for an editor:
+                  it is about the page, not an edit of it. */}
+              <VisitorUnreadableBadges
+                marked={visitorUnreadable}
+                readMedia={readMedia}
+                onSelect={editor.select}
+                hidden={false}
+              />
+            </>
+          }
+        >
+          {/* Inside the shared frame the site draws the entry in, as the
+              editing canvas draws it. */}
+          <EntryFramed kind={view.initialDocument.kind}>
+            <Canvas {...drawnCanvasProps(view)} />
+          </EntryFramed>
+        </CanvasFrame>
+      )}
+    </>
+  );
+}
+
 export function editorCanvasRegion(view: EditorView): React.JSX.Element {
+  // A page that may only be looked at draws its own canvas, with no control
+  // that edits it.
+  if (view.readOnly !== undefined) return viewOnlyCanvasRegion(view);
   const {
     componentLibrary,
-    siteStylePending,
     siteStyleError,
     editor,
-    zoom,
-    setAppliedScale,
-    frameWidth,
-    pageTitle,
-    canvasRoot,
-    setCanvasElement,
-    shownStyleState,
     canvasSiteStyle,
     canvasRender,
     drag,
@@ -184,19 +364,13 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
     blocks,
     insertPicker,
     locale,
-    canvasSource,
     canvasFallback,
-    onCanvasFallback,
     retryCanvas,
-    canvasDir,
     siteChrome,
-    onSiteChrome,
     siteHeaderFooter,
     visitorUnreadable,
     readMedia,
   } = view;
-  // The theme the frame draws the page in, and the tags over it.
-  const previewed = previewedCanvas(view.previewMode, view.preview.previewing);
   return (
     <>
       {/*
@@ -249,9 +423,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
         setDrawn={(view.canvasRegions ?? []).length > 0}
         siteHeaderFooter={siteHeaderFooter}
       />
-      {siteStylePending ||
-      siteStyleError !== null ||
-      componentLibrary.state === "pending" ? (
+      {canvasWaits(view) ? (
         <CanvasGate styleError={siteStyleError} />
       ) : (
         /*
@@ -268,41 +440,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
             is the frame's overlay, drawn in this document over the frame.
           */}
           <CanvasFrame
-            width={frameWidth}
-            // Any width from a small phone to Desktop, by the handles at the
-            // frame's edges, kept apart from the device every edit goes to.
-            previewWidth={{
-              breakpoints: canvasRender.styleContext.breakpoints,
-              edited: view.editedBreakpoint,
-              deviceWidth: view.deviceWidth,
-              override: view.previewWidth,
-              onChange: view.setPreviewWidth,
-            }}
-            zoom={zoom}
-            onScale={setAppliedScale}
-            title={pageTitle}
-            // The language being edited, for a screen reader in the frame, and
-            // the way it is written.
-            lang={locale}
-            dir={canvasDir}
-            // The site's canvas route, where the site serves one, so the page
-            // is drawn inside the site's own layout and stylesheets.
-            source={canvasSource}
-            onSourceFallback={onCanvasFallback}
-            // While the site's page is on its way, the same loader the
-            // canvas shows while its style loads, so the canvas is never
-            // blank while Layers already lists the page's blocks.
-            waiting={<CanvasLoading />}
-            // Where the site's own layout draws around the page, for the
-            // notice that visitors may see two headers.
-            onSiteChrome={onSiteChrome}
-            // The site mode the author picked, on the frame's document and
-            // the frame element only; nothing picked draws the page's own.
-            theme={previewed.theme}
-            // One row: the variant previewed and the mode picked. Pinned to
-            // the frame's viewport, so it stays in view while the page
-            // scrolls rather than leaving with the page's top.
-            pinned={previewed.tags}
+            {...canvasFrameProps(view)}
             overlay={
               <>
                 {/* While a header or footer is edited in place, the dim over
@@ -312,13 +450,6 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                 <RegionEditingScrim
                   area={editedArea(view)}
                   onPress={view.editing.pulseDone}
-                />
-                {/* "Use a component", opened from an empty area's band,
-                    anchored where the band's button is. */}
-                <EmptyRegionBandsOverlay
-                  bands={view.emptyRegionBands}
-                  cards={view.regionCards}
-                  requestEdit={view.regionEditing.requestEdit}
                 />
                 {/* An Image with no picture: "Add an image" with Upload,
                     Media library and Link, and a file dropped on it, through
@@ -345,23 +476,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                 <EmbedStates editor={editor} dragging={dragging} />
                 {/* A selected block the page hides on this device is drawn
                     anyway, and its ring says so. */}
-                <CanvasMarks
-                  revealed={view.reveal.ids}
-                  device={{
-                    breakpoints: canvasRender.styleContext.breakpoints,
-                    id: view.editedBreakpoint,
-                  }}
-                  // A selected placement's frame is tagged with the name its
-                  // Layers row reads.
-                  nameOf={address =>
-                    blockNameOf(
-                      editor.document,
-                      address,
-                      componentLibrary.titleOf
-                    )
-                  }
-                  shownLabel={view.conditionsShownLabel}
-                />
+                {canvasMarks(view)}
                 {/* Where the Add panel's highlighted tile would land: a line
                     with the panel's words, or an empty container lit. Not
                     while a block is dragged, whose own drop line says where
@@ -436,8 +551,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                   the cursor in it. An empty page's row of starter pages fills
                   the page from the one picked, as one undo step.
                 */}
-                {/* The empty page's start area and the "+" in each gap; on
-                    a set's screen, none, its placeholder standing there. */}
+                {/* The empty page's start area and the "+" in each gap. */}
                 {pageInserters(view)}
                 {/* A block just added that asks for a choice (Columns: its
                     layout) draws its chooser in place of its body until the
@@ -491,71 +605,37 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
               </>
             }
           >
-            <Canvas
-              // The document as the open variant draws it, in a component's
-              // view, with a selected block it hides on this device drawn
-              // while selected; the document itself otherwise.
-              document={view.reveal.document}
-              rootRef={canvasRoot}
-              onRoot={setCanvasElement}
-              forcedState={shownStyleState}
-              siteStyles={siteSheet(canvasSiteStyle)}
-              selectedId={editor.selectedId}
-              selectedIds={editor.selection.ids}
-              // A block selected on the canvas, or none on its ground, clears
-              // a selected header or footer.
-              onSelect={view.selectedRegion.selectOnCanvas}
-              // A list note's "Choose a field": the list selected and the
-              // author taken to its first sort row.
-              onListSortField={editor.askSortField}
-              // An Entry content note's "Replace with Rich text connected
-              // to …": a Rich text block connected to the field the note
-              // names, in its place.
-              onUseRichText={(id, field) =>
-                replaceWithRichTextBody(editor, id, field)
-              }
-              // The style context and the host policy, derived above so both
-              // are one object with one identity rather than rebuilt per
-              // render.
-              render={canvasRender}
-              dragHandlers={drag.handlers}
-              // The regions of the page's layout, drawn around it from the
-              // published set, as a visitor gets them, and the one selected.
-              regions={view.canvasRegions}
-              // Where the site default shows no header or footer: the band
-              // saying so, with its ways to fill it.
-              emptyRegions={view.emptyRegionBands.bands}
-              selectedRegion={view.selectedRegion.selection.area}
-              onSelectRegion={view.selectedRegion.selection.select}
-              // A double-click on a region, or Enter on it while selected,
-              // edits it in place, for someone who may edit components; and
-              // the region being edited, drawn from its live document with
-              // its blocks addressed, the page around it inert under the dim.
-              {...regionEditingProps(view)}
-              // The conditioned blocks visitors never see, because the page
-              // can't check their conditions: badged in red on the canvas.
-              conditionsUnchecked={view.conditionsUnchecked}
-              // While the author applies the conditions for the previewed
-              // entry: a hidden block drawn as its marker, a shown one badged.
-              {...(view.conditionsApplied === undefined
-                ? {}
-                : { conditionsApplied: view.conditionsApplied })}
-              // The page as drawn, the previewed entry's blocks composed in
-              // once, here, with the conditions judged on it.
-              composed={view.composedDocument}
-              // The same object those handlers came from, forwarded whole.
-              // The canvas draws what the pointer currently means — which
-              // block is in flight, which container is receiving it — and
-              // decides none of it.
-              drag={drag}
-              // The pointer route into typing a block's text. Its keyboard
-              // counterpart is the Enter binding, registered in the same
-              // place so a surface cannot gain one without the other.
-              onDoubleClick={view.preview.onDoubleClick}
-              // On a set's own screen, where any page goes, between its
-              // header and footer.
-              {...placeholderOf(view)}
-            />
+            {/* The shared frame the site draws this entry inside, drawn
+                greyed above and below its design, out of reach. */}
+            <EntryFramed kind={view.initialDocument.kind}>
+              <Canvas
+                {...drawnCanvasProps(view)}
+                // A list note's "Choose a field": the list selected and the
+                // author taken to its first sort row.
+                onListSortField={editor.askSortField}
+                // An Entry content note's "Replace with Rich text connected
+                // to …": a Rich text block connected to the field the note
+                // names, in its place.
+                onUseRichText={(id, field) =>
+                  replaceWithRichTextBody(editor, id, field)
+                }
+                dragHandlers={drag.handlers}
+                // A double-click on a region, or Enter on it while selected,
+                // edits it in place, for someone who may edit components; and
+                // the region being edited, drawn from its live document with
+                // its blocks addressed, the page around it inert under the dim.
+                {...regionEditingProps(view)}
+                // The same object those handlers came from, forwarded whole.
+                // The canvas draws what the pointer currently means — which
+                // block is in flight, which container is receiving it — and
+                // decides none of it.
+                drag={drag}
+                // The pointer route into typing a block's text. Its keyboard
+                // counterpart is the Enter binding, registered in the same
+                // place so a surface cannot gain one without the other.
+                onDoubleClick={view.preview.onDoubleClick}
+              />
+            </EntryFramed>
           </CanvasFrame>
         </BlockContextMenu>
       )}
@@ -565,11 +645,9 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
 
 /**
  * The empty page's start area and the "+" in each gap, which open the
- * in-place picker at their place; none on a set's placeholder, which has no
- * page to add to.
+ * in-place picker at their place.
  */
-function pageInserters(view: EditorView): React.JSX.Element | null {
-  if (editsPlaceholder(view)) return null;
+function pageInserters(view: EditorView): React.JSX.Element {
   const { editor, insertPicker, componentLibrary, dragging, pageTitle } = view;
   return (
     <EditorPageInserters
@@ -603,21 +681,4 @@ function pageInserters(view: EditorView): React.JSX.Element | null {
       }
     />
   );
-}
-
-/** The placeholder a set's screen draws where any page goes, or nothing. */
-function placeholderOf(view: EditorView): { placeholder?: string } {
-  return view.set === undefined ? {} : { placeholder: PAGE_PLACEHOLDER_WORDS };
-}
-
-/**
- * Whether the editor is on a set's placeholder: a set's screen with neither
- * its header nor its footer edited in place. While one is, the document
- * edited is that component, which takes the canvas's add controls as it does
- * edited in place from a page.
- */
-export function editsPlaceholder(
-  view: Pick<EditorView, "set" | "editing">
-): boolean {
-  return view.set !== undefined && view.editing.target.kind === "page";
 }

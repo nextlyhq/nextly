@@ -22,6 +22,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { getPrebuiltHook } from "../../../hooks/prebuilt";
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import { asRowBackedRelationFields } from "../../field-groups/services/field-group-utils";
+import { keepsTranslationsInside } from "../../i18n/shared-structure";
 import { builderColumnIsUnique } from "../field-rules";
 import {
   classifyFieldKind,
@@ -178,6 +179,7 @@ function besideOf(
   target: MoveColumn,
   args: {
     before: readonly FieldDefinition[];
+    localized: boolean;
     mediaUses?: { kind: "collection" | "single"; slug: string };
     filledColumns?: readonly string[];
   }
@@ -206,14 +208,7 @@ function besideOf(
     rowFieldIsRequired(args.before, from.column)
       ? missingValuesStop(target, to, from.column)
       : [];
-  const undo =
-    to.kind === "json"
-      ? emptiedContainers(
-          to,
-          target,
-          !rowFieldIsRequired(args.before, to.column, "group")
-        )
-      : [];
+  const undo = to.kind === "json" ? emptiedOnTheWayBack(to, target, args) : [];
   return {
     up: uses
       ? [mediaUsePathStatement(target.dialect, uses, request.from, request.to)]
@@ -225,6 +220,37 @@ function besideOf(
     stops,
     downStops,
   };
+}
+
+/**
+ * The containers the way in made, removed again on the way back (`emptiedContainers`), where the
+ * group keeps all it holds in them. A group keeping its text for each language has that text on
+ * the language table, read only while the group and each container inside it is an object, so one
+ * with no keys of its own may still hold text, and every container stays. The language table is
+ * not asked which of them do: another file of the same run, or a later save, may have taken the
+ * group's column from it, and a statement naming it would then stop the way back. An entry that
+ * had no group value is left with an empty one, which shows any text a language still keeps for it.
+ *
+ * Asked of the fields as declared, as the language table is built: a group inside one with no
+ * name keeps its text in its own structure.
+ */
+function emptiedOnTheWayBack(
+  to: Extract<StoragePlace, { kind: "json" }>,
+  target: MoveColumn,
+  args: Parameters<typeof besideOf>[3]
+): string[] {
+  const textBeside = args.before.some(
+    field =>
+      // First, as it answers no for a group with no name, which has none to compare.
+      keepsTranslationsInside(field, args.localized) &&
+      toSnakeCase(field.name) === to.column
+  );
+  if (textBeside) return [];
+  return emptiedContainers(
+    to,
+    target,
+    !rowFieldIsRequired(args.before, to.column, "group")
+  );
 }
 
 /**

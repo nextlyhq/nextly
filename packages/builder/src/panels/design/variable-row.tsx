@@ -80,11 +80,11 @@ export interface VariableRowProps {
   /** Adds a copy right below, and opens it. */
   onDuplicate: () => void;
   /**
-   * Just added or copied and never saved, while its editor is open: its
-   * editor's code name follows its name as it is typed. `marked` while a
+   * Just added or copied, while its editor is open. `follows`: a copy never
+   * saved, whose code name follows its name as it is typed. `marked` while a
    * search would hide it, so it shows marked "New" in a narrowed list.
    */
-  fresh?: { readonly marked: boolean } | undefined;
+  fresh?: { readonly marked: boolean; readonly follows: boolean } | undefined;
   /** How widely it is used, where the host reads it. */
   usage: VariableUsageHere | undefined;
   /** Every variable the row stands for, together, once read. */
@@ -198,7 +198,7 @@ export function VariableRow({
           onChange={onChange}
           onRemoved={onRemoved}
           removing={removing}
-          isNew={fresh !== undefined}
+          isNew={fresh?.follows === true}
           usage={usage}
           handOff={handOff}
         />

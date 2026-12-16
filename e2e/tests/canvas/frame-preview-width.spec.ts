@@ -297,7 +297,7 @@ test("a device press, a page switch and a reload each show the device's own widt
   await devices(page)
     .getByRole("radio", { name: /^Tablet/ })
     .click();
-  await expect.poll(() => layoutWidth(page)).toBe(1023);
+  await expect.poll(() => layoutWidth(page)).toBe(820);
   await expect(
     page.getByRole("button", { name: "Reset", exact: true })
   ).toHaveCount(0);

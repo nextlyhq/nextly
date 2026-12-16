@@ -216,6 +216,14 @@ export interface PlaceTabsProps<P extends AdminPlaceId> extends PlaceProps<P> {
    * content comes back on its own, which `openTab` does not say.
    */
   onShownTabChange?: (tab: string | null) => void;
+  /**
+   * Tabs delivered to another place, drawn after this place's own in the same
+   * strip, as {@link usePlaceTabs} gives them: a surface that shows this
+   * page's content inside its own, with tabs of its own place beside it. One
+   * whose id this place already delivers is left out, so a tab is never
+   * drawn twice. Each is shown and kept exactly as this place's own are.
+   */
+  extraTabs?: readonly PlaceTabEntry[];
   children: ReactNode;
 }
 
@@ -515,11 +523,16 @@ export function PlaceTabs<P extends AdminPlaceId>({
   onShownTabChange,
   contentCount,
   contentStaysRendered = false,
+  extraTabs,
   children,
   // What decides the tabs themselves, read as `usePlaceTabs` reads it.
   ...tabsOptions
 }: PlaceTabsProps<P>): ReactNode {
-  const tabs = usePlaceTabs(tabsOptions);
+  const own = usePlaceTabs(tabsOptions);
+  const tabs = withExtraTabs(
+    own,
+    tabsOptions.withheld === true ? undefined : extraTabs
+  );
   const { shown, choose } = useShownTab(
     showableIds(tabs),
     openTab,
@@ -585,6 +598,21 @@ function framed(
   panel: ReactNode
 ): ReactNode {
   return frame === undefined ? panel : frame(panel);
+}
+
+/**
+ * The place's own tabs, then each extra one whose id they do not already
+ * hold: the place's own copy is the one kept. While the page's content is
+ * withheld (a past version on screen), no extra tab is drawn either, as none
+ * of the place's own is.
+ */
+function withExtraTabs(
+  own: readonly PlaceTabEntry[],
+  extra: readonly PlaceTabEntry[] | undefined
+): readonly PlaceTabEntry[] {
+  if (extra === undefined || extra.length === 0) return own;
+  const held = new Set(own.map(tab => tab.id));
+  return [...own, ...extra.filter(tab => !held.has(tab.id))];
 }
 
 /**

@@ -55,6 +55,11 @@ vi.mock("../canvas/canvas-source-check", async importOriginal => ({
 // The Pages panel's templates read, which the bar's count comes from.
 const usePluginRoute = vi.hoisted(() => vi.fn());
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // No history offered here: the editor draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
   usePluginRoute,
   useCurrentUserId: () => "u1",
   useDocumentIdentity: () => ({

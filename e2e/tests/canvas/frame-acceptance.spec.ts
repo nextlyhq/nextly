@@ -115,8 +115,8 @@ const BREAKPOINTS = {
 /** The devices those breakpoints give, at the size the frame lays each out. */
 const DEVICES = [
   { name: /^Desktop/, width: 1280, height: 800 },
-  { name: /^Tablet/, width: 1024, height: 800 },
-  { name: /^Mobile/, width: 640, height: 1024 },
+  { name: /^Tablet/, width: 820, height: 1024 },
+  { name: /^Mobile/, width: 390, height: 844 },
 ] as const;
 
 async function storeBreakpoints(
