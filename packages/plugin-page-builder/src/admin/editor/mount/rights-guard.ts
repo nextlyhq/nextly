@@ -102,14 +102,7 @@ export function refusalForEdit(
   } catch {
     return undefined;
   }
-  const kinds = pageEditKinds(after, [page], {
-    definitions,
-    vouched: [
-      libraryPlaced(page, after),
-      ...(stored === undefined ? [] : [stored]),
-    ],
-  });
-  return refusedForRole(allowed, kinds);
+  return refusalForDocument(page, after, allowed, definitions, stored);
 }
 
 /** `state`, refusing each edit that makes a kind of change the person may not make. */
@@ -196,30 +189,50 @@ export function useActiveRightsGuard(
 }
 
 /**
- * Whether the person's role refuses a set of ops on `document`, saying why
- * where it does: the guard's own judgement, for a path that applies to the
- * page on its own (a recovery point's restore). `undefined` for a role that
- * may make every kind of change.
+ * Why the change from `page` to `next` is refused for the person, or
+ * `undefined` where they may make every kind of change it makes: a whole
+ * document put in the page's place (a recovery point), read as an edit is.
+ */
+export function refusalForDocument(
+  page: BlockDocument,
+  next: BlockDocument,
+  allowed: EditorAllowedEdits,
+  definitions: PageEditDefinitions,
+  stored?: BlockDocument
+): string | undefined {
+  if (allowed === undefined) return undefined;
+  const kinds = pageEditKinds(next, [page], {
+    definitions,
+    vouched: [
+      libraryPlaced(page, next),
+      ...(stored === undefined ? [] : [stored]),
+    ],
+  });
+  return refusedForRole(allowed, kinds);
+}
+
+/**
+ * Whether the person's role refuses putting `next` in the place of
+ * `current`, saying why where it does: the guard's judgement, for a path
+ * that replaces the page on its own (a recovery point's restore).
+ * `undefined` for a role that may make every kind of change.
  */
 export function useRightsRefusal(
   allowed: EditorAllowedEdits,
   definitions: PageEditDefinitions,
   raise: (sentence: string) => void,
   stored?: BlockDocument
-):
-  | ((document: BlockDocument, ops: readonly BuilderOp[]) => boolean)
-  | undefined {
+): ((current: BlockDocument, next: BlockDocument) => boolean) | undefined {
   return useMemo(
     () =>
       allowed === undefined
         ? undefined
-        : (document, ops) => {
-            const why = refusalForEdit(
-              document,
-              ops,
+        : (current, next) => {
+            const why = refusalForDocument(
+              current,
+              next,
               allowed,
               definitions,
-              undefined,
               stored
             );
             if (why === undefined) return false;

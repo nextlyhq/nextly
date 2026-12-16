@@ -74,16 +74,18 @@ export function restoreAsEdit(
   value: unknown,
   kinds: readonly DocumentKind[] | undefined,
   /**
-   * Whether the person's role refuses the restore's change, saying why where
-   * it does: a refused restore is answered as handled, so nothing restores
-   * it another way.
+   * Whether the person's role refuses the change from the page as it stands
+   * to the recovered one, saying why where it does: a refused restore is
+   * answered as handled, so nothing restores it another way, the remount a
+   * recovered page of another envelope falls back to included.
    */
-  refuse?: (document: BlockDocument, ops: readonly BuilderOp[]) => boolean
+  refuse?: (current: BlockDocument, next: BlockDocument) => boolean
 ): boolean {
   if (!hasNodes(value)) return false;
   const next = documentFrom(value, kinds);
   const current = editor.document;
   if (next.kind !== current.kind) return false;
+  if (refuse?.(current, next) === true) return true;
   if (!sameEnvelope(next, current)) return false;
   const ops: BuilderOp[] = [
     ...current.nodes.map(node => ({ kind: "remove" as const, id: node.id })),
@@ -94,7 +96,6 @@ export function restoreAsEdit(
     })),
   ];
   if (ops.length === 0) return true;
-  if (refuse?.(current, ops) === true) return true;
   return editor.applyAll(ops) !== null;
 }
 
@@ -111,7 +112,7 @@ export function useRestorableEditorState(
   args: UseEditorStateArgs,
   kinds: readonly DocumentKind[] | undefined,
   /** Refuses a restore the person's role may not make (`rights-guard`). */
-  refuse?: (document: BlockDocument, ops: readonly BuilderOp[]) => boolean
+  refuse?: (current: BlockDocument, next: BlockDocument) => boolean
 ): EditorState {
   const editor = useEditorState(args);
   useDocumentRestore(value => restoreAsEdit(editor, value, kinds, refuse));

@@ -12,6 +12,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { block, clickBlock, pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
+import { replaceWords } from "./support/rich-field";
 import { createEntry } from "./support/runtime-collection";
 import { fileAccount, test } from "./support/test";
 
@@ -97,7 +98,8 @@ test.describe("a client who may change words and images", () => {
     // The words: the Content tab's field is theirs, and the change saves.
     const text = inspector(page).getByRole("textbox", { name: "Text" });
     await expect(text).toBeEnabled();
-    await text.fill(WORDS);
+    await replaceWords(text, WORDS);
+    await text.press("Tab");
     await expect(await block(page, HEADING)).toContainText(WORDS);
     await pressSave(page);
     await expect(
@@ -105,12 +107,15 @@ test.describe("a client who may change words and images", () => {
     ).toBeVisible({ timeout: 30_000 });
     // Stored: the page read back holds the new words.
     await expect
-      .poll(async () => {
-        const read = await admin.get(
-          `/admin/api/collections/pages/entries/${pageId}?draft=true`
-        );
-        return JSON.stringify(await read.json()).includes(WORDS);
-      })
+      .poll(
+        async () => {
+          const read = await admin.get(
+            `/admin/api/collections/pages/entries/${pageId}?draft=true&status=all`
+          );
+          return JSON.stringify(await read.json()).includes(WORDS);
+        },
+        { timeout: 30_000 }
+      )
       .toBe(true);
 
     // Advanced: Hide on is layout, the HTML id is code.

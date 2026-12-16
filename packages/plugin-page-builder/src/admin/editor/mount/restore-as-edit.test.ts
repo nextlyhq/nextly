@@ -95,9 +95,27 @@ describe("restoreAsEdit", () => {
 
     // Handled, so no other way restores it, and the page is as it was.
     expect(restored).toBe(true);
-    expect(refuse).toHaveBeenCalledWith(before, expect.any(Array));
+    expect(refuse).toHaveBeenCalledWith(before, expect.anything());
     expect(ids(result.current.document)).toEqual(["a"]);
     expect(result.current.undoDepth).toBe(0);
+  });
+
+  it("judges a recovered page of another envelope before the remount it falls back to", () => {
+    const { result } = editorOn(page([box("a")]));
+    const refuse = vi.fn(() => true);
+    let restored = false;
+    act(() => {
+      restored = restoreAsEdit(
+        result.current,
+        page([box("b")], { seo: { title: "Recovered" } } as never),
+        ["page"],
+        refuse
+      );
+    });
+    // Refused: handled, so the remount never restores it either.
+    expect(restored).toBe(true);
+    expect(refuse).toHaveBeenCalledTimes(1);
+    expect(ids(result.current.document)).toEqual(["a"]);
   });
 
   it("declines a recovered page whose settings differ, and changes nothing", () => {
