@@ -37,6 +37,14 @@ const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
   "generate:types": [
     "with --check: 2 the component map is out of step with the config, 1 it could not be checked",
   ],
+  // `endWithFindings`: any finding ends the check with 2; one it could not run ends with 1.
+  "migrate:check": [
+    "2 out of step: a finding in the migrations, their snapshots or the config",
+  ],
+  // The deploy gate's verdict (`outOfStepMigrations`); without --check the listing ends 0.
+  "migrate:status": [
+    "with --check: 2 the database and the migrations folder are out of step, 1 it could not tell (a migration in progress, a lock it cannot read, settings that name two databases)",
+  ],
   // `runCreateAdmin`'s refusals before it connects: a database that is not on this machine, where a
   // site's first administrator is made on its setup page, and for `users create` a role it does
   // not make. Its other refusals end with 1.
