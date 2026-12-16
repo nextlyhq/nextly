@@ -24,7 +24,6 @@ import {
   NAV_SINGLES_PARAMS,
   useSingles,
 } from "@admin/hooks/queries/useSingles";
-import { useContentLanding } from "@admin/hooks/useContentLanding";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useRouter } from "@admin/hooks/useRouter";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
@@ -536,15 +535,6 @@ export function DualSidebar({
           canAccessWebhooks: webhooksReachable,
         });
 
-  // Where a click on Content lands, read as Content's own address reads it, so
-  // the rail's link goes straight there rather than through that address.
-  const contentLandingState = useContentLanding();
-  const contentHref =
-    contentLandingState.status === "settled" &&
-    contentLandingState.landing.kind === "open"
-      ? contentLandingState.landing.href
-      : undefined;
-
   // The panel's title, on a Single's page, names that Single as the one being
   // left: Content may otherwise open that same Single, its reader's last list.
   const contentTitleHref = contentAddressFrom(pathname);
@@ -556,8 +546,7 @@ export function DualSidebar({
       // The panel's own inputs, so a rail item opens what its panel lists.
       standaloneReader,
       settingsHref,
-      capabilities.canManageSettings,
-      contentHref
+      capabilities.canManageSettings
     );
 
   // Resolve collections for the active standalone plugin section, by the same
@@ -598,18 +587,7 @@ export function DualSidebar({
       <KeepSidebarMenu
         settled={rail.settled}
         items={rail.items}
-        // Content's own address, not where this person's Content lands: the
-        // next fresh tab draws the kept menu before the server answers, and a
-        // landing kept then could name a list since removed.
-        hrefOf={item =>
-          resolveItemHrefHelper(
-            item,
-            visibleStandalonePlugins,
-            standaloneReader,
-            settingsHref,
-            capabilities.canManageSettings
-          )
-        }
+        hrefOf={resolveItemHref}
         standalonePlugins={visibleStandalonePlugins}
         parts={contentAvailable}
       />

@@ -219,21 +219,7 @@ describe("resolveItemHref", () => {
     ).toBe("#");
   });
 
-  it("sends the Content item where Content lands, once that is known", () => {
-    const content = makeItem({ id: "content", label: "Content", href: "#" });
-    expect(
-      resolveItemHref(
-        content,
-        [],
-        NO_READER,
-        undefined,
-        false,
-        "/admin/collections/posts"
-      )
-    ).toBe("/admin/collections/posts");
-  });
-
-  it("sends the Content item to Content's own address until its landing is known", () => {
+  it("sends the Content item to Content's own address, which forwards where Content lands", () => {
     const content = makeItem({ id: "content", label: "Content", href: "#" });
     expect(resolveItemHref(content, [], NO_READER)).toBe("/admin/content");
   });

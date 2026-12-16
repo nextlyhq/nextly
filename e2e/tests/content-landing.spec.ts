@@ -86,6 +86,21 @@ test("Content opens the list last opened from its panel, and so do its three old
   await railLink(page, "Content").click();
   await page.waitForURL(url => url.pathname === kept);
 
+  // The rail links to Content's own address, which forwards in place of
+  // itself: one Back returns to Settings, not to the address in between.
+  await page.goBack();
+  await page.waitForURL(/\/admin\/settings/);
+  await page.goForward();
+  await page.waitForURL(url => url.pathname === kept);
+  await waitForShellAnswers(page);
+
+  // On the kept list, Content again: one history entry, ending on that list.
+  const before = await page.evaluate(() => history.length);
+  await railLink(page, "Content").click();
+  await expect
+    .poll(() => page.evaluate(() => [history.length, location.pathname]))
+    .toEqual([before + 1, kept]);
+
   // A fresh page reads the kept list from the server, and each old address
   // leads to it, in place of itself so Back skips the bounce.
   for (const address of OLD_ADDRESSES) {

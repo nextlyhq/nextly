@@ -342,8 +342,8 @@ function firstDrawn(
  *
  * "May still read" is asked of the lists the panel reads, so a removed grant
  * or a deleted type falls back at once; a collection removed from code is
- * still readable there, and opens. Pure, so the rail's link and the old
- * addresses ask the same question of the same answers.
+ * still readable there, and opens. Pure, so where Content lands is one
+ * question with one answer, whichever address led to it.
  */
 export function contentLanding({
   lastList,

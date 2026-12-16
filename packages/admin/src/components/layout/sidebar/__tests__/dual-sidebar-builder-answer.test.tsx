@@ -61,11 +61,6 @@ vi.mock("@admin/components/ui/link", () => ({
   ),
 }));
 vi.mock("../SubSidebarPanel", () => ({ SubSidebarPanel: () => null }));
-// Where a click on Content lands is its own question (`useContentLanding.test`): here it is
-// still being answered, so the Content entry keeps Content's own address.
-vi.mock("@admin/hooks/useContentLanding", () => ({
-  useContentLanding: () => ({ status: "pending" }),
-}));
 // The rail's foot (Inbox and account menu) has its own tests; these read the
 // rail's entries.
 vi.mock("../RailAccount", () => ({ RailAccount: () => null }));

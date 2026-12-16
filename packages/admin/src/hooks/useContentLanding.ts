@@ -3,8 +3,9 @@
  * it rests on is in: the Content menu's headings, every collection and Single
  * they may read, the server's answer about what they may do, their kept
  * preferences and whether reviews can wait for them. `contentLanding` decides;
- * this only gathers its answers, so the rail's link and the old addresses ask
- * the same question of the same answers.
+ * this only gathers its answers. Read by Content's own page, which the rail's
+ * link and the old addresses all lead to: the rail is on every page and asks
+ * none of these reads itself.
  *
  * The kept last list is read only from an answer the server gave for this
  * session. Before that answer, the page draws from the copy this browser kept
