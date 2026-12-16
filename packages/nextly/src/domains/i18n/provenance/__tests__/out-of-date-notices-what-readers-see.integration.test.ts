@@ -2,8 +2,8 @@
  * A change tells its translators exactly when readers are served it, on every dialect, as the read
  * path itself decides: a draft a due release reveals is served, and neither a published document
  * a due release withdraws nor a language the site has removed is. A release that comes due tells
- * nobody by itself: its translators hear of it at the next save, or once the release's run
- * publishes it.
+ * nobody by itself: its translators hear of a change at the next save that changes or publishes
+ * that change's language, or once the release's run publishes it.
  * Where that question cannot be answered, the change still commits as written, nobody is told,
  * and the failure is logged.
  *

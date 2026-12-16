@@ -11,9 +11,11 @@
  * A changed language counts only where readers are served it once the write commits, as the read
  * path decides (`readPartIsLive`): the document's state, a due release's decision, and a
  * language's own state where it keeps one. Telling happens at a write and nowhere else: a release
- * that comes due reveals a draft to readers but tells nobody by itself. Its translators hear of it
- * at the next save of the document, or when the release's run writes the published status, which
- * settles as any publish does.
+ * that comes due reveals a draft to readers but tells nobody by itself. Its translators hear of a
+ * change at the next save that changes or publishes that change's language (a settlement judges
+ * only the languages its own write changed or put live, so a save of another language does not
+ * tell of it), or when the release's run writes the published status, which settles as any
+ * publish does.
  *
  * Done once the change has committed (`afterCommit`), on the pool: a change rolled back tells
  * nobody, and the access questions asked here never wait behind the write's own transaction. A
