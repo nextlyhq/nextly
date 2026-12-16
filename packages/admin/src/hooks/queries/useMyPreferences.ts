@@ -1,8 +1,9 @@
 /**
  * What the admin remembers for the signed-in person wherever they sign in:
- * the Content panel's folds, the list they last opened from it, and whether
- * editors show the panel. Read from and written to the server
- * (`/me/preferences`), so a second device draws the admin as they left it.
+ * the Content panel's folds, the list they last opened from it, whether
+ * editors show the panel, and whether Media draws its grid or its list. Read
+ * from and written to the server (`/me/preferences`), so a second device
+ * draws the admin as they left it.
  *
  * The read is one of the startup request's paths, so a fresh tab has it with
  * the person and the menu, before the panel draws. A change is drawn at once
@@ -35,12 +36,19 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useSyncExternalStore } from "react";
 
+import {
+  type AuthSession,
+  authSessionKey,
+} from "@admin/hooks/queries/useAuthSession";
 import { protectedApi } from "@admin/lib/api/protectedApi";
+import { peekStartupAnswer } from "@admin/lib/api/startup-request";
+import { sessionOfBody, signedInEmail } from "@admin/lib/auth/session";
 import {
   deviceMemorySession,
   keepPersonalPreference,
   onDeviceMemoryChange,
   recallPersonalPreference,
+  sessionsEnded,
 } from "@admin/lib/device-memory/device-memory";
 
 import type * as Sending from "./my-preferences-sending";
@@ -65,6 +73,8 @@ export interface MyPreferences {
   contentLastList: string | null;
   /** Whether entry and Single editors show the Content panel. */
   editorPanel: "open" | "folded";
+  /** Whether Media draws its items as a grid or as a list. */
+  mediaView: "grid" | "list";
 }
 
 /** A change to some of them; each fold names whether it now differs. */
@@ -72,6 +82,7 @@ export interface MyPreferencesChange {
   contentFolds?: Record<string, boolean>;
   contentLastList?: string;
   editorPanel?: "open" | "folded";
+  mediaView?: "grid" | "list";
 }
 
 /** The preferences after `change`, as the server applies it. */
@@ -96,6 +107,7 @@ export function applyPreferencesChange(
     next.contentLastList = change.contentLastList;
   }
   if (change.editorPanel !== undefined) next.editorPanel = change.editorPanel;
+  if (change.mediaView !== undefined) next.mediaView = change.mediaView;
   return next;
 }
 
@@ -104,6 +116,7 @@ export const DEFAULT_PREFERENCES: MyPreferences = {
   contentFolds: [],
   contentLastList: null,
   editorPanel: "open",
+  mediaView: "grid",
 };
 
 /**
@@ -120,6 +133,14 @@ export function preferencesAnsweredOnDevice(): MyPreferences | undefined {
     // A value written by something else, or corrupted: none kept.
     return undefined;
   }
+  return preferencesFrom(parsed);
+}
+
+/**
+ * The preferences an answer of the server's holds, read field by field: each
+ * that reads right, the rest at their defaults; none where it is no object.
+ */
+function preferencesFrom(parsed: unknown): MyPreferences | undefined {
   if (typeof parsed !== "object" || parsed === null) return undefined;
   const kept = parsed as Record<string, unknown>;
   return {
@@ -131,7 +152,40 @@ export function preferencesAnsweredOnDevice(): MyPreferences | undefined {
     contentLastList:
       typeof kept.contentLastList === "string" ? kept.contentLastList : null,
     editorPanel: kept.editorPanel === "folded" ? "folded" : "open",
+    mediaView: kept.mediaView === "list" ? "list" : "grid",
   };
+}
+
+/**
+ * The person's preferences as the startup request answered them, read where
+ * it already has, without waiting or taking them (`peekStartupAnswer`): for a
+ * screen's first render, made as the session is confirmed from that same
+ * answer, which can then draw them rather than wait a turn for its own read
+ * (which still takes them, as before).
+ *
+ * Only while the startup request's session is the person this page has
+ * confirmed: its session names the same signed-in email. After a sign-out, or
+ * another person signing in on the same page, it answers none, so nobody is
+ * drawn another person's preferences; nor where the startup request did not
+ * carry them.
+ */
+export function preferencesFromStartup(
+  queryClient: QueryClient
+): MyPreferences | undefined {
+  const confirmed = queryClient.getQueryData<AuthSession>(authSessionKey);
+  const body = peekStartupAnswer("/auth/session");
+  const email =
+    typeof body === "object" && body !== null
+      ? signedInEmail(sessionOfBody(body))
+      : null;
+  if (
+    confirmed?.isAuthenticated !== true ||
+    email === null ||
+    email !== confirmed.email
+  ) {
+    return undefined;
+  }
+  return preferencesFrom(peekStartupAnswer(MY_PREFERENCES_PATH));
 }
 
 /** Keep the server's answer on this device, for the person's next frame. */
@@ -164,25 +218,34 @@ export function stillTheirs(session: number): boolean {
  */
 const answeredIn = new WeakMap<QueryClient, number>();
 
+/**
+ * Who follows the page drawing an answer of the server's: an answer equal to
+ * what was drawn ahead of it changes nothing in the query's data, so whoever
+ * waits for the server's word is told here instead.
+ */
+const answerListeners = new Set<() => void>();
+
 /** Whether the page has drawn an answer of the server's for this person. */
 export function hasDrawnAnAnswer(queryClient: QueryClient): boolean {
   return answeredIn.get(queryClient) === deviceMemorySession();
 }
 
-/** Who is drawn again when an answer of the server's is drawn. */
-const answerDrawnListeners = new Set<() => void>();
-
-function onAnswerDrawn(listener: () => void): () => void {
-  answerDrawnListeners.add(listener);
-  return () => {
-    answerDrawnListeners.delete(listener);
-  };
-}
-
 /** Note that the page drew an answer of the server's in `session`. */
 export function noteAnswerDrawn(queryClient: QueryClient, session: number) {
   answeredIn.set(queryClient, session);
-  for (const listener of answerDrawnListeners) listener();
+  for (const listener of [...answerListeners]) listener();
+}
+
+/**
+ * Call `listener` whenever the page draws an answer of the server's
+ * ({@link noteAnswerDrawn}). Returns the unsubscribe; with
+ * {@link hasDrawnAnAnswer}, the pair `useSyncExternalStore` takes.
+ */
+export function onAnswerDrawn(listener: () => void): () => void {
+  answerListeners.add(listener);
+  return () => {
+    answerListeners.delete(listener);
+  };
 }
 
 /**
@@ -207,7 +270,7 @@ function noteChangeOnItsWay(
   if (count > 0) bySession.set(session, count);
   else bySession.delete(session);
   changesOnTheirWay.set(queryClient, bySession);
-  for (const listener of answerDrawnListeners) listener();
+  for (const listener of [...answerListeners]) listener();
 }
 
 /**
@@ -257,6 +320,87 @@ export function useHasDrawnAnAnswer(): boolean {
 }
 
 /**
+ * The query clients this page drew the person's preferences in, since their
+ * session last moved; and the session and count of ended sessions last seen.
+ */
+const clientsDrawing = new Set<QueryClient>();
+let sessionSeen: number | undefined;
+let endedSeen = 0;
+let followingSessions = false;
+
+/**
+ * Follow the person's session for `queryClient`: when it ends, or passes to
+ * someone else, the preferences the page drew are the last session's, and go
+ * (`sessionMoved`). Followed from the module rather than from a screen, since
+ * a session ending signed in again in place unmounts every screen first.
+ */
+function followSession(queryClient: QueryClient): void {
+  clientsDrawing.add(queryClient);
+  sessionSeen ??= deviceMemorySession();
+  if (followingSessions) return;
+  followingSessions = true;
+  endedSeen = sessionsEnded();
+  onDeviceMemoryChange(sessionMoved);
+}
+
+/**
+ * The session moved: each client's preferences are taken down to none, so no
+ * reader draws the last session's, and a screen mounted next reads the
+ * person's own. Where the session ended, nothing is read now, as nobody is
+ * signed in; where another person was confirmed, the screens still drawing
+ * read theirs at once.
+ */
+function sessionMoved(): void {
+  const session = deviceMemorySession();
+  if (session === sessionSeen) return;
+  sessionSeen = session;
+  const ended = sessionsEnded() !== endedSeen;
+  endedSeen = sessionsEnded();
+  for (const queryClient of clientsDrawing) {
+    if (ended) {
+      queryClient
+        .getQueryCache()
+        .find({ queryKey: MY_PREFERENCES_KEY, exact: true })
+        ?.reset();
+    } else {
+      void queryClient.resetQueries({
+        queryKey: MY_PREFERENCES_KEY,
+        exact: true,
+      });
+    }
+  }
+  clientsDrawing.clear();
+}
+
+/**
+ * Say, on the query itself, that the person's preferences could not be read
+ * for change number `mine`: the first read was let go for a change, and
+ * neither that change's answer nor a read since came (the route refused, or
+ * what sends changes did not load). The query is settled in error, keeping
+ * what it draws, so a screen waiting for the person's own answer can stop
+ * waiting; only while no answer of the server's is drawn for this person and
+ * `mine` is the latest change. A later answer of the server's settles it again.
+ */
+export function notePreferencesUnread(
+  queryClient: QueryClient,
+  mine: number,
+  session: number
+): void {
+  if (mine !== sent || !stillTheirs(session) || hasDrawnAnAnswer(queryClient)) {
+    return;
+  }
+  queryClient
+    .getQueryCache()
+    .find({ queryKey: MY_PREFERENCES_KEY, exact: true })
+    ?.setState({
+      status: "error",
+      fetchStatus: "idle",
+      error: new Error("The person's preferences could not be read."),
+      errorUpdatedAt: Date.now(),
+    });
+}
+
+/**
  * What sends changes and reads links, loaded once, with the first change:
  * one promise, so every change waits on the same load and is handed on in
  * the order it was made.
@@ -281,21 +425,26 @@ async function readPreferences(
   const answer = await protectedApi.get<MyPreferences>(MY_PREFERENCES_PATH);
   if (sent === before && stillTheirs(session)) {
     keepAnswer(answer);
-    answeredIn.set(queryClient, session);
+    // Stored before anyone is told it was drawn, so a screen told reads this
+    // answer rather than what the query held before it.
+    queryClient.setQueryData(MY_PREFERENCES_KEY, answer);
+    noteAnswerDrawn(queryClient, session);
   }
   return answer;
 }
 
 /**
- * The person's preferences. Read once per page: only this person changes
- * them, and a change made on another device is drawn on the next visit
- * rather than moving the page under them.
+ * The person's preferences. Read once per page and session: only this person
+ * changes them, and a change made on another device is drawn on the next
+ * visit rather than moving the page under them. A session that ends, or
+ * passes to someone else, takes what was read with it (`followSession`).
  *
  * `read: false` is for the frame drawn before the session is known: it draws
  * what this page already has, and sends no read of its own.
  */
 export function useMyPreferences({ read = true }: { read?: boolean } = {}) {
   const queryClient = useQueryClient();
+  followSession(queryClient);
   return useQuery({
     queryKey: MY_PREFERENCES_KEY,
     queryFn: () => readPreferences(queryClient),
@@ -311,6 +460,7 @@ export function useMyPreferences({ read = true }: { read?: boolean } = {}) {
  * A change made before the server answered builds on what the device kept.
  */
 function sendChange(queryClient: QueryClient, change: MyPreferencesChange) {
+  followSession(queryClient);
   // A read still on its way would land after the change and draw it away; the
   // change's own answer carries every preference, so the read is let go.
   void queryClient.cancelQueries(
@@ -331,7 +481,9 @@ function sendChange(queryClient: QueryClient, change: MyPreferencesChange) {
       module => module.sendDrawnChange(queryClient, change, mine, session),
       () => {
         // Not loaded (the admin was updated, or the network dropped): the
-        // change stays drawn and is not kept, as a refused one.
+        // change stays drawn and is not kept, as a refused one, and where no
+        // answer of the server's is drawn, the preferences were never read.
+        notePreferencesUnread(queryClient, mine, session);
       }
     )
     // Settled however it went: answered, refused and read again, or neither.

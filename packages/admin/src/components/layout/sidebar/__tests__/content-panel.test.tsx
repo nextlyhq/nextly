@@ -99,6 +99,7 @@ function preferences(change: Partial<MyPreferences> = {}): MyPreferences {
     contentFolds: [],
     contentLastList: null,
     editorPanel: "open",
+    mediaView: "grid",
     ...change,
   };
 }

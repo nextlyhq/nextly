@@ -314,8 +314,8 @@ const CONTENT_OVERVIEW_QUERY = z.object({}).strict();
  * trail names them, so a caller listing them all asks once rather than once
  * per row.
  *
- * Every figure is the caller's own, built as the dashboard's Content card
- * builds a row (`DashboardService.getContentOverview`): the counts through the
+ * Every figure is the caller's own, built as the content source builds a row
+ * (`DashboardService.getContentOverview`): the counts through the
  * access-enforced count, in the database.
  *
  * Body shape: `{ rows }`, unpaged: it lists every collection and Single,
