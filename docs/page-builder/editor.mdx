@@ -601,6 +601,13 @@ The inspector edits the selected block in up to three tabs, in this order:
 | Style    | How the block looks.                                                                                                                                                                                                                          |
 | Advanced | Where and when it shows (**Hide on**, **Show when**, and **Leave this text out of Google's search snippets** on every container), then its HTML: its **HTML tag** where it has a choice, **Anchor (ID)**, **CSS classes** and **Attributes**. |
 
+The top of the inspector is kept short, so the settings start high in the panel. Under
+**Page settings | Block**, one line names the selected block, with its icon, and ends with
+three small buttons: **ⓘ** (**About this block**) says what the block is for, **⌕**
+(**Find a setting**) opens the search row (see below), and **⋯** holds Rename, Lock and
+the block's other actions, then the panel's own **Expand all**, **Collapse all** and
+**Show CSS names**. The tabs come next. This top stays in view as you scroll the panel.
+
 A tab with nothing in it for the selected block isn't shown: a Spacer or a Section,
 which say nothing themselves, have only Style and Advanced. The tab you choose stays
 chosen as you select other blocks. A block without it opens on its first tab, and the
@@ -654,21 +661,23 @@ the field and on the canvas. Nothing is recorded, so there is nothing to undo. P
 
 <kbd>Escape</kbd> again to leave the field; the block stays selected.
 
-**Style** starts with **Block style** on a block whose type has saved styles: a Section's
-Plain and Hero, a Button's Primary, Secondary, Outline and Text, an Image's Square,
-Rounded and Circle, a Quote's Line, Plain and Large. Each is a picture tile drawn in your
-site's own colours and fonts. An Image's tiles show its own picture in each shape (a
+**Style** starts with one line that says what a change will affect (below). Under it, on
+a block whose type has saved styles, one row names the style the block wears: **Applied
+style: Hero · Change**. **Change** opens the block's styles as cards: a Section's Plain
+and Hero, a Button's Primary, Secondary, Outline and Text, an Image's Square, Rounded and
+Circle, a Quote's Line, Plain and Large. Each is a picture tile drawn in your site's own
+colours and fonts. An Image's tiles show its own picture in each shape (a
 picture's outline while it has none), a Quote's show its own words in each style, and a
 Section's show a band of the page, so a Hero reads as the tall, centred band it is.
-The block's own style is marked **Default**, and the one the block wears is ticked. Pick
-a tile to change the block's style. A block style is shared by every block of the type
+The block's own style is marked **Default**, and the one the block wears is ticked. Click
+a tile to change the block's style; the cards close and the row names it. With the
+keyboard, the arrow keys step through the styles with the cards still open. A block style is shared by every block of the type
 that wears it, so the line under the tiles says so ("A saved style for every Section.").
 **Edit block styles** there opens **Design**, **Styles**, at that type's block styles,
 where you change, add, rename or remove them. A change made in the block panel goes to
 the selected block only, on top of the style it wears.
 
-Under it, or at the top for a block with no saved styles, one line says what a change
-will affect:
+The line at the top of **Style** says what a change will affect:
 
 - **● This block** (pink), or **◆** and the name of a shared style (green) when you
   chose to edit that style instead;
@@ -686,7 +695,7 @@ changes included. Until every page has been counted (right after an upgrade, say
 numbers read "at least", and "Counting where it's used…" shows before the first answer.
 While a state
 other than Normal is chosen, the settings below are tinted and say which look you're
-editing. This line and the tabs stay in view as you scroll the panel.
+editing. This line stays in view, under the tabs, as you scroll the panel.
 
 A Divider's **Border** section names its line as a line: **Line color**,
 **Thickness** and **Line style**, since the line is the divider's top border.
@@ -761,24 +770,26 @@ icon, or move to it with the keyboard, and its tooltip names it first ("Fill"), 
 what it does and the CSS it writes; a screen reader reads the same name. The rarer values,
 such as a border's **Groove**, are in the **⋯** list at the row's end.
 
-**Find a setting**, under the tabs, finds a setting by its name, the CSS it writes or
+**Find a setting**, the **⌕** beside the block's name, opens a search row over the tabs. It
+finds a setting by its name, the CSS it writes or
 another common word for it: "colour" or "color", "z-index", "corners" for the corner
 radius, "nofollow" for Link relationship. The tab you're on shows only what matches, each
 under its section with the section opened, and each tab's label says how many it holds.
 When the tab you're on has none, it says so and links to the tabs that do ("1 in
-Content"). Press <kbd>/</kbd> anywhere in the panel outside a text field to jump to the
-field, and <kbd>Esc</kbd> or ✕ to clear it; your sections come back as you left them. The
-search stays while you select other blocks.
+Content"). Press <kbd>/</kbd> anywhere in the panel outside a text field to open the row and
+jump to the field, and <kbd>Esc</kbd> or ✕ to clear it; your sections come back as you left
+them. <kbd>Esc</kbd> in an empty field closes the row. The search stays while you select
+other blocks.
 
-**Set here**, beside it, shows only what the block holds a value for: in Content and
+**Set here**, in the same row, shows only what the block holds a value for: in Content and
 Advanced, settings you've set; in Style, values at the device and state you're editing.
 While it's on, it looks pressed, and **Show all settings** under it turns it off. A line
 says where else the block holds styles ("Also set on Tablet (2) · Hover (1)"), and
 each part of it switches to that device or state. With both on, a setting must meet
 both.
 
-The Style tab lists its sections in the same order for every block: Block style, Layout,
-Inside its parent, Spacing, Size, Position, Text, Background, Border, Effects, Icon and
+The Style tab lists its sections in the same order for every block: Layout, Inside its
+parent, Spacing, Size, Position, Text, Background, Border, Effects, Icon and
 CSS properties, each shown only where the block offers it. Advanced lists Visibility, then
 HTML, then, last, **Custom CSS** for people who may change the site's code (see
 [Custom CSS](/docs/page-builder/custom-css)).
@@ -1066,8 +1077,8 @@ as it nears the screen: turn it on for an image near the top of the page. In **S
 **Effects** has a **Shadow**, which falls on the picture in its own shape: round on a
 Circle, never around the caption.
 
-The shapes **Square**, **Rounded** and **Circle** are block styles, at the top of the
-**Style** tab. **Circle** crops the picture to a square first, so a wide picture is a
+The shapes **Square**, **Rounded** and **Circle** are block styles, chosen from the
+**Applied style** row near the top of the **Style** tab. **Circle** crops the picture to a square first, so a wide picture is a
 circle, never an oval.
 
 ## Adding pictures to a gallery
@@ -1869,8 +1880,8 @@ the chip has no **Fallback**. A prop that holds a setting's own value can't foll
 one, and a setting of another kind isn't listed: an image setting can't fill a text.
 
 **A copy wearing another block style.** In the component's own view, select a block whose
-type has block styles and open **Style**: under the **Block style** tiles, **Let each page
-change Style** makes the block's block style a property named **Style**, whose default is
+type has block styles and open **Style**: in the cards **Change** opens, under the tiles,
+**Let each page change Style** makes the block's block style a property named **Style**, whose default is
 the style the block wears now. A variant can set it ("Active" wearing Yellow), and each
 copy picks a variant or a style in its panel, in that order: the copy's own choice, then
 its variant's, then the component's. A copy only offers the styles of that block's type,

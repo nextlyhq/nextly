@@ -483,7 +483,9 @@ test.describe("the block panel's rows", () => {
     for (const field of html) htmlEdges.add(await rightEdge(field));
     expect([...htmlEdges]).toHaveLength(1);
 
-    await inspector.getByRole("button", { name: "Panel options" }).click();
+    // The block's ⋯ menu: its own items, then the panel's three, every
+    // word starting at one edge.
+    await inspector.getByRole("button", { name: /^Actions for / }).click();
     const menu = page.getByRole("menu");
     const starts = await menu.evaluate(element =>
       [
@@ -502,7 +504,8 @@ test.describe("the block panel's rows", () => {
         return Math.round(range.getBoundingClientRect().left);
       })
     );
-    expect(starts).toHaveLength(3);
+    expect(starts.length).toBeGreaterThan(3);
+    expect(starts.some(Number.isNaN)).toBe(false);
     expect(new Set(starts).size).toBe(1);
   });
 });

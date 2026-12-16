@@ -11,6 +11,8 @@ import { expect, type Page } from "@playwright/test";
 
 import { clickBlock, selection } from "../canvas/editor-driver";
 
+import { panelMenuButton } from "./inspector-top";
+
 /**
  * Turns "Show CSS names" on or off, selecting the block `blockId` to reach
  * the menu. The block stays selected.
@@ -22,10 +24,7 @@ export async function setCssNamesShown(
 ): Promise<void> {
   await clickBlock(page, blockId);
   await expect.poll(() => selection(page)).toEqual([blockId]);
-  await page
-    .getByTestId("inspector")
-    .getByRole("button", { name: "Panel options" })
-    .click();
+  await panelMenuButton(page).click();
   const item = page.getByRole("menuitemcheckbox", { name: "Show CSS names" });
   if ((await item.getAttribute("aria-checked")) === String(shown)) {
     await page.keyboard.press("Escape");

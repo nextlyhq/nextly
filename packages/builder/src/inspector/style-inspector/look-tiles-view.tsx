@@ -1,10 +1,11 @@
 /**
- * The Style tab's "Block style" section, first in the tab and above the
- * editing bar: one tile per block style the selected block's type has, each
- * drawn as the block would be, its own style first and marked the default.
- * Choosing a tile swaps the block style the block wears; its shared style, if
- * any, stays. Under the tiles, one line says what a block style is and, where
- * the host can open Design, offers "Edit block styles" at the block's type.
+ * The Style tab's block style cards, opened from the "Applied style: <name> ·
+ * Change" row under the editing bar (`applied-style-row`): one tile per block
+ * style the selected block's type has, each drawn as the block would be, its
+ * own style first and marked the default. Choosing a tile swaps the block
+ * style the block wears; its shared style, if any, stays. Under the tiles,
+ * one line says what a block style is and, where the host can open Design,
+ * offers "Edit block styles" at the block's type.
  *
  * @module look-tiles-view
  */
@@ -21,6 +22,7 @@ import {
 import { ArrowUpRight, Check, Image as ImageIcon } from "lucide-react";
 import * as React from "react";
 
+import { PANEL_TOP_WORDS } from "../../glossary/editor-words";
 import { CHOICE_WORDS, styleChangedTo } from "../../glossary/words";
 import { siteBaseOf } from "../../panels/design/block-look-rows";
 import { radioGroupStep } from "../../shared/roving-radios";
@@ -30,9 +32,10 @@ import {
   ComponentFieldsContext,
   StyleExposeControl,
 } from "../component-fields-panel";
-import { PanelSections } from "../panel-section";
+import { SettingSlot } from "../settings-filter";
 import { sectionEntries, type SettingEntry } from "../settings-index";
 
+import { AppliedStyleRow } from "./applied-style-row";
 import {
   boundLooksOf,
   lookChoice,
@@ -62,7 +65,7 @@ export interface LookTilesProps {
   readonly onEditBlockStyles?: ((blockType: string) => void) | undefined;
 }
 
-/** The section's name, which its fold is remembered by. */
+/** The cards' name, which their radio group and the filter's section read. */
 const BLOCK_STYLE_SECTION = "Block style";
 
 /**
@@ -279,7 +282,7 @@ function lookOp(nodeId: string, next: readonly string[]) {
 
 /**
  * The selected block, the block style it wears and the tiles its type offers,
- * or nothing where no Block style section is drawn: no block, no library yet,
+ * or nothing where no "Applied style" row is drawn: no block, no library yet,
  * or a type without block styles. One reading for the section and for the
  * Style tab, which tells the sections under the bar that one came first.
  */
@@ -354,8 +357,11 @@ const BLOCK_STYLE_NOTICE = "block-style-changed";
 /** The section's key in the Style tab, which the panel's filter keeps it by. */
 const BLOCK_STYLE_KEY = "block-style";
 
+/** The setting's id, which the panel's filter finds the row by. */
+const BLOCK_STYLE_ID = "blockStyle";
+
 /**
- * The Block style section as "Find a setting" and "Set here" read it:
+ * The "Applied style" row as "Find a setting" and "Set here" read it:
  * one setting, found by its name and by each style's, and changed while the
  * block wears a style other than its own. None where the section isn't drawn.
  */
@@ -370,8 +376,8 @@ export function blockStyleEntries(
     { key: BLOCK_STYLE_KEY, label: BLOCK_STYLE_SECTION },
     [
       {
-        id: "blockStyle",
-        label: BLOCK_STYLE_SECTION,
+        id: BLOCK_STYLE_ID,
+        label: PANEL_TOP_WORDS.appliedStyle,
         options: offered.tiles.map(tile => tile.name),
         set: offered.worn !== null,
       },
@@ -405,6 +411,8 @@ export function LookTiles({
   // notice's Undo reads the block through them, so it goes with them rather
   // than acting on what they last saw.
   React.useEffect(() => () => endRun(keyRun), []);
+  // Whether "Change" has the cards open.
+  const [open, setOpen] = React.useState(false);
   const offered = blockStyleTilesOf(editor, library);
   if (offered === undefined || library === undefined) return null;
   const { node, worn, tiles } = offered;
@@ -438,9 +446,11 @@ export function LookTiles({
     // tile that had focus while the author typed elsewhere changes the
     // block's style, so the change is said, with the way back.
     // A deliberate choice ends the run: its notice goes, so its Undo can
-    // never overwrite the newer choice.
+    // never overwrite the newer choice. The cards close on it: the row now
+    // names what was chosen.
     if (from === "pointer") {
       endRun(keyRun);
+      setOpen(false);
       return;
     }
     if (keyRun.current?.nodeId !== node.id) {
@@ -467,52 +477,43 @@ export function LookTiles({
       },
     });
   };
+  // The style the block wears, by its name: its own style where it wears
+  // none of the library's.
+  const wornName =
+    tiles.find(tile => tile.id === worn)?.name ?? tiles[0]?.name ?? "";
   return (
-    // A panel section as every other in the tab, so it folds and is
-    // remembered as they are, and opens first as the tab's first section.
-    // Its own list of one: the editing bar sits between it and the rest.
-    <div className="nx-block-style">
-      <PanelSections
-        tab="style"
-        sections={[
-          {
-            key: BLOCK_STYLE_KEY,
-            label: BLOCK_STYLE_SECTION,
-            // A style other than the block's own is a choice the block holds.
-            holdsValue: worn !== null,
-            body: (
-              <div
-                className="nx-look-tiles"
-                data-held={held === undefined ? undefined : ""}
-              >
-                <TileGrid
-                  tiles={tiles}
-                  worn={worn}
-                  held={held}
-                  blockType={node.type}
-                  base={siteBaseOf(library, node.type)}
-                  sample={sampleOfNode(node.props, rendered)}
-                  tokens={tokens}
-                  mode={mode}
-                  onChoose={choose}
-                />
-                {held === undefined ? null : (
-                  <p className="nx-look-tiles__held">{held}</p>
-                )}
-                {/* In a component's own view: "Let each page change Style". */}
-                {fields === undefined ? null : (
-                  <StyleExposeControl binding={fields} nodeId={node.id} />
-                )}
-                <BlockStyleLine
-                  blockType={node.type}
-                  onEditBlockStyles={onEditBlockStyles}
-                />
-              </div>
-            ),
-          },
-        ]}
-      />
-    </div>
+    // Found by "Find a setting" and kept by "Set here" as one setting.
+    <SettingSlot ids={[BLOCK_STYLE_ID]} tab="style">
+      <AppliedStyleRow name={wornName} open={open} onOpenChange={setOpen}>
+        <div
+          className="nx-look-tiles"
+          data-held={held === undefined ? undefined : ""}
+        >
+          <TileGrid
+            tiles={tiles}
+            worn={worn}
+            held={held}
+            blockType={node.type}
+            base={siteBaseOf(library, node.type)}
+            sample={sampleOfNode(node.props, rendered)}
+            tokens={tokens}
+            mode={mode}
+            onChoose={choose}
+          />
+          {held === undefined ? null : (
+            <p className="nx-look-tiles__held">{held}</p>
+          )}
+          {/* In a component's own view: "Let each page change Style". */}
+          {fields === undefined ? null : (
+            <StyleExposeControl binding={fields} nodeId={node.id} />
+          )}
+          <BlockStyleLine
+            blockType={node.type}
+            onEditBlockStyles={onEditBlockStyles}
+          />
+        </div>
+      </AppliedStyleRow>
+    </SettingSlot>
   );
 }
 

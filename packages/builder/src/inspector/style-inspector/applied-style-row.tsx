@@ -1,0 +1,64 @@
+"use client";
+
+/**
+ * The Style tab's one row about the block style a block wears, under the
+ * editing bar: "Applied style: <name> · Change". "Change" opens the block
+ * style cards beside it, so their previews are one click away rather than
+ * always taking the top of the tab; what a card does when chosen is the
+ * cards' own (`look-tiles-view`).
+ *
+ * @module applied-style-row
+ */
+
+import { Popover, PopoverTrigger } from "@nextlyhq/ui";
+import * as React from "react";
+
+import { PANEL_TOP_WORDS } from "../../glossary/editor-words";
+import { BuilderPopoverContent } from "../../popups/builder-popover";
+
+export function AppliedStyleRow({
+  name,
+  open,
+  onOpenChange,
+  children,
+}: {
+  /** The block style the block wears, by its name. */
+  readonly name: string;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  /** The block style cards, drawn while "Change" is open. */
+  readonly children: React.ReactNode;
+}): React.JSX.Element {
+  const labelId = React.useId();
+  return (
+    <div className="nx-applied-style" data-applied-style="">
+      <span id={labelId} className="nx-applied-style__label">
+        {PANEL_TOP_WORDS.appliedStyle}
+      </span>
+      <span className="nx-applied-style__name" title={name}>
+        {name}
+      </span>
+      <Popover open={open} onOpenChange={onOpenChange}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="nx-applied-style__change"
+            // "Change" alone says nothing of what it changes, so its name
+            // carries the row's label: "Change Applied style".
+            aria-labelledby={`${labelId}-change ${labelId}`}
+            aria-haspopup="dialog"
+          >
+            <span id={`${labelId}-change`}>{PANEL_TOP_WORDS.change}</span>
+          </button>
+        </PopoverTrigger>
+        <BuilderPopoverContent
+          align="end"
+          aria-labelledby={labelId}
+          className="nx-builder-tokens nx-applied-style__cards"
+        >
+          {children}
+        </BuilderPopoverContent>
+      </Popover>
+    </div>
+  );
+}

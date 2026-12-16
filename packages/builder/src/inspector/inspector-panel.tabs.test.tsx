@@ -37,6 +37,7 @@ import {
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
 import type { EditorState } from "../store/editor-state";
+import { findSettingField } from "./find-a-setting.fixture";
 import { InspectorPanel } from "./inspector-panel";
 import type { StyleStateBinding } from "./inspector-panel-types";
 
@@ -75,6 +76,8 @@ const PAGE: BlockDocument = {
     nodeOf("button", "core/button", { label: "Get a quote" }),
     nodeOf("spacer", "core/spacer"),
     nodeOf("section", "core/section"),
+    nodeOf("text", "core/text", { text: "Some words" }),
+    nodeOf("form", "core/form"),
   ],
 } as BlockDocument;
 
@@ -158,6 +161,55 @@ describe("the tabs a selected block has", () => {
     const advanced = screen.getByRole("tabpanel", { name: "Advanced" });
     const html = within(advanced).getByRole("region", { name: /^HTML/ });
     expect(within(html).getByText("HTML tag")).toBeTruthy();
+  });
+});
+
+describe("the three tabs, the same on every block that has them", () => {
+  it("are Content, Style and Advanced for a Text and a Form", () => {
+    const panel = mount("text");
+    expect(tabNames()).toEqual(["Content", "Style", "Advanced"]);
+    panel.select("form");
+    expect(tabNames()).toEqual(["Content", "Style", "Advanced"]);
+  });
+
+  it("keep the chosen tab from a Text through a Section to a Form", () => {
+    const panel = mount("text");
+    choose("Advanced");
+    panel.select("section");
+    expect(shownTabName()).toBe("Advanced");
+    panel.select("form");
+    expect(shownTabName()).toBe("Advanced");
+  });
+
+  it("show a Section's first tab for an author on Content, and Content again on a Form", () => {
+    const panel = mount("text");
+    expect(shownTabName()).toBe("Content");
+    panel.select("section");
+    expect(shownTabName()).toBe("Style");
+    panel.select("form");
+    expect(shownTabName()).toBe("Content");
+  });
+
+  it("sit under the block's line, in the panel's head, on every block", () => {
+    const panel = mount("text");
+    for (const id of ["text", "section", "form"]) {
+      panel.select(id);
+      const head = document.querySelector("[data-inspector-head]");
+      const card = head?.querySelector("[data-block-card]");
+      const list = head?.querySelector('[role="tablist"]');
+      expect(card).toBeTruthy();
+      expect(
+        card !== null &&
+          card !== undefined &&
+          list !== null &&
+          list !== undefined &&
+          (card.compareDocumentPosition(list) &
+            Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0
+      ).toBe(true);
+      // The tab panels follow the head rather than sitting in it.
+      expect(head?.querySelector('[role="tabpanel"]')).toBeNull();
+    }
   });
 });
 
@@ -639,8 +691,7 @@ describe("where the block is hidden, at the top of every tab", () => {
   it('clears a search that leaves Hide on out, so "Change" still reaches it', async () => {
     mountHidden();
     choose("Style");
-    const search = (): HTMLInputElement =>
-      screen.getByRole("searchbox", { name: "Find a setting" });
+    const search = (): HTMLInputElement => findSettingField();
     fireEvent.change(search(), { target: { value: "padding" } });
     // While filtering, each tab's name carries its count: the one shown.
     fireEvent.click(

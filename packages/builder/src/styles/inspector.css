@@ -126,12 +126,19 @@
 }
 
 /* The name over its one-line description, taking the room between the
-   tile and the menu. */
+   tile and the header's tools. */
 .nx-block-card__text {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-inline-size: 0;
+}
+
+/* Kept to one line: the name, then the ⓘ that holds its description. */
+.nx-block-card__text--one-line {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.125rem;
 }
 
 .nx-block-card__title {
@@ -173,8 +180,10 @@
   background: var(--nx-accent);
 }
 
-.nx-block-card__menu {
+/* The header's tools, the search and "⋯", alike: quiet until pointed at. */
+:is(.nx-block-card__menu, .nx-settings-search__open) {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   inline-size: var(--nx-control-height-sm);
@@ -183,8 +192,16 @@
   color: var(--nx-muted-foreground);
 }
 
-.nx-block-card__menu:hover,
-.nx-block-card__menu:focus-visible {
+.nx-settings-search__open {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+:is(.nx-block-card__menu, .nx-settings-search__open):hover,
+:is(.nx-block-card__menu, .nx-settings-search__open):focus-visible,
+.nx-settings-search__open[aria-expanded="true"] {
   color: var(--nx-foreground);
   background: var(--nx-accent);
 }
@@ -209,6 +226,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Beside its ⓘ, the name takes only its own width. */
+.nx-block-card__text--one-line .nx-block-card__title {
+  flex: 0 1 auto;
 }
 
 .nx-block-card__status {
@@ -285,36 +307,65 @@
 }
 
 /*
- * The Style tab's "Block style" section, above the editing bar: one tile per
- * block style of the selected block's type, each drawn as the block would be,
- * its own style first. Two to a row, three when there are three, so a tile is
- * wide enough to draw its specimen. The section's own space under it parts it
- * from the bar, as the bar's own space parts it from the sections below.
+ * The Style tab's "Applied style: <name> · Change" row, under the editing
+ * bar: the label muted, the style's name in the panel's own colour and cut
+ * short on one line, and "Change" a quiet text button at its end, so the row
+ * keeps one control height and the first group sits close under it.
  */
-.nx-block-style {
-  margin-block-end: 0.5rem;
+.nx-applied-style {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  min-block-size: var(--nx-control-height-sm);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+.nx-applied-style__label {
+  flex: none;
+  color: var(--nx-muted-foreground);
+}
+
+.nx-applied-style__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--nx-foreground);
+}
+
+.nx-applied-style__change {
+  flex: none;
+  padding: 0.125rem 0.375rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--nx-foreground);
+  font: inherit;
+  font-weight: 500;
+  text-decoration-line: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.nx-applied-style__change:hover,
+.nx-applied-style__change:focus-visible,
+.nx-applied-style__change[data-state="open"] {
+  background: var(--nx-accent);
 }
 
 /*
- * The section opens and closes as the Style sections under the bar do, and
- * an open one shows its overflow, so a tile's focus ring is not cut off at
- * the section's edge; clipped only while it moves.
+ * The block style cards, opened from "Change": one tile per block style of
+ * the selected block's type, each drawn as the block would be, its own style
+ * first. As wide as the panel, so a tile is wide enough to draw its
+ * specimen, two to a row, three when there are three.
  */
-.nx-block-style [data-section] > [data-slot="accordion-content"][data-state] {
-  animation: nx-section-close 150ms ease-out;
-}
-
-.nx-block-style
-  [data-section]
-  > [data-slot="accordion-content"][data-state="open"] {
-  overflow: visible;
-  animation-name: nx-section-open;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .nx-block-style [data-section] > [data-slot="accordion-content"][data-state] {
-    animation: none;
-  }
+.nx-applied-style__cards {
+  width: min(18rem, calc(100vw - 2rem));
+  padding: 0.75rem;
 }
 
 .nx-look-tiles {
@@ -580,15 +631,23 @@
  * never wraps, so nothing an edit does changes its height: a long name ends
  * in an ellipsis instead, its whole name in the chip's tooltip and name.
  *
- * It stays in view under the tab row while the Style tab scrolls, as the tab
- * row does above it (`.nx-inspector__tabrow`): the tab row's 28px and its
- * 1px line, less the panel's 12px padding that sticky offsets count from,
- * and an 8px gap, which the bar's surface-coloured shadow covers so the
- * controls scrolling under it never show between the two.
+ * It stays in view under the panel's top while the Style tab scrolls, as
+ * the top does above it (`.nx-inspector__head`): the top's measured height
+ * (--nx-inspector-head-size, its own 12px included), less the panel's 12px
+ * padding that sticky offsets count from, and an 8px gap, which the bar's
+ * surface-coloured shadow covers so the controls scrolling under it never
+ * show between the two. Where no top is measured (a look edited on its own),
+ * the tab row's 28px and its 1px line stand in.
  */
 .nx-editing-bar {
   position: sticky;
-  inset-block-start: calc(var(--nx-builder-control-height) + 1px - 0.25rem);
+  inset-block-start: calc(
+    var(
+        --nx-inspector-head-size,
+        calc(var(--nx-builder-control-height) + 1px)
+      ) -
+      0.25rem
+  );
   z-index: 1;
   display: flex;
   flex-direction: column;

@@ -49,6 +49,7 @@ import {
   type LayoutValues,
   type ParentArrangement,
 } from "../../styles/plain-layout";
+import { findSettingField, setHereButton } from "../find-a-setting.fixture";
 import { inspectSelection } from "../inspector";
 import { InspectorPanel } from "../inspector-panel";
 import { styleEntries } from "../settings-entries";
@@ -484,8 +485,7 @@ describe("what each Height choice writes", () => {
 });
 
 describe("Height, found by Find a setting and Set here", () => {
-  const search = () =>
-    screen.getByRole("searchbox", { name: "Find a setting" });
+  const search = () => findSettingField();
   /** Height's row in Size, choices or field, and whether the filter shows it. */
   const heightShown = () => {
     const group = within(section("size")).queryByRole("radiogroup", {
@@ -527,7 +527,7 @@ describe("Height, found by Find a setting and Set here", () => {
       fireEvent.change(search(), { target: { value: "height" } });
       expect(heightShown()).toBe(true);
       fireEvent.change(search(), { target: { value: "" } });
-      fireEvent.click(screen.getByRole("button", { name: "Set here" }));
+      fireEvent.click(setHereButton());
       expect(heightShown()).toBe(true);
     });
   }

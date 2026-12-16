@@ -25,6 +25,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { openPanelSection } from "./support/builder-chrome";
+import { openPanelMenu } from "./support/inspector-top";
 import { LOCK } from "./support/locks";
 import { storedPageNodes } from "./support/stored-page";
 import { test } from "./support/test";
@@ -308,7 +309,7 @@ async function openSections(page: Page): Promise<string[]> {
 
 /**
  * The Style tab on the section block, settled, with every section collapsed
- * from the panel's options menu, since the tab's first section can start
+ * from the block's ⋯ menu, since the tab's first section can start
  * open: the headers then sit together in view, where a click can be aimed at
  * one.
  */
@@ -317,7 +318,7 @@ async function sectionStyleTab(page: Page): Promise<void> {
   await openBuilder(page, id);
   await select(page, SECTION, "corner");
   await page.getByRole("tab", { name: "Style" }).click();
-  await page.getByRole("button", { name: "Panel options" }).click();
+  await openPanelMenu(page);
   await page.getByRole("menuitem", { name: "Collapse all" }).click();
   await expect.poll(async () => (await openSections(page)).length).toBe(0);
   // The tab's own opening motion done, so the first click starts the only one.

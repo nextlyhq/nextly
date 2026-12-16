@@ -35,6 +35,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { BlockCustomCssAccess } from "./custom-css";
 import { useEditorState, type EditorState } from "../store/editor-state";
+import { findSettingField, setHereButton } from "./find-a-setting.fixture";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -345,26 +346,23 @@ describe("the Style tab", () => {
 describe("Find a setting and Set here", () => {
   it('finds Custom CSS by "code" for a manager', () => {
     mount(MANAGER);
-    fireEvent.change(
-      screen.getByRole("searchbox", { name: "Find a setting" }),
-      {
-        target: { value: "code" },
-      }
-    );
+    fireEvent.change(findSettingField(), {
+      target: { value: "code" },
+    });
     choose("Advanced");
     expect(section()?.hidden).toBe(false);
   });
 
   it("counts a block's custom CSS under Set here, and not a block without", () => {
     mount(MANAGER, STORED);
-    fireEvent.click(screen.getByRole("button", { name: "Set here" }));
+    fireEvent.click(setHereButton());
     choose("Advanced");
     expect(section()?.hidden).toBe(false);
     cleanup();
     clearBlocks();
     registerBlocks(coreBlocks as never, { source: "core" });
     mount(MANAGER);
-    fireEvent.click(screen.getByRole("button", { name: "Set here" }));
+    fireEvent.click(setHereButton());
     choose("Advanced");
     expect(section()?.hidden).toBe(true);
   });

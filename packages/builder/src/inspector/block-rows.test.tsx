@@ -241,9 +241,9 @@ describe("the end slot every row keeps", () => {
 });
 
 describe("the panel's ⋯ menu", () => {
-  it("starts Expand all, Collapse all and Show CSS names at one text edge", async () => {
+  it("starts every item, the card's and the panel's, at one text edge", async () => {
     mount("core/heading", { text: "Hello" });
-    const options = screen.getByRole("button", { name: "Panel options" });
+    const options = screen.getByRole("button", { name: /^Actions for / });
     fireEvent.keyDown(options, { key: "Enter" });
     const menu = await screen.findByRole("menu");
     const items = [
@@ -252,12 +252,18 @@ describe("the panel's ⋯ menu", () => {
       ),
     ];
     const names = items.map(item => item.textContent);
-    expect(names).toEqual(["Expand all", "Collapse all", "Show CSS names"]);
-    // The check item keeps a column for its mark; the plain items are inset
-    // by the same column, so all three words start at one edge.
+    // The card's own items come first; the panel's three close the menu.
+    expect(names.slice(-3)).toEqual([
+      "Expand all",
+      "Collapse all",
+      "Show CSS names",
+    ]);
+    expect(names.length).toBeGreaterThan(3);
+    // The check item keeps a column for its mark; every plain item is inset
+    // by the same column, so all the words start at one edge.
     const insets = items.map(item =>
       item.className.split(/\s+/).filter(name => /^pl-/.test(name))
     );
-    expect(insets).toEqual([["pl-8"], ["pl-8"], ["pl-8"]]);
+    expect(insets).toEqual(items.map(() => ["pl-8"]));
   });
 });

@@ -51,6 +51,7 @@ import {
   signInAsLimitedUser,
 } from "./support/limited-user";
 import { openDesignGroup } from "./support/design-groups";
+import { appliedStyleRow, blockStyleTiles } from "./support/inspector-top";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
@@ -179,7 +180,10 @@ async function chooseFromMenu(
   await page.getByRole("menuitem", { name: item, exact: true }).click();
 }
 
-/** The Block style tiles of the selected block, in the Style tab. */
+/**
+ * The Block style tiles of the selected block, in the cards the Style tab's
+ * "Applied style" row opens.
+ */
 async function lookTiles(page: Page, id: string) {
   // Chosen from Layers, which names each block: a press on a small inline
   // button can land on chrome drawn over it, or start a drag.
@@ -190,9 +194,7 @@ async function lookTiles(page: Page, id: string) {
     .getByTestId("inspector")
     .getByRole("tab", { name: "Style", exact: true })
     .click();
-  const tiles = page.getByRole("radiogroup", { name: "Block style" });
-  await expect(tiles).toBeVisible();
-  return tiles;
+  return blockStyleTiles(page);
 }
 
 /** Each tile's name, without its tags ("Default", "Not offered"). */
@@ -280,10 +282,11 @@ test.describe("block styles in the Styles tab", () => {
     // A button wears it, picked from its Block style tiles, and keeps it once saved.
     const tiles = await lookTiles(page, "bs-plain");
     await tiles.getByRole("radio", { name: /^Ghost/ }).click();
-    await expect(tiles.getByRole("radio", { name: /^Ghost/ })).toHaveAttribute(
-      "aria-checked",
-      "true"
-    );
+    // The click closes the cards, and the row names the choice.
+    await expect(appliedStyleRow(page)).toContainText("Ghost");
+    await expect(
+      (await blockStyleTiles(page)).getByRole("radio", { name: /^Ghost/ })
+    ).toHaveAttribute("aria-checked", "true");
     await pressSave(page);
     await expect
       .poll(async () => (await storedNodes(page))[0]?.classes)

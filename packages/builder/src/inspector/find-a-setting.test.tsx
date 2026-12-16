@@ -37,6 +37,7 @@ import {
 } from "vitest";
 
 import { useEditorState, type EditorState } from "../store/editor-state";
+import { findSettingField } from "./find-a-setting.fixture";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -132,9 +133,13 @@ function openTab(name: string): void {
   fireEvent.mouseDown(tab(name));
 }
 
-function search(): HTMLInputElement {
-  return screen.getByRole("searchbox", { name: "Find a setting" });
+/** The header's search button, which opens the search row. */
+function searchButton(): HTMLElement {
+  return screen.getByRole("button", { name: "Find a setting" });
 }
+
+/** The search field, its row opened from the header first where it is closed. */
+const search = findSettingField;
 
 function type(text: string): void {
   fireEvent.change(search(), { target: { value: text } });
@@ -152,12 +157,53 @@ function shownProperties(): string[] {
 }
 
 describe("Find a setting", () => {
-  it("sits under the tabs on every tab", () => {
+  it("is a button in the block's header, beside its menu, on every tab", () => {
     mount();
+    const head = document.querySelector("[data-block-card]") as HTMLElement;
     for (const name of ["Content", "Style", "Advanced"]) {
       openTab(name);
-      expect(search()).toBeDefined();
+      expect(
+        within(head).getByRole("button", { name: "Find a setting" })
+      ).toBeTruthy();
     }
+    // The row itself waits to be asked for.
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it("opens its row under the header with the field focused, and closes it again", () => {
+    mount();
+    fireEvent.click(searchButton());
+    const field = screen.getByRole("searchbox", { name: "Find a setting" });
+    expect(document.activeElement).toBe(field);
+    expect(searchButton().getAttribute("aria-expanded")).toBe("true");
+    // Above the tabs: the header, the row, then the tab list.
+    const tablist = screen.getByRole("tablist");
+    expect(
+      field.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    fireEvent.click(searchButton());
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it('opens from "/" anywhere in the panel but a field, and Escape on an empty field closes it', () => {
+    mount();
+    const panel = document.querySelector(".nx-inspector") as HTMLElement;
+    fireEvent.keyDown(panel, { key: "/" });
+    const field = screen.getByRole("searchbox", { name: "Find a setting" });
+    expect(document.activeElement).toBe(field);
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    // The button it was opened from takes the focus back.
+    expect(document.activeElement).toBe(searchButton());
+  });
+
+  it("stays open while it holds a query, so a filter in force is seen", () => {
+    mount();
+    type("colour");
+    fireEvent.click(searchButton());
+    expect(screen.getByRole("searchbox", { name: "Find a setting" })).toBe(
+      document.activeElement
+    );
   });
 
   it("shows only what matches in Style, opened, and counts the other tabs", () => {
@@ -232,6 +278,18 @@ describe("Find a setting", () => {
     expect(openSections()).toContain(opened[0]);
   });
 
+  it("takes no focus when the panel is drawn again for a block selected later", () => {
+    mount();
+    fireEvent.click(searchButton());
+    // The author goes back to the canvas, leaves the block and picks another.
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    act(() => editor().select(null));
+    act(() => editor().select("spacer"));
+    expect(screen.getByRole("searchbox", { name: "Find a setting" })).not.toBe(
+      document.activeElement
+    );
+  });
+
   it("stays while another block is selected", () => {
     mount();
     type("colour");
@@ -263,6 +321,7 @@ describe("Find a setting", () => {
 
 describe("Set here", () => {
   function toggle(): HTMLElement {
+    search();
     return screen.getByRole("button", { name: "Set here" });
   }
 
@@ -383,7 +442,7 @@ describe("the panel's menu while filtered", () => {
     const before = openSections();
     type("colour");
     expect(openSections().length).toBeGreaterThan(0);
-    fireEvent.keyDown(screen.getByRole("button", { name: "Panel options" }), {
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Actions for / }), {
       key: "Enter",
     });
     fireEvent.click(screen.getByRole("menuitem", { name: "Collapse all" }));

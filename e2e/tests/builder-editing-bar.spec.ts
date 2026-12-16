@@ -24,6 +24,12 @@ import {
   openEditorWith,
 } from "./canvas/editor-driver";
 import { expectNoAxeViolations } from "./support/axe";
+import {
+  appliedStyleRow,
+  blockStyleCards,
+  blockStyleTiles,
+  openPanelMenu,
+} from "./support/inspector-top";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -76,7 +82,7 @@ const targetChip = (page: Page) =>
 async function styleTab(page: Page, id: string): Promise<void> {
   await clickBlock(page, id);
   await inspector(page).getByRole("tab", { name: "Style" }).click();
-  await inspector(page).getByRole("button", { name: "Panel options" }).click();
+  await openPanelMenu(page);
   await page.getByRole("menuitem", { name: "Expand all" }).click();
 }
 
@@ -185,12 +191,12 @@ test.describe("the editing bar", () => {
     await expect(page.getByRole("listbox")).toHaveCount(0);
     await unmoved("a font picked");
 
-    // A block style applied, when the button has any.
-    const looks = inspector(page).getByRole("radiogroup", {
-      name: "Block style",
-    });
-    if ((await looks.count()) > 0) {
+    // A block style applied from the "Applied style" row's cards, when the
+    // button has any.
+    if ((await appliedStyleRow(page).count()) > 0) {
+      const looks = await blockStyleTiles(page);
       await looks.getByRole("radio", { checked: false }).first().click();
+      await expect(blockStyleCards(page)).toHaveCount(0);
       await unmoved("a block style applied");
     }
 
