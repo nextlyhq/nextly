@@ -510,9 +510,11 @@ function useHeadSize(
       observer.current = null;
       if (top === null || typeof ResizeObserver === "undefined") return;
       const watch = new ResizeObserver(() => {
+        // Its layout height: the panel is never transformed, so this is
+        // the room it takes at the top.
         root.current?.style.setProperty(
           "--nx-inspector-head-size",
-          `${String(top.getBoundingClientRect().height)}px`
+          `${String(top.offsetHeight)}px`
         );
       });
       watch.observe(top);
@@ -674,7 +676,9 @@ function SelectedBlockCard({
       name={block.identity.name}
       description={block.description}
       // The head is kept to one line: the description waits behind the ⓘ.
-      descriptionAsHelp
+      // A placed component's card keeps its line on view instead, because
+      // "used on N pages" tells the author how far an edit reaches.
+      descriptionAsHelp={true}
       lock={lock}
       // Withheld while a Layers lock holds the block, its own or one around
       // it: renaming is a change like any other, and the op layer refuses it.

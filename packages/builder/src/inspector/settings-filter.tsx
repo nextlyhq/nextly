@@ -343,7 +343,7 @@ export function SettingsSearchRow({
             ref={field}
             type="search"
             className="nx-settings-search__input"
-            aria-label="Find a setting"
+            aria-label={PANEL_TOP_WORDS.findSetting}
             placeholder="Find a setting"
             autoComplete="off"
             spellCheck={false}

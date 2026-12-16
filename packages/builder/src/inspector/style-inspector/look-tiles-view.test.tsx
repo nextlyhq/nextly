@@ -217,9 +217,17 @@ describe("the Block style section", () => {
     expect(
       screen.queryByRole("radiogroup", { name: "Block style" })
     ).toBeNull();
+    // "Change" is named with the row's label, and opens the cards as a
+    // dialog named the same.
+    expect(screen.getByRole("button", { name: "Change Applied style" })).toBe(
+      changeAppliedStyle()
+    );
     expect(changeAppliedStyle().getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(changeAppliedStyle());
     expect(changeAppliedStyle().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("dialog", { name: "Applied style" })).toBe(
+      blockStyleCards()
+    );
     // A Section's looks: its own Plain, the Hero band, and the Dark band in
     // the site's own colors.
     expect(tileNames()).toEqual(["PlainDefault", "Hero", "Dark"]);

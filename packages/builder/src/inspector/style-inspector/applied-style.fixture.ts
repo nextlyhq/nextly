@@ -4,26 +4,34 @@
  * the cards, as the row then names the choice, so each reading here opens
  * them again where they are closed.
  *
+ * Read from the document rather than through Testing Library, which only
+ * test files may import (`layering.test.ts`); the tests that use these hold
+ * the row's names themselves.
+ *
  * @module applied-style.fixture
  */
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act } from "react";
 
-/** The row's "Change", named with the row's label. */
-export function changeAppliedStyle(): HTMLElement {
-  return screen.getByRole("button", { name: "Change Applied style" });
+import { oneOf } from "../find-a-setting.fixture";
+
+/** The row's "Change". */
+export function changeAppliedStyle(): HTMLButtonElement {
+  return oneOf<HTMLButtonElement>(".nx-applied-style__change");
 }
 
 /** The open cards, opened from "Change" where they are closed. */
 export function blockStyleCards(): HTMLElement {
-  const open = screen.queryByRole("dialog", { name: "Applied style" });
+  const open = document.querySelector<HTMLElement>(".nx-applied-style__cards");
   if (open !== null) return open;
-  fireEvent.click(changeAppliedStyle());
-  return screen.getByRole("dialog", { name: "Applied style" });
+  act(() => changeAppliedStyle().click());
+  return oneOf<HTMLElement>(".nx-applied-style__cards");
 }
 
 /** The tiles, in the open cards. */
 export function blockStyleTiles(): HTMLElement {
-  return within(blockStyleCards()).getByRole("radiogroup", {
-    name: "Block style",
-  });
+  const tiles = blockStyleCards().querySelector<HTMLElement>(
+    '[role="radiogroup"]'
+  );
+  if (tiles === null) throw new Error("the cards draw no tiles");
+  return tiles;
 }
