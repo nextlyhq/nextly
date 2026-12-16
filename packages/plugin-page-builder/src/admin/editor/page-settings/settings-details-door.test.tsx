@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Page settings on a page that shows its fields in Details: every door the
- * dialog had (the right panel's "All page settings…", a Pages row's
+ * dialog had (the right panel's way to its other fields, a Pages row's
  * Settings, a check's fix at a tab, a field "Show me" reveals) opens Details
  * instead, at the tab asked for, and the dialog itself is never drawn open.
  */

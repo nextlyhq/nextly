@@ -269,11 +269,14 @@ test.describe("the chrome's words", () => {
         name: "Right panel",
       });
       await expect(
-        inspector.getByRole("heading", { name: "Page settings" })
+        inspector.getByRole("button", { name: "Page settings", pressed: true })
       ).toBeVisible();
       await expect(
-        inspector.getByRole("button", { name: "All page settings…" })
+        inspector.getByRole("region", { name: "Page settings" })
       ).toBeVisible();
+      await expect(
+        inspector.getByRole("button", { name: /^All .* settings…$/ })
+      ).toHaveCount(0);
       await openAdd(page);
       await expect(placement(page)).toHaveText("Adding at the end of the page");
       retired.push(...(await retiredSaid(page, "nothing selected")));
