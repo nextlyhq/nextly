@@ -137,33 +137,28 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
-    it("carries a Layout's area components and no default mark", async () => {
+    it("exports no header & footer set, and a component's file has none", async () => {
       const t = await boot();
       const site = await sourceSite(t);
       const { cookie } = await holding(t, READS_EVERYTHING);
 
+      // The sets were dropped: their export route is gone.
+      const set = await post(cookie, ["transfer", "layouts", "any", "export"]);
+      expect(set.status).toBe(404);
+
       const answer = await post(cookie, [
         "transfer",
-        "layouts",
-        site.layout,
+        "components",
+        site.outer,
         "export",
       ]);
-
       expect(answer.status).toBe(200);
       const file = answer.body as unknown as TransferFile;
-      expect(file.layouts).toHaveLength(1);
-      const [layout] = file.layouts;
-      expect(Object.keys(layout ?? {}).sort()).toEqual(
-        ["areas", "id", "slug", "status", "title"].sort()
-      );
-      expect(layout?.areas).toEqual([
-        { area: "header", component: site.outer },
-      ]);
+      expect(file.layouts).toEqual([]);
       expect(file.components.map(item => item.id)).toEqual([
         site.outer,
         site.inner,
       ]);
-      expect(JSON.stringify(file)).not.toMatch(/default/i);
     });
 
     it("exports a component never published as its draft, saying so", async () => {
