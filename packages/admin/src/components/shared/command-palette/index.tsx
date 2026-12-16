@@ -19,6 +19,7 @@ import {
   useState,
   useSyncExternalStore,
   type JSX,
+  type RefObject,
 } from "react";
 
 import type { PluginUserMenuEntry } from "@admin/components/layout/header/header-visibility";
@@ -107,16 +108,17 @@ export function AdminCommandPalette(): JSX.Element {
  */
 const PALETTE_KEY_PRIORITY = -1;
 
-function PaletteDialog(): JSX.Element {
-  const open = useSyncExternalStore(
-    subscribePalette,
-    isPaletteOpen,
-    () => false
-  );
-  const [search, setSearch] = useState("");
-  // The box opens holding the text its opener handed over (`openCommandPalette`),
-  // and what is typed there while the palette is on its way joins it: adjusted
-  // during render, so the frame that draws it already holds it.
+/**
+ * The text the palette's box opens holding: what its opener handed over
+ * (`openCommandPalette`), and what is typed there while the palette is on its
+ * way joins it. Adjusted during render, so the frame that draws the box
+ * already holds it, with the caret after it however much arrived while it
+ * opened. Returns the ref the box is given.
+ */
+function useStartingText(
+  open: boolean,
+  setSearch: (text: string) => void
+): RefObject<HTMLInputElement | null> {
   const startingText = useSyncExternalStore(
     subscribePalette,
     paletteStartingText,
@@ -128,13 +130,22 @@ function PaletteDialog(): JSX.Element {
     setShown({ open, startingText });
     if (open) setSearch(startingText);
   }
-  // The caret after the text the palette opened holding, however much of it
-  // arrived while it opened.
   useEffect(() => {
     const input = inputRef.current;
     if (!open || input === null || startingText === "") return;
     input.setSelectionRange(startingText.length, startingText.length);
   }, [open, startingText]);
+  return inputRef;
+}
+
+function PaletteDialog(): JSX.Element {
+  const open = useSyncExternalStore(
+    subscribePalette,
+    isPaletteOpen,
+    () => false
+  );
+  const [search, setSearch] = useState("");
+  const inputRef = useStartingText(open, setSearch);
   // A plugin's menu item run from here runs as the person's menu runs it, and
   // what it opens is held here, where it outlives the palette closing.
   const pluginAction = usePluginMenuAction();

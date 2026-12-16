@@ -64,6 +64,27 @@ export function paletteShortcut(apple: boolean): string {
   return apple ? "⌘K" : "Ctrl K";
 }
 
+/** Whether a key held with these modifiers is a shortcut rather than text. */
+function isShortcut(event: KeyboardEvent, apple: boolean): boolean {
+  // ⌘ held, or Ctrl held alone. Ctrl and Alt together is AltGr, and Option
+  // alone on a Mac, both of which type letters ("ą", "é"), so those are text.
+  if (event.metaKey || (event.ctrlKey && !event.altKey)) return true;
+  // Off Apple, Alt held alone opens the browser's menus and access keys, so
+  // it is a shortcut there; Option alone on a Mac types.
+  return event.altKey && !event.ctrlKey && !apple;
+}
+
+/**
+ * Whether a key pressed on the box types text the palette should hold: one
+ * character, counted by code point, so a letter outside the basic plane (an
+ * emoji, a historic script) is text too; a named key (Tab, ArrowDown) is not.
+ * Space and Enter open the palette through the click they make.
+ */
+function typesText(event: KeyboardEvent, apple: boolean): boolean {
+  if (isShortcut(event, apple)) return false;
+  return [...event.key].length === 1 && event.key !== " ";
+}
+
 /**
  * The Content panel's one search: a box reading "Search or jump to…" that is
  * the command palette's way in, and never filters the panel. A click, Enter or
@@ -88,18 +109,7 @@ export function PaletteSearchBox({
       openCommandPalette(event.currentTarget);
       return;
     }
-    // A shortcut is not text: ⌘ held, or Ctrl held alone. Ctrl and Alt
-    // together is AltGr, and Option alone on a Mac, both of which type
-    // letters ("ą", "é"), so those are text.
-    if (event.metaKey || (event.ctrlKey && !event.altKey)) return;
-    // Off Apple, Alt held alone opens the browser's menus and access keys,
-    // so it is a shortcut there; Option alone on a Mac types.
-    if (event.altKey && !event.ctrlKey && !apple) return;
-    // One character, counted by code point, so a letter outside the basic
-    // plane (an emoji, a historic script) is text too; a named key (Tab,
-    // ArrowDown) is not. Space and Enter open the palette through the click
-    // they make.
-    if ([...event.key].length !== 1 || event.key === " ") return;
+    if (!typesText(event, apple)) return;
     event.preventDefault();
     openCommandPalette(event.currentTarget, event.key);
   };

@@ -62,6 +62,111 @@ export type ContentLandingState =
   | { status: "failed"; failure: ContentLandingFailure }
   | { status: "settled"; landing: ContentLanding };
 
+/** The access and list reads a failure is judged by, as their hooks give them. */
+interface ReadsForFailure {
+  content: ReturnType<typeof useCurrentUserPermissions>["content"];
+  retry: () => void;
+  collections: ReturnType<typeof useEveryListedCollection>;
+  singles: ReturnType<typeof useSidebarSingleList>;
+}
+
+/** Why the landing cannot be decided, or `null` when it can. */
+function failureOf({
+  content,
+  retry,
+  collections,
+  singles,
+}: ReadsForFailure): ContentLandingFailure | null {
+  // Without the server's answer about what the reader may do, the lists are
+  // filtered through nothing and read as empty, which would say there is no
+  // content to open; that is said as a failure instead.
+  if (!content.hasAnswer && content.error !== null) {
+    return {
+      title: "Couldn't check your access",
+      description:
+        "The admin couldn't load what you may do with collections and Singles, so it can't tell where Content opens.",
+      error: content.error,
+      retry,
+    };
+  }
+  // A list failed with nothing to show for it: a refresh that failed over a
+  // list already in hand still lands on that list. Asked of the answer, not
+  // of what the reader may read in it, which is empty for a reader of
+  // Singles alone.
+  const failedList = [
+    { ...collections, empty: !collections.hasArrived },
+    { ...singles, empty: !singles.isComplete },
+  ].find(list => list.error !== null && list.empty);
+  if (failedList === undefined) return null;
+  return {
+    title: "Couldn't load your content",
+    description:
+      "The admin couldn't load every collection and Single, so it can't tell where Content opens.",
+    error: failedList.error,
+    retry: () => {
+      collections.retry();
+      singles.retry();
+    },
+  };
+}
+
+/** A read's state as the wait asks of it: still on its way, or failed. */
+interface ReadState {
+  isPending: boolean;
+  isError: boolean;
+}
+
+/** Whether a read is still on its way; a failed one is not waited on. */
+const onItsWay = (read: ReadState): boolean => read.isPending && !read.isError;
+
+/**
+ * Whether an answer the landing rests on is still on its way. A failed
+ * preferences, menu or review read is not waited on: Content then opens the
+ * first item, as it does for a person with no kept list.
+ */
+function stillAsking(answers: {
+  collections: ReturnType<typeof useEveryListedCollection>;
+  singles: ReturnType<typeof useSidebarSingleList>;
+  content: ReturnType<typeof useCurrentUserPermissions>["content"];
+  groups: ReadState;
+  preferences: ReadState;
+  waiting: ReadState;
+  changeAwaitingAnswer: boolean;
+  metadataPending: boolean;
+}): boolean {
+  return (
+    answers.collections.isLoading ||
+    !answers.singles.isComplete ||
+    answers.content.isLoading ||
+    // An answer not yet in, or one for another language kept on screen while
+    // this one's is asked: it grants nothing, which would read as nothing to open.
+    !answers.content.hasAnswer ||
+    onItsWay(answers.groups) ||
+    onItsWay(answers.preferences) ||
+    // A change made before the first read answered lets that read go, which
+    // reads as a failure; the change's answer, or the read after its refusal,
+    // brings the person's preferences, so it is waited for. Once neither
+    // brought one, Content opens the first item.
+    answers.changeAwaitingAnswer ||
+    onItsWay(answers.waiting) ||
+    // A refused metadata read ends its wait, as a failed read does above.
+    answers.metadataPending
+  );
+}
+
+/** The first plugin menu item placed under Collections or Singles, or `null`. */
+function pluginMenuHref(
+  plugins: Parameters<typeof resolveVisibleMenuItems>[0],
+  hasPermission: Parameters<typeof resolveVisibleMenuItems>[1]
+): string | null {
+  return (
+    firstMenuLink([
+      ...resolveVisibleMenuItems(plugins, hasPermission, "collections"),
+      ...resolveVisibleMenuItems(plugins, hasPermission, "singles"),
+    ]) ?? null
+  );
+}
+
 export function useContentLanding({
   leaving = null,
 }: {
@@ -86,65 +191,19 @@ export function useContentLanding({
   const metadata = useBrandingStatus();
   const waiting = useWaitingScope();
 
-  // Without the server's answer about what the reader may do, the lists are
-  // filtered through nothing and read as empty, which would say there is no
-  // content to open; that is said as a failure instead.
-  if (!content.hasAnswer && content.error !== null) {
-    return {
-      status: "failed",
-      failure: {
-        title: "Couldn't check your access",
-        description:
-          "The admin couldn't load what you may do with collections and Singles, so it can't tell where Content opens.",
-        error: content.error,
-        retry,
-      },
-    };
-  }
-  // A list failed with nothing to show for it: a refresh that failed over a
-  // list already in hand still lands on that list. Asked of the answer, not
-  // of what the reader may read in it, which is empty for a reader of
-  // Singles alone.
-  const failedList = [
-    { ...collections, empty: !collections.hasArrived },
-    { ...singles, empty: !singles.isComplete },
-  ].find(list => list.error !== null && list.empty);
-  if (failedList !== undefined) {
-    return {
-      status: "failed",
-      failure: {
-        title: "Couldn't load your content",
-        description:
-          "The admin couldn't load every collection and Single, so it can't tell where Content opens.",
-        error: failedList.error,
-        retry: () => {
-          collections.retry();
-          singles.retry();
-        },
-      },
-    };
-  }
-
-  // A failed preferences, menu or review read is not waited on: Content then
-  // opens the first item, as it does for a person with no kept list.
-  const pending =
-    collections.isLoading ||
-    !singles.isComplete ||
-    content.isLoading ||
-    // An answer not yet in, or one for another language kept on screen while
-    // this one's is asked: it grants nothing, which would read as nothing to open.
-    !content.hasAnswer ||
-    (groups.isPending && !groups.isError) ||
-    (preferences.isPending && !preferences.isError) ||
-    // A change made before the first read answered lets that read go, which
-    // reads as a failure; the change's answer, or the read after its refusal,
-    // brings the person's preferences, so it is waited for. Once neither
-    // brought one, Content opens the first item.
-    changeAwaitingAnswer ||
-    (waiting.isPending && !waiting.isError) ||
-    // A refused metadata read ends its wait, as a failed read does above.
-    metadata.isPending;
-  if (pending) return { status: "pending" };
+  const failure = failureOf({ content, retry, collections, singles });
+  if (failure !== null) return { status: "failed", failure };
+  const asking = stillAsking({
+    collections,
+    singles,
+    content,
+    groups,
+    preferences,
+    waiting,
+    changeAwaitingAnswer,
+    metadataPending: metadata.isPending,
+  });
+  if (asking) return { status: "pending" };
 
   const answered = preferences.isSuccess && answerDrawn;
   return {
@@ -168,19 +227,7 @@ export function useContentLanding({
           single === undefined ? undefined : { collection: single }
         );
       },
-      pluginItemHref:
-        firstMenuLink([
-          ...resolveVisibleMenuItems(
-            branding?.plugins,
-            hasPermission,
-            "collections"
-          ),
-          ...resolveVisibleMenuItems(
-            branding?.plugins,
-            hasPermission,
-            "singles"
-          ),
-        ]) ?? null,
+      pluginItemHref: pluginMenuHref(branding?.plugins, hasPermission),
     }),
   };
 }

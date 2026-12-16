@@ -321,6 +321,67 @@ function firstDrawn(
 }
 
 /**
+ * Whether the reader may still read the kept list: a View is judged where it
+ * opens (`lastListHref`), a collection or Single by the lists the panel reads.
+ */
+function keptListReadable(
+  lastList: string,
+  lists: ContentLists,
+  available: ContentKinds<boolean>
+): boolean {
+  if (lastList.startsWith("view:")) return true;
+  const collectionKept =
+    available.collections &&
+    lists.collections.some(
+      collection => `collection:${collection.name}` === lastList
+    );
+  return (
+    collectionKept ||
+    (available.singles &&
+      lists.singles.some(single => `single:${single.slug}` === lastList))
+  );
+}
+
+/**
+ * The first collection or Single the panel draws under its headings, in the
+ * server's order with pinned rows first in each run, passing over `left`.
+ */
+function firstUnderHeadings(
+  groups: readonly ContentMenuGroup[],
+  lists: ContentLists,
+  available: ContentKinds<boolean>,
+  isPinned: (item: ContentMenuItem) => boolean,
+  left: string | null
+): ContentMenuItem | undefined {
+  const everyday = everydayContentKeys(lists, available);
+  for (const group of groups) {
+    const drawn = group.items.filter(item =>
+      everyday.has(contentItemKey(item))
+    );
+    const first = firstDrawn(
+      drawn,
+      isPinned,
+      item => contentItemKey(item) === left
+    );
+    if (first !== undefined) return first;
+  }
+  return undefined;
+}
+
+/** A collection removed from code (listed under Removed) to open, passing over `left`. */
+function removedCollectionToOpen(
+  lists: ContentLists,
+  available: ContentKinds<boolean>,
+  left: string | null
+): ContentLists["collections"][number] | undefined {
+  if (!available.collections) return undefined;
+  return lists.collections.find(
+    collection =>
+      isRemovedFromCode(collection) && `collection:${collection.name}` !== left
+  );
+}
+
+/**
  * Where a click on Content lands: the list, Single or View the person last
  * opened from the panel, while they may still read it; otherwise the first
  * collection or Single the panel draws under its headings, in the server's
@@ -379,40 +440,19 @@ export function contentLanding({
   singleHref?: (slug: string) => string;
 }): ContentLanding {
   const left = leaving === null ? null : `single:${leaving}`;
-  if (lastList !== null && lastList !== left) {
-    const readable =
-      lastList.startsWith("view:") ||
-      (available.collections &&
-        lists.collections.some(
-          collection => `collection:${collection.name}` === lastList
-        )) ||
-      (available.singles &&
-        lists.singles.some(single => `single:${single.slug}` === lastList));
-    const href = readable
-      ? lastListHref(lastList, reviewsOffered, singleHref)
-      : null;
+  if (
+    lastList !== null &&
+    lastList !== left &&
+    keptListReadable(lastList, lists, available)
+  ) {
+    const href = lastListHref(lastList, reviewsOffered, singleHref);
     if (href !== null) return { kind: "open", href };
   }
-  const everyday = everydayContentKeys(lists, available);
-  for (const group of groups) {
-    const drawn = group.items.filter(item =>
-      everyday.has(contentItemKey(item))
-    );
-    const first = firstDrawn(
-      drawn,
-      isPinned,
-      item => contentItemKey(item) === left
-    );
-    if (first !== undefined)
-      return { kind: "open", href: itemHref(first, singleHref) };
+  const first = firstUnderHeadings(groups, lists, available, isPinned, left);
+  if (first !== undefined) {
+    return { kind: "open", href: itemHref(first, singleHref) };
   }
-  const removed = available.collections
-    ? lists.collections.find(
-        collection =>
-          isRemovedFromCode(collection) &&
-          `collection:${collection.name}` !== left
-      )
-    : undefined;
+  const removed = removedCollectionToOpen(lists, available, left);
   if (removed !== undefined) {
     return {
       kind: "open",
