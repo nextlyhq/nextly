@@ -164,7 +164,7 @@
   gap: 1rem;
 }
 
-.nx-word-style-choices > [role="menuitemradio"] > :last-child {
+.nx-word-style-choices__note {
   text-align: end;
 }
 

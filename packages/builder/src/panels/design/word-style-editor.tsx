@@ -268,24 +268,14 @@ function ColorField({
   onColor: (color: WordStyleDraft["color"]) => void;
 }) {
   const held = isTokenRef(style.color) ? style.color.$token : undefined;
-  const own = typeof style.color === "string" ? style.color : "";
   return (
     <div className="nx-word-styles__color">
-      {held === undefined ? (
-        <ColourValue
-          label={WORDS.color}
-          // A plain label: a style has one color, not one per mode.
-          mode={null}
-          value={own}
-          readOnly={readOnly}
-          onCommit={value => onColor(value.trim() === "" ? undefined : value)}
-        />
-      ) : (
-        <p className="nx-vars-editor__field">
-          <span className="nx-vars-editor__label">{WORDS.color}</span>
-          <span>{siteColorName(tokens, held) ?? held}</span>
-        </p>
-      )}
+      <ColorShown
+        style={style}
+        tokens={tokens}
+        readOnly={readOnly}
+        onColor={onColor}
+      />
       {readOnly || COLOR_LEAF === undefined ? null : (
         <VariableChoice
           leaf={COLOR_LEAF}
@@ -307,6 +297,39 @@ function ColorField({
         </Button>
       )}
     </div>
+  );
+}
+
+/**
+ * The color as it stands: the site color's name, or a field for the style's
+ * own color (empty for none).
+ */
+function ColorShown({
+  style,
+  tokens,
+  readOnly,
+  onColor,
+}: Pick<WordStyleEditorProps, "style" | "tokens" | "readOnly"> & {
+  onColor: (color: WordStyleDraft["color"]) => void;
+}) {
+  if (isTokenRef(style.color)) {
+    const held = style.color.$token;
+    return (
+      <p className="nx-vars-editor__field">
+        <span className="nx-vars-editor__label">{WORDS.color}</span>
+        <span>{siteColorName(tokens, held) ?? held}</span>
+      </p>
+    );
+  }
+  return (
+    <ColourValue
+      label={WORDS.color}
+      // A plain label: a style has one color, not one per mode.
+      mode={null}
+      value={typeof style.color === "string" ? style.color : ""}
+      readOnly={readOnly}
+      onCommit={value => onColor(value.trim() === "" ? undefined : value)}
+    />
   );
 }
 

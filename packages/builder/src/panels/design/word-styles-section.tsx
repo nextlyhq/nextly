@@ -208,6 +208,14 @@ function WordStyleRow({
     style.weight === undefined ? undefined : weightName(style.weight)
   );
   const move = (by: -1 | 1): void => write(moveWordStyle(list, style.id, by));
+  // Every way the popup closes: a change still refused was never saved, so
+  // it goes with the popup and the next opening shows the stored style.
+  const close = (): void => {
+    setOpen(false);
+    setRemoving(false);
+    setRefusal(undefined);
+    setDraft(JSON.parse(stored) as WordStyleDraft);
+  };
   const change = (next: WordStyleDraft): void => {
     setDraft(next);
     const plan = changeWordStyle(list, style.id, next);
@@ -219,16 +227,7 @@ function WordStyleRow({
     write(plan.list);
   };
   return (
-    <PopupRow
-      open={open}
-      onOpen={next => {
-        setOpen(next);
-        if (!next) {
-          setRemoving(false);
-          setRefusal(undefined);
-        }
-      }}
-    >
+    <PopupRow open={open} onOpen={next => (next ? setOpen(true) : close())}>
       <BesidePanelAnchor row={line} />
       <div className="nx-vars__line" ref={line}>
         <PopoverTrigger asChild>
@@ -285,7 +284,7 @@ function WordStyleRow({
         className="nx-vars-editor nx-word-styles__editor"
         aria-label={readOnly ? style.name : WORDS.edit(style.name)}
       >
-        <CloseVariableEditor.Provider value={() => setOpen(false)}>
+        <CloseVariableEditor.Provider value={close}>
           <div className="nx-vars-editor__body" spellCheck={false}>
             <p className="nx-vars-editor__label">{style.name}</p>
             <WordStyleEditor
@@ -307,7 +306,7 @@ function WordStyleRow({
                 onAsk={() => setRemoving(true)}
                 onKeep={() => setRemoving(false)}
                 onRemove={() => {
-                  setOpen(false);
+                  close();
                   write(removeWordStyle(list, style.id));
                 }}
               />

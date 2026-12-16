@@ -177,6 +177,30 @@ describe("the word styles in Design › Text", () => {
     });
   });
 
+  it("opens again on the stored style after closing on a refused change", async () => {
+    const { writes } = draw([ACCENT, SMALL]);
+    const row = screen.getByRole("button", { name: /^Accent/ });
+    act(() => {
+      fireEvent.click(row);
+    });
+    const editor = await screen.findByRole("dialog", { name: "Edit Accent" });
+    fill(editor, "Name", "Small print");
+    act(() => {
+      fireEvent.keyDown(editor, { key: "Escape" });
+    });
+    expect(screen.queryByRole("dialog", { name: "Edit Accent" })).toBeNull();
+    act(() => {
+      fireEvent.click(row);
+    });
+    // Nothing was saved, so the fields show what is stored, with no reason.
+    const again = await screen.findByRole("dialog", { name: "Edit Accent" });
+    expect(within(again).getByLabelText<HTMLInputElement>("Name").value).toBe(
+      "Accent"
+    );
+    expect(within(again).queryByRole("alert")).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
   it("changes a style's size, and refuses one out of range", async () => {
     const { writes } = draw([SMALL]);
     act(() => {

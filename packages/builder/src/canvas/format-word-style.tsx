@@ -243,7 +243,11 @@ export function WordStyleChoices({
           onClick={() => onChoose(choice.id)}
         >
           <span>{choice.name}</span>
-          <span className={`${classPrefix}__choice-note`}>{choice.note}</span>
+          <span
+            className={`${classPrefix}__choice-note nx-word-style-choices__note`}
+          >
+            {choice.note}
+          </span>
         </button>
       ))}
       {onlyNone ? (
