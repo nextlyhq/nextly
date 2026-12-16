@@ -51,16 +51,16 @@ const TITLE_CLASS =
 
 /**
  * The panel's title. The Content panel's goes where a click on Content opens,
- * at `contentHref`; the others name it.
+ * at `contentHref`, Content's own address unless given; the others name it.
  */
 function PanelTitle({
   selectedMain,
   standaloneLabel,
-  contentHref,
+  contentHref = ROUTES.CONTENT,
 }: {
   selectedMain: string;
   standaloneLabel: string;
-  contentHref: string;
+  contentHref?: string;
 }): JSX.Element {
   const title = panelTitle(selectedMain, standaloneLabel);
   if (!isContentSection(selectedMain)) {
@@ -91,12 +91,33 @@ function sectionOwnsPanel(
   selectedMain: string,
   isFolderTreeVisible: boolean,
   content: React.ComponentProps<typeof SubSidebarContent> | undefined,
-  contentAnswered: boolean
+  // Unsaid means answered: only the panel told otherwise holds its track.
+  contentAnswered: boolean | undefined
 ): boolean {
   if (!isSubSidebarCategory(selectedMain, isFolderTreeVisible)) return false;
-  if (content === undefined || !contentAnswered) return true;
+  if (content === undefined || contentAnswered === false) return true;
   if (!isContentSection(selectedMain)) return true;
   return content.hasCollectionsSection || content.hasSinglesSection;
+}
+
+/** The panel track's classes, from its layout. */
+function trackClass(
+  layout: Parameters<typeof subSidebarHoldsWidth>[0]
+): string {
+  return cn(
+    "flex flex-col bg-background overflow-hidden shrink-0",
+    // The width is one decision (`subSidebarHoldsWidth`): on the wide
+    // layout the track has it on a page whose section owns a panel, from
+    // the first paint, and none on a page without one; on the narrow
+    // layout the panel overlays inside the drawer and has width only while
+    // open.
+    subSidebarHoldsWidth(layout) ? "w-64" : "w-0",
+    subSidebarBorderClass(layout),
+    layout.isMobile && "relative",
+    layout.isMobile &&
+      !layout.hasSubSidebar &&
+      "opacity-0 -translate-x-full pointer-events-none"
+  );
 }
 
 export function SubSidebarPanel({
@@ -107,8 +128,8 @@ export function SubSidebarPanel({
   standaloneLabel,
   content,
   outlineBody,
-  contentAnswered = true,
-  contentTitleHref = ROUTES.CONTENT,
+  contentAnswered,
+  contentTitleHref,
 }: {
   isMobile: boolean;
   selectedMain: string;
@@ -167,20 +188,7 @@ export function SubSidebarPanel({
       // The held track on the wide layout is empty while the selection owns no
       // panel, and an empty landmark is noise to assistive technology.
       aria-hidden={hasSubSidebar ? undefined : true}
-      className={cn(
-        "flex flex-col bg-background overflow-hidden shrink-0",
-        // The width is one decision (`subSidebarHoldsWidth`): on the wide
-        // layout the track has it on a page whose section owns a panel, from
-        // the first paint, and none on a page without one; on the narrow
-        // layout the panel overlays inside the drawer and has width only while
-        // open.
-        subSidebarHoldsWidth(layout) ? "w-64" : "w-0",
-        subSidebarBorderClass(layout),
-        isMobile && "relative",
-        isMobile &&
-          !hasSubSidebar &&
-          "opacity-0 -translate-x-full pointer-events-none"
-      )}
+      className={trackClass(layout)}
     >
       {/*
         The title band stays while the track is empty, so the rule under it

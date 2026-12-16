@@ -154,6 +154,44 @@ function stillAsking(answers: {
   );
 }
 
+/**
+ * The kept last list, from an answer of the server's drawn for this session
+ * only; `null` before one, so neither the device's copy nor a change drawn on
+ * it says where Content opens.
+ */
+function keptLastList(
+  preferences: ReturnType<typeof useMyPreferences>,
+  answerDrawn: boolean
+): string | null {
+  if (!preferences.isSuccess || !answerDrawn) return null;
+  return preferences.data.contentLastList ?? null;
+}
+
+/** Whether the reader pinned a Content menu item, by its kind's own pins. */
+function pinnedIn(
+  collectionPins: ReturnType<typeof useSidebarCollectionPins>,
+  singles: ReturnType<typeof useSidebarSingleList>
+): (item: { kind: string; slug: string }) => boolean {
+  return item =>
+    item.kind === "collection"
+      ? collectionPins.isPinned(item.slug)
+      : singles.isPinned(item.slug);
+}
+
+/** Where a Single opens, by the rule its link in the panel is drawn with. */
+function singleAddress(
+  addressOf: ReturnType<typeof useDocumentAddress>,
+  singles: ReturnType<typeof useSidebarSingleList>
+): (slug: string) => string {
+  return slug => {
+    const single = singles.items.find(each => each.slug === slug);
+    return addressOf(
+      { kind: "single", slug },
+      single === undefined ? undefined : { collection: single }
+    );
+  };
+}
+
 /** The first plugin menu item placed under Collections or Singles, or `null`. */
 function pluginMenuHref(
   plugins: Parameters<typeof resolveVisibleMenuItems>[0],
@@ -205,28 +243,19 @@ export function useContentLanding({
   });
   if (asking) return { status: "pending" };
 
-  const answered = preferences.isSuccess && answerDrawn;
   return {
     status: "settled",
     landing: contentLanding({
-      lastList: answered ? (preferences.data.contentLastList ?? null) : null,
+      // Read only from an answer the server gave for this session.
+      lastList: keptLastList(preferences, answerDrawn),
       groups: groups.data ?? [],
       lists: { collections: collections.items, singles: singles.items },
       // The lists are already narrowed to what the reader may read.
       available: { collections: true, singles: true },
       reviewsOffered: waiting.data?.reviews === true,
-      isPinned: item =>
-        item.kind === "collection"
-          ? collectionPins.isPinned(item.slug)
-          : singles.isPinned(item.slug),
+      isPinned: pinnedIn(collectionPins, singles),
       leaving,
-      singleHref: slug => {
-        const single = singles.items.find(each => each.slug === slug);
-        return addressOf(
-          { kind: "single", slug },
-          single === undefined ? undefined : { collection: single }
-        );
-      },
+      singleHref: singleAddress(addressOf, singles),
       pluginItemHref: pluginMenuHref(branding?.plugins, hasPermission),
     }),
   };
