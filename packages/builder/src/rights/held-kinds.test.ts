@@ -84,12 +84,6 @@ describe("what each held control's change is, as the server reads it", () => {
       kinds(BLANK, page({ visibility: { devices: { mobile: true } } }))
     ).toEqual([HELD_KINDS.hideOn]);
   });
-
-  it("the page's search settings", () => {
-    expect(kinds(BLANK, page({}, { seo: { metaTitle: "Hi" } }))).toEqual([
-      HELD_KINDS.searchSettings,
-    ]);
-  });
 });
 
 describe("a style section's rule", () => {

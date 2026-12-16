@@ -14,7 +14,6 @@
  *
  * @module admin/editor/page-settings/settings-search
  */
-import { HELD_KINDS, HeldForRole } from "@nextlyhq/builder/shell";
 import {
   TargetSlot,
   useDocumentIdentity,
@@ -95,15 +94,11 @@ export function SearchPlace({
   const taken = useDocumentIdentity()?.kind === "collection";
   if (place === null || !taken) return plain;
   return (
-    // The page's search settings are words, as the server reads a change
-    // to them: held for a role that can't change words and images.
-    <HeldForRole kind={HELD_KINDS.searchSettings}>
-      <TargetSlot
-        place={PAGE_BUILDER_SETTINGS_PLACE}
-        context={place.context}
-        fallback={plain}
-        blockProps={blockPropsOf(place, at, typePlural)}
-      />
-    </HeldForRole>
+    <TargetSlot
+      place={PAGE_BUILDER_SETTINGS_PLACE}
+      context={place.context}
+      fallback={plain}
+      blockProps={blockPropsOf(place, at, typePlural)}
+    />
   );
 }

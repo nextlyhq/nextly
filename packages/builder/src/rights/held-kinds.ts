@@ -16,7 +16,6 @@ export interface HeldKinds {
   readonly neverQuote: Extract<PageEditKind, "content">;
   readonly html: Extract<PageEditKind, "code">;
   readonly hideOn: Extract<PageEditKind, "layout">;
-  readonly searchSettings: Extract<PageEditKind, "content">;
 }
 
 /** What each held control writes, by the kind of change the server reads it as. */
@@ -31,6 +30,4 @@ export const HELD_KINDS: HeldKinds = {
   html: "code",
   /** The devices the block is hidden on (`visibility.devices`). */
   hideOn: "layout",
-  /** The page's search settings (`settings.seo`). */
-  searchSettings: "content",
 };
