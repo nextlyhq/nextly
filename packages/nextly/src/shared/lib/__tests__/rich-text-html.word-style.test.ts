@@ -67,3 +67,13 @@ describe("a word style on a few words", () => {
     }
   });
 });
+
+describe("bold words wearing a word style, in the default output", () => {
+  it("draw bolder than the style's weight, as the page does, and plain bold stays 700", () => {
+    const styled = html({ format: BOLD, $: { wordStyle: "heavy" } });
+    expect(styled).toContain('<span class="nx-w-heavy"><strong');
+    expect(styled).toContain('style="font-weight:bolder"');
+    expect(styled).not.toContain("font-weight:700");
+    expect(html({ format: BOLD })).toContain('style="font-weight:700"');
+  });
+});

@@ -16,18 +16,18 @@
  */
 
 import {
-  cssColor,
+  emitTokenBlocks,
   isTokenRef,
   isWordStyleId,
   resolveSiteTokens,
+  resolveTokenPrefix,
+  tokenCustomProperty,
   tokenDisplayLabel,
   tokenIdentity,
   usableWordStyles,
-  wordStyleBoldWeight,
   wordStyleClassName,
-  wordStyleEm,
+  wordStylesCss,
   type SiteTokenSet,
-  type WordStyle,
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
@@ -105,63 +105,40 @@ export const WORD_STYLE_DRAWING = {
 
 /**
  * The rules that draw a site's word styles inside `scope`, for a surface
- * away from the canvas, whose sheet is not there (a Rich text's full editor):
- * each style's size relative to the text around it, its weight, and its
- * color with a site color read as the color's own value in the admin's
- * light and dark themes, since the site's variables are not declared there
- * either. A color the format would not write into a style is left out.
+ * away from the canvas, whose sheet is not there (a Rich text's full editor).
+ * The site sheet's own rules (`wordStylesCss`), scoped, over the site's
+ * variables declared on the scope alone: the light values, and under the
+ * admin's dark theme the dark ones, since the page the words are on follows
+ * that theme. Every color the sheet keeps is kept here, a `var()` included,
+ * and nothing is declared on the admin around it.
  */
 export function wordStylePreviewCss(
   tokens: SiteTokenSet | undefined,
   scope: string
 ): string {
-  const styles = usableWordStyles(tokens?.wordStyles);
-  if (styles.length === 0) return "";
-  const values = new Map(
-    resolveSiteTokens(tokens).tokens.map(token => [
-      tokenIdentity(token),
-      token.values,
-    ])
-  );
-  return styles.flatMap(style => previewRules(style, values, scope)).join("\n");
-}
-
-/** A site color's values, light and dark, by identity. */
-type ColorValues = ReadonlyMap<string, { light: string; dark?: string }>;
-
-/**
- * One style's rules for the preview: its look, its color in the admin's dark
- * theme where the site color has a dark value of its own (the page the words
- * are on follows that theme), and the weight bold words wearing it keep.
- */
-function previewRules(
-  style: WordStyle,
-  values: ColorValues,
-  scope: string
-): string[] {
-  const own = isTokenRef(style.color) ? undefined : cssColor(style.color);
-  const site = isTokenRef(style.color)
-    ? values.get(style.color.$token)
-    : undefined;
-  const light = own ?? cssColor(site?.light);
-  const dark = cssColor(site?.dark);
-  const name = wordStyleClassName(style.id);
-  const declarations = [
-    `font-size:${wordStyleEm(style.size)}`,
-    ...(light === undefined ? [] : [`color:${light}`]),
-    ...(style.weight === undefined ? [] : [`font-weight:${style.weight}`]),
-  ];
+  if (usableWordStyles(tokens?.wordStyles).length === 0) return "";
+  const site = resolveSiteTokens(tokens);
+  const { prefix } = resolveTokenPrefix(site.prefix);
+  // The variables the sheet writes, by the emitter's own checks.
+  const written = emitTokenBlocks(site, ":root").emitted;
+  const declared = (mode: "light" | "dark"): string =>
+    written
+      .flatMap(token => {
+        const value = token.values[mode];
+        return value === undefined
+          ? []
+          : [`${tokenCustomProperty(tokenIdentity(token), prefix)}:${value}`];
+      })
+      .join(";");
+  const dark = declared("dark");
   return [
-    `${scope} .${name}{${declarations.join(";")}}`,
-    ...(dark === undefined || dark === light
-      ? []
-      : [`.dark ${scope} .${name}{color:${dark}}`]),
-    ...(style.weight === undefined
-      ? []
-      : [
-          `${scope} :is(strong,b).${name}{font-weight:${String(wordStyleBoldWeight(style.weight))}}`,
-        ]),
-  ];
+    `${scope}{${declared("light")}}`,
+    ...(dark === "" ? [] : [`.dark ${scope}{${dark}}`]),
+    ...wordStylesCss(site.wordStyles, prefix)
+      .split("\n")
+      .filter(rule => rule !== "")
+      .map(rule => `${scope} ${rule}`),
+  ].join("\n");
 }
 
 /** Arrow keys, Home and End move between the choices, wrapping. */
