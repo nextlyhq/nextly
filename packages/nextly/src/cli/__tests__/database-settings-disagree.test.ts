@@ -133,6 +133,9 @@ describe("settings whose DB_DIALECT and DATABASE_URL name different databases", 
       // A run ended by a signal has no code, which is not 2 either.
       expect(run.status, output).not.toBeNull();
       expect(run.status, output).not.toBe(2);
+      // Nor does it refuse them under another code: it goes on to its own checks.
+      expect(output).not.toContain("DATABASE_SETTINGS_DISAGREE");
+      expect(output).not.toContain("`DB_DIALECT` is `sqlite`");
     },
     NEXTLY_RUN_TIMEOUT
   );
