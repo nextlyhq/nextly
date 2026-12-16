@@ -263,10 +263,8 @@ describe.each(getConfiguredTestDialects())(
         }
         const start = await groupsOf(t);
         // The case this is about: text alone leaves the stored structure with nothing of its own.
-        expect(start.text).toMatchObject({
-          read: { note: "Hello" },
-          stored: {},
-        });
+        expect(start.text.read).toMatchObject({ note: "Hello" });
+        expect(start.text.stored).toEqual({});
         expect(start["text-inside"]).toMatchObject({
           read: { inner: { hint: "Deep" } },
         });
