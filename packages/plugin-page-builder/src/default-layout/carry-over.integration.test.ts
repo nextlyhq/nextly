@@ -720,10 +720,21 @@ describe.each(getConfiguredTestDialects())(
     it("keeps a carried-over site's set storage, with every page drawn as before and no set route or screen offered", async () => {
       const before = await siteBeforeTheUpgrade();
       const drawnBefore = await everyPageDrawn(before.t);
+      // The site carries its sets over on a start of the release before.
+      await startOn(database!, "released");
+      const carried = await mark().read();
+      expect(isCarriedRecord(carried)).toBe(true);
+      warnings = [];
 
+      // Then it upgrades: a start on a site whose carry-over is done.
       const t = await startOn(database!, "released");
 
-      expect(isCarriedRecord(await mark().read())).toBe(true);
+      // The record is the one the earlier start wrote: this start carried
+      // nothing over again, it found the carry-over done.
+      expect(await mark().read()).toBe(carried);
+      expect(warnings.filter(line => line.includes("carried over"))).toEqual(
+        []
+      );
       expect(drawable(await everyPageDrawn(t))).toEqual(drawable(drawnBefore));
       await expectSetStorageKept(t);
       expect(setScreensAndRoutesOffered()).toEqual([]);
