@@ -29,6 +29,9 @@ vi.mock("@admin/hooks/useContentLanding", () => ({
 }));
 vi.mock("@admin/hooks/useSearchParams", () => ({
   useSearchParams: () => state.search,
+  // The page is at one of its own addresses throughout; leaving them is
+  // `content-landing-forward.test.tsx`'s question.
+  useLocationPathname: () => "/admin/content",
 }));
 vi.mock("@admin/lib/navigation", () => ({
   replaceTo: (path: string) => replaceTo(path),

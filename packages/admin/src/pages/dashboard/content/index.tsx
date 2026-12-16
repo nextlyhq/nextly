@@ -22,7 +22,10 @@ import { ROUTES } from "@admin/constants/routes";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useContentLanding } from "@admin/hooks/useContentLanding";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
-import { useSearchParams } from "@admin/hooks/useSearchParams";
+import {
+  useLocationPathname,
+  useSearchParams,
+} from "@admin/hooks/useSearchParams";
 import { replaceTo } from "@admin/lib/navigation";
 import { CHANGE_SETTINGS } from "@admin/lib/permissions/system-policy";
 import { singleLeftFrom } from "@admin/lib/sidebar-landing";
@@ -83,12 +86,27 @@ function NothingToOpen(): JSX.Element {
   );
 }
 
+/** The addresses this page answers, each leading where Content opens. */
+const CONTENT_ADDRESSES: ReadonlySet<string> = new Set([
+  ROUTES.CONTENT,
+  ROUTES.COLLECTIONS,
+  ROUTES.SINGLES,
+]);
+
 export default function ContentLandingPage(): JSX.Element {
   const state = useContentLanding({
     leaving: singleLeftFrom(useSearchParams().leaving),
   });
+  // 🔴 Forwards only while the address is still one of its own. Its forward
+  // moves the address while the page is still mounted; read again there, the
+  // query it was opened with (`leaving`) is gone, and the landing, decided
+  // afresh, would forward a second time, back into the Single being left. A
+  // later visit to one of its addresses decides again.
+  const atOwnAddress = CONTENT_ADDRESSES.has(
+    useLocationPathname().replace(/\/$/, "")
+  );
   const forwardTo =
-    state.status === "settled" && state.landing.kind === "open"
+    atOwnAddress && state.status === "settled" && state.landing.kind === "open"
       ? state.landing.href
       : null;
   useEffect(() => {
