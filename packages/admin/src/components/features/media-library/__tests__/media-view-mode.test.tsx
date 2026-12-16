@@ -6,7 +6,7 @@
  * before it has one.
  */
 import { act, renderHook, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -106,6 +106,30 @@ describe("Media's view", () => {
     expect(prefs.get).toHaveBeenCalledWith(MY_PREFERENCES_PATH);
     await waitFor(() => expect(seen.at(-1)).toBe("list"));
     expect(seen).not.toContain("grid");
+  });
+
+  it("keeps a choice made as the first view is drawn, before the view is held", async () => {
+    prefs.get.mockResolvedValue(DEFAULT_PREFERENCES);
+    let chosen = false;
+    const { result } = renderHook(
+      () => {
+        const [mode, choose] = useMediaViewMode();
+        // In the commit that first draws a view, before its effects hold it:
+        // where a click landing between the two is handled.
+        useLayoutEffect(() => {
+          if (mode !== undefined && !chosen) {
+            chosen = true;
+            choose("list");
+          }
+        });
+        return mode;
+      },
+      { wrapper }
+    );
+    await waitFor(() => expect(chosen).toBe(true));
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+
+    expect(result.current).toBe("list");
   });
 
   it("is chosen at once, and sent for the person", async () => {

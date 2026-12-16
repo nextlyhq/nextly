@@ -195,7 +195,11 @@ export function useMediaViewMode(): [
   const view = drawn ?? known;
   useEffect(() => {
     if (drawn === undefined && known !== undefined) {
-      setHeld({ view: known, session });
+      // A choice made after this render committed and before this effect ran
+      // (a click landing in between) is already held for the session: kept.
+      setHeld(previous =>
+        previous?.session === session ? previous : { view: known, session }
+      );
     }
   }, [drawn, known, session]);
   const choose = useCallback(
