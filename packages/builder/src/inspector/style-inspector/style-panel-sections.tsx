@@ -323,8 +323,11 @@ function useHeldReasons(
   readOnlyReason: string | undefined
 ): (properties: readonly string[]) => HeldReasons {
   const allowed: EditorAllowedEdits = useAllowedEdits();
+  // A shared style is the site's design, held by its own permission and
+  // locks: the page's switches hold only a block's own styles.
+  const block = React.useContext(StyleTargetContext).kind === "block";
   return properties => {
-    if (readOnlyReason !== undefined) {
+    if (readOnlyReason !== undefined || !block) {
       return { readOnlyReason, roleReason: undefined };
     }
     const roleReason = styleSectionHeldForRole(allowed, properties);

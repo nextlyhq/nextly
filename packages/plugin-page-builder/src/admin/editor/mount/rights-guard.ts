@@ -104,10 +104,21 @@ export function rightsGuardedState(
     raise(why);
     return true;
   };
+  const { firstAdd } = state;
   return {
     ...state,
     apply: op => (refused([op]) ? null : state.apply(op)),
     applyAll: ops => (refused(ops) ? null : state.applyAll(ops)),
+    // A block's first choice (a Columns block's layout) is made through its
+    // own path, which applies to the page beside `applyAll`: judged too.
+    ...(firstAdd === undefined
+      ? {}
+      : {
+          firstAdd: {
+            ...firstAdd,
+            choose: ops => !refused(ops) && firstAdd.choose(ops),
+          },
+        }),
   };
 }
 

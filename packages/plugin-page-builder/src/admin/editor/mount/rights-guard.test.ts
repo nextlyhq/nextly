@@ -164,6 +164,33 @@ describe("the guarded state", () => {
     expect(state.apply).toHaveBeenCalledWith(op);
   });
 
+  it("judges a block's first choice, made beside applyAll, the same way", () => {
+    const choose = vi.fn(() => true);
+    const state = {
+      ...stateOf(),
+      firstAdd: { nodeId: "a", chooser: "columns", choose, skip: vi.fn() },
+    } as unknown as EditorState;
+    const raise = vi.fn();
+    const guarded = rightsGuardedState(state, WORDS, DEFINITIONS, raise);
+    // A layout of the columns' own: layout, which the role can't change.
+    const own: BuilderOp = {
+      kind: "update",
+      id: "a",
+      patch: { styles: { default: { base: { gap: "inherit" } } } },
+    };
+
+    expect(guarded.firstAdd?.choose([own])).toBe(false);
+    expect(choose).not.toHaveBeenCalled();
+    expect(raise).toHaveBeenCalledWith(ROLE_RIGHT_WORDS.layout);
+    const words: BuilderOp = {
+      kind: "update",
+      id: "a",
+      patch: { props: { text: "Bye" } },
+    };
+    expect(guarded.firstAdd?.choose([words])).toBe(true);
+    expect(choose).toHaveBeenCalledWith([words]);
+  });
+
   it("is the state itself for a role that holds every switch", () => {
     const state = stateOf();
     expect(rightsGuardedState(state, undefined, DEFINITIONS, vi.fn())).toBe(
