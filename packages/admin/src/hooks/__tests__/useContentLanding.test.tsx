@@ -26,6 +26,13 @@ const state = vi.hoisted(() => ({
   },
   access: { hasAnswer: true, isLoading: false, error: null as Error | null },
   collectionsError: null as Error | null,
+  // Whether the read of every collection has an answer in hand, and which of
+  // them the reader may read.
+  collectionsArrived: true,
+  readableCollections: [
+    { id: "1", name: "pages", label: "Pages" },
+    { id: "2", name: "posts", label: "Posts" },
+  ] as unknown as ApiCollection[],
   metadataPending: false,
 }));
 
@@ -56,11 +63,9 @@ vi.mock("@admin/hooks/queries/useContentMenu", () => ({
 }));
 vi.mock("@admin/hooks/useSidebarContentLists", () => ({
   useEveryListedCollection: () => ({
-    items: [
-      { id: "1", name: "pages", label: "Pages" },
-      { id: "2", name: "posts", label: "Posts" },
-    ] as unknown as ApiCollection[],
+    items: state.readableCollections,
     isLoading: false,
+    hasArrived: state.collectionsArrived,
     error: state.collectionsError,
     retry: () => {},
   }),
@@ -131,6 +136,11 @@ beforeEach(() => {
   };
   state.access = { hasAnswer: true, isLoading: false, error: null };
   state.collectionsError = null;
+  state.collectionsArrived = true;
+  state.readableCollections = [
+    { id: "1", name: "pages", label: "Pages" },
+    { id: "2", name: "posts", label: "Posts" },
+  ] as unknown as ApiCollection[];
   state.metadataPending = false;
 });
 
@@ -263,5 +273,23 @@ describe("where a click on Content lands, as the page has it", () => {
       status: "settled",
       landing: { kind: "open", href: "/admin/collections/pages" },
     });
+  });
+
+  it("still lands for a reader of Singles alone when a refresh failed over the lists in hand", () => {
+    // They may read no collection, so the list in hand is empty however it
+    // was read. Fails against taking an empty list for one never read.
+    state.readableCollections = [];
+    state.collectionsError = new Error("network blip");
+    expect(landing()).toEqual({
+      status: "settled",
+      // Homepage, the one Single, opens in the Page Builder (see the mock).
+      landing: {
+        kind: "open",
+        href: "/admin/singles/homepage/builder?field=layout",
+      },
+    });
+    // The control: with no answer in hand at all, the failure is said.
+    state.collectionsArrived = false;
+    expect(landing()).toMatchObject({ status: "failed" });
   });
 });

@@ -96,9 +96,8 @@ describe("the Content panel's box", () => {
   it("keeps a letter typed with AltGr or Option, in another alphabet, or outside the basic plane", () => {
     const box = renderBoxWithPalette();
     const typed = [
-      // AltGr arrives as Ctrl and Alt together; Option on a Mac as Alt.
+      // AltGr arrives as Ctrl and Alt together.
       { key: "ą", ctrlKey: true, altKey: true },
-      { key: "é", altKey: true },
       { key: "п" },
       // Two UTF-16 units, one character.
       { key: "😀" },
@@ -109,6 +108,22 @@ describe("the Content panel's box", () => {
       expect(paletteInput().value).toBe(key.key);
       act(() => setPaletteOpen(false));
     }
+  });
+
+  it("takes Alt and a letter for a menu key off Apple, and Option and a letter on a Mac for text", () => {
+    // Off Apple, Alt alone opens the browser's menus and access keys.
+    // Fails against taking every Alt for AltGr or Option.
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const windows = renderBoxWithPalette();
+    fireEvent.keyDown(windows, { key: "f", altKey: true });
+    expect(isPaletteOpen()).toBe(false);
+    cleanup();
+    // On a Mac, Option types letters ("é").
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const mac = renderBoxWithPalette();
+    fireEvent.keyDown(mac, { key: "é", altKey: true });
+    expect(isPaletteOpen()).toBe(true);
+    expect(paletteInput().value).toBe("é");
   });
 
   it("keeps what reaches the box while the palette is still opening", () => {

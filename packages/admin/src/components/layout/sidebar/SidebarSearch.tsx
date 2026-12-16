@@ -1,8 +1,9 @@
-import { detectApplePlatform, Input } from "@nextlyhq/ui";
-import { useSyncExternalStore, type JSX, type KeyboardEvent } from "react";
+import { Input } from "@nextlyhq/ui";
+import type { JSX, KeyboardEvent } from "react";
 
 import { Search } from "@admin/components/icons";
 import { openCommandPalette } from "@admin/components/shared/command-palette/palette-store";
+import { useApplePlatform } from "@admin/components/shared/command-palette/PaletteSearchButton";
 
 interface SidebarSearchProps {
   placeholder: string;
@@ -55,16 +56,13 @@ export function SidebarSearch({
 
 /**
  * The shortcut that opens the command palette, as the Content panel's box
- * shows it: ⌘K on an Apple machine, Ctrl K on the others, which have no ⌘ key.
+ * shows it in its key cap: ⌘K on an Apple machine, Ctrl K on the others,
+ * which have no ⌘ key. The rail's Search button names it in words instead
+ * ("Search (Ctrl+K)"); the two read differently by design.
  */
 export function paletteShortcut(apple: boolean): string {
   return apple ? "⌘K" : "Ctrl K";
 }
-
-/** The platform never changes while the page is open. */
-const subscribeNever = () => () => {};
-// A server render can't know the platform; the first client render corrects it.
-const appleOnServer = () => true;
 
 /**
  * The Content panel's one search: a box reading "Search or jump to…" that is
@@ -80,11 +78,7 @@ export function PaletteSearchBox({
   /** Drawn but not usable, as while the panel is drawn from memory. */
   disabled?: boolean;
 }): JSX.Element {
-  const apple = useSyncExternalStore(
-    subscribeNever,
-    detectApplePlatform,
-    appleOnServer
-  );
+  const apple = useApplePlatform();
   const shortcut = paletteShortcut(apple);
   const typeInto = (event: KeyboardEvent<HTMLButtonElement>) => {
     // An input method composing text (Japanese, Chinese, Korean and others)
@@ -98,6 +92,9 @@ export function PaletteSearchBox({
     // together is AltGr, and Option alone on a Mac, both of which type
     // letters ("ą", "é"), so those are text.
     if (event.metaKey || (event.ctrlKey && !event.altKey)) return;
+    // Off Apple, Alt held alone opens the browser's menus and access keys,
+    // so it is a shortcut there; Option alone on a Mac types.
+    if (event.altKey && !event.ctrlKey && !apple) return;
     // One character, counted by code point, so a letter outside the basic
     // plane (an emoji, a historic script) is text too; a named key (Tab,
     // ArrowDown) is not. Space and Enter open the palette through the click

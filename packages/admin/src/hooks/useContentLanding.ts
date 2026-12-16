@@ -101,9 +101,11 @@ export function useContentLanding({
     };
   }
   // A list failed with nothing to show for it: a refresh that failed over a
-  // list already in hand still lands on that list.
+  // list already in hand still lands on that list. Asked of the answer, not
+  // of what the reader may read in it, which is empty for a reader of
+  // Singles alone.
   const failedList = [
-    { ...collections, empty: collections.items.length === 0 },
+    { ...collections, empty: !collections.hasArrived },
     { ...singles, empty: !singles.isComplete },
   ].find(list => list.error !== null && list.empty);
   if (failedList !== undefined) {

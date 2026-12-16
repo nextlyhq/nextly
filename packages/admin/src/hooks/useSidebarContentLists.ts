@@ -89,6 +89,9 @@ export function useEveryListedCollection() {
     }),
     // One read of every collection: once it settles the list is whole.
     isLoading: query.isLoading,
+    // Whether an answer is in hand, whatever the reader may read of it: a
+    // reader of Singles alone has an empty list that is still the answer.
+    hasArrived: query.data !== undefined,
     error: query.error,
     retry: () => void query.refetch(),
   };

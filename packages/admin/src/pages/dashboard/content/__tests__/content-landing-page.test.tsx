@@ -16,6 +16,8 @@ const state = vi.hoisted(() => ({
   search: {} as Record<string, string | string[] | undefined>,
   asked: [] as unknown[],
   showBuilder: true as boolean | undefined,
+  permissionsAnswered: true,
+  permissionsError: null as Error | null,
 }));
 const replaceTo = vi.hoisted(() => vi.fn());
 
@@ -34,6 +36,8 @@ vi.mock("@admin/lib/navigation", () => ({
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   useCurrentUserPermissions: () => ({
     hasPermission: (slug: string) => state.permissions.includes(slug),
+    hasAnswer: state.permissionsAnswered,
+    error: state.permissionsError,
   }),
 }));
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
@@ -48,6 +52,8 @@ beforeEach(() => {
   state.search = {};
   state.asked = [];
   state.showBuilder = true;
+  state.permissionsAnswered = true;
+  state.permissionsError = null;
 });
 afterEach(() => cleanup());
 
@@ -98,6 +104,30 @@ describe("Content's own address", () => {
         .getByRole("link", { name: /Create a collection/ })
         .getAttribute("href")
     ).toBe("/admin/builder/collections/new");
+  });
+
+  it("says nothing of access until the reader's permissions are known", () => {
+    state.landing = {
+      status: "settled",
+      landing: { kind: "nothing-to-open" },
+    };
+    state.permissions = [...CHANGE_SETTINGS];
+    // The permission list is a read of its own, after the content answer.
+    // Fails against telling an administrator to ask an administrator.
+    state.permissionsAnswered = false;
+    render(<ContentLandingPage />);
+    expect(screen.queryByText(/Ask an administrator/)).toBeNull();
+    expect(screen.queryByText("No content you can open")).toBeNull();
+    cleanup();
+    // The read failed: there is still nothing to open, and nothing is
+    // claimed of who may change that.
+    state.permissionsError = new Error("offline");
+    render(<ContentLandingPage />);
+    expect(screen.getByText("No content you can open")).toBeTruthy();
+    expect(screen.queryByText(/Ask an administrator/)).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: /Create a collection/ })
+    ).toBeNull();
   });
 
   it("offers no collection to build until the site says the builder is on", () => {

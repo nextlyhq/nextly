@@ -35,16 +35,25 @@ import { singleLeftFrom } from "@admin/lib/sidebar-landing";
  * Only on the site's explicit `true`, as `BuilderGuard` opens the builder:
  * `undefined` (not answered yet, or the read failed) never says it is on, and
  * the link would lead to a page that sends the reader back.
+ *
+ * The permission list is a read of its own, apart from the content answer the
+ * landing waits on: until it answers, `"unknown"`, so an administrator is
+ * never told to ask one; `"unread"` where it failed.
  */
-function useMayBuildCollections(): boolean {
-  const { hasPermission } = useCurrentUserPermissions();
+function useMayBuildCollections(): boolean | "unknown" | "unread" {
+  const { hasPermission, hasAnswer, error } = useCurrentUserPermissions();
   const branding = useBranding();
+  if (!hasAnswer) return error === null ? "unknown" : "unread";
   return branding.showBuilder === true && CHANGE_SETTINGS.every(hasPermission);
 }
 
 /** There is nothing here the reader can open, and, to one who may build one, how to start. */
 function NothingToOpen(): JSX.Element {
   const canBuild = useMayBuildCollections();
+  // Nothing is claimed until who may build one is known.
+  if (canBuild === "unknown") {
+    return <div className="h-32" aria-hidden="true" />;
+  }
   return (
     <div className="flex min-h-[40vh] items-center justify-center px-6">
       <div className="flex w-full max-w-md flex-col items-center text-center">
@@ -55,11 +64,13 @@ function NothingToOpen(): JSX.Element {
           No content you can open
         </h1>
         <p className="text-sm text-muted-foreground">
-          {canBuild
+          {canBuild === true
             ? "There are no collections or Singles yet. Create a collection to start writing content."
-            : "There are no collections or Singles you can open. Ask an administrator for access."}
+            : canBuild === "unread"
+              ? "There are no collections or Singles you can open."
+              : "There are no collections or Singles you can open. Ask an administrator for access."}
         </p>
-        {canBuild ? (
+        {canBuild === true ? (
           <Button asChild className="mt-8">
             <Link href={ROUTES.BUILDER_COLLECTIONS_NEW}>
               <Plus aria-hidden="true" className="mr-2 h-4 w-4" />
