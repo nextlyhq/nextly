@@ -902,11 +902,41 @@ Shared UI options:
 | `disabled`          | `boolean`                                             | `false`  | Disable the input.                                               |
 | `hidden`            | `boolean`                                             | `false`  | Hide the field from the UI entirely (still settable via API).    |
 | `condition`         | `FieldCondition`                                      | —        | Conditionally show/hide based on another field's value.          |
+| `pageSettings`      | `boolean`                                             | `false`  | Experimental. Also show it in the Page Builder's Page settings.  |
 | `className`         | `string`                                              | —        | Custom CSS class on the wrapper.                                 |
 | `style`             | `Record<string, string>`                              | —        | Inline styles on the wrapper.                                    |
 | `components.Field`  | `React.ComponentType<FieldComponentProps>`            | —        | Custom form-field renderer.                                      |
 | `components.Cell`   | `React.ComponentType<CellComponentProps>`             | —        | Custom list/table cell renderer.                                 |
 | `components.Filter` | `React.ComponentType<FilterComponentProps>`           | —        | Custom list-view filter UI.                                      |
+
+#### Beside the page
+
+An author often sets a field such as an excerpt while looking at the page. In the
+[Page Builder](/docs/page-builder/editor#page-settings-and-block), `pageSettings: true`
+shows it in the right panel's **Page settings** too, beside the canvas:
+
+```typescript
+import { textarea } from "nextly";
+
+textarea({
+  name: "excerpt",
+  label: "Excerpt",
+  admin: { pageSettings: true },
+});
+```
+
+It stays in the entry's form, and both edit the one value, under the field's own access,
+condition and validation. It works on the top-level fields of a collection defined in code.
+A field inside a group isn't one, even where the group has no name. The Schema Builder has
+no setting for it, and doesn't keep it on a collection made there. A field a plugin's tab
+holds, such as the SEO plugin's, stays on that tab, and a Single shows none.
+
+These stay in **Details** alone even when marked, because their inputs keep something the
+form's value doesn't hold, and two of them at once would disagree: a repeater, a component,
+an upload, a JSON field, a page layout, and a group with one of them anywhere inside it. The
+line at the end of **Page settings** names them, with the way there. An input of your own
+(`admin.component`, or a plugin's field type) is drawn in both places, so it should keep
+nothing but the field's value.
 
 #### Conditional logic
 
