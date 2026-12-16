@@ -86,6 +86,11 @@ function messageOf(reason: unknown): string {
     : "Couldn't save the settings.";
 }
 
+/** Whether a value was chosen, and is not the one saved. */
+function isChange<T>(chosen: T | undefined, saved: T | undefined): boolean {
+  return chosen !== undefined && chosen !== saved;
+}
+
 /** What of `draft` differs from what is saved: what Save would write. */
 function changesOf(
   draft: Draft,
@@ -94,7 +99,7 @@ function changesOf(
   savedWordColours: boolean | undefined
 ): Draft {
   const changes: { -readonly [K in keyof Draft]: Draft[K] } = {};
-  if (draft.homepage !== undefined && draft.homepage !== savedHome) {
+  if (isChange(draft.homepage, savedHome)) {
     changes.homepage = draft.homepage;
   }
   for (const part of PARTS) {
@@ -106,10 +111,7 @@ function changesOf(
       changes[part] = chosen;
     }
   }
-  if (
-    draft.customWordColours !== undefined &&
-    draft.customWordColours !== savedWordColours
-  ) {
+  if (isChange(draft.customWordColours, savedWordColours)) {
     changes.customWordColours = draft.customWordColours;
   }
   return changes;
@@ -190,16 +192,13 @@ export function GeneralTab({
   );
   const askChoicesAgain = useAskChoicesAgain();
   const savedParts = useSaved(parts.data);
-  const wordColours = useSavedWordColours();
-  const savedSwitch = useSaved(wordColours.data);
-  // Unknown, and so not drawn, until it is read.
-  const savedWordColours = savedSwitch.current?.customWordColours;
+  const wordColours = useWordColoursChoice();
   // A draft equal to what is saved is no change, so Save stays quiet.
   const changes = changesOf(
     draft,
     home.state === "ready" ? home.page?.id : undefined,
     savedParts.current,
-    savedWordColours
+    wordColours.saved
   );
   const editing = Object.keys(changes).length > 0;
   useEffect(() => onEditingChange?.(editing), [editing, onEditingChange]);
@@ -213,7 +212,7 @@ export function GeneralTab({
         setHomePage,
         savedParts.current?.version,
         askChoicesAgain,
-        savedSwitch.answered
+        wordColours.answered
       );
       if (saved !== undefined) savedParts.answered(saved);
       setDraft(left);
@@ -225,7 +224,7 @@ export function GeneralTab({
       // refusal (a change saved meanwhile), so the draft kept is compared
       // with, and saved from, what is saved now.
       parts.refetch();
-      if (changes.customWordColours !== undefined) wordColours.refetch();
+      wordColours.readAfter(changes);
       setSaving(false);
     }
   };
@@ -249,15 +248,12 @@ export function GeneralTab({
           setDraft(held => ({ ...held, [part]: choice }))
         }
       />
-      {savedWordColours === undefined ? null : (
-        <WordColoursSwitch
-          on={draft.customWordColours ?? savedWordColours}
-          disabled={saving}
-          onChange={on =>
-            setDraft(held => ({ ...held, customWordColours: on }))
-          }
-        />
-      )}
+      <WordColoursSwitch
+        saved={wordColours.saved}
+        chosen={draft.customWordColours}
+        disabled={saving}
+        onChange={on => setDraft(held => ({ ...held, customWordColours: on }))}
+      />
       <div className="nx-pb-settings-general__actions">
         <Button
           type="button"
@@ -283,24 +279,48 @@ export function GeneralTab({
   );
 }
 
-/** Whether words may have a colour that is not the site's: off until chosen. */
+/**
+ * What General compares its choice for words' colours with: what is saved, the
+ * save's own answer first. Read again after a save that changed it, refused
+ * or not.
+ */
+function useWordColoursChoice() {
+  const read = useSavedWordColours();
+  const { current, answered } = useSaved(read.data);
+  return {
+    saved: current?.customWordColours,
+    answered,
+    readAfter: (changes: Draft): void => {
+      if (changes.customWordColours !== undefined) read.refetch();
+    },
+  };
+}
+
+/**
+ * Whether words may have a colour that is not the site's: off until chosen.
+ * Unknown, and so not drawn, until what is saved is read.
+ */
 function WordColoursSwitch({
-  on,
+  saved,
+  chosen,
   disabled,
   onChange,
 }: {
-  on: boolean;
+  saved: boolean | undefined;
+  /** The choice not saved yet, where there is one. */
+  chosen: boolean | undefined;
   disabled: boolean;
   onChange: (on: boolean) => void;
-}): JSX.Element {
+}): JSX.Element | null {
   const id = useId();
+  if (saved === undefined) return null;
   return (
     <section aria-labelledby={`${id}-label`} className="nx-pb-site-homepage">
       <div className="nx-pb-settings-general__actions">
         <Switch
           id={id}
           aria-describedby={`${id}-help`}
-          checked={on}
+          checked={chosen ?? saved}
           disabled={disabled}
           onCheckedChange={onChange}
         />

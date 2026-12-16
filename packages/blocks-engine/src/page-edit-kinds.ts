@@ -266,37 +266,53 @@ function kindsAgainst(
   const before = placements(baseline?.nodes ?? []);
   const after = placements(written?.nodes ?? []);
   const copied = placementKinds(before, after, copies, kinds);
-  // The colors of their own the page's words have. Asked of the page rather
-  // than of one block, so typing in colored words, splitting them into two
-  // blocks or joining them to another never reads as choosing their color.
-  // Read once, and only for a write whose words have such a color.
-  let held: ReadonlySet<string> | undefined;
+  const held = wordColoursHeldIn(before);
   for (const [id, { node }] of after) {
     if (copied.has(id)) continue;
     const old = before.get(id)?.node;
     nodeKinds(old, node, definitions, kinds);
     if (kinds.has("customValues")) continue;
-    const colours = ownWordColours([node.props, node.bindings]);
-    if (colours.size === 0) continue;
-    held ??= ownWordColours(
-      [...before.values()].map(placed => [
-        placed.node.props,
-        placed.node.bindings,
-      ])
-    );
-    // A new block also starts with what it is placed with.
-    const known = new Set(held);
-    if (old === undefined) {
-      for (const colour of ownWordColours(startingProps(node, definitions))) {
-        known.add(colour);
-      }
-    }
-    if ([...colours].some(colour => !known.has(colour))) {
+    if (choosesWordColour(old, node, held, definitions)) {
       kinds.add("customValues");
     }
   }
   documentKinds(baseline, written, kinds);
   return kinds;
+}
+
+/**
+ * The colours of their own the page's words have. Asked of the page rather
+ * than of one block, so typing in coloured words, splitting them into two
+ * blocks or joining them to another never reads as choosing their colour.
+ * Read once, and only when asked: for a write whose words have such a colour.
+ */
+function wordColoursHeldIn(
+  before: ReadonlyMap<string, Placed>
+): () => ReadonlySet<string> {
+  let held: ReadonlySet<string> | undefined;
+  return () =>
+    (held ??= ownWordColours(
+      [...before.values()].map(({ node }) => [node.props, node.bindings])
+    ));
+}
+
+/**
+ * Whether a block's words take a colour of their own that no words on the page
+ * had; a new block (`old` absent) also starts with what it is placed with.
+ */
+function choosesWordColour(
+  old: BlockNode | undefined,
+  node: BlockNode,
+  held: () => ReadonlySet<string>,
+  definitions: PageEditDefinitions
+): boolean {
+  const colours = [...ownWordColours([node.props, node.bindings])];
+  if (colours.length === 0) return false;
+  const placedWith =
+    old === undefined
+      ? ownWordColours(startingProps(node, definitions))
+      : new Set<string>();
+  return colours.some(colour => !held().has(colour) && !placedWith.has(colour));
 }
 
 /**

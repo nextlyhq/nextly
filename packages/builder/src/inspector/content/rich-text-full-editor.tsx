@@ -496,20 +496,13 @@ function ToolbarButton({
     "data-format-action": action,
   };
   if (action === "bold" || action === "italic") {
-    const bold = action === "bold";
     return (
-      <button
-        {...common}
-        aria-label={
-          bold ? FORMAT_BAR_WORDS.boldName : FORMAT_BAR_WORDS.italicName
-        }
-        aria-pressed={selection?.[action] === true}
-        aria-keyshortcuts={bold ? "Meta+B Control+B" : "Meta+I Control+I"}
-        data-mark={action}
-        onClick={() => session?.format?.(action)}
-      >
-        {bold ? FORMAT_BAR_WORDS.bold : FORMAT_BAR_WORDS.italic}
-      </button>
+      <MarkButton
+        common={common}
+        mark={action}
+        selection={selection}
+        session={session}
+      />
     );
   }
   if (action === "link") {
@@ -558,6 +551,35 @@ function ToolbarButton({
       onClick={() => session?.block?.(action)}
     >
       {face}
+    </button>
+  );
+}
+
+/** B or I: a mark, said on when the selected words carry it. */
+function MarkButton({
+  common,
+  mark,
+  selection,
+  session,
+}: {
+  common: React.ButtonHTMLAttributes<HTMLButtonElement>;
+  mark: "bold" | "italic";
+  selection: FormatSelection | null;
+  session: Attached | null;
+}): React.JSX.Element {
+  const bold = mark === "bold";
+  return (
+    <button
+      {...common}
+      aria-label={
+        bold ? FORMAT_BAR_WORDS.boldName : FORMAT_BAR_WORDS.italicName
+      }
+      aria-pressed={selection?.[mark] === true}
+      aria-keyshortcuts={bold ? "Meta+B Control+B" : "Meta+I Control+I"}
+      data-mark={mark}
+      onClick={() => session?.format?.(mark)}
+    >
+      {bold ? FORMAT_BAR_WORDS.bold : FORMAT_BAR_WORDS.italic}
     </button>
   );
 }

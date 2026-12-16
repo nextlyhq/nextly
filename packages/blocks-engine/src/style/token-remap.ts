@@ -172,19 +172,36 @@ export function remapWordColours<T>(
   const passages = new Set<unknown>();
   while (open.length > 0) {
     const holder = open.pop() as Record<string, unknown>;
-    for (const [key, value] of Object.entries(holder)) {
-      if (value === null || typeof value !== "object") continue;
-      if (key === "root" && passages.has(holder)) continue;
-      if (isRichTextValue(value)) {
-        holder[key] = passagePointed(value, remap.ids);
-        passages.add(holder[key]);
-      } else {
-        holder[key] = Array.isArray(value) ? [...value] : { ...value };
-      }
-      open.push(holder[key] as Record<string, unknown>);
+    for (const [key, value] of heldIn(holder, passages.has(holder))) {
+      const passage = isRichTextValue(value);
+      const copy = passage ? passagePointed(value, remap.ids) : copyOf(value);
+      if (passage) passages.add(copy);
+      holder[key] = copy;
+      open.push(copy as Record<string, unknown>);
     }
   }
   return whole.values as T;
+}
+
+/**
+ * What `holder` holds that can itself hold words, by key: its records and its
+ * lists, without the `root` of a passage whose words are pointed already.
+ */
+function heldIn(
+  holder: Record<string, unknown>,
+  pointed: boolean
+): [string, object][] {
+  return Object.entries(holder).filter(
+    (entry): entry is [string, object] =>
+      entry[1] !== null &&
+      typeof entry[1] === "object" &&
+      !(pointed && entry[0] === "root")
+  );
+}
+
+/** A record or a list of its own, holding what `value` holds. */
+function copyOf(value: object): object {
+  return Array.isArray(value) ? [...(value as unknown[])] : { ...value };
 }
 
 /** A passage with the colours of its words pointed. */
