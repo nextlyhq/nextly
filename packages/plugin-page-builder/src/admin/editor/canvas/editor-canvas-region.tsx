@@ -39,8 +39,6 @@ import { canvasNamedQueriesIn } from "../../named-queries-client";
 import type { LibraryReadState } from "../../pattern-library-client";
 import type { EditorView } from "../editor-view";
 import { DoubleHeaderNotice } from "../header-footer/double-header-notice";
-import { EmptyRegionBandsOverlay } from "../header-footer/empty-region-bands";
-import { PAGE_PLACEHOLDER_WORDS } from "../header-footer/set-words";
 import { viewServices } from "../inspector/editor-services";
 import {
   TemplateTextHint,
@@ -255,9 +253,6 @@ function drawnCanvasProps(
     // The page as drawn, the previewed entry's blocks composed in once,
     // here, with the conditions judged on it.
     composed: view.composedDocument,
-    // On a set's own screen, where any page goes, between its header and
-    // footer.
-    ...placeholderOf(view),
   };
 }
 
@@ -456,13 +451,6 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                   area={editedArea(view)}
                   onPress={view.editing.pulseDone}
                 />
-                {/* "Use a component", opened from an empty area's band,
-                    anchored where the band's button is. */}
-                <EmptyRegionBandsOverlay
-                  bands={view.emptyRegionBands}
-                  cards={view.regionCards}
-                  requestEdit={view.regionEditing.requestEdit}
-                />
                 {/* An Image with no picture: "Add an image" with Upload,
                     Media library and Link, and a file dropped on it, through
                     the admin's media library. First, so the marks, the drop
@@ -563,8 +551,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                   the cursor in it. An empty page's row of starter pages fills
                   the page from the one picked, as one undo step.
                 */}
-                {/* The empty page's start area and the "+" in each gap; on
-                    a set's screen, none, its placeholder standing there. */}
+                {/* The empty page's start area and the "+" in each gap. */}
                 {pageInserters(view)}
                 {/* A block just added that asks for a choice (Columns: its
                     layout) draws its chooser in place of its body until the
@@ -633,9 +620,6 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                   replaceWithRichTextBody(editor, id, field)
                 }
                 dragHandlers={drag.handlers}
-                // Where the site default shows no header or footer: the band
-                // saying so, with its ways to fill it.
-                emptyRegions={view.emptyRegionBands.bands}
                 // A double-click on a region, or Enter on it while selected,
                 // edits it in place, for someone who may edit components; and
                 // the region being edited, drawn from its live document with
@@ -661,11 +645,9 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
 
 /**
  * The empty page's start area and the "+" in each gap, which open the
- * in-place picker at their place; none on a set's placeholder, which has no
- * page to add to.
+ * in-place picker at their place.
  */
-function pageInserters(view: EditorView): React.JSX.Element | null {
-  if (editsPlaceholder(view)) return null;
+function pageInserters(view: EditorView): React.JSX.Element {
   const { editor, insertPicker, componentLibrary, dragging, pageTitle } = view;
   return (
     <EditorPageInserters
@@ -699,21 +681,4 @@ function pageInserters(view: EditorView): React.JSX.Element | null {
       }
     />
   );
-}
-
-/** The placeholder a set's screen draws where any page goes, or nothing. */
-function placeholderOf(view: EditorView): { placeholder?: string } {
-  return view.set === undefined ? {} : { placeholder: PAGE_PLACEHOLDER_WORDS };
-}
-
-/**
- * Whether the editor is on a set's placeholder: a set's screen with neither
- * its header nor its footer edited in place. While one is, the document
- * edited is that component, which takes the canvas's add controls as it does
- * edited in place from a page.
- */
-export function editsPlaceholder(
-  view: Pick<EditorView, "set" | "editing">
-): boolean {
-  return view.set !== undefined && view.editing.target.kind === "page";
 }

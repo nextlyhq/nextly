@@ -294,8 +294,8 @@ export function useEditorSettings(
       // replayed; kept through a discard of design changes, which touches
       // no screen size, so its drafts survive one made from inside it (its
       // Fonts tab, which does show design values, remounts on its own).
-      // Drawn afresh for each request to open it (the right
-      // panel's "All page settings…", a Pages row's "Settings"), so it opens
+      // Drawn afresh for each request to open it (the right panel's way to
+      // the fields it doesn't draw, a Pages row's "Settings"), so it opens
       // on the page's own first tab, whichever tab it was left on.
       dialog => (
         <SettingsDoor

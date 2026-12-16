@@ -14,11 +14,14 @@
  */
 
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+import { scrollToField } from "@admin/lib/errors/error-mapping";
 
 import { EntryLocaleProvider } from "../EntryLocaleContext";
 
 import { FieldWrapper } from "./FieldWrapper";
+import { FieldIdScopeContext } from "./field-id-scope";
 
 const locale = {
   rtl: false,
@@ -205,5 +208,60 @@ describe("FieldWrapper labelling — the group carries its own description", () 
     // description rather than about the render.
     expect(el.getAttribute("role")).toBe("group");
     expect(el.getAttribute("aria-describedby")).toBeNull();
+  });
+});
+
+describe("FieldWrapper — the field the form jumps to", () => {
+  const excerpt = { name: "excerpt", type: "textarea", label: "Excerpt" };
+  const agreed = { name: "agreed", type: "checkbox", label: "Agreed" };
+  const draw = (field: typeof excerpt, horizontal = false) => (
+    <FieldWrapper field={field as never} horizontal={horizontal}>
+      <input />
+    </FieldWrapper>
+  );
+
+  it("is the form's own drawing, never a second one drawn before it", () => {
+    const { container } = render(
+      <EntryLocaleProvider value={locale as never}>
+        <FieldIdScopeContext.Provider value="aside">
+          <div data-testid="second">
+            {draw(excerpt)}
+            {draw(agreed, true)}
+          </div>
+        </FieldIdScopeContext.Provider>
+        <div data-testid="form">
+          {draw(excerpt)}
+          {draw(agreed, true)}
+        </div>
+      </EntryLocaleProvider>
+    );
+    // Both are drawn twice, so the marker alone tells them apart.
+    expect(container.querySelectorAll("[data-field-type]")).toHaveLength(4);
+    for (const name of ["excerpt", "agreed"]) {
+      const found = container.querySelectorAll(`[data-field="${name}"]`);
+      expect(found).toHaveLength(1);
+      expect(screen.getByTestId("form").contains(found[0] ?? null)).toBe(true);
+    }
+  });
+
+  it("is where an error's jump lands, with the second drawing first", () => {
+    const landed: Element[] = [];
+    const scroll = vi
+      .spyOn(Element.prototype, "scrollIntoView")
+      .mockImplementation(function (this: Element) {
+        landed.push(this);
+      });
+    render(
+      <EntryLocaleProvider value={locale as never}>
+        <FieldIdScopeContext.Provider value="aside">
+          {draw(excerpt)}
+        </FieldIdScopeContext.Provider>
+        <div data-testid="form">{draw(excerpt)}</div>
+      </EntryLocaleProvider>
+    );
+    scrollToField("excerpt");
+    expect(landed).toHaveLength(1);
+    expect(screen.getByTestId("form").contains(landed[0] ?? null)).toBe(true);
+    scroll.mockRestore();
   });
 });

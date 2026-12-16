@@ -42,7 +42,10 @@ import {
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
-import { readLayoutSettings } from "../default-layout/store";
+import {
+  readLayoutSettings,
+  writeLayoutSettings,
+} from "../default-layout/store";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { blocksOf } from "../index";
 import { pageBuilder } from "../plugin";
@@ -1718,20 +1721,14 @@ describe.each(getConfiguredTestDialects())(
         layouts: LAYOUTS_SLUG,
         settings: PAGE_BUILDER_SETTINGS_SLUG,
       };
-      // The source's default becomes the Layout exported.
-      const manager = await holding(source, [
-        "read-layouts",
-        "update-layouts",
-        ...PAGE_EDITOR_PERMISSIONS,
-        "publish-layouts",
-        "manage-page-builder-site",
-      ]);
-      const made = await post(manager.cookie, [
-        "layouts",
-        site.layout,
-        "make-default",
-      ]);
-      expect(made.status).toBe(200);
+      // The source's default becomes the Layout exported, written as the
+      // settings' own writer writes it.
+      await writeLayoutSettings(
+        source.nextly,
+        slugs,
+        await readLayoutSettings(source.nextly, slugs),
+        { defaultLayout: site.layout }
+      );
       expect(
         (await readLayoutSettings(source.nextly, slugs)).defaultLayout
       ).toBe(site.layout);

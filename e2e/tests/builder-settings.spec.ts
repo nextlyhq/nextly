@@ -1,7 +1,6 @@
 /**
- * Settings, in a browser: the right panel's "All page settings…" opens the
- * page's fields in Details, in place of the canvas, and the site's
- * breakpoints are edited in
+ * Settings, in a browser: the top bar's "Page | Details" shows the page's
+ * fields in place of the canvas, and the site's breakpoints are edited in
  * the site's Settings, opened from the left bar's gear, on Screen sizes,
  * where a breakpoint added shows as a device at once. The top bar no longer
  * edits breakpoints.
@@ -98,12 +97,12 @@ async function openEditor(
   });
 }
 
-/** The page's Details, which the right panel's "All page settings…" opens. */
+/** The page's Details, which the top bar's "Page | Details" shows. */
 function pageSettings(page: Page): Locator {
   return pageDetails(page);
 }
 
-/** Open the page's Details from the right panel, in the editor on screen. */
+/** Open the page's Details from the top bar, in the editor on screen. */
 async function showSettings(page: Page): Promise<Locator> {
   return openPageSettings(page);
 }

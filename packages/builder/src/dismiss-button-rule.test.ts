@@ -358,7 +358,6 @@ describe("a popup's Cancel matches its main button", () => {
         "builder/src/panels/design/paste-colours.tsx",
         "builder/src/panels/design/variable-adds.tsx",
         "builder/src/shell/repair-notice.tsx",
-        "plugin-page-builder/src/admin/editor/header-footer/set-builder-view.tsx",
         "plugin-page-builder/src/admin/editor/panels/pages-panel.tsx",
       ])
     );
