@@ -756,9 +756,11 @@ export async function survivingCompanionRefusal(
   if (args.recordedBefore?.localized === true) return undefined;
   const live = await liveCompanionColumns(adapter, args.tableName);
   if (live.length === 0) return undefined;
-  const translated = new Set(resolveLocalizedFieldNames(args.fields, true));
+  // The fields a row holds, a group with no name's among them.
+  const fields = fieldsStoredOnRow(args.fields);
+  const translated = new Set(resolveLocalizedFieldNames(fields, true));
   const cannotHold = companionColumnsThatCannotHold({
-    fields: args.fields.filter(f => translated.has(f.name)),
+    fields: fields.filter(f => translated.has(f.name)),
     live,
     dialect: args.dialect,
     builtBy: args.builtBy,
@@ -803,7 +805,8 @@ export async function refuseCompanionColumnsThatCannotHold(
       const tableName = resolveTableName(entity);
       const live = await liveCompanionColumns(adapter, tableName);
       if (live.length === 0) continue;
-      const fields = entity.fields ?? [];
+      // The fields a row holds, a group with no name's among them.
+      const fields = fieldsStoredOnRow(entity.fields ?? []);
       const translated = new Set(resolveLocalizedFieldNames(fields, true));
       const { refused } = judgeCompanionColumns({
         fields: fields.filter(f => translated.has(f.name)),
@@ -1425,8 +1428,10 @@ export async function translatedColumnsOnCompanion(
   const { fieldToLocalizedColumnSpec } = await import(
     "../migration/field-to-column-spec"
   );
-  return resolveLocalizedFieldNames([...args.fields], true).flatMap(name => {
-    const field = args.fields.find(f => f.name === name);
+  // The fields a row holds, a group with no name's among them.
+  const fields = fieldsStoredOnRow(args.fields);
+  return resolveLocalizedFieldNames([...fields], true).flatMap(name => {
+    const field = fields.find(f => f.name === name);
     const column = field
       ? fieldToLocalizedColumnSpec(field, adapter.dialect, args.builtBy)?.name
       : undefined;
@@ -1542,7 +1547,8 @@ export async function localizedColumnsOnBothTables(
     // companion is there at all cannot get that answer from a different moment than the columns
     // it then acts on.
     companionExists: companionColumns !== undefined,
-    columns: fields
+    // The fields a row holds: a group with no name's are columns of both tables too.
+    columns: fieldsStoredOnRow(fields)
       .map(
         f => fieldToLocalizedColumnSpec(f, adapter.dialect, "codeFirst")?.name
       )
