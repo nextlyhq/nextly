@@ -99,7 +99,7 @@ type Ids = Parameters<PluginArchiveTable["import"]>[1]["ids"];
 
 /**
  * A row's value with the ids it names given the ids the import gave them:
- * the starter's layout set and components, a fill mark's component and the
+ * the starter's components, a fill mark's component and the
  * person it is to tell. Anything else, or a value this code did not write,
  * is kept as it came.
  */
@@ -108,7 +108,6 @@ function valueHere(name: string, value: string, ids: Ids): string {
     const record = decodeStarterRecord(value);
     if (record === null) return value;
     return encodeStarterRecord({
-      set: ids.id("layouts", record.set),
       header: { ...record.header, id: ids.id("components", record.header.id) },
       footer: { ...record.footer, id: ids.id("components", record.footer.id) },
     });

@@ -105,10 +105,10 @@ export interface DefinitionState {
   // judged again on each boot. Empty until `init` has run.
   starterPages: readonly RegisteredStarterPage[];
   /**
-   * What the default-Layout repair needs from the installed plugin: the
-   * RESOLVED slugs and the log. Published by `init` for the same reason
-   * `installed` is — the repair job is contributed before `init` runs and
-   * handled long after it.
+   * What the starter seed needs from the installed plugin: the RESOLVED
+   * slugs and the log. Published by `init` for the same reason `installed`
+   * is — the seed's job is contributed before `init` runs and handled long
+   * after it.
    */
   defaultLayoutSetup: DefaultLayoutSetup | null;
   // Set once that pass has finished, after which a page save need not claim
@@ -372,14 +372,14 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
   };
 
   /**
-   * The repair's deps for one run, the Direct API resolved at call time. A run
-   * before `init` refuses with a named reason and the sweep is re-queued,
-   * rather than writing to slugs the plugin has not resolved.
+   * The starter seed's deps for one run, the Direct API resolved at call
+   * time. A run before `init` refuses with a named reason and the sweep is
+   * re-queued, rather than writing to slugs the plugin has not resolved.
    */
   const defaultLayoutDeps = async (): Promise<EnsureDefaultDeps> => {
     if (state.defaultLayoutSetup === null) {
       throw new Error(
-        "[page-builder] the default Layout repair ran before the plugin was installed"
+        "[page-builder] the starter seed ran before the plugin was installed"
       );
     }
     // The booted instance through the SDK, imported at call time because

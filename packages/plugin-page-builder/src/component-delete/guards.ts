@@ -16,10 +16,11 @@
  * unpublish refusal reads it below, so a delete through the API says what to
  * change; any other points at Delete component.
  *
- * Registered after the Layout guard, so a component a Layout uses is refused
- * with the Layout named first: changing the Layout is what the author must do
- * either way. Inside a caller's transaction (a batch) it refuses without
- * reading, as the Layout guard does: a batch is never the delete's own write.
+ * Registered after the site default's guard, so a component the site uses as
+ * its default header or footer is refused with that said first: changing the
+ * site's default is what the author must do either way. Inside a caller's
+ * transaction (a batch) it refuses without reading, as that guard does: a
+ * batch is never the delete's own write.
  *
  * ## Unpublishing a component documents place is refused
  *
@@ -52,10 +53,9 @@ import type { HostFinder } from "../fields/blocks-composition";
 import { documentKeyOf } from "../host-rewrite/contract";
 import type { FenceStore } from "../host-rewrite/fence";
 import type { ComponentDeleteRewriteService } from "../host-rewrite/service";
-import type { PersonReads } from "../layout-removal/layout-references";
 import { unpublishes } from "../unpublish-write";
 
-import { namedDocuments, type NamingDeps } from "./hosts";
+import { namedDocuments, type NamingDeps, type PersonReads } from "./hosts";
 import { COMPONENT_DELETE_CONTEXT_KEY } from "./job";
 import type { PartPages } from "./judge";
 import {
