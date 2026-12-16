@@ -3504,7 +3504,10 @@ function containerColumnsDeclared(
 ): string[] {
   const fields = recordedSettingsOf(record, kind, slug)?.settings.fields;
   if (!Array.isArray(fields)) return [];
-  return fields.flatMap(field => {
+  // Read through the fields a row holds: a group with no name lays its fields out on the row, so
+  // a container inside it is declared there too, and its column is no text rename's candidate any
+  // more than one declared at the top is.
+  return fieldsStoredOnRow(fields).flatMap(field => {
     if (field === null || typeof field !== "object" || Array.isArray(field)) {
       return [];
     }
@@ -4057,7 +4060,11 @@ function fieldsJoiningTranslationIn(
   const previous = previousTranslation(c, kind, previousSnapshot, history);
   if (!prevMain || !previous?.companion) return [];
   const onMain = new Set(prevMain.columns.map(col => col.name));
-  return c.fields.flatMap(field => {
+  // The fields a row holds, a group with no name's among them: its translated field is stored
+  // on the row as the entity's own, so a companion column added for it must be seeded from the
+  // main value the older snapshot carries — left unseeded, the column lands empty and the main
+  // column's drop loses the text.
+  return fieldsStoredOnRow(c.fields).flatMap(field => {
     if (!isFieldLocalized(field, true)) return [];
     const column = fieldToLocalizedColumnSpec(
       field,

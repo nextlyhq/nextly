@@ -5,6 +5,7 @@ import type { VersionScopeKind } from "../../../schemas/versions/types";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
 import type { ColumnSpec } from "../../schema/pipeline/diff/types";
 import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 import { isFieldLocalized } from "../classify-fields";
 import { keepsTranslationsInside } from "../shared-structure";
 
@@ -148,7 +149,11 @@ export function overlaysLeftBehind(args: {
 function companionFieldsOf<F extends CompanionFieldLike>(
   fields: readonly F[]
 ): F[] {
-  return fields.filter(f => isFieldLocalized(f, true) || keepsOverlay(f));
+  // Read from the fields a row holds: a group with no name lays its translated field out on the
+  // row, so the companion judges it there, as the row's own.
+  return fieldsStoredOnRow(fields).filter(
+    f => isFieldLocalized(f, true) || keepsOverlay(f)
+  );
 }
 
 export interface ReconcileCompanionArgs {
@@ -282,10 +287,14 @@ export function fieldsLeavingTranslation(
   oldFields: readonly CompanionFieldLike[],
   newFields: readonly CompanionFieldLike[]
 ): string[] {
+  // Read from the fields a row holds: a group with no name lays its fields out on the row, so a
+  // child that stops being translated leaves translation exactly as a top-level field does.
+  const oldRow = fieldsStoredOnRow(oldFields);
+  const newRow = fieldsStoredOnRow(newFields);
   const nowShared = new Set(
-    newFields.filter(f => !isFieldLocalized(f, true)).map(f => f.name)
+    newRow.filter(f => !isFieldLocalized(f, true)).map(f => f.name)
   );
-  return oldFields
+  return oldRow
     .filter(f => isFieldLocalized(f, true) && nowShared.has(f.name))
     .map(f => f.name);
 }
