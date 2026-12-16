@@ -1122,7 +1122,13 @@ export function buildCompanionTransitionStatements(
       });
       if (refusal) throw refusal;
     }
-    const localizedOld = oldFields.filter(f => isFieldLocalized(f, true));
+    // Read from the fields a row holds, a group with no name's among them: its translated field
+    // is stored on the row as the entity's own, so a disable restores it from the companion like
+    // any top-level translated field. Without the walk the restore dropped it, and its value in
+    // every language was lost.
+    const localizedOld = fieldsStoredOnRow(oldFields).filter(f =>
+      isFieldLocalized(f, true)
+    );
     const spec = deriveCompanionSpec({
       slug,
       kind,

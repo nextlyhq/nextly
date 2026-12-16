@@ -470,7 +470,9 @@ export function buildDesiredTableFromFields(
   // from the declared list, as the companion and the entry write classify them, so a field inside
   // a group with no name stays on the row, where both of those keep it.
   const localizedNames = options.localized
-    ? new Set(resolveLocalizedFieldNames(fields, true))
+    ? // Read from the fields a row holds: a field inside a group with no name is stored on the
+      // row as the entity's own, so it is localized there too and must not become a main column.
+      new Set(resolveLocalizedFieldNames(fieldsStoredOnRow(fields), true))
     : new Set<string>();
   // The fields whose columns sit on the row, those inside a group with no name among them, as the
   // creating SQL and the runtime table read them (`fieldsStoredOnRow`). Read whole, the group's
@@ -721,7 +723,9 @@ export function buildDesiredTableFromComponentFields(
   // companion `comp_<slug>_locales` table (migration-owned) and MUST be omitted
   // from the main component table's desired columns — same rule as collections.
   const localizedNames = options.localized
-    ? new Set(resolveLocalizedFieldNames(fields, true))
+    ? // Read from the fields a row holds: a field inside a group with no name is stored on the
+      // row as the entity's own, so it is localized there too and must not become a main column.
+      new Set(resolveLocalizedFieldNames(fieldsStoredOnRow(fields), true))
     : new Set<string>();
 
   // Component system columns — mirrors field-group-schema-service.ts DDL.

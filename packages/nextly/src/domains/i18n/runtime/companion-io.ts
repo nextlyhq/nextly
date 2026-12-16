@@ -1142,8 +1142,12 @@ export async function reconcileCompanionColumns(
     // that fails takes its columns back out (`withdrawUnseededOverlays`) and fails the run, and
     // the next run finds them missing, adds them again and seeds them.
     if (args.defaultLocale !== undefined) {
+      // Every newly added translated column, not only a container's overlay: a plain translated
+      // field that the fix moved off the row (one inside a group with no name) has its value
+      // still on the main column at this point, and seeding the default language's companion row
+      // from it keeps that text readable. Left out, the column is empty and the stored text is
+      // gone from every read.
       const added = desired
-        .filter(f => keepsTranslationsInside(f, true))
         .map(f => toColumn(f.name))
         .filter(column => !present.has(column));
       if (added.length > 0) {
