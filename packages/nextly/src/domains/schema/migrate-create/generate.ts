@@ -4101,8 +4101,10 @@ function planFieldsJoiningTranslation(
     );
     if (joining.length === 0) return [];
     const names = new Set(joining.map(j => j.field.name));
-    // The fields as they were: the joining ones shared.
-    const oldFields = c.fields.map(f =>
+    // The fields as they were: the joining ones shared. Read from the fields a row holds, so a
+    // joining field inside a group with no name is shared too, and the main table it had is the
+    // one its type is judged against.
+    const oldFields = fieldsStoredOnRow(c.fields).map(f =>
       names.has(f.name) ? { ...f, localized: false } : f
     );
     const prevMain = previousSnapshot.tables.find(t => t.name === c.tableName);
