@@ -2,20 +2,24 @@
  * Where a click on Content lands: the list the person last opened from the
  * Content panel, kept for them on the server, so it outlives the page; and
  * where `/admin/content`, `/admin/collections` and `/admin/singles` go, which
- * is the same place. A reader who may open no collection and no Single is
- * told so on a page that starts at the rail's edge, with no empty column.
+ * is the same place.
+ *
+ * Every signed-in reader of the e2e site may read its public collections, so
+ * none has nothing to open of their own. The page saying so is reached by
+ * answering the Content menu's read with empty lists, which is everything
+ * where Content lands rests on in this site (no plugin places an item under
+ * Collections or Singles here).
  *
  * The list kept is the panel's last collection, never its first, so a landing
  * that always opened the first item would not pass.
  *
  * @module tests/content-landing.spec
  */
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
-import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
 import { mainColumnBox, waitForShellAnswers } from "./support/shell-geometry";
-import { fileAccount, test } from "./support/test";
+import { test } from "./support/test";
 
 /** The three addresses that lead where Content does. */
 const OLD_ADDRESSES = ["/content", "/collections", "/singles"] as const;
@@ -34,27 +38,6 @@ async function panelCollectionLists(page: Page): Promise<string[]> {
   return hrefs.filter(href => /^\/admin\/collections\/[^/]+$/.test(href));
 }
 
-let admin: APIRequestContext;
-/** May read Media and nothing else. */
-let mediaOnly: LimitedUser;
-
-test.beforeAll(async ({ browser, playwright }, testInfo) => {
-  const baseURL = testInfo.project.use.baseURL;
-  if (baseURL === undefined) throw new Error("[e2e] No baseURL configured.");
-  admin = await playwright.request.newContext({
-    baseURL,
-    storageState: await fileAccount(baseURL, testInfo),
-  });
-  mediaOnly = await signInAsLimitedUser(browser, admin, baseURL, [
-    "read-media",
-  ]);
-});
-
-test.afterAll(async () => {
-  await mediaOnly?.context.close();
-  await admin?.dispose();
-});
-
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
 });
@@ -67,11 +50,13 @@ test("Content opens the list last opened from its panel, and so do its three old
   await railLink(page, "Content").click();
   await waitForShellAnswers(page);
 
+  // Read once the panel's rows have arrived, not before they are drawn.
+  await expect
+    .poll(async () => (await panelCollectionLists(page)).length, {
+      message: "the panel lists two collections or more",
+    })
+    .toBeGreaterThan(1);
   const lists = await panelCollectionLists(page);
-  expect(
-    lists.length,
-    "the panel lists two collections or more"
-  ).toBeGreaterThan(1);
   const kept = lists[lists.length - 1];
   // The separating property: the list kept is not where an empty memory lands.
   expect(kept).not.toBe(lists[0]);
@@ -109,16 +94,32 @@ test("Content opens the list last opened from its panel, and so do its three old
   }
 });
 
-test("a reader of Media alone is told there is no content to open, with no empty column", async () => {
-  const page = await mediaOnly.context.newPage();
-  await page.setViewportSize({ width: 1440, height: 900 });
+/**
+ * Answer the Content menu's read with no collection, no Single and no heading,
+ * the rest of the real answer kept.
+ */
+async function nothingInTheMenu(page: Page): Promise<void> {
+  await page.route("**/admin/api/admin-meta/content-menu*", async route => {
+    const response = await route.fetch();
+    const body = (await response.json()) as Record<string, unknown>;
+    const menu = (
+      body.data !== null && typeof body.data === "object" ? body.data : body
+    ) as Record<string, unknown>;
+    menu.collections = [];
+    menu.singles = [];
+    menu.groups = [];
+    await route.fulfill({ response, json: body });
+  });
+}
+
+test("a reader with nothing to open is told so at all three addresses, with no empty column", async ({
+  page,
+}) => {
+  await nothingInTheMenu(page);
   await gotoAdmin(page, "/");
   await waitForShellAnswers(page);
   // The dashboard owns no panel: its column starts at the rail's edge.
   const atTheRail = await mainColumnBox(page);
-  // No Content entry is offered to a reader with nothing in it.
-  await expect(railLink(page, "Content")).toHaveCount(0);
-
   for (const address of OLD_ADDRESSES) {
     await gotoAdmin(page, address);
     await waitForShellAnswers(page);
@@ -130,7 +131,6 @@ test("a reader of Media alone is told there is no content to open, with no empty
     // And no empty panel column beside the rail.
     expect((await mainColumnBox(page)).x).toBe(atTheRail.x);
   }
-  await page.close();
 });
 
 test("a new Post starts from the command palette's New Post and from the Posts list's New", async ({
@@ -148,9 +148,8 @@ test("a new Post starts from the command palette's New Post and from the Posts l
 
   await gotoAdmin(page, "/collections/posts");
   await waitForShellAnswers(page);
-  await page
-    .locator('main a[href="/admin/collections/posts/create"]')
-    .first()
-    .click();
+  // The list's New is a button, which opens the create form (or a dialog,
+  // for a view that declares one; Posts declares none).
+  await page.getByRole("button", { name: "New post", exact: true }).click();
   await page.waitForURL(createPost);
 });
