@@ -158,9 +158,9 @@ describe("the site sheet's rules for word styles", () => {
   it("writes each style's size relative to the text around it, its colour and its weight", () => {
     expect(wordStylesCss([ACCENT, SMALL_PRINT])).toBe(
       [
-        ".nx-w-accent{color:var(--site-color-primary);font-size:1.12em}",
-        ".nx-w-small-print{color:#666666;font-size:0.78em;font-weight:400}",
-        ":is(strong,b).nx-w-small-print{font-weight:700}",
+        ".nx-pb-page.nx-pb-page .nx-w-accent{color:var(--site-color-primary);font-size:1.12em}",
+        ".nx-pb-page.nx-pb-page .nx-w-small-print{color:#666666;font-size:0.78em;font-weight:400}",
+        ".nx-pb-page.nx-pb-page :is(strong,b).nx-w-small-print{font-weight:700}",
       ].join("\n")
     );
   });
@@ -174,15 +174,33 @@ describe("the site sheet's rules for word styles", () => {
       { id: "heavy", name: "Heavy", size: 100, weight: 800 },
       { id: "sized", name: "Sized", size: 120 },
     ]);
-    expect(css).toContain(":is(strong,b).nx-w-light{font-weight:400}");
-    expect(css).toContain(":is(strong,b).nx-w-plain{font-weight:700}");
-    expect(css).toContain(":is(strong,b).nx-w-heavy{font-weight:900}");
+    expect(css).toContain(
+      ".nx-pb-page.nx-pb-page :is(strong,b).nx-w-light{font-weight:400}"
+    );
+    expect(css).toContain(
+      ".nx-pb-page.nx-pb-page :is(strong,b).nx-w-plain{font-weight:700}"
+    );
+    expect(css).toContain(
+      ".nx-pb-page.nx-pb-page :is(strong,b).nx-w-heavy{font-weight:900}"
+    );
     expect(css).not.toContain(":is(strong,b).nx-w-sized");
+  });
+
+  it("weighs as an authored value, inside the page root, and takes another anchor", () => {
+    // Two classes' worth, so a host's `.article span` doesn't override the
+    // words' size, and nothing matches outside the page root.
+    expect(wordStylesCss([ACCENT])).toMatch(
+      /^\.nx-pb-page\.nx-pb-page \.nx-w-accent\{/
+    );
+    // A surface away from a page (an editor's preview) names its own.
+    expect(wordStylesCss([ACCENT], undefined, ".preview")).toBe(
+      ".preview .nx-w-accent{color:var(--site-color-primary);font-size:1.12em}"
+    );
   });
 
   it("reads a site colour under the site's own prefix", () => {
     expect(wordStylesCss([ACCENT], "--brand-")).toBe(
-      ".nx-w-accent{color:var(--brand-color-primary);font-size:1.12em}"
+      ".nx-pb-page.nx-pb-page .nx-w-accent{color:var(--brand-color-primary);font-size:1.12em}"
     );
   });
 
@@ -209,7 +227,7 @@ describe("the site's word styles on its token set", () => {
       const rule = css.indexOf(".nx-w-accent{");
       expect(rule).toBeGreaterThan(css.indexOf("--site-color-primary:"));
       expect(css).toContain(
-        ".nx-w-accent{color:var(--site-color-primary);font-size:1.12em}"
+        ".nx-pb-page.nx-pb-page .nx-w-accent{color:var(--site-color-primary);font-size:1.12em}"
       );
     }
   });

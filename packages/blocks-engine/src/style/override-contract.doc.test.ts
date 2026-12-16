@@ -28,6 +28,7 @@ import { FIXTURE_BREAKPOINTS } from "../validation.fixtures";
 
 import { compilePageCss } from "./compile-page";
 import { nodeClassName } from "./node-class";
+import { wordStylesCss } from "./word-styles";
 
 /** The placeholder node class the document uses in every example. */
 const DOC_NODE_CLASS = "nx-pb-a1b2";
@@ -98,10 +99,20 @@ function contractCss(): string {
   // the contract. Checked here rather than left to a confusing absence below.
   expect(compiled.warnings ?? []).toEqual([]);
 
+  // A word style's rule comes from the site sheet every page shares, drawn
+  // before this page's, so it is joined here with the site sheet's own
+  // spelling (`selector{`) written as the page sheet's (`selector {`).
+  const wordStyles = wordStylesCss([
+    { id: "accent", name: "Accent", size: 112, color: "#0f8f86" },
+  ]).replace(/\{/g, " {");
+  expect(wordStyles).not.toBe("");
+
   // The document writes a placeholder where a real class is a hash of the node
   // id. Substituting makes the two comparable without the table carrying a
   // value no reader could predict.
-  return compiled.css.split(nodeClassName("n1")).join(DOC_NODE_CLASS);
+  return `${compiled.css}\n${wordStyles}`
+    .split(nodeClassName("n1"))
+    .join(DOC_NODE_CLASS);
 }
 
 /** The shipped contract, read once per caller rather than pathed in three. */

@@ -97,9 +97,21 @@ export function wordStyleTools(lexical: LexicalModule): WordStyleTools {
     const selection = lexical.$getSelection();
     if (!lexical.$isRangeSelection(selection)) return [null];
     if (selection.isCollapsed()) return [$styleOf(selection.anchor.getNode())];
+    // A run the selection only touches, ending at its very end or starting
+    // at its very start, holds none of the selected characters, so its style
+    // is not one the selected words wear.
+    const [start, end] = selection.isBackward()
+      ? [selection.focus, selection.anchor]
+      : [selection.anchor, selection.focus];
+    const touchedOnly = (node: Lexical.TextNode): boolean =>
+      (start.type === "text" &&
+        start.key === node.getKey() &&
+        start.offset === node.getTextContentSize()) ||
+      (end.type === "text" && end.key === node.getKey() && end.offset === 0);
     const found = new Set<string | null>();
     for (const node of selection.getNodes()) {
-      if (lexical.$isTextNode(node)) found.add($styleOf(node));
+      if (lexical.$isTextNode(node) && !touchedOnly(node))
+        found.add($styleOf(node));
     }
     return found.size === 0 ? [null] : [...found];
   };

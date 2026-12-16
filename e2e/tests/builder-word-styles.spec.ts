@@ -36,9 +36,16 @@ const TEAL = "#0f8f86";
 const TEAL_RGB = "rgb(15, 143, 134)";
 const PLUM = "#7a2e8a";
 const PLUM_RGB = "rgb(122, 46, 138)";
+const CUSTOM_RED = "#c81e1e";
+const CUSTOM_RED_RGB = "rgb(200, 30, 30)";
 
 /** The site's variables as stored, to be put back afterwards. */
 let before: Record<string, unknown> | null = null;
+/**
+ * Whether `before` was read: a site with nothing stored reads as null, and
+ * still gets its word styles taken away again afterwards.
+ */
+let captured = false;
 
 async function storedTokens(
   api: APIRequestContext
@@ -90,7 +97,8 @@ const BIG_NUMBER = {
 async function savePage(
   page: Page,
   text: unknown,
-  status: "draft" | "published"
+  status: "draft" | "published",
+  pageCss?: string
 ): Promise<{ id: string; slug: string }> {
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const slug = `word-styles-${stamp}`;
@@ -103,6 +111,7 @@ async function savePage(
       content: {
         formatVersion: 1,
         kind: "page",
+        ...(pageCss === undefined ? {} : { settings: { customCss: pageCss } }),
         nodes: [
           {
             id: HEADING,
@@ -166,12 +175,14 @@ async function drawn(
 
 test.beforeAll(async ({ request }) => {
   before = await storedTokens(request);
+  captured = true;
 });
 
 test.afterAll(async ({ request }) => {
-  if (before === null) return;
+  if (!captured) return;
+  // An empty set where nothing was stored: the base the tests write over.
   const written = await request.patch(SITE_STYLE, {
-    data: { tokens: before, _overwrite: true },
+    data: { tokens: before ?? { tokens: [] }, _overwrite: true },
   });
   expect(written.ok()).toBe(true);
   await publishDesignChanges(request);
@@ -297,6 +308,67 @@ test("an author marks a few words of a heading, drawn relative to the text aroun
       { timeout: 30_000 }
     )
     .toBe(PLUM_RGB);
+});
+
+test("a page's own CSS at the builder's weight overrides a word style; a bare class does not", async ({
+  page,
+}) => {
+  test.slow();
+  await storeWordStyles(page.request, [accent(TEAL), SMALL_PRINT]);
+  const text = {
+    root: {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "text", text: "Ready ", format: 0 },
+            {
+              type: "text",
+              text: "for",
+              format: 0,
+              $: { wordStyle: "small-print" },
+            },
+            { type: "text", text: " ", format: 0 },
+            {
+              type: "text",
+              text: "Growth",
+              format: 0,
+              $: { wordStyle: "accent" },
+            },
+          ],
+        },
+      ],
+    },
+  };
+  // Custom CSS is drawn after the builder's rules and wins a tie with them:
+  // a word style weighs as a block's own value does (the page root twice and
+  // one class), so CSS of that weight overrides it, and a lone class, which
+  // weighs less, does not.
+  const { slug } = await savePage(
+    page,
+    text,
+    "published",
+    [
+      `.nx-pb-page.nx-pb-page .nx-w-accent { color: ${CUSTOM_RED}; }`,
+      `.nx-w-small-print { color: ${CUSTOM_RED}; font-size: 2em; }`,
+    ].join("\n")
+  );
+  const heading = page.getByRole("heading", { level: 2 });
+  await expect
+    .poll(
+      async () => {
+        await page.goto(`/${slug}`);
+        return (await drawn(heading.locator(".nx-w-accent"))).color;
+      },
+      { timeout: 30_000 }
+    )
+    .toBe(CUSTOM_RED_RGB);
+  // The style's own size still applies where the CSS sets none.
+  expect((await drawn(heading.locator(".nx-w-accent"))).ratio).toBe(1.12);
+  const small = await drawn(heading.locator(".nx-w-small-print"));
+  expect(small.ratio).toBe(0.78);
+  expect(small.color).not.toBe(CUSTOM_RED_RGB);
 });
 
 test("None takes a word style off the selected words", async ({ page }) => {

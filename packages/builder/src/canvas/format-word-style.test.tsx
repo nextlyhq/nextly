@@ -31,7 +31,11 @@ import {
   type FormatSelection,
   type FormatTarget,
 } from "./format-bar-state";
-import { wordStyleChoicesOf, wordStylePreviewCss } from "./format-word-style";
+import {
+  WordStyleChoices,
+  wordStyleChoicesOf,
+  wordStylePreviewCss,
+} from "./format-word-style";
 
 afterEach(() => {
   const open = formatBar.get().target;
@@ -258,6 +262,31 @@ describe("Word style in the text toolbar", () => {
       });
     });
     expect(buttonNames()).not.toContain("Word style");
+  });
+});
+
+describe("the word-style choices and the toolbar around them", () => {
+  it("keep the left and right arrows, so the toolbar doesn't move its focus under the open list", () => {
+    const toolbarKeys = vi.fn();
+    render(
+      <div role="toolbar" onKeyDown={event => toolbarKeys(event.key)}>
+        <WordStyleChoices
+          choices={wordStyleChoicesOf(SITE)}
+          current={[null]}
+          onChoose={() => undefined}
+          onClose={() => undefined}
+          classPrefix="nx-format-bar"
+        />
+      </div>
+    );
+    const none = screen.getByRole("menuitemradio", { name: /^None/ });
+    for (const key of ["ArrowLeft", "ArrowRight"]) {
+      fireEvent.keyDown(none, { key });
+    }
+    expect(toolbarKeys).not.toHaveBeenCalled();
+    // Up and down still move along the list.
+    fireEvent.keyDown(none, { key: "ArrowDown" });
+    expect(document.activeElement?.textContent).toMatch(/^Accent/);
   });
 });
 

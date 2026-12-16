@@ -81,13 +81,22 @@ few words.
 
 A row's **⋯** menu moves the style up or down, which is the order the toolbar lists
 them in, or removes it after asking. You can also press <kbd>Alt</kbd> and an arrow key
-on a row. Words that wore a removed style look like the text around them again.
+on a row. Words that wore a removed style look like the text around them again. They
+keep the style's name, though: add a style with the name the removed one first had, and
+those words wear it once more. To clear the words for good, choose **None** on them.
 
 To use one, select a few words in a Text, a Rich text or a Heading, and choose **Word
 style** in the text toolbar. It lists **None** and each style, with what it does ("a bit
 bigger, Brand color"). The words keep the style by name, so renaming a style or changing
 its look changes every word that wears it, on every page, once the design change is
 published. **None** takes it off.
+
+On the page, the words wear the class `nx-w-` and the style's id: the name it was first
+given, in lowercase with hyphens between words, so **Small print** is `nx-w-small-print`.
+A style weighs as a block's own styles do, so [custom CSS](/docs/page-builder/custom-css)
+changes it with a selector of that weight, `.nx-pb-page.nx-pb-page .nx-w-accent`: custom
+CSS is drawn after the builder's styles and wins the tie. A lone `.nx-w-accent` weighs
+less and doesn't.
 
 ## Type sizes
 

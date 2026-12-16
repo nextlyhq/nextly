@@ -159,13 +159,25 @@ describe("removing a site color a word style uses", () => {
             size: 120,
             color: "var(--site-color-brand)",
           },
+          {
+            id: "fallback",
+            name: "Fallback",
+            size: 110,
+            color: "var(--site-color-brand, red)",
+          },
+          {
+            id: "other",
+            name: "Other",
+            size: 110,
+            color: "var(--site-color-brand-dark)",
+          },
           { id: "plain", name: "Plain", size: 100 },
         ],
       })
     ).toEqual([
       {
         id: "color.brand",
-        message: "Brand is used by Word styles: Accent, Lead.",
+        message: "Brand is used by Word styles: Accent, Lead, Fallback.",
         used: true,
       },
     ]);

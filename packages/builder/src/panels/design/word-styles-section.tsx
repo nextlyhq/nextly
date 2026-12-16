@@ -186,6 +186,17 @@ function WordStyleRow({
   const [removing, setRemoving] = React.useState(false);
   const [menu, setMenu] = React.useState(false);
   const [refusal, setRefusal] = React.useState<string | undefined>();
+  // What the popup's fields show: the stored style, or a change refused as
+  // it stands. One draft, so a later part's change carries the refused one
+  // with it and stays refused until it is corrected.
+  const [draft, setDraft] = React.useState<WordStyleDraft>(style);
+  // Started again from the stored style when that changes (an undo, another
+  // author's save); by its content, as the list reads the styles afresh.
+  const stored = JSON.stringify(style);
+  React.useEffect(() => {
+    setDraft(JSON.parse(stored) as WordStyleDraft);
+    setRefusal(undefined);
+  }, [stored]);
   const line = React.useRef<HTMLDivElement>(null);
   const row = React.useRef<HTMLButtonElement>(null);
   const refusalId = `${React.useId()}-refused`;
@@ -198,6 +209,7 @@ function WordStyleRow({
   );
   const move = (by: -1 | 1): void => write(moveWordStyle(list, style.id, by));
   const change = (next: WordStyleDraft): void => {
+    setDraft(next);
     const plan = changeWordStyle(list, style.id, next);
     if ("refused" in plan) {
       setRefusal(plan.refused);
@@ -277,7 +289,7 @@ function WordStyleRow({
           <div className="nx-vars-editor__body" spellCheck={false}>
             <p className="nx-vars-editor__label">{style.name}</p>
             <WordStyleEditor
-              style={style}
+              style={draft}
               tokens={tokens}
               mode={mode}
               readOnly={readOnly}

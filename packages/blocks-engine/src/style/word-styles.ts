@@ -52,6 +52,7 @@ import {
 import type { ValidationIssue } from "../validation";
 
 import { compileStyleValues } from "./declarations";
+import { PAGE_ROOT_SELECTOR } from "./node-class";
 import { validateStyleValues } from "./validate-style-value";
 
 /** One word style, as the site keeps it. */
@@ -340,11 +341,18 @@ export function wordStyleBoldWeight(weight: number): number {
  * site's own custom property (under `tokenPrefix`) as every other value does.
  * Empty when the site has none.
  *
- * A plain class, as a text style's is: it outweighs the element the words
- * sit in (a link's colour, a heading's weight) and loses to an inline style
- * an author gave the same words.
+ * Under `anchor`, by default the page root as every builder rule writes it
+ * (twice), so a style weighs as a block's own value does in
+ * `docs/override-contract.md`: it outranks a host's ordinary CSS such as
+ * `.article span`, and custom CSS of the same weight, drawn after, overrides
+ * it. A surface away from a page (an editor's preview) names its own. An inline style an author gave the same
+ * words still wins, as it outweighs any selector.
  */
-export function wordStylesCss(value: unknown, tokenPrefix?: string): string {
+export function wordStylesCss(
+  value: unknown,
+  tokenPrefix?: string,
+  anchor: string = PAGE_ROOT_SELECTOR
+): string {
   const rules: string[] = [];
   for (const style of usableWordStyles(value)) {
     const { declarations } = compileStyleValues(
@@ -356,11 +364,12 @@ export function wordStylesCss(value: unknown, tokenPrefix?: string): string {
     const body = declarations
       .map(declaration => `${declaration.property}:${declaration.value}`)
       .join(";");
-    rules.push(`.${wordStyleClassName(style.id)}{${body}}`);
+    const name = wordStyleClassName(style.id);
+    rules.push(`${anchor} .${name}{${body}}`);
     // Bold words that wear the class themselves stay bolder than the style.
     if (style.weight !== undefined) {
       rules.push(
-        `:is(strong,b).${wordStyleClassName(style.id)}{font-weight:${String(wordStyleBoldWeight(style.weight))}}`
+        `${anchor} :is(strong,b).${name}{font-weight:${String(wordStyleBoldWeight(style.weight))}}`
       );
     }
   }

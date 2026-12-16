@@ -134,15 +134,25 @@ export function wordStylePreviewCss(
   return [
     `${scope}{${declared("light")}}`,
     ...(dark === "" ? [] : [`.dark ${scope}{${dark}}`]),
-    ...wordStylesCss(site.wordStyles, prefix)
+    // The sheet's own rules, under the scope in place of a page root.
+    ...wordStylesCss(site.wordStyles, prefix, scope)
       .split("\n")
-      .filter(rule => rule !== "")
-      .map(rule => `${scope} ${rule}`),
+      .filter(rule => rule !== ""),
   ].join("\n");
 }
 
-/** Arrow keys, Home and End move between the choices, wrapping. */
+/**
+ * Arrow keys, Home and End move between the choices, wrapping. The left and
+ * right arrows are kept here too, doing nothing: the list is open in place
+ * of the toolbar's buttons, and the toolbar moving its focus under it would
+ * leave the list open over a button it no longer shows.
+ */
 function moveAmongChoices(event: React.KeyboardEvent<HTMLElement>): void {
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   const items = [
     ...event.currentTarget.querySelectorAll<HTMLElement>(
       "[role='menuitemradio']"

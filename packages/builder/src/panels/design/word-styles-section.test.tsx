@@ -150,6 +150,33 @@ describe("the word styles in Design › Text", () => {
     });
   });
 
+  it("keeps a refused name refused while another part changes, saving nothing", async () => {
+    const { writes } = draw([ACCENT, SMALL]);
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: /^Accent/ }));
+    });
+    const editor = await screen.findByRole("dialog", { name: "Edit Accent" });
+    fill(editor, "Name", "Small print");
+    expect(writes).toEqual([]);
+    const size = within(editor).getByLabelText("Size");
+    act(() => {
+      fireEvent.change(size, { target: { value: "130" } });
+      fireEvent.blur(size);
+    });
+    // The field still shows the refused name, so nothing is saved and the
+    // reason stays until the name is corrected.
+    expect(writes).toEqual([]);
+    expect(within(editor).getByRole("alert").textContent).toBe(
+      'Another word style is already called "Small print".'
+    );
+    fill(editor, "Name", "Brand words");
+    expect(writes.at(-1)?.wordStyles?.[0]).toEqual({
+      ...ACCENT,
+      name: "Brand words",
+      size: 130,
+    });
+  });
+
   it("changes a style's size, and refuses one out of range", async () => {
     const { writes } = draw([SMALL]);
     act(() => {

@@ -90,6 +90,29 @@ function selectAll(element: HTMLElement): void {
   element.ownerDocument.dispatchEvent(new Event("selectionchange"));
 }
 
+/** Select from character `from[1]` of text `from[0]` to `to[1]` of text `to[0]`. */
+function selectAcross(
+  element: HTMLElement,
+  from: readonly [number, number],
+  to: readonly [number, number]
+): void {
+  const walker = element.ownerDocument.createTreeWalker(element, 4);
+  const texts: Node[] = [];
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode())
+    texts.push(node);
+  const start = texts[from[0]];
+  const end = texts[to[0]];
+  if (start === undefined || end === undefined)
+    throw new Error("the passage drew too few texts");
+  const range = element.ownerDocument.createRange();
+  range.setStart(start, from[1]);
+  range.setEnd(end, to[1]);
+  const selection = element.ownerDocument.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  element.ownerDocument.dispatchEvent(new Event("selectionchange"));
+}
+
 /** The stored passage's first paragraph's runs. */
 function runsOf(session: InlineRichTextSession): Record<string, unknown>[] {
   const read = session.read() as {
@@ -131,6 +154,24 @@ describe("a word style on the selected words", () => {
       ["Grow your", undefined],
     ]);
     expect(session.selection()?.wordStyles).toEqual([null]);
+    session.detach();
+  });
+
+  it("names no style for runs the selection only touches at their edge", async () => {
+    const { session, element } = await attach(
+      passage(
+        words("Grow "),
+        words("your", { $: { wordStyle: "accent" } }),
+        words(" business")
+      )
+    );
+    session.focus(0);
+    await settle();
+    // From the very end of "Grow " to the very start of " business": only
+    // the marked word's characters are selected.
+    selectAcross(element, [0, 5], [2, 0]);
+    await settle();
+    expect(session.selection()?.wordStyles).toEqual(["accent"]);
     session.detach();
   });
 

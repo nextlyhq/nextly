@@ -11,6 +11,7 @@
  * @module site-text-uses
  */
 import {
+  customPropertiesReferenced,
   isPlainRecord,
   isTokenRef,
   resolveTokenPrefix,
@@ -87,12 +88,15 @@ function wordStylesUsing(section: unknown): (id: string) => readonly string[] {
     typeof read.prefix === "string" ? read.prefix : undefined
   );
   return id => {
-    const property = `var(${tokenCustomProperty(id, prefix)})`;
+    const property = tokenCustomProperty(id, prefix);
+    // Each custom property a color reads, by the engine's own parser, so a
+    // `var()` with a fallback is read as using its property too.
     return styles
       .filter(({ color }) =>
         isTokenRef(color)
           ? color.$token === id
-          : typeof color === "string" && color.includes(property)
+          : typeof color === "string" &&
+            (customPropertiesReferenced(color) ?? []).includes(property)
       )
       .map(style => style.name);
   };
