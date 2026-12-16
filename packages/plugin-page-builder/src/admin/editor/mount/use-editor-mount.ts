@@ -681,7 +681,8 @@ function useEditedState(
       ),
       allowedEdits,
       BLOCK_DEFINITIONS,
-      pageless.raise
+      pageless.raise,
+      args.stored
     ),
     readOnly
   );

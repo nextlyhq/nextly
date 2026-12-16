@@ -123,6 +123,24 @@ describe("what the guard refuses", () => {
     expect(refusalForEdit(PAGE, [op], builds, DEFINITIONS)).toBeUndefined();
   });
 
+  it("lets a block cut from the saved page be pasted back, as the server vouches", () => {
+    const styled = text("k", {
+      styles: { default: { base: { gap: "inherit" } } },
+    } as Partial<BlockNode>);
+    const saved = { ...PAGE, nodes: [...PAGE.nodes, styled] } as BlockDocument;
+    // Cut: the page no longer holds it; pasted back under a new id.
+    const pasted = { ...styled, id: "k2" } as BlockNode;
+    const op = { kind: "insert", node: pasted, at } as unknown as BuilderOp;
+    const builds: ReadonlySet<PageEditKind> = new Set(["content", "structure"]);
+    expect(
+      refusalForEdit(PAGE, [op], builds, DEFINITIONS, undefined, saved)
+    ).toBeUndefined();
+    // Without the saved page to vouch for it, its spacing is new.
+    expect(refusalForEdit(PAGE, [op], builds, DEFINITIONS)).toBe(
+      ROLE_RIGHT_WORDS.layout
+    );
+  });
+
   it("refuses nothing for a role that holds every switch", () => {
     const op = { kind: "insert", node: text("b"), at } as unknown as BuilderOp;
     expect(refusalForEdit(PAGE, [op], undefined, DEFINITIONS)).toBeUndefined();

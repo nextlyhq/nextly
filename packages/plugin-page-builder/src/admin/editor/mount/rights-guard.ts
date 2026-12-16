@@ -68,7 +68,13 @@ export function refusalForEdit(
   ops: readonly BuilderOp[],
   allowed: EditorAllowedEdits,
   definitions: PageEditDefinitions,
-  limits?: Parameters<typeof applyOp>[2]
+  limits?: Parameters<typeof applyOp>[2],
+  /**
+   * The page as last saved, whose blocks a block the edit adds may copy
+   * without its design counting: a block cut and pasted back, as the server
+   * vouches for a copy of a block its stored forms hold.
+   */
+  stored?: BlockDocument
 ): string | undefined {
   if (allowed === undefined) return undefined;
   let after = page;
@@ -79,7 +85,7 @@ export function refusalForEdit(
   }
   const kinds = pageEditKinds(after, [page], {
     definitions,
-    vouched: [libraryPlaced(after)],
+    vouched: [libraryPlaced(after), ...(stored === undefined ? [] : [stored])],
   });
   return refusedForRole(allowed, kinds);
 }
@@ -89,7 +95,9 @@ export function rightsGuardedState(
   state: EditorState,
   allowed: EditorAllowedEdits,
   definitions: PageEditDefinitions,
-  raise: (sentence: string) => void
+  raise: (sentence: string) => void,
+  /** The page as last saved, whose blocks a pasted copy may bring back. */
+  stored?: BlockDocument
 ): EditorState {
   if (allowed === undefined) return state;
   const refused = (ops: readonly BuilderOp[]): boolean => {
@@ -98,7 +106,8 @@ export function rightsGuardedState(
       ops,
       allowed,
       definitions,
-      state.limits
+      state.limits,
+      stored
     );
     if (why === undefined) return false;
     raise(why);
@@ -131,11 +140,12 @@ export function useRightsGuard(
   page: EditorState,
   allowed: EditorAllowedEdits,
   definitions: PageEditDefinitions,
-  raise: (sentence: string) => void
+  raise: (sentence: string) => void,
+  stored?: BlockDocument
 ): EditorState {
   return useMemo(
-    () => rightsGuardedState(page, allowed, definitions, raise),
-    [page, allowed, definitions, raise]
+    () => rightsGuardedState(page, allowed, definitions, raise, stored),
+    [page, allowed, definitions, raise, stored]
   );
 }
 
