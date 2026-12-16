@@ -38,7 +38,11 @@
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../../errors/nextly-error";
-import { countNonEmpty, countRows } from "../pipeline/classifier/count-helpers";
+import {
+  countNonEmpty,
+  countNulls,
+  countRows,
+} from "../pipeline/classifier/count-helpers";
 
 import { assertMayConsentToDataLoss } from "./data-loss-consent-check";
 
@@ -121,6 +125,13 @@ export type Deletion =
       count?: number;
       reason?: string;
       owner?: string;
+      /**
+       * The change keeps every value but makes a nullable column NOT NULL: its
+       * NULLs are what is at stake, not its values. A server in strict mode
+       * refuses the change while one is there; any other writes the type's
+       * empty value over each. `count` counts its NULLs.
+       */
+      madeNotNull?: true;
     }
   | {
       kind: "rows";
@@ -459,6 +470,23 @@ export function describeDeletion(deletion: Deletion): string {
     : `${what}: ${deletion.reason}`;
 }
 
+/**
+ * A column's entry: the column, or the column made NOT NULL, with what is at stake in it when
+ * counted (its non-empty values, or its NULLs).
+ */
+function describeColumn(
+  deletion: Extract<Deletion, { kind: "column" }>
+): string {
+  const notNull = deletion.madeNotNull === true;
+  const what = `column ${deletion.table}.${deletion.column}${notNull ? " made NOT NULL" : ""}`;
+  if (deletion.count === undefined) return what;
+  // The NULLs are counted before the run, so an earlier statement of it that fills them leaves
+  // fewer by the time the column is made NOT NULL: the count says when it was read.
+  return notNull
+    ? `${what} (${plural(deletion.count, "NULL value", "NULL values")} before the run)`
+    : `${what} (${plural(deletion.count, "non-empty value", "non-empty values")})`;
+}
+
 /** What is deleted, and how much of it when counted. */
 function describeWhat(deletion: Deletion): string {
   switch (deletion.kind) {
@@ -474,12 +502,7 @@ function describeWhat(deletion: Deletion): string {
       return belonging(alongside, deletion.owner);
     }
     case "column":
-      return belonging(
-        deletion.count === undefined
-          ? `column ${deletion.table}.${deletion.column}`
-          : `column ${deletion.table}.${deletion.column} (${plural(deletion.count, "non-empty value", "non-empty values")})`,
-        deletion.owner
-      );
+      return belonging(describeColumn(deletion), deletion.owner);
     case "rows": {
       if (deletion.of !== undefined) {
         const whose = `rows of ${entityLabel(deletion.of)} in ${deletion.table}`;
@@ -852,7 +875,8 @@ async function askToDelete(
 
 /**
  * `deletions` with their counts read from the database: a table's rows, a
- * column's non-empty values, and for a removal of rows its table's rows. A
+ * column's non-empty values (its NULLs, for one made NOT NULL), and for a
+ * removal of rows its table's rows. A
  * count already given is kept, and one that cannot be read is left out
  * rather than failing the run: the listing is still asked about, without it.
  */
@@ -876,7 +900,9 @@ export async function countDeletions(
     try {
       const count =
         deletion.kind === "column"
-          ? await countNonEmpty(db, dialect, deletion.table, deletion.column)
+          ? deletion.madeNotNull === true
+            ? await countNulls(db, dialect, deletion.table, deletion.column)
+            : await countNonEmpty(db, dialect, deletion.table, deletion.column)
           : await countRows(db, dialect, deletion.table);
       counted.push({ ...deletion, count });
     } catch {

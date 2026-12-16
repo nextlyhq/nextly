@@ -28,7 +28,6 @@
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../../../errors/nextly-error";
-import { slugCollationMysql } from "../../../../lib/system-columns";
 import { STORAGE_FORMAT } from "../../../../schemas/storage-format";
 import { fieldGroupStructuralDefaults } from "../../../field-groups/services/field-group-schema-service";
 import { resolveLocalizedFieldNames } from "../../../i18n/classify-fields";
@@ -48,7 +47,6 @@ import {
   componentRelationIsSingleReference,
   type ColumnKind,
   type ColumnOrigin,
-  isTextStorageKind,
   kindAndSizes,
   systemColumnsForFields,
   relationHoldsReferenceList,
@@ -62,6 +60,7 @@ import {
   uniqueIndexNameForColumn,
   uniquenessCanBeAnIndex,
 } from "../../services/index-name";
+import { authorSlugCollation } from "../../services/slug-collation";
 
 import {
   indexKey,
@@ -623,20 +622,13 @@ function systemColumnSpec(
   };
 }
 
-/**
- * The collation an author's own `slug` column compares by: on MySQL, the one
- * the system `slug` it replaces has, so a collection's addresses compare
- * byte for byte whoever declared the column. Nothing elsewhere.
- */
+/** An author's own `slug` column's collation, as a column spec states it (`authorSlugCollation`). */
 function slugCollationOf(
   desc: { name: string; kind: ColumnKind },
   dialect: SupportedDialect
 ): Pick<ColumnSpec, "collation"> {
-  return dialect === "mysql" &&
-    desc.name === "slug" &&
-    isTextStorageKind(desc.kind)
-    ? { collation: slugCollationMysql() }
-    : {};
+  const collation = authorSlugCollation(desc, dialect);
+  return collation === undefined ? {} : { collation };
 }
 
 function userColumnSpec(

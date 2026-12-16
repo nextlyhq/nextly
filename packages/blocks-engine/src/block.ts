@@ -809,6 +809,8 @@ export interface BlockDefinition<
    * child after the first, and as `gap` once the container is made flex or
    * grid. In block flow an author's top margin on a child replaces it; under
    * flex or grid the gap stays and that margin adds to it, as CSS margins do.
+   * A gap set on the container itself (its own, a shared style's or a look's)
+   * replaces this one in either layout (`style/flow-gap`).
    */
   childGap?: string | 0 | TokenRef;
   /**

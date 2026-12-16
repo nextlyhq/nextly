@@ -408,9 +408,27 @@ describe.each(getConfiguredTestDialects())(
         dialect,
         tables
       );
+      // A snapshot records a collation only where the schema states one (MySQL's slug), never
+      // one a column was given by hand; the database reports every column's, so only those the
+      // file's snapshot already recorded are kept.
+      const recorded = new Set(
+        file.snapshot.tables.flatMap(table =>
+          table.columns
+            .filter(column => column.collation !== undefined)
+            .map(column => `${table.name}.${column.name}`)
+        )
+      );
       file.snapshot.tables = [
         ...file.snapshot.tables.filter(table => !tables.includes(table.name)),
-        ...live.tables,
+        ...live.tables.map(table => ({
+          ...table,
+          columns: table.columns.map(({ collation, ...column }) =>
+            recorded.has(`${table.name}.${column.name}`) &&
+            collation !== undefined
+              ? { ...column, collation }
+              : column
+          ),
+        })),
       ];
       await writeFile(snapshotPath(name), JSON.stringify(file, null, 2));
     }

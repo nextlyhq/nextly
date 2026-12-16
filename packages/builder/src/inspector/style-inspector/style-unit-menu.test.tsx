@@ -98,6 +98,12 @@ function mount(
     composed: () => undefined,
   } as unknown as EditorState;
   render(<StyleInspectorPanel editor={editor} />);
+  // Every section open: only the tab's first opens by itself.
+  for (const header of document.querySelectorAll<HTMLElement>(
+    '[data-section] [data-slot="accordion-trigger"][aria-expanded="false"]'
+  )) {
+    fireEvent.click(header);
+  }
 }
 
 const fieldsOf = (property: string) =>

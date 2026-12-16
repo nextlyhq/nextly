@@ -450,17 +450,50 @@ export function directComponentReads(
   ctx: Pick<PluginRouteContext, "caller">,
   locale?: string
 ): ComponentReads {
-  const inLocale = locale === undefined ? {} : { locale };
   // Resolved per read, and lazily: the caller resolves its own identity once
   // per request, and a route with nothing to read never asks.
-  const asUser = () => readingAsUser(ctx);
+  return componentReadsAt(locale, async () => {
+    const asUser = await readingAsUser(ctx);
+    return {
+      list: { ...asUser, status: "all" },
+      // Every lifecycle state HERE TOO. The listing asked for every state
+      // and got the never-published row; a by-id read that stated none is
+      // bounded back to public states and answers 404 for that same row —
+      // the overlay runs only on a row the lifecycle filter let through.
+      read: { ...asUser, status: "all", draft: true },
+    };
+  });
+}
+
+/**
+ * How a component read is made, by list and by id: as whom, in which
+ * lifecycle states, and whether a working draft is overlaid.
+ */
+interface ComponentReadPosture {
+  readonly list: ComponentReadArgs;
+  readonly read: ComponentReadArgs & { readonly draft?: true };
+}
+
+type ComponentReadArgs =
+  | (Awaited<ReturnType<typeof readingAsUser>> & { readonly status: "all" })
+  | { readonly overrideAccess: true; readonly status: "published" };
+
+/**
+ * The component reads, paged deterministically by id, in the language asked,
+ * at the posture `posture` answers when a read is made. A component the
+ * by-id read does not answer (gone, or refused) is none.
+ */
+function componentReadsAt(
+  locale: string | undefined,
+  posture: () => Promise<ComponentReadPosture>
+): ComponentReads {
+  const inLocale = locale === undefined ? {} : { locale };
   return {
     list: async (slug, at) => {
       const result = await requireNextly().find({
         collection: slug,
-        ...(await asUser()),
+        ...(await posture()).list,
         ...inLocale,
-        status: "all",
         sort: "id",
         ...queryAt(at),
         limit: COMPONENT_LIST_PAGE_SIZE,
@@ -472,14 +505,8 @@ export function directComponentReads(
         return await requireNextly().findByID({
           collection: slug,
           id,
-          ...(await asUser()),
+          ...(await posture()).read,
           ...inLocale,
-          // Every lifecycle state HERE TOO. The listing asked for every state
-          // and got the never-published row; a by-id read that stated none is
-          // bounded back to public states and answers 404 for that same row —
-          // the overlay runs only on a row the lifecycle filter let through.
-          status: "all",
-          draft: true,
         });
       } catch (error) {
         if (NextlyError.isNotFound(error) || NextlyError.isForbidden(error)) {
@@ -489,6 +516,55 @@ export function directComponentReads(
       }
     },
   };
+}
+
+/**
+ * The component reads for someone admitted only to look at a page drawn
+ * (`componentLibraryAdmission` answering `"published"`): the PUBLISHED
+ * definitions, as a visitor's page draws them, read past the collection's
+ * permission they do not hold. `status: "published"` is enforced even for a
+ * trusted read, and no draft is asked for, so a never-published component
+ * and a published one's working draft never reach them.
+ */
+function publishedComponentReads(locale?: string): ComponentReads {
+  return componentReadsAt(locale, () => Promise.resolve(PUBLISHED_POSTURE));
+}
+
+/** The published definitions alone, read past the store's permission. */
+const PUBLISHED_POSTURE: ComponentReadPosture = {
+  list: { overrideAccess: true, status: "published" },
+  read: { overrideAccess: true, status: "published" },
+};
+
+/**
+ * How the component library answers the caller: as themselves (`"own"`),
+ * every component they may read with the drafts they may see, for whoever
+ * may read the component store; the published definitions only
+ * (`"published"`), for someone who may only read a document the builder
+ * opens, so the page they look at draws as it does on the site; or not at
+ * all. The store is the one the handler reads, named as the gate always
+ * named it: a configured store literally, the plugin's own under the host's
+ * rename.
+ */
+export async function componentLibraryAdmission<
+  Ctx extends Pick<PluginRouteContext, "caller" | "self">,
+>(
+  ctx: Ctx,
+  store: ComponentStore,
+  /**
+   * The shared drawing admission (`mayReadForBuilderDrawing`), handed in by
+   * the plugin's wiring: the module that decides it reads the registry
+   * through routes that read this one.
+   */
+  mayDraw: (ctx: Ctx) => Promise<boolean>
+): Promise<"own" | "published" | null> {
+  if (ctx.caller === null) return null;
+  const slug =
+    store.collection ??
+    ctx.self.collections[COMPONENTS_SLUG] ??
+    COMPONENTS_SLUG;
+  if (await ctx.caller.can("read", slug)) return "own";
+  return (await mayDraw(ctx)) ? "published" : null;
 }
 
 /**
@@ -1206,35 +1282,57 @@ export function patternLibraryRoute(): LibraryRoute {
 }
 
 /**
- * The component route declaration: the same shape, its own permission.
+ * The component route declaration: the same shape, its own admission.
  *
  * `read` on the COMPONENTS collection, resolved the same way — or on the
- * store the plugin was told components live in, which the scope helper names
- * as given when the plugin never contributed it. A role that may read
- * components and not patterns gets its definitions here, which the pattern
- * route's gate would have refused — and every instance on its pages would
- * have drawn as a placeholder.
+ * store the plugin was told components live in, named as given. A role that
+ * may read components and not patterns gets its definitions here, which the
+ * pattern route's gate would have refused — and every instance on its pages
+ * would have drawn as a placeholder. Someone who may only read a document
+ * the builder opens gets the published definitions, so the page they look at
+ * view-only draws as it does on the site (`componentLibraryAdmission`). One
+ * permission cannot say both, so the handler asks, before anything is read.
  */
 export function componentLibraryRoute(
   store: ComponentStore = DEFAULT_COMPONENT_STORE,
   /** How many pages place each component; absent, no row says. */
-  usageOf?: ComponentUsageOf
-): LibraryRoute {
+  usageOf?: ComponentUsageOf,
+  /**
+   * Whether a caller who may not read the store may read a document the
+   * builder opens (`mayReadForBuilderDrawing`); absent, nobody else is let in.
+   */
+  mayDraw: (ctx: PluginRouteContext) => Promise<boolean> = () =>
+    Promise.resolve(false)
+): {
+  method: "GET";
+  checksAccess: true;
+  path: string;
+  handler: (req: Request, ctx: PluginRouteContext) => Promise<Response>;
+} {
   return {
     method: "GET",
     path: COMPONENT_LIBRARY_ROUTE_PATH,
-    // Gated on the store the handler reads, and no other: a caller holding
-    // read on a differently named collection must not be let in.
-    requiredPermission: componentReadPermission(store),
-    handler: async (req: Request, ctx: PluginRouteContext) =>
-      Response.json(
+    checksAccess: true, // The handler judges each caller.
+    handler: async (req, ctx) => {
+      const admitted = await componentLibraryAdmission(ctx, store, mayDraw);
+      if (admitted === null) {
+        throw NextlyError.forbidden({
+          logContext: { reason: "component-library-needs-reading-rights" },
+        });
+      }
+      const locale = requestedLocale(req);
+      return Response.json(
         await readComponentLibrary({
           ...ctx,
-          components: directComponentReads(ctx, requestedLocale(req)),
           store,
-          usageOf,
+          // Someone admitted only to look is told no usage: how widely a
+          // component is placed is the Components list's, not theirs.
+          ...(admitted === "own"
+            ? { components: directComponentReads(ctx, locale), usageOf }
+            : { components: publishedComponentReads(locale) }),
         })
-      ),
+      );
+    },
   };
 }
 

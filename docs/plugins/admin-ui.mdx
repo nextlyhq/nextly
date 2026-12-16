@@ -281,8 +281,9 @@ contributes: {
 ```
 
 `menu` and `pages` honour `requiredPermission` for client-side gating (see
-[Permissions](/docs/plugins/permissions)). View override slots are `list`, `edit`,
-`beforeList`, `afterList`, `beforeEdit`, `afterEdit`.
+[Permissions](/docs/plugins/permissions)): one permission, or a list of which any one is
+enough. View override slots are `list`, `edit`, `beforeList`, `afterList`, `beforeEdit`,
+`afterEdit`.
 
 ### The data a page reads first
 
@@ -971,7 +972,8 @@ Your component replaces the form's body and receives `DocumentViewProps` from
 | `collectionSlug`, `entryId` | The collection entry being shown.                                                                                                                                                                                                                                                                                                                                                                               |
 | `singleSlug`                | The Single being shown, instead of the two above.                                                                                                                                                                                                                                                                                                                                                               |
 | `control`                   | The document form's react-hook-form `control`. Write to the fields through it.                                                                                                                                                                                                                                                                                                                                  |
-| `readOnly`                  | `true` while someone else holds the document. Don't offer edits then.                                                                                                                                                                                                                                                                                                                                           |
+| `readOnly`                  | `true` while the document may not be changed here: someone else holds it, or the person may only read it. Don't offer edits then.                                                                                                                                                                                                                                                                               |
+| `readOnlyBecause`           | Why `readOnly` holds for as long as the view is open: `"access"` for someone who may read the document but not change it, or `"removed-from-code"` for a document whose collection or Single was removed from code. Absent while someone else holds it. Experimental.                                                                                                                                           |
 | `exit`                      | Goes back to the document's edit form. Commit any state you hold into the form first.                                                                                                                                                                                                                                                                                                                           |
 | `field`                     | For a field-type view, the declaration (`FieldConfig`, as a field editor receives it) of the field it edits. When the document has several such fields, it is the one the address names (`?field=<path>`). If the address names none of them, the admin asks the author which one before it draws your view.                                                                                                    |
 | `fieldPath`                 | For a field-type view, where that field sits in the form, from the document's root: `layout` at the top level, `hero.body` inside a named group. Bind to the field through this, not `field.name`, which names the field within its own group only. Experimental.                                                                                                                                               |
@@ -979,7 +981,9 @@ Your component replaces the form's body and receives `DocumentViewProps` from
 | `fieldLocation`             | For a field below the top level, where it sits in words: each container's label and each row's title, as the form's row header shows it, then the field's label (`Sections · Hero banner · Body`). Experimental.                                                                                                                                                                                                |
 | `fieldPathIn`               | For a field inside a repeater's row, where it sits in a copy of the document's values (the values as stored, a recovery point, or, given none, the form's own values now), finding the row by its id, or `undefined` where the row isn't there. Ask it at the moment you write, and write only where it answers: a path read earlier could put the value in another row once the rows have moved. Experimental. |
 
-Opening that address requires the same permission as editing the document.
+Opening that address requires permission to read the document. Someone who may
+read it but not change it is handed `readOnly` with `readOnlyBecause: "access"`,
+and the admin takes no lock for them.
 A field-type view also opens only for a field the edit form would let the
 author edit. If the field, or any group around it, is read-only,
 disabled, hidden, or hidden by its condition, the admin says why and offers the
@@ -1033,8 +1037,9 @@ admin: {
 ```
 
 The admin opens the form instead, whatever the rule says, for a reader who may
-not update the entry (they get it read-only) and for an entry opened in a
-language other than the site's default. A view that isn't published, because
+not update the entry (they get it read-only), unless the view the rule names
+opens for readers (below), and for an entry opened in a language other than the
+site's default. A view that isn't published, because
 its plugin is switched off, opens the form too. The form's own address,
 `/admin/collections/<slug>/<id>`, always opens the form, so old links and
 bookmarks keep working, and nothing is remembered per person: the same click
@@ -1060,6 +1065,36 @@ plugin's views count, switched-off ones included, so switching a plugin off
 never stops a start. Startup is also refused when `opensFirst` is declared on a view scoped to
 a collection, takes a value other than `"mainField"`, or is declared by two
 views on one field type.
+
+#### Opening for readers
+
+> **Experimental.** `opensForReaders` and `readOnlyBecause` may change before
+> they are marked stable.
+
+A view that can draw a document read-only declares `opensForReaders: true`.
+Someone who may read the document but not change it then opens it there, as
+everyone else does, rather than in the form:
+
+```ts
+admin: {
+  documentViews: [
+    { path: "builder", fieldType: "blocks", opensFirst: "mainField",
+      opensForReaders: true,
+      component: "@acme/x/admin#Builder", label: "Builder" },
+  ],
+},
+```
+
+The view is handed `readOnly` with `readOnlyBecause: "access"` for as long as it
+is open, and the admin takes no lock for them. Draw the document for reading:
+leave out every control that changes it. A colleague's claim also sets
+`readOnly`, without `readOnlyBecause`, and passes; wait that out instead. Only
+the view the rule names counts: a collection that opens in another view, or in
+the form, still opens there for a reader. A reader is offered no other way in
+from a list row or the document bar. The server still refuses a reader's write,
+whatever a view draws.
+
+Startup is refused when `opensForReaders` is anything but `true` or `false`.
 
 #### The way into the other view
 
@@ -1817,10 +1852,11 @@ contributes: {
         count: { collection: "patterns" },
       },
       {
-        label: "Bindings to fix",
+        label: "Missing fields",
         to: "/admin/plugins/acme-plugin/bindings",
         group: "checks",
         badge: { attention: "acme/bindings-to-fix" },
+        hidesAtZero: true,
       },
     ],
   },
@@ -1842,6 +1878,13 @@ many need doing. Either names what it counts in one of two forms:
   library the plugin lists only in its own panel can show its size there.
 - `{ attention }` reads one of the plugin's own Needs your attention items, by its id:
   the count that item's line shows the reader, and 0 when nothing is waiting for them.
+
+A badge's item may also set `hidesAtZero: true` (experimental) to be left out of the
+panel while its number reads 0: an item worth a visit only while something needs doing,
+such as a list of problems to fix. The item is shown while the number is being read, and
+when it cannot be read, so a slow or failed count never hides it. Without the flag the
+item is always listed, as before. A count takes no `hidesAtZero`, and a child item's is
+left out with its other panel fields.
 
 The numbers are read while the panel is open, in one request for the whole panel that
 names only the plugin: the server counts what the plugin declared, so nothing the browser

@@ -37,6 +37,7 @@ import {
 import { restoreClasses } from "./breakpoint-removal/restore";
 import { stripClass } from "./breakpoint-removal/strip";
 import { documentVersionOf } from "./document-version";
+import { holdsDesignSystemRight } from "./fields/role-rights";
 import {
   SHARED_STYLE_IN_USE_CODE,
   type StoredSiteStyle,
@@ -74,6 +75,7 @@ import {
   type SectionCheck,
   type SectionPolicy,
 } from "./site-style-record";
+import { SITE_STYLE_SLUG } from "./site-style-slug";
 import { siteTextReasons } from "./site-text-uses";
 import { readStoredJson, sameStoredValue } from "./stored-json";
 import {
@@ -84,7 +86,7 @@ import {
 import { newUndefinedIds } from "./undefined-references";
 
 /** The single the stored tier lives in. One document per site, by design. */
-export const SITE_STYLE_SLUG = "site-style";
+export { SITE_STYLE_SLUG };
 
 /**
  * A field `validate` that fails closed over one section checker.
@@ -1132,10 +1134,14 @@ export function siteStyleSingle(
       // change of a design value waits for Publish.
       beforeChange: [recordDesignChanges()],
     },
-    // No `access` block, deliberately: read and update both fall through to
-    // the `read-site-style` / `update-site-style` permissions seeded with the
-    // single and granted to super_admin, so a role reaches this document only
-    // by being given one.
+    // Updating it also asks the role's "Edit the design system" switch, on
+    // every door to the Single (its REST route, the Direct API as a person),
+    // as the Design routes ask it: a rule only narrows, after the
+    // `update-site-style` permission it sits behind.
+    access: { update: holdsDesignSystemRight },
+    // No read rule, deliberately: read falls through to the
+    // `read-site-style` permission seeded with the single and granted to
+    // super_admin, so a role reaches this document only by being given one.
     //
     // A code-defined read rule cannot serve the anonymous render it would be
     // written for. A signed-in check refuses an absent user before consulting
@@ -1175,7 +1181,7 @@ export function siteStyleSingle(
             }),
         admin: {
           description:
-            'The site\'s variables: { tokens: [{ id?, name, label?, kind, values: { light, dark? }, fluid?: { small, large }, group? }], prefix?, darkMode?, fluidRange?: { min, max }, order?: [identity], builtInColoursShown?: boolean, siteText?: { body?, h1?…h6?, link?, button?, caption? } }. Values are per mode; "light" is what a reader with no mode set resolves. `id` is the variable\'s stable identity — set it once and a later rename of `name` leaves every page that references the variable working; omit it and the name is the identity. `fluid` is the two sizes in px a fluid size was made from, and `fluidRange` the screen widths in px it grows between (360 to 1280 when absent). `group` is the named group a color is listed under and `order` the identities of the colors in the order they are listed, both display-only. `builtInColoursShown: false` leaves the built-in colors the site does not use out of the Design panel and the color pickers; they are still written on every page. `siteText` sets the text of every page: each row holds `fontFamily`, `fontSize` and `lineHeight` (a variable reference such as { $token: "font-size.h2" } or a value; the Body font is `body.fontFamily` set to { $token: "font.body" } and the Headings font is `fontFamily` set to { $token: "font.heading" } on every heading row), and the `link` row `color`, `hoverColor` and `underline` ("always", "hover" or "never") instead; a row left out keeps its built-in value.',
+            'The site\'s variables: { tokens: [{ id?, name, label?, kind, values: { light, dark? }, fluid?: { small, large }, group?, purpose? }], prefix?, darkMode?, fluidRange?: { min, max }, order?: [identity], builtInColoursShown?: boolean, siteText?: { body?, h1?…h6?, link?, button?, caption? } }. Values are per mode; "light" is what a reader with no mode set resolves. `id` is the variable\'s stable identity — set it once and a later rename of `name` leaves every page that references the variable working; omit it and the name is the identity. `fluid` is the two sizes in px a fluid size was made from, and `fluidRange` the screen widths in px it grows between (360 to 1280 when absent). `group` is the named group a color is listed under and `order` the identities of the colors in the order they are listed, both display-only. `purpose` is what a spacing value is for ("padding", "margin", "gap" or "any"), which the editor\'s lists offer it by; it changes no page. `builtInColoursShown: false` leaves the built-in colors the site does not use out of the Design panel and the color pickers; they are still written on every page. `siteText` sets the text of every page: each row holds `fontFamily`, `fontSize` and `lineHeight` (a variable reference such as { $token: "font-size.h2" } or a value; the Body font is `body.fontFamily` set to { $token: "font.body" } and the Headings font is `fontFamily` set to { $token: "font.heading" } on every heading row), and the `link` row `color`, `hoverColor` and `underline` ("always", "hover" or "never") instead; a row left out keeps its built-in value.',
         },
       }),
       json({

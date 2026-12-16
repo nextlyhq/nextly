@@ -69,3 +69,30 @@ export function observeRenderedTree(
     observer.disconnect();
   };
 }
+
+/**
+ * Call `read` whenever the canvas under `root` is resized.
+ *
+ * A media or container query answered by the canvas's width can restyle the
+ * page with no element added or re-marked (turn a container from block flow to
+ * flex, change an inherited writing mode), which `observeRenderedTree` has
+ * nothing to report for. The canvas itself is the box whose size those queries
+ * read, so its own resize is the event.
+ *
+ * Returns the unsubscribe. Guarded as `observeRenderedTree` is: a DOM without
+ * `ResizeObserver` (a test's) still reads on the changes that are dependencies.
+ */
+export function observeCanvasResize(
+  root: Element,
+  read: () => void
+): () => void {
+  // From the canvas's own window: a canvas rendered in a frame is laid out
+  // by that frame, the realm its observer has to come from.
+  const Sizes = root.ownerDocument.defaultView?.ResizeObserver;
+  if (typeof Sizes !== "function") return () => undefined;
+  const observer = new Sizes(() => read());
+  observer.observe(root);
+  return () => {
+    observer.disconnect();
+  };
+}

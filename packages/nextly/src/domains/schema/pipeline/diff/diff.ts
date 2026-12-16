@@ -743,6 +743,18 @@ function compareAlike(a: string, b: string): boolean {
  * snapshot written before collations were recorded, or a column the
  * configuration says nothing about) is no claim to compare.
  */
+/**
+ * The nullability a collation change restates a column with: nullable where
+ * either side is, so it never makes a column NOT NULL (`collationChanged`). A
+ * primary key's, which no ALTER changes, as it stands.
+ */
+function relaxedNullability(prevC: ColumnSpec, curC: ColumnSpec): boolean {
+  if (prevC.primaryKey === true || curC.primaryKey === true) {
+    return prevC.nullable;
+  }
+  return prevC.nullable || curC.nullable;
+}
+
 function collationChanged(
   tableName: string,
   prevC: ColumnSpec,
@@ -758,7 +770,19 @@ function collationChanged(
       // The column as it stands, only its collation moving: the type,
       // nullability and default each have their own change, which must stay
       // where the apply puts it (a NOT NULL after its rows are cleaned up).
-      column: { ...prevC, name: curC.name, collation: curC.collation },
+      // Its nullability is the one step it never tightens: where the column
+      // becomes nullable it is restated nullable here, so the MODIFY cannot
+      // make NOT NULL a column the database already holds as nullable (a
+      // development start applies the schema before the file runs). MySQL
+      // refuses a NOT NULL over a NULL value in strict mode, mid-file, and
+      // writes '' for it otherwise. A primary key keeps its own: MySQL holds
+      // every part of one NOT NULL.
+      column: {
+        ...prevC,
+        name: curC.name,
+        collation: curC.collation,
+        nullable: relaxedNullability(prevC, curC),
+      },
       fromCollation: prevC.collation,
       toCollation: curC.collation,
     },

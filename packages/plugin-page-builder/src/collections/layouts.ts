@@ -67,20 +67,11 @@ import {
   textarea,
 } from "nextly/config";
 
-import { LAYOUT_LIST_TOOLS_COMPONENT } from "../builder-view";
-
 import { layoutAreaOptions } from "./areas";
 import { COMPONENTS_SLUG } from "./components";
 
 /** The slug layouts are stored under. */
 export const LAYOUTS_SLUG = "layouts";
-
-/**
- * What the form draws the `areas` rows with: a "Header" picker and a
- * "Footer" picker, writing the same rows (`admin/layout-areas-field`).
- */
-const LAYOUT_AREAS_FIELD_COMPONENT =
-  "@nextlyhq/plugin-page-builder/admin#LayoutAreasField";
 
 /**
  * Refuse a Layout that fills one area twice.
@@ -132,10 +123,7 @@ export function layoutsCollection(): CollectionConfig {
         // header on every page carrying the Layout. Refused at the write
         // instead, where the author is still looking at the two rows.
         validate: rejectRepeatedAreas,
-        // Drawn as a Header picker and a Footer picker over these same rows:
-        // an author chooses a part, never fills in a list of areas.
         label: "Header & footer",
-        admin: { component: LAYOUT_AREAS_FIELD_COMPONENT },
         fields: [
           select({
             name: "area",
@@ -179,10 +167,6 @@ export function layoutsCollection(): CollectionConfig {
     admin: {
       useAsTitle: "title",
       hidden: true,
-      // Above the list: "Import from file", where a file exported from
-      // another site is brought in after its preview, and the rows' "Make
-      // site default", the one place the site default is chosen.
-      components: { BeforeListTable: LAYOUT_LIST_TOOLS_COMPONENT },
     },
   });
 }

@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { ROLE_RIGHTS } from "../fields/role-rights";
 import { pagesOptions } from "../plugin-definition/options";
 import { pageBuilder } from "../plugin";
 import { resolveSiteStyle } from "../site-style";
@@ -37,11 +38,14 @@ describe("pages carries no custom CSS surface", () => {
     // A permission nothing consults grants nothing when held and prevents
     // nothing when withheld, while still being offered to an administrator to
     // assign. So the declared list is exactly the permissions something reads:
-    // `manage-page-builder-site`, demanded by make-default,
+    // `manage-page-builder-site`, demanded by the site's header and footer
+    // defaults (`/site/parts`),
     // `lock-page-builder-shared-styles`, demanded by the shared-style lock, and
     // `manage-template-routing`, asked by the template address field's rules
     // and the template action (`templates/template-routing.test.ts`,
-    // `templates/template-actions-route.test.ts`).
+    // `templates/template-actions-route.test.ts`); and the six page editor
+    // permissions, asked by the blocks field's judgement of every write
+    // (`__tests__/role-rights.integration.test.ts`).
     const declared = pageBuilder().contributes?.permissions ?? [];
     expect(
       declared.map(permission => `${permission.action}-${permission.resource}`)
@@ -49,11 +53,14 @@ describe("pages carries no custom CSS surface", () => {
       "manage-page-builder-site",
       "lock-page-builder-shared-styles",
       "manage-template-routing",
+      ...Object.values(ROLE_RIGHTS).map(
+        right => `${right.action}-${right.resource}`
+      ),
     ]);
     const routes = pageBuilder().contributes?.routes ?? [];
     const route = (suffix: string) =>
       routes.find(candidate => candidate.path.endsWith(suffix));
-    expect(route("/make-default")?.requiredPermission).toBe(
+    expect(route("/site/parts")?.requiredPermission).toBe(
       "manage-page-builder-site"
     );
     expect(route("/shared-styles/lock")?.requiredPermission).toBe(
@@ -301,13 +308,14 @@ describe("a page's title is text, judged by the one title rule", () => {
     }
   });
 
-  it("refuses 201 characters, and a title of spaces or zero-width characters, on title", () => {
+  it("refuses 201 characters, and a title of zero-width characters, on title, on a draft too", () => {
     const judge = titleHook();
     const cases = [
       ["t".repeat(201), "Title must be 200 characters or less."],
       ["\u{1F680}".repeat(201), "Title must be 200 characters or less."],
-      ["   ", "Give the page a title."],
       ["​⁠﻿", "Give the page a title."],
+      // A byte-order mark alone, which trim() drops as if it were a space.
+      ["\uFEFF", "Give the page a title."],
     ] as const;
     for (const [title, message] of cases) {
       for (const operation of ["create", "update"]) {
@@ -323,6 +331,68 @@ describe("a page's title is text, judged by the one title rule", () => {
           errors: [expect.objectContaining({ path: "title", message })],
         });
       }
+    }
+  });
+
+  it("lets a draft be untitled, and refuses a blank title only where the page is left published", () => {
+    const judge = titleHook();
+    const needed = {
+      errors: [
+        expect.objectContaining({
+          path: "title",
+          message: "Give the page a title.",
+        }),
+      ],
+    };
+    for (const title of ["", "   "]) {
+      // A draft: made, or saved, untitled.
+      expect(
+        refusalOf(() => judge({ operation: "create", data: { title } }))
+      ).toBe(undefined);
+      expect(
+        refusalOf(() =>
+          judge({
+            operation: "update",
+            data: { title },
+            originalData: { title: "About", status: "draft" },
+          })
+        )
+      ).toBe(undefined);
+      // Published as it is made, published by the save, or a published
+      // page saved untitled: refused on title.
+      expect(
+        refusalOf(() =>
+          judge({ operation: "create", data: { title, status: "published" } })
+        )
+      ).toEqual(needed);
+      expect(
+        refusalOf(() =>
+          judge({
+            operation: "update",
+            data: { title, status: "published" },
+            originalData: { title: "About", status: "draft" },
+          })
+        )
+      ).toEqual(needed);
+      expect(
+        refusalOf(() =>
+          judge({
+            operation: "update",
+            data: { title },
+            originalData: { title: "About", status: "published" },
+          })
+        )
+      ).toEqual(needed);
+      // An untitled draft published without sending its title.
+      expect(
+        refusalOf(() =>
+          judge({
+            operation: "update",
+            data: { status: "published" },
+            originalData: { title, status: "draft" },
+          })
+        )
+      ).toEqual(needed);
     }
   });
 

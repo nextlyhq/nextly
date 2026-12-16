@@ -140,18 +140,19 @@ test.describe("the top bar's far end", () => {
     const id = await openDraftPage(page);
 
     // The panel buttons first, then search, Preview with its arrow, the
-    // Page checks count, and Save and Publish, the bar ending on the page's
-    // own verbs. The page has two texts and no main heading, which the
-    // count says.
+    // Page checks count, History, and Save and Publish, the bar ending on the
+    // page's own verbs. The page has two texts and no main heading, which the
+    // count says, and nothing holds its publishing.
     await expect
-      .poll(async () => (await endButtons(page)).slice(0, 8))
+      .poll(async () => (await endButtons(page)).slice(0, 9))
       .toEqual([
         "Left panel",
         "Right panel",
         "Search and commands",
         "Preview",
         "Preview options",
-        "1 check",
+        "1 check: Nothing holds back publishing, 1 suggestion",
+        "History",
         "Saved",
         "Publish",
       ]);

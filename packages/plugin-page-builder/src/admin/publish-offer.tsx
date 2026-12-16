@@ -24,6 +24,7 @@
  */
 import {
   useBeforeDocumentAction,
+  useDocumentDetails,
   useDocumentFieldsOfType,
   useDocumentIdentity,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -388,6 +389,10 @@ export function useFormPublishOffer(input: {
     // elects the first once its effects run.
     () => false
   );
+  // Inside the form body a document view shows (the page editor's Details),
+  // the view asks this question before every publish itself: asked here too,
+  // it would be asked twice.
+  const inView = useDocumentDetails() !== null;
   return usePublishOffer({
     // Outside a document editor, which names no fields, the fields drawn.
     documents: () =>
@@ -399,7 +404,7 @@ export function useFormPublishOffer(input: {
       ? {}
       : { siteDefault: input.siteDefault }),
     subject: input.subject,
-    enabled: asking,
+    enabled: asking && !inView,
   });
 }
 

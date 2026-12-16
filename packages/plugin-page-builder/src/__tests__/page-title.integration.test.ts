@@ -17,6 +17,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
+import { defineCollection, text } from "nextly/config";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { asOverwrite } from "../document-version";
@@ -24,6 +25,9 @@ import { pageBuilder } from "../plugin";
 
 /** The plugin's own page collection. */
 const PAGES = "pages";
+
+/** A site's own collection with a required title, beside the pages. */
+const POSTS = "title_posts";
 
 /** What a refused write says, field by field, or "written" when it was taken. */
 async function refusal(write: Promise<unknown>): Promise<unknown> {
@@ -50,6 +54,16 @@ describe.each(getConfiguredTestDialects())(
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
         plugins: [pageBuilder()],
+        collections: [
+          defineCollection({
+            slug: POSTS,
+            status: true,
+            fields: [
+              text({ name: "title", required: true }),
+              text({ name: "slug", unique: true }),
+            ],
+          }),
+        ],
       });
     });
 
@@ -134,14 +148,75 @@ describe.each(getConfiguredTestDialects())(
       expect(await storedTitle(id)).toBe("About");
     });
 
-    it("refuses a title of spaces or zero-width characters on title", async () => {
+    it("refuses a title of zero-width characters on title, on a draft too", async () => {
       expect(await refusal(create("​⁠﻿"))).toEqual(
         onTitle("Give the page a title.")
       );
       const id = await pageTitled("About");
-      expect(await refusal(update(id, { title: "   " }))).toEqual(
+      expect(await refusal(update(id, { title: "​" }))).toEqual(
         onTitle("Give the page a title.")
       );
+    });
+
+    it("saves an untitled draft, empty or with no title, and refuses publishing it on title alone", async () => {
+      made += 1;
+      const empty = (await t.nextly.create({
+        collection: PAGES,
+        data: { title: "", slug: `untitled-${String(made)}` },
+        overrideAccess: true,
+      })) as { item: { id: string | number } };
+      const none = (await t.nextly.create({
+        collection: PAGES,
+        data: {},
+        overrideAccess: true,
+      })) as { item: { id: string | number } };
+      for (const created of [empty, none]) {
+        const id = String(created.item.id);
+        // Publishing it refused, naming the title and nothing else.
+        const refused = (await refusal(
+          update(id, { status: "published" })
+        )) as { errors?: { path?: string }[] };
+        expect(refused).not.toBe("written");
+        expect(refused.errors?.map(error => error.path)).toEqual(["title"]);
+        // A draft saved again untitled, spaces alone, is still a draft.
+        expect(await refusal(update(id, { title: "   " }))).toBe("written");
+        // Titled, and given an address, it publishes.
+        expect(
+          await refusal(
+            update(id, {
+              title: `Titled ${id}`,
+              slug: `titled-${id}`,
+              status: "published",
+            })
+          )
+        ).toBe("written");
+      }
+      // Made published with an empty title: refused on title.
+      expect(
+        await refusal(
+          t.nextly.create({
+            collection: PAGES,
+            data: {
+              title: "",
+              slug: "published-untitled",
+              status: "published",
+            },
+            overrideAccess: true,
+          })
+        )
+      ).toEqual(onTitle("Give the page a title."));
+    });
+
+    it("leaves a site's own collection as it was: an untitled draft saves", async () => {
+      expect(
+        await refusal(
+          t.nextly.create({
+            collection: POSTS,
+            data: { title: "", slug: "post-draft" },
+            overrideAccess: true,
+          })
+        )
+      ).toBe("written");
     });
 
     it("keeps a stored title over 200 through an unrelated edit, and refuses it once the title changes", async () => {

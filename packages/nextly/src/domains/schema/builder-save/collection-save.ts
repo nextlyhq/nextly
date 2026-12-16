@@ -175,7 +175,6 @@ import {
   withoutOthersElements,
 } from "../ownership/removed-elements";
 import {
-  countEntriesWithoutDefaultLanguageValue,
   countRowsBreakingNotNull,
   querySqlRows,
 } from "../pipeline/classifier/count-helpers";
@@ -195,7 +194,6 @@ import {
   readUniqueIndexesByColumn,
   uniqueIndexNames,
 } from "../pipeline/live-table-facts";
-import { assertDeleteWithinThreshold } from "../pipeline/pre-cleanup/executor";
 import { validateDefaultValue } from "../pipeline/pre-cleanup/validate-default";
 import type { RenameCandidate } from "../pipeline/pushschema-pipeline-interfaces";
 import { builtByFor } from "../pipeline/registered-collections";
@@ -245,10 +243,12 @@ import {
 import { nextSteps, partlyAppliedChange } from "./landing-push";
 import {
   defaultLanguage,
+  entriesToSettleBeforeChange,
   keptPerLanguage,
   madeRequired,
   perLanguageColumn,
   fillValueOf,
+  refuseDeleteAtThreshold,
   sourceColumn,
 } from "./per-language-answers";
 import {
@@ -2156,13 +2156,15 @@ async function refuseRowFillsOutsideSingle(
     }
     // Judged by the entry validator every write of the Single answers to, as a Single's PATCH
     // judges the default it fills: a value its own rules refuse would be refused by every write.
-    const { validateEntryData } = await import(
+    const { validateEntryData, NOT_AN_ENTRY_WRITE } = await import(
       "../../../shared/lib/entry-validation"
     );
     const issues = await validateEntryData(
       { [fill.column]: fill.value },
       [field],
-      { mode: "create" }
+      // The schema's own default, judged as the schema is saved: no one writes
+      // a document, so no caller is judged.
+      { mode: "create", write: NOT_AN_ENTRY_WRITE }
     );
     if (issues.length > 0) {
       throw refusal(
@@ -2281,14 +2283,15 @@ async function settledRows(
           })
         : await settledPerLanguage(deps, save, {
             table,
-            exists,
-            live,
             perLanguage,
             resolution,
             source,
           });
     if (resolution.kind === "delete_nonconforming") {
-      assertDeleteWithinThreshold(rows);
+      refuseDeleteAtThreshold(rows, {
+        field: resolution.column,
+        ...(perLanguage === undefined ? {} : { locale: perLanguage.locale }),
+      });
     }
     settled.push({ column: resolution.column, rows, resolution });
   }
@@ -2402,9 +2405,8 @@ async function settledOnMainTable(
 }
 
 /**
- * How many entries an answer for a field kept per language settles: those with no value in the
- * default language (`countEntriesWithoutDefaultLanguageValue`), every entry where the translations
- * table has no column for the field yet. Refused where the save does not make the field required
+ * How many entries an answer for a field kept per language settles, as the tables stand before the
+ * save (`entriesToSettleBeforeChange`). Refused where the save does not make the field required
  * (`madeRequired`): its translations column is nullable whatever the field says, so whether the
  * answer is asked is read from the definition before and after the save.
  */
@@ -2413,8 +2415,6 @@ async function settledPerLanguage(
   save: CollectionSave,
   args: {
     table: string;
-    exists: boolean;
-    live: TableSpec | undefined;
     perLanguage: PerLanguageColumn;
     resolution: NonNullable<CollectionSave["resolutions"]>[number];
     /** The field's column as the database still names it (`sourceColumn`). */
@@ -2432,47 +2432,13 @@ async function settledPerLanguage(
   ) {
     throw answerNotAsked(name);
   }
-  if (!args.exists) return 0;
-  const { companionTable, locale } = args.perLanguage;
-  const db = deps.adapter.getDrizzle();
-  const { dialect } = deps.adapter.getCapabilities();
-  const column = await liveCompanionColumn(deps, companionTable, args.source);
-  // A field this save moves into the translations table still has its column on the main table,
-  // with the values the move copies over before the answer runs: the entries without one are those
-  // whose main column is empty.
-  const movesFromMain =
-    column === null && args.live?.columns.some(c => c.name === args.source);
-  if (movesFromMain === true) {
-    return (
-      await countRowsBreakingNotNull(db, dialect, {
-        table: args.table,
-        column: args.source,
-      })
-    ).total;
-  }
-  return countEntriesWithoutDefaultLanguageValue(db, dialect, {
-    table: args.table,
-    companionTable,
-    column,
-    locale,
-  });
-}
-
-/** `column` where translations table `companionTable` has it, else null. */
-async function liveCompanionColumn(
-  deps: CollectionSaveDeps,
-  companionTable: string,
-  column: string
-): Promise<string | null> {
-  if (!(await deps.adapter.tableExists(companionTable))) return null;
-  const live = (
-    await introspectLiveSnapshot(
-      deps.adapter.getDrizzle(),
-      deps.adapter.getCapabilities().dialect,
-      [companionTable]
-    )
-  ).tables[0];
-  return live?.columns.some(c => c.name === column) === true ? column : null;
+  return entriesToSettleBeforeChange(
+    {
+      db: deps.adapter.getDrizzle(),
+      dialect: deps.adapter.getCapabilities().dialect,
+    },
+    args
+  );
 }
 
 /** Whether field `name` of the saved collection keeps its value as JSON. */

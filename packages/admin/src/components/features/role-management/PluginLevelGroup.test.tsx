@@ -297,4 +297,56 @@ describe("PluginLevelGroup", () => {
     await user.click(fold());
     expect(screen.queryByText(warning)).toBeNull();
   });
+
+  it("shows each of a plugin's own permissions with its one-line description, tied to its switch, under the heading it filed it in", async () => {
+    const user = userEvent.setup();
+    const switches: PluginGroup = {
+      ...GROUP,
+      permissions: [
+        {
+          ...permission("page-builder-layout", "edit", FORMS),
+          name: "Change layout and spacing",
+          description: "Change how blocks are laid out.",
+          group: "Page editor",
+        },
+        {
+          ...permission("page-builder-code", "edit", FORMS),
+          name: "Edit code",
+          description: "Add custom CSS to blocks.",
+          group: "Page editor",
+        },
+        permission("submissions", "export", FORMS),
+      ],
+    };
+    render(<Harness group={switches} initial={[]} />);
+    await user.click(fold());
+
+    const layout = screen.getByRole("switch", {
+      name: "Form builder: Change layout and spacing",
+    });
+    expect(layout).toHaveAccessibleDescription(
+      "Change how blocks are laid out."
+    );
+    expect(screen.getByText("Page editor")).toBeInTheDocument();
+    // The one filed under no heading of its own sits under the default one.
+    expect(screen.getByText("General")).toBeInTheDocument();
+  });
+
+  it("keeps a single list with no heading where a plugin files nothing under one", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={[]} />);
+    await user.click(fold());
+    expect(screen.queryByText("General")).toBeNull();
+  });
+
+  it("says publishing is each collection's Can publish level, where a collection offers it", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={[]} />);
+    await user.click(fold());
+    expect(
+      screen.getByText(
+        "Publishing is each collection's Can publish level above."
+      )
+    ).toBeInTheDocument();
+  });
 });

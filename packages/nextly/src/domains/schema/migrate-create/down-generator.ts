@@ -40,6 +40,17 @@ function findColumn(
   return col;
 }
 
+/** A column's nullability in the previous snapshot, or `fallback` where it does not hold the column. */
+function previousNullability(
+  snap: NextlySchemaSnapshot,
+  tableName: string,
+  columnName: string,
+  fallback: boolean
+): boolean {
+  const table = snap.tables.find(tbl => tbl.name === tableName);
+  return table?.columns.find(c => c.name === columnName)?.nullable ?? fallback;
+}
+
 function invertOne(op: Operation, prev: NextlySchemaSnapshot): Operation {
   switch (op.type) {
     case "add_table":
@@ -149,8 +160,21 @@ function invertOne(op: Operation, prev: NextlySchemaSnapshot): Operation {
       // Back to the collation it had. Moving from an exact collation to one
       // that ignores accents or case can find two stored values equal, which
       // a unique index then refuses: the DOWN fails rather than merging them.
+      //
+      // The forward change restated the column nullable where it was becoming
+      // so; the DOWN runs after the nullability is put back (inverses run in
+      // reverse), so it restates the nullability the column had.
       return {
         ...op,
+        column: {
+          ...op.column,
+          nullable: previousNullability(
+            prev,
+            op.tableName,
+            op.columnName,
+            op.column.nullable
+          ),
+        },
         fromCollation: op.toCollation,
         toCollation: op.fromCollation,
       };

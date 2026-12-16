@@ -92,6 +92,30 @@ describe("PermissionGuard", () => {
     expect(mockNavigateTo).not.toHaveBeenCalled();
   });
 
+  it("opens a page naming several permissions to a holder of any one, and to no one else", () => {
+    const visit = (held: string[], required: string | string[]) => {
+      holding(held);
+      const { unmount } = render(
+        <PermissionGuard requiredPermission={required}>
+          <Page />
+        </PermissionGuard>
+      );
+      const opened = screen.queryByText("the page") !== null;
+      unmount();
+      return opened;
+    };
+    const either = ["manage-site", "update-style"];
+    expect(visit(["manage-site"], either)).toBe(true);
+    expect(visit(["update-style"], either)).toBe(true);
+    expect(visit(["read-pages"], either)).toBe(false);
+    expect(visit([], either)).toBe(false);
+    // An empty list names no one, so it opens for no one.
+    expect(visit(either, [])).toBe(false);
+    // Nor does a blank permission open the page, as it would if it were read
+    // as nothing required.
+    expect(visit(either, "")).toBe(false);
+  });
+
   it("says a collection is out of reach, and stays on the page", () => {
     holding([]);
     render(

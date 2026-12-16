@@ -25,12 +25,7 @@ import { createContext } from "../context";
 import { exitWithError } from "../errors";
 
 import { fixtureRegistry } from "./__tests__/fixtures/plugins/registry";
-import {
-  buildInstallArgs,
-  runAdd,
-  type AddCommandOptions,
-  type AddOutcome,
-} from "./add";
+import { runAdd, type AddCommandOptions, type AddOutcome } from "./add";
 
 // The code the package manager ends with, and every step the command took.
 const install = vi.hoisted(() => ({
@@ -86,7 +81,9 @@ vi.mock("../utils/config-loader", async () => ({
     }
     // A config the run registered the plugin in registers it, as the
     // loader would read it.
-    const registered = text.includes('from "@acme/p"') ? ["@acme/p"] : [];
+    const registered = ["@acme/p", "@nextlyhq/plugin-notes"].filter(name =>
+      text.includes(`from "${name}"`)
+    );
     return {
       config: {
         plugins: [...new Set([...install.configured, ...registered])].map(
@@ -231,46 +228,6 @@ class Exited extends Error {
     super(`exit ${String(code)}`);
   }
 }
-
-describe("buildInstallArgs", () => {
-  it("uses `add` for pnpm/yarn and `install` for npm", () => {
-    expect(buildInstallArgs("pnpm", "@acme/p", false)).toEqual([
-      "add",
-      "@acme/p",
-    ]);
-    expect(buildInstallArgs("yarn", "@acme/p", false)).toEqual([
-      "add",
-      "@acme/p",
-    ]);
-    expect(buildInstallArgs("npm", "@acme/p", false)).toEqual([
-      "install",
-      "@acme/p",
-    ]);
-    expect(buildInstallArgs("bun", "@acme/p", false)).toEqual([
-      "add",
-      "@acme/p",
-    ]);
-  });
-
-  it("installs several packages in one run", () => {
-    expect(
-      buildInstallArgs("pnpm", ["@acme/p@1.0.0", "@acme/q@2.0.0"], false)
-    ).toEqual(["add", "@acme/p@1.0.0", "@acme/q@2.0.0"]);
-  });
-
-  it("inserts the dev flag before the package", () => {
-    expect(buildInstallArgs("pnpm", "@acme/p", true)).toEqual([
-      "add",
-      "-D",
-      "@acme/p",
-    ]);
-    expect(buildInstallArgs("npm", "@acme/p", true)).toEqual([
-      "install",
-      "-D",
-      "@acme/p",
-    ]);
-  });
-});
 
 const CONFIG = `import { defineConfig } from "nextly/config";
 
@@ -1272,6 +1229,144 @@ export default defineConfig({ plugins });
       expect(await add()).toBeUndefined();
       expect(install.runs).toEqual([
         ["pnpm", "add", "@acme/p@1.0.0", "@acme/helper@^1.0.0"],
+      ]);
+    });
+
+    /**
+     * A first-party plugin at an alpha: in the registry with `nextly` as its
+     * declaration, where one is given, and in node_modules as PLAIN is.
+     */
+    const FIRST_PARTY = "@nextlyhq/plugin-notes";
+    const FIRST_PARTY_VERSION = "0.0.2-alpha.91";
+    const firstParty = (nextly?: Record<string, unknown>) => {
+      const manifest = {
+        ...PLAIN.manifest,
+        name: FIRST_PARTY,
+        version: FIRST_PARTY_VERSION,
+      };
+      registry = fixtureRegistry({
+        packages: {
+          [FIRST_PARTY]: {
+            name: FIRST_PARTY,
+            "dist-tags": { latest: FIRST_PARTY_VERSION },
+            versions: {
+              [FIRST_PARTY_VERSION]: {
+                ...manifest,
+                ...(nextly === undefined ? {} : { nextly }),
+              },
+            },
+          },
+        },
+      });
+      return installed(
+        {
+          manifest,
+          entry: `export const notesPlugin = { name: "${FIRST_PARTY}", version: "${FIRST_PARTY_VERSION}", nextly: "*" };\n`,
+        },
+        FIRST_PARTY
+      );
+    };
+
+    /** Makes `lockfile` the project's only lockfile, which picks its package manager. */
+    const lockedWith = async (lockfile: string) => {
+      await rm(join(project, "pnpm-lock.yaml"));
+      await writeFile(join(project, lockfile), "");
+    };
+
+    // A caret range over a prerelease, `^0.0.2-alpha.91`, is met by a stable
+    // `0.0.2`, which a later fresh resolution would install in its place; each
+    // package manager is told to record the version exactly as installed.
+    it.each([
+      ["pnpm", "pnpm-lock.yaml", ["add", "--save-exact"]],
+      ["npm", "package-lock.json", ["install", "--save-exact"]],
+      ["bun", "bun.lock", ["add", "--exact"]],
+      ["yarn", "yarn.lock", ["add", "--exact"]],
+    ])(
+      "records a first-party plugin at exactly the version installed, with %s",
+      async (pm, lockfile, command) => {
+        if (lockfile !== "pnpm-lock.yaml") await lockedWith(lockfile);
+        await firstParty();
+        expect(await add({}, FIRST_PARTY)).toBeUndefined();
+        expect(install.runs).toEqual([
+          [pm, ...command, `${FIRST_PARTY}@${FIRST_PARTY_VERSION}`],
+        ]);
+      }
+    );
+
+    it.each([
+      ["pnpm", "pnpm-lock.yaml", "add"],
+      ["npm", "package-lock.json", "install"],
+      ["bun", "bun.lock", "add"],
+      ["yarn", "yarn.lock", "add"],
+    ])(
+      "installs a third-party plugin as before, with no exact flag, with %s",
+      async (pm, lockfile, command) => {
+        if (lockfile !== "pnpm-lock.yaml") await lockedWith(lockfile);
+        await installed(PLAIN);
+        expect(await add()).toBeUndefined();
+        expect(install.runs).toEqual([[pm, command, "@acme/p@1.0.0"]]);
+      }
+    );
+
+    it("installs a first-party plugin's third-party companion as before, in a run of its own", async () => {
+      await firstParty({
+        format: 1,
+        core: ">=0.0.2-alpha.0",
+        databases: ["sqlite"],
+        companions: { "@acme/helper": "^1.0.0" },
+      });
+      expect(await add({}, FIRST_PARTY)).toBeUndefined();
+      expect(install.runs).toEqual([
+        ["pnpm", "add", "@acme/helper@^1.0.0"],
+        [
+          "pnpm",
+          "add",
+          "--save-exact",
+          `${FIRST_PARTY}@${FIRST_PARTY_VERSION}`,
+        ],
+      ]);
+    });
+
+    it("records a third-party plugin's first-party companion exactly, and the plugin as before", async () => {
+      registry = fixtureRegistry({
+        packages: {
+          "@acme/p": {
+            name: "@acme/p",
+            "dist-tags": { latest: "1.0.0" },
+            versions: {
+              "1.0.0": {
+                ...PLAIN.manifest,
+                nextly: {
+                  format: 1,
+                  core: ">=0.0.2-alpha.0",
+                  databases: ["sqlite"],
+                  companions: { "@nextlyhq/blocks-react": "0.0.2-alpha.91" },
+                },
+              },
+            },
+          },
+          "@nextlyhq/blocks-react": {
+            name: "@nextlyhq/blocks-react",
+            "dist-tags": { latest: "0.0.2-alpha.91" },
+            versions: {
+              "0.0.2-alpha.91": {
+                name: "@nextlyhq/blocks-react",
+                version: "0.0.2-alpha.91",
+              },
+            },
+          },
+        },
+      });
+      await installed(PLAIN);
+      expect(await add()).toBeUndefined();
+      expect(install.runs).toEqual([
+        ["pnpm", "add", "@acme/p@1.0.0"],
+        [
+          "pnpm",
+          "add",
+          "--save-exact",
+          "@nextlyhq/blocks-react@0.0.2-alpha.91",
+        ],
       ]);
     });
   });

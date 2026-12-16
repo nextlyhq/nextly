@@ -5,7 +5,9 @@
  * default language, and its statements hold that language as it was when the file was written.
  * Where the database's default is another one, the same statements settle other rows: a delete
  * removes entries complete in this default, a fill writes another language's rows. So a run refuses
- * such a file, naming both languages, and one that holds an answer and records no language; where
+ * such a file, naming both languages, and one that holds an answer and records no language. A file
+ * recording an older spelling of the default (`pt_BR`, stored as `pt-BR` once the language codes
+ * are upgraded) is one in another language too, since its statements name the older spelling; where
  * the answer has no entry to settle (`answered-entries`), the file runs whatever its language.
  *
  * @module domains/i18n/migration/answer-language
@@ -32,6 +34,11 @@ interface AnsweringFile {
 export interface AnswerLanguageRefusal {
   file: string;
   message: string;
+  /**
+   * The language the file records, where it is this project's default in an older spelling: the
+   * code the database's rows are under until `nextly migrate` converts them.
+   */
+  olderSpelling?: string;
 }
 
 /**
@@ -53,6 +60,13 @@ export function answerLanguageRefusal(
   runsIn: string
 ): AnswerLanguageRefusal {
   const { name, answersIn } = file;
+  if (answersIn !== undefined && standard(answersIn) === runsIn) {
+    return {
+      file: `${name}.sql`,
+      message: `its answers are decided in "${answersIn}", an older spelling of this project's default language, "${runsIn}".`,
+      olderSpelling: answersIn,
+    };
+  }
   const message =
     answersIn === undefined
       ? `it fills or deletes entries by their default language's values, and records no language they are decided in; this project's default language is "${runsIn}".`
@@ -83,7 +97,10 @@ export async function answerLanguageRefusals(
   const refusals: AnswerLanguageRefusal[] = [];
   for (const file of answering) {
     const { answersIn } = file;
-    if (answersIn !== undefined && standard(answersIn) === runsIn) continue;
+    // Compared as written: the header holds the code the statements settle rows under, and rows
+    // are stored under the default's standard form, so an older spelling of it (`pt_BR` against
+    // `pt-BR`) settles rows of no language the database holds.
+    if (answersIn !== undefined && answersIn === runsIn) continue;
     if (await mayHaveEntriesToSettle(file, run)) {
       refusals.push(answerLanguageRefusal(file, runsIn));
     }
@@ -132,7 +149,14 @@ export function answerLanguageError(
   const them = one ? "it" : "them";
   const again = `Where no environment has applied ${them}, delete ${them} and make the save again with "${runsIn}" as the default language.`;
   const file = one ? refusals[0]?.file : "<file>";
-  const byHand = `Where one has, do ${one ? "its" : "each file's"} other statements by hand, settle the entries in "${runsIn}" by hand, and record ${one ? "it" : "the file"} with \`nextly migrate:resolve --applied ${file}\`.`;
+  // A refused run stops before it converts the rows still under an older spelling, so the entries
+  // may be under it when they are settled.
+  const older = refusals.find(each => each.olderSpelling)?.olderSpelling;
+  const stored =
+    older === undefined
+      ? ""
+      : ` (their rows are under "${older}" until \`nextly migrate\` has converted them)`;
+  const byHand = `Where one has, do ${one ? "its" : "each file's"} other statements by hand, settle the entries in "${runsIn}" by hand${stored}, and record ${one ? "it" : "the file"} with \`nextly migrate:resolve --applied ${file}\`.`;
   const next = `${again} ${byHand}`;
   return NextlyError.conflict({
     reason: "state",

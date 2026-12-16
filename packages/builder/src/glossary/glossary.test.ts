@@ -39,6 +39,7 @@ import {
   connectionNoLongerFits,
   connectToAField,
   contentThisPageLoads,
+  describeDevicePreview,
   describeScreenSize,
   pageLoadsParts,
   disconnectKeeping,
@@ -66,6 +67,7 @@ import {
   LAYERS_ROW_WORDS,
   MENU_WORDS,
   menuLinkCount,
+  ownMarginOverridesGap,
   showOnScreenSize,
   parentIsNowItsFrame,
   parentLockedNotFrame,
@@ -135,7 +137,14 @@ function glossaryTexts(): string[] {
     menuLinkCount(1),
     describeScreenSize("Desktop", screenSizeFrom(1025)),
     describeScreenSize("Tablet", screenSizeUpTo(1024)),
+    describeDevicePreview(
+      describeScreenSize("Tablet", screenSizeUpTo(1024)),
+      820
+    ),
     screenSizeLimits(7, 7),
+    ownMarginOverridesGap(["Heading"]),
+    ownMarginOverridesGap(["Heading", "Image"]),
+    ownMarginOverridesGap(["Heading", "Image", "Text", "Button", "Box"]),
   ];
 }
 
@@ -160,6 +169,20 @@ describe("the glossary", () => {
     });
   });
 
+  it("names the blocks whose own margin overrides a gap, three and then a count", () => {
+    expect(ownMarginOverridesGap(["Heading"])).toBe(
+      "Heading has its own margin, which overrides this gap."
+    );
+    expect(ownMarginOverridesGap(["Heading", "Image"])).toBe(
+      "Heading and Image have their own margins, which override this gap."
+    );
+    expect(
+      ownMarginOverridesGap(["Heading", "Image", "Text", "Button", "Box"])
+    ).toBe(
+      "Heading, Image, Text and 2 more have their own margins, which override this gap."
+    );
+  });
+
   it("calls the width ranges screen sizes, and keeps the device names", () => {
     expect(SCREEN_SIZE_WORDS).toEqual({
       screenSizes: "Screen sizes",
@@ -171,6 +194,7 @@ describe("the glossary", () => {
       needsLargestWidth: "Give this screen size a largest width.",
       everyWidth: "every width",
       upTo: "up to",
+      previewedAt: "previewed at",
       desktop: "Desktop",
       tablet: "Tablet",
       mobile: "Mobile",
@@ -184,6 +208,15 @@ describe("the glossary", () => {
     expect(describeScreenSize("Tablet", screenSizeUpTo(1024))).toBe(
       "Tablet · up to 1024px"
     );
+  });
+
+  it("names a device's preview width after its screen size, as a sample inside it", () => {
+    expect(
+      describeDevicePreview(
+        describeScreenSize("Tablet", screenSizeUpTo(1024)),
+        820
+      )
+    ).toBe("Tablet · up to 1024px · previewed at 820px");
   });
 
   it("says container width where the container's editor would say screen size, and states one limit", () => {
@@ -284,8 +317,7 @@ describe("the glossary", () => {
         "Copy: added to a page as a copy. Changing it changes only that page.",
       linkedLine: "Edit it once and every page updates.",
       copyLine: "Added as a copy. Change it freely; nothing else changes.",
-      componentsLine:
-        "Linked: change one, and every page that uses it changes.",
+      componentsLine: "Change one, every page follows.",
       linkedGroup: "Change it once, and every page that uses it changes.",
       copiesGroup:
         "Added to a page as a copy. Change it there freely; nothing else changes. Starter pages work the same way.",
@@ -334,7 +366,7 @@ describe("the glossary", () => {
     expect(CONNECT_WORDS).toEqual({
       connect: "Connect to a field",
       disconnect: "Disconnect",
-      toFix: "Connected fields to fix",
+      toFix: "Missing fields",
       disconnected: "Disconnected.",
       reconnectOrDisconnect: "Reconnect it, or disconnect it.",
       imageFallbackShown: "Shown when the connected field has no image.",

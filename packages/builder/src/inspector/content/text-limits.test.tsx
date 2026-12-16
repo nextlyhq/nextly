@@ -208,6 +208,7 @@ describe("a Form's Button text, up to 200 characters", () => {
 describe("a Form field's Label and Options, up to 500 characters", () => {
   it("counts a Label from 400 and refuses it past 500, keeping it whole", () => {
     const editor = mount(form, formProps({}));
+    unfold("Fields");
     fireEvent.click(screen.getByRole("button", { name: /^Message/ }));
     const label = screen.getByLabelText("Label");
     fireEvent.change(label, { target: { value: letters(399) } });
@@ -235,6 +236,7 @@ describe("a Form field's Label and Options, up to 500 characters", () => {
         ],
       })
     );
+    unfold("Fields");
     fireEvent.click(screen.getByRole("button", { name: /^Size/ }));
     const second = screen.getByLabelText("Option 2");
     expect(description(second)).toBe("50 characters left");

@@ -114,6 +114,8 @@ import {
   type PostgresProvider,
   type ProviderDefaults,
 } from "./provider";
+// Timestamps are read through these, so a year before 100 reads as written (see the file).
+import { postgresCodecs } from "./timestamp-codecs";
 
 // Re-export types from @nextlyhq/adapter-drizzle for convenience
 export type {
@@ -1067,7 +1069,9 @@ export class PostgresAdapter extends DrizzleAdapter {
     return this.joinStepsOn(
       () => this.createTransactionContext(client),
       relations =>
-        relations ? drizzle({ client, relations }) : drizzle({ client }),
+        relations
+          ? drizzle({ client, relations, codecs: postgresCodecs })
+          : drizzle({ client, codecs: postgresCodecs }),
       (context, depth) => {
         const name = this.escapeIdentifier(`nextly_sp_${depth}`);
         return {
@@ -1334,7 +1338,9 @@ export class PostgresAdapter extends DrizzleAdapter {
    */
   private poolDrizzle(pool: Pool, relations?: AnyRelations) {
     const onClient = (client: Pool | PoolClient) =>
-      relations ? drizzle({ client, relations }) : drizzle({ client });
+      relations
+        ? drizzle({ client, relations, codecs: postgresCodecs })
+        : drizzle({ client, codecs: postgresCodecs });
     // The handle's own queries go to the pool, so it is handed a view of the
     // pool that reports them (`observedPool`).
     const reported = this.observedPool(pool, ["query"]);
@@ -1563,7 +1569,9 @@ export class PostgresAdapter extends DrizzleAdapter {
     // Built lazily and memoized: transactions that use only raw execute/insert
     // never construct it.
     const txHandles = this.transactionDrizzleHandles(relations =>
-      relations ? drizzle({ client, relations }) : drizzle({ client })
+      relations
+        ? drizzle({ client, relations, codecs: postgresCodecs })
+        : drizzle({ client, codecs: postgresCodecs })
     );
     const txDb = txHandles.bare;
     return {

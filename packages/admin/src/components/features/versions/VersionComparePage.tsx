@@ -19,7 +19,13 @@
  * @module components/features/versions/VersionComparePage
  */
 
-import { ArrowLeftRight, Link2, RotateCcw } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  Link2,
+  RotateCcw,
+} from "lucide-react";
 import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -27,7 +33,28 @@ import {
   Breadcrumbs,
   type BreadcrumbItem,
 } from "@admin/components/shared/breadcrumbs";
-import { Alert, AlertDescription, Button, toast } from "@admin/components/ui";
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+  toast,
+} from "@admin/components/ui";
 import { withQuery } from "@admin/constants/routes";
 import { LOCALE_PARAM } from "@admin/constants/search-params";
 import {
@@ -38,7 +65,6 @@ import {
 } from "@admin/hooks/queries/useVersions";
 import { useCan } from "@admin/hooks/useCan";
 import { useLocalization } from "@admin/hooks/useLocalization";
-import { formatDateTime } from "@admin/lib/dates/format";
 import { navigateTo } from "@admin/lib/navigation";
 import type {
   FieldDiff,
@@ -59,6 +85,7 @@ import {
   HISTORY_FRAME,
   HISTORY_PICKER,
 } from "./history-layout";
+import { versionTime } from "./history-story-text";
 import { useMarkVersionSeen } from "./useMarkVersionSeen";
 import { versionAuthorLabel } from "./version-author";
 import { isFieldChange } from "./version-changes";
@@ -136,16 +163,238 @@ function versionName(versionNo: number, meta: VersionMeta | undefined): string {
   return meta?.label ? `“${meta.label}”` : `Version ${versionNo}`;
 }
 
-/** A version as a choice lists it: its name, when, and by whom. */
+/**
+ * A version as a choice lists it, as the history list reads it: when it was
+ * saved and by whom first, then its name when it has one, and its number
+ * last ("2 Oct, 14:02 · Ali Hassan · “Launch copy” · v5").
+ */
 function versionChoice(meta: VersionMeta): string {
   const versionNo = meta.versionNo ?? 0;
   return [
-    meta.label
-      ? `${versionName(versionNo, meta)} (v${versionNo})`
-      : `Version ${versionNo}`,
-    formatDateTime(meta.createdAt),
+    versionTime(meta.createdAt),
     versionAuthorLabel(meta),
+    ...(meta.label ? [`“${meta.label}”`] : []),
+    `v${versionNo}`,
   ].join(" · ");
+}
+
+/** Past this many versions, a version choice can be searched. */
+const SEARCHABLE_PAST = 10;
+
+/** One choice in a version picker: its value, and the words it reads as. */
+interface PickerChoice {
+  value: string;
+  label: string;
+}
+
+/** A run of choices, under a heading when it has one. */
+interface PickerGroup {
+  key: string;
+  heading?: string;
+  choices: PickerChoice[];
+}
+
+/** A loaded version as a picker offers it. */
+function versionPickerChoices(
+  versions: readonly VersionMeta[]
+): PickerChoice[] {
+  return versions.flatMap(v =>
+    v.versionNo === null
+      ? []
+      : [{ value: String(v.versionNo), label: versionChoice(v) }]
+  );
+}
+
+/**
+ * "Compare"'s choices: the baselines, then the versions, the one the address
+ * names first where the loaded ones lack it, so the control says what is
+ * compared.
+ */
+function olderPickerGroups(
+  baselines: readonly PickerChoice[],
+  from: ComparisonFrom | undefined,
+  versions: readonly VersionMeta[],
+  nameOf: (versionNo: number) => string
+): PickerGroup[] {
+  const unlisted =
+    typeof from === "number" && !versions.some(v => v.versionNo === from)
+      ? [{ value: String(from), label: nameOf(from) }]
+      : [];
+  return [
+    {
+      key: "baselines",
+      choices: baselines.map(({ value, label }) => ({ value, label })),
+    },
+    {
+      key: "versions",
+      heading: "Versions",
+      choices: [...unlisted, ...versionPickerChoices(versions)],
+    },
+  ];
+}
+
+/**
+ * "with"'s choices: the versions, a version a link names beyond the loaded
+ * pages offered as itself, so the control says what is shown.
+ */
+function newerPickerGroups(
+  value: string,
+  meta: VersionMeta | undefined,
+  versions: readonly VersionMeta[],
+  nameOf: (versionNo: number) => string
+): PickerGroup[] {
+  const unlisted =
+    value !== "" && meta === undefined
+      ? [{ value, label: nameOf(Number(value)) }]
+      : [];
+  return [
+    {
+      key: "versions",
+      choices: [...unlisted, ...versionPickerChoices(versions)],
+    },
+  ];
+}
+
+/**
+ * One of the page's two version choices, as the admin's own select: a list
+ * that opens from a labelled control, the choice shown in it. Past ten
+ * versions it opens a list with a search box instead, so a long history is
+ * found by typing its time, author, name or number. Either is worked by
+ * keyboard as by pointer: Enter, Space or the arrows open it, the arrows
+ * move, Enter chooses and Escape closes it, giving focus back to the control.
+ */
+function VersionPicker({
+  label,
+  value,
+  groups,
+  versionCount,
+  disabled = false,
+  onChange,
+}: {
+  /** The control's name: "Compare" or "with". */
+  label: string;
+  /** The value chosen, or "" for none yet. */
+  value: string;
+  groups: PickerGroup[];
+  /** How many versions it lists, which decides whether it is searchable. */
+  versionCount: number;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const chosen = groups
+    .flatMap(group => group.choices)
+    .find(choice => choice.value === value);
+  const triggerClass =
+    "h-9 w-full justify-between gap-2 px-3 text-sm font-normal text-foreground";
+
+  if (versionCount <= SEARCHABLE_PAST) {
+    return (
+      <Select
+        value={value}
+        disabled={disabled}
+        onValueChange={next => {
+          if (next !== value) onChange(next);
+        }}
+      >
+        <SelectTrigger
+          aria-label={label}
+          data-value={value}
+          className={triggerClass}
+        >
+          <SelectValue placeholder="Choose…" />
+        </SelectTrigger>
+        <SelectContent>
+          {groups.map(group =>
+            group.choices.length === 0 ? null : (
+              <SelectGroup key={group.key}>
+                {group.heading ? (
+                  <SelectLabel>{group.heading}</SelectLabel>
+                ) : null}
+                {group.choices.map(choice => (
+                  <SelectItem key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            )
+          )}
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          role="combobox"
+          aria-label={label}
+          aria-expanded={open}
+          aria-haspopup="listbox"
+          data-value={value}
+          disabled={disabled}
+          className={triggerClass}
+          // The arrows open it, as they open the shorter list's select.
+          onKeyDown={event => {
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+            event.preventDefault();
+            setOpen(true);
+          }}
+        >
+          <span className="min-w-0 truncate">{chosen?.label ?? "Choose…"}</span>
+          <ChevronDown
+            className="size-4 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-[var(--radix-popover-trigger-width)] min-w-[18rem] max-w-[calc(100vw-2rem)] p-0"
+      >
+        <Command label="Search versions">
+          {/* Named by the list's label, which the search box points at. */}
+          <CommandInput placeholder="Search versions" />
+          <CommandList className="max-h-72">
+            <CommandEmpty>No version matches.</CommandEmpty>
+            {groups.map(group =>
+              group.choices.length === 0 ? null : (
+                <CommandGroup key={group.key} heading={group.heading}>
+                  {group.choices.map(choice => (
+                    <CommandItem
+                      key={choice.value}
+                      // Unique, and searchable by its number in words too.
+                      value={`${choice.label} version ${choice.value}`}
+                      onSelect={() => {
+                        setOpen(false);
+                        if (choice.value !== value) onChange(choice.value);
+                      }}
+                      className="flex items-center gap-2"
+                    >
+                      <Check
+                        aria-hidden="true"
+                        className={
+                          choice.value === value
+                            ? "size-4 shrink-0 opacity-100"
+                            : "size-4 shrink-0 opacity-0"
+                        }
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {choice.label}
+                      </span>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              )
+            )}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 /** A baseline's name, as the page says it in a sentence. */
@@ -232,6 +481,111 @@ function takesBackField(
   const { locale, defaultLocale, written } = target;
   if (written === undefined || locale == null) return true;
   return locale === defaultLocale || written.has(name);
+}
+
+/** A version's language, or none where there is no record: a shared version holds no language. */
+function localeOf(meta: VersionMeta | undefined): string | null {
+  return meta === undefined ? null : meta.locale;
+}
+
+/** The language a choice of newer version opens: the chosen version's own, or the page's where its record holds none — choosing one in another language moves the page to that language. */
+function chosenLocale(
+  chosen: VersionMeta | undefined,
+  locale: string | undefined
+): string | null | undefined {
+  return chosen === undefined ? locale : chosen.locale;
+}
+
+/** The comparison the page has drawn, or none yet. */
+type Drawn = { from: number; to: number } | null | undefined;
+
+/** The older side the address names, or the one the page resolved where the address named none. */
+function addressedFrom(
+  from: ComparisonFrom | undefined,
+  shown: Drawn
+): ComparisonFrom | undefined {
+  return from ?? shown?.from;
+}
+
+/** The newer side on screen, or the address's own where the page has drawn none. */
+function drawnTo(shown: Drawn, to: number | undefined): number | undefined {
+  return shown?.to ?? to;
+}
+
+/** The older side's record, when the side names a version rather than a baseline. */
+function metaOfOlder(
+  older: ComparisonFrom | undefined,
+  metaOf: (versionNo: number) => VersionMeta | undefined
+): VersionMeta | undefined {
+  return typeof older === "number" ? metaOf(older) : undefined;
+}
+
+/** Whether the older version still pairs with the one chosen: it is not the chosen one itself, and it speaks the chosen one's language — the server refuses a pair across two. */
+function stillPairs(
+  older: number,
+  versionNo: number,
+  chosen: VersionMeta | undefined,
+  olderMeta: VersionMeta | undefined
+): boolean {
+  return (
+    older !== versionNo &&
+    olderMeta !== undefined &&
+    olderMeta.locale === localeOf(chosen)
+  );
+}
+
+/**
+ * The older side a choice of newer version keeps: a baseline always stays,
+ * and a version only while it still pairs with the one chosen. Otherwise the
+ * choice starts over at "the version before" the one chosen, in its own
+ * language.
+ */
+function keptFrom(
+  older: ComparisonFrom | undefined,
+  versionNo: number,
+  chosen: VersionMeta | undefined,
+  olderMeta: VersionMeta | undefined
+): ComparisonFrom {
+  if (older === undefined) return "previous";
+  if (typeof older === "string") return older;
+  return stillPairs(older, versionNo, chosen, olderMeta) ? older : "previous";
+}
+
+/** The older side a rewrite moves to: the one asked, or the address's own where the ask named none. */
+function askedFrom(
+  next: { from?: ComparisonFrom },
+  from: ComparisonFrom | undefined,
+  shown: Drawn
+): ComparisonFrom | undefined {
+  return next.from ?? addressedFrom(from, shown);
+}
+
+/**
+ * The address's target a rewrite keeps: a baseline the server resolves stays
+ * so, whether the view or the baseline changes. Pinning the version the
+ * server chose would ask a different question: "the version you last looked
+ * at", asked about the version this page has just marked seen, has nothing
+ * earlier to compare with, so the comparison would vanish on a change of
+ * layout. A pair of versions, or "the version before", is drawn on the
+ * client from the version it ends at, so that one names the version on
+ * screen.
+ */
+function keptTo(
+  nextFrom: ComparisonFrom,
+  shown: Drawn,
+  to: number | undefined
+): number | undefined {
+  return namesServerBaseline(nextFrom) ? to : drawnTo(shown, to);
+}
+
+/** Whether the choice would redraw the comparison on screen unchanged: the same newer side against the same older one. Compared as the values that decide the comparison, not as URL text — `navigateTo` skips a push only for an identical path, which a target carrying a query never is, so choosing what is already on screen would stack copies of one comparison for Back to walk through. */
+function sameComparison(
+  versionNo: number,
+  drawn: number | undefined,
+  nextFrom: ComparisonFrom,
+  older: ComparisonFrom | undefined
+): boolean {
+  return versionNo === drawn && nextFrom === older;
 }
 
 function ComparisonPane({
@@ -562,21 +916,13 @@ export function VersionComparePage({
   /** The same comparison, at another baseline or in another view. */
   const rewrite = useCallback(
     (next: { from?: ComparisonFrom; view?: "inline" | "side" }) => {
-      const nextFrom = next.from ?? from ?? shown?.from;
+      const nextFrom = askedFrom(next, from, shown);
       if (nextFrom === undefined) return;
-      // A baseline the server resolves keeps the address's own target, and
-      // one the address left to the server stays so, whether the view or the
-      // baseline changes. Pinning the version the server chose would ask a
-      // different question: "the version you last looked at", asked about the
-      // version this page has just marked seen, has nothing earlier to compare
-      // with, so the comparison would vanish on a change of layout. A pair of
-      // versions, or "the version before", is drawn on the client from the
-      // version it ends at, so that one names the version on screen.
-      const nextTo = namesServerBaseline(nextFrom) ? to : (shown?.to ?? to);
+      const nextTo = keptTo(nextFrom, shown, to);
       navigateTo(
         versionsHref(
           scope,
-          { from: nextFrom, ...(nextTo !== undefined ? { to: nextTo } : {}) },
+          { from: nextFrom, ...(nextTo === undefined ? {} : { to: nextTo }) },
           locale,
           next.view ?? view
         )
@@ -615,22 +961,12 @@ export function VersionComparePage({
       const chosen = metaOf(versionNo);
       // The older side as the Compare picker shows it: the address's, or the
       // one the page resolved where the address named none.
-      const older = from ?? shown?.from;
-      const olderMeta = typeof older === "number" ? metaOf(older) : undefined;
-      const nextFrom: ComparisonFrom =
-        typeof older === "string"
-          ? older
-          : typeof older === "number" &&
-              older !== versionNo &&
-              olderMeta !== undefined &&
-              olderMeta.locale === (chosen?.locale ?? null)
-            ? older
-            : "previous";
-      // Compared as the VALUES that decide the comparison, not as URL text:
-      // `navigateTo` skips a push only for an identical path, which a target
-      // carrying a query never is, so choosing what is already on screen
-      // would stack copies of one comparison for Back to walk through.
-      if (versionNo === (shown?.to ?? to) && nextFrom === older) return;
+      const older = addressedFrom(from, shown);
+      const olderMeta = metaOfOlder(older, metaOf);
+      const nextFrom = keptFrom(older, versionNo, chosen, olderMeta);
+      if (sameComparison(versionNo, drawnTo(shown, to), nextFrom, older)) {
+        return;
+      }
       // The language comes from the chosen version, so choosing one in
       // another language moves the page to that language.
       navigateTo(
@@ -639,7 +975,7 @@ export function VersionComparePage({
           { from: nextFrom, to: versionNo },
           // Its own record's language, none included: a shared version holds
           // no language, and the address's earlier one would no longer fit.
-          chosen !== undefined ? chosen.locale : locale,
+          chosenLocale(chosen, locale),
           view
         )
       );
@@ -873,37 +1209,25 @@ export function VersionComparePage({
             makes landmark navigation announce two. */}
         <section aria-label="Comparison" className="flex flex-col gap-4">
           <div className={HISTORY_PICKER}>
-            <label className="flex min-w-[14rem] flex-1 flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-              Compare
-              <select
-                aria-label="Compare"
-                className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+            <div className="flex min-w-[14rem] flex-1 flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+              <span aria-hidden="true">Compare</span>
+              {/* The editor's "Compared with" choices: a baseline named by
+                  the address is offered as itself even where it has nothing
+                  to compare, so the control says what is compared rather
+                  than showing another choice. */}
+              <VersionPicker
+                label="Compare"
                 value={olderValue}
-                onChange={event => chooseFrom(event.target.value)}
-              >
-                {olderValue === "" ? <option value="">Choose…</option> : null}
-                {/* The editor's "Compared with" choices: a baseline named by
-                    the address is offered as itself even where it has
-                    nothing to compare, so the control says what is
-                    compared rather than showing another choice. */}
-                {compareWith.map(option => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-                <optgroup label="Versions">
-                  {typeof from === "number" &&
-                  !olderChoices.some(v => v.versionNo === from) ? (
-                    <option value={String(from)}>{nameOf(from)}</option>
-                  ) : null}
-                  {olderChoices.map(v => (
-                    <option key={v.versionNo} value={String(v.versionNo)}>
-                      {versionChoice(v)}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
-            </label>
+                versionCount={olderChoices.length}
+                onChange={chooseFrom}
+                groups={olderPickerGroups(
+                  compareWith,
+                  from,
+                  olderChoices,
+                  nameOf
+                )}
+              />
+            </div>
             <Button
               type="button"
               variant="outline"
@@ -922,30 +1246,22 @@ export function VersionComparePage({
             >
               <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
             </Button>
-            <label className="flex min-w-[14rem] flex-1 flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-              with
-              <select
-                aria-label="with"
-                className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+            <div className="flex min-w-[14rem] flex-1 flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+              <span aria-hidden="true">with</span>
+              <VersionPicker
+                label="with"
                 value={newerValue}
+                versionCount={versions.length}
                 disabled={versions.length === 0}
-                onChange={event => chooseTo(Number(event.target.value))}
-              >
-                {newerValue === "" ? <option value="">Choose…</option> : null}
-                {newerValue !== "" && newerMeta === undefined ? (
-                  <option value={newerValue}>
-                    {nameOf(Number(newerValue))}
-                  </option>
-                ) : null}
-                {versions.map(v =>
-                  v.versionNo === null ? null : (
-                    <option key={v.versionNo} value={String(v.versionNo)}>
-                      {versionChoice(v)}
-                    </option>
-                  )
+                onChange={next => chooseTo(Number(next))}
+                groups={newerPickerGroups(
+                  newerValue,
+                  newerMeta,
+                  versions,
+                  nameOf
                 )}
-              </select>
-            </label>
+              />
+            </div>
             {entityLocalized && locales.length > 1 ? (
               <label className="flex min-w-[12rem] flex-col gap-1.5 text-xs font-medium text-muted-foreground">
                 Languages

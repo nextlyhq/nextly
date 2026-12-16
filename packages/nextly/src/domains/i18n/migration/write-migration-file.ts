@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 
 import {
   entityHeaderLine,
+  migrationBaseName,
   SCOPED_ENTITIES_MARKER,
 } from "../../schema/migrate-create/format-file";
 import {
@@ -19,18 +20,6 @@ import {
 } from "./migration-intent";
 import type { I18nTransitionKind } from "./transition-state";
 import type { CompanionMigrationSpec } from "./types";
-
-/** UTC `YYYYMMDD_HHMMSS_mmm` (matches format-file.ts `formatTimestamp`). */
-function formatTimestamp(d: Date): string {
-  const p = (n: number, w = 2) => String(n).padStart(w, "0");
-  return (
-    `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}_` +
-    `${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}_${p(
-      d.getUTCMilliseconds(),
-      3
-    )}`
-  );
-}
 
 export interface WriteLocalizationMigrationOpts {
   /** `enable` moves data into the companion; `disable` restores + archives + drops. */
@@ -67,8 +56,12 @@ export function writeLocalizationMigrationFile(
   const up = opts.direction === "enable" ? enableUp : enableDown;
   const down = opts.direction === "enable" ? enableDown : enableUp;
 
-  const slug = `${opts.direction}_localization_${spec.collection}`;
-  const baseName = `${formatTimestamp(opts.now)}_${slug}`;
+  // Named as every migration file is (`migrationBaseName`): a hyphenated
+  // slug is written in underscores.
+  const baseName = migrationBaseName(
+    opts.now,
+    `${opts.direction}_localization_${spec.collection}`
+  );
   const header =
     `-- Migration: ${baseName}\n` +
     `-- Collections: ${spec.collection}\n` +
@@ -119,13 +112,17 @@ export function companionMigrationPath(
   return resolve(migrationsDir, `${companionBaseName(spec, opts)}.sql`);
 }
 
-/** The file's name without its extension: its timestamp, verb and entity. */
+/**
+ * The file's name without its extension: its timestamp, verb and entity, named
+ * as every migration file is (`migrationBaseName`), so a hyphenated slug is
+ * written in underscores like the migration the file belongs to.
+ */
 function companionBaseName(
   spec: CompanionMigrationSpec,
   opts: Pick<WriteCompanionMigrationOpts, "kind" | "now">
 ): string {
   const verb = opts.kind === "create-only" ? "create" : opts.kind;
-  return `${formatTimestamp(opts.now)}_${verb}_localization_${spec.collection}`;
+  return migrationBaseName(opts.now, `${verb}_localization_${spec.collection}`);
 }
 
 /**

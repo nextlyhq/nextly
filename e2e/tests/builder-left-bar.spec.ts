@@ -27,7 +27,7 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
-import { pageSettingsDialog, siteSettings } from "./support/settings-doors";
+import { pageDetails, siteSettings } from "./support/settings-doors";
 import { test } from "./support/test";
 
 const COMPONENTS = "/admin/api/collections/components/entries";
@@ -271,6 +271,6 @@ test.describe("the builder's left bar", () => {
     for (const tab of ["Screen sizes", "Code"]) {
       await expect(dialog.getByRole("tab", { name: tab })).toBeVisible();
     }
-    await expect(pageSettingsDialog(page)).toHaveCount(0);
+    await expect(pageDetails(page)).toBeHidden();
   });
 });

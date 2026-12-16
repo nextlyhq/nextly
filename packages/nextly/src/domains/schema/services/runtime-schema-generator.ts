@@ -56,6 +56,7 @@ import {
   renderDialectType,
   systemColumnsForFields,
 } from "./field-column-descriptor";
+import { authorSlugCollation } from "./slug-collation";
 
 export type SupportedDialect = DescriptorDialect;
 
@@ -601,9 +602,12 @@ function buildDrizzleColumnRecord(
       options.builtBy ?? "codeFirst"
     );
     if (!desc) continue;
+    // An author's own slug compares by the collation the desired table states for it, so
+    // drizzle-kit, building from this table, never restates it otherwise.
     out[field.name] = buildUserDrizzleColumn(
       withColumnOverride(desc, options.columnOverrides ?? [], dialect),
-      dialect
+      dialect,
+      authorSlugCollation(desc, dialect)
     );
   }
 
@@ -692,7 +696,13 @@ function buildSystemDrizzleColumn(
       return finishColumn(clockDefault ? col.defaultNow() : col, sys);
     }
     if (sys.kind === "varchar") {
-      const col = mysql().varchar(sys.name, { length: sys.length ?? 255 });
+      // The collation the column must compare by (the slug's exact one) is declared, or
+      // drizzle-kit, building from this table, restates the column under the table's default.
+      const typed = mysql().varchar(sys.name, { length: sys.length ?? 255 });
+      const col =
+        sys.collation === undefined
+          ? typed
+          : (typed.collate(sys.collation) as typeof typed);
       return finishColumn(
         literal === undefined ? col : col.default(literal),
         sys
@@ -925,7 +935,9 @@ export function sqliteTimestampColumns(): {
  */
 export function buildUserDrizzleColumn(
   desc: ColumnDescriptor,
-  dialect: SupportedDialect
+  dialect: SupportedDialect,
+  /** The collation a MySQL text column must compare by, where the desired table states one. */
+  collation?: string
 ): unknown {
   if (dialect === "postgresql") {
     return buildPgColumnFromKind(desc.kind, desc.name, desc.nullable, desc);
@@ -936,7 +948,8 @@ export function buildUserDrizzleColumn(
       desc.name,
       desc.nullable,
       desc.length,
-      desc
+      desc,
+      collation
     );
   }
   return buildSqliteColumnFromKind(desc.kind, desc.name, desc.nullable);
@@ -1034,17 +1047,27 @@ export function buildMysqlColumnFromKind(
   name: string,
   nullable: boolean,
   length: number | undefined,
-  desc: ColumnDescriptor
+  desc: ColumnDescriptor,
+  /** The collation a text column must compare by (`buildUserDrizzleColumn`). */
+  collation?: string
 ): unknown {
   switch (kind) {
     case "text":
     case "shortText":
     case "varchar": {
       const col = mysql().varchar(name, { length: length ?? 255 });
-      return withNullability(col, nullable);
+      return withNullability(
+        collation === undefined ? col : col.collate(collation),
+        nullable
+      );
     }
-    case "longText":
-      return withNullability(mysql().text(name), nullable);
+    case "longText": {
+      const col = mysql().text(name);
+      return withNullability(
+        collation === undefined ? col : col.collate(collation),
+        nullable
+      );
+    }
     case "boolean":
       return withNullability(mysql().boolean(name), nullable);
     case "integer":

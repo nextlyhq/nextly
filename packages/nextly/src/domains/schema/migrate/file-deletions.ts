@@ -76,6 +76,7 @@ import {
 } from "../pipeline/sql-templates/mysql-live-restate";
 
 import type { Deletion } from "./data-loss-consent";
+import { columnChangeDeletion, outranks } from "./made-not-null";
 import type { QuotedToken } from "./split-sql";
 import { cursorOf, StatementCursor } from "./statement-cursor";
 
@@ -2128,7 +2129,14 @@ class FileWalk {
           ? `column:${deletion.table}.${deletion.column}`
           : `${deletion.kind}:${deletion.table}`;
     const once = `${String(this.part)}|${key}`;
-    if (this.seen.has(once)) return;
+    if (this.seen.has(once)) {
+      // A later change that loses values outranks an earlier NOT NULL on the same column.
+      const held = this.found.findIndex(
+        f => f.part === this.part && outranks(deletion, f.deletion)
+      );
+      if (held !== -1) this.found[held] = { deletion, part: this.part };
+      return;
+    }
     this.seen.add(once);
     this.found.push({ deletion, part: this.part });
   }
@@ -2343,13 +2351,15 @@ class FileWalk {
     if (!this.made(table, step.column)) {
       const live = this.columnOrigin(table, step.column);
       const before = this.columnNow(table, live);
-      if (
-        !keepsEveryValue(before, step, this.dialect, {
+      const keeps = (change: Extract<Step, { kind: "column" }>): boolean =>
+        keepsEveryValue(before, change, this.dialect, {
           keepsCharacterSet: () => this.facts.keepsCharacterSet(table, live),
           unseenCollation: this.facts.unseenCollation,
-        })
-      ) {
-        this.emit({ kind: "column", table, column: live });
+        });
+      if (!keeps(step)) {
+        this.emit(
+          columnChangeDeletion(table, live, step, before.notNull, keeps)
+        );
       }
       this.changedColumns.set(`${table}\0${live}`, {
         type: step.typeKept === true ? before.type : step.to,

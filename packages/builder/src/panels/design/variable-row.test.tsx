@@ -574,7 +574,7 @@ describe("the row's tooltip", () => {
     return said;
   }
 
-  it("says the row's whole name before its usage: used, not used, or not counted yet", async () => {
+  it("says the row's whole name before its usage: used, not used, or still checking", async () => {
     const usage = host({
       "color.brand": reach(14),
       "color.text": reach(0),
@@ -585,16 +585,16 @@ describe("the row's tooltip", () => {
       `${LONG}Used in 14 places`
     );
     expect(await tipOf(/^Text.*Not used$/)).toBe("TextNot used");
-    expect(await tipOf(/^Line.*Not counted yet$/)).toBe("LineNot counted yet");
+    expect(await tipOf(/^Line.*Still checking$/)).toBe("LineStill checking");
   });
 
-  it("says Not counted yet while the count is still being read, and the name alone where nothing is counted", async () => {
+  it("says Still checking while the count is still being read, and the name alone where nothing is counted", async () => {
     const never: VariablesAccess = {
       usage: () => new Promise<VariablesUsage>(() => undefined),
       uses: async () => ({ items: [], page: 1, total: 0, hasMore: false }),
     } as unknown as VariablesAccess;
     render(<Hosted tokens={LONG_SITE} usage={never} />);
-    expect(await tipOf(/^Brand blue/)).toBe(`${LONG}Not counted yet`);
+    expect(await tipOf(/^Brand blue/)).toBe(`${LONG}Still checking`);
     cleanup();
     render(<Hosted tokens={LONG_SITE} />);
     expect(await tipOf(/^Brand blue/)).toBe(LONG);
@@ -624,7 +624,7 @@ describe("the row's tooltip", () => {
 });
 
 describe("the row's tooltip, as before", () => {
-  it("says how widely it is used, that it is not used, or that it is not counted yet", async () => {
+  it("says how widely it is used, that it is not used, or that it is still being checked", async () => {
     const usage = host({
       "color.brand": reach(14),
       "color.text": reach(0),
@@ -647,7 +647,7 @@ describe("the row's tooltip, as before", () => {
       "Used in 14 places"
     );
     expect(await tip(/^Text.*Not used$/)).toContain("Not used");
-    expect(await tip(/^Line.*Not counted yet$/)).toContain("Not counted yet");
+    expect(await tip(/^Line.*Still checking$/)).toContain("Still checking");
   });
 });
 

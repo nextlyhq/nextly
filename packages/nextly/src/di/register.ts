@@ -157,6 +157,7 @@ import {
   collectionOwner,
   pluginEntitySources,
 } from "../domains/schema/migrate/plugin/plugin-collection-sources";
+import { splitSqlStatements } from "../domains/schema/migrate/split-sql";
 import type { ConsentRefusal } from "../domains/schema/ownership/schema-version-check";
 import {
   listTablesAtStart,
@@ -5989,20 +5990,12 @@ async function reconcileSingleTablesForBoot(
           }
         );
 
-        const statements = migrationSQL
-          .split("--> statement-breakpoint")
-          .map((s: string) => s.trim())
-          .filter((s: string) => s.length > 0);
-
-        for (const statement of statements) {
-          const cleanStatement = statement
-            .split("\n")
-            .filter((line: string) => !line.trim().startsWith("--"))
-            .join("\n")
-            .trim();
-          if (cleanStatement) {
-            await adapter.executeQuery(cleanStatement);
-          }
+        // Split as the migration runner splits SQL (`splitSqlStatements`), so
+        // a boot-time table and a migration read the same text the same way:
+        // breakpoint markers and comment lines dropped, and never a split
+        // inside quoted text or a routine body.
+        for (const statement of splitSqlStatements(migrationSQL, dialect)) {
+          await adapter.executeQuery(statement);
         }
 
         if (await adapter.tableExists(single.tableName)) {
@@ -6753,6 +6746,46 @@ export async function shutdownServices(): Promise<void> {
 }
 
 /**
+ * Reset the process-global state a registration published, which outlives
+ * the container: the recording policy and activation, retention policies,
+ * workflows, collection db options, the tag-expiry ledger, the declared
+ * entities, the password policy and the hook registry. One list, called by
+ * both `releaseServices` and `clearServices`, so the two cannot drift apart
+ * and leave a later registration inheriting state one of them forgot.
+ */
+function resetRegistrationGlobals(): void {
+  // The recording policy is a process-global registry, so it must be cleared
+  // with the container — otherwise a later instance where a slug is only
+  // DB/Builder-backed inherits a prior instance's stale opt-out and silently
+  // stops recording.
+  resetWebhookRecordingPolicy();
+  // The recording activation (audit flag + endpoint-presence provider) is
+  // process-global too, and its provider closes over this container's
+  // registry; clear it so a later instance never resolves a dead one.
+  resetWebhookActivation();
+  publishRetentionPolicies(undefined);
+  publishWorkflows(new Map());
+  // Collection db options are process-global too; a later registration must
+  // start from its own config's, not inherit this one's `allowIdOnCreate`.
+  publishCollectionDbOptions([]);
+  // The ledger belongs to the adapter just released: a later registration
+  // publishes its own, and none is used meanwhile.
+  withdrawTagExpiryLedger();
+  // The declared entities are process-global too: unpublished, nothing is
+  // judged removed from code until the next registration publishes its own.
+  publishDeclaredEntities(undefined);
+  // The password policy's configured minimum is process-global too; the next
+  // registration sets its own, and until then the default stands rather than
+  // this instance's.
+  resetPasswordPolicy();
+  // Hooks live in a registry that outlives the container. Registration runs
+  // from config on every init, so leaving it populated means a second
+  // instance in the same process appends a fresh copy of every handler and
+  // runs the dead instance's alongside the new one.
+  clearActiveHookRegistry();
+}
+
+/**
  * Release everything a registration acquired: plugin teardown, the adapter's
  * connection when `disconnectAdapter`, the container and the process-global
  * state registration published. Shared by `shutdownServices` and by a
@@ -6793,35 +6826,7 @@ async function releaseServices(opts: {
     // rollback alike: the bus outlives the registration, and a handler left
     // on it would run with the context of a plugin that is destroyed.
     clearPluginSubscriptions();
-    // The recording policy is a process-global registry, so it must be cleared
-    // with the container — otherwise a later instance where a slug is only
-    // DB/Builder-backed inherits a prior instance's stale opt-out and silently
-    // stops recording.
-    resetWebhookRecordingPolicy();
-    // The recording activation (audit flag + endpoint-presence provider) is
-    // process-global too, and its provider closes over this container's
-    // registry; clear it so a later instance never resolves a dead one.
-    resetWebhookActivation();
-    publishRetentionPolicies(undefined);
-    publishWorkflows(new Map());
-    // Collection db options are process-global too; a later registration must
-    // start from its own config's, not inherit this one's `allowIdOnCreate`.
-    publishCollectionDbOptions([]);
-    // The ledger belongs to the adapter just released: a later registration
-    // publishes its own, and none is used meanwhile.
-    withdrawTagExpiryLedger();
-    // The declared entities are process-global too: unpublished, nothing is
-    // judged removed from code until the next registration publishes its own.
-    publishDeclaredEntities(undefined);
-    // The password policy's configured minimum is process-global too; the next
-    // registration sets its own, and until then the default stands rather than
-    // this instance's.
-    resetPasswordPolicy();
-    // Hooks live in a registry that outlives the container. Registration runs
-    // from config on every init, so leaving it populated means a second
-    // instance in the same process appends a fresh copy of every handler and
-    // runs the dead instance's alongside the new one.
-    clearActiveHookRegistry();
+    resetRegistrationGlobals();
     // The block these services were built from describes them alone.
     forgetRegisteredLocalization();
     globalForReg.__nextly_isRegistered = false;
@@ -6872,24 +6877,7 @@ export function clearServices(): void {
   }
   // Synchronous here: the sweep stops, and one under way finishes on its own.
   void stopLimitStore();
-  // Clear the process-global recording policy alongside the container so a
-  // re-initialization does not inherit a prior config's opt-outs.
-  resetWebhookRecordingPolicy();
-  // Clear the process-global recording activation for the same reason; its
-  // provider closes over this container's registry.
-  resetWebhookActivation();
-  publishRetentionPolicies(undefined);
-  publishWorkflows(new Map());
-  // Cleared for the same reason as in `releaseServices`.
-  publishCollectionDbOptions([]);
-  withdrawTagExpiryLedger();
-  publishDeclaredEntities(undefined);
-  // Cleared for the same reason as in `releaseServices`: the configured
-  // minimum belongs to this registration, and the next one sets its own.
-  resetPasswordPolicy();
-  // Cleared with the container for the same reason: re-initializing would
-  // otherwise register every configured hook a second time.
-  clearActiveHookRegistry();
+  resetRegistrationGlobals();
   globalForReg.__nextly_isRegistered = false;
 }
 

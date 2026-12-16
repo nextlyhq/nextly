@@ -56,10 +56,13 @@ import * as React from "react";
 
 import { EDITOR_WORDS } from "../../glossary/editor-words";
 import {
+  PANEL_EMPTY_WORDS,
+  PANEL_HELP_WORDS,
+} from "../../glossary/panel-help-words";
+import {
   COMPONENT_MENU_WORDS,
   COMPONENT_TAB_WORDS,
   pagesWords,
-  REUSE_FAMILY_WORDS,
 } from "../../glossary/words";
 import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
 import type { EditorState } from "../../store/editor-state";
@@ -85,6 +88,12 @@ import {
   type ComponentInsertEntry,
   type SavedComponent,
 } from "../add/inserter";
+import {
+  firstStepOf,
+  PanelEmpty,
+  PanelHead,
+  type FirstStepHost,
+} from "../panel-help";
 
 /**
  * How many pages use a component, as the component lists count them: the
@@ -164,6 +173,12 @@ export interface ComponentsPanelProps {
    * Whether this author may make a component, so the empty panel can say how.
    */
   mayCreate?: boolean;
+  /**
+   * What the empty panel's button needs: the block verbs, so it can turn the
+   * selection into a component, and a way to open Layers to choose a block
+   * while none that may be one is selected. Without it, no button.
+   */
+  firstStep?: FirstStepHost;
   /**
    * The search the panel opens on: what a search in Add matched, when its
    * line sent the author here. Read as the panel mounts; typing replaces it.
@@ -374,20 +389,23 @@ export function ComponentsPanel({
 
   // The heading, the placement line and the notes are drawn with Add's own
   // classes, so the two panels on one rail read as one design. The heading
-  // says the family once, and the line under it what that means.
+  // says the family once, the line under it what that means in a few words,
+  // and its ⓘ the rest.
   const header = (
-    <>
-      <h2 className="nx-insert-panel__title nx-components-panel__title">
-        {EDITOR_WORDS.components}
-        {/* The line under it says the family, so the heading's name stays. */}
-        <span aria-hidden="true" className="flex">
-          <ReuseMark family="linked" />
-        </span>
-      </h2>
-      <p className="nx-components-panel__family">
-        {REUSE_FAMILY_WORDS.componentsLine}
-      </p>
-    </>
+    <PanelHead
+      className="nx-insert-panel__title nx-components-panel__title"
+      help={PANEL_HELP_WORDS.components}
+      title={
+        <>
+          {EDITOR_WORDS.components}
+          {/* Each row says the family to a screen reader, so the heading's
+              name stays. */}
+          <span aria-hidden="true" className="flex">
+            <ReuseMark family="linked" />
+          </span>
+        </>
+      }
+    />
   );
   const firstPlace = rest;
   if (firstPlace === undefined) {
@@ -429,10 +447,7 @@ export function ComponentsPanel({
         onQuery={setQuery}
         inputRef={searchRef}
         onFirst={() => move(null, 1)}
-        onPlaceFirst={() => {
-          const first = entries[0];
-          if (first !== undefined) place(first);
-        }}
+        onPlaceFirst={() => placeFirst(entries, place)}
       />
       <p className="nx-insert-panel__placement" aria-live="polite">
         <CornerDownRight aria-hidden="true" size={14} />
@@ -446,7 +461,13 @@ export function ComponentsPanel({
         query={query}
         tab={tab}
         matches={entries.length}
-        empty={<EmptyComponents withheld={withheld} mayCreate={mayCreate} />}
+        empty={
+          <EmptyComponents
+            withheld={withheld}
+            mayCreate={mayCreate}
+            firstStep={given.firstStep}
+          />
+        }
       >
         <ComponentRows
           listRef={listRef}
@@ -488,6 +509,15 @@ export function ComponentsPanel({
       </Tabs>
     </div>
   );
+}
+
+/** Places the first row the search leaves, if it leaves any: Enter in the search. */
+function placeFirst(
+  entries: readonly ComponentInsertEntry[],
+  place: (entry: ComponentInsertEntry) => void
+): void {
+  const first = entries[0];
+  if (first !== undefined) place(first);
 }
 
 /** The rows of the open tab, as a list. */
@@ -788,15 +818,30 @@ function rowMenu(
       ? null
       : {
           key: "where-used",
-          label:
-            counted === null
-              ? COMPONENT_MENU_WORDS.whereUsed
-              : `${COMPONENT_MENU_WORDS.whereUsed} (${counted})`,
+          label: whereUsedLabel(use, counted),
           onSelect: () => actions.onWhereUsed?.(id),
         },
     deleteItem(id, actions, used ? counted : null),
   ];
   return items.filter((item): item is RowMenuItem => item !== null);
+}
+
+/**
+ * Where it's used, with how many pages where they were counted: "Not used"
+ * where every page was counted and none uses it, as the components list's
+ * Used on column says; "Where it's used (2 pages)"; or the plain words while
+ * nothing was counted.
+ */
+function whereUsedLabel(
+  use: ComponentPageUse | undefined,
+  counted: string | null
+): string {
+  if (use !== undefined && use.complete && use.count === 0) {
+    return COMPONENT_MENU_WORDS.notUsed;
+  }
+  return counted === null
+    ? COMPONENT_MENU_WORDS.whereUsed
+    : `${COMPONENT_MENU_WORDS.whereUsed} (${counted})`;
 }
 
 /**
@@ -895,15 +940,19 @@ function rowWords(
 }
 
 /**
- * The panel with nothing to offer: that the site has no components, or that
- * none of them can go in the component being edited, and how to make one.
+ * The panel with nothing to offer: that none of the site's components can go
+ * in the component being edited, or that the site has none yet, with how the
+ * first is made and a button that does the first step, for an author who may
+ * make one.
  */
 function EmptyComponents({
   withheld,
   mayCreate,
+  firstStep,
 }: {
   withheld: number;
   mayCreate: boolean;
+  firstStep: FirstStepHost | undefined;
 }): React.JSX.Element {
   if (withheld > 0) {
     return (
@@ -912,20 +961,17 @@ function EmptyComponents({
       </p>
     );
   }
+  const words = PANEL_EMPTY_WORDS.components;
   return (
-    <div className="nx-insert-panel__note" data-empty="none">
-      <p>This site has no components yet.</p>
-      <p>
-        A component is a group of blocks made once and placed on many pages. A
-        change to it reaches every page that places it.
-      </p>
-      {mayCreate ? (
-        <p>
-          {/* The menu item's own name, so the author can find it. */}
-          To make one, select blocks on the page and choose Turn into component
-          in the block’s menu.
-        </p>
-      ) : null}
-    </div>
+    <PanelEmpty
+      kind="none"
+      title={words.title}
+      {...(mayCreate
+        ? {
+            line: words.line,
+            action: firstStepOf(firstStep, "turn-into-component"),
+          }
+        : {})}
+    />
   );
 }

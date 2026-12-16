@@ -19,7 +19,7 @@
  *
  * @module glossary/retired-words
  */
-import { EDITOR_WORDS } from "./editor-words";
+import { EDITOR_WORDS, SET_HERE_WORDS } from "./editor-words";
 import {
   ADD_PANEL_WORDS,
   CONNECT_WORDS,
@@ -389,6 +389,13 @@ export const RETIRED_WORDS: readonly RetiredWord[] = [
     says: PROPERTY_WORDS.moreDetails,
     where: [PAGE_SETTINGS_DIALOG],
     test: matching(/^fields$/i),
+  },
+  {
+    // The block panel's filter is named by what it keeps: values set here.
+    id: "only-changed",
+    says: SET_HERE_WORDS.setHere,
+    where: BUILDER_AND_PLUGIN,
+    test: matching(/\bonly changed\b/i),
   },
   {
     id: "page-data",

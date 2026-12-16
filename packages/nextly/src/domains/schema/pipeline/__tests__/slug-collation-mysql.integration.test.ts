@@ -134,11 +134,11 @@ describe.skipIf(!MYSQL_URL)(
 
     // Each apply as a fresh start makes it: an upgraded process starts with
     // no record of the schema it last applied.
-    const apply = () => {
+    const apply = (schema: DesiredSchema = desired) => {
       clearCachedSnapshot();
       clearLiveSnapshots();
       return pipeline().apply({
-        desired,
+        desired: schema,
         db,
         dialect: "mysql",
         source: "code",
@@ -253,6 +253,40 @@ describe.skipIf(!MYSQL_URL)(
       expect(again.success).toBe(true);
       expect(again.success && again.statementsExecuted).toBe(0);
       expect(planned(again)).toEqual(NOTHING);
+      expect(await slugCollation()).toBe("utf8mb4_0900_bin");
+    });
+
+    it("keeps the slug exact through an apply drizzle-kit makes (a field added with an index)", async () => {
+      // An added index is not one the pipeline emits itself, so the apply hands the table to
+      // drizzle-kit, which restates every column of it as the Drizzle table declares it.
+      const p = pool.promise();
+      await p.query(`DROP TABLE IF EXISTS ${TABLE}`);
+      const created = await apply();
+      expect(created.success).toBe(true);
+      expect(await slugCollation()).toBe("utf8mb4_0900_bin");
+
+      const withIndexedField: DesiredSchema = {
+        ...desired,
+        collections: {
+          addresses: {
+            ...desired.collections.addresses,
+            fields: [{ name: "summary", type: "text", index: true }],
+          },
+        },
+      };
+      const added = await apply(withIndexedField);
+      expect(added.success).toBe(true);
+      const [summary] = (await p.query(
+        `SELECT COUNT(*) AS n FROM information_schema.STATISTICS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'summary'`,
+        [TABLE]
+      )) as unknown as [Array<{ n: number }>];
+      expect(Number(summary[0].n)).toBeGreaterThan(0);
+      expect(await slugCollation()).toBe("utf8mb4_0900_bin");
+
+      // And the next apply finds nothing to do: the Drizzle table and the database agree.
+      const again = await apply(withIndexedField);
+      expect(again.success && again.statementsExecuted).toBe(0);
       expect(await slugCollation()).toBe("utf8mb4_0900_bin");
     });
 

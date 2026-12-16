@@ -176,6 +176,28 @@ describe("the Variables studio", () => {
     expect(screen.queryByRole("button", { name: "Add color" })).toBeNull();
   });
 
+  it.each([
+    ["colours", ["Add color", "New group"]],
+    ["type", ["Add type size", "Add font", "Add font weight"]],
+    ["spacing", ["Add spacing", "Add radius", "Add shadow"]],
+  ])(
+    "offers the adds of the %s tab only to a role that may update the site style",
+    async (tab, adds) => {
+      for (const update of [true, false]) {
+        can.update = update;
+        renderStudio(tab);
+        await openFoldedGroups();
+        for (const name of adds) {
+          expect(
+            screen.queryAllByRole("button", { name }),
+            `${name}, ${update ? "may" : "may not"}`
+          ).toHaveLength(update ? 1 : 0);
+        }
+        cleanup();
+      }
+    }
+  );
+
   it("can be changed by a role that may", async () => {
     can.update = true;
     renderStudio();

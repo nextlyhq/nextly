@@ -116,6 +116,16 @@ let handed: DocumentTabProps | undefined;
  */
 function SeoTab(props: DocumentTabProps): JSX.Element {
   handed = props;
+  // These tests show the live document, where the tab holds the form's
+  // control; the past-version arm carries none, and a fixture for it is not
+  // what they are about.
+  return "pastVersion" in props ? <></> : <LiveSeoTab {...props} />;
+}
+
+/** The live arm's tab: the body every test here drives. */
+function LiveSeoTab(
+  props: Extract<DocumentTabProps, { control: unknown }>
+): JSX.Element {
   const { field } = useController({ control: props.control, name: "summary" });
   const [note, setNote] = useState("");
   const value = (field.value as string | undefined) ?? "";
@@ -216,7 +226,8 @@ describe("a plugin's tab on a collection's edit page", () => {
       collection: "posts",
       entryId: null,
     });
-    expect(handed?.control).toBeDefined();
+    const live = handed && "control" in handed ? handed : undefined;
+    expect(live?.control).toBeDefined();
   });
 
   it("keeps what the tab holds across a switch, and Save from the tab stores what it wrote", async () => {

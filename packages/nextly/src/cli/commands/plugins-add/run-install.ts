@@ -16,9 +16,73 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { PackageManager } from "../upgrade-packages/package-manager";
+import { isNextlyPackage } from "../upgrade-packages/project-packages";
 import { stopWithCommand } from "../../utils/stop-with-command";
 
 import type { PackageManifest } from "./installed-package";
+
+/** Build the install argv for the given package manager and packages (pure — unit-tested). */
+export function buildInstallArgs(
+  pm: PackageManager,
+  pkg: string | readonly string[],
+  dev: boolean,
+  exact = false
+): string[] {
+  const devFlag = dev ? ["-D"] : [];
+  const exactFlag = exact ? [EXACT_FLAG[pm]] : [];
+  const specs = typeof pkg === "string" ? [pkg] : [...pkg];
+  return [pm === "npm" ? "install" : "add", ...devFlag, ...exactFlag, ...specs];
+}
+
+/**
+ * Each package manager's flag for recording a dependency at exactly the
+ * version installed. Without it every one of them records `name@1.2.3` as
+ * `^1.2.3`, and a caret over a prerelease (`^0.0.2-alpha.91`) is met by the
+ * stable `0.0.2` too, which a later fresh resolution then installs instead.
+ */
+const EXACT_FLAG: Readonly<Record<PackageManager, string>> = {
+  npm: "--save-exact",
+  pnpm: "--save-exact",
+  yarn: "--exact",
+  bun: "--exact",
+};
+
+/** A package to install: its name, and the spec handed to the package manager. */
+export interface PackageToInstall {
+  name: string;
+  spec: string;
+}
+
+/** One run of the package manager: the specs it installs and its arguments. */
+export interface PlannedInstallRun {
+  specs: string[];
+  args: string[];
+}
+
+/**
+ * The runs that install `packages` with `pm`. Nextly's own packages version
+ * in lockstep and are recorded at exactly the version installed, as the
+ * scaffold and `nextly upgrade` declare them; any other package is recorded
+ * as the package manager records it by default. The exact flag applies to a
+ * whole run, so a mix of the two takes two runs: the others first, as they
+ * may be peers Nextly's packages need, then Nextly's.
+ */
+export function installRuns(
+  pm: PackageManager,
+  packages: readonly PackageToInstall[],
+  dev = false
+): PlannedInstallRun[] {
+  const groups = [
+    { exact: false, specs: packages.filter(p => !isNextlyPackage(p.name)) },
+    { exact: true, specs: packages.filter(p => isNextlyPackage(p.name)) },
+  ];
+  return groups
+    .filter(group => group.specs.length > 0)
+    .map(group => {
+      const specs = group.specs.map(each => each.spec);
+      return { specs, args: buildInstallArgs(pm, specs, dev, group.exact) };
+    });
+}
 
 /** How an install ended: the package manager's exit code, and whether the run was stopped. */
 export interface InstallRun {

@@ -360,12 +360,15 @@ export interface OfferedBaselines {
 export function useOfferedBaselines(
   scope: VersionScope,
   to: number | null,
-  enabled = true
+  enabled = true,
+  /** The visit the caller names; see `useBaselineDiff`. */
+  visit?: number
 ): OfferedBaselines {
   const ask = (baseline: ServerBaseline) => ({
     scope,
     baseline: enabled && to !== null ? baseline : null,
     ...(to !== null ? { to } : {}),
+    ...(visit !== undefined ? { visit } : {}),
   });
   const published = useBaselineDiff(ask("published"));
   const draft = useBaselineDiff(ask("draft"));

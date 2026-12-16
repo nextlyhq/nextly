@@ -40,6 +40,7 @@ import {
   tokenLabelIssue,
   tokenNamingProblem,
 } from "./site-tokens";
+import { isTokenPurpose } from "./token-purpose";
 
 /**
  * What a DTCG name may not contain: "the following characters MUST NOT be used
@@ -57,19 +58,26 @@ export function isReservedKey(key: string): boolean {
 }
 
 /**
- * A token's group and fluid sizes from this system's own extension: each
- * taken in the shape a site stores, and named and left out otherwise.
+ * A token's group, what a spacing value is for, and fluid sizes from this
+ * system's own extension: each taken in the shape a site stores, and named
+ * and left out otherwise.
  */
 function statedShown(
   own: unknown,
   name: string,
   issues: ValidationIssue[]
-): Pick<SiteToken, "group" | "fluid"> {
+): Pick<SiteToken, "group" | "purpose" | "fluid"> {
   if (!isPlainObject(own)) return {};
   const group = takenOrSaid(
     own.group,
     isGroupName,
     `"${name}" has a group that is not a name, so it was ignored.`,
+    issues
+  );
+  const purpose = takenOrSaid(
+    own.purpose,
+    isTokenPurpose,
+    `"${name}" says it is for something other than padding, margin, gap or any, so that was ignored.`,
     issues
   );
   const fluid = takenOrSaid(
@@ -80,6 +88,7 @@ function statedShown(
   );
   return {
     ...(group === undefined ? {} : { group }),
+    ...(purpose === undefined ? {} : { purpose }),
     ...(fluid === undefined
       ? {}
       : { fluid: { small: fluid.small, large: fluid.large } }),

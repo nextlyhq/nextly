@@ -29,7 +29,9 @@ vi.mock("node:child_process", async importOriginal => {
 });
 
 import {
+  buildInstallArgs,
   dependencyBuildScriptNote,
+  installRuns,
   installScriptsOf,
   managerRunsBuildScript,
   runInstall,
@@ -153,5 +155,131 @@ describe("runInstall", () => {
     expect(spawned.calls[0].options.detached).toBe(
       process.platform !== "win32"
     );
+  });
+});
+
+describe("buildInstallArgs", () => {
+  it("uses `add` for pnpm/yarn and `install` for npm", () => {
+    expect(buildInstallArgs("pnpm", "@acme/p", false)).toEqual([
+      "add",
+      "@acme/p",
+    ]);
+    expect(buildInstallArgs("yarn", "@acme/p", false)).toEqual([
+      "add",
+      "@acme/p",
+    ]);
+    expect(buildInstallArgs("npm", "@acme/p", false)).toEqual([
+      "install",
+      "@acme/p",
+    ]);
+    expect(buildInstallArgs("bun", "@acme/p", false)).toEqual([
+      "add",
+      "@acme/p",
+    ]);
+  });
+
+  it("installs several packages in one run", () => {
+    expect(
+      buildInstallArgs("pnpm", ["@acme/p@1.0.0", "@acme/q@2.0.0"], false)
+    ).toEqual(["add", "@acme/p@1.0.0", "@acme/q@2.0.0"]);
+  });
+
+  it("inserts the dev flag before the package", () => {
+    expect(buildInstallArgs("pnpm", "@acme/p", true)).toEqual([
+      "add",
+      "-D",
+      "@acme/p",
+    ]);
+    expect(buildInstallArgs("npm", "@acme/p", true)).toEqual([
+      "install",
+      "-D",
+      "@acme/p",
+    ]);
+  });
+
+  it("spells the exact flag each package manager records an exact version with", () => {
+    const spec = "@nextlyhq/plugin-seo@0.0.2-alpha.91";
+    expect(buildInstallArgs("npm", spec, false, true)).toEqual([
+      "install",
+      "--save-exact",
+      spec,
+    ]);
+    expect(buildInstallArgs("pnpm", spec, false, true)).toEqual([
+      "add",
+      "--save-exact",
+      spec,
+    ]);
+    expect(buildInstallArgs("bun", spec, false, true)).toEqual([
+      "add",
+      "--exact",
+      spec,
+    ]);
+    expect(buildInstallArgs("yarn", spec, false, true)).toEqual([
+      "add",
+      "--exact",
+      spec,
+    ]);
+  });
+
+  it("puts the exact flag after the dev flag and before the packages", () => {
+    expect(buildInstallArgs("pnpm", "@nextlyhq/p@1.0.0", true, true)).toEqual([
+      "add",
+      "-D",
+      "--save-exact",
+      "@nextlyhq/p@1.0.0",
+    ]);
+  });
+});
+
+describe("installRuns", () => {
+  const plugin = {
+    name: "@nextlyhq/plugin-seo",
+    spec: "@nextlyhq/plugin-seo@0.0.2-alpha.91",
+  };
+  const helper = { name: "@acme/helper", spec: "@acme/helper@^1.0.0" };
+
+  it("records Nextly's own packages exactly, in one run", () => {
+    expect(
+      installRuns("npm", [
+        plugin,
+        { name: "nextly", spec: "nextly@0.0.2-alpha.91" },
+      ])
+    ).toEqual([
+      {
+        specs: [plugin.spec, "nextly@0.0.2-alpha.91"],
+        args: ["install", "--save-exact", plugin.spec, "nextly@0.0.2-alpha.91"],
+      },
+    ]);
+  });
+
+  it("installs any other package as the package manager records it by default", () => {
+    expect(installRuns("pnpm", [helper])).toEqual([
+      { specs: [helper.spec], args: ["add", helper.spec] },
+    ]);
+  });
+
+  // A Labs package is the team's but not versioned with Nextly.
+  it("counts only nextly and the @nextlyhq scope as Nextly's own", () => {
+    const labs = {
+      name: "@nextly-labs/notes",
+      spec: "@nextly-labs/notes@0.1.0",
+    };
+    const lookAlike = {
+      name: "nextly-plugin-seo",
+      spec: "nextly-plugin-seo@1.0.0",
+    };
+    expect(installRuns("bun", [labs, lookAlike])).toEqual([
+      {
+        specs: [labs.spec, lookAlike.spec],
+        args: ["add", labs.spec, lookAlike.spec],
+      },
+    ]);
+  });
+
+  it("splits a mix into two runs, the others first, with the dev flag on both", () => {
+    expect(installRuns("yarn", [plugin, helper], true)).toEqual([
+      { specs: [helper.spec], args: ["add", "-D", helper.spec] },
+      { specs: [plugin.spec], args: ["add", "-D", "--exact", plugin.spec] },
+    ]);
   });
 });
