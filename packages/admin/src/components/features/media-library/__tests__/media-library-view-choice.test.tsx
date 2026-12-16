@@ -533,6 +533,31 @@ describe("the server's answer, equal to what was drawn ahead of it", () => {
   });
 });
 
+describe("through the page's own client", () => {
+  it("ends the wait on a change's answer equal to what it drew ahead", async () => {
+    // The first read let go for another preference's change, whose answer
+    // holds exactly what the page drew for it.
+    prefs.get.mockReturnValue(new Promise(() => {}));
+    const saved = deferred<unknown>();
+    prefs.patch.mockReturnValue(saved.promise);
+    renderMedia();
+    await waitFor(() => expect(prefs.get).toHaveBeenCalledTimes(1));
+    act(() => changeAnother.send?.({ editorPanel: "folded" }));
+    await waitFor(() => expect(prefs.patch).toHaveBeenCalledTimes(1));
+    expect(document.querySelector("[data-media-view-pending]")).not.toBeNull();
+
+    await act(async () =>
+      saved.resolve({
+        item: { ...DEFAULT_PREFERENCES, editorPanel: "folded" },
+      })
+    );
+    await itemsShown();
+
+    expect(drawn.grid).toBeGreaterThan(0);
+    expect(document.querySelector("[data-media-view-pending]")).toBeNull();
+  });
+});
+
 describe("when the person's preferences could never be read", () => {
   /**
    * The page's first read was let go for a change of another preference made
@@ -597,6 +622,8 @@ describe("while Media waits for the person's view", () => {
         "false"
       );
     }
+    // No guess of the list, so no place kept for Columns.
+    expect(document.querySelector("[data-columns-place]")).toBeNull();
   });
 
   it("draws the outline of the view the device kept, and neither view itself", async () => {
@@ -611,6 +638,148 @@ describe("while Media waits for the person's view", () => {
       ).not.toBeNull()
     );
     expect(drawn.grid).toBe(0);
+    expect(drawn.list).toBe(0);
+    // The outline's shape is a guess: the toolbar presses neither view.
+    for (const name of ["Grid view", "List view"]) {
+      expect(screen.getByRole("button", { name })).toHaveAttribute(
+        "aria-pressed",
+        "false"
+      );
+    }
+    // Columns belongs to the list, not known yet: only its place is kept,
+    // hidden from a reader, with nothing in it to reach.
+    expect(screen.queryByRole("button", { name: "Columns" })).toBeNull();
+    const place = document.querySelector("[data-columns-place]");
+    expect(place).not.toBeNull();
+    expect(place).toHaveAttribute("aria-hidden", "true");
+    expect(place?.querySelector("button, a, input, [tabindex]")).toBeNull();
+  });
+});
+
+describe("Columns' place, kept while Media waits", () => {
+  it("goes to Columns once the list arrives", async () => {
+    keptOnDevice(PERSON, answer("list"));
+    const read = deferred<MyPreferences>();
+    prefs.get.mockReturnValue(read.promise);
+    renderMedia();
+    await waitFor(() =>
+      expect(document.querySelector("[data-columns-place]")).not.toBeNull()
+    );
+
+    await act(async () => read.resolve(answer("list")));
+    await itemsShown();
+
+    expect(screen.getByRole("button", { name: "Columns" })).toBeTruthy();
+    expect(document.querySelector("[data-columns-place]")).toBeNull();
+  });
+
+  it("goes with no Columns where the grid arrives instead", async () => {
+    keptOnDevice(PERSON, answer("list"));
+    const read = deferred<MyPreferences>();
+    prefs.get.mockReturnValue(read.promise);
+    renderMedia();
+    await waitFor(() =>
+      expect(document.querySelector("[data-columns-place]")).not.toBeNull()
+    );
+
+    await act(async () => read.resolve(answer("grid")));
+    await itemsShown();
+
+    expect(screen.queryByRole("button", { name: "Columns" })).toBeNull();
+    expect(document.querySelector("[data-columns-place]")).toBeNull();
+  });
+});
+
+describe("a fresh page confirming someone other than the person this browser kept", () => {
+  it("draws the confirmed person's view, reading their preferences twice at most", async () => {
+    // The browser last confirmed another person; this page's session is
+    // confirmed only once Media has sent its read.
+    resetDeviceMemoryForTests();
+    window.localStorage.setItem("nextly:admin:confirmed-person", OTHER);
+    keptOnDevice(OTHER, answer("grid"));
+    const reads: Array<ReturnType<typeof deferred<MyPreferences>>> = [];
+    prefs.get.mockImplementation(path => {
+      if (path !== MY_PREFERENCES_PATH) return new Promise(() => {});
+      const read = deferred<MyPreferences>();
+      reads.push(read);
+      return read.promise;
+    });
+    renderMedia();
+    await waitFor(() => expect(reads).toHaveLength(1));
+
+    act(() => {
+      confirmLabels({
+        user: PERSON,
+        schemaVersion: "1",
+        permissionVersion: "p1",
+      });
+    });
+    await waitFor(() => expect(reads).toHaveLength(2));
+    // The read sent before the switch answers last, and is not drawn.
+    await act(async () => reads[1].resolve(answer("list")));
+    await act(async () => reads[0].resolve(answer("grid")));
+    await itemsShown();
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+
+    expect(drawn.list).toBeGreaterThan(0);
+    expect(drawn.grid).toBe(0);
+    expect(reads).toHaveLength(2);
+  });
+});
+
+describe("a session ended on Media and signed in again in place", () => {
+  /**
+   * Media drawn for the person, then their session ends: the sign-in form
+   * replaces every screen, and the page forgets them. `next` signs in on the
+   * same page, with no reload, and Media is drawn again.
+   */
+  async function signedInAgainAs(next: string, nextAnswer: Promise<unknown>) {
+    prefs.get.mockResolvedValue(answer("list"));
+    const queryClient = createTestQueryClient();
+    serveMedia();
+    const first = renderWithProviders(
+      <MediaProvider>
+        <MediaLibrary />
+      </MediaProvider>,
+      { queryClient }
+    );
+    await itemsShown();
+    expect(drawn.list).toBeGreaterThan(0);
+
+    first.unmount();
+    act(() => {
+      forgetPerson();
+    });
+    confirmLabels({ user: next, schemaVersion: "1", permissionVersion: "p1" });
+    prefs.get.mockReturnValue(nextAnswer);
+    drawn.grid = 0;
+    drawn.list = 0;
+    renderMedia(queryClient);
+    return queryClient;
+  }
+
+  it("leaves its wait for the same person, drawing their view now", async () => {
+    await signedInAgainAs(PERSON, Promise.resolve(answer("grid")));
+
+    await itemsShown();
+    expect(document.querySelector("[data-media-view-pending]")).toBeNull();
+    expect(drawn.grid).toBeGreaterThan(0);
+    expect(drawn.list).toBe(0);
+  });
+
+  it("never draws another person the last one's view or folds", async () => {
+    const read = deferred<MyPreferences>();
+    const queryClient = await signedInAgainAs(OTHER, read.promise);
+
+    // Nothing of the last person's is left for any screen to draw.
+    expect(queryClient.getQueryData(MY_PREFERENCES_KEY)).toBeUndefined();
+    expect(document.querySelector("[data-media-view-pending]")).not.toBeNull();
+
+    await act(async () =>
+      read.resolve({ ...answer("grid"), contentFolds: ["singles"] })
+    );
+    await itemsShown();
+    expect(drawn.grid).toBeGreaterThan(0);
     expect(drawn.list).toBe(0);
   });
 });

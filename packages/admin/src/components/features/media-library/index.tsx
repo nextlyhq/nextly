@@ -250,6 +250,9 @@ export function MediaLibrary({
   // State: UI. The person's grid or list, kept for them on the server (the
   // grid by default); undefined until it is known, while Media draws neither.
   const [viewMode, setViewMode] = useMediaViewMode();
+  // The shape Media's wait draws while the view is unknown, read from the
+  // device once per render and only while waiting.
+  const outlinedView = viewMode === undefined ? outlinedMediaView() : undefined;
   const [openMenuId, setOpenMenuId] = React.useState<string | null>(null);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
 
@@ -875,8 +878,10 @@ export function MediaLibrary({
         sort={{ value: `${sortBy}-${sortOrder}`, onChange: handleSortChange }}
         view={{
           // Until the person's view is known (only where the startup request
-          // did not carry it), the toggle shows the one the outline drew.
-          mode: viewMode ?? outlinedMediaView(),
+          // did not carry it), the toggle presses neither: the outline's shape
+          // is the device's guess, not the person's view.
+          mode: viewMode,
+          listLikely: outlinedView === "list",
           onChange: setViewMode,
           hiddenColumns,
           onToggleColumn: toggleColumn,
@@ -954,11 +959,9 @@ export function MediaLibrary({
               <div
                 aria-busy="true"
                 data-media-view-pending=""
-                className={
-                  outlinedMediaView() === "grid" ? "p-4 sm:p-6" : undefined
-                }
+                className={outlinedView === "grid" ? "p-4 sm:p-6" : undefined}
               >
-                <MediaItemsOutline view={outlinedMediaView()} />
+                <MediaItemsOutline view={outlinedView} />
               </div>
             ) : viewMode === "grid" ? (
               <>

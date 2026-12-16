@@ -109,9 +109,13 @@ describe("the media library toolbar", () => {
     expect(
       within(toolbar).getByRole("combobox", { name: "Sort" })
     ).toBeInTheDocument();
-    expect(
-      within(toolbar).getByRole("button", { name: "Grid view" })
-    ).toHaveAttribute("aria-pressed", "true");
+    // The toggle presses the person's view once it is known (here the one
+    // this device kept, as their preferences are never answered).
+    await waitFor(() =>
+      expect(
+        within(toolbar).getByRole("button", { name: "Grid view" })
+      ).toHaveAttribute("aria-pressed", "true")
+    );
     expect(
       within(toolbar).getByRole("button", { name: "List view" })
     ).toHaveAttribute("aria-pressed", "false");

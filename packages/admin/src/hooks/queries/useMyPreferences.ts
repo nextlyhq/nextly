@@ -46,7 +46,9 @@ import { sessionOfBody, signedInEmail } from "@admin/lib/auth/session";
 import {
   deviceMemorySession,
   keepPersonalPreference,
+  onDeviceMemoryChange,
   recallPersonalPreference,
+  sessionsEnded,
 } from "@admin/lib/device-memory/device-memory";
 
 import type * as Sending from "./my-preferences-sending";
@@ -247,6 +249,59 @@ export function onAnswerDrawn(listener: () => void): () => void {
 }
 
 /**
+ * The query clients this page drew the person's preferences in, since their
+ * session last moved; and the session and count of ended sessions last seen.
+ */
+const clientsDrawing = new Set<QueryClient>();
+let sessionSeen: number | undefined;
+let endedSeen = 0;
+let followingSessions = false;
+
+/**
+ * Follow the person's session for `queryClient`: when it ends, or passes to
+ * someone else, the preferences the page drew are the last session's, and go
+ * (`sessionMoved`). Followed from the module rather than from a screen, since
+ * a session ending signed in again in place unmounts every screen first.
+ */
+function followSession(queryClient: QueryClient): void {
+  clientsDrawing.add(queryClient);
+  sessionSeen ??= deviceMemorySession();
+  if (followingSessions) return;
+  followingSessions = true;
+  endedSeen = sessionsEnded();
+  onDeviceMemoryChange(sessionMoved);
+}
+
+/**
+ * The session moved: each client's preferences are taken down to none, so no
+ * reader draws the last session's, and a screen mounted next reads the
+ * person's own. Where the session ended, nothing is read now, as nobody is
+ * signed in; where another person was confirmed, the screens still drawing
+ * read theirs at once.
+ */
+function sessionMoved(): void {
+  const session = deviceMemorySession();
+  if (session === sessionSeen) return;
+  sessionSeen = session;
+  const ended = sessionsEnded() !== endedSeen;
+  endedSeen = sessionsEnded();
+  for (const queryClient of clientsDrawing) {
+    if (ended) {
+      queryClient
+        .getQueryCache()
+        .find({ queryKey: MY_PREFERENCES_KEY, exact: true })
+        ?.reset();
+    } else {
+      void queryClient.resetQueries({
+        queryKey: MY_PREFERENCES_KEY,
+        exact: true,
+      });
+    }
+  }
+  clientsDrawing.clear();
+}
+
+/**
  * Say, on the query itself, that the person's preferences could not be read
  * for change number `mine`: the first read was let go for a change, and
  * neither that change's answer nor a read since came (the route refused, or
@@ -299,21 +354,26 @@ async function readPreferences(
   const answer = await protectedApi.get<MyPreferences>(MY_PREFERENCES_PATH);
   if (sent === before && stillTheirs(session)) {
     keepAnswer(answer);
+    // Stored before anyone is told it was drawn, so a screen told reads this
+    // answer rather than what the query held before it.
+    queryClient.setQueryData(MY_PREFERENCES_KEY, answer);
     noteAnswerDrawn(queryClient, session);
   }
   return answer;
 }
 
 /**
- * The person's preferences. Read once per page: only this person changes
- * them, and a change made on another device is drawn on the next visit
- * rather than moving the page under them.
+ * The person's preferences. Read once per page and session: only this person
+ * changes them, and a change made on another device is drawn on the next
+ * visit rather than moving the page under them. A session that ends, or
+ * passes to someone else, takes what was read with it (`followSession`).
  *
  * `read: false` is for the frame drawn before the session is known: it draws
  * what this page already has, and sends no read of its own.
  */
 export function useMyPreferences({ read = true }: { read?: boolean } = {}) {
   const queryClient = useQueryClient();
+  followSession(queryClient);
   return useQuery({
     queryKey: MY_PREFERENCES_KEY,
     queryFn: () => readPreferences(queryClient),
@@ -329,6 +389,7 @@ export function useMyPreferences({ read = true }: { read?: boolean } = {}) {
  * A change made before the server answered builds on what the device kept.
  */
 function sendChange(queryClient: QueryClient, change: MyPreferencesChange) {
+  followSession(queryClient);
   // A read still on its way would land after the change and draw it away; the
   // change's own answer carries every preference, so the read is let go.
   void queryClient.cancelQueries(

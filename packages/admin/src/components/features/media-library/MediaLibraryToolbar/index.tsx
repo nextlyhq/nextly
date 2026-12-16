@@ -108,6 +108,12 @@ export interface MediaLibraryToolbarProps {
     onChange: (mode: ViewMode) => void;
     hiddenColumns: Set<string>;
     onToggleColumn: (key: string) => void;
+    /**
+     * While the view is not known, whether the list is the likely one (the
+     * loading outline's guess): Columns' place is then kept, so the row does
+     * not move as the list arrives under a pointer already on it.
+     */
+    listLikely?: boolean;
   };
   folderTree: { visible: boolean; onToggle: () => void };
   /**
@@ -481,6 +487,15 @@ export function MediaLibraryToolbar({
             <ColumnsMenu
               hiddenColumns={view.hiddenColumns}
               onToggleColumn={view.onToggleColumn}
+            />
+          )}
+          {view.mode === undefined && view.listLikely === true && (
+            // Columns' place, the size of its button and shown at the same
+            // widths, holding nothing a person or a reader can reach.
+            <span
+              aria-hidden="true"
+              data-columns-place=""
+              className="invisible hidden h-[var(--nx-control-height)] w-[var(--nx-control-height)] shrink-0 @5xl/media-toolbar:block"
             />
           )}
         </div>

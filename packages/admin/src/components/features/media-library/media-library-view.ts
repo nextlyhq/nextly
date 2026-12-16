@@ -5,7 +5,11 @@
  * picked in either clears it, since a view spans every folder.
  */
 
-import { isCancelledError, useQueryClient } from "@tanstack/react-query";
+import {
+  isCancelledError,
+  type QueryClient,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import {
@@ -66,7 +70,7 @@ export const MEDIA_LIBRARY_VIEW_LABELS: Record<MediaLibraryView, string> = {
  * server kept it with their other preferences. Never read again: forgotten
  * whenever Media opens, so the person's choice is the server's.
  */
-export const MEDIA_VIEW_MODE_KEY = "nextly:admin:media:view-mode";
+const MEDIA_VIEW_MODE_KEY = "nextly:admin:media:view-mode";
 
 /** The views Media draws its items in; the grid is the default. */
 export type MediaViewMode = "grid" | "list";
@@ -96,6 +100,26 @@ function viewKeptOnDevice(): MediaViewMode | undefined {
  */
 export function outlinedMediaView(): MediaViewMode | undefined {
   return MEDIA_OUTLINE_FROM_DEVICE_COPY ? viewKeptOnDevice() : undefined;
+}
+
+/**
+ * The view known for the person, in the order Media trusts them: the server's
+ * answer the page has drawn, else the startup request's, else (once their
+ * preferences could not be read) the view kept on this device or the grid.
+ * `undefined` while none is known, so Media waits rather than guess. The
+ * startup answer is read only when no confirmed view came.
+ */
+function knownMediaView(
+  queryClient: QueryClient,
+  {
+    confirmed,
+    unread,
+  }: { confirmed: MediaViewMode | undefined; unread: boolean }
+): MediaViewMode | undefined {
+  if (confirmed !== undefined) return confirmed;
+  const fromStartup = preferencesFromStartup(queryClient)?.mediaView;
+  if (fromStartup !== undefined) return fromStartup;
+  return unread ? (viewKeptOnDevice() ?? "grid") : undefined;
 }
 
 /**
@@ -164,11 +188,10 @@ export function useMediaViewMode(): [
     () => hasDrawnAnAnswer(queryClient),
     () => false
   );
-  const confirmed = answered ? data?.mediaView : undefined;
-  const known: MediaViewMode | undefined =
-    confirmed ??
-    preferencesFromStartup(queryClient)?.mediaView ??
-    (unread ? (viewKeptOnDevice() ?? "grid") : undefined);
+  const known = knownMediaView(queryClient, {
+    confirmed: answered ? data?.mediaView : undefined,
+    unread,
+  });
   const view = drawn ?? known;
   useEffect(() => {
     if (drawn === undefined && known !== undefined) {

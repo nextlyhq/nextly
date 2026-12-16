@@ -48,8 +48,10 @@ vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
 import {
   applyPreferencesChange,
   DEFAULT_PREFERENCES,
+  MY_PREFERENCES_KEY,
   MY_PREFERENCES_PATH,
   type MyPreferences,
+  onAnswerDrawn,
   preferencesAnsweredOnDevice,
   preferencesFromStartup,
   useChangeMyPreferences,
@@ -456,7 +458,6 @@ describe("a change", () => {
     // Sent before the sign-out, so it is its answer that arrives after.
     await settle();
     expect(api.patch).toHaveBeenCalledTimes(1);
-    const drawnAtSignOut = result.current.drawn();
     forgetPerson();
 
     await act(async () => {
@@ -468,8 +469,9 @@ describe("a change", () => {
     await settle();
     // Fails against keeping every answer of the latest change: the person who
     // left would be drawn and kept on the device for whoever signs in next.
+    // The sign-out took what was drawn for them; the answer draws nothing.
     expect(keptOnDevice()).toBeNull();
-    expect(result.current.drawn()).toEqual(drawnAtSignOut);
+    expect(result.current.drawn()).toBeUndefined();
   });
 
   it("stays drawn when the server refuses it, throws nowhere, and is not sent again", async () => {
@@ -652,6 +654,9 @@ describe("another person confirmed with no sign-out between", () => {
     await settle();
     expect(api.patch).toHaveBeenCalledTimes(1);
 
+    // The next person's own read, which a screen still drawing sends at once.
+    const theirs: MyPreferences = { ...SERVER, contentFolds: ["users"] };
+    api.get.mockResolvedValue(theirs);
     confirmLabels(labelsFor("user-b"));
     await act(async () => {
       first.resolve({ item: { ...SERVER, editorPanel: "folded" } });
@@ -661,9 +666,10 @@ describe("another person confirmed with no sign-out between", () => {
     // Fails against a confirm that leaves the session as it was: the waiting
     // change would go with the next person's cookies, and change theirs.
     expect(api.patch).toHaveBeenCalledTimes(1);
-    // The answer asked for the last person is kept for neither.
+    // The answer asked for the last person is kept for neither: the next
+    // person keeps only their own read's.
     expect(keptOnDevice("user-a")).toEqual(SERVER);
-    expect(keptOnDevice("user-b")).toBeNull();
+    expect(keptOnDevice("user-b")).toEqual(theirs);
   });
 
   it("keeps no list the last person clicked while what sends it was loading", async () => {
@@ -961,5 +967,89 @@ describe("the preferences the startup request answered", () => {
     expect(
       preferencesFromStartup(pageConfirmedAs("a@example.com"))
     ).toBeUndefined();
+  });
+});
+
+describe("the person's session ending or passing to someone else", () => {
+  it("takes the preferences read with it, and reads nothing while signed out", async () => {
+    const { result } = await renderPreferences();
+    expect(result.current.drawn()).toEqual(SERVER);
+
+    act(() => {
+      forgetPerson();
+    });
+
+    expect(result.current.drawn()).toBeUndefined();
+    await settle();
+    expect(api.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves nothing of a read still on its way as the session ends", async () => {
+    const read = deferred<MyPreferences>();
+    api.get.mockReturnValueOnce(read.promise);
+    const { result } = renderHook(
+      () => ({ preferences: useMyPreferences(), drawn: useDrawnPreferences() }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      forgetPerson();
+    });
+    await act(async () => {
+      read.resolve(SERVER);
+      await read.promise;
+    });
+    await settle();
+
+    expect(result.current.drawn()).toBeUndefined();
+    expect(keptOnDevice()).toBeNull();
+  });
+
+  it("reads the next person's at once where a screen still draws them", async () => {
+    const { result } = await renderPreferences();
+    const theirs: MyPreferences = { ...SERVER, contentFolds: ["users"] };
+    api.get.mockResolvedValue(theirs);
+
+    act(() => {
+      confirmLabels(labelsFor("user-b"));
+    });
+
+    expect(result.current.drawn()).not.toEqual(SERVER);
+    await waitFor(() => expect(result.current.drawn()).toEqual(theirs));
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("an answer of the server's read", () => {
+  it("is stored before whoever waits for the server's word is told", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const read = deferred<MyPreferences>();
+    api.get.mockReturnValueOnce(read.promise);
+    renderHook(() => useMyPreferences(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    // Drawn ahead of the answer, as a change made before it would be.
+    client.setQueryData(MY_PREFERENCES_KEY, {
+      ...DEFAULT_PREFERENCES,
+      mediaView: "list",
+    });
+    const seen: unknown[] = [];
+    const stop = onAnswerDrawn(() => {
+      seen.push(client.getQueryData(MY_PREFERENCES_KEY));
+    });
+
+    await act(async () => {
+      read.resolve(SERVER);
+      await read.promise;
+    });
+    stop();
+
+    expect(seen).toEqual([SERVER]);
   });
 });
