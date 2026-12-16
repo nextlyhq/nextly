@@ -283,6 +283,14 @@ it writes anything, naming the field: answer no when it asks, or leave out `--ac
 write it as a delete at the old place and an empty field at the new one, which loses its values.
 A field kept once for every language, such as a `number`, moves with its values.
 
+A field group's own field is not moved into, out of or between groups while the field group is
+placed inside a named group or a repeater, whether in a collection, a Single or another field group.
+There its values are kept in that container's value, not in the field group's own table, and the move
+would leave them behind. `migrate:create` and the Schema Builder refuse the move before anything is
+written, naming each place, even where no entry holds a value there yet. A field group placed only
+directly, in the fields of a collection, a Single or another field group that is itself placed
+directly, moves its fields with their values.
+
 A working draft keeps the field at its old place, so publishing it after the move would drop the
 pending change. For a collection or a Single, the migration stops before it changes anything
 where a working draft holds the field at its old place, a cleared one included (the field, or the
