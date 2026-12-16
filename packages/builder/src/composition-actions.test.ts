@@ -171,7 +171,6 @@ describe("the page action schema", () => {
         binding: { $bind: "title", fallback: "Untitled" },
       },
       { kind: "unbind-prop", nodeId: "n", prop: "text" },
-      { kind: "set-layout", layout: null },
       { kind: "place-entry-content", field: "body", at: { index: 2 } },
       { kind: "set-entry-content-field", nodeId: "n", field: "sidebar" },
     ];
@@ -180,6 +179,10 @@ describe("the page action schema", () => {
       expect(pageActionSchema.safeParse(action).success).toBe(true);
     }
 
+    // The header & footer sets were dropped, and choosing one with them.
+    expect(
+      pageActionSchema.safeParse({ kind: "set-layout", layout: null }).success
+    ).toBe(false);
     expect(
       pageActionSchema.safeParse({ kind: "delete-page", id: "p" }).success
     ).toBe(false);
