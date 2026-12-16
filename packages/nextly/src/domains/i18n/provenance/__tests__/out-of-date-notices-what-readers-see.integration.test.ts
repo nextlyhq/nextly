@@ -20,6 +20,7 @@ import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { defineCollection, text } from "../../../../config";
 import { container } from "../../../../di/container";
 import { getNextlyLogger } from "../../../../observability/logger";
+import { systemRunTargetFor } from "../../../audit/system-run";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -265,11 +266,14 @@ describe.each(getConfiguredTestDialects())(
       await save("posts", id, "ur", { body: "Hum" }, "tara");
       await save("posts", id, "en", { body: "We make better things." }, "pat");
 
-      // Due, and served to readers, but nothing saved since: nobody is told yet.
+      // Due, and served to readers, but nothing saved since: once every settlement has ended,
+      // nobody is told yet.
       await dueRelease(id, "publish");
+      await settledForTests();
       expect(await itemsOf("tara")).toEqual([]);
 
-      // The run, as the drain job performs it, publishes the stored row.
+      // The run publishes the stored row, as the drain job performs it: its writes inside the
+      // drain's own run record.
       await applyDueReleases({
         repository: new ReleasesRepository(app().adapter),
         mutations: createReleaseMutations({
@@ -280,6 +284,7 @@ describe.each(getConfiguredTestDialects())(
           findUser: async userId => ({ id: userId, isActive: true }),
           listRoleSlugs: async () => [],
         },
+        runTarget: systemRunTargetFor(app().adapter),
       });
       await settledForTests();
 
@@ -347,15 +352,23 @@ describe.each(getConfiguredTestDialects())(
       // French removed from the site once the next change has committed, before it settles.
       const registry = container.get<LanguageRegistry>("languageRegistry");
       const languages = registry.current.bind(registry);
+      let hidden = 0;
       vi.spyOn(registry, "current").mockImplementation(() => {
         const now = languages();
-        return now !== undefined && settlementsRunningForTests() > 0
-          ? { ...now, locales: now.locales.filter(l => l.code !== "fr") }
-          : now;
+        if (now === undefined || settlementsRunningForTests() === 0) return now;
+        hidden += 1;
+        return { ...now, locales: now.locales.filter(l => l.code !== "fr") };
       });
+      const logged = vi.spyOn(getNextlyLogger(), "error");
       await save("posts", id, "fr", { body: "Nous faisons mieux" }, "finn");
       await settledForTests();
 
+      // The settlement ran to its end with French gone from the site's list, failing nowhere: the
+      // same change told Tara above, with French still on the site.
+      expect(hidden).toBeGreaterThan(0);
+      expect(logged).not.toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "translation-notice-failed" })
+      );
       // Read as she left it: no reader can ask for the French any more.
       expect((await onlyItemOf("tara")).readAt).not.toBeNull();
     });
