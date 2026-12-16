@@ -10,9 +10,11 @@
  * Such a type is told of each one here, as a write emptying the field is told
  * of it, with the value the newest stored form held there.
  *
- * The stored containers are read once for the whole write, on the write's own
- * connection (inside its transaction where it has one), and only where the
- * write sends a container holding such a field. Rows and repeatable instances
+ * The stored containers are read on the write's own connection (inside its
+ * transaction where it has one), and only where the write sends a container
+ * holding such a field: once for the write, or once for each site language
+ * where a container shared by every language holds such a field kept per
+ * language, since dropping its row takes that field's value in each. Rows and repeatable instances
  * are matched by their id, so one a write moves is kept. A container that
  * can't be read is reported as such, so the type refuses what it can't judge.
  * A component at the top level is stored in its own table and judged by its
@@ -62,6 +64,12 @@ export interface DroppedField<F extends ContainedField = ContainedField> {
    * there.
    */
   readonly origin: string;
+  /**
+   * Whether a row, group or instance holding it was removed, rather than the
+   * field left out of one kept: a removal takes it in every language, a field
+   * left out of a kept row only in the language written.
+   */
+  readonly structural: boolean;
   readonly dropped: PluginDroppedValue;
 }
 
@@ -259,6 +267,16 @@ export function droppedFields<F extends ContainedField>(
 }
 
 /**
+ * A copy of `value` as storage keeps it: its JSON form, so what storage
+ * leaves out (a function on an object a hook built, a property set to
+ * undefined) is left out of the comparison too, rather than failing it.
+ */
+function asStored(value: unknown): unknown {
+  const text = JSON.stringify(value);
+  return text === undefined ? undefined : (JSON.parse(text) as unknown);
+}
+
+/**
  * A copy of the containers the write sends, each row and instance given the
  * id its write will store it under (`assignRepeaterRowIds`), so a row is
  * paired with the stored one exactly as the write pairs it: an unchanged row
@@ -272,7 +290,7 @@ function withStoredIdentity(
 ): Values {
   const sent: Values = {};
   for (const field of watched) {
-    sent[field.name!] = structuredClone(parsed(data[field.name!]));
+    sent[field.name!] = asStored(parsed(data[field.name!]));
   }
   assignRepeaterRowIds(
     sent,
@@ -332,11 +350,27 @@ function rowDrops(
 ): void {
   if (!Array.isArray(stored)) return;
   const rows = Array.isArray(written) ? written : [];
+  // Each written row keeps one stored row at most: two stored rows an
+  // authored id names alike are not both kept by the one written row. Rows
+  // with an id are paired first, so a row sent back as an id-less one was
+  // can't take the written row a stored row's id names.
+  const taken = new Set<number>();
+  const keptBy = new Map<number, number>();
+  for (const named of [true, false]) {
+    stored.forEach((row, index) => {
+      if (!isValues(row) || hasRowId(row) !== named) return;
+      const kept = rows.findIndex(
+        (each, at) =>
+          !taken.has(at) && sameRow(each, row, fieldsOf(row), walk.components)
+      );
+      if (kept === -1) return;
+      taken.add(kept);
+      keptBy.set(index, kept);
+    });
+  }
   stored.forEach((row, index) => {
     if (!isValues(row)) return;
-    const kept = rows.findIndex(each =>
-      sameRow(each, row, fieldsOf(row), walk.components)
-    );
+    const kept = keptBy.get(index) ?? -1;
     const place = rowPlace(at, index, kept);
     if (kept === -1) everythingIn(fieldsOf(row), row, place, walk);
     else levelDrops(fieldsOf(row), rows[kept] as Values, row, place, walk);
@@ -357,16 +391,18 @@ function sameRow(
 ): boolean {
   if (!isValues(written)) return false;
   if (readFieldGroupType(written) !== readFieldGroupType(stored)) return false;
-  const id = stored.id;
-  if (typeof id === "string" || typeof id === "number") {
-    return String(written.id) === String(id);
-  }
+  if (hasRowId(stored)) return String(written.id) === String(stored.id);
   return sameApartFromIds(
     written,
     stored,
     fields,
     instanceFieldsFor(reachOf(components))
   );
+}
+
+/** Whether a stored row carries an id a written row can name it by. */
+function hasRowId(row: Values): boolean {
+  return typeof row.id === "string" || typeof row.id === "number";
 }
 
 /** What a written row, group or instance drops of the stored one, field by field. */
@@ -389,8 +425,9 @@ function levelDrops(
       continue;
     }
     // Left out of a row, group or instance written whole: dropped with what
-    // it held.
-    dropsOf(field, stored[name], at, walk);
+    // it held. A field left out is the written language's alone; a container
+    // left out takes its rows in every language.
+    dropsOf(field, stored[name], at, walk, !judgesEmptying(field));
   }
 }
 
@@ -474,7 +511,8 @@ function dropsOf(
   field: ContainedField,
   stored: unknown,
   at: Place,
-  walk: Walk
+  walk: Walk,
+  structural = true
 ): void {
   if (judgesEmptying(field)) {
     // Nothing held, nothing dropped.
@@ -483,6 +521,7 @@ function dropsOf(
         field,
         path: at.path,
         origin: at.origin,
+        structural,
         dropped: { readable: true, stored },
       });
     }
@@ -520,6 +559,7 @@ function unreadableIn(
           field,
           path: at(field.name!),
           origin: at(field.name!),
+          structural: true,
           dropped: UNREADABLE,
         });
       } else if (holdsJudged(field, walk.components, level.seen)) {

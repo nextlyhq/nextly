@@ -33,7 +33,7 @@ import { pageBuilder } from "../plugin";
 
 import { grant, person, sessionOf } from "./transfer-harness";
 
-const SLUG = "stories";
+const SLUG = "row-drop-stories";
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 
@@ -247,6 +247,8 @@ describe.each(getConfiguredTestDialects())(
       );
       const after = await stored(t, id);
       expect(after.sections ?? []).toEqual([]);
+      // The group is cleared too: nothing of its blocks is left.
+      expect(after.hero?.body ?? null).toBeNull();
     });
 
     it("drops a row whose Page Builder field held nothing, asking nothing", async () => {

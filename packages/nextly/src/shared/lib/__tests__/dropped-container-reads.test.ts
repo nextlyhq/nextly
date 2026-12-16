@@ -13,7 +13,11 @@ import {
 } from "../../../domains/schema/field-types/field-type-registry";
 import type { PluginStoredValue } from "../../../plugins/contributions";
 import type { StoredContainers } from "../dropped-container-fields";
-import { validateEntryData, type JudgedEntryWrite } from "../entry-validation";
+import {
+  validateDroppedFields,
+  validateEntryData,
+  type JudgedEntryWrite,
+} from "../entry-validation";
 
 const languages = vi.hoisted(() => ({ order: ["en", "de", "fr"] }));
 vi.mock("../../../domains/i18n/configured-locales", async importOriginal => ({
@@ -111,12 +115,13 @@ describe("the stored reads a write's drops are judged by", () => {
     const { write, reads } = writeReading(
       () => new Map([["sections", held([{ id: "r1", body: "en" }])]])
     );
-    await validateEntryData(
+    const issues = await validateEntryData(
       { sections: [] },
       sections({ localized: true }, true),
       { mode: "update", write }
     );
     expect(reads).toEqual([undefined]);
+    expect(issues.map(issue => issue.message)).toEqual(['dropped "en".']);
   });
 
   it("refuses a language whose stored containers can't be read", async () => {
@@ -132,5 +137,55 @@ describe("the stored reads a write's drops are judged by", () => {
     );
     expect(reads).toHaveLength(3);
     expect(issues.map(issue => issue.message)).toEqual(["unreadable."]);
+  });
+});
+
+describe("the data a dropped field's validator is handed", () => {
+  const seen: unknown[] = [];
+  beforeEach(() => {
+    seen.length = 0;
+    registerFieldType({
+      type: "watcher",
+      storage: "json",
+      component: "@acme/watcher/admin#Watcher",
+      validateEmpty: true,
+      validate: (_value, args) => {
+        seen.push(args.data);
+        return true;
+      },
+    });
+  });
+
+  const body = {
+    field: { name: "body", type: "watcher" },
+    path: "slides[0].body",
+    origin: "slides[0].body",
+    structural: true,
+    dropped: { readable: true as const, stored: "held" },
+  };
+
+  it("is the write's own payload, as every other validator's is, the host's status included", async () => {
+    const { write } = writeReading(() => new Map());
+    await validateDroppedFields(
+      [body],
+      {
+        mode: "update",
+        write: { ...write, inFieldGroup: true, payload: { status: "draft" } },
+      },
+      { title: "the instance's own" }
+    );
+    expect(seen).toEqual([{ status: "draft" }]);
+  });
+
+  it("is the data judged where the write has no payload of its own", async () => {
+    const { write } = writeReading(() => new Map());
+    await validateDroppedFields(
+      [body],
+      { mode: "update", write },
+      {
+        title: "the entry's",
+      }
+    );
+    expect(seen).toEqual([{ title: "the entry's" }]);
   });
 });

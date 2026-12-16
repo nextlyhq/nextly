@@ -30,7 +30,7 @@ import { pageBuilder } from "../plugin";
 
 import { grant, person } from "./transfer-harness";
 
-const SLUG = "stories";
+const SLUG = "edge-drop-stories";
 
 type Values = Record<string, unknown>;
 
@@ -77,6 +77,34 @@ describe.each(getConfiguredTestDialects())(
             fields: [
               text({ name: "caption" }),
               { name: "body", type: BLOCKS_TYPE } as never,
+            ],
+          }),
+          defineFieldGroup({
+            slug: "deck",
+            fields: [
+              {
+                name: "slides",
+                type: "repeater",
+                fields: [
+                  { name: "body", type: BLOCKS_TYPE },
+                  { name: "caption", type: "text", localized: true },
+                ],
+              } as never,
+            ],
+          }),
+          defineFieldGroup({
+            slug: "sealed",
+            fields: [
+              text({ name: "caption" }),
+              {
+                name: "body",
+                type: BLOCKS_TYPE,
+                localized: true,
+                // Readable in every language but German.
+                access: {
+                  read: ({ locale }: { locale?: string }) => locale !== "de",
+                },
+              } as never,
             ],
           }),
           defineFieldGroup({
@@ -129,6 +157,16 @@ describe.each(getConfiguredTestDialects())(
                 fields: [{ name: "body", type: BLOCKS_TYPE }],
               },
               fieldGroup({ name: "frame", component: "frame" }),
+              fieldGroup({ name: "deck", component: "deck" }),
+              fieldGroup({ name: "sealed", component: "sealed" }),
+              {
+                name: "authored",
+                type: "repeater",
+                fields: [
+                  { name: "id", type: "text" },
+                  { name: "body", type: BLOCKS_TYPE },
+                ],
+              },
             ],
           } as never,
         ],
@@ -276,6 +314,93 @@ describe.each(getConfiguredTestDialects())(
         await save(t, words, id, { plain: [{ id: row!.id, body: undefined }] })
       ).toContain(ROLE_RIGHTS.structure.label);
       expect(JSON.stringify((await read(t, id)).plain)).toContain('"u1"');
+    });
+
+    it("refuses dropping the rows of a component's repeater whose texts are translated", async () => {
+      const t = await boot();
+      const words = await writer(t, "content");
+      const id = await made(t, {
+        deck: { slides: [{ body: page("d1"), caption: "c" }] },
+      });
+      const deck = (await read(t, id)).deck as Values;
+      expect(
+        await save(t, words, id, { deck: { ...deck, slides: [] } })
+      ).toContain(ROLE_RIGHTS.structure.label);
+      expect(JSON.stringify((await read(t, id)).deck)).toContain('"d1"');
+    });
+
+    it("keeps another language's blocks when a kept row leaves out the written language's", async () => {
+      const t = await boot();
+      const every = await writer(
+        t,
+        ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[])
+      );
+      const id = await made(t, { shared: [{ label: "row" }] });
+      const [row] = (await read(t, id)).shared as Values[];
+      await t.nextly.update({
+        collection: SLUG,
+        id,
+        locale: "de",
+        data: {
+          shared: [{ id: row!.id, label: "row", body: locked("German lock") }],
+          _overwrite: true,
+        },
+        overrideAccess: true,
+      } as never);
+      // The row is kept; only its English text, which holds nothing, is left out.
+      expect(
+        await save(
+          t,
+          every,
+          id,
+          { shared: [{ id: row!.id, label: "row" }] },
+          "en"
+        )
+      ).toBe("saved");
+      expect(JSON.stringify((await read(t, id, "de")).shared)).toContain(
+        "German lock"
+      );
+    });
+
+    it("tells a removal refused in another language by that language's read rules", async () => {
+      const t = await boot();
+      const every = await writer(
+        t,
+        ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[])
+      );
+      const id = await made(t, { sealed: { caption: "s" } });
+      const held = (await read(t, id)).sealed as Values;
+      await t.nextly.update({
+        collection: SLUG,
+        id,
+        locale: "de",
+        data: {
+          sealed: { id: held.id, caption: "s", body: locked("German plan") },
+          _overwrite: true,
+        },
+        overrideAccess: true,
+      } as never);
+      const said = await save(t, every, id, { sealed: null }, "en");
+      expect(said).not.toBe("saved");
+      expect(said).not.toContain("German plan");
+    });
+
+    it("refuses dropping one of two rows an authored id names alike", async () => {
+      const t = await boot();
+      const every = await writer(
+        t,
+        ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[])
+      );
+      const id = await made(t, {
+        authored: [
+          { id: "same", body: page("a1") },
+          { id: "same", body: locked("Second row") },
+        ],
+      });
+      const [first] = (await read(t, id)).authored as Values[];
+      expect(await save(t, every, id, { authored: [first] })).toContain(
+        "layers-lock-changed"
+      );
     });
   }
 );

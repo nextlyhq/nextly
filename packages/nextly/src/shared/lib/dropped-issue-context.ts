@@ -11,19 +11,28 @@
  * @module shared/lib/dropped-issue-context
  */
 
-const CONTEXTS = new WeakMap<object, Readonly<Record<string, unknown>>>();
-
-/** Remember that `issue` was found in the stored containers `stored`. */
-export function rememberDroppedContext(
-  issue: object,
-  stored: Readonly<Record<string, unknown>>
-): void {
-  CONTEXTS.set(issue, stored);
+/** Where an issue about a dropped field was found. */
+export interface DroppedContext {
+  /** The stored containers, by top-level name. */
+  readonly stored: Readonly<Record<string, unknown>>;
+  /**
+   * The language they were read in, where it is not the write's own: the
+   * issue is judged by that language's read rules.
+   */
+  readonly language?: string;
 }
 
-/** The stored containers `issue` was found in, where it is about a dropped field. */
-export function droppedContextOf(
-  issue: object
-): Readonly<Record<string, unknown>> | undefined {
+const CONTEXTS = new WeakMap<object, DroppedContext>();
+
+/** Remember where `issue` was found. */
+export function rememberDroppedContext(
+  issue: object,
+  context: DroppedContext
+): void {
+  CONTEXTS.set(issue, context);
+}
+
+/** Where `issue` was found, where it is about a dropped field. */
+export function droppedContextOf(issue: object): DroppedContext | undefined {
   return CONTEXTS.get(issue);
 }

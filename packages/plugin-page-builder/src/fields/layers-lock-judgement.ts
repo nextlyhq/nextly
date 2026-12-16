@@ -42,7 +42,11 @@ import { asDocument } from "../component-store-source";
 import { storedFormsOnce } from "./added-undefined-ids";
 import { documentOf, type LayersLockUnjudged } from "./blocks-composition";
 import { isForest } from "./blocks-document";
-import { LAYERS_LOCK_CHANGED, pageLockMessage } from "./layers-lock-wording";
+import {
+  LAYERS_LOCK_CHANGED,
+  pageLockMessage,
+  unreadableDropLockMessage,
+} from "./layers-lock-wording";
 
 /**
  * Whether a field path names a top-level field. A stored value can be read
@@ -112,7 +116,9 @@ function layersLockIssuesFor(
  * inside a group or a repeater, and a translated field whose language store is
  * not ready. The write is kept, and `onUnjudged` is told so the server log says
  * which document went unprotected and why. Any other failure to read
- * propagates and fails the write, rather than passing a write unjudged.
+ * propagates and fails the write, rather than passing a write unjudged. A
+ * field dropped with its row or group whose stored value can't be read is
+ * refused instead, since the drop takes whatever it held.
  */
 export async function layersLockIssues(
   value: unknown,
@@ -131,7 +137,7 @@ export async function layersLockIssues(
   if (!judgesLayersLocks(args) || args.write === undefined) return [];
   // Dropped with its row or group: judged against what core read it held.
   if (args.dropped !== undefined) {
-    return droppedLockIssues(args, label, args.dropped, onUnjudged, migration);
+    return droppedLockIssues(args, label, args.dropped, migration);
   }
   if (!isTopLevel(args.path)) {
     onUnjudged?.({
@@ -181,25 +187,23 @@ export async function layersLockIssues(
 /**
  * A field dropped with its row or group, judged by the locks the stored
  * value held: a locked block dropped that way is refused, as one removed
- * from the field itself is. A stored value that can't be read is reported
- * unjudged, as a language store not ready is at the top.
+ * from the field itself is. A stored value that can't be read is refused
+ * too: what it held may be locked, and the drop would take it unchecked.
  */
 function droppedLockIssues(
   args: PluginFieldValidateArgs,
   label: string,
   dropped: NonNullable<PluginFieldValidateArgs["dropped"]>,
-  onUnjudged: ((found: LayersLockUnjudged) => void) | undefined,
   migration: MigrationSource | undefined
 ): PluginFieldIssue[] {
   if (!dropped.readable) {
-    if (args.write !== undefined) {
-      onUnjudged?.({
-        field: args.path,
-        ...documentOf(args.write),
-        reason: "language-not-ready",
-      });
-    }
-    return [];
+    return [
+      {
+        path: args.path,
+        code: LAYERS_LOCK_CHANGED,
+        message: `${label}: ${unreadableDropLockMessage()}`,
+      },
+    ];
   }
   const held = asDocument(dropped.stored);
   if (held === null) return [];

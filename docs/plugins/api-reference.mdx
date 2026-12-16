@@ -493,7 +493,11 @@ write removes from the entry (its field cleared, or the instance left out of its
 Rows and instances are paired as the write stores them, so one that moves is kept. Your `validate` is handed the empty value with `args.dropped`: `{ readable: true,
 stored }`, what the newest stored form held there, or `{ readable: false }` where it
 could not be read, which you should refuse rather than pass. Core reads the containers
-once for the whole write, on its own connection.
+on the write's own connection, inside its transaction where it has one: once for the
+write, or, where a container shared by every language holds a field kept per language,
+once for each site language, since removing its row takes that field's value in each.
+Your `validate` may then be called for the same path once for each language that held
+a value there, each with that language's `stored`.
 
 #### Judging a value against stored rows: `write.readStored`
 

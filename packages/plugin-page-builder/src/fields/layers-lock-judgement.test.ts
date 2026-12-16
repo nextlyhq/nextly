@@ -221,6 +221,31 @@ describe("layersLockIssues", () => {
     ).rejects.toThrow();
   });
 
+  it("refuses a field dropped with its row whose stored value can't be read, reading nothing", async () => {
+    // Core could not read what the dropped row held, as a language whose
+    // store is not ready: whether it held a locked block can't be told, so
+    // the drop is refused rather than kept unjudged.
+    const readStored = vi.fn();
+    const onUnjudged = vi.fn();
+    const issues = await layersLockIssues(
+      null,
+      argsFor(writeTo(readStored), {
+        path: "sections[0].content",
+        dropped: { readable: false },
+      }),
+      "Content",
+      onUnjudged
+    );
+    expect(issues).toEqual([
+      expect.objectContaining({
+        path: "sections[0].content",
+        code: LAYERS_LOCK_CHANGED,
+      }),
+    ]);
+    expect(readStored).not.toHaveBeenCalled();
+    expect(onUnjudged).not.toHaveBeenCalled();
+  });
+
   it("warns, and reads nothing, for a blocks field inside a group or a repeater", async () => {
     // Its stored value cannot be read, so its locks cannot be judged: the
     // write is kept and the server log is told, rather than it passing in

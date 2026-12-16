@@ -30,7 +30,7 @@ import { pageBuilder } from "../plugin";
 
 import { grant, person } from "./transfer-harness";
 
-const SLUG = "stories";
+const SLUG = "instance-drop-stories";
 const SINGLE = "landing";
 
 const page = (id: string) => ({

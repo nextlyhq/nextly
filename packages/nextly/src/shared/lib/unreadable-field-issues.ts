@@ -25,6 +25,7 @@
  */
 import {
   withRuleLanguage,
+  writeLanguagesFor,
   type RuleLanguage,
 } from "../../auth/access/rule-language";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
@@ -33,10 +34,11 @@ import {
   liveFieldGroupReadPass,
   type FieldGroupFieldsSource,
 } from "../../domains/field-groups/live-read-access";
+import { appLocalization } from "../../domains/i18n/configured-locales";
 import { resolveComponentFieldMap } from "../../domains/versions/tag-component-types";
 import { consoleLogger } from "../types";
 
-import { droppedContextOf } from "./dropped-issue-context";
+import { droppedContextOf, type DroppedContext } from "./dropped-issue-context";
 import { issueOrigin, type ValidationIssue } from "./entry-validation";
 import {
   applyFieldReadAccess,
@@ -188,22 +190,23 @@ export async function issuesTheReaderMaySee(
   // it was found in, laid over the document, not the row that now holds its
   // place (`dropped-issue-context`).
   const plain: ValidationIssue[] = [];
-  const dropped = new Map<
-    Readonly<Record<string, unknown>>,
-    ValidationIssue[]
-  >();
+  const dropped = new Map<DroppedContext, ValidationIssue[]>();
   for (const issue of issues) {
-    const stored = droppedContextOf(issue);
-    if (stored === undefined) plain.push(issue);
-    else dropped.set(stored, [...(dropped.get(stored) ?? []), issue]);
+    const context = droppedContextOf(issue);
+    if (context === undefined) plain.push(issue);
+    else dropped.set(context, [...(dropped.get(context) ?? []), issue]);
   }
   if (dropped.size === 0) return judgedIssues(issues, args);
   const told = plain.length === 0 ? [] : await judgedIssues(plain, args);
-  for (const [stored, found] of dropped) {
+  for (const [{ stored, language }, found] of dropped) {
     told.push(
       ...(await judgedIssues(found, {
         ...args,
         document: { ...args.document, ...stored },
+        // Found in another language's stored value: judged by its rules.
+        ...(language === undefined
+          ? {}
+          : { readLanguage: writeLanguagesFor(appLocalization(), language) }),
       }))
     );
   }

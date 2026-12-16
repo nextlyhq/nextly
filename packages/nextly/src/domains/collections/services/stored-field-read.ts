@@ -195,6 +195,9 @@ async function readStoredContainers(
         form: "draft",
         ...(locale === undefined ? {} : { locale }),
       },
+      // The one reader asking for a whole container in its language: a drop
+      // is judged on the text the language holds, read on the write's own
+      // connection, inside its transaction.
       { records, wholeInLanguage: true }
     );
     return read.values;
@@ -523,8 +526,10 @@ interface StoredRowsOptions {
   /**
    * Read a container shared by every language whole, as that language holds
    * it: its structure with the language's text laid over it
-   * (`assembleSharedStructure`). Otherwise a whole one is read as its
-   * structure alone.
+   * (`assembleSharedStructure`), each row's text by the row's own id.
+   * Otherwise a whole one is read as its structure alone, as it always was.
+   * Set by `readStoredContainers` alone, for the check of fields dropped with
+   * their container; every other reader leaves it unset.
    */
   wholeInLanguage?: boolean;
 }

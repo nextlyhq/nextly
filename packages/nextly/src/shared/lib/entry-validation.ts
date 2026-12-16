@@ -1680,8 +1680,9 @@ export async function validateEntryData(
 /**
  * What an update drops with the repeater rows and groups holding it, judged
  * by each field type that asked to judge its value being emptied: the stored
- * containers the write sends are read once, on its own connection, and each
- * dropped field is handed the empty value with what it held
+ * containers the write sends are read on its own connection, once, or once
+ * for each language `droppedLanguages` names, and each dropped field is
+ * handed the empty value with what it held
  * (`dropped-container-fields`). A field-group instance is judged at its own
  * write, which reads nothing of its host's.
  */
@@ -1698,17 +1699,23 @@ async function droppedFieldIssues(
   const names = watchedContainers(data, fields, components);
   if (names.length === 0) return;
   const found: ValidationIssue[] = [];
+  const written = writtenLanguage(entry);
   for (const language of droppedLanguages(entry, fields, names, components)) {
     const stored =
       entry.readStoredContainers === undefined
         ? "unreadable"
         : await entry.readStoredContainers(names, language);
+    const dropped = droppedFields(data, fields, stored, components);
+    // In another language only what the write removes is taken from it: a
+    // field left out of a kept row replaces the written language's alone.
+    const other = language !== written;
     found.push(
       ...(await validateDroppedFields(
-        droppedFields(data, fields, stored, components),
+        other ? dropped.filter(field => field.structural) : dropped,
         options,
         entry.payload ?? data,
-        stored === "unreadable" ? undefined : storedDocument(stored)
+        stored === "unreadable" ? undefined : storedDocument(stored),
+        other ? (language ?? entry.defaultLocale ?? undefined) : undefined
       ))
     );
   }
@@ -1772,10 +1779,21 @@ export async function validateDroppedFields(
    * issue about one is redacted against them, not against the row that now
    * holds its place (`dropped-issue-context`).
    */
-  stored?: Readonly<Record<string, unknown>>
+  stored?: Readonly<Record<string, unknown>>,
+  /**
+   * The language `stored` was read in, where it is not the write's own: an
+   * issue found there is judged by that language's read rules.
+   */
+  language?: string
 ): Promise<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
-  const write = { data, mode: options.mode };
+  // Handed the write's own payload where it has one, as every other
+  // validator is (`validateEntryData`): a dropped field in a field-group
+  // instance still sees its host's `status`.
+  const write = {
+    data: entryWriteOf(options)?.payload ?? data,
+    mode: options.mode,
+  };
   for (const { field, path, origin, dropped: held } of dropped) {
     const validate = getFieldType(field.type)?.validate;
     if (validate === undefined) continue;
@@ -1804,7 +1822,12 @@ export async function validateDroppedFields(
     }
   }
   if (stored !== undefined) {
-    for (const issue of issues) rememberDroppedContext(issue, stored);
+    for (const issue of issues) {
+      rememberDroppedContext(issue, {
+        stored,
+        ...(language === undefined ? {} : { language }),
+      });
+    }
   }
   return issues;
 }

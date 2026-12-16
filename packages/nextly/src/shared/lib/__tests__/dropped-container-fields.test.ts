@@ -161,6 +161,43 @@ describe("what a write drops, as its write pairs rows", () => {
     ).toEqual([]);
   });
 
+  it("copies what the write sends as storage keeps it, a function on a row left out", () => {
+    const sent = {
+      sections: [
+        {
+          id: "r2",
+          body: "null",
+          helper() {
+            return "built by a hook";
+          },
+        },
+      ],
+    };
+    expect(droppedFields(sent, fields, rows).map(d => d.path)).toEqual([
+      "sections[0].body",
+    ]);
+  });
+
+  it("gives each row sent back to one stored row, rows with an id first", () => {
+    // Two rows with no id, alike: the one sent back keeps one of them.
+    const twins = new Map([["sections", held([{ body: "x" }, { body: "x" }])]]);
+    expect(
+      droppedFields({ sections: [{ body: "x" }] }, fields, twins).map(
+        d => d.path
+      )
+    ).toEqual(["sections[1].body"]);
+    // A row with no id before one with an id, alike apart from it: the row
+    // the id names keeps its own, and the one with no id is dropped.
+    const mixed = new Map([
+      ["sections", held([{ body: "x" }, { id: "r9", body: "x" }])],
+    ]);
+    expect(
+      droppedFields({ sections: [{ id: "r9", body: "x" }] }, fields, mixed).map(
+        d => [d.path, d.origin]
+      )
+    ).toEqual([["sections[0].body", "sections[0].body"]]);
+  });
+
   it("hands a dropped leaf on as stored, text that reads as JSON included", () => {
     const dropped = droppedFields(
       { sections: [{ id: "r1", body: "one" }] },
