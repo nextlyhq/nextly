@@ -55,6 +55,7 @@ import {
   useChangeMyPreferences,
   useDrawnPreferences,
   noteAnswerDrawn,
+  useChangeAwaitingAnswer,
   useHasDrawnAnAnswer,
   useKeepLastListOf,
   useMyPreferences,
@@ -689,6 +690,119 @@ describe("a change made while the first read is on its way", () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
     return view;
   }
+
+  it("is awaited until its answer, or the read after its refusal, settles", async () => {
+    // Before any answer of the server's is drawn, what the page draws is
+    // the device's copy with the change on it. Content waits for the answer
+    // rather than deciding on that copy; the page says when one is coming.
+    api.get.mockReturnValueOnce(new Promise(() => {}));
+    const answered = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(answered.promise);
+    const view = renderHook(
+      () => ({
+        preferences: useMyPreferences(),
+        change: useChangeMyPreferences(),
+        awaiting: useChangeAwaitingAnswer(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    expect(view.result.current.awaiting).toBe(false);
+
+    act(() => {
+      view.result.current.change({ contentLastList: "collection:posts" });
+    });
+    expect(view.result.current.awaiting).toBe(true);
+
+    await act(async () => {
+      answered.resolve({
+        item: { ...SERVER, contentLastList: "collection:posts" },
+      });
+      await answered.promise;
+    });
+    await settle();
+    // Fails against never saying the change is answered: Content would
+    // wait for good.
+    expect(view.result.current.awaiting).toBe(false);
+
+    // The control: once an answer is drawn, a further change is not awaited,
+    // since what the page draws is already the server's.
+    api.patch.mockReturnValueOnce(new Promise(() => {}));
+    act(() => {
+      view.result.current.change({ editorPanel: "folded" });
+    });
+    expect(view.result.current.awaiting).toBe(false);
+  });
+
+  it("is awaited through the read after its refusal, and no longer once that read fails too", async () => {
+    api.get.mockReturnValueOnce(new Promise(() => {}));
+    const fresh = deferred<MyPreferences>();
+    api.get.mockReturnValueOnce(fresh.promise);
+    api.patch.mockRejectedValueOnce(new Error("refused"));
+    const view = renderHook(
+      () => ({
+        preferences: useMyPreferences(),
+        change: useChangeMyPreferences(),
+        awaiting: useChangeAwaitingAnswer(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      view.result.current.change({ contentLastList: "collection:posts" });
+    });
+    await settle();
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    // Refused, with the read that brings the person's preferences still on
+    // its way: still awaited. Fails against ending the wait at the refusal.
+    expect(view.result.current.awaiting).toBe(true);
+
+    await act(async () => {
+      fresh.reject(new Error("offline"));
+      await fresh.promise.catch(() => undefined);
+    });
+    await settle();
+    // Both failed: nothing is on its way, and Content opens its fallback.
+    expect(view.result.current.awaiting).toBe(false);
+  });
+
+  it("is not awaited once the session it was made in ends, by them or by whoever signs in next", async () => {
+    // The change's answer never comes: a session ending with it on its way
+    // must not leave the next person's Content waiting on it for good.
+    api.get.mockReturnValue(new Promise(() => {}));
+    api.patch.mockReturnValue(new Promise(() => {}));
+    const view = renderHook(
+      () => ({
+        change: useChangeMyPreferences(),
+        awaiting: useChangeAwaitingAnswer(),
+        preferences: useMyPreferences(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    act(() => {
+      view.result.current.change({ contentLastList: "collection:posts" });
+    });
+    expect(view.result.current.awaiting).toBe(true);
+
+    // Signed out, the change still on its way. Fails against counting the
+    // change for the page rather than for the session it was made in.
+    act(() => {
+      forgetPerson();
+    });
+    expect(view.result.current.awaiting).toBe(false);
+    act(() => {
+      confirmLabels(labelsFor("user-b"));
+    });
+    expect(view.result.current.awaiting).toBe(false);
+
+    // The control: a change the next person makes is awaited for them.
+    act(() => {
+      view.result.current.change({ editorPanel: "folded" });
+    });
+    expect(view.result.current.awaiting).toBe(true);
+  });
 
   it("is not drawn away when that read answers after it", async () => {
     const device: MyPreferences = {

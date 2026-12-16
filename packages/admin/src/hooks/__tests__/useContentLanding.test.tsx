@@ -13,6 +13,7 @@ import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 
 const state = vi.hoisted(() => ({
   answered: true,
+  changeAwaitingAnswer: false,
   preferences: {
     isPending: false,
     isError: false,
@@ -84,6 +85,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
 vi.mock("@admin/hooks/queries/useMyPreferences", () => ({
   useMyPreferences: () => state.preferences,
   useHasDrawnAnAnswer: () => state.answered,
+  useChangeAwaitingAnswer: () => state.changeAwaitingAnswer,
 }));
 vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
   // The panel's rule, as it reads for these Singles: a Homepage opens in the
@@ -120,6 +122,7 @@ function landing(options?: Parameters<typeof useContentLanding>[0]) {
 
 beforeEach(() => {
   state.answered = true;
+  state.changeAwaitingAnswer = false;
   state.preferences = {
     isPending: false,
     isError: false,
@@ -187,6 +190,33 @@ describe("where a click on Content lands, as the page has it", () => {
       isPending: false,
       isError: true,
     };
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
+  it("waits while a change made before the server's first answer is on its way", () => {
+    // A change made before the first read answered lets that read go, so the
+    // read reports a failure while the change, drawn on the device's copy, is
+    // sent. Its answer brings the person's preferences: settled now, Content
+    // would open the first item rather than their kept list.
+    state.answered = false;
+    state.changeAwaitingAnswer = true;
+    state.preferences = {
+      isPending: false,
+      isError: true,
+      isSuccess: false,
+      data: {
+        contentFolds: ["blog"],
+        contentLastList: "collection:posts",
+        editorPanel: "open",
+      },
+    };
+    expect(landing()).toEqual({ status: "pending" });
+    // The control: once nothing is on its way and no answer came (the change
+    // and the read after it both failed), it opens the first item.
+    state.changeAwaitingAnswer = false;
     expect(landing()).toEqual({
       status: "settled",
       landing: { kind: "open", href: "/admin/collections/pages" },

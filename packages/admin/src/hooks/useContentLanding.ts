@@ -11,7 +11,8 @@
  * for the person last confirmed here, which after another person signed in
  * with no sign-out between is theirs; and a change drawn before the answer
  * builds on that copy. Neither is trusted to say where this person goes: the
- * landing falls back to the first item instead.
+ * landing waits while such a change is on its way, since its answer brings
+ * the person's preferences, and falls back to the first item when none came.
  *
  * Content's own address passes on the Single a person is leaving by its back
  * link (`leaving`), which is never where they land.
@@ -25,6 +26,7 @@ import {
 } from "@admin/context/providers/BrandingProvider";
 import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
 import {
+  useChangeAwaitingAnswer,
   useHasDrawnAnAnswer,
   useMyPreferences,
 } from "@admin/hooks/queries/useMyPreferences";
@@ -77,6 +79,7 @@ export function useContentLanding({
   const addressOf = useDocumentAddress();
   const preferences = useMyPreferences();
   const answerDrawn = useHasDrawnAnAnswer();
+  const changeAwaitingAnswer = useChangeAwaitingAnswer();
   // Where a Single opens and a plugin's menu items both come from the admin's
   // metadata: settled without it, a builder Single would land on its form.
   const metadata = useBrandingStatus();
@@ -130,6 +133,11 @@ export function useContentLanding({
     !content.hasAnswer ||
     (groups.isPending && !groups.isError) ||
     (preferences.isPending && !preferences.isError) ||
+    // A change made before the first read answered lets that read go, which
+    // reads as a failure; the change's answer, or the read after its refusal,
+    // brings the person's preferences, so it is waited for. Once neither
+    // brought one, Content opens the first item.
+    changeAwaitingAnswer ||
     (waiting.isPending && !waiting.isError) ||
     // A refused metadata read ends its wait, as a failed read does above.
     metadata.isPending;

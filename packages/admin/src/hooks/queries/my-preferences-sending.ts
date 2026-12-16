@@ -54,15 +54,16 @@ function inOrder<T>(
 
 /**
  * Send `change`, already drawn as change number `mine` in device-memory
- * session `session`, and draw the answer if it answers the latest.
+ * session `session`, and draw the answer if it answers the latest. Settles
+ * once the change is answered, or refused and the read after it is done.
  */
 export function sendDrawnChange(
   queryClient: QueryClient,
   change: MyPreferencesChange,
   mine: number,
   session: number
-): void {
-  inOrder(queryClient, () =>
+): Promise<void> {
+  return inOrder(queryClient, () =>
     // Waiting its turn, the change may outlive the person who made it: sent
     // after they signed out, it would change whoever signed in next.
     stillTheirs(session)
@@ -84,7 +85,7 @@ export function sendDrawnChange(
       // rest are the server's, not defaults or the device's copy.
       if (hasDrawnAnAnswer(queryClient) || mine !== latestChange()) return;
       if (!stillTheirs(session)) return;
-      protectedApi
+      return protectedApi
         .get<MyPreferences>(MY_PREFERENCES_PATH)
         .then(fresh => {
           if (mine !== latestChange() || !stillTheirs(session)) return;
