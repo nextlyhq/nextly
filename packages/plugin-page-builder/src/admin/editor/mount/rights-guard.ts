@@ -193,7 +193,7 @@ export function useActiveRightsGuard(
  * `undefined` where they may make every kind of change it makes: a whole
  * document put in the page's place (a recovery point), read as an edit is.
  */
-export function refusalForDocument(
+function refusalForDocument(
   page: BlockDocument,
   next: BlockDocument,
   allowed: EditorAllowedEdits,
