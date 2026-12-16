@@ -31,6 +31,9 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { layoutRowId } from "../../../schemas/widget-layout";
+import { layoutInternals } from "../../../services/widgets/__tests__/layout-rows";
+import { WidgetLayoutService } from "../../../services/widgets/widget-layout-service";
 import { ReleasesRepository } from "../../releases/releases-repository";
 import { refreshContentSources } from "../content-sources";
 import { setDefaultLayoutPlan } from "../default-layout";
@@ -38,15 +41,15 @@ import { listWidgets } from "../registry";
 
 /**
  * The agreed default after the setup card, in grid order, each at its agreed size, `w` by
- * `h` in grid units, every one half the row: Needs attention, Upcoming releases, Continue,
- * Content, then Team activity (beside the form-builder plugin's card, where the plugin is installed). Team and
- * Create are not on the default, even for a person they are offered to.
+ * `h` in grid units, every one half the row: Needs attention, Upcoming releases, Continue, then
+ * Team activity (beside the form-builder plugin's card, where the plugin is installed). Team and
+ * Create are not on the default, even for a person they are offered to, and no card lists the
+ * collections and Singles: the Content menu does.
  */
 const AGREED = [
   ["core/needs-attention", "6x4"],
   ["core/upcoming-releases", "6x4"],
   ["core/continue", "6x4"],
-  ["core/content-table", "6x4"],
   ["core/team-activity", "6x4"],
 ] as const;
 /** The form-builder plugin's card, which core's default names as optional. */
@@ -208,7 +211,7 @@ describe.each(getConfiguredTestDialects())(
     it("hands the site's defaultLayout to a person following the default, and leaves a saved layout as it was saved", async () => {
       current = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
-        // A collection the administrator may read, so Content has one to list.
+        // A collection the administrator may read, so Continue has one to draw.
         collections: [
           defineCollection({
             slug: "dd_posts",
@@ -220,10 +223,7 @@ describe.each(getConfiguredTestDialects())(
       await refreshContentSources();
       // The default a site's `admin.dashboard.defaultLayout` asks for, as startup sets it.
       setDefaultLayoutPlan({
-        cards: [
-          { widget: "core/content-table" },
-          { widget: "core/team", w: 6 },
-        ],
+        cards: [{ widget: "core/continue" }, { widget: "core/team", w: 6 }],
       });
 
       const following = await layoutOf(admin);
@@ -231,7 +231,7 @@ describe.each(getConfiguredTestDialects())(
       // A card the plan sizes by width alone takes its widget's own default
       // height: Team's is 5 rows, so it lists people.
       expect(sized(following.placements)).toEqual([
-        ["core/content-table", "12x4"],
+        ["core/continue", "6x5"],
         ["core/team", "6x5"],
       ]);
 
@@ -253,7 +253,7 @@ describe.each(getConfiguredTestDialects())(
 
       // The site's default changes; the saved dashboard does not.
       setDefaultLayoutPlan({
-        cards: [{ widget: "core/team" }, { widget: "core/content-table" }],
+        cards: [{ widget: "core/team" }, { widget: "core/continue" }],
       });
       const saved = await layoutOf(admin);
       expect(saved.source).toBe("own");
@@ -263,14 +263,14 @@ describe.each(getConfiguredTestDialects())(
       // What a reset would return to is the new default, Team at its own size.
       expect(sized(saved.defaultPlacements)).toEqual([
         ["core/team", "6x5"],
-        ["core/content-table", "12x4"],
+        ["core/continue", "6x5"],
       ]);
     });
 
     it("has no core/content card: it is not registered, and a saved layout naming it is refused", async () => {
       current = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
-        // A collection the administrator may read, so the Content table is theirs to place.
+        // A collection the administrator may read, so Continue is theirs to place.
         collections: [
           defineCollection({
             slug: "dd_posts",
@@ -283,8 +283,8 @@ describe.each(getConfiguredTestDialects())(
 
       const ids = listWidgets().map(widget => widget.id);
       expect(ids).not.toContain("core/content");
-      // The control: the registry is populated, the table among it.
-      expect(ids).toContain("core/content-table");
+      // The control: the registry is populated, Continue among it.
+      expect(ids).toContain("core/continue");
 
       const read = await layoutOf(admin);
       expect(read.placements.map(p => p.widgetId)).not.toContain(
@@ -306,14 +306,103 @@ describe.each(getConfiguredTestDialects())(
           })
         );
       };
-      // Refused as any widget nobody can place is, with no conversion to the table.
+      // Refused as any widget nobody can place is, with no conversion to another card.
       const refused = await write("core/content");
       expect(refused.status).toBe(400);
       expect(await refused.text()).toContain("core/content");
       expect((await layoutOf(admin)).source).toBe("default");
-      // The control: the same write naming the table is accepted.
-      const accepted = await write("core/content-table");
+      // The control: the same write naming a card core has is accepted.
+      const accepted = await write("core/continue");
       expect(accepted.status).toBe(200);
+    });
+
+    it("has no Content card: a saved dashboard holding it is drawn without it and left as stored, and a write naming it is refused", async () => {
+      current = await createTestNextly({
+        ...(dialect === "sqlite" ? {} : { dialect }),
+        // A collection the administrator may read, so Continue and Team activity are theirs.
+        collections: [
+          defineCollection({
+            slug: "dd_posts",
+            fields: [text({ name: "title" })],
+          }),
+        ],
+      });
+      const admin = await account(current, "admin@example.com");
+      await refreshContentSources();
+
+      // Not registered, so the add panel cannot offer it. The control: Continue is.
+      const ids = listWidgets().map(widget => widget.id);
+      expect(ids).not.toContain("core/content-table");
+      expect(ids).toContain("core/continue");
+
+      // A dashboard saved while the card existed, the card between two others, each its own size.
+      const silent = { debug() {}, info() {}, warn() {}, error() {} };
+      const layouts = new WidgetLayoutService(current.adapter, silent);
+      await layouts.saveLayout(
+        "user",
+        admin,
+        [
+          { id: "mine-continue", widgetId: "core/continue", w: 8, h: 5 },
+          { id: "mine-content", widgetId: "core/content-table", w: 6, h: 4 },
+          { id: "mine-activity", widgetId: "core/team-activity", w: 4, h: 6 },
+        ].map(card => ({ ...card, removed: false })),
+        0
+      );
+      const internals = layoutInternals(layouts);
+      const { eq } = await import("drizzle-orm");
+      const storedRow = async () =>
+        (
+          await internals.db
+            .select({
+              layout: internals.table.layout,
+              version: internals.table.version,
+            })
+            .from(internals.table)
+            .where(eq(internals.table.id as never, layoutRowId("user", admin)))
+        )[0];
+      const before = await storedRow();
+      // The control: the stored row holds the card, so its absence below is the read's doing.
+      expect(JSON.stringify(before?.layout)).toContain("core/content-table");
+
+      // Drawn without the card; the cards around it keep their order, ids and sizes.
+      const read = await layoutOf(admin);
+      expect(read.source).toBe("own");
+      expect(
+        read.placements.map(p => [p.id, p.widgetId, `${p.w}x${p.h}`])
+      ).toEqual([
+        ["mine-continue", "core/continue", "8x5"],
+        ["mine-activity", "core/team-activity", "4x6"],
+      ]);
+      // Reading it rewrote nothing: the row, the card included, is as it was stored.
+      expect(await storedRow()).toEqual(before);
+
+      // A write naming the card is refused, and leaves the row as it was.
+      signedInAs(admin);
+      const refused = await putWidgetLayout(
+        new Request("http://localhost/api/dashboard/layout", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            placements: [
+              {
+                id: "again",
+                widgetId: "core/content-table",
+                w: 6,
+                h: 4,
+                removed: false,
+              },
+            ],
+            version: read.version,
+            scope: read.scope,
+          }),
+        })
+      );
+      expect(refused.status).toBe(400);
+      // Told what replaced it, not only that nobody may place the id.
+      expect(await refused.text()).toContain(
+        `\\"core/content-table\\" is a retired card: every collection and Single is listed in the Content menu.`
+      );
+      expect(await storedRow()).toEqual(before);
     });
 
     it("gives a super-admin who may read only internal collections Needs attention alone", async () => {
