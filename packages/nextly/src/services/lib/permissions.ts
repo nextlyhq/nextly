@@ -1071,6 +1071,46 @@ async function grantsOf(
 }
 
 /**
+ * Every permission that exists, as {@link listEffectiveGrants} lists a person's: each slug once,
+ * sorted by slug. What a super-admin holds, whatever rows the super-admin role has: the role made
+ * by code on an empty install holds none, and a later start adds only permissions that are new.
+ * Throws on a failed read, as the grants read does.
+ *
+ * @param executor - Optional transaction-bound executor; see `hasPermission`.
+ */
+export async function listEveryGrant(
+  executor?: unknown
+): Promise<GrantedPermission[]> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { permissions } = getTablesLazy() as any;
+    const rows = await rbacQuery(executor)
+      .select({
+        slug: permissions.slug,
+        action: permissions.action,
+        resource: permissions.resource,
+      })
+      .from(permissions);
+    const bySlug = new Map<string, GrantedPermission>();
+    for (const { slug, action, resource } of rows) {
+      if (
+        typeof slug === "string" &&
+        typeof action === "string" &&
+        typeof resource === "string" &&
+        !bySlug.has(slug)
+      ) {
+        bySlug.set(slug, { slug, action, resource });
+      }
+    }
+    return [...bySlug.values()].sort((a, b) =>
+      a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0
+    );
+  } catch (cause) {
+    throw unreadable(cause, { reason: "permissions-unreadable" });
+  }
+}
+
+/**
  * How many times the RBAC rows behind every cache here have been invalidated.
  *
  * A DERIVED cache cannot be found from this module. An API key's grants are
