@@ -1,7 +1,7 @@
 /**
  * A change tells its translators exactly when readers are served it, on every dialect, as the read
- * path itself decides: a draft a due release reveals is served, and a published document a due
- * release withdraws is not.
+ * path itself decides: a draft a due release reveals is served, and neither a published document
+ * a due release withdraws nor a language the site has removed is.
  * Where that question cannot be answered, the change still commits as written, nobody is told,
  * and the failure is logged.
  *
@@ -26,12 +26,16 @@ import {
 } from "../../../../plugins/test-nextly";
 import type { CollectionsHandler } from "../../../../services/collections-handler";
 import type { CollectionRegistryService } from "../../../collections/services/collection-registry-service";
+import type { LanguageRegistry } from "../../language-registry";
 import type { NoticesService } from "../../../notices/notices-service";
 import { seedPlainAuthor } from "../../../releases/__tests__/helpers/live-author";
 import { scheduleAsItStands } from "../../../releases/__tests__/helpers/release-writes";
 import { ReleasesRepository } from "../../../releases/releases-repository";
 import { person } from "../../../workflows/__tests__/helpers/step-harness";
-import { settledForTests } from "../out-of-date-notices";
+import {
+  settledForTests,
+  settlementsRunningForTests,
+} from "../out-of-date-notices";
 
 // Kept per language, as every installation keeps translatable fields.
 perLanguageStorageSuite();
@@ -82,6 +86,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
       locales: [
         { code: "en", label: "English" },
         { code: "ur", label: "Urdu" },
+        { code: "fr", label: "French" },
       ],
       defaultLocale: "en",
     },
@@ -266,6 +271,55 @@ describe.each(getConfiguredTestDialects())(
 
       // Read as she left it: the change is one no reader is served.
       expect(await storedStatusOf(id)).toBe("published");
+      expect((await onlyItemOf("tara")).readAt).not.toBeNull();
+    });
+
+    it("tells nobody of a change in a language the site removed before the change settled", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "finn", EDITS);
+      const id = await written("posts", "published");
+      await save("posts", id, "fr", { body: "Nous" }, "finn");
+      const french = await handler().getEntry({
+        collectionName: "posts",
+        entryId: id,
+        locale: "fr",
+        overrideAccess: true,
+      });
+      // Tara's Urdu body is copied from the French.
+      await save(
+        "posts",
+        id,
+        "ur",
+        {
+          body: "Nous",
+          _provenance: {
+            body: {
+              origin: "copy",
+              sourceLocale: "fr",
+              sourceRevision: (french.data as Record<string, unknown>)._rev,
+            },
+          },
+        },
+        "tara"
+      );
+      await save("posts", id, "fr", { body: "Nous faisons" }, "finn");
+      const told = await onlyItemOf("tara");
+      await notices().markRead({ userId: "tara", ids: [told.id] });
+
+      // French removed from the site once the next change has committed, before it settles.
+      const registry = container.get<LanguageRegistry>("languageRegistry");
+      const languages = registry.current.bind(registry);
+      vi.spyOn(registry, "current").mockImplementation(() => {
+        const now = languages();
+        return now !== undefined && settlementsRunningForTests() > 0
+          ? { ...now, locales: now.locales.filter(l => l.code !== "fr") }
+          : now;
+      });
+      await save("posts", id, "fr", { body: "Nous faisons mieux" }, "finn");
+      await settledForTests();
+
+      // Read as she left it: no reader can ask for the French any more.
       expect((await onlyItemOf("tara")).readAt).not.toBeNull();
     });
 

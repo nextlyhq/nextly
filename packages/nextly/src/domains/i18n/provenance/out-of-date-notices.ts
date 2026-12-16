@@ -39,11 +39,7 @@ import { noticesReadyFor } from "../../../services/lib/notices-ready";
 import { afterCommit } from "../../../shared/lib/run-adapter-transaction";
 import { API_KEYS_TABLE } from "../../auth/api-key-expiry-notice";
 import type { NoticesService } from "../../notices/notices-service";
-import type { ReleaseDecisions } from "../../releases/release-scope";
-import {
-  releaseVisibilityFor,
-  type ReleaseVisibility,
-} from "../../releases/release-visibility";
+import { releaseVisibilityFor } from "../../releases/release-visibility";
 import { readPartIsLive } from "../../versions/part-liveness";
 import { appLocalization } from "../configured-locales";
 import {
@@ -59,6 +55,7 @@ import {
   translationSubjectOf,
 } from "../translation-out-of-date-notice";
 
+import { decidedOnce } from "./decided-once";
 import { outOfDateRecordsOf, type OutOfDateRecord } from "./field-status";
 import type { SourceDocument } from "./source-text";
 
@@ -460,7 +457,7 @@ async function translationOverviewOf(
  * Which of `locales` of the document readers are served now, asked of the read path's own rule
  * (`readPartIsLive`): its main row's state, what a due release reveals or withdraws, and, where
  * each language keeps its own state, that language's. A document whose collection or Single is
- * gone is served in no language.
+ * gone is served in no language, and so is a language the site no longer has.
  *
  * The due releases are asked once for the document, not once per language: every language is
  * judged by the same decisions at the same instant.
@@ -474,8 +471,11 @@ async function languagesServed(
   if (entity === null) return [];
   const now = new Date();
   const visibility = decidedOnce(releaseVisibilityFor(adapter));
+  const site = new Set(siteLanguages());
   const served: string[] = [];
   for (const locale of locales) {
+    // Readers can ask only for the site's languages: one it removed is served to nobody.
+    if (!site.has(locale)) continue;
     const live = await readPartIsLive({
       adapter,
       scopeKind: document.scopeKind,
@@ -489,17 +489,6 @@ async function languagesServed(
     if (live) served.push(locale);
   }
   return served;
-}
-
-/**
- * `visibility`, asking its due releases only the first time: the later asks, of the same scope at
- * the same instant, take that answer.
- */
-function decidedOnce(visibility: ReleaseVisibility): ReleaseVisibility {
-  let decided: Promise<ReleaseDecisions> | undefined;
-  return {
-    decisions: query => (decided ??= visibility.decisions(query)),
-  };
 }
 
 /** The codes of the languages the site has now. */
