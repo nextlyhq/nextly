@@ -227,7 +227,12 @@ export function sendsTranslatedJudged(
   );
 }
 
-/** The containers {@link watchedContainers} names, as fields. */
+/**
+ * The containers {@link watchedContainers} names, as fields. One sent as
+ * `undefined` is not among them: the write leaves its column as stored, so
+ * nothing in it is dropped. Inside a container written whole, a field sent
+ * as `undefined` is still left out of what is stored, and judged so.
+ */
 function watchedFields(
   data: Values,
   fields: readonly ContainedField[],
@@ -237,6 +242,7 @@ function watchedFields(
     field =>
       isContainer(field) &&
       holdsJudged(field, components) &&
+      data[field.name!] !== undefined &&
       Object.hasOwn(data, field.name!)
   );
 }

@@ -52,6 +52,8 @@ describe("the containers a write is judged against", () => {
       watchedContainers({ sections: [], plain: [], title: "t" }, fields)
     ).toEqual(["sections"]);
     expect(watchedContainers({ title: "t" }, fields)).toEqual([]);
+    // Sent as undefined, a container is not written, so nothing is dropped.
+    expect(watchedContainers({ sections: undefined }, fields)).toEqual([]);
   });
 });
 

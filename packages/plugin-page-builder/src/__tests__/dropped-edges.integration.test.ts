@@ -385,6 +385,22 @@ describe.each(getConfiguredTestDialects())(
       expect(said).not.toContain("German plan");
     });
 
+    it("leaves a container sent as undefined, which the write doesn't store, unjudged", async () => {
+      const t = await boot();
+      // Every switch, so only a drop of the stored locked block could refuse.
+      const every = await writer(
+        t,
+        ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[])
+      );
+      const id = await made(t, { plain: [{ body: locked("Kept plan") }] });
+      expect(
+        await save(t, every, id, { title: "Renamed", plain: undefined })
+      ).toBe("saved");
+      const after = await read(t, id);
+      expect(after.title).toBe("Renamed");
+      expect(JSON.stringify(after.plain)).toContain("Kept plan");
+    });
+
     it("refuses dropping one of two rows an authored id names alike", async () => {
       const t = await boot();
       const every = await writer(
