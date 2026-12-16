@@ -146,6 +146,53 @@ describeEachDialect(
       });
     });
 
+    it("keeps a value stored before translation as the default language's", async () => {
+      // Untranslated first: the field inside the group with no name is stored on the row, as a
+      // site upgraded from before this fix holds it.
+      const created = await handler().createCollection({
+        name: "posts",
+        label: "Post",
+        localized: false,
+        fields: [FIELDS[0]],
+      });
+      expect(created.success, JSON.stringify(created)).toBe(true);
+      await dispatchCollections(
+        {} as unknown as Parameters<typeof dispatchCollections>[0],
+        "applySchemaChanges",
+        { collectionName: "posts" },
+        { fields: FIELDS, confirmed: true, schemaVersion: 1 }
+      );
+      const entries = handler().getEntryService();
+      const stored = await entries.createEntry(
+        { collectionName: "posts", overrideAccess: true },
+        { heading: "Hello", subtitle: "Kept" }
+      );
+      expect(stored.success, JSON.stringify(stored)).toBe(true);
+      const id = String((stored.data as { id: unknown }).id);
+
+      // Translation turned on: the value on the row must become the default language's.
+      await dispatchCollections(
+        {} as unknown as Parameters<typeof dispatchCollections>[0],
+        "applySchemaChanges",
+        { collectionName: "posts" },
+        { fields: FIELDS, confirmed: true, schemaVersion: 2, localized: true }
+      );
+      expect((await read(id, "en")).subtitle).toBe("Kept");
+
+      const spanish = await entries.updateEntry(
+        {
+          collectionName: "posts",
+          entryId: id,
+          overrideAccess: true,
+          locale: "es",
+        },
+        { heading: "Hola", subtitle: "En español", _overwrite: true }
+      );
+      expect(spanish.success, JSON.stringify(spanish)).toBe(true);
+      expect((await read(id, "en")).subtitle).toBe("Kept");
+      expect((await read(id, "es")).subtitle).toBe("En español");
+    });
+
     it("keeps one value per language in a field group", async () => {
       await dispatchComponents(
         "createComponent",

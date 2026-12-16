@@ -1478,7 +1478,9 @@ export async function localizedColumnsOnMain(
       c => [c.name, c.nullable !== false] as const
     )
   );
-  return localized
+  // The fields a row holds: a group with no name has no column of its own, and the fields it
+  // lays out are the row's, so they are read in its place.
+  return fieldsStoredOnRow(localized)
     .map(f => toColumn(f.name))
     .filter(column => present.has(column))
     .map(name => ({ name, nullable: present.get(name) === true }));

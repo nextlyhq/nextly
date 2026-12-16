@@ -562,8 +562,12 @@ function buildDrizzleColumnRecord(
   const out: Record<string, any> = {};
 
   // Localized fields live in the companion `_locales` table; omit them from the main table.
+  // Read off the fields a row holds (`fieldsStoredOnRow`), as the row's columns below are: a
+  // field inside a group with no name is on the row too, so a translated one is companion-owned
+  // as well — naming it here would put a column on this table that the migration moved to the
+  // companion, and every read of the table would fail on it.
   const localizedNames = options.localized
-    ? new Set(resolveLocalizedFieldNames(fields, true))
+    ? new Set(resolveLocalizedFieldNames(fieldsStoredOnRow(fields), true))
     : new Set<string>();
 
   // System columns first (id, created_at, updated_at; conditionally title,
