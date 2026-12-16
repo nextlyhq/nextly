@@ -44,6 +44,7 @@ const DEFAULTS: MyPreferences = {
   contentFolds: [],
   contentLastList: null,
   editorPanel: "open",
+  mediaView: "grid",
 };
 
 /** The device storage key a page's fold is kept under. */
