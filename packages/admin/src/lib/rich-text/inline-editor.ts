@@ -918,7 +918,7 @@ async function build(): Promise<InlineRichTextEditor> {
     if (drawn === UNSET) return null;
     // Lexical's own answer for runs that differ.
     if (drawn === "") return "mixed";
-    // Its value alone: a stored `!important` ranks it among declarations and is
+    // Its value alone: a stored priority ranks it among declarations and is
     // no part of the colour a toolbar compares and shows.
     return styleValueAs(forms?.store, property, drawn).replace(
       /\s*!\s*important$/i,
