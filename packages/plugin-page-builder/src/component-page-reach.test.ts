@@ -8,7 +8,7 @@
  * missing the pages that fall back to the site's default Layout, and
  * reporting a bounded read as the whole answer.
  */
-import { MAX_COMPOSED_DEPTH, REGION_AREAS } from "@nextlyhq/blocks-engine";
+import { MAX_COMPOSED_DEPTH } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -26,9 +26,6 @@ type Placements = Record<string, Record<string, (string | null)[]>>;
 function sources(args: {
   placements?: Placements;
   incomplete?: readonly string[];
-  layouts?: { id: string; components: string[] }[];
-  layoutsComplete?: boolean;
-  defaultLayout?: string | null;
   /** The site's own default for each part. */
   siteParts?: Record<string, unknown>;
   /** Components published now; every component when absent. */
@@ -40,7 +37,7 @@ function sources(args: {
   return {
     asked,
     componentsCollection: "components",
-    notPages: new Set(["patterns", "layouts"]),
+    notPages: new Set(["patterns"]),
     pagesCollection: "pages",
     documentsUsingEach: async ids => {
       asked.push([...ids]);
@@ -56,17 +53,6 @@ function sources(args: {
       }
       return out;
     },
-    publishedLayouts: async () => ({
-      // A set's components fill its header, then its footer.
-      layouts: (args.layouts ?? []).map(layout => ({
-        ...layout,
-        regions: layout.components
-          .slice(0, REGION_AREAS.length)
-          .map((componentId, at) => ({ area: REGION_AREAS[at]!, componentId })),
-      })),
-      complete: args.layoutsComplete ?? true,
-    }),
-    defaultLayout: async () => args.defaultLayout ?? null,
     siteParts: async () => args.siteParts ?? {},
     publishedComponents: async ids =>
       new Set(
@@ -75,13 +61,12 @@ function sources(args: {
           : ids.filter(id => args.publishedComponents?.includes(id))
       ),
     // Narrowed as the real source narrows: every page when a default draws
-    // one of the components, else the pages naming one of the Layouts, or
-    // naming one of the components for a part.
-    pagesChoosing: async (layoutIds, includeDefault, components) => ({
+    // one of the components, else the pages naming one of the components
+    // for a part.
+    pagesChoosing: async (includeDefault, components) => ({
       pages: (args.pages ?? []).filter(
         page =>
           includeDefault ||
-          (page.layout !== null && layoutIds.includes(page.layout)) ||
           (page.header != null && components.includes(page.header)) ||
           (page.footer != null && components.includes(page.footer))
       ),
@@ -129,78 +114,23 @@ describe("the pages a change reaches", () => {
     ).resolves.toEqual({ documents: 0, complete: true });
   });
 
-  it("include the pages a published Layout naming it wraps", async () => {
-    await expect(
-      componentPageReach(
-        "header",
-        sources({
-          layouts: [
-            { id: "marketing", components: ["header"] },
-            { id: "docs", components: ["other"] },
-          ],
-          defaultLayout: "docs",
-          pages: [
-            { id: "p1", layout: "marketing", noHeaderFooter: null },
-            { id: "p2", layout: "docs", noHeaderFooter: null },
-            // The switch wins over the Layout it names.
-            { id: "p3", layout: "marketing", noHeaderFooter: true },
-          ],
-        })
-      )
-    ).resolves.toEqual({ documents: 1, complete: true });
-  });
-
-  it("include the pages falling back to the default Layout, when the default names it", async () => {
-    await expect(
-      componentPageReach(
-        "header",
-        sources({
-          layouts: [{ id: "main", components: ["header"] }],
-          defaultLayout: "main",
-          pages: [
-            { id: "p1", layout: null, noHeaderFooter: null },
-            // Names a Layout that is not published, so it gets the default.
-            { id: "p2", layout: "draft-only", noHeaderFooter: false },
-            { id: "p3", layout: null, noHeaderFooter: true },
-          ],
-        })
-      )
-    ).resolves.toEqual({ documents: 2, complete: true });
-  });
-
-  it("include the pages of a Layout naming a component that places it", async () => {
-    await expect(
-      componentPageReach(
-        "logo",
-        sources({
-          placements: { logo: { components: ["header"] } },
-          layouts: [{ id: "main", components: ["header"] }],
-          defaultLayout: "main",
-          pages: [{ id: "p1", layout: null, noHeaderFooter: null }],
-        })
-      )
-    ).resolves.toEqual({ documents: 1, complete: true });
-  });
-
   it("count a page reached two ways once", async () => {
     await expect(
       componentPageReach(
         "header",
         sources({
           placements: { header: { pages: ["p1"] } },
-          layouts: [{ id: "main", components: ["header"] }],
-          defaultLayout: "main",
-          pages: [{ id: "p1", layout: null, noHeaderFooter: null }],
+          siteParts: { defaultHeader: "header" },
+          pages: [{ id: "p1" }],
         })
       )
     ).resolves.toEqual({ documents: 1, complete: true });
   });
 
-  it("read no page when no Layout names it", async () => {
+  it("count no page when neither a page nor the site draws it", async () => {
     const found = sources({
-      layouts: [{ id: "main", components: ["other"] }],
-      pages: [{ id: "p1", layout: null, noHeaderFooter: null }],
-      defaultLayout: "main",
+      siteParts: { defaultHeader: "other" },
+      pages: [{ id: "p1" }],
     });
     await expect(componentPageReach("hero", found)).resolves.toEqual({
       documents: 0,
@@ -211,9 +141,8 @@ describe("the pages a change reaches", () => {
   it("are a floor when any read stopped short", async () => {
     for (const partial of [
       { incomplete: ["hero"] },
-      { layoutsComplete: false },
       {
-        layouts: [{ id: "main", components: ["hero"] }],
+        siteParts: { defaultHeader: "hero" },
         pagesComplete: false,
       },
     ]) {
@@ -242,32 +171,6 @@ describe("the pages a change reaches", () => {
     await expect(
       componentPageReach("c0", sources({ placements }))
     ).resolves.toEqual({ documents: MAX_COMPOSED_DEPTH, complete: true });
-  });
-
-  it("count a Layout's pages only where it names a component holding it within the cap", async () => {
-    const placements: Placements = {};
-    for (let i = 0; i <= MAX_COMPOSED_DEPTH + 1; i += 1) {
-      placements[`c${i}`] = { components: [`c${i + 1}`] };
-    }
-    const reach = (named: string) =>
-      componentPageReach(
-        "c0",
-        sources({
-          placements,
-          layouts: [{ id: "main", components: [named] }],
-          defaultLayout: "main",
-          pages: [{ id: "p1", layout: null, noHeaderFooter: null }],
-        })
-      );
-    // A Layout draws its component at depth 0, so c(cap - 1) still draws c0.
-    await expect(reach(`c${MAX_COMPOSED_DEPTH - 1}`)).resolves.toEqual({
-      documents: 1,
-      complete: true,
-    });
-    await expect(reach(`c${MAX_COMPOSED_DEPTH}`)).resolves.toEqual({
-      documents: 0,
-      complete: true,
-    });
   });
 
   it("count an index row naming no document, which no one can name", async () => {
@@ -309,13 +212,11 @@ describe("the stored pages' choices, read for a count", () => {
     const site = finder([
       {
         id: "a",
-        layout: "main",
-        noHeaderFooter: false,
         header: { id: "promo-header" },
         noFooter: true,
       },
+      // A set and a switch stored before the sets were dropped: not read.
       { id: "b", layout: { id: "landing" }, noHeaderFooter: true },
-      { id: "c", layout: null, noHeaderFooter: null },
     ]);
 
     const read = await readPageLayoutRows(
@@ -326,19 +227,16 @@ describe("the stored pages' choices, read for a count", () => {
 
     expect(read).toEqual({
       pages: [
-        // Each page's own header & footer choice is read with its set, the
-        // relation as the id it names.
+        // Each page's own header and footer choice, the relation as the id
+        // it names.
         {
           id: "a",
-          layout: "main",
-          noHeaderFooter: false,
           header: "promo-header",
           noHeader: false,
           footer: null,
           noFooter: true,
         },
-        { id: "b", layout: "landing", noHeaderFooter: true, ...NO_PART_CHOICE },
-        { id: "c", layout: null, noHeaderFooter: null, ...NO_PART_CHOICE },
+        { id: "b", ...NO_PART_CHOICE },
       ],
       complete: true,
     });
@@ -350,8 +248,6 @@ describe("the stored pages' choices, read for a count", () => {
         depth: 0,
         select: {
           id: true,
-          layout: true,
-          noHeaderFooter: true,
           header: true,
           noHeader: true,
           footer: true,
@@ -362,16 +258,6 @@ describe("the stored pages' choices, read for a count", () => {
         overrideAccess: true,
       },
     ]);
-  });
-
-  it("narrow to the pages naming the sets asked about", async () => {
-    const site = finder([]);
-
-    await readPageLayoutRows({ find: site.find as unknown as Find }, "pages", {
-      naming: ["main"],
-    });
-
-    expect(site.asked[0]?.where).toEqual({ layout: { in: ["main"] } });
   });
 
   it("stop at the bound and say the answer is not every page", async () => {
@@ -414,8 +300,6 @@ describe("the pages drawing a component as their header or footer", () => {
     parts: Partial<PageLayoutRow> = {}
   ): PageLayoutRow => ({
     id,
-    layout: null,
-    noHeaderFooter: null,
     ...parts,
   });
 
@@ -468,77 +352,17 @@ describe("the pages drawing a component as their header or footer", () => {
       )
     ).resolves.toEqual({ documents: 0, complete: true });
   });
-
-  it("leave out a page whose own choice for that part replaces its Layout's", async () => {
-    await expect(
-      componentPageReach(
-        "docs-footer",
-        sources({
-          layouts: [{ id: "docs", components: ["docs-header", "docs-footer"] }],
-          pages: [
-            page("guide", { layout: "docs" }),
-            page("faq", { layout: "docs", footer: "promo-footer" }),
-          ],
-        })
-      )
-    ).resolves.toEqual({ documents: 1, complete: true });
-  });
-
-  it("leave out a page whose set the read stopped before, for the parts that set draws", async () => {
-    const reach = (layoutsComplete: boolean) =>
-      componentPageReach(
-        "site-footer",
-        sources({
-          siteParts: { defaultFooter: "site-footer" },
-          // "docs" is not among the sets read.
-          layouts: [],
-          layoutsComplete,
-          pages: [
-            page("about"),
-            page("guide", { layout: "docs" }),
-            page("sale", { layout: "docs", footer: "site-footer" }),
-          ],
-        })
-      );
-    // A whole read: "docs" is not published, so "guide" follows the site.
-    await expect(reach(true)).resolves.toEqual({
-      documents: 3,
-      complete: true,
-    });
-    // A read that stopped short: "docs" may be published and draw its own
-    // footer, so "guide" is not counted; "sale" chose the footer itself.
-    await expect(reach(false)).resolves.toEqual({
-      documents: 2,
-      complete: false,
-    });
-  });
 });
 
 describe("counting several components in one request", () => {
-  it("reads the site's Layouts and settings once for all of them, and counts each as on its own", async () => {
-    const reads = { layouts: 0, defaultLayout: 0, siteParts: 0 };
+  it("reads the site's settings once for all of them, and counts each as on its own", async () => {
+    const reads = { siteParts: 0 };
     const base = sources({
       siteParts: { defaultHeader: "site-header" },
-      pages: [
-        { id: "home", layout: null, noHeaderFooter: null },
-        {
-          id: "black-friday",
-          layout: null,
-          noHeaderFooter: null,
-          header: "promo",
-        },
-      ],
+      pages: [{ id: "home" }, { id: "black-friday", header: "promo" }],
     });
     const counted: PageReachSources = {
       ...base,
-      publishedLayouts: () => {
-        reads.layouts += 1;
-        return base.publishedLayouts();
-      },
-      defaultLayout: () => {
-        reads.defaultLayout += 1;
-        return base.defaultLayout();
-      },
       siteParts: () => {
         reads.siteParts += 1;
         return base.siteParts();
@@ -553,6 +377,6 @@ describe("counting several components in one request", () => {
       documents: 1,
       complete: true,
     });
-    expect(reads).toEqual({ layouts: 1, defaultLayout: 1, siteParts: 1 });
+    expect(reads).toEqual({ siteParts: 1 });
   });
 });
