@@ -10,7 +10,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { variableGroups } from "./tokens-studio";
+import { lengthFamilyOf, variableGroups } from "./tokens-studio";
 import { moveVariable, variablePlace } from "./tokens-studio-order";
 import { isSiteDefaultWidth, isWidth } from "./widths";
 
@@ -68,6 +68,11 @@ describe("what counts as a width", () => {
     };
     expect(listed(tokens, "content")).toEqual(["space.article"]);
     expect(listed(tokens, "spacing")).toEqual(["content.gap"]);
+    // A width named as spacing is in no family of lengths, so its editor
+    // doesn't ask what spacing it is for.
+    expect(
+      lengthFamilyOf({ ...dim("space.article", "720px"), purpose: "width" })
+    ).toBeUndefined();
   });
 
   it("has one site default, Content width", () => {

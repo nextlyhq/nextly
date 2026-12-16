@@ -29,6 +29,9 @@ export function isSiteDefaultWidth(value: { readonly name: string }): boolean {
  * Whether a value is one of the site's widths: a length that says it is for
  * width, or one that says nothing and is named as one, as Content width and
  * a site's own "content.wide" are. What a value says wins over its name.
+ *
+ * `suppliesWidths` in plugin-page-builder judges a new site's starting widths
+ * the same way: `site-widths-parity.test.ts` there holds the two together.
  */
 export function isWidth(value: NamedValue): boolean {
   if (value.kind !== "dimension") return false;

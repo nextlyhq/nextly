@@ -192,6 +192,9 @@ export const STARTER_WIDTHS: readonly SiteToken[] = [
  * Whether the host's code already supplies a width, in which case a new site
  * gets no widths: its coded kit would be doubled. A length that says it is for
  * width is one, whatever its name; one that says nothing goes by its name.
+ *
+ * The editor's `isWidth` asks the same of each value, and the builder doesn't
+ * export it: `site-widths-parity.test.ts` holds the two together.
  */
 export function suppliesWidths(supplied: SiteTokenSet | undefined): boolean {
   return (supplied?.tokens ?? []).some(

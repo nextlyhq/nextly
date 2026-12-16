@@ -115,6 +115,15 @@ describe("what a spacing value is for", () => {
     expect(read.tokens).toEqual([card]);
   });
 
+  it.each(["padding", "margin", "gap", "any", "width"] as const)(
+    "reads back as %s, with nothing said about it",
+    purpose => {
+      const read = dtcgToTokens(written({ tokens: [{ ...card, purpose }] }));
+      expect(read.issues).toEqual([]);
+      expect(read.tokens[0]?.purpose).toBe(purpose);
+    }
+  );
+
   it("is not written for a value that doesn't say", () => {
     const { purpose: _said, ...unset } = card;
     const read = dtcgToTokens(written({ tokens: [unset] }));
