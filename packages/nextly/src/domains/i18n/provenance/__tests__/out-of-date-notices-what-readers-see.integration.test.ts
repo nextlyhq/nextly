@@ -225,13 +225,34 @@ async function englishStatusOf(id: string): Promise<unknown> {
   return rows[0]._status;
 }
 
-/** The per-language table of `slug`'s translatable values. */
-async function translationsOf(slug: string): Promise<string> {
+/** The table of `slug`'s documents. */
+async function tableOf(slug: string): Promise<string> {
   const record = await container
     .get<CollectionRegistryService>("collectionRegistryService")
     .getCollectionBySlug(slug);
   if (record === null) throw new Error(`no ${slug} collection`);
-  return `${record.tableName}_locales`;
+  return record.tableName;
+}
+
+/** The per-language table of `slug`'s translatable values. */
+async function translationsOf(slug: string): Promise<string> {
+  return `${await tableOf(slug)}_locales`;
+}
+
+/**
+ * The post's main row status as stored: what a due release decides over, unwritten until its run,
+ * so a case reads the release's decision and not a status already written.
+ */
+async function storedStatusOf(id: string): Promise<unknown> {
+  const rows = await app().adapter.select<{ status: unknown }>(
+    await tableOf("posts"),
+    {
+      columns: ["status"],
+      where: { and: [{ column: "id", op: "=", value: id }] },
+    }
+  );
+  expect(rows).toHaveLength(1);
+  return rows[0].status;
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -287,6 +308,7 @@ describe.each(getConfiguredTestDialects())(
         "pat"
       );
 
+      expect(await storedStatusOf(id)).toBe("draft");
       expect((await onlyItemOf("tara")).readAt).toBeNull();
     });
 
@@ -310,6 +332,7 @@ describe.each(getConfiguredTestDialects())(
       );
 
       // Read as she left it: the change is one no reader is served.
+      expect(await storedStatusOf(id)).toBe("published");
       expect((await onlyItemOf("tara")).readAt).not.toBeNull();
     });
 
