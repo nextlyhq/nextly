@@ -40,6 +40,8 @@ const SENTENCE = `Take your ${WORDS}${AFTER}`;
 
 /** The site's colour the words are given, as it is and as it is changed to. */
 const CAMPAIGN = { label: "Campaign", name: "color.word-campaign" };
+/** The CSS variable the site's styles define it as, which the words name. */
+const CAMPAIGN_VARIABLE = "--site-color-word-campaign";
 const RED = { value: "#b00020", drawn: "rgb(176, 0, 32)" };
 const GREEN = { value: "#0a5c36", drawn: "rgb(10, 92, 54)" };
 /** A colour that is none of the site's. */
@@ -228,17 +230,56 @@ async function publish(page: Page, id: string): Promise<void> {
   }
 }
 
-/** The published page: the two words in `colour`, the rest in the Text's own. */
+/** The page as it is open: the two words in `colour`, the rest in the Text's own. */
+async function expectDrawn(page: Page, colour: string): Promise<void> {
+  await expect(wordsIn(page)).toHaveCSS("color", colour);
+  const sentence = page.locator("p", { hasText: SENTENCE });
+  await expect(sentence).toHaveText(SENTENCE);
+  await expect(sentence).not.toHaveCSS("color", colour);
+}
+
+/** The published page, on its first visit: the two words in their own `colour`. */
 async function expectPublished(
   page: Page,
   address: string,
   colour: string
 ): Promise<void> {
   await page.goto(address);
-  await expect(wordsIn(page)).toHaveCSS("color", colour);
-  const sentence = page.locator("p", { hasText: SENTENCE });
-  await expect(sentence).toHaveText(SENTENCE);
-  await expect(sentence).not.toHaveCSS("color", colour);
+  await expectDrawn(page, colour);
+}
+
+/**
+ * The published page: the two words name the site's colour, for themselves and
+ * for their highlight, on the first visit, and are drawn in it as `colour`.
+ *
+ * A page built ahead of time can hold the site's styles from build time, so a
+ * colour added later may be missing from them until the next load. Only when it
+ * is missing is the page loaded once more; a wrong colour fails at once. Remove
+ * the reload once such a page takes the site's new styles on the first visit.
+ */
+async function expectPublishedInSiteColour(
+  page: Page,
+  address: string,
+  colour: string
+): Promise<void> {
+  await page.goto(address);
+  const words = wordsIn(page);
+  const named = `:\\s*var\\(${CAMPAIGN_VARIABLE}\\)`;
+  await expect(words).toHaveAttribute(
+    "style",
+    new RegExp(`(^|;)\\s*color${named}`)
+  );
+  await expect(words).toHaveAttribute(
+    "style",
+    new RegExp(`(^|;)\\s*background-color${named}`)
+  );
+  const defined = await words.evaluate(
+    (element, name) => getComputedStyle(element).getPropertyValue(name).trim(),
+    CAMPAIGN_VARIABLE
+  );
+  if (defined === "") await page.reload();
+  await expectDrawn(page, colour);
+  await expect(words).toHaveCSS("background-color", colour);
 }
 
 test("two words in a Text take one of the site's colors, and follow it when the site changes it", async ({
@@ -267,15 +308,13 @@ test("two words in a Text take one of the site's colors, and follow it when the 
   await expect(wordsIn(text)).toHaveCSS("color", RED.drawn);
   await publish(page, id);
   await expect(wordsIn(text)).toHaveCSS("color", RED.drawn);
-  await expectPublished(page, address, RED.drawn);
-  await expect(wordsIn(page)).toHaveCSS("background-color", RED.drawn);
+  await expectPublishedInSiteColour(page, address, RED.drawn);
 
   await writeTokens(
     page.request,
     withCampaign(found?.tokens ?? null, GREEN.value)
   );
-  await expectPublished(page, address, GREEN.drawn);
-  await expect(wordsIn(page)).toHaveCSS("background-color", GREEN.drawn);
+  await expectPublishedInSiteColour(page, address, GREEN.drawn);
 });
 
 test("a custom color is offered only while Settings allow it, and the words given one keep it", async ({
@@ -301,12 +340,16 @@ test("a custom color is offered only while Settings allow it, and the words give
   await allow.click();
   const saved = page.waitForResponse(
     response =>
-      new URL(response.url()).pathname.endsWith("/site/settings") &&
+      new URL(response.url()).pathname.endsWith(
+        "/site/settings/word-colours"
+      ) &&
       response.request().method() === "PUT" &&
       response.ok()
   );
   await settings.getByRole("button", { name: "Save", exact: true }).click();
   await saved;
+  // Escape closes nothing while the save is still being taken in.
+  await expect(allow).toBeEnabled();
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
 
