@@ -22,6 +22,7 @@ import {
 } from "react";
 
 import type { SettingsTab } from "../../settings/settings-words";
+
 import { FIELDS_TAB, GENERAL_TAB } from "./settings-tabs";
 
 /** Asking Page settings for a tab, and hearing it close. */

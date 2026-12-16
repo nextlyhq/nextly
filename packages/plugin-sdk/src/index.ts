@@ -419,6 +419,8 @@ export { PENDING_CHANGE_KEY } from "nextly/reserved-filter-keys";
  *   a warning, or not run, with a warning saying why) — are also
  *   `@experimental`, as are `PluginFieldCodegen` / `PluginFieldCodegenImport`:
  *   the codegen callbacks are new and unexercised by a first-party plugin.
+ *   `PermissionHolding` (a permission's `grantOnCreationToHoldersOf`) is
+ *   `@experimental` too.
  */
 export type {
   PluginDefinition,
@@ -428,6 +430,7 @@ export type {
   PluginContext,
   PluginHookRegistry,
   PluginPermission,
+  PermissionHolding,
   PluginRole,
   PluginEmailProvider,
   PluginEmailTemplate,
@@ -711,6 +714,21 @@ export type { FieldConfig, CollectionConfig } from "nextly";
  * @experimental
  */
 export { addressableFields } from "nextly";
+
+/**
+ * Which field-group slugs a field definition names, and whether a field's type
+ * token is one that holds field groups.
+ *
+ * Storage has named a field's field groups under several keys over time
+ * (`component` / `components`, the migrated `fieldGroup` / `fieldGroups`, and
+ * the retired `componentSlug`), and a field type that holds them under more
+ * than one token. A plugin judging a field group's fields asks these rather
+ * than reading the keys itself, so a definition stored under any spelling is
+ * read as core reads it.
+ *
+ * @experimental
+ */
+export { extractFieldGroupReferences, isFieldGroupFieldType } from "nextly";
 
 /**
  * The dates every entry of a collection or Single holds by itself, by the names

@@ -73,8 +73,8 @@ interface PluginContributions {
   hookPoints?: PluginHookPointDeclaration[]; // your slug and a dot, never core's prefixes, or boot fails
   dashboard?: DashboardContribution; // @experimental: { widgets?, suggest?, alternatives?, attention? } — see Dashboard widgets below
   admin?: {
-    menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission?, children? }
-    pages?: PluginAdminPage[]; // { path, component, requiredPermission?, startupReads? }
+    menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission? (one, or a list: any one is enough), children? }
+    pages?: PluginAdminPage[]; // { path, component, requiredPermission? (one, or a list: any one is enough), startupReads? }
     settings?: { component: ComponentPath };
     views?: Record<string, PluginCollectionView>; // list/edit/before*/after*, and @experimental documentViews, documentActions, panelSections and foldedPanel, by collection slug
     documentViews?: PluginFieldTypeDocumentView[]; // @experimental: views on every collection or Single with a field of one of this plugin's field types, at the top level, inside named groups, or in a repeater's rows
@@ -1233,12 +1233,9 @@ some of the place's documents only calls `setLeftOut(true)` to leave the row,
 and `setLeftOut(false)` to come back; it stays mounted, hidden, meanwhile. On an edit page it
 receives `DocumentTabProps` (`@experimental`): those, the document form's
 `control`, and the `documentLock` a side panel section is told, on a saved
-entry, a new one and a Single alike. On the document as it is live, a tab
-reads what the author has typed and not saved, and what it writes through
-`control` is stored by the bar's Save and Publish with everything else. On a
-past version the props carry the version instead — `pastVersion.values`, with
-`loading` and `failed` — and no `control`: narrow the props and read the
-version, the way a tab that watches the live form shows below. The open tab is kept in the address as
+entry, a new one and a Single alike. A tab reads what the author has typed and
+not saved, and what it writes through `control` is stored by the bar's Save
+and Publish with everything else. The open tab is kept in the address as
 `?tab=<id>`, so a reload or a shared link opens it again.
 
 A tab on an edit page may take over fields of the document with `fields`
@@ -1265,17 +1262,22 @@ is for with `singles`, as one on a collection's page names its `collections`:
 
 ```tsx
 import { useEffect } from "react";
-import { useWatch } from "react-hook-form";
+import { useWatch, type Control, type FieldValues } from "react-hook-form";
 import type { DocumentTabProps } from "@nextlyhq/plugin-sdk/admin";
 
-type LiveTabProps = Extract<DocumentTabProps, { control: unknown }>;
-
 export function TitleCheckTab(props: DocumentTabProps) {
-  // On a past version this tab draws nothing: it watches the live form.
-  return "control" in props ? <TitleCheckLive {...props} /> : null;
+  // A past version on screen has no form to read: there is nothing live to check.
+  if ("pastVersion" in props) return <p>Showing a past version.</p>;
+  return <LiveTitleCheck control={props.control} setBadge={props.setBadge} />;
 }
 
-function TitleCheckLive({ control, setBadge }: LiveTabProps) {
+function LiveTitleCheck({
+  control,
+  setBadge,
+}: {
+  control: Control<FieldValues>;
+  setBadge: DocumentTabProps["setBadge"];
+}) {
   // What the author has typed, saved or not.
   const title = useWatch({ control, name: "title" });
   const tooLong = typeof title === "string" && title.length > 60;

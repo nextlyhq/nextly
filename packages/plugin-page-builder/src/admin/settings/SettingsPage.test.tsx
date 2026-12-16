@@ -2,13 +2,17 @@
 /**
  * The admin's Settings page asks before an in-app move away drops a tab's
  * unsaved change: it wraps the tabs in the admin's own leave guard, dirty
- * while any tab says it holds a draft. The Fonts page is the same page, open
- * on Fonts.
+ * while any tab says it holds a draft. It opens on the tab its address names,
+ * and the Fonts address moves there, on Fonts.
  */
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { useContext, useState, type JSX, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  SETTINGS_FONTS_HREF,
+  SETTINGS_PAGE_HREF,
+} from "../../overview/contract";
 import type { SettingsGuard } from "../editor/site-settings/settings-site";
 
 import type { SettingsTab } from "./settings-words";
@@ -92,7 +96,13 @@ const { RemountOnStyleReplay, StyleRevisionContext } = await import(
 const { PageBuilderSettingsPage } = await import("./SettingsPage");
 const { FontsPage } = await import("../fonts/FontsPage");
 
-afterEach(cleanup);
+/** The address a saved link to the site's fonts names. */
+const FONTS_ADDRESS = "/admin/plugins/nextlyhq-plugin-page-builder/fonts";
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", "/");
+});
 
 describe("the admin's Settings page", () => {
   it("guards leaving while a tab holds a draft, and stops once none does", () => {
@@ -136,15 +146,33 @@ describe("the admin's Settings page", () => {
     expect(opensOn.at(-1)).toBeUndefined();
   });
 
-  it("opens on Fonts from the Fonts menu item and a /fonts link", () => {
+  it("opens on the tab its address names, and asks none for a name that is no tab", () => {
+    window.history.replaceState(null, "", `${SETTINGS_PAGE_HREF}?tab=code`);
+    render(<PageBuilderSettingsPage />);
+    expect(opensOn.at(-1)).toBe("code");
+    cleanup();
+    window.history.replaceState(null, "", `${SETTINGS_PAGE_HREF}?tab=toString`);
+    render(<PageBuilderSettingsPage />);
+    expect(opensOn.at(-1)).toBeUndefined();
+  });
+
+  it("is where a /fonts link goes, open on Fonts, in that link's place in history", () => {
+    window.history.replaceState(null, "", FONTS_ADDRESS);
+    const entries = window.history.length;
     render(<FontsPage />);
+    expect(window.location.pathname).toBe(SETTINGS_PAGE_HREF);
+    // Replaced, not pushed: Back must not return to an address that moves on.
+    expect(window.history.length).toBe(entries);
+    cleanup();
+    render(<PageBuilderSettingsPage />);
     expect(opensOn.at(-1)).toBe("fonts");
   });
 
   it("says when a change reaches the live site, by the tab shown", () => {
     const SAVED = /Changes apply to the live site when you save them\./;
     const PUBLISHED = /Font changes wait until you publish design changes\./;
-    render(<FontsPage />);
+    window.history.replaceState(null, "", SETTINGS_FONTS_HREF);
+    render(<PageBuilderSettingsPage />);
     // True from the first draw, before the tabs have answered.
     expect(screen.getByText(PUBLISHED)).toBeTruthy();
     act(() => shows?.("general"));

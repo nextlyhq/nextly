@@ -64,7 +64,8 @@ export interface PluginMenuItemMeta {
   to: string;
   icon?: string;
   order?: number;
-  requiredPermission?: string;
+  /** One permission, or a list of which any one is enough. */
+  requiredPermission?: string | string[];
   /**
    * The place this item is listed in, resolved by the server from the site's
    * override, the item's own `section` and its plugin's placement; listed
@@ -83,6 +84,11 @@ export interface PluginMenuItemMeta {
   count?: PluginItemCountMeta;
   /** A pill beside the label, shown only while its number is above 0. */
   badge?: PluginItemCountMeta;
+  /**
+   * Beside a `badge` only: the item is left out of the panel while its
+   * number reads 0, and shown while it is read or could not be.
+   */
+  hidesAtZero?: boolean;
   children?: PluginMenuItemMeta[];
 }
 
@@ -105,7 +111,8 @@ export interface PluginPanelGroupMeta {
 export interface PluginPageMeta {
   path: string;
   component: string;
-  requiredPermission?: string;
+  /** One permission, or a list of which any one is enough. */
+  requiredPermission?: string | string[];
   /**
    * The place this page belongs to, resolved by the server (a menu item
    * linking to it, then its own `section`, then its plugin's placement): the
@@ -311,6 +318,12 @@ export interface PluginMetadata {
        * entries open in this view. Present when declared.
        */
       createDialog?: string;
+      /**
+       * @experimental Present when the view draws a document read-only for
+       * someone who may read it but not change it, so they open it there
+       * rather than the form.
+       */
+      opensForReaders?: true;
     } & (
       | { slug: string }
       /**

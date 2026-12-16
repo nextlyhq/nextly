@@ -383,6 +383,29 @@ describe("the engine's own defaults are editable without being stored wholesale"
       resolved.tokens.find(t => t.name === "color.primary")?.values.light
     ).toBe(baseline.tokens.find(t => t.name === "color.primary")?.values.light);
   });
+
+  it("keeps what a built-in spacing value is for, changed and nothing else", () => {
+    const purposeOf = (set: SiteTokenSet | undefined) =>
+      set?.tokens.find(token => token.name === "space.card")?.purpose;
+    // CONTROL: the built-in says nothing of its own, so what is read back
+    // below is the author's choice.
+    expect(baseline.tokens.map(token => token.name)).toContain("space.card");
+    expect(purposeOf(baseline)).toBeUndefined();
+
+    const edited: SiteTokenSet = {
+      tokens: baseline.tokens.map(token =>
+        token.name === "space.card" ? { ...token, purpose: "gap" } : token
+      ),
+    };
+    const override = tokenOverrideOf(baseline, edited);
+    expect(override.tokens.map(token => token.name)).toEqual(["space.card"]);
+
+    // Through the save's own check and back, as the editor reads it next time.
+    const checked = checkStoredTokens(override);
+    expect(checked.issues).toEqual([]);
+    expect(purposeOf(checked.value)).toBe("gap");
+    expect(purposeOf(resolveSiteTokens(checked.value))).toBe("gap");
+  });
 });
 
 describe("classOverrideOf", () => {

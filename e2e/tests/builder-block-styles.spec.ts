@@ -12,6 +12,7 @@
  *   offering it, a button already wearing it keeps it and says "Not offered", and
  *   it is shown again.
  * - "Set as default" moves the ★ between styles of one type.
+ * - The shared styles are filtered by use and by lock, the two together.
  * - Every action is reached from the keyboard, Escape closing the innermost
  *   thing and never the canvas selection.
  * - At the panel's narrowest, cards don't scroll sideways, no card's name is
@@ -45,7 +46,10 @@ import {
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
-import { signInAsLimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+} from "./support/limited-user";
 import { openDesignGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
@@ -222,9 +226,7 @@ test.describe("block styles in the Styles tab", () => {
     await openEditorWith(page, [button("bs-plain", "Plain")], "bs-plain");
     await openStyles(page);
     await expect(
-      blockStyles(page).getByText(
-        "Saved styles for one kind of block. ★ Default is the style a block has until you pick another."
-      )
+      blockStyles(page).getByText("Saved styles for each kind of block.")
     ).toBeVisible();
     const shared = page.getByRole("region", { name: "Shared styles" });
     await expect(
@@ -452,18 +454,78 @@ test.describe("block styles in the Styles tab", () => {
     );
   });
 
+  test("filters the shared styles by use and by lock, the two together", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const shared = (id: string, label: string) => ({
+      id,
+      slug: id,
+      label,
+      orderIndex: 200,
+      styles: { base: { base: { color: "#24425c" } } },
+    });
+    // A lock is its own action, refused in a save of the styles.
+    const lock = async (locked: boolean) => {
+      const answer = await page.request.post(`${PLUGIN}/shared-styles/lock`, {
+        headers: await writeHeaders(page.request),
+        data: { classId: "bs-worn-locked", locked },
+      });
+      expect(answer.ok(), await answer.text()).toBe(true);
+    };
+    await storeClasses(page.request, [
+      shared("bs-worn", "Worn here"),
+      shared("bs-worn-locked", "Worn and locked"),
+      shared("bs-spare", "Spare"),
+    ]);
+    await lock(true);
+    try {
+      await openEditorWith(
+        page,
+        [button("bs-wears", "Wears", ["bs-worn", "bs-worn-locked"])],
+        "bs-wears"
+      );
+      await openStyles(page);
+      const filter = page.getByRole("radiogroup", {
+        name: "Show shared styles",
+      });
+      const locked = page.getByRole("button", { name: /^Locked/ });
+      const rows = page.locator("[data-shared-style]");
+      const listed = () =>
+        rows.evaluateAll(all =>
+          all.map(row => row.getAttribute("data-shared-style"))
+        );
+      await expect(rows).toHaveCount(3);
+      await filter.getByRole("radio", { name: /^Used on this page/ }).click();
+      await expect.poll(listed).toEqual(["bs-worn", "bs-worn-locked"]);
+      await locked.click();
+      await expect(locked).toHaveAttribute("aria-pressed", "true");
+      await expect.poll(listed).toEqual(["bs-worn-locked"]);
+      // The arrow keys move the usage filter, Locked staying on.
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("ArrowRight");
+      await expect(filter.getByRole("radio", { name: /^All/ })).toBeFocused();
+      await expect.poll(listed).toEqual(["bs-worn-locked"]);
+      await locked.click();
+      await expect(rows).toHaveCount(3);
+    } finally {
+      // A locked style can't be removed, which putting the styles back does.
+      await lock(false);
+    }
+  });
+
   test('"Set as default" moves the ★, one style per type', async ({ page }) => {
     await openEditorWith(page, [button("bs-plain", "Plain")], "bs-plain");
     await openStyles(page);
     // The block's own style carries ★ until another does.
     await expect(styleRow(page, "Primary")).toHaveAccessibleName(
-      /^Primary, default/
+      /^Primary, Default for Button/
     );
     const moved = styleWrite(page);
     await chooseFromMenu(page, "Outline", "Set as default");
     await moved;
     await expect(styleRow(page, "Outline")).toHaveAccessibleName(
-      /^Outline, default/
+      /^Outline, Default for Button/
     );
     await expect(styleRow(page, "Primary")).toHaveAccessibleName(
       "Primary, Every button starts from this style"
@@ -790,6 +852,7 @@ test("a role that may read Design but not change it sees block styles with no ac
   const reader = await signInAsLimitedUser(browser, page.request, baseURL, [
     "read-pages",
     "update-pages",
+    ...PAGE_EDITOR_PERMISSIONS,
     "read-components",
     "read-site-style",
   ]);

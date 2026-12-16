@@ -25,6 +25,8 @@ import { pageBuilder } from "../plugin";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 import { withoutStarterValues } from "./site-without-starter";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 
@@ -157,6 +159,7 @@ describe.each(getConfiguredTestDialects())(
         t,
         "read-site-style",
         "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS,
         "manage-page-builder-site"
       );
       const answer = await call("PATCH", ["singles", SITE_STYLE_SLUG], cookie, {
@@ -172,7 +175,12 @@ describe.each(getConfiguredTestDialects())(
 
     it("lets the Single change its tokens, which is Design's", async () => {
       const t = await boot();
-      const cookie = await holding(t, "read-site-style", "update-site-style");
+      const cookie = await holding(
+        t,
+        "read-site-style",
+        "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
       const answer = await call("PATCH", ["singles", SITE_STYLE_SLUG], cookie, {
         tokens: { tokens: [] },
         _overwrite: true,
@@ -192,7 +200,12 @@ describe.each(getConfiguredTestDialects())(
 
     it("refuses the route to a role with Design's permission but not the site's", async () => {
       const t = await boot();
-      const cookie = await holding(t, "read-site-style", "update-site-style");
+      const cookie = await holding(
+        t,
+        "read-site-style",
+        "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
       const answer = await call("POST", plugin("site", "breakpoints"), cookie, {
         breakpoints: TABLET,
       });
@@ -251,7 +264,12 @@ describe.each(getConfiguredTestDialects())(
 
     it("refuses the prefix route to a role with Design's permission but not the site's", async () => {
       const t = await boot();
-      const cookie = await holding(t, "read-site-style", "update-site-style");
+      const cookie = await holding(
+        t,
+        "read-site-style",
+        "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
       const answer = await call("POST", plugin("site", "css-prefix"), cookie, {
         prefix: "--brand-",
       });
@@ -315,6 +333,7 @@ describe.each(getConfiguredTestDialects())(
         t,
         "read-site-style",
         "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS,
         "manage-page-builder-site"
       );
       const answer = await call("PATCH", ["singles", SITE_STYLE_SLUG], cookie, {
@@ -335,7 +354,12 @@ describe.each(getConfiguredTestDialects())(
         prefix: "--brand-",
       });
       expect(set.status).toBe(200);
-      const design = await holding(t, "read-site-style", "update-site-style");
+      const design = await holding(
+        t,
+        "read-site-style",
+        "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
       const answer = await call("PATCH", ["singles", SITE_STYLE_SLUG], design, {
         tokens: {
           tokens: [
@@ -456,32 +480,143 @@ describe.each(getConfiguredTestDialects())(
       expect(await storedTokens(t)).not.toHaveProperty("prefix");
     });
 
-    it("tells the Site tab what each role may change", async () => {
+    it("refuses each of Settings' own routes to whoever lacks that route's own permission, whatever else they hold", async () => {
+      const t = await boot();
+      // Every write Settings makes of the site and its design, and the reads
+      // that are for the same people alone, by the permission each asks. The
+      // page opens for a holder of either, so each route still has to refuse
+      // the other's holder itself, as it does someone holding neither. The
+      // reads it shares with the editor have wider rules and their own tests.
+      const forTheSite = [
+        ["POST", plugin("site", "breakpoints")],
+        ["GET", plugin("site", "breakpoints", "removal")],
+        ["POST", plugin("site", "breakpoints", "removal")],
+        ["POST", plugin("site", "breakpoints", "removal", "undo")],
+        ["POST", plugin("site", "css-prefix")],
+        ["GET", plugin("site", "parts")],
+        ["PUT", plugin("site", "parts")],
+        ["GET", plugin("site", "code")],
+        ["POST", plugin("site", "code")],
+        ["GET", plugin("site", "css")],
+        ["POST", plugin("site", "css")],
+        ["POST", plugin("home-page")],
+      ] as const;
+      const forTheDesign = [
+        ["POST", plugin("site", "fonts")],
+        ["POST", plugin("variables", "remove")],
+        ["POST", plugin("variables", "clean-up")],
+        ["POST", plugin("site", "style", "changes", "publish")],
+        ["POST", plugin("site", "style", "changes", "discard")],
+        ["PATCH", ["singles", SITE_STYLE_SLUG]],
+      ] as const;
+      // For the design too, and only ever asked by those it refuses here: let
+      // through, it would ask the font catalogue over the network.
+      const catalogue = [
+        ["GET", plugin("site", "fonts", "catalogue")],
+      ] as const;
+      // Edits and publishes pages and components, and reads the site's style.
+      // So the refusals below aren't of someone with no role, nor of the second
+      // permission some of these ask for: the homepage's and the header and
+      // footer's publishing, and the design system switch beside the design's
+      // own permission.
+      const CONTENT = [
+        "read-pages",
+        "update-pages",
+        "publish-pages",
+        "read-components",
+        "update-components",
+        "publish-components",
+        "read-site-style",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ];
+      const editor = await holding(t, ...CONTENT);
+      const manager = await holding(t, ...CONTENT, "manage-page-builder-site");
+      const designer = await holding(t, ...CONTENT, "update-site-style");
+      type Routes = typeof forTheSite | typeof forTheDesign | typeof catalogue;
+      // A change the Single takes, as its own write asks for a version first.
+      const bodyOf = (method: string): unknown => {
+        if (method === "GET") return undefined;
+        return method === "PATCH"
+          ? { tokens: { tokens: [] }, _overwrite: true }
+          : {};
+      };
+      /** What each of `routes` answers `cookie`, by its method and path. */
+      const answers = async (
+        routes: Routes,
+        cookie: string
+      ): Promise<Record<string, number>> => {
+        const found: Record<string, number> = {};
+        for (const [method, path] of routes) {
+          const answer = await call(method, [...path], cookie, bodyOf(method));
+          found[`${method} ${path.join("/")}`] = answer.status;
+        }
+        return found;
+      };
+      const refusedAll = (routes: Routes) =>
+        Object.fromEntries(
+          routes.map(([method, path]) => [`${method} ${path.join("/")}`, 403])
+        );
+
+      expect(await answers(forTheSite, editor)).toEqual(refusedAll(forTheSite));
+      expect(await answers(forTheDesign, editor)).toEqual(
+        refusedAll(forTheDesign)
+      );
+      expect(await answers(forTheSite, designer)).toEqual(
+        refusedAll(forTheSite)
+      );
+      expect(await answers(forTheDesign, manager)).toEqual(
+        refusedAll(forTheDesign)
+      );
+
+      for (const cookie of [editor, manager]) {
+        expect(await answers(catalogue, cookie)).toEqual(refusedAll(catalogue));
+      }
+      // Someone who may not even read the site's style is refused its write as
+      // one to a document that isn't there.
+      const unreading = await holding(
+        t,
+        "read-pages",
+        "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
+      const unread = await call(
+        "PATCH",
+        ["singles", SITE_STYLE_SLUG],
+        unreading,
+        bodyOf("PATCH")
+      );
+      expect(unread.status).toBe(404);
+      // None of it stored anything.
+      expect(await storedTokens(t)).toBeNull();
+      expect(await storedBreakpoints(t)).toBeNull();
+
+      // CONTROL: the same calls by someone holding the route's permission are
+      // let through to the route, which answers them or finds their body
+      // empty. So each address is a real one, and each 403 is about access.
+      for (const statuses of [
+        await answers(forTheSite, manager),
+        await answers(forTheDesign, designer),
+      ]) {
+        for (const [route, status] of Object.entries(statuses)) {
+          expect([200, 400], `${route} answered ${status}`).toContain(status);
+        }
+      }
+      // The write refused above, made by someone who may: it stores.
+      expect(await storedTokens(t)).toMatchObject({ tokens: [] });
+    });
+
+    it("tells the Site tab whether each role may manage the site", async () => {
       const t = await boot();
       const nobody = await holding(t);
       const site = await holding(t, "manage-page-builder-site");
-      const chooser = await holding(
-        t,
-        "manage-page-builder-site",
-        "update-layouts",
-        "publish-layouts"
-      );
       const read = async (cookie: string) =>
         (await call("GET", plugin("site", "settings"), cookie)).body;
 
-      expect(await read(nobody)).toMatchObject({
+      expect(await read(nobody)).toEqual({
         mayManageSite: false,
-        mayChooseDefaultLayout: false,
-        layouts: [],
+        breakpoints: null,
       });
-      expect(await read(site)).toMatchObject({
-        mayManageSite: true,
-        mayChooseDefaultLayout: false,
-      });
-      expect(await read(chooser)).toMatchObject({
-        mayManageSite: true,
-        mayChooseDefaultLayout: true,
-      });
+      expect(await read(site)).toMatchObject({ mayManageSite: true });
     });
 
     describe("settings the site's code sets", () => {
@@ -542,6 +677,7 @@ describe.each(getConfiguredTestDialects())(
           t,
           "read-site-style",
           "update-site-style",
+          ...PAGE_EDITOR_PERMISSIONS,
           "manage-page-builder-site"
         );
         const refused = (answer: { status: number; body: unknown }) => {
@@ -610,6 +746,7 @@ describe.each(getConfiguredTestDialects())(
           t,
           "manage-page-builder-site",
           "update-components",
+          ...PAGE_EDITOR_PERMISSIONS,
           "publish-components"
         );
         const answer = await call("PUT", plugin("site", "parts"), cookie, {

@@ -49,7 +49,7 @@ function pluginWithPage(path = "/reports"): PluginMetadata {
 /** A plugin whose single page carries the given component/permission pair. */
 function pluginWithPageFields(
   component: string,
-  requiredPermission: string
+  requiredPermission: string | string[]
 ): PluginMetadata {
   return {
     name: "acme",
@@ -173,6 +173,33 @@ describe("usePluginPageRegistration", () => {
     rerender({ plugins: [pluginWithPageFields("a", "b:c")] });
 
     expect(locationChangeCount(spy)).toBe(2);
+    spy.mockRestore();
+  });
+
+  it("re-emits when a page's list of permissions changes, and not when it stays", () => {
+    const spy = vi.spyOn(window, "dispatchEvent");
+    const { rerender } = renderWith([
+      pluginWithPageFields("@acme/x/admin#Reports", ["read-reports"]),
+    ]);
+    expect(registerPluginPages).toHaveBeenLastCalledWith("acme", [
+      expect.objectContaining({ requiredPermission: ["read-reports"] }),
+    ]);
+    const before = locationChangeCount(spy);
+    rerender({
+      plugins: [
+        pluginWithPageFields("@acme/x/admin#Reports", ["read-reports"]),
+      ],
+    });
+    expect(locationChangeCount(spy)).toBe(before);
+    rerender({
+      plugins: [
+        pluginWithPageFields("@acme/x/admin#Reports", [
+          "read-reports",
+          "manage-reports",
+        ]),
+      ],
+    });
+    expect(locationChangeCount(spy)).toBe(before + 1);
     spy.mockRestore();
   });
 

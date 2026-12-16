@@ -3,7 +3,7 @@
 /**
  * The page's Languages button in the builder's bar: the admin's own, reached
  * through `@nextlyhq/plugin-sdk/admin`, placed beside the page's history on a
- * page's bar and on no header & footer set's own.
+ * page's bar.
  *
  * Everything else in the bar is stood in for by nothing, and the button by
  * one that says where it was placed: whether it draws itself (one language, an
@@ -27,6 +27,16 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   EnvironmentBarMark: () => null,
   // No second view of the page here: the bar draws no Page | Details.
   useDocumentDetails: () => null,
+  // No history offered here: the bar draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
+  // No share, no publish holds and no rows for the page's menu here: each
+  // has its own component's tests.
+  DocumentSharePreview: ({ children }: { children: React.ReactNode }) =>
+    children,
+  useCanSharePreview: () => false,
+  useDocumentPublishHolds: () => null,
+  useDocumentMenuActions: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", () => ({
   BreakpointSwitcher: () => null,
@@ -34,6 +44,7 @@ vi.mock("@nextlyhq/builder/shell", () => ({
   useDocumentView: (view: unknown) => view,
   useLatestCallback: (call: unknown) => call,
   useLatestOptionalCallback: (call: unknown) => call,
+  useShowInspector: () => undefined,
 }));
 vi.mock("./history-buttons", () => ({
   HistoryButtons: () => <p data-testid="history" />,
@@ -57,16 +68,15 @@ vi.mock("../header-footer/region-done-dialog", () => ({
 }));
 vi.mock("../page-checks/page-read-meter", () => ({ PageReadMeter: nothing }));
 
-/** The editor's view, as much of it as the bar reads: a page's, or a set's. */
-function view(of: "page" | "set"): EditorView {
+/** The editor's view, as much of it as the bar reads: a page's. */
+function view(): EditorView {
   return {
-    editor: { document: { kind: of === "page" ? "page" : "header-footer" } },
-    page: { document: { kind: of === "page" ? "page" : "header-footer" } },
+    editor: { document: { kind: "page" } },
+    page: { document: { kind: "page" } },
     requestPanel: () => {},
     search: { setOpen: () => {} },
     chooseDevice: () => {},
     setPreviewWidth: () => {},
-    set: of === "set" ? {} : undefined,
     userId: "author-1",
     documentDirty: false,
     previewMode: false,
@@ -103,8 +113,8 @@ const PAGE = {
   openSettingsTab: () => {},
 } as unknown as TopBarPage;
 
-function Bar({ of }: { of: "page" | "set" }): React.JSX.Element {
-  const { topBar, topBarCenter, topBarEnd } = useEditorTopBar(view(of), PAGE);
+function Bar(): React.JSX.Element {
+  const { topBar, topBarCenter, topBarEnd } = useEditorTopBar(view(), PAGE);
   return (
     <header>
       <div data-testid="start">{topBar}</div>
@@ -120,18 +130,11 @@ afterEach(() => {
 
 describe("the builder's bar places the page's Languages button", () => {
   it("beside the page's history, at the start of a page's bar", () => {
-    render(<Bar of="page" />);
+    render(<Bar />);
     const languages = screen.getByTestId("languages");
     expect(screen.getByTestId("start").contains(languages)).toBe(true);
     expect(screen.getByTestId("history").nextElementSibling).toBe(languages);
     // One button, the start's alone.
     expect(screen.getAllByTestId("languages")).toHaveLength(1);
-  });
-
-  it("nowhere on a header & footer set's own bar", () => {
-    render(<Bar of="set" />);
-    // The control: the set's bar is drawn, with its history.
-    expect(screen.queryByTestId("history")).not.toBeNull();
-    expect(screen.queryByTestId("languages")).toBeNull();
   });
 });

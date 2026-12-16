@@ -59,14 +59,30 @@
   color: var(--nx-muted-foreground);
 }
 
-/* A panel with nothing in it yet: what is missing, how to start, the button. */
+/*
+ * A panel with nothing in it yet: what is missing, how to start, the button.
+ * Lined up with the panel's own column (its search, its rows); the panels
+ * whose body has no inset of their own give it one below.
+ */
 .nx-panel-empty {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 0.25rem;
-  padding: 0.75rem;
+  padding: 0.75rem 0;
   text-align: start;
+}
+
+.nx-components-panel .nx-panel-empty {
+  padding-inline: 0.75rem;
+}
+
+/*
+ * In Add's list, the list's empty slot drops its centred padding and keeps the
+ * panel's inset, so the empty state lines up with the search above it.
+ */
+.nx-insert-panel__list [cmdk-empty]:has(> .nx-panel-empty) {
+  padding: 0 0.75rem;
 }
 
 .nx-panel-empty__title {
@@ -86,4 +102,17 @@
 
 .nx-panel-empty__action {
   margin-top: 0.375rem;
+}
+
+/*
+ * A Design group whose heading folds draws the ⓘ beside its heading, while
+ * what the group shows when folded keeps the end of the row.
+ */
+.nx-vars__group-head > .nx-panel-info {
+  order: 1;
+  margin-inline-end: auto;
+}
+
+.nx-vars__group-head:has(> .nx-panel-info) > .nx-vars__group-summary {
+  order: 2;
 }

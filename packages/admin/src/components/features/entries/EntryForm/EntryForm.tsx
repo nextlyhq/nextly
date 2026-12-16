@@ -108,7 +108,7 @@ import {
   useDocumentPlace,
 } from "./document-place";
 import { DocumentFormSource } from "./document-values";
-import { withoutViewField } from "./document-view-mount";
+import { liveFieldsIn, withoutViewField } from "./document-view-mount";
 import type { ContributedAction } from "./DocumentActionBar";
 import {
   DocumentActionsHost,
@@ -128,7 +128,11 @@ import { DocumentPlaceTabs } from "./DocumentPlaceTabs";
 import { DocumentSidePanel } from "./DocumentSidePanel";
 import { DocumentTitleBlock } from "./DocumentTitleBlock";
 import { DocumentTrail } from "./DocumentTrail";
-import { DocumentViewBody, type DocumentViewMount } from "./DocumentViewBody";
+import {
+  DocumentViewBody,
+  type DocumentViewMount,
+  type ViewFieldInDetails,
+} from "./DocumentViewBody";
 import {
   editedLanguageUntranslated,
   effectiveEntryStatus,
@@ -138,6 +142,7 @@ import {
 } from "./entry-address";
 import type { EntryDetailsTarget } from "./entry-details-read";
 import { entryFieldsLayout } from "./entry-fields-layout";
+import { useEntryViewHistory } from "./entry-view-history";
 import { fieldsBesidePanel, type EntryFieldsOptions } from "./EntryFieldsPanel";
 import { EntryFormActions } from "./EntryFormActions";
 import { EntryFormContent } from "./EntryFormContent";
@@ -150,7 +155,7 @@ import { EntryFormProvider } from "./EntryFormProvider";
 import { EntryFormSidebar } from "./EntryFormSidebar";
 import { EntryMetaStrip } from "./EntryMetaStrip";
 import { FormErrorSummary } from "./FormErrorSummary";
-import { PanelSectionsAboveForm } from "./panels";
+import { PanelBesideDetails, PanelSectionsAboveForm } from "./panels";
 import { PublicUrlChangeNotice } from "./PublicUrlChangeNotice";
 import { readerStatusWrite } from "./reader-status-write";
 import type { RecoveryPointState } from "./SaveStateIndicator";
@@ -165,6 +170,7 @@ import {
 } from "./useDocumentActionBindings";
 import { useDocumentLockSurface } from "./useDocumentLockSurface";
 import { useDocumentPanel } from "./useDocumentPanel";
+import { useDuplicateDocument } from "./useDuplicateDocument";
 import {
   useEntryForm,
   getCollectionFields,
@@ -838,6 +844,18 @@ export function EntryForm({
   // offered and a submit is held, though the page is not read-only.
   const mayEdit = accessAllowsEdits && !removedFromCode;
   const previewHeld = !accessAllowsEdits;
+  // The entry's history as a document view places it, with its restore.
+  const viewHistory = useEntryViewHistory({
+    mode,
+    collection,
+    fields: getCollectionFields(collection),
+    entryId: savedEntryId,
+    editingLocale: editingLocale ?? null,
+    mayEdit,
+    writesRefused: removedFromCode,
+    expectOwnChange,
+    entry,
+  });
   // What changing the entry needs is held with it: a recovery point and a
   // version's restore, for a reader, for a removed collection and while a
   // language switch's answer is on its way.
@@ -1314,6 +1332,7 @@ export function EntryForm({
     workflowExpected: collection.workflow != null,
   });
 
+  const copying = useDuplicateDocument(collection, savedEntryId);
   const documentActionsInput: DocumentActionBindingsInput = {
     mode,
     hasStatus,
@@ -1361,6 +1380,7 @@ export function EntryForm({
       ? { onDelete: handleDelete }
       : {}),
     onDiscardWorkingDraft: handleDiscardWorkingDraft,
+    ...copying,
     ...(review.binding === undefined ? {} : { review: review.binding }),
     // Known before the entry exists, so a new one leads with Save draft.
     workflowAttached: collection.workflow != null,
@@ -1549,12 +1569,58 @@ export function EntryForm({
   // the banners under it, the title and slug, the fields, and the (optional)
   // right rail. No DocumentTabs and no separate page title h1: the title
   // input is the editor's first element.
-  // The field column; a document view's copy leaves out the view's field.
-  const fieldColumn = (omitted?: string): JSX.Element => {
+
+  // The document panel's sections: in the panel beside the fields here, and
+  // beside them in a document view's Details. None while creating: the entry
+  // does not exist yet, and an empty column reads as a failed load.
+  const documentPanel =
+    mode === "edit" ? (
+      <EntryFormSidebar
+        mode={mode}
+        entry={entry}
+        partsReading={revealWaiting}
+        {...(savedEntryId === ""
+          ? {}
+          : {
+              apiAddress: documentApiAddress({
+                collectionSlug: collection.name,
+                entryId: savedEntryId,
+              }),
+            })}
+        detailsOf={detailsOf}
+        hasStatus={hasStatus}
+        // The pill's status, read from the language being edited.
+        documentStatus={editedStatus}
+        {...(savedEntryId === ""
+          ? {}
+          : {
+              releaseDocument: {
+                scopeKind: "collection" as const,
+                scopeSlug: collection.name,
+                entryId: savedEntryId,
+              },
+            })}
+        {...(locale === undefined ? {} : { locale })}
+        // The Review section's steps wait for what holds the header's.
+        reviewHold={review.stepsHold}
+        pluginSections={pluginSurfaces.sections}
+        {...(panelOrder === undefined ? {} : { panelOrder })}
+        {...(pluginSurfaces.sectionProps === undefined
+          ? {}
+          : {
+              pluginSectionProps: pluginSurfaces.sectionProps,
+            })}
+        {...(placedSectionProps === undefined ? {} : { placedSectionProps })}
+      />
+    ) : null;
+
+  // The field column; a document view's copy leaves out the view's field
+  // unless the view has it drawn, and always has the panel beside it.
+  const fieldColumn = (inDetails?: ViewFieldInDetails): JSX.Element => {
     const { columnFields, shownFields } = columnFieldsOf(
       contentFields,
       shownHistoricalFields,
-      omitted
+      inDetails
     );
     return (
       <div
@@ -1647,7 +1713,10 @@ export function EntryForm({
               className={DOCUMENT_COLUMN_INSET}
             />
           )}
-          <EntryMetaStrip panelCarriesId={panelDocked} documentId={entry?.id} />
+          <EntryMetaStrip
+            panelCarriesId={panelDocked || inDetails !== undefined}
+            documentId={entry?.id}
+          />
           {/* A plugin's section that asks to be met
         first, above the fields on a phone rather
         than in the sheet. */}
@@ -1810,6 +1879,8 @@ above). */}
                   {...(canPreview
                     ? { openPreview: entryPreview.openPreview }
                     : {})}
+                  // The share link's document, for a view's own share.
+                  share={shareDocument}
                   // Beside the form only where the pane can show: as the
                   // bar's pane toggle, and not under a document view, which
                   // takes the window alone.
@@ -1870,11 +1941,16 @@ above). */}
                             // With the form's own body, for the view to show.
                             view={{
                               ...documentView,
-                              details: omitted => (
+                              details: field => (
                                 <TitlePillProvider>
-                                  {fieldColumn(omitted)}
+                                  <PanelBesideDetails panel={documentPanel}>
+                                    {fieldColumn(field)}
+                                  </PanelBesideDetails>
                                 </TitlePillProvider>
                               ),
+                              // And no bar of the editor's, so the view
+                              // places History in its own.
+                              history: viewHistory,
                             }}
                             target={{ collectionSlug, entryId: savedEntryId }}
                             form={form}
@@ -2032,60 +2108,13 @@ above). */}
                                 over them, or a sheet on a phone. Not in
                                 create mode: the entry does not exist yet, and
                                 an empty column reads as a failed load. */}
-                                  {mode === "edit" ? (
+                                  {documentPanel !== null ? (
                                     <DocumentSidePanel
                                       mode={panel.mode}
                                       shown={panelOnScreen}
                                       onClose={panel.hide}
                                     >
-                                      <EntryFormSidebar
-                                        mode={mode}
-                                        entry={entry}
-                                        partsReading={revealWaiting}
-                                        {...(savedEntryId === ""
-                                          ? {}
-                                          : {
-                                              apiAddress: documentApiAddress({
-                                                collectionSlug: collection.name,
-                                                entryId: savedEntryId,
-                                              }),
-                                            })}
-                                        detailsOf={detailsOf}
-                                        hasStatus={hasStatus}
-                                        // The pill's status, read from the
-                                        // language being edited.
-                                        documentStatus={editedStatus}
-                                        {...(savedEntryId === ""
-                                          ? {}
-                                          : {
-                                              releaseDocument: {
-                                                scopeKind:
-                                                  "collection" as const,
-                                                scopeSlug: collection.name,
-                                                entryId: savedEntryId,
-                                              },
-                                            })}
-                                        {...(locale === undefined
-                                          ? {}
-                                          : { locale })}
-                                        // The Review section's steps wait
-                                        // for what holds the header's.
-                                        reviewHold={review.stepsHold}
-                                        pluginSections={pluginSurfaces.sections}
-                                        {...(panelOrder === undefined
-                                          ? {}
-                                          : { panelOrder })}
-                                        {...(pluginSurfaces.sectionProps ===
-                                        undefined
-                                          ? {}
-                                          : {
-                                              pluginSectionProps:
-                                                pluginSurfaces.sectionProps,
-                                            })}
-                                        {...(placedSectionProps === undefined
-                                          ? {}
-                                          : { placedSectionProps })}
-                                      />
+                                      {documentPanel}
                                     </DocumentSidePanel>
                                   ) : null}
                                 </DocumentEditorLayout>
@@ -2110,17 +2139,19 @@ above). */}
 
 /**
  * The fields the field column draws: the live document's, and those of the
- * past version on screen where there is one, each without a document view's
- * own field (`omitted`), which the view draws itself.
+ * past version on screen where there is one. In a document view's Details the
+ * view's own field, which the view draws itself, is left out of both, unless
+ * the view has the live one drawn.
  */
 function columnFieldsOf<F extends object>(
   contentFields: readonly F[],
   historicalFields: readonly F[] | null,
-  omitted: string | undefined
+  inDetails: ViewFieldInDetails | undefined
 ): { columnFields: F[]; shownFields: F[] } {
-  const columnFields = withoutViewField(contentFields, omitted);
+  const columnFields = liveFieldsIn(contentFields, inDetails);
   return {
     columnFields,
-    shownFields: withoutViewField(historicalFields, omitted) ?? columnFields,
+    shownFields:
+      withoutViewField(historicalFields, inDetails?.omitted) ?? columnFields,
   };
 }

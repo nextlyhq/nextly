@@ -64,6 +64,7 @@ import {
   registeredNoticeKind,
   NOTICE_REFERENCE_MAX,
   registeredNoticeKinds,
+  type ActivityNoticeKind,
   type NoticeAudience,
   type NoticeIntent,
   type NoticeKind,
@@ -653,6 +654,115 @@ export class NoticesService {
   }
 
   /**
+   * Mark the items of an activity kind about these subjects read for everyone
+   * who has them, of one occurrence: for an area whose item is over once its
+   * subject is, such as a translation brought up to date, which nobody has to
+   * open first. An alert is fixed instead ({@link resolve}): reading it would
+   * leave it open.
+   *
+   * Takes several subjects because one change can end the items of several at
+   * once (every language of a document brought up to date), read in one
+   * select. `over`, when given, is asked with the subjects that have an unread
+   * item, and answers those whose item is over: the area's question is asked
+   * only where there is something to mark. Each item is marked only while it
+   * is as it was read, its write time unchanged, as {@link resolveIfUnchanged}
+   * closes alerts: one written again while `over` was asked is about a later
+   * state, and is left to the settlement that wrote it. No clock is compared,
+   * so a process whose clock runs ahead leaves nothing unread.
+   *
+   * Subjects are matched exactly, as {@link openAlerts} matches them, so two
+   * that differ only in case are never taken for each other.
+   *
+   * @returns how many items this call marked read
+   * @experimental
+   */
+  async markReadForSubjects<TData>(input: {
+    kind: ActivityNoticeKind<TData>;
+    subjectIds: readonly string[];
+    occurrence: string;
+    over?: (subjectIds: readonly string[]) => Promise<ReadonlySet<string>>;
+  }): Promise<number> {
+    // The type allows only an activity kind; a value cast past it is refused.
+    const intent: string = input.kind.intent;
+    if (intent !== "activity") {
+      throw NextlyError.internal({
+        logContext: {
+          detail: `Notice kind "${input.kind.key}" is an alert, so it is fixed, not read.`,
+          reason: "notice-read-for-subject-not-activity",
+          kind: input.kind.key,
+        },
+      });
+    }
+    if (input.subjectIds.length === 0 || !(await this.tablePresent())) {
+      return 0;
+    }
+    const wanted = new Set(input.subjectIds);
+    const unread = (
+      await this.deps.db.select<{
+        id: string;
+        subjectId: string;
+        occurrence: string;
+        updatedAt: Date | null;
+      }>(NOTICES_TABLE, {
+        columns: ["id", "subjectId", "occurrence", "updatedAt"],
+        where: {
+          and: [
+            { column: "kind", op: "=", value: input.kind.key },
+            { column: "subjectType", op: "=", value: input.kind.subjectType },
+            { column: "subjectId", op: "IN", value: [...wanted] },
+            { column: "occurrence", op: "=", value: input.occurrence },
+            { column: "readAt", op: "IS NULL" },
+          ],
+        },
+      })
+    ).filter(
+      row => wanted.has(row.subjectId) && row.occurrence === input.occurrence
+    );
+    if (unread.length === 0) return 0;
+    const over =
+      input.over === undefined
+        ? wanted
+        : await input.over([...new Set(unread.map(row => row.subjectId))]);
+    return this.markReadIfUnchanged(
+      unread.filter(row => over.has(row.subjectId))
+    );
+  }
+
+  /**
+   * Mark these unread items read where each is still as it was read, its write
+   * time unchanged: two parameters a row, so each statement stays inside
+   * SQLite's limit.
+   */
+  private async markReadIfUnchanged(
+    items: ReadonlyArray<{ id: string; updatedAt: Date | null }>
+  ): Promise<number> {
+    let marked = 0;
+    const perStatement = ID_CHUNK / 2;
+    for (let at = 0; at < items.length; at += perStatement) {
+      marked += await this.deps.db.updateCount(
+        NOTICES_TABLE,
+        { readAt: new Date() },
+        {
+          and: [
+            { column: "readAt", op: "IS NULL" },
+            {
+              or: items.slice(at, at + perStatement).map(row => ({
+                and: [
+                  { column: "id", op: "=", value: row.id },
+                  row.updatedAt === null
+                    ? { column: "updatedAt", op: "IS NULL" }
+                    : { column: "updatedAt", op: "=", value: row.updatedAt },
+                ],
+              })),
+            },
+          ],
+        }
+      );
+    }
+    return marked;
+  }
+
+  /**
    * Everyone's open alerts of `kind` about these subjects, with their last
    * write times: read before asking whether their problem is over, so that
    * {@link resolveIfUnchanged} closes only what the answer was about. None
@@ -807,6 +917,47 @@ export class NoticesService {
     );
     const stored = new Set(rows.map(row => row.dedupeKey));
     return keys.map(key => stored.has(key));
+  }
+
+  /**
+   * What each of these notices holds as recorded, in the order given: for a
+   * writer whose repeat depends on what the standing notice already told the
+   * person. `null` for one not recorded; `{ data: null }` for one recorded
+   * whose snapshot no longer reads as the kind's. Asked of the identity
+   * `record` writes, as {@link recorded} asks it, in one read through that
+   * identity's unique index. None are, while the table does not exist yet.
+   *
+   * @experimental
+   */
+  async recordedData<TData>(
+    kind: NoticeKind<TData>,
+    notices: readonly Pick<
+      RecordNoticeInput<TData>,
+      "userId" | "subjectId" | "occurrence"
+    >[]
+  ): Promise<Array<{ data: TData | null } | null>> {
+    if (notices.length === 0 || !(await this.tablePresent())) {
+      return notices.map(() => null);
+    }
+    const keys = notices.map(notice => identityOf(kind, notice));
+    const rows = await this.deps.db.select<{
+      dedupeKey: string;
+      data: unknown;
+    }>(NOTICES_TABLE, {
+      columns: ["dedupeKey", "data"],
+      where: {
+        and: [{ column: "dedupeKey", op: "IN", value: [...new Set(keys)] }],
+      },
+    });
+    const stored = new Map(rows.map(row => [row.dedupeKey, row.data]));
+    return keys.map(key => {
+      if (!stored.has(key)) return null;
+      const raw = stored.get(key);
+      const parsed = kind.data.safeParse(
+        typeof raw === "string" ? storedObject(raw) : raw
+      );
+      return { data: parsed.success ? parsed.data : null };
+    });
   }
 
   /**

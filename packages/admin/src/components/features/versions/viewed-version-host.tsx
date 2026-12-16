@@ -964,6 +964,7 @@ function useFieldRestore(
     const restore = fieldRestoreOf(rows, editor, {
       versionNo: viewing.versionNo,
       savedAt: viewing.about?.createdAt ?? null,
+      label: viewing.about?.label ?? null,
     });
     if (restoreInDocument === null) return restore;
     return {
@@ -984,7 +985,7 @@ function useFieldRestore(
 export function fieldRestoreOf(
   rows: RestoreRow[],
   editor: EditorRestoreSurface,
-  version: { versionNo: number; savedAt: string | null }
+  version: { versionNo: number; savedAt: string | null; label?: string | null }
 ): VersionFieldRestore {
   const byName = new Map(rows.map(row => [row.name, row]));
   const rowNow = (name: string): RestoreRow | undefined => {
@@ -1018,6 +1019,7 @@ export function fieldRestoreOf(
         names: [name],
         versionNo: version.versionNo,
         savedAt: version.savedAt,
+        label: version.label ?? null,
       });
     },
   };

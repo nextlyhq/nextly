@@ -780,6 +780,9 @@ describe("the ⋯ menu on each row", () => {
       "Not used",
       "Delete",
     ]);
+    // And so does the row, rather than "Used on 0 pages".
+    expect(described(placeButton("CTA band"))).toContain("Not used");
+    expect(described(placeButton("CTA band"))).not.toContain("Used on 0");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Delete" }));
 
     expect(componentActions.onDelete).toHaveBeenCalledWith("band");

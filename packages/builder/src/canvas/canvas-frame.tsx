@@ -1211,7 +1211,7 @@ const PAGE_CHROME_TOKENS: readonly {
   {
     // The band where an area has no region holds the admin's words and
     // buttons alone, so it takes the admin's scheme, colours and face.
-    selector: `[${EMPTY_REGION_ATTRIBUTE}]`,
+    selector: `[${EMPTY_REGION_ATTRIBUTE}], .nx-canvas-entry-frame__bar`,
     tokens: [
       "--nx-builder-scheme",
       "--nx-builder-text",

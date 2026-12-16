@@ -340,3 +340,35 @@ export function timeOfDay(at: string): string {
     minute: "2-digit",
   });
 }
+
+/**
+ * When a version was saved, as the list reads it: the day and month, with
+ * the year only when it is not this one, then the time ("2 Oct, 14:02").
+ */
+export function versionTime(at: string, now: Date = new Date()): string {
+  const that = new Date(at);
+  const day = that.toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    ...(that.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+  return `${day}, ${timeOfDay(at)}`;
+}
+
+/**
+ * A version as a sentence names it, as the list does: its own name, quoted,
+ * when it has one, and otherwise when it was saved. Its number only when
+ * neither is known, so the number is never what leads.
+ */
+export function versionName(
+  version: {
+    versionNo: number;
+    label?: string | null;
+    createdAt?: string | null;
+  },
+  now: Date = new Date()
+): string {
+  if (version.label) return `“${version.label}”`;
+  if (version.createdAt) return versionTime(version.createdAt, now);
+  return `version ${version.versionNo}`;
+}

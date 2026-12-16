@@ -17,7 +17,12 @@
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
-import { canvasRoot, selection } from "./canvas/editor-driver";
+import {
+  block,
+  canvasRoot,
+  clickBlock,
+  selection,
+} from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import {
@@ -235,19 +240,57 @@ test("selects the page's own header block", async ({ page }) => {
   await expect.poll(() => selection(page)).toEqual(["own-header"]);
 });
 
-test("opens Page settings on the page's header choice", async ({ page }) => {
-  const { ownBlocks } = await seed(page);
-  await openBuilder(page, ownBlocks);
+/** The page's Header or Footer row, in the right panel's Page settings. */
+function partRow(page: Page, name: "Header" | "Footer") {
+  return page
+    .getByRole("complementary", { name: "Right panel" })
+    .getByRole("region", { name: "Page settings" })
+    .getByRole("combobox", { name, exact: true });
+}
 
-  await notice(page, "header")
+/** The notice's way to the page's own choice. */
+async function changeInPageSettings(
+  page: Page,
+  area: "header" | "footer"
+): Promise<void> {
+  await notice(page, area)
     .getByRole("button", { name: "Change in Page settings" })
     .click();
+}
+
+test("goes to the page's header choice in the right panel, keeping what was being typed in a block", async ({
+  page,
+}) => {
+  const { ownBlocks } = await seed(page);
+  await openBuilder(page, ownBlocks);
+  const words = `Typed and not left ${STAMP}`;
+
+  await clickBlock(page, "body");
+  await page
+    .getByRole("complementary", { name: "Right panel" })
+    .getByRole("textbox", { name: "Text", exact: true })
+    .fill(words);
+  await changeInPageSettings(page, "header");
+
   // The page chooses its header in its own row, which the notice lands on.
-  const headerRow = page
-    .getByRole("dialog")
-    .getByRole("combobox", { name: "Header", exact: true });
-  await expect(headerRow).toBeVisible();
-  await expect(headerRow).toBeFocused();
+  await expect(partRow(page, "Header")).toBeFocused();
+  expect(await selection(page)).toEqual([]);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(await block(page, "body")).toHaveText(words);
+});
+
+test("shows a hidden right panel first, and lands on the footer's row for the footer", async ({
+  page,
+}) => {
+  const { ownBlocks } = await seed(page);
+  await openBuilder(page, ownBlocks);
+  const toggle = page.getByRole("button", { name: "Right panel", exact: true });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+  await changeInPageSettings(page, "footer");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(partRow(page, "Footer")).toBeFocused();
 });
 
 test("points out a placed component used as the header", async ({ page }) => {

@@ -3,6 +3,7 @@
  * table of the permissions that have no level row as in the rows: a visitor
  * never publishes. A write held there is warned of, as in the rows.
  */
+import userEvent from "@testing-library/user-event";
 import { FormProvider, useForm } from "react-hook-form";
 import { describe, expect, it } from "vitest";
 
@@ -36,9 +37,11 @@ const OTHER: Permission[] = [
 function Section({
   visitors,
   held = [],
+  other = OTHER,
 }: {
   visitors: boolean;
   held?: string[];
+  other?: Permission[];
 }) {
   const form = useForm<RoleFormValuesType>({
     defaultValues: { permissions: held } as unknown as RoleFormValuesType,
@@ -50,7 +53,8 @@ function Section({
         levelRows={[]}
         pluginGroups={[]}
         pluginNames={new Map()}
-        otherPermissions={OTHER}
+        otherPermissions={other}
+        allPermissions={other}
         lockedPermissionIds={[]}
         bases={[]}
         isLoading={false}
@@ -88,5 +92,37 @@ describe("RolePermissionsSection", () => {
     read.unmount();
     render(<Section visitors={false} held={["update-releases"]} />);
     expect(screen.queryByText(warning)).toBeNull();
+  });
+
+  it("turns on a permission that turns on with one the admin gives, and leaves it for the admin to turn off", async () => {
+    const user = userEvent.setup();
+    const follows: Permission = {
+      id: "rename-releases",
+      name: "Rename releases",
+      resource: "release-names",
+      action: "edit",
+      turnsOnWith: ["update-content-releases"],
+    };
+    render(<Section visitors={false} other={[...OTHER, follows]} />);
+    const rename = () =>
+      screen
+        .getAllByRole("checkbox")
+        .find(box =>
+          (box.getAttribute("aria-label") ?? "").includes("release-names")
+        );
+    const update = screen
+      .getAllByRole("checkbox")
+      .find(
+        box =>
+          /update/i.test(box.getAttribute("aria-label") ?? "") &&
+          (box.getAttribute("aria-label") ?? "").includes("content-releases")
+      );
+    expect(update).toBeDefined();
+    expect(rename()).not.toBeChecked();
+    await user.click(update!);
+    expect(rename()).toBeChecked();
+    // Turned off by the admin, it stays off.
+    await user.click(rename()!);
+    expect(rename()).not.toBeChecked();
   });
 });

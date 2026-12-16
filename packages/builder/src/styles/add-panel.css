@@ -74,6 +74,35 @@
   border-width: 0;
 }
 
+/*
+ * Still short with every word aside, the bar is tight (`data-tight`), and the
+ * canvas tools marked to give way step aside: the zoom's − and + (its menu
+ * holds every step) and the dark preview's second half. Out of the row, out
+ * of sight and out of the tab order, each at its own size, so the bar can
+ * measure what it would take back.
+ */
+.nx-builder-topbar[data-tight] [data-topbar-tight] {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/*
+ * Tight, the bar's columns and the controls in each sit closer together:
+ * half as far apart, except at the end, whose save state draws its chips'
+ * hover ground 6px past their boxes, so its controls keep that much between
+ * them. The bar measures its rows at their roomy gap (`top-bar-room`), so it
+ * asks whether it would fit with the room these take back.
+ */
+.nx-builder-topbar[data-tight],
+.nx-builder-topbar[data-tight] > [data-topbar] {
+  column-gap: 0.25rem;
+}
+
+.nx-builder-topbar[data-tight] > [data-topbar="end"] {
+  column-gap: 0.375rem;
+}
+
 /* No background: the shell's panel region is the one surface panels sit on. */
 .nx-insert-panel {
   display: flex;
@@ -1096,10 +1125,6 @@
   height: 2.75rem;
   border-radius: 0.375rem;
   background: var(--nx-muted);
-}
-
-.nx-components-panel [data-empty="none"] p + p {
-  margin-top: 0.5rem;
 }
 
 /*

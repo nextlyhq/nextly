@@ -39,6 +39,7 @@ import {
   // styles, each list reading its own), which a design token file's is read
   // by too.
   isColourOrder,
+  isTokenPurpose,
   ownLooksRead,
   namedClassesRead,
   newStyleIssueBudget,
@@ -161,6 +162,8 @@ interface StoredTokenShape {
   label?: string;
   /** Judged by the label rule, which refuses one that is no name. */
   group?: unknown;
+  /** Judged apart: one this version does not know costs no value. */
+  purpose?: unknown;
   kind: string;
   values: { light: string; dark?: string };
   description?: string;
@@ -211,22 +214,33 @@ function isFluidSizes(
 }
 
 /**
- * One stored token, read and checked: the token as it is kept, or why it is
- * refused. Display text (a label, a colour's group) is judged here too.
+ * One stored token, read and checked: the token as it is kept, and why a save
+ * of it is refused. Display text (a label, a colour's group) is judged here
+ * too.
+ *
+ * Both at once for a purpose this version does not know, as one a newer
+ * version stored: a read keeps the value without it, so no page loses a
+ * variable over what an editor's list offers it by, and a save is refused,
+ * so a mistyped one is never dropped from a write that reports success.
  */
 function readStoredToken(
   entry: unknown,
   index: number
-): { readonly token: SiteToken } | { readonly issue: string } {
+): { readonly token?: SiteToken; readonly issue?: string } {
   if (!isStoredTokenShape(entry)) {
     return {
       issue: `tokens[${index}] is not a token: it needs a string name, a kind (${TOKEN_KINDS.join(", ")}), and values with a light string (dark optional). An id, when present, must be a string, extensions must be an object, and a fluid size's two sizes must be positive numbers of px.`,
     };
   }
   const textIssue = displayTextIssue(entry, index);
-  return textIssue === undefined
-    ? { token: storedTokenOf(entry) }
-    : { issue: textIssue };
+  if (textIssue !== undefined) return { issue: textIssue };
+  const token = storedTokenOf(entry);
+  return entry.purpose === undefined || isTokenPurpose(entry.purpose)
+    ? { token }
+    : {
+        token,
+        issue: `tokens[${index}] has a purpose that cannot be used: it must be padding, margin, gap or any.`,
+      };
 }
 
 /**
@@ -276,6 +290,7 @@ function storedTokenOf(entry: StoredTokenShape): SiteToken {
   }
   return {
     ...kept,
+    ...(isTokenPurpose(entry.purpose) ? { purpose: entry.purpose } : {}),
     name: entry.name,
     kind: entry.kind as TokenKind,
     values: {
@@ -401,8 +416,8 @@ export function checkStoredTokens(
   const tokens: SiteToken[] = [];
   raw.tokens.forEach((entry: unknown, index) => {
     const read = readStoredToken(entry, index);
-    if ("issue" in read) issues.push(read.issue);
-    else tokens.push(read.token);
+    if (read.issue !== undefined) issues.push(read.issue);
+    if (read.token !== undefined) tokens.push(read.token);
   });
 
   const settings = storedSettingsOf(raw);

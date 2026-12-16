@@ -58,12 +58,39 @@ describe("readTransferFile", () => {
   });
 
   it("refuses a variable prefix no site could write its variables under", () => {
-    for (const tokenPrefix of ["acme", "--Acme-", "--nx-", "--a-) red; x: (", 7]) {
+    for (const tokenPrefix of [
+      "acme",
+      "--Acme-",
+      "--nx-",
+      "--a-) red; x: (",
+      7,
+    ]) {
       expect(
         messages({ ...file(), tokenPrefix }),
         String(tokenPrefix)
       ).toHaveLength(1);
     }
+  });
+
+  it("keeps a value whose purpose a newer version wrote, without the purpose", () => {
+    const card = {
+      name: "space.card",
+      kind: "dimension",
+      values: { light: "24px" },
+    } as const;
+    const tokensOf = (tokens: readonly unknown[]) => {
+      const read = readTransferFile({ ...file(), tokens });
+      return "file" in read ? read.file.tokens : read.issues;
+    };
+    for (const purpose of ["later", "toString", 7, null]) {
+      expect(tokensOf([{ ...card, purpose }]), String(purpose)).toEqual([card]);
+    }
+    // One it knows arrives with the value, and nothing is added to a value
+    // that doesn't say.
+    expect(tokensOf([{ ...card, purpose: "gap" }])).toEqual([
+      { ...card, purpose: "gap" },
+    ]);
+    expect(tokensOf([card])).toStrictEqual([card]);
   });
 
   it("leaves out a block's own look, so an import never changes the site's", () => {

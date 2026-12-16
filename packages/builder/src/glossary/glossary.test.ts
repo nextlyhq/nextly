@@ -67,6 +67,7 @@ import {
   LAYERS_ROW_WORDS,
   MENU_WORDS,
   menuLinkCount,
+  ownMarginOverridesGap,
   showOnScreenSize,
   parentIsNowItsFrame,
   parentLockedNotFrame,
@@ -141,6 +142,9 @@ function glossaryTexts(): string[] {
       820
     ),
     screenSizeLimits(7, 7),
+    ownMarginOverridesGap(["Heading"]),
+    ownMarginOverridesGap(["Heading", "Image"]),
+    ownMarginOverridesGap(["Heading", "Image", "Text", "Button", "Box"]),
   ];
 }
 
@@ -163,6 +167,20 @@ describe("the glossary", () => {
       defaultGap: "Default gap",
       gapBetweenColumns: "Gap between columns",
     });
+  });
+
+  it("names the blocks whose own margin overrides a gap, three and then a count", () => {
+    expect(ownMarginOverridesGap(["Heading"])).toBe(
+      "Heading has its own margin, which overrides this gap."
+    );
+    expect(ownMarginOverridesGap(["Heading", "Image"])).toBe(
+      "Heading and Image have their own margins, which override this gap."
+    );
+    expect(
+      ownMarginOverridesGap(["Heading", "Image", "Text", "Button", "Box"])
+    ).toBe(
+      "Heading, Image, Text and 2 more have their own margins, which override this gap."
+    );
   });
 
   it("calls the width ranges screen sizes, and keeps the device names", () => {
@@ -348,7 +366,7 @@ describe("the glossary", () => {
     expect(CONNECT_WORDS).toEqual({
       connect: "Connect to a field",
       disconnect: "Disconnect",
-      toFix: "Connected fields to fix",
+      toFix: "Missing fields",
       disconnected: "Disconnected.",
       reconnectOrDisconnect: "Reconnect it, or disconnect it.",
       imageFallbackShown: "Shown when the connected field has no image.",

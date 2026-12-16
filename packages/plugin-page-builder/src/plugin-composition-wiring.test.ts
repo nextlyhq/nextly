@@ -101,6 +101,8 @@ function savingA(collection: string, field: string): PluginFieldValidateArgs {
     slug: collection,
     id: "a",
     inTransaction: false,
+    // Trusted code, so the role's Page Builder switches are not what is judged here.
+    caller: { kind: "system", can: () => Promise.resolve(true) },
     readStored,
     readStoredOf: readStoredOfVia(readStored),
   };
@@ -225,6 +227,8 @@ describe("the plugin's blocks field judges composition once installed", () => {
         slug: "pages",
         id: "p1",
         inTransaction: false,
+        // Trusted code, so the role's Page Builder switches are not what is judged here.
+        caller: { kind: "system", can: () => Promise.resolve(true) },
         readStored: columns,
         readStoredOf: readStoredOfVia(columns),
       },
