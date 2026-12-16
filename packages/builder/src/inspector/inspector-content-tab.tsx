@@ -22,6 +22,7 @@ import * as React from "react";
 import { EMBED_BLOCK_TYPE, embedLinkOp } from "../canvas/embed-states-model";
 import { applyOps, type BuilderOp } from "../op-vocabulary";
 import { HELD_KINDS } from "../rights/held-kinds";
+import { declaredPropKinds } from "../rights/prop-edit-kind";
 import {
   useVisitorUnreadable,
   VisitorUnreadableNote,
@@ -543,9 +544,10 @@ function ContentSurface({
         services={services}
       />
       <CustomInspectorBoundary fallback={generated}>
-        {/* A block's own inspector writes its props: words, as the
-            server reads them. */}
-        <HeldForRole kind={HELD_KINDS.contentProps}>
+        {/* A block's own inspector may write any prop its block declares,
+            each the kind the server reads it as: held only where the person
+            may make none of them, and each write judged as it is made. */}
+        <HeldForRole kind={declaredPropKinds(inspection.blockName)}>
           <CustomInspector
             Inspector={Custom}
             nodeId={inspection.nodeId}

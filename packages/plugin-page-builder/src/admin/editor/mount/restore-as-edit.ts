@@ -17,6 +17,7 @@ import {
 } from "@nextlyhq/builder/shell";
 import { useDocumentRestore } from "@nextlyhq/plugin-sdk/admin";
 
+import type { RestoreRights } from "./rights-guard";
 import { documentFrom } from "./stored-document";
 
 /** A value with a document's list of blocks, before it is read as one. */
@@ -74,18 +75,19 @@ export function restoreAsEdit(
   value: unknown,
   kinds: readonly DocumentKind[] | undefined,
   /**
-   * Whether the person's role refuses the change from the page as it stands
-   * to the recovered one, saying why where it does: a refused restore is
-   * answered as handled, so nothing restores it another way, the remount a
-   * recovered page of another envelope falls back to included.
+   * How the person's role judges the change from the page as it stands to
+   * the recovered one: a refused restore is answered as handled, so nothing
+   * restores it another way, the remount a recovered page of another
+   * envelope falls back to included; a restore made is reported, so the
+   * blocks it placed are remembered as an edit's are.
    */
-  refuse?: (current: BlockDocument, next: BlockDocument) => boolean
+  rights?: RestoreRights
 ): boolean {
   if (!hasNodes(value)) return false;
   const next = documentFrom(value, kinds);
   const current = editor.document;
   if (next.kind !== current.kind) return false;
-  if (refuse?.(current, next) === true) return true;
+  if (rights?.refuse(current, next) === true) return true;
   if (!sameEnvelope(next, current)) return false;
   const ops: BuilderOp[] = [
     ...current.nodes.map(node => ({ kind: "remove" as const, id: node.id })),
@@ -96,7 +98,10 @@ export function restoreAsEdit(
     })),
   ];
   if (ops.length === 0) return true;
-  return editor.applyAll(ops) !== null;
+  if (editor.applyAll(ops) === null) return false;
+  // Only once the restore is made, so a refused one places nothing.
+  rights?.restored(current, next);
+  return true;
 }
 
 /**
@@ -111,10 +116,13 @@ export function restoreAsEdit(
 export function useRestorableEditorState(
   args: UseEditorStateArgs,
   kinds: readonly DocumentKind[] | undefined,
-  /** Refuses a restore the person's role may not make (`rights-guard`). */
-  refuse?: (current: BlockDocument, next: BlockDocument) => boolean
+  /**
+   * Judges a restore as the person's role judges an edit, and remembers
+   * what one made placed (`rights-guard`).
+   */
+  rights?: RestoreRights
 ): EditorState {
   const editor = useEditorState(args);
-  useDocumentRestore(value => restoreAsEdit(editor, value, kinds, refuse));
+  useDocumentRestore(value => restoreAsEdit(editor, value, kinds, rights));
   return editor;
 }

@@ -64,6 +64,21 @@ export function refusedForRole(
   return first === undefined ? undefined : ROLE_RIGHT_WORDS[first];
 }
 
+/**
+ * Why controls that may make any of `kinds` are held for the person, or
+ * `undefined` where they may make at least one of them: each control's own
+ * change is judged again as it is made. Nothing is held for no kind.
+ */
+export function heldUnlessAny(
+  allowed: EditorAllowedEdits,
+  kinds: ReadonlySet<PageEditKind>
+): string | undefined {
+  if (allowed === undefined || [...kinds].some(kind => allowed.has(kind))) {
+    return undefined;
+  }
+  return refusedForRole(allowed, kinds);
+}
+
 /** The kinds the person may make, read where a control decides. */
 export function useAllowedEdits(): EditorAllowedEdits {
   return useContext(EditorAllowedEditsContext);

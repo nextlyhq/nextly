@@ -241,16 +241,28 @@ export function useRightsGuard(
   allowed: EditorAllowedEdits,
   definitions: PageEditDefinitions,
   raise: (sentence: string) => void,
-  stored?: BlockDocument
+  stored?: BlockDocument,
+  /**
+   * The library's blocks placed while this editor is open, where something
+   * else places them too (a recovery point's restore); else its own.
+   */
+  shared?: BlockNode[]
 ): EditorState {
-  // The library's blocks placed while this editor is open, kept across
-  // renders as the edits that place them are.
-  const placements = useRef<BlockNode[]>([]).current;
+  const own = useLibraryPlacements();
+  const placements = shared ?? own;
   return useMemo(
     () =>
       rightsGuardedState(page, allowed, definitions, raise, stored, placements),
     [page, allowed, definitions, raise, stored, placements]
   );
+}
+
+/**
+ * Where the blocks placed from the library while this editor is open are
+ * kept, as placed, across renders as the edits that place them are.
+ */
+export function useLibraryPlacements(): BlockNode[] {
+  return useRef<BlockNode[]>([]).current;
 }
 
 /**
@@ -303,33 +315,50 @@ function refusalForDocument(
 }
 
 /**
- * Whether the person's role refuses putting `next` in the place of
- * `current`, saying why where it does: the guard's judgement, for a path
- * that replaces the page on its own (a recovery point's restore).
- * `undefined` for a role that may make every kind of change.
+ * How a recovery point's restore is judged for the person, as an edit is:
+ * whether their role refuses putting `next` in the place of `current`,
+ * saying why where it does, and, once a restore is made, the blocks it
+ * placed from the library remembered as an edit's are, so the restored page
+ * vouches as the same page placed block by block does.
  */
-export function useRightsRefusal(
+export interface RestoreRights {
+  readonly refuse: (current: BlockDocument, next: BlockDocument) => boolean;
+  readonly restored: (current: BlockDocument, next: BlockDocument) => void;
+}
+
+/**
+ * The restore's judgement, sharing the guard's `placements`; `undefined`
+ * for a role that may make every kind of change.
+ */
+export function useRestoreRights(
   allowed: EditorAllowedEdits,
   definitions: PageEditDefinitions,
   raise: (sentence: string) => void,
-  stored?: BlockDocument
-): ((current: BlockDocument, next: BlockDocument) => boolean) | undefined {
+  stored: BlockDocument | undefined,
+  placements: BlockNode[]
+): RestoreRights | undefined {
   return useMemo(
     () =>
       allowed === undefined
         ? undefined
-        : (current, next) => {
-            const why = refusalForDocument(
-              current,
-              next,
-              allowed,
-              definitions,
-              stored
-            );
-            if (why === undefined) return false;
-            raise(why);
-            return true;
+        : {
+            refuse: (current, next) => {
+              const why = refusalForDocument(
+                current,
+                next,
+                allowed,
+                definitions,
+                stored,
+                placements
+              );
+              if (why === undefined) return false;
+              raise(why);
+              return true;
+            },
+            restored: (current, next) => {
+              placements.push(...libraryPlaced(current, next).nodes);
+            },
           },
-    [allowed, definitions, raise, stored]
+    [allowed, definitions, raise, stored, placements]
   );
 }

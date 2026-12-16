@@ -20,7 +20,7 @@ export interface HeldKinds {
 
 /** What each held control writes, by the kind of change the server reads it as. */
 export const HELD_KINDS: HeldKinds = {
-  /** A block's props on its Content tab, and its own inspector's. */
+  /** A block's props on its Content tab. */
   contentProps: "content",
   /** A block's own props on its Advanced tab. */
   advancedProps: "content",

@@ -82,22 +82,54 @@ describe("restoreAsEdit", () => {
     const { result } = editorOn(page([box("a")]));
     const before = result.current.document;
     const refuse = vi.fn(() => true);
+    const made = vi.fn();
 
     let restored = false;
     act(() => {
-      restored = restoreAsEdit(
-        result.current,
-        page([box("b")]),
-        ["page"],
-        refuse
-      );
+      restored = restoreAsEdit(result.current, page([box("b")]), ["page"], {
+        refuse,
+        restored: made,
+      });
     });
 
     // Handled, so no other way restores it, and the page is as it was.
     expect(restored).toBe(true);
     expect(refuse).toHaveBeenCalledWith(before, expect.anything());
+    // Refused, so it placed nothing to remember.
+    expect(made).not.toHaveBeenCalled();
     expect(ids(result.current.document)).toEqual(["a"]);
     expect(result.current.undoDepth).toBe(0);
+  });
+
+  it("reports a restore the role allows once it is made, with the page before and the page restored", () => {
+    const { result } = editorOn(page([box("a")]));
+    const before = result.current.document;
+    const made = vi.fn();
+    act(() => {
+      restoreAsEdit(result.current, page([box("b")]), ["page"], {
+        refuse: () => false,
+        restored: made,
+      });
+    });
+    expect(ids(result.current.document)).toEqual(["b"]);
+    expect(made).toHaveBeenCalledTimes(1);
+    expect(made).toHaveBeenCalledWith(before, expect.anything());
+    expect(ids(made.mock.calls[0]?.[1] as BlockDocument)).toEqual(["b"]);
+  });
+
+  it("reports nothing for a restore the editor itself refuses", () => {
+    const made = vi.fn();
+    const editor = {
+      document: page([box("a")]),
+      applyAll: () => null,
+    };
+    expect(
+      restoreAsEdit(editor, page([box("b")]), ["page"], {
+        refuse: () => false,
+        restored: made,
+      })
+    ).toBe(false);
+    expect(made).not.toHaveBeenCalled();
   });
 
   it("judges a recovered page of another envelope before the remount it falls back to", () => {
@@ -109,7 +141,7 @@ describe("restoreAsEdit", () => {
         result.current,
         page([box("b")], { seo: { title: "Recovered" } } as never),
         ["page"],
-        refuse
+        { refuse, restored: vi.fn() }
       );
     });
     // Refused: handled, so the remount never restores it either.

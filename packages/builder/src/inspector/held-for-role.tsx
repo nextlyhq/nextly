@@ -14,7 +14,11 @@
 import type { PageEditKind } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { useHeldForRole } from "../rights/editor-rights";
+import {
+  heldForRole,
+  heldUnlessAny,
+  useAllowedEdits,
+} from "../rights/editor-rights";
 
 import { HeldByLock } from "./held-by-lock";
 
@@ -26,11 +30,19 @@ export function HeldForRole({
   kind,
   children,
 }: {
-  /** The kind of change every control inside makes. */
-  kind: PageEditKind;
+  /**
+   * The kind of change every control inside makes; or, for controls that
+   * may each make one of several, the kinds: held only where the person may
+   * make none of them.
+   */
+  kind: PageEditKind | ReadonlySet<PageEditKind>;
   children: React.ReactNode;
 }): React.JSX.Element {
-  const reason = useHeldForRole(kind);
+  const allowed = useAllowedEdits();
+  const reason =
+    typeof kind === "string"
+      ? heldForRole(allowed, kind)
+      : heldUnlessAny(allowed, kind);
   const reasonId = React.useId();
   if (reason === undefined) return <>{children}</>;
   return (

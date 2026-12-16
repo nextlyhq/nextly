@@ -45,11 +45,23 @@ describe("the kinds of change the editor allows", () => {
     ]);
   });
 
-  it("asks each switch the judgement asks, and finds each one held on its own", () => {
-    for (const slug of PAGE_SWITCHES) {
+  it("answers, for each switch held on its own, exactly the kind of change it governs", () => {
+    // Written out by hand, not read from the table under test, so two
+    // switches swapped fail here.
+    const pairs: readonly (readonly [string, string])[] = [
+      ["edit-page-builder-content", "content"],
+      ["edit-page-builder-structure", "structure"],
+      ["edit-page-builder-layout", "layout"],
+      ["use-page-builder-custom-values", "customValues"],
+      ["edit-page-builder-code", "code"],
+    ];
+    for (const [slug, kind] of pairs) {
       holding(slug);
       const { result } = renderHook(() => useEditorAllowedEdits());
-      expect(result.current?.size, slug).toBe(1);
+      expect(
+        result.current === undefined ? [] : [...result.current],
+        slug
+      ).toEqual([kind]);
     }
   });
 });

@@ -85,14 +85,10 @@ import {
 import { useEditorAllowedEdits } from "../editor-rights";
 
 import { shellPreferenceStore } from "./editor-preference-stores";
+import { useRightsGuardedPage } from "./guarded-page-state";
 import { useKeptEditor, type KeptEditorMount } from "./kept-editor";
 import { useReadOnlyGuard } from "./read-only-guard";
-import { useRestorableEditorState } from "./restore-as-edit";
-import {
-  useActiveRightsGuard,
-  useRightsGuard,
-  useRightsRefusal,
-} from "./rights-guard";
+import { useActiveRightsGuard } from "./rights-guard";
 import { documentFrom, PLUGIN_SOURCE } from "./stored-document";
 import { finishInlineEdit } from "./use-host-commit";
 
@@ -641,7 +637,7 @@ export type EditorMount = {
  * place, and of the page's otherwise.
  */
 function useEditedState(
-  args: Parameters<typeof useRestorableEditorState>[0],
+  args: Parameters<typeof useRightsGuardedPage>[0],
   kinds: readonly DocumentKind[] | undefined,
   judged: RegionStateArgs,
   // How a refused edit is said: the builder's notice queue.
@@ -669,17 +665,12 @@ function useEditedState(
   // asked (`rights-guard`), as the server refuses it on a save.
   const allowedEdits = useEditorAllowedEdits();
   const page = useReadOnlyGuard(
-    useRightsGuard(
-      useRestorableEditorState(
-        { ...args, keeping: kept.keeping },
-        kinds,
-        // A recovery point's restore, judged as the guard judges an edit.
-        useRightsRefusal(allowedEdits, BLOCK_DEFINITIONS, raise, args.stored)
-      ),
+    useRightsGuardedPage(
+      { ...args, keeping: kept.keeping },
+      kinds,
       allowedEdits,
       BLOCK_DEFINITIONS,
-      raise,
-      args.stored
+      raise
     ),
     readOnly
   );
