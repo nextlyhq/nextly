@@ -28,16 +28,20 @@ function* passageStyles(passage: RichTextValue): Generator<string> {
  * sits in them: a Text's words, a list item's, a value a placement or a variant
  * sets on a component. Only rich text is read. A plain string that happens to
  * spell a style is words an author typed, and draws as words.
+ *
+ * What lies beside a passage's `root` is read too. The settings of a placed
+ * component are a record by name, so one named `root` makes the whole record
+ * look like a passage, and its other settings would go unread.
  */
 export function* inlineStylesIn(values: unknown): Generator<string> {
   const stack: unknown[] = [values];
   while (stack.length > 0) {
     const value = stack.pop();
-    if (isRichTextValue(value)) {
-      yield* passageStyles(value);
-      continue;
+    const passage = isRichTextValue(value);
+    if (passage) yield* passageStyles(value);
+    else if (!Array.isArray(value) && !isPlainRecord(value)) continue;
+    for (const [key, inner] of Object.entries(value)) {
+      if (!passage || key !== "root") stack.push(inner);
     }
-    if (!Array.isArray(value) && !isPlainRecord(value)) continue;
-    for (const inner of Object.values(value)) stack.push(inner);
   }
 }

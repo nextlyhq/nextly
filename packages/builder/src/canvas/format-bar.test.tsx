@@ -541,4 +541,38 @@ describe("the store", () => {
     store.setLinking(true);
     expect(store.get().linking).toBe(false);
   });
+
+  it("opens one thing in place of the buttons at a time, and nothing comes back as it closes", () => {
+    const store = createFormatBarStore();
+    const element = document.createElement("p");
+    store.open({
+      element,
+      session: {
+        format: vi.fn(),
+        link: vi.fn(),
+        focus: vi.fn(),
+        selection: vi.fn(),
+      },
+      actions: TEXT_FORMAT_ACTIONS,
+      finish: vi.fn(),
+    });
+    store.drawn(element);
+    const open = () => {
+      const { linking, turning, colouring } = store.get();
+      return { linking, turning, colouring };
+    };
+    const none = { linking: false, turning: false, colouring: null };
+    store.setColouring("colour");
+    store.setLinking(true);
+    expect(open()).toEqual({ ...none, linking: true });
+    store.setTurning(true);
+    expect(open()).toEqual({ ...none, turning: true });
+    store.setColouring("highlight");
+    expect(open()).toEqual({ ...none, colouring: "highlight" });
+    // Closing one that is not open leaves the one that is.
+    store.setLinking(false);
+    expect(open()).toEqual({ ...none, colouring: "highlight" });
+    store.setColouring(null);
+    expect(open()).toEqual(none);
+  });
 });

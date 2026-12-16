@@ -445,16 +445,27 @@ describe("pageEditKinds", () => {
 
     it("is one on a placed component's words and on what a binding falls back to", () => {
       const red = words("h", run("Sale", "color: #ff0000;")).props?.text;
-      const instance = (title: unknown): BlockNode => ({
+      const instance = (
+        title: unknown,
+        beside: Record<string, unknown> = {}
+      ): BlockNode => ({
         id: "c",
         type: COMPONENT_INSTANCE_TYPE,
         version: 1,
-        props: { componentId: "card", overrides: { title } },
+        props: { componentId: "card", overrides: { title, ...beside } },
       });
       expect(kinds(page([instance("Sale")]), page([instance(red)]))).toEqual([
         "content",
         "customValues",
       ]);
+      // A setting that makes the whole record look like a passage hides none.
+      const root = { type: "root", children: [] };
+      expect(
+        kinds(
+          page([instance("Sale", { root })]),
+          page([instance(red, { root })])
+        )
+      ).toEqual(["content", "customValues"]);
       const bound = (fallback: unknown) =>
         page([
           heading("h", {

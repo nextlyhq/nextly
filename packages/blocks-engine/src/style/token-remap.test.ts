@@ -239,6 +239,18 @@ describe("remapWordColours", () => {
     );
   });
 
+  it("reads the settings beside one named root, whose own words are pointed once", () => {
+    const settings = (id: string) => ({
+      overrides: {
+        root: passage(run(`color: site-color(${id})`)).root,
+        words: passage(run(`color: site-color(${id})`)),
+      },
+    });
+    expect(remapWordColours(settings("color.brand"), acme)).toEqual(
+      settings("color.brand-2")
+    );
+  });
+
   it("points each colour once, never along a chain of renames", () => {
     expect(
       remapWordColours(

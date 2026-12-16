@@ -167,15 +167,20 @@ export function remapWordColours<T>(
   if (remap.ids.size === 0) return values;
   const whole: Record<string, unknown> = { values };
   const open: Record<string, unknown>[] = [whole];
+  // The passages, whose `root` is pointed already. What lies beside it is read
+  // as the usage count reads it (`inlineStylesIn`).
+  const passages = new Set<unknown>();
   while (open.length > 0) {
     const holder = open.pop() as Record<string, unknown>;
     for (const [key, value] of Object.entries(holder)) {
       if (value === null || typeof value !== "object") continue;
+      if (key === "root" && passages.has(holder)) continue;
       if (isRichTextValue(value)) {
         holder[key] = passagePointed(value, remap.ids);
-        continue;
+        passages.add(holder[key]);
+      } else {
+        holder[key] = Array.isArray(value) ? [...value] : { ...value };
       }
-      holder[key] = Array.isArray(value) ? [...value] : { ...value };
       open.push(holder[key] as Record<string, unknown>);
     }
   }

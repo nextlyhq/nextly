@@ -173,25 +173,26 @@ const lift = (property: string) => ({
 });
 
 /**
- * A page past the walk's node bound, so the index cannot read it whole; its
- * last node, the one past the bound, names `identity`, or nothing.
+ * A page past the walk's node bound, so the index cannot read it whole, whose
+ * last node, the one past the bound, is `last`.
  */
-const oversizedUsing = (identity?: string) => {
-  const last = DEFAULT_LIMITS.maxNodes;
-  return {
-    formatVersion: DOCUMENT_FORMAT_VERSION,
-    kind: "page",
-    nodes: Array.from({ length: last + 1 }, (_, at) => ({
+const oversizedEndingIn = (last: object) => ({
+  formatVersion: DOCUMENT_FORMAT_VERSION,
+  kind: "page",
+  nodes: [
+    ...Array.from({ length: DEFAULT_LIMITS.maxNodes }, (_, at) => ({
       id: `n${at}`,
       type: "core/heading",
       version: 1,
       props: { text: "a", level: 2 },
-      ...(at === last && identity !== undefined
-        ? { styles: { base: { base: { color: { $token: identity } } } } }
-        : {}),
     })),
-  };
-};
+    last,
+  ],
+});
+
+/** Such a page whose last node's own colour names `identity`, or nothing. */
+const oversizedUsing = (identity?: string) =>
+  oversizedEndingIn(pageUsing(identity).nodes[0]);
 
 /** A collection whose blocks sit in a field under a named group. */
 const LANDING = "landing";
@@ -647,6 +648,61 @@ describe.each(getConfiguredTestDialects())(
           "Accent is used on Big."
         );
         expect(await storedIds(t)).toEqual(["t-accent", "t-styled"]);
+      });
+
+      it("refuses removing a colour only words past the walk's bound take, on both writes, and says so to the clean-up", async () => {
+        const { t, tick } = await boot();
+        const created = await t.nextly.create({
+          collection: "pages",
+          data: { title: "Big", slug: "big", content: pageUsing() },
+          overrideAccess: true,
+        });
+        await plantContent(
+          t,
+          String(created.item.id),
+          oversizedEndingIn(passageOf("t-accent"))
+        );
+        await tick();
+        const designer = await holding(t, ...DESIGN, "read-pages");
+        // CONTROL: the index counts no use of it, and says it is not whole.
+        expect(
+          (await call("GET", `${route("usage")}?id=t-accent`, designer)).body
+        ).toMatchObject({
+          whole: false,
+          variables: { "t-accent": { documents: 0 } },
+        });
+
+        const removed = await call("POST", route("remove"), designer, {
+          ids: ["t-accent"],
+        });
+        // A whole-section save leaving it out, as the panel or an undo makes.
+        const section = await call("PATCH", SINGLE, designer, {
+          tokens: { tokens: [styled, spare] },
+          _overwrite: true,
+        });
+        // Only the route names the page: it knows the caller may open it.
+        for (const [refused, where] of [
+          [removed, "Big"],
+          [section, "1 page"],
+        ] as const) {
+          expect(refused.status).toBe(400);
+          expect(JSON.stringify(refused.body)).toContain('"code":"IN_USE"');
+          expect(JSON.stringify(refused.body)).toContain(
+            `Accent is used on ${where}.`
+          );
+        }
+
+        // What the clean-up asks before it calls a variable unused.
+        expect(
+          (
+            await call(
+              "GET",
+              `${route("uncounted")}?id=t-accent&id=t-spare`,
+              designer
+            )
+          ).body
+        ).toEqual({ checked: true, used: ["t-accent"] });
+        expect(await storedIds(t)).toEqual(["t-accent", "t-styled", "t-spare"]);
       });
 
       it("refuses a variable a block under a named group uses, naming the page, and removes one it does not", async () => {

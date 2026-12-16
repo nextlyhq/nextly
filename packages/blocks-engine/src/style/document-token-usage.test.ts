@@ -75,6 +75,18 @@ describe("a document's use of variables, in its words", () => {
     expect(usage.ids).toEqual(["in-a-list", "inside-link"]);
   });
 
+  it("reads the settings beside one named root", () => {
+    const usage = usageOf(
+      block("a", {
+        overrides: {
+          root: { type: "root", children: [] },
+          words: passage(run("color: site-color(beside)")),
+        },
+      })
+    );
+    expect(usage.ids).toEqual(["beside"]);
+  });
+
   it("counts the words a binding falls back to", () => {
     const usage = usageOf(
       block(

@@ -227,12 +227,28 @@ export interface FormatBarSnapshot {
   readonly customColours: boolean;
 }
 
+/**
+ * Nothing open in place of the buttons. Opening one thing there starts from
+ * this, so it is the only one: another left open under it, as when Link is
+ * pressed on the keyboard over a colour's choices, would come back and take the
+ * focus once that closed.
+ */
+const NONE_OPEN = { linking: false, turning: false, colouring: null } as const;
+
+/**
+ * Whether anything is open in place of the buttons, whose keys are then its
+ * own: the one answer for the bar that draws it and for this store.
+ */
+export function takesTheBar(
+  open: Pick<FormatBarSnapshot, keyof typeof NONE_OPEN>
+): boolean {
+  return open.linking || open.turning || open.colouring !== null;
+}
+
 const EMPTY: FormatBarSnapshot = {
   target: null,
   selection: null,
-  linking: false,
-  turning: false,
-  colouring: null,
+  ...NONE_OPEN,
   dropped: false,
   focusRequest: 0,
   customColours: false,
@@ -325,17 +341,17 @@ export function createFormatBarStore(): FormatBarStore {
     setLinking: linking => {
       if (snapshot.target === null || snapshot.linking === linking) return;
       if (linking && !shown()) return;
-      set({ linking });
+      set(linking ? { ...NONE_OPEN, linking } : { linking });
     },
     setTurning: turning => {
       if (snapshot.target === null || snapshot.turning === turning) return;
       if (turning && !shown()) return;
-      set({ turning });
+      set(turning ? { ...NONE_OPEN, turning } : { turning });
     },
     setColouring: colouring => {
       if (snapshot.target === null || snapshot.colouring === colouring) return;
       if (colouring !== null && !shown()) return;
-      set({ colouring });
+      set(colouring === null ? { colouring } : { ...NONE_OPEN, colouring });
     },
     drawn: element => {
       drawing.set(element, (drawing.get(element) ?? 0) + 1);
@@ -349,10 +365,8 @@ export function createFormatBarStore(): FormatBarStore {
           return;
         }
         drawing.delete(element);
-        const open =
-          snapshot.linking || snapshot.turning || snapshot.colouring !== null;
-        if (snapshot.target?.element === element && open) {
-          set({ linking: false, turning: false, colouring: null });
+        if (snapshot.target?.element === element && takesTheBar(snapshot)) {
+          set(NONE_OPEN);
         }
       };
     },

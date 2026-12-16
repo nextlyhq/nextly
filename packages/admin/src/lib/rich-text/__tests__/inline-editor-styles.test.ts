@@ -16,6 +16,7 @@ import {
   type InlineRichTextSession,
   type InlineStyleForms,
 } from "../inline-editor";
+import { rewriteStyles } from "../inline-styles";
 
 // jsdom defines neither class Lexical tells a paste by (it compares names).
 beforeAll(() => {
@@ -127,6 +128,42 @@ const drawnStyle = (element: HTMLElement, text: string): string | null =>
   [...element.querySelectorAll("span")]
     .find(span => span.textContent === text)
     ?.getAttribute("style") ?? null;
+
+describe("what a blank line would give words typed into it", () => {
+  const blank = (textStyle: string) => ({
+    type: "paragraph",
+    children: [],
+    textStyle,
+  });
+
+  it("holds no value of the host's, stored or drawn, and keeps the rest", () => {
+    const given = (...styles: string[]) => ({
+      root: { type: "root", children: styles.map(blank) },
+    });
+    const left = (value: ReturnType<typeof given>) =>
+      value.root.children.map(line => line.textStyle);
+    const drawn = given("color: var(--h-red, house(red));", "font-size: 9px;");
+    rewriteStyles(drawn, HOUSE.store);
+    expect(left(drawn)).toEqual([undefined, "font-size: 9px;"]);
+    const stored = given("color: house(red);", "font-size: 9px;");
+    rewriteStyles(stored, HOUSE.draw);
+    expect(left(stored)).toEqual([undefined, "font-size: 9px;"]);
+  });
+
+  it("is not given back by the editor for a line that was stored with one", async () => {
+    const { session } = await attach({
+      root: {
+        type: "root",
+        children: [
+          { type: "paragraph", children: [run("Hello")] },
+          blank("color: house(red);"),
+        ],
+      },
+    });
+    expect(JSON.stringify(session.read())).not.toContain("house(");
+    session.detach();
+  });
+});
 
 describe("a run's style stored with a priority", () => {
   it("is said as its value alone, and keeps the priority when another is set", async () => {

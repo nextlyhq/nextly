@@ -101,6 +101,7 @@ import {
 } from "./format-bar";
 import {
   formatBar,
+  takesTheBar,
   textToolbarPlace,
   type FormatTarget,
 } from "./format-bar-state";
@@ -643,9 +644,7 @@ export function BlockToolbar({
   const text = useTextActions(served);
   // The address field, the "Turn into" choices or a colour's choices take the
   // whole bar, in the text buttons' place: one field to type in.
-  const textField =
-    served !== null &&
-    (textState.linking || textState.turning || textState.colouring !== null);
+  const textField = served !== null && takesTheBar(textState);
   const { lock, lead, stops } = barStopsOf(
     textField ? undefined : barLockOf(editor, selectedId, selectedIds),
     served === null ? buttons.length : textField ? 0 : text.actions.length,

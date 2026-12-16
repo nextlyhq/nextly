@@ -56,8 +56,12 @@ export interface InlineStyleForms {
 
 /**
  * `value`, a passage or its JSON copy, with every run's style rewritten in
- * place. A block's `textStyle` goes with them: Lexical keeps there the style
- * words typed into it would take, read from its first run.
+ * place.
+ *
+ * A block's `textStyle` is left out where it would be rewritten. Lexical keeps
+ * there what words typed into the block would take, so a blank line goes on
+ * holding a value the host gave words that are since gone or changed. No one
+ * sees it there, and nothing that asks which words use the value reads it.
  */
 export function rewriteStyles(
   value: unknown,
@@ -70,8 +74,11 @@ export function rewriteStyles(
     const held = node as Record<string, unknown>;
     if (typeof held.text === "string" && typeof held.style === "string")
       held.style = rewrite(held.style);
-    if (typeof held.textStyle === "string")
-      held.textStyle = rewrite(held.textStyle);
+    if (
+      typeof held.textStyle === "string" &&
+      rewrite(held.textStyle) !== held.textStyle
+    )
+      delete held.textStyle;
     if (!Array.isArray(held.children)) continue;
     for (const child of held.children) stack.push(child);
   }
