@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The right panel with nothing selected: each document's own settings, and
- * every row writing the entry's own form, as Settings does.
+ * A document's own settings in the right panel: every row writing the
+ * entry's own form, as its fields do, a page's one-line summaries, the fields
+ * its collection marks for the panel, and where its other fields are.
  *
  * @module admin/editor/page-settings/document-settings-panel.test
  */
@@ -34,6 +35,37 @@ const search: {
   block: React.ReactNode | null;
   asked: Record<string, unknown>[];
 } = vi.hoisted(() => ({ block: null, asked: [] }));
+
+/** A field the form's own list names, as the SDK answers it. */
+interface ListedField {
+  name: string;
+  type: string;
+  label: string;
+  pageSettings?: true;
+  shownBy?: string;
+}
+
+/**
+ * What the document editor reports of the page: its other fields, in the
+ * form's own list, where it is in its life, and whether it shows its fields
+ * as Details. And what the form was asked to draw.
+ */
+const reported: {
+  fields: ListedField[] | null;
+  /** Those inside an unnamed group, which the form lists apart. */
+  arranged: ListedField[];
+  stage: { stage: string; label: string; detail?: string } | null;
+  status: { status: string; hasWorkingDraft: boolean } | null;
+  details: { shown: boolean; show: () => void } | null;
+  drawn: { path: string; options: Record<string, unknown> }[];
+} = vi.hoisted(() => ({
+  fields: null,
+  arranged: [],
+  stage: null,
+  status: null,
+  details: null,
+  drawn: [],
+}));
 
 /** The entry's form as the document editor holds it, for the SDK's hooks. */
 const live: {
@@ -85,6 +117,33 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     refetch: () => Promise.resolve(),
   }),
   useDocumentLocale: () => null,
+  useDocumentLifeStage: () => reported.stage,
+  useDocumentStatus: () => reported.status,
+  useDocumentDetails: () => reported.details,
+  useEntryFieldsLayout: () =>
+    reported.fields === null
+      ? null
+      : { contentFields: reported.fields, arrangedFields: reported.arranged },
+  // The form's own renderer, standing in: the fields it was asked for and no
+  // other, each on the form's own value, null where that leaves none.
+  useEntryFieldsPanel: (path: string, options: Record<string, unknown>) => {
+    reported.drawn.push({ path, options });
+    const only = options.only as readonly string[] | undefined;
+    const fields = (reported.fields ?? []).filter(
+      field => field.name !== path && (only?.includes(field.name) ?? true)
+    );
+    if (fields.length === 0) return null;
+    return (
+      <>
+        {fields.map(field => (
+          <label key={field.name}>
+            {field.label}
+            <input {...live.form!.register(field.name)} />
+          </label>
+        ))}
+      </>
+    );
+  },
   // The admin's slot, standing in: a plugin's block where a case adds one,
   // else the page's fallback, as the real slot draws a plugin's place.
   TargetSlot: (props: Record<string, unknown>) => {
@@ -115,6 +174,11 @@ import {
   DocumentSettingsPanel,
   type DocumentSettingsPanelProps,
 } from "./document-settings-panel";
+import { fieldsNamed } from "./panel-fields";
+import {
+  SettingsTabRequestContext,
+  type SettingsTabRequest,
+} from "./settings-tab-request";
 
 const ADDRESS = {
   page: { collection: "pages", id: "p1" },
@@ -151,6 +215,12 @@ beforeEach(() => {
   live.sets = [];
   live.identity = "collection";
   homepage.is = false;
+  reported.fields = null;
+  reported.arranged = [];
+  reported.stage = null;
+  reported.status = null;
+  reported.details = { shown: false, show: () => {} };
+  reported.drawn.length = 0;
 });
 
 afterEach(cleanup);
@@ -159,33 +229,44 @@ function mount(
   kind: DocumentKind,
   props: Partial<DocumentSettingsPanelProps> = {},
   values: FieldValues = { title: "Pricing", slug: "pricing" }
-): { form: () => UseFormReturn<FieldValues>; open: () => number } {
+): {
+  form: () => UseFormReturn<FieldValues>;
+  open: () => number;
+  /** Each tab the panel asked the page's fields to be shown at. */
+  asked: string[];
+} {
   let opened = 0;
+  const asked: string[] = [];
+  const request = {
+    ask: (tab: string) => asked.push(tab),
+  } as unknown as SettingsTabRequest;
   function Host() {
     const form = useForm<FieldValues>({ defaultValues: values });
     live.form = form;
     return (
-      <DocumentSettingsPanel
-        kind={kind}
-        own={null}
-        control={form.control as Control<FieldValues>}
-        onOpenSettings={() => {
-          opened += 1;
-        }}
-        address={ADDRESS}
-        place={PLACE}
-        {...props}
-      />
+      <SettingsTabRequestContext.Provider value={request}>
+        <DocumentSettingsPanel
+          kind={kind}
+          own={null}
+          control={form.control as Control<FieldValues>}
+          onOpenSettings={() => {
+            opened += 1;
+          }}
+          address={ADDRESS}
+          place={PLACE}
+          {...props}
+        />
+      </SettingsTabRequestContext.Provider>
     );
   }
   render(<Host />);
-  return { form: () => live.form!, open: () => opened };
+  return { form: () => live.form!, open: () => opened, asked };
 }
 
 const panel = (name: string) => screen.getByRole("region", { name });
 
 describe("a page's settings in the right panel", () => {
-  it("lists the title, address, header & footer, search result and the way to the rest", () => {
+  it("lists the title, page URL, header & footer and search results", () => {
     mount("page");
     const view = panel("Page settings");
     expect(within(view).getByRole("textbox", { name: "Title" })).toHaveProperty(
@@ -193,23 +274,53 @@ describe("a page's settings in the right panel", () => {
       "Pricing"
     );
     expect(
-      within(view).getByRole("textbox", { name: "Address" })
+      within(view).getByRole("textbox", { name: "Page URL" })
     ).toHaveProperty("value", "pricing");
     expect(within(view).getByText("Header & footer picker")).toBeTruthy();
-    const result = within(view).getByRole("region", { name: "Search result" });
-    expect(within(result).getByText("/pricing")).toBeTruthy();
-    expect(within(result).getByText("Pricing")).toBeTruthy();
+    const result = within(view).getByRole("region", {
+      name: "Search results",
+    });
     expect(
-      within(view).getByRole("button", { name: "All page settings…" })
+      within(result).getByText("Built from the page's title and URL.")
     ).toBeTruthy();
   });
 
-  it("shows the homepage's address as /, badged and read-only, and its search result at /, with its own address edited below", () => {
+  it("has no way into a dialog of the page's fields, which are in Details", () => {
+    mount("page");
+    expect(
+      within(panel("Page settings")).queryByRole("button", {
+        name: /settings…$/,
+      })
+    ).toBeNull();
+  });
+
+  it("draws no second heading where the choice above names it, keeping the region's name", () => {
+    mount("page");
+    expect(screen.getByRole("heading", { name: "Page settings" })).toBeTruthy();
+    cleanup();
+    mount("page", { named: true });
+    expect(panel("Page settings")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Page settings" })).toBeNull();
+  });
+
+  it("folds a section from its heading", () => {
+    mount("page");
+    const fold = screen.getByRole("button", { name: "Search results" });
+    const line = screen.getByText("Built from the page's title and URL.");
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(fold);
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    expect(line.closest("[hidden]")).not.toBeNull();
+    fireEvent.click(fold);
+    expect(line.closest("[hidden]")).toBeNull();
+  });
+
+  it("shows the homepage's address as /, badged and read-only, with its own address edited below", () => {
     homepage.is = true;
     live.savedPath = "/home";
     mount("page", {}, { title: "Home", slug: "home" });
     const view = panel("Page settings");
-    const root = within(view).getByRole("group", { name: "Address" });
+    const root = within(view).getByRole("group", { name: "Page URL" });
     expect(root.textContent).toContain("/");
     expect(root.textContent).toContain("Homepage");
     expect(root.querySelector("input")).toBeNull();
@@ -217,9 +328,6 @@ describe("a page's settings in the right panel", () => {
     expect(
       within(view).getByRole("textbox", { name: "Own address" })
     ).toHaveProperty("value", "home");
-    const result = within(view).getByRole("region", { name: "Search result" });
-    expect(within(result).getByText("/")).toBeTruthy();
-    expect(within(result).queryByText("/home")).toBeNull();
   });
 
   it.each([
@@ -251,19 +359,13 @@ describe("a page's settings in the right panel", () => {
     // The SDK's write, which marks the document changed as typing would.
     expect(live.sets).toEqual([["title", "Plans"]]);
     expect(form().getValues("title")).toBe("Plans");
-    // The summary follows the title as it is typed.
-    expect(
-      within(screen.getByRole("region", { name: "Search result" })).getByText(
-        "Plans"
-      )
-    ).toBeTruthy();
   });
 
   it("writes the address into the slug, and says it moves when saved", () => {
     const { form } = mount("page", {
       address: { ...ADDRESS, slugChanged: true },
     });
-    fireEvent.change(screen.getByRole("textbox", { name: "Address" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Page URL" }), {
       target: { value: "plans" },
     });
     expect(live.sets).toEqual([["slug", "plans"]]);
@@ -273,10 +375,26 @@ describe("a page's settings in the right panel", () => {
     ).toBeTruthy();
   });
 
-  it("titles the search result as Settings' preview does", () => {
-    mount("page", {}, { title: "  ", slug: "pricing" });
-    const result = screen.getByRole("region", { name: "Search result" });
-    expect(within(result).getByText("Untitled")).toBeTruthy();
+  it("shows what the address has before the slug as text, never in the field", () => {
+    live.savedPath = "/blog/pricing";
+    mount("page");
+    const field = screen.getByRole("textbox", { name: "Page URL" });
+    expect(field).toHaveProperty("value", "pricing");
+    const before = document.getElementById(
+      field.getAttribute("aria-describedby") ?? ""
+    );
+    expect(before?.textContent).toBe("/blog/");
+    fireEvent.change(field, { target: { value: "plans" } });
+    expect(live.sets).toEqual([["slug", "plans"]]);
+  });
+
+  it("shows nothing before the slug of a page never saved", () => {
+    mount("page", { address: null });
+    expect(
+      screen
+        .getByRole("textbox", { name: "Page URL" })
+        .getAttribute("aria-describedby")
+    ).toBeNull();
   });
 
   it("copies the saved address, and says it did", async () => {
@@ -294,20 +412,14 @@ describe("a page's settings in the right panel", () => {
 
   it("offers no copy for a page never saved, which has no address yet", () => {
     mount("page", { address: null });
-    expect(screen.getByRole("textbox", { name: "Address" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Page URL" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Copy address/ })).toBeNull();
   });
 
-  it("opens Settings from All page settings…", () => {
-    const { open } = mount("page");
-    fireEvent.click(screen.getByRole("button", { name: "All page settings…" }));
-    expect(open()).toBe(1);
-  });
-
   it("leaves the search result to a plugin that draws one, drawing its own only where none does", () => {
-    // No plugin adds a block: the builder's own summary.
+    // No plugin adds a block: the builder's own line.
     mount("page");
-    expect(screen.getByRole("region", { name: "Search result" })).toBeTruthy();
+    expect(screen.getByText(/Built from the page/)).toBeTruthy();
     expect(search.asked.at(-1)).toMatchObject({
       place: "nextlyhq-plugin-page-builder.settings",
       context: PLACE.context,
@@ -322,8 +434,11 @@ describe("a page's settings in the right panel", () => {
 
     search.block = <p>The plugin&apos;s own result</p>;
     mount("page");
-    expect(screen.getByText("The plugin's own result")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Search result" })).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: "Search results" })).getByText(
+        "The plugin's own result"
+      )
+    ).toBeTruthy();
     // And says nothing of its own about search.
     expect(screen.queryByText(/Built from the page/)).toBeNull();
   });
@@ -333,7 +448,7 @@ describe("a page's settings in the right panel", () => {
     // null; that is not the place still loading, and the page keeps its own.
     live.identity = "single";
     mount("page", { place: { ...PLACE, context: null } });
-    expect(screen.getByRole("region", { name: "Search result" })).toBeTruthy();
+    expect(screen.getByText(/Built from the page/)).toBeTruthy();
   });
 
   it("holds its fields while the page takes no edits", () => {
@@ -344,27 +459,225 @@ describe("a page's settings in the right panel", () => {
         .disabled
     ).toBe(true);
     expect(
-      (screen.getByRole("textbox", { name: "Address" }) as HTMLInputElement)
+      (screen.getByRole("textbox", { name: "Page URL" }) as HTMLInputElement)
         .disabled
     ).toBe(true);
     // The picker writes the form itself, so it is held too.
     expect(screen.getByText("Header & footer picker, held")).toBeTruthy();
   });
 
-  it("keeps the page data line's place, after the search result", () => {
+  it("keeps the page data line's place, after the search line and before publishing", () => {
+    reported.stage = { stage: "draft", label: "Draft" };
     mount("page", { pageData: <p>Page data line</p> });
     const view = panel("Page settings");
     const line = within(view).getByText("Page data line");
-    const result = within(view).getByRole("region", { name: "Search result" });
-    const all = within(view).getByRole("button", {
-      name: "All page settings…",
+    const result = within(view).getByRole("region", {
+      name: "Search results",
+    });
+    const publishing = within(view).getByRole("region", {
+      name: "Publishing",
     });
     expect(
       result.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(
-      line.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING
+      line.compareDocumentPosition(publishing) &
+        Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+  });
+});
+
+describe("a page's publishing, in the panel", () => {
+  const publishing = () =>
+    screen.getByRole("region", { name: "Publishing" }).textContent;
+
+  it("says a published page's changes are not live yet, and that it is not scheduled", () => {
+    reported.stage = { stage: "published", label: "Published" };
+    reported.status = { status: "published", hasWorkingDraft: true };
+    mount("page");
+    expect(publishing()).toContain("Published · changes not published yet");
+    expect(publishing()).toContain("Not scheduled");
+  });
+
+  it("says nothing of changes where there are none, or the page was never live", () => {
+    reported.stage = { stage: "published", label: "Published" };
+    reported.status = { status: "published", hasWorkingDraft: false };
+    mount("page");
+    expect(publishing()).toContain("Published");
+    expect(publishing()).not.toContain("changes not published yet");
+    cleanup();
+
+    reported.stage = { stage: "draft", label: "Draft" };
+    reported.status = { status: "draft", hasWorkingDraft: true };
+    mount("page");
+    expect(publishing()).toContain("Draft");
+    expect(publishing()).not.toContain("changes not published yet");
+  });
+
+  it("says when a scheduled page goes live, in the editor's own words", () => {
+    reported.stage = {
+      stage: "scheduled",
+      label: "Scheduled",
+      detail: "Goes live 3 Dec, 09:00",
+    };
+    reported.status = { status: "draft", hasWorkingDraft: false };
+    mount("page");
+    expect(publishing()).toContain("Goes live 3 Dec, 09:00");
+    expect(publishing()).not.toContain("Not scheduled");
+  });
+
+  it("is left out where the page's type has no drafts", () => {
+    mount("page");
+    expect(screen.queryByRole("region", { name: "Publishing" })).toBeNull();
+  });
+});
+
+describe("a page's other fields, in the panel", () => {
+  const LAYOUT: ListedField = {
+    name: "layout",
+    type: "blocks",
+    label: "Layout",
+  };
+  const field = (name: string, label: string): ListedField => ({
+    name,
+    type: "text",
+    label,
+  });
+  const marked = (name: string, label: string): ListedField => ({
+    ...field(name, label),
+    pageSettings: true,
+  });
+
+  it("names the fields in Details from the form's own list, less the one the builder edits", () => {
+    reported.fields = [
+      field("excerpt", "Excerpt"),
+      LAYOUT,
+      field("author", "Author"),
+    ];
+    mount("page");
+    expect(panel("Page settings").textContent).toContain(
+      "Excerpt and Author are in Details."
+    );
+  });
+
+  it("opens the page's fields from the line, at the form's own", () => {
+    reported.fields = [LAYOUT, field("excerpt", "Excerpt")];
+    const { asked } = mount("page");
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(asked).toEqual(["fields"]);
+  });
+
+  it("names Page settings' own tab where the editor has no Details", () => {
+    reported.fields = [LAYOUT, field("excerpt", "Excerpt")];
+    reported.details = null;
+    mount("page");
+    expect(screen.getByRole("button", { name: "More details" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+  });
+
+  it("names three fields and counts the rest", () => {
+    expect(fieldsNamed(["Excerpt"])).toBe("Excerpt");
+    expect(fieldsNamed(["Excerpt", "Image"])).toBe("Excerpt and Image");
+    expect(fieldsNamed(["Excerpt", "Image", "Author"])).toBe(
+      "Excerpt, Image and Author"
+    );
+    expect(fieldsNamed(["Excerpt", "Image", "Author", "Topic"])).toBe(
+      "Excerpt, Image, Author and 1 more field"
+    );
+    expect(fieldsNamed(["Excerpt", "Image", "Author", "A", "B", "C"])).toBe(
+      "Excerpt, Image, Author and 3 more fields"
+    );
+  });
+
+  it("draws a marked field on the form's own value, and no longer names it", () => {
+    reported.fields = [
+      LAYOUT,
+      marked("excerpt", "Excerpt"),
+      field("author", "Author"),
+    ];
+    const { form } = mount(
+      "page",
+      {},
+      { title: "Pricing", slug: "pricing", excerpt: "Fixed quotes." }
+    );
+    const view = panel("Page settings");
+    const input = within(view).getByRole("textbox", { name: "Excerpt" });
+    expect(input).toHaveProperty("value", "Fixed quotes.");
+    fireEvent.change(input, { target: { value: "Plans for every team." } });
+    expect(form().getValues("excerpt")).toBe("Plans for every team.");
+    // Drawn by the form, beside Details' own drawing of it.
+    expect(reported.drawn.at(-1)).toEqual({
+      path: "layout",
+      options: {
+        presentation: "dialog",
+        group: "content",
+        only: ["excerpt"],
+        idScope: "page-settings",
+      },
+    });
+    expect(within(view).queryByRole("textbox", { name: "Author" })).toBeNull();
+    expect(view.textContent).toContain("Author is in Details.");
+  });
+
+  it("names in Details a marked field whose kind the form can't draw twice", () => {
+    // The form's list leaves the mark off such a kind: a gallery, an upload.
+    reported.fields = [
+      LAYOUT,
+      { name: "gallery", type: "repeater", label: "Gallery" },
+      { name: "cover", type: "upload", label: "Cover" },
+      marked("excerpt", "Excerpt"),
+    ];
+    mount("page");
+    const view = panel("Page settings");
+    expect(reported.drawn.at(-1)?.options.only).toEqual(["excerpt"]);
+    expect(view.textContent).toContain("Gallery and Cover are in Details.");
+  });
+
+  it("names the fields inside an unnamed group, less the one being edited, and draws none", () => {
+    reported.fields = [field("author", "Author"), marked("excerpt", "Excerpt")];
+    reported.arranged = [LAYOUT, marked("topic", "Topic")];
+    mount("page");
+    expect(reported.drawn.at(-1)?.options.only).toEqual(["excerpt"]);
+    expect(panel("Page settings").textContent).toContain(
+      "Author and Topic are in Details."
+    );
+  });
+
+  it("leaves in Details, and names there, what the form never draws beside the field being edited", () => {
+    // The builder edits `hero.body`: its group can't be drawn here, nor the
+    // field that decides whether the group shows.
+    reported.fields = [
+      {
+        ...marked("hero", "Hero"),
+        type: "group",
+        shownBy: "hasHero",
+      },
+      marked("hasHero", "Has a hero"),
+      field("author", "Author"),
+      marked("excerpt", "Excerpt"),
+    ];
+    mount("page", {
+      place: {
+        ...PLACE,
+        tabProps: { ...PLACE.tabProps, designField: "hero.body" },
+      },
+    });
+    const view = panel("Page settings");
+    expect(reported.drawn.at(-1)?.options.only).toEqual(["excerpt"]);
+    expect(view.textContent).toContain(
+      "Hero, Has a hero and Author are in Details."
+    );
+  });
+
+  it("says nothing where the panel has every field, or the form lists none", () => {
+    reported.fields = [LAYOUT, marked("excerpt", "Excerpt")];
+    mount("page");
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+    cleanup();
+
+    reported.fields = null;
+    mount("page");
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
   });
 });
 
@@ -455,7 +768,7 @@ describe("a title or address the panel must not change", () => {
     }) as HTMLInputElement;
     expect(title.value).toBe("Homepage");
     expect(title.readOnly).toBe(true);
-    expect(screen.queryByRole("textbox", { name: "Address" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Page URL" })).toBeNull();
   });
 
   it("shows a number title as the entry does, without typing text into it", () => {
@@ -465,28 +778,28 @@ describe("a title or address the panel must not change", () => {
     }) as HTMLInputElement;
     expect(title.value).toBe("42");
     expect(title.readOnly).toBe(true);
-    expect(
-      within(screen.getByRole("region", { name: "Search result" })).getByText(
-        "42"
-      )
-    ).toBeTruthy();
   });
 });
 
 describe("another document's settings in the same place", () => {
-  it("heads a component's under Component settings, with its own fields", () => {
-    mount("component", { own: <p>The component&apos;s fields</p> });
+  it("heads a component's under Component settings, with its own fields and the way to the rest", () => {
+    const { open } = mount("component", {
+      own: <p>The component&apos;s fields</p>,
+    });
     const view = panel("Component settings");
     expect(within(view).getByRole("textbox", { name: "Title" })).toBeTruthy();
     expect(within(view).getByText("The component's fields")).toBeTruthy();
-    expect(
+    fireEvent.click(
       within(view).getByRole("button", { name: "All component settings…" })
-    ).toBeTruthy();
+    );
+    expect(open()).toBe(1);
     // A component has no address, header & footer or search result.
-    expect(within(view).queryByRole("textbox", { name: "Address" })).toBeNull();
+    expect(
+      within(view).queryByRole("textbox", { name: "Page URL" })
+    ).toBeNull();
     expect(within(view).queryByText("Header & footer picker")).toBeNull();
     expect(
-      within(view).queryByRole("region", { name: "Search result" })
+      within(view).queryByRole("region", { name: "Search results" })
     ).toBeNull();
   });
 
@@ -494,7 +807,9 @@ describe("another document's settings in the same place", () => {
     mount("pattern");
     const view = panel("Section settings");
     expect(within(view).getByRole("textbox", { name: "Title" })).toBeTruthy();
-    expect(within(view).queryByRole("textbox", { name: "Address" })).toBeNull();
+    expect(
+      within(view).queryByRole("textbox", { name: "Page URL" })
+    ).toBeNull();
     expect(
       within(view).getByRole("button", { name: "All section settings…" })
     ).toBeTruthy();

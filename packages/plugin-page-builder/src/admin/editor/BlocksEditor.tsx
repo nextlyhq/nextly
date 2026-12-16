@@ -36,7 +36,7 @@ import {
 } from "@nextlyhq/builder/shell";
 import { useDocumentIdentity } from "@nextlyhq/plugin-sdk/admin";
 import { useCan } from "@nextlyhq/plugin-sdk/client";
-import { useEffect, useMemo, useState, type JSX } from "react";
+import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
 import {
   useFormState,
   type Control,
@@ -1204,6 +1204,12 @@ function usePageChecking<TFieldValues extends FieldValues>({
     locale: mount.locale,
     settingsClosed,
   });
+  const { clear } = view.selectedRegion.selection;
+  const { exit } = view.lookEditing;
+  const leaveSelection = useCallback(() => {
+    clear();
+    exit();
+  }, [clear, exit]);
   // A page showing the set's header and a header block of its own, pointed
   // out above the canvas; the same for footers.
   const twoRegions = useTwoRegionsNotice({
@@ -1213,7 +1219,7 @@ function usePageChecking<TFieldValues extends FieldValues>({
     areaOf: mount.componentLibrary.areaOf,
     currentPage: view.pages.currentPage,
     userId: mount.userId,
-    openSettings: view.pages.openSettings,
+    leaveSelection,
   });
   // The Layout the page names, which Page checks asks about as Publish does.
   const layout = usePageLayoutAsk(control);

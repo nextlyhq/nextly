@@ -153,8 +153,8 @@ export function ShellRegions({
     readOnly
   );
   const mountedTopology = panelTopology(openPanel, inspectorShown);
-  // For a control in the top bar that opens a block's setting: the setting
-  // opens in the inspector, so a hidden one is shown.
+  // For a control in the top bar, or above the canvas, that opens a setting:
+  // the setting opens in the inspector, so a hidden one is shown.
   const showInspector = React.useCallback(
     () =>
       update(current =>
@@ -311,15 +311,18 @@ export function ShellRegions({
           ) : null}
 
           <ResizablePanel id="canvas" minSize={MIN_CANVAS_PANEL_WIDTH}>
-            <CanvasPanelBody
-              canvasStrip={canvasStrip}
-              checklist={checklist}
-              regionRef={element => {
-                regionRefs.current.canvas = element;
-              }}
-            >
-              {children}
-            </CanvasPanelBody>
+            {/* The strip above the canvas sends the author there too. */}
+            <ShowInspectorContext.Provider value={showInspector}>
+              <CanvasPanelBody
+                canvasStrip={canvasStrip}
+                checklist={checklist}
+                regionRef={element => {
+                  regionRefs.current.canvas = element;
+                }}
+              >
+                {children}
+              </CanvasPanelBody>
+            </ShowInspectorContext.Provider>
           </ResizablePanel>
 
           {inspectorShown ? (

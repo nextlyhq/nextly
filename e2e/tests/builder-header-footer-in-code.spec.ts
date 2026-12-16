@@ -155,7 +155,7 @@ test.describe("a site that draws its header and footer in code", () => {
       .soft(page.getByText("This site draws its header and footer in code."))
       .toHaveCount(0);
 
-    // Page settings, from the right panel: no menu on General.
+    // The page's Details: no menu there either.
     const settings = await openPageSettings(page);
     expect.soft(await menuShows(settings), "Page settings' menu").toBe(false);
     await page.keyboard.press("Escape");
