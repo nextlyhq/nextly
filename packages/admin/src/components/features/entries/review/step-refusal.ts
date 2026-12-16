@@ -38,15 +38,6 @@ function approverNames(value: unknown): string[] {
   });
 }
 
-/**
- * Whether a refusal is the workflow's stale one: the parts moved since the step's caller was
- * shown them. A save that lands between the read and the press refuses a step this way, though
- * the step is still the one the person asked for.
- */
-export function isWorkflowStale(reason: unknown): boolean {
-  return isApiError(reason) && reason.data?.reason === "stale";
-}
-
 /** The words for a refused step labelled `label`. */
 export function stepRefusalWords(reason: unknown, label: string): string {
   const verb = verbOf(label);

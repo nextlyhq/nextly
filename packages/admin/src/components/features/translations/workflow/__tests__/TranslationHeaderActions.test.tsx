@@ -472,65 +472,6 @@ describe("a step taken from a translation page", () => {
   });
 });
 
-describe("a save that lands between the read and the press", () => {
-  /** The server's refusal for parts that moved since they were seen. */
-  function stale(): Error {
-    return Object.assign(new Error("The resource has changed."), {
-      status: 409,
-      code: "CONFLICT",
-      data: { reason: "stale", parts: ["es"] },
-    });
-  }
-
-  it("sends the step again over the state the save established, answering the race with the step", async () => {
-    // The read the press acts on was made before the save: it names the
-    // version the save was about to move, and the server refuses the first
-    // send for it. The state the save left is read, and the step is sent
-    // once more over it, so the writer is answered with the step, never
-    // with the race's refusal.
-    fetchSpy.mockResolvedValueOnce(attached(part()));
-    fetchSpy.mockResolvedValue(
-      attached(part({ revision: 5, version: "v-es-2" }))
-    );
-    stepSpy.mockRejectedValueOnce(stale());
-    render(<Header facts={WRITER} />);
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Submit for review" })
-    );
-    await waitFor(() =>
-      expect(stepSpy).toHaveBeenLastCalledWith({
-        document: { collection: "posts", id: "e1" },
-        step: "submit",
-        parts: ["es"],
-        seen: [{ part: "es", revision: 5, version: "v-es-2" }],
-      })
-    );
-    expect(stepSpy).toHaveBeenCalledTimes(2);
-    // No refusal is drawn for the race, and none is left standing.
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("refuses as today where the state moved again before the retry", async () => {
-    // Refused once, read again, and refused on the retry too: another change
-    // landed in between, and today's refusal with its way forward stands.
-    fetchSpy.mockResolvedValueOnce(attached(part()));
-    fetchSpy.mockResolvedValue(
-      attached(part({ revision: 5, version: "v-es-2" }))
-    );
-    stepSpy.mockRejectedValueOnce(stale());
-    stepSpy.mockRejectedValueOnce(stale());
-    render(<Header facts={WRITER} />);
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Submit for review" })
-    );
-    const refusal = await screen.findByRole("alert");
-    expect(refusal).toHaveTextContent(
-      "This changed since you looked. Review the changes, then try again."
-    );
-    expect(stepSpy).toHaveBeenCalledTimes(2);
-  });
-});
-
 describe("a reviewer's translation header", () => {
   it("leads with Approve, asks for changes beside it, and offers no save", async () => {
     fetchSpy.mockResolvedValue(attached(part(inReview(true))));

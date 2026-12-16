@@ -25,7 +25,7 @@ import type { PartReview, ReviewStep } from "@admin/types/workflows";
 
 import type { DocumentActionOutcome } from "../EntryForm/useDocumentActionBindings";
 
-import { isWorkflowStale, stepRefusalWords } from "./step-refusal";
+import { stepRefusalWords } from "./step-refusal";
 import { StepCommentDialog } from "./StepCommentDialog";
 
 /** What a step resolves with where it cannot be sent at all. */
@@ -51,19 +51,6 @@ const CANCELLED: DocumentActionOutcome = {
   reason: "cancelled",
   message: "Cancelled.",
 };
-
-/**
- * Whether a step's answer judges the version the person saw. An approval, or a
- * request for changes, is of that version, so neither is ever taken again over
- * a state it did not look at: a refusal sends the person to look again, and
- * the step is taken afresh. A step that only moves — a submission, a move to a
- * stage — carries no judgment to re-stamp, so where a refusal names a state
- * that has since been settled (a save landing between the read and the press),
- * it may be taken once over the state that is there now.
- */
-function judgesTheVersionSeen(step: ReviewStep): boolean {
-  return step.kind === "approve" || step.kind === "request-changes";
-}
 
 /** A comment being asked for, for which step on which parts, and who waits for the answer. */
 interface Asking {
@@ -104,46 +91,15 @@ export function useStepTaker(
   document: ReleaseDocumentRef | undefined
 ): StepTaker {
   const mutation = useTakeStep(document);
-  // The same query, under the same key, every surface reads the review from —
-  // and the one a refused step reads again, for the state a save has left.
-  const review = useReviewState(document);
-  const rereading = isReviewRereading(review);
+  // The same query, under the same key, every surface reads the review from.
+  const rereading = isReviewRereading(useReviewState(document));
   const [asking, setAsking] = useState<Asking | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-
-  /**
-   * The parts of a refused step as the review state holds them now, read again.
-   * Undefined where the state as it stands cannot carry the step: a part gone
-   * from the answer, nothing waiting on one, or the step no longer offered to
-   * this person on it — then no retry is sent, and the refusal stands.
-   */
-  const retriedParts = async (
-    step: ReviewStep,
-    parts: readonly PartReview[]
-  ): Promise<readonly PartReview[] | undefined> => {
-    const { data } = await review.refetch();
-    if (!data?.attached) return undefined;
-    const fresh: PartReview[] = [];
-    for (const seen of parts) {
-      const found = data.review.parts.find(each => each.part === seen.part);
-      if (found === undefined) return undefined;
-      fresh.push(found);
-    }
-    const offered = fresh.every(
-      each =>
-        each.version !== null &&
-        each.steps.some(
-          candidate => candidate.name === step.name && candidate.mayTake
-        )
-    );
-    return offered ? fresh : undefined;
-  };
 
   const send = async (
     step: ReviewStep,
     parts: readonly PartReview[],
-    comment?: string,
-    retried = false
+    comment?: string
   ): Promise<DocumentActionOutcome> => {
     const seen = parts.flatMap(each =>
       each.version === null
@@ -167,20 +123,6 @@ export function useStepTaker(
       toast.success(`${step.label}: done.`);
       return { ok: true };
     } catch (reason) {
-      // A save settling between the read and the press moves the version the
-      // seen parts name, and the server refuses the step for it. The state
-      // the save left is what the step was asked for: read again, and sent
-      // once over it, so the person is answered with the step rather than
-      // with the race's refusal. Refused again — another change landed in
-      // between — or read into a state the step no longer fits, it is
-      // refused as it is today. A step whose answer judges the version seen
-      // is never sent again over a state nobody looked at.
-      if (!retried && !judgesTheVersionSeen(step) && isWorkflowStale(reason)) {
-        const fresh = await retriedParts(step, parts);
-        if (fresh !== undefined) {
-          return send(step, fresh, comment, true);
-        }
-      }
       // Said in place as well as in a toast: a refusal can name fields and
       // who could approve instead, more than a toast keeps on screen.
       const message = stepRefusalWords(reason, step.label);

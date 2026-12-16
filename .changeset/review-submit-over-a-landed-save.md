@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A save that lands between reading a document's review and pressing its step no longer refuses the step with "This changed since you looked. Review the changes, then try again.": the state the save left is read and the step is sent once more over it, so "Submit for review" after "Save" goes through as the writer asked. A step still refused after that — another change landed in between — is refused as before, with the same message and way forward. Steps everywhere take steps through one path, so the editor's header, the side panel's Review section and the translation pages all get this.
+On the translation page, a save now reads the language's review state again before it counts as done, so a step taken the moment the save ends — Submit for review, say — is sent with the state the save left instead of being refused as out of date. A change someone else made in between is still refused as before.
