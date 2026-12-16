@@ -198,6 +198,18 @@ describe("what a write drops, as its write pairs rows", () => {
     ).toEqual([["sections[0].body", "sections[0].body"]]);
   });
 
+  it("gives the sent rows their ids against the write's own language, read in another", () => {
+    // The row is sent back unchanged in English, without its id; German holds
+    // other text in it. Paired against German alone it reads as a new row.
+    const english = new Map([["sections", held([{ id: "r1", body: "en" }])]]);
+    const german = new Map([["sections", held([{ id: "r1", body: "de" }])]]);
+    const sent = { sections: [{ body: "en" }] };
+    expect(droppedFields(sent, fields, german, undefined, english)).toEqual([]);
+    expect(droppedFields(sent, fields, german).map(d => d.structural)).toEqual([
+      true,
+    ]);
+  });
+
   it("hands a dropped leaf on as stored, text that reads as JSON included", () => {
     const dropped = droppedFields(
       { sections: [{ id: "r1", body: "one" }] },

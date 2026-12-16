@@ -208,14 +208,37 @@ export function watchedContainers(
   fields: readonly ContainedField[],
   components?: ComponentFieldsOf
 ): string[] {
-  return atLevel(fields)
-    .filter(
-      field =>
-        isContainer(field) &&
-        holdsJudged(field, components) &&
-        Object.hasOwn(data, field.name!)
-    )
-    .map(field => field.name!);
+  return watchedFields(data, fields, components).map(field => field.name!);
+}
+
+/**
+ * Whether a container the write sends, of those {@link watchedContainers}
+ * names (an unnamed group's included), is shared by every language and holds
+ * a judging field kept per language ({@link holdsTranslatedJudged}): its drops
+ * are then judged in every language.
+ */
+export function sendsTranslatedJudged(
+  data: Values,
+  fields: readonly ContainedField[],
+  components?: ComponentFieldsOf
+): boolean {
+  return watchedFields(data, fields, components).some(field =>
+    holdsTranslatedJudged(field, components)
+  );
+}
+
+/** The containers {@link watchedContainers} names, as fields. */
+function watchedFields(
+  data: Values,
+  fields: readonly ContainedField[],
+  components: ComponentFieldsOf | undefined
+): ContainedField[] {
+  return atLevel(fields).filter(
+    field =>
+      isContainer(field) &&
+      holdsJudged(field, components) &&
+      Object.hasOwn(data, field.name!)
+  );
 }
 
 /** The stored containers, by top-level name, each as the value it holds. */
@@ -237,21 +260,28 @@ export function droppedFields<F extends ContainedField>(
   data: Values,
   fields: readonly F[],
   stored: StoredContainers,
-  components?: ComponentFieldsOf
+  components?: ComponentFieldsOf,
+  /**
+   * The stored containers in the write's own language, where `stored` is
+   * another language's: the sent rows are given their ids against these, as
+   * the write stores them, so a row the write keeps is kept in every
+   * language, whatever another language's text in it.
+   */
+  identityFrom?: StoredContainers
 ): DroppedField<F>[] {
   const walk: Walk = { components, out: [] };
-  const names = watchedContainers(data, fields, components);
-  const watched = atLevel(fields).filter(field => names.includes(field.name!));
+  const watched = watchedFields(data, fields, components);
+  const names = watched.map(field => field.name!);
   if (stored === "unreadable") {
     for (const field of watched) unreadableIn(field, field.name!, walk);
     return walk.out as DroppedField<F>[];
   }
-  const before: Values = {};
-  for (const name of names) {
-    const held = stored.get(name);
-    if (held?.kind === "value") before[name] = parsed(held.value);
-  }
-  const sent = withStoredIdentity(data, before, watched, components);
+  const before = heldValues(stored, names);
+  const identity =
+    identityFrom === undefined || identityFrom === "unreadable"
+      ? before
+      : { ...before, ...heldValues(identityFrom, names) };
+  const sent = withStoredIdentity(data, identity, watched, components);
   for (const field of watched) {
     const name = field.name!;
     if (!Object.hasOwn(before, name)) continue;
@@ -264,6 +294,19 @@ export function droppedFields<F extends ContainedField>(
     );
   }
   return walk.out as DroppedField<F>[];
+}
+
+/** What each container named holds in `stored`, by name. */
+function heldValues(
+  stored: ReadonlyMap<string, PluginStoredValue>,
+  names: readonly string[]
+): Values {
+  const held: Values = {};
+  for (const name of names) {
+    const value = stored.get(name);
+    if (value?.kind === "value") held[name] = parsed(value.value);
+  }
+  return held;
 }
 
 /**
@@ -471,7 +514,7 @@ function fieldPath(path: string, name: string): string {
  * one of its rows or clearing it takes that field's value in every language,
  * so each language's is judged.
  */
-export function holdsTranslatedJudged(
+function holdsTranslatedJudged(
   field: ContainedField,
   components?: ComponentFieldsOf,
   seen: ReadonlySet<string> = new Set()

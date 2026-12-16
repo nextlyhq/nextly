@@ -58,7 +58,7 @@ import { detachedField } from "./detached-field";
 import {
   type DroppedField,
   droppedFields,
-  holdsTranslatedJudged,
+  sendsTranslatedJudged,
   type StoredContainers,
   storedDocument,
   watchedContainers,
@@ -1700,26 +1700,80 @@ async function droppedFieldIssues(
   if (names.length === 0) return;
   const found: ValidationIssue[] = [];
   const written = writtenLanguage(entry);
-  for (const language of droppedLanguages(entry, fields, names, components)) {
-    const stored =
-      entry.readStoredContainers === undefined
-        ? "unreadable"
-        : await entry.readStoredContainers(names, language);
-    const dropped = droppedFields(data, fields, stored, components);
-    // In another language only what the write removes is taken from it: a
-    // field left out of a kept row replaces the written language's alone.
-    const other = language !== written;
+  const reads = await storedInEachLanguage(
+    entry,
+    droppedLanguages(entry, data, fields, components),
+    names
+  );
+  // The sent rows keep the ids the write stores them under, which it gives
+  // them against its own language's stored rows: so a row it keeps is kept
+  // in every language, whatever another language's text in it.
+  const own = reads.find(([language]) => language === written)?.[1];
+  for (const [language, stored] of reads) {
     found.push(
-      ...(await validateDroppedFields(
-        other ? dropped.filter(field => field.structural) : dropped,
-        options,
-        entry.payload ?? data,
-        stored === "unreadable" ? undefined : storedDocument(stored),
-        other ? (language ?? entry.defaultLocale ?? undefined) : undefined
-      ))
+      ...(await languageDropIssues(data, fields, options, {
+        stored,
+        // Another language's, judged against the write's own ids.
+        other:
+          language === written
+            ? undefined
+            : { language: language ?? entry.defaultLocale ?? undefined, own },
+      }))
     );
   }
   issues.push(...distinctIssues(found));
+}
+
+/**
+ * What a write drops judged against one language's stored containers. In
+ * another language only what the write removes is taken from it: a field
+ * left out of a kept row replaces the written language's alone.
+ */
+async function languageDropIssues(
+  data: Record<string, unknown>,
+  fields: ValidatableField[],
+  options: ValidateEntryOptions,
+  read: {
+    stored: StoredContainers;
+    other?: { language: string | undefined; own: StoredContainers | undefined };
+  }
+): Promise<ValidationIssue[]> {
+  const { stored, other } = read;
+  const dropped = droppedFields(
+    data,
+    fields,
+    stored,
+    options.componentFields,
+    other?.own
+  );
+  return validateDroppedFields(
+    other === undefined ? dropped : dropped.filter(field => field.structural),
+    options,
+    entryWriteOf(options)?.payload ?? data,
+    stored === "unreadable" ? undefined : storedDocument(stored),
+    other?.language
+  );
+}
+
+/**
+ * The stored containers `names` in each of `languages`, one read each, in
+ * order: unreadable on a write context that can't read them.
+ */
+async function storedInEachLanguage(
+  entry: JudgedEntryWrite,
+  languages: readonly (string | undefined)[],
+  names: readonly string[]
+): Promise<[string | undefined, StoredContainers][]> {
+  const reads: [string | undefined, StoredContainers][] = [];
+  for (const language of languages) {
+    reads.push([
+      language,
+      entry.readStoredContainers === undefined
+        ? "unreadable"
+        : await entry.readStoredContainers(names, language),
+    ]);
+  }
+  return reads;
 }
 
 /** Each issue told once, however many languages raised it. */
@@ -1746,16 +1800,14 @@ export function distinctIssues(
  */
 function droppedLanguages(
   entry: JudgedEntryWrite,
+  data: Record<string, unknown>,
   fields: readonly ValidatableField[],
-  names: readonly string[],
   components: ValidateEntryOptions["componentFields"]
 ): (string | undefined)[] {
-  const translated = fields.some(
-    field =>
-      names.includes(field.name ?? "") &&
-      holdsTranslatedJudged(field, components)
-  );
-  const languages = translated ? appLanguageOrder() : undefined;
+  // The same containers the drop walk reads, an unnamed group's included.
+  const languages = sendsTranslatedJudged(data, fields, components)
+    ? appLanguageOrder()
+    : undefined;
   if (languages === undefined || languages.length < 2) {
     return [writtenLanguage(entry)];
   }

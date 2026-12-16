@@ -124,6 +124,27 @@ describe("the stored reads a write's drops are judged by", () => {
     expect(issues.map(issue => issue.message)).toEqual(['dropped "en".']);
   });
 
+  it("is one per site language for a shared repeater inside an unnamed group", async () => {
+    // An unnamed group stores what it holds at the level it sits in, so the
+    // repeater is one the write sends, decided as the drop walk reads it.
+    const { write, reads } = writeReading(
+      locale =>
+        new Map([
+          [
+            "sections",
+            held([{ id: "r1", body: locale === "de" ? "de" : null }]),
+          ],
+        ])
+    );
+    const issues = await validateEntryData(
+      { sections: [] },
+      [{ type: "group", fields: sections({ localized: true }) }] as never,
+      { mode: "update", write }
+    );
+    expect(reads).toEqual([undefined, "de", "fr"]);
+    expect(issues.map(issue => issue.message)).toEqual(['dropped "de".']);
+  });
+
   it("refuses a language whose stored containers can't be read", async () => {
     const { write, reads } = writeReading(locale =>
       locale === "fr"

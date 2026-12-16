@@ -108,3 +108,16 @@ export function idsByTable(
   }
   return byTable;
 }
+
+/** The ids of `instances`, with their field group's fields, by field group. */
+export function instancesBySlug(
+  instances: readonly RemovedInstance[]
+): Map<string, { fields: FieldConfig[]; ids: string[] }> {
+  const bySlug = new Map<string, { fields: FieldConfig[]; ids: string[] }>();
+  for (const { slug, fields, row } of instances) {
+    const group = bySlug.get(slug) ?? { fields, ids: [] };
+    group.ids.push(String(row.id));
+    bySlug.set(slug, group);
+  }
+  return bySlug;
+}
