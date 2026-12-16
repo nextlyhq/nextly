@@ -37,8 +37,8 @@ const FIELD_CONTROL =
 const NOT_EDITABLE = ':disabled, [readonly], [aria-disabled="true"]';
 
 /**
- * The first restored field's control the person can edit: a copy of the field
- * in a read-only pane, or a control that is disabled, is passed over.
+ * A restored field's control the person can edit: a copy of the field in a
+ * read-only pane, or a control that is disabled, is passed over.
  */
 function editableControlOf(name: string | undefined): HTMLElement | undefined {
   for (const field of document.querySelectorAll<HTMLElement>(
@@ -133,9 +133,10 @@ export function RestoreNoticeFoot({
  * The panel's restore notice: shown for a restore made beside the document,
  * gone once none of its fields holds what it put there unsaved (they were
  * saved, or the form was reset under them), or when it is dismissed. Focus
- * goes to the first restored field, as the document marks it, or else to the
- * notice's Undo, after the restore dialog's own focus return; after Undo, to
- * the notice's dismiss, the Undo having gone.
+ * goes to the first restored field the document marks, trying each restored
+ * field in turn — the title, which the document never marks, among them — or
+ * else to the notice's Undo, after the restore dialog's own focus return;
+ * after Undo, to the notice's dismiss, the Undo having gone.
  */
 export function useRestoreNotice(restore: EditorRestore | undefined): {
   /** Shows a restore's notice; nothing for a restore that put nothing in. */
@@ -163,14 +164,22 @@ export function useRestoreNotice(restore: EditorRestore | undefined): {
     });
   }, [notice, restore]);
   const shownId = notice?.undone === false ? notice.id : null;
-  const firstRestored = notice?.names[0];
+  const restoredNames = notice?.names;
   useEffect(() => {
     if (shownId === null) return;
     const timer = window.setTimeout(() => {
-      (editableControlOf(firstRestored) ?? undoRef.current)?.focus();
+      // Each restored field in turn: the first named may be one the document
+      // never marks (the title), so the first marked one takes focus, and
+      // Undo takes it only when none of them is marked.
+      let control: HTMLElement | undefined;
+      for (const name of restoredNames ?? []) {
+        control = editableControlOf(name);
+        if (control) break;
+      }
+      (control ?? undoRef.current)?.focus();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [shownId, firstRestored]);
+  }, [shownId, restoredNames]);
   const undo = useCallback(() => {
     if (!notice) return;
     notice.undo();

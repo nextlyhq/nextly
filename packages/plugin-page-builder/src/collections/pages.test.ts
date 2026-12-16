@@ -38,7 +38,8 @@ describe("pages carries no custom CSS surface", () => {
     // A permission nothing consults grants nothing when held and prevents
     // nothing when withheld, while still being offered to an administrator to
     // assign. So the declared list is exactly the permissions something reads:
-    // `manage-page-builder-site`, demanded by make-default,
+    // `manage-page-builder-site`, demanded by the site's header and footer
+    // defaults (`/site/parts`),
     // `lock-page-builder-shared-styles`, demanded by the shared-style lock, and
     // `manage-template-routing`, asked by the template address field's rules
     // and the template action (`templates/template-routing.test.ts`,
@@ -59,7 +60,7 @@ describe("pages carries no custom CSS surface", () => {
     const routes = pageBuilder().contributes?.routes ?? [];
     const route = (suffix: string) =>
       routes.find(candidate => candidate.path.endsWith(suffix));
-    expect(route("/make-default")?.requiredPermission).toBe(
+    expect(route("/site/parts")?.requiredPermission).toBe(
       "manage-page-builder-site"
     );
     expect(route("/shared-styles/lock")?.requiredPermission).toBe(

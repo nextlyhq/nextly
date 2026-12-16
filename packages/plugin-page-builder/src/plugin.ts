@@ -626,20 +626,13 @@ export const pageBuilder = (
         ...pages.homePage,
         // The starter pages an empty page offers.
         starterPages.starterPages,
-        layouts.makeDefault,
-        layouts.removeLayout,
         ...components.componentDelete,
         layouts.layoutChoices,
-        layouts.layoutCounts,
         layouts.fillNotices,
         // Why the header & footer conversion has not finished, for the
         // admin's notice to those who may manage the site.
         layouts.carryOverNotice,
-        ...layouts.layoutWrites,
-        ...layouts.layoutArea,
-        layouts.setAreaChoices,
-        layouts.areaComponent,
-        layouts.createInArea,
+        layouts.areaComponents,
         pages.pageCollection,
         breakpoints.siteSettings,
         ...customWordColoursRoutes(),

@@ -422,14 +422,7 @@ export function useEditorMount(
    * The field's value as last loaded or saved, which locks keep against;
    * undefined for an entry never saved.
    */
-  savedValue?: unknown,
-  /**
-   * Said when an edit is asked of a page that has none of its own: on a
-   * header & footer set's screen, whose page is a placeholder, every edit of
-   * it is refused with these words, whichever surface asked. Absent, the
-   * page is edited as always.
-   */
-  pageless?: string
+  savedValue?: unknown
 ): EditorMount {
   // The core blocks and every block a plugin contributed, before anything
   // reads the registry. Inside the component that mounts the editor rather
@@ -498,8 +491,7 @@ export function useEditorMount(
       stored,
     },
     kinds,
-    judged,
-    { sentence: pageless, raise: notices.raise }
+    judged
   );
   /*
    * Which document the editor edits: the page, or a header or footer of its
@@ -643,11 +635,7 @@ export type EditorMount = {
 function useEditedState(
   args: Parameters<typeof useRestorableEditorState>[0],
   kinds: readonly DocumentKind[] | undefined,
-  judged: RegionStateArgs,
-  pageless: {
-    readonly sentence: string | undefined;
-    readonly raise: (sentence: string) => void;
-  }
+  judged: RegionStateArgs
 ): {
   page: EditorState;
   editing: EditingTargetState;
@@ -664,53 +652,12 @@ function useEditedState(
   // Refusing every edit for someone who may only look at the page, before
   // anything is handed it, so no surface can reach an edit around the guard.
   const page = useReadOnlyGuard(
-    usePagelessGuard(
-      useRestorableEditorState({ ...args, keeping: kept.keeping }, kinds),
-      usePagelessRefusal(pageless.sentence, pageless.raise)
-    ),
+    useRestorableEditorState({ ...args, keeping: kept.keeping }, kinds),
     readOnly
   );
   const editing = useEditingTarget(page, judged);
   useConnectStyleHistory(editing.active.recordStep);
   return { page, editing, kept, readOnly };
-}
-
-/** How an edit of a page that has none of its own is refused. */
-interface PagelessRefusal {
-  readonly sentence: string;
-  readonly raise: (sentence: string) => void;
-}
-
-/** The refusal for a pageless screen, one object while its parts are the same. */
-function usePagelessRefusal(
-  sentence: string | undefined,
-  raise: (sentence: string) => void
-): PagelessRefusal | undefined {
-  return useMemo(
-    () => (sentence === undefined ? undefined : { sentence, raise }),
-    [sentence, raise]
-  );
-}
-
-/**
- * The page's state, with every edit of it refused where the page is a
- * placeholder: its apply answers nothing, as a refused edit does, and says
- * why. Everything else (selection, history, the style steps) is the state's
- * own. A header or footer edited in place has a state of its own, which this
- * leaves alone.
- */
-export function usePagelessGuard(
-  page: EditorState,
-  pageless: PagelessRefusal | undefined
-): EditorState {
-  return useMemo(() => {
-    if (pageless === undefined) return page;
-    const refuse = (): null => {
-      pageless.raise(pageless.sentence);
-      return null;
-    };
-    return { ...page, apply: refuse, applyAll: refuse };
-  }, [page, pageless]);
 }
 
 /**
