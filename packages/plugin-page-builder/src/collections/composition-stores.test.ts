@@ -173,8 +173,9 @@ describe("a Layout points at real components", () => {
     ).not.toContain("header");
   });
 
-  it("draws the rows as a Header picker and a Footer picker, named Header & footer, never Areas", () => {
-    // The stored rows stay as above; only the form's control changes.
+  it("names the rows Header & footer, never Areas, and draws them as the form's own rows", () => {
+    // The stored rows stay as above. The set's own pickers are gone with its
+    // screens, so the form names no component of the plugin's for them.
     const field = areasField() as
       | (DeclaredField & {
           label?: string;
@@ -182,9 +183,7 @@ describe("a Layout points at real components", () => {
         })
       | undefined;
     expect(field?.label).toBe("Header & footer");
-    expect(field?.admin?.component).toBe(
-      "@nextlyhq/plugin-page-builder/admin#LayoutAreasField"
-    );
+    expect(field?.admin?.component).toBeUndefined();
   });
 });
 

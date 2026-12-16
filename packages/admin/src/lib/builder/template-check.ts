@@ -37,10 +37,10 @@ import {
 } from "nextly/config";
 import { isFieldGroupFieldType } from "nextly/field-group-type";
 
+import { BUILT_IN_FIELD_TYPES } from "./built-in-field-types";
 import { builtInFieldNamesOf } from "./constants";
 import { convertToBuilderField } from "./field-transformers";
 import { builderFieldErrors } from "./field-validators";
-import { BUILT_IN_FIELD_TYPES } from "./offered-field-types";
 import type {
   SchemaTemplate,
   SchemaTemplateField,

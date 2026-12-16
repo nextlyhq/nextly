@@ -132,10 +132,12 @@ components: this page now chooses its header and footer itself, drawing what it 
 published, and a draft stays a draft. The same rule is what the editor applies when you change
 one row of a page that still uses a set.
 
-From the first pass on, the set routes (`/layouts/:id/make-default`, `/layouts/:id/remove` and
-the routes behind the builder's set view) answer "not found", and every write to a set through
-the admin, REST or the Direct API is refused the same way, so no set is chosen or changed
-while pages are being carried over. Once every page is carried over, the sets are retired:
+The sets' screens and their routes are gone: the builder's set view, Make site default, Remove
+header & footer, and the routes behind them (`/layouts/:id/make-default`, `/layouts/:id/remove`
+and the set view's own) are no longer part of the plugin, and answer "not found". From the
+carry-over's first pass on, every other write to a set through REST or the Direct API is refused
+the same way, so no set is chosen or changed while pages are being carried over. Once every page
+is carried over, the sets are retired:
 
 - the `layouts` collection's entries are removed;
 - its admin screens, its REST entries routes, and a Direct API call made for a person or an API
@@ -149,8 +151,12 @@ while pages are being carried over. Once every page is carried over, the sets ar
   of a page restored from before the carry-over keeps its own part choices, and a part it left
   to a set that is gone follows the site default.
 
-The collection and the two page fields stay declared as storage in this release, so no migration
-drops them while a site might still need them; a later release removes them.
+The collection, the two page fields and the settings' `defaultLayout` and `seededLayout` stay
+declared as storage, so no migration drops their table or columns. A site's own migrations can't
+tell whether that site has finished its carry-over, so dropping them in a release would take the
+sets from a site that upgrades straight from a release before the carry-over, before it could
+carry them over. They are dropped only once a release can hold the drop back on each site until
+its carry-over has finished.
 
 The carry-over runs at the start, after the boot, and on every run of the jobs runner until it
 has finished. If it stops part way (a page saved while it ran, or a database error), the sets
