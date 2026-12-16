@@ -156,6 +156,8 @@ export interface SiteVariable {
    * variable was made without them.
    */
   readonly written?: { readonly light: string; readonly dark?: string };
+  /** What a spacing value says it is for; its name says where it doesn't. */
+  readonly purpose?: SiteToken["purpose"];
 }
 
 /** A colour variable's two values, resolved for painting, or `undefined` each. */
@@ -934,6 +936,7 @@ function siteVariableOf(token: SiteToken, mode: TokenMode): SiteVariable {
     // honest answer for a value this package cannot follow.
     swatch: colourHexOf(value, undefined),
     written: token.values,
+    purpose: token.purpose,
   };
 }
 

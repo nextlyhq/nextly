@@ -20,6 +20,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { addThrough, fill, openAddForm, press } from "./add-form.fixture";
 import { colourGroups } from "./colour-groups";
 import { TokensPanel, useVariablesHeader } from "./tokens-panel";
 
@@ -64,6 +65,15 @@ const SITE: SiteTokenSet = {
     { name: "color.muted", kind: "color", values: { light: "#6b7280" } },
   ],
 };
+
+/** Makes a group with "+ New group" and its form. */
+const newGroup = (name: string): Promise<void> =>
+  addThrough(
+    screen.getByRole("button", { name: "New group" }),
+    "New group",
+    "Add group",
+    { Name: name }
+  );
 
 /** The latest set the panel wrote, by test. */
 let saved: SiteTokenSet = SITE;
@@ -523,10 +533,7 @@ describe("a group's fold, kept by its name", () => {
 
   it("opens a group just made with + New group", async () => {
     render(<OpenListHost />);
-    fireEvent.click(screen.getByRole("button", { name: "New group" }));
-    const field = await screen.findByRole("textbox", { name: "Group name" });
-    fireEvent.change(field, { target: { value: "Accents" } });
-    fireEvent.keyDown(field, { key: "Enter" });
+    await newGroup("Accents");
     expect(expanded("Accents")).toBe("true");
   });
 });
@@ -640,13 +647,9 @@ describe("a group's ⋯ menu", () => {
 });
 
 describe("+ New group", () => {
-  it("adds a group to name, which a colour then moves into", async () => {
+  it("adds a group under its name, which a colour then moves into", async () => {
     render(<Host />);
-    fireEvent.click(screen.getByRole("button", { name: "New group" }));
-    const field = await screen.findByRole("textbox", { name: "Group name" });
-    expect(document.activeElement).toBe(field);
-    fireEvent.change(field, { target: { value: "Accents" } });
-    fireEvent.keyDown(field, { key: "Enter" });
+    await newGroup("Accents");
     expect(listed()).toEqual([
       "Brand: Brand, Accent",
       "Text and surfaces: Text, Muted",
@@ -666,75 +669,107 @@ describe("+ New group", () => {
   });
 });
 
-describe("a new group left without a name", () => {
+describe("the New group form", () => {
   const BEFORE = ["Brand: Brand, Accent", "Text and surfaces: Text, Muted"];
+  const open = (): Promise<HTMLElement> =>
+    openAddForm(screen.getByRole("button", { name: "New group" }), "New group");
+  const nameOf = (form: HTMLElement): HTMLInputElement =>
+    within(form).getByRole("textbox", { name: "Name" });
 
-  async function newGroupField(): Promise<HTMLElement> {
-    fireEvent.click(screen.getByRole("button", { name: "New group" }));
-    return screen.findByRole("textbox", { name: "Group name" });
-  }
-
-  it("goes on Escape, the list as it was, and focus back on New group", async () => {
+  it("asks only for a name, and starts on it", async () => {
     render(<Host />);
-    fireEvent.keyDown(await newGroupField(), { key: "Escape" });
-    expect(listed()).toEqual(BEFORE);
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "New group" })
-      )
-    );
-  });
-
-  it("goes on leaving the field untouched, or emptied", async () => {
-    render(<Host />);
-    fireEvent.blur(await newGroupField());
-    expect(listed()).toEqual(BEFORE);
-    const emptied = await newGroupField();
-    fireEvent.change(emptied, { target: { value: "  " } });
-    fireEvent.blur(emptied);
+    const form = await open();
+    expect(within(form).getAllByRole("textbox")).toEqual([nameOf(form)]);
+    expect(nameOf(form).value).toBe("");
+    await waitFor(() => expect(document.activeElement).toBe(nameOf(form)));
     expect(listed()).toEqual(BEFORE);
   });
 
-  it("stays once named, by Enter or by leaving the field", async () => {
+  it("makes nothing on Escape or Cancel, with focus back on New group", async () => {
     render(<Host />);
-    const first = await newGroupField();
-    fireEvent.change(first, { target: { value: "Accents" } });
-    fireEvent.blur(first);
-    const second = await newGroupField();
-    fireEvent.change(second, { target: { value: "Highlights" } });
-    fireEvent.keyDown(second, { key: "Enter" });
-    expect(listed()).toEqual([...BEFORE, "Accents: ", "Highlights: "]);
-  });
-
-  it("stays where Enter keeps the name it came with", async () => {
-    render(<Host />);
-    fireEvent.keyDown(await newGroupField(), { key: "Enter" });
-    expect(listed()).toEqual([...BEFORE, "New group: "]);
-  });
-
-  it("is not a group already named: Escape on its rename keeps it", async () => {
-    render(<Host />);
-    const field = await newGroupField();
-    fireEvent.change(field, { target: { value: "Accents" } });
-    fireEvent.keyDown(field, { key: "Enter" });
-    for (const group of ["Accents", "Brand"]) {
-      fireEvent.click(
-        within(await openGroupMenu(group)).getByRole("menuitem", {
-          name: "Rename group",
-        })
-      );
-      fireEvent.keyDown(
-        await screen.findByRole("textbox", { name: "Group name" }),
-        { key: "Escape" }
-      );
+    for (const leave of [
+      (form: HTMLElement) => {
+        fireEvent.keyDown(nameOf(form), { key: "Escape" });
+      },
+      (form: HTMLElement) => press(form, "Cancel"),
+    ]) {
+      const form = await open();
+      fill(form, "Name", "Accents");
+      await leave(form);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       await waitFor(() =>
         expect(document.activeElement).toBe(
-          screen.getByRole("button", {
-            name: `More actions for group ${group}`,
-          })
+          screen.getByRole("button", { name: "New group" })
         )
       );
     }
+    expect(listed()).toEqual(BEFORE);
+  });
+
+  it("adds on Enter, with focus on the new group's ⋯", async () => {
+    render(<Host />);
+    const form = await open();
+    fireEvent.change(nameOf(form), { target: { value: "Accents" } });
+    fireEvent.keyDown(nameOf(form), { key: "Enter" });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "More actions for group Accents" })
+      )
+    );
+    expect(listed()).toEqual([...BEFORE, "Accents: "]);
+  });
+
+  it.each([
+    ["none", "  ", "Type a name for the group first."],
+    [
+      "one another group has",
+      "Brand",
+      'Another group is already called "Brand".',
+    ],
+    // A tab: a control character, which a label refuses and a field keeps.
+    ["one that could not be stored", "Tab\there", undefined],
+  ])("adds nothing under a name that is %s, and says why", async (...row) => {
+    const [, typed, why] = row;
+    render(<Host />);
+    const form = await open();
+    fill(form, "Name", typed);
+    await press(form, "Add group");
+    expect(nameOf(form).getAttribute("aria-invalid")).toBe("true");
+    const said = within(form).getByRole("status").textContent;
+    if (why === undefined) expect(said).not.toBe("");
+    else expect(said).toBe(why);
+    expect(listed()).toEqual(BEFORE);
+  });
+
+  it("adds several in a row with Add another", async () => {
+    render(<Host />);
+    const form = await open();
+    fill(form, "Name", "Accents");
+    await press(form, "Add another");
+    expect(nameOf(form).value).toBe("");
+    fill(form, "Name", "Highlights");
+    await press(form, "Add group");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(listed()).toEqual([...BEFORE, "Accents: ", "Highlights: "]);
+  });
+
+  it("leaves a group it made named: Escape on its rename keeps it", async () => {
+    render(<Host />);
+    await newGroup("Accents");
+    fireEvent.click(
+      within(await openGroupMenu("Accents")).getByRole("menuitem", {
+        name: "Rename group",
+      })
+    );
+    fireEvent.keyDown(
+      await screen.findByRole("textbox", { name: "Group name" }),
+      { key: "Escape" }
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "More actions for group Accents" })
+      )
+    );
     expect(listed()).toEqual([...BEFORE, "Accents: "]);
   });
 });
@@ -759,31 +794,12 @@ describe("a group's name", () => {
     expect(saved).toBe(SITE);
     expect(listed()[0]).toBe("Brand: Brand, Accent");
   });
-
-  it("keeps a new group's draft name where the one typed could not be stored", async () => {
-    render(<Host />);
-    fireEvent.click(screen.getByRole("button", { name: "New group" }));
-    const field = await screen.findByRole("textbox", { name: "Group name" });
-    fireEvent.change(field, {
-      // A tab: a control character, which a label refuses and a field keeps.
-      target: { value: "Tab\there" },
-    });
-    fireEvent.keyDown(field, { key: "Enter" });
-    expect(listed()).toEqual([
-      "Brand: Brand, Accent",
-      "Text and surfaces: Text, Muted",
-      "New group: ",
-    ]);
-  });
 });
 
 describe("a new group's Add color", () => {
   it("adds the colour to that group", async () => {
     render(<Host />);
-    fireEvent.click(screen.getByRole("button", { name: "New group" }));
-    const field = await screen.findByRole("textbox", { name: "Group name" });
-    fireEvent.change(field, { target: { value: "Accents" } });
-    fireEvent.keyDown(field, { key: "Enter" });
+    await newGroup("Accents");
     fireEvent.click(
       screen.getByRole("button", { name: "Add color to Accents" })
     );
@@ -805,10 +821,7 @@ describe("a new group's Add color", () => {
 describe("a new group a colour has moved into", () => {
   it("does not come back empty once renamed or removed", async () => {
     render(<Host />);
-    fireEvent.click(screen.getByRole("button", { name: "New group" }));
-    const field = await screen.findByRole("textbox", { name: "Group name" });
-    fireEvent.change(field, { target: { value: "Accents" } });
-    fireEvent.keyDown(field, { key: "Enter" });
+    await newGroup("Accents");
     const menu = await openMenu("Accent");
     fireEvent.keyDown(
       within(menu).getByRole("menuitem", { name: "Move to group…" }),

@@ -167,8 +167,6 @@ function expectReadableLink(className: string, what: string): void {
 
 /** The links each file draws, and how many, so a missed one is noticed. */
 const LINK_FILES: Record<string, number> = {
-  "./RemoveLayoutAction.tsx": 1,
-  "./RemoveLayoutMove.tsx": 1,
   "./DeleteComponentDialog.tsx": 1,
   "./TemplateDesignDetails.tsx": 1,
   "./editor/site-settings/breakpoint-undo-step.tsx": 1,

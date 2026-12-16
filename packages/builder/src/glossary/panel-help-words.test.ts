@@ -55,8 +55,32 @@ describe("each panel's help", () => {
   });
 });
 
+describe("the Design panel's Styles and Text sections", () => {
+  it("say what each section does for you in one line, and the rest behind the ⓘ", () => {
+    expect(PANEL_HELP_WORDS.blockStyles.line).toBe(
+      "Saved styles for each kind of block."
+    );
+    expect(PANEL_HELP_WORDS.blockStyles.info).toContain("★ marks the default");
+    expect(PANEL_HELP_WORDS.sharedStyles.line).toBe(
+      "Your own styles for any block."
+    );
+  });
+
+  it("names Save as shared style the way the menu does, less its …", () => {
+    expect(PANEL_EMPTY_WORDS.sharedStyles.line).toBe(
+      `Select a block, then ⋯ › ${CONVERSION_WORDS.saveAsSharedStyle.replace("…", "")}.`
+    );
+  });
+});
+
 describe("each panel's empty state", () => {
-  for (const panel of ["layers", "components", "sections"] as const) {
+  for (const panel of [
+    "layers",
+    "components",
+    "sections",
+    "sharedStyles",
+    "textStyles",
+  ] as const) {
     it(`${panel}: a short title, and at most one line under it`, () => {
       const empty = PANEL_EMPTY_WORDS[panel];
       expect(sentences(empty.title)).toBe(1);

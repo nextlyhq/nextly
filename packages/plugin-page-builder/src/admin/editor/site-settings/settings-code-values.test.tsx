@@ -113,10 +113,7 @@ afterEach(() => {
 function readWith(over: Partial<SiteSettingsRead>): SiteSettingsRead {
   return {
     mayManageSite: true,
-    mayChooseDefaultLayout: false,
-    defaultLayout: null,
     breakpoints: CODE_SET,
-    layouts: [],
     prefix: { current: "--site-" },
     ...over,
   };

@@ -70,6 +70,7 @@ import {
 } from "./declarations";
 import type { SiteTextMap } from "./site-text";
 import { checkTokenKind, tokenKindExample } from "./site-token-kind";
+import type { TokenPurpose } from "./token-purpose";
 import { typeSizeDefaultTokens } from "./type-size-defaults";
 
 /** The marker a host sets to choose a mode, written with the dark sheet. */
@@ -150,6 +151,11 @@ export interface SiteToken {
    * group never changes the code name, so moving a colour moves no CSS.
    */
   group?: string;
+  /**
+   * What a spacing value is for, which the editor's padding, margin and gap
+   * lists offer it by. Display-only, as `group` is. Absent, its name says.
+   */
+  purpose?: TokenPurpose;
   /**
    * Fields found under THIS system's own extension key that this build does not
    * read, kept so it can write them back out.

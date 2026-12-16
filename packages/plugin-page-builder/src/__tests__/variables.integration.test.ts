@@ -50,6 +50,8 @@ import {
   variableRemovalChecks,
 } from "../variables-routes";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 /** Where the variable usage index's rows live. */
@@ -355,7 +357,11 @@ describe.each(getConfiguredTestDialects())(
     const route = (sub: string) =>
       `plugins/${PAGE_BUILDER_PLUGIN_NAME}/variables/${sub}`;
     const SINGLE = `singles/${SITE_STYLE_SLUG}`;
-    const DESIGN = ["read-site-style", "update-site-style"];
+    const DESIGN = [
+      "read-site-style",
+      "update-site-style",
+      ...PAGE_EDITOR_PERMISSIONS,
+    ];
 
     /** A page's stored content, set past every check on the page's row. */
     async function plantContent(

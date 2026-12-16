@@ -23,11 +23,9 @@ import type { DesignTab } from "../panels/design/tokens-studio";
 import { OpenDesignTabContext } from "../panels/design/variable-choice";
 import {
   browserStore,
-  BUILDER_CHROME_CLASS,
   BUILDER_TOKENS_CLASS,
   DEFAULT_PREFERENCES,
   fitsFullShell,
-  MIN_SHELL_WIDTH,
   SHELL_PREFERENCES_KEY,
   type PreferenceStore,
   type ShellPreferences,
@@ -40,12 +38,12 @@ import {
   NoticeSinkProvider,
   useNoticeQueue,
 } from "./builder-notices";
+import { NarrowNotice } from "./narrow-notice";
 import { ShellActiveContext, useShellIsActive } from "./shell-active";
 import { usePreferences } from "./shell-preferences";
 import type { BuilderShellProps } from "./shell-props";
 import { SettingsRequestContext } from "./shell-rail-dialogs";
 import { ShellRegions } from "./shell-regions";
-import { DEFAULT_EXIT_LABEL } from "./shell-top-bar";
 
 export type {
   BuilderShellProps,
@@ -232,7 +230,9 @@ export function BuilderShell({
    */
   const handledPanelRequest = React.useRef<number | undefined>(undefined);
   React.useEffect(() => {
-    if (openPanelRequest === undefined) return;
+    // A read-only document's shell draws no panel, and a request leaves the
+    // author's own side preferences as they were.
+    if (openPanelRequest === undefined || props.readOnly === true) return;
     /*
      * Nothing is applied until THIS store's read has landed, and that ordering
      * is the whole of this guard.
@@ -269,7 +269,7 @@ export function BuilderShell({
     if (handledPanelRequest.current === openPanelRequest.count) return;
     handledPanelRequest.current = openPanelRequest.count;
     update(current => withPanelOpened(current, openPanelRequest));
-  }, [openPanelRequest, update, loadedFromCurrentStore]);
+  }, [openPanelRequest, update, loadedFromCurrentStore, props.readOnly]);
 
   // The style guide opens Design on an item's tab the way a request does.
   const showDesignTab = React.useCallback(
@@ -478,59 +478,12 @@ export function BuilderShell({
             />
           </div>
           {!shellFits ? (
-            <div
-              // No caller `className` here: the wrapper above owns the host's
-              // positioning now, and repeating it would apply a grid area or a
-              // border twice.
-              className={cn(
-                BUILDER_CHROME_CLASS,
-                "flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
-              )}
-            >
-              {/*
-               * Worded as WIDTH rather than as a screen, because the shell
-               * measures the space it was given. An editor embedded in a narrow
-               * column on a large display is the case that named the wrong
-               * cause: the author's screen is fine and widening it changes
-               * nothing.
-               */}
-              <p className="text-sm font-medium">
-                The page editor needs more width
-              </p>
-              {/*
-               * The escape sentence and the button below it are ONE UNIT with the
-               * handler: all three present, or all three absent.
-               *
-               * Keeping the copy while dropping the control would instruct the
-               * author to go somewhere and then offer nothing to get there — and
-               * keeping a button with no handler is worse, because it looks
-               * operable. A host that supplies no `onExit` has no destination to
-               * offer, and an embedded one needs none: the author is already
-               * inside the surrounding form and can scroll to the rest of it.
-               */}
-              {props.onExit ? (
-                <>
-                  <p className="text-[color:var(--nx-builder-text-muted)] max-w-sm text-sm">
-                    The editor needs at least {MIN_SHELL_WIDTH}px of width. In a
-                    narrower space you can still edit this page&apos;s content
-                    from the admin.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={props.onExit}
-                    className="border-[color:var(--nx-builder-border)] focus-visible:ring-ring rounded-md border px-3 py-1.5 text-sm font-medium focus-visible:ring-2 focus-visible:outline-none"
-                  >
-                    {/* The same words as the top bar's arrow, so the two
-                        ways out say the same place. */}
-                    {props.exitLabel ?? DEFAULT_EXIT_LABEL}
-                  </button>
-                </>
-              ) : (
-                <p className="text-[color:var(--nx-builder-text-muted)] max-w-sm text-sm">
-                  The editor needs at least {MIN_SHELL_WIDTH}px of width.
-                </p>
-              )}
-            </div>
+            <NarrowNotice
+              onExit={props.onExit}
+              exitLabel={props.exitLabel}
+              readOnly={props.readOnly === true}
+              narrowAlternative={props.narrowAlternative}
+            />
           ) : null}
 
           {/* The editor stays MOUNTED while the notice is up, rather than being

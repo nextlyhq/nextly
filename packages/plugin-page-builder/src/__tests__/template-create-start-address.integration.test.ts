@@ -40,8 +40,14 @@ import type { TemplateActionResult } from "../templates/template-actions-contrac
 
 import { call, holding, person, post } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** May make templates, but not change where a collection is served. */
-const TEMPLATE_AUTHOR = ["read-templates", "create-templates"];
+const TEMPLATE_AUTHOR = [
+  "read-templates",
+  "create-templates",
+  ...PAGE_EDITOR_PERMISSIONS,
+];
 
 /** The same, and may change where a collection's entries are served. */
 const ROUTING_AUTHOR = [...TEMPLATE_AUTHOR, "manage-template-routing"];

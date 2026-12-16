@@ -622,6 +622,8 @@ describeEachDialect(
         await t.nextly.create({
           collection: "archive-plain",
           data: {
+            // A published entry has a title: publishing refuses one without.
+            title: "A published entry",
             body: "Published body",
             passcode: passcodes.live,
             status: "published",

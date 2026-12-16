@@ -49,8 +49,8 @@
       "compiled": 6
     },
     "docs/configuration/fields.mdx": {
-      "samples": 43,
-      "compiled": 3
+      "samples": 44,
+      "compiled": 4
     },
     "docs/configuration/index.mdx": {
       "samples": 1,
@@ -257,15 +257,15 @@
       "compiled": 3
     },
     "docs/permissions/index.mdx": {
-      "samples": 14,
-      "compiled": 10
+      "samples": 15,
+      "compiled": 11
     },
     "docs/plugins/accounts.mdx": {
       "samples": 1,
       "compiled": 1
     },
     "docs/plugins/admin-ui.mdx": {
-      "samples": 36,
+      "samples": 37,
       "compiled": 21
     },
     "docs/plugins/ai-tasks.mdx": {
@@ -317,7 +317,7 @@
       "compiled": 1
     },
     "docs/plugins/permissions.mdx": {
-      "samples": 4,
+      "samples": 5,
       "compiled": 1
     },
     "docs/plugins/proxy.mdx": {
@@ -588,12 +588,12 @@
       "reader-file #11 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/admin-ui.mdx": {
-      "uninstalled #34 error TS2307: Cannot find module '@acme/nextly-plugin-reports' or its corresponding type declarations.": 1,
+      "uninstalled #35 error TS2307: Cannot find module '@acme/nextly-plugin-reports' or its corresponding type declarations.": 1,
       "reader-file #0 error TS2307: Cannot find module './ReportsView' or its corresponding type declarations.": 1,
       "reader-file #1 error TS2882: Cannot find module or type declarations for side-effect import of '../../../types/generated/plugin-admin-imports.generated'.": 1,
       "reader-file #2 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1,
       "reader-file #2 error TS2307: Cannot find module '../../../types/generated/plugin-admin-components.generated' or its corresponding type declarations.": 1,
-      "reader-file #31 error TS2307: Cannot find module './widgets' or its corresponding type declarations.": 1
+      "reader-file #32 error TS2307: Cannot find module './widgets' or its corresponding type declarations.": 1
     },
     "docs/plugins/commerce/index.mdx": {
       "uninstalled #0 error TS2307: Cannot find module '@nextlyhq/plugin-commerce' or its corresponding type declarations.": 1,

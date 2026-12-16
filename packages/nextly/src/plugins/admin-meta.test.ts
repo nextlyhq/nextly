@@ -362,6 +362,50 @@ describe("buildPluginAdminMeta", () => {
     expect(meta[0].settings?.component).toBe("@acme/p/admin#Settings");
   });
 
+  it("serves an item's, a child's and a page's list of permissions as declared", () => {
+    const either = ["manage-site", "update-style"];
+    const meta = buildPluginAdminMeta(
+      asPlugins([
+        {
+          ...base,
+          contributes: {
+            admin: {
+              menu: [
+                {
+                  label: "Settings",
+                  to: "/admin/plugins/acme-p/settings",
+                  requiredPermission: either,
+                  children: [
+                    {
+                      label: "Fonts",
+                      to: "/admin/plugins/acme-p/fonts",
+                      requiredPermission: either,
+                    },
+                  ],
+                },
+              ],
+              pages: [
+                {
+                  path: "settings",
+                  component: "@acme/p/admin#Settings",
+                  requiredPermission: either,
+                },
+                // Registered, as the child's link to it is left out otherwise.
+                { path: "fonts", component: "@acme/p/admin#Fonts" },
+              ],
+            },
+          },
+        },
+      ]),
+      undefined
+    );
+    // As the browser reads it, after the trip as JSON.
+    const served = JSON.parse(JSON.stringify(meta[0])) as (typeof meta)[0];
+    expect(served.menu?.[0]?.requiredPermission).toEqual(either);
+    expect(served.menu?.[0]?.children?.[0]?.requiredPermission).toEqual(either);
+    expect(served.pages?.[0]?.requiredPermission).toEqual(either);
+  });
+
   describe("the permission the settings page asks for", () => {
     const settingsPage = { component: "@acme/p/admin#Settings" };
 
