@@ -30,7 +30,10 @@ import {
 } from "../../schema/pipeline/live-table-facts";
 import { quoteIdent } from "../../schema/pipeline/sql-templates/identifier-quoting";
 import { restatedColumn } from "../../schema/pipeline/sql-templates/mysql-live-restate";
-import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
+import {
+  fieldsStoredOnRow,
+  type ColumnOrigin,
+} from "../../schema/services/field-column-descriptor";
 import { languageRevisionTable } from "../../schema/services/runtime-schema-generator";
 import {
   CHANGED_AT_COLUMN,
@@ -980,7 +983,10 @@ export async function reconcileCompanionColumns(
   // Every column the companion holds: translated fields', and the overlay columns of repeaters and
   // groups keeping translations inside, added like any other missing column. Hoisted so the
   // concurrency recheck in the catch can reuse it.
-  const desired = args.fields.filter(f => hasTranslationColumn(f, true));
+  // Read from the fields a row holds, a group with no name's among them, as the spec is built.
+  const desired = fieldsStoredOnRow(args.fields).filter(f =>
+    hasTranslationColumn(f, true)
+  );
   // Whether the companion's columns are left in step: false once a failure is reported, so the
   // caller builds nothing more on them, such as a unique index over a column this run refused.
   let failed = false;
@@ -2173,11 +2179,13 @@ async function createOrCompleteCompanionTable(
   // Declared out here so the catch can tell whether this run holds the transition. Losing the
   // CREATE race after claiming is not the same as losing it before.
   let claimToken: string | undefined;
-  const localizedNames = new Set(resolveLocalizedFieldNames(args.fields, true));
-  const newLocalized = args.fields.filter(f => localizedNames.has(f.name));
+  // The fields a row holds, a group with no name's among them, as the companion's spec reads.
+  const onRow = fieldsStoredOnRow(args.fields);
+  const localizedNames = new Set(resolveLocalizedFieldNames(onRow, true));
+  const newLocalized = onRow.filter(f => localizedNames.has(f.name));
   // Created with the companion, never seeded: an overlay column holds translations kept apart
   // from a structure that stays on the main table, so nothing on main is copied into it.
-  const overlays = args.fields.filter(f => keepsTranslationsInside(f, true));
+  const overlays = onRow.filter(f => keepsTranslationsInside(f, true));
   try {
     if (await companionTableExists(adapter, companionTableName)) {
       // An existing companion normally means there is nothing to do. It means the opposite when a

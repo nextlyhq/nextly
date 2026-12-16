@@ -160,6 +160,7 @@ import { sqliteTableRebuildStatements } from "../pipeline/sql-templates/sqlite-r
 import { schemaVersionStoreSql } from "../schema-version";
 import {
   columnsDeclaredBy,
+  fieldsStoredOnRow,
   toSnakeCase,
   type ColumnOrigin,
 } from "../services/field-column-descriptor";
@@ -3353,7 +3354,9 @@ function addsEntryFor(
     ...joining,
     ...renamed.map(r => r.to),
   ]);
-  const translated = c.fields.filter(f => isFieldLocalized(f, true));
+  const translated = fieldsStoredOnRow(c.fields).filter(f =>
+    isFieldLocalized(f, true)
+  );
   const isAdded = (f: (typeof translated)[number]) => {
     const column = fieldToLocalizedColumnSpec(
       f,
@@ -4357,10 +4360,10 @@ function warnOfRenamesIntoShared(
   const recorded = [...previous.columns];
   const columnOf = (field: MinimalConfigField) =>
     fieldToLocalizedColumnSpec(field, dialect, columnOriginOf(c, kind))?.name;
-  const current = new Set(c.fields.map(columnOf));
+  const current = new Set(fieldsStoredOnRow(c.fields).map(columnOf));
   const gone = recorded.filter(name => !current.has(name));
   const onMain = new Set(prevMain.columns.map(col => col.name));
-  const added = c.fields.filter(field => {
+  const added = fieldsStoredOnRow(c.fields).filter(field => {
     const name = columnOf(field);
     return (
       !isFieldLocalized(field, true) &&
@@ -4577,7 +4580,7 @@ function withLocalizedMarker(
 function overlayContainersOf(
   entity: MinimalConfigEntity
 ): MinimalConfigEntity["fields"] {
-  return entity.fields.filter(field =>
+  return fieldsStoredOnRow(entity.fields).filter(field =>
     keepsTranslationsInside(field as StructuredField, true)
   );
 }
@@ -4644,7 +4647,9 @@ function overlaysEntryFor(
     dialect,
     defaultLocale,
     status: publishesPerLanguage(entity),
-    recorded: entity.fields.filter(f => isFieldLocalized(f, true)),
+    recorded: fieldsStoredOnRow(entity.fields).filter(f =>
+      isFieldLocalized(f, true)
+    ),
     added,
     builtBy,
   });

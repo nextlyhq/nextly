@@ -63,7 +63,9 @@ export function deriveCompanionSpec(
   if (!args.collectionLocalized) return null;
 
   const columns: LocalizedColumnSpec[] = [];
-  for (const f of args.fields) {
+  // The fields a row holds, a group with no name's among them: they are stored on the row as the
+  // entity's own, so each translated one needs its column here, as `hasTranslationsTable` reads.
+  for (const f of fieldsStoredOnRow(args.fields)) {
     if (!isFieldLocalized(f, true)) continue;
     const col = fieldToLocalizedColumnSpec(f, args.dialect, args.builtBy);
     if (col) columns.push(col);
@@ -89,7 +91,7 @@ export function deriveCompanionTableSpec(
 ): CompanionMigrationSpec | null {
   const spec = deriveCompanionSpec(args);
   if (!args.collectionLocalized) return spec;
-  const overlays = args.fields
+  const overlays = fieldsStoredOnRow(args.fields)
     .filter(field => keepsTranslationsInside(field, true))
     .flatMap(field => {
       const column = fieldToLocalizedColumnSpec(
