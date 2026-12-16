@@ -9,7 +9,7 @@
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
-import { block, clickBlock } from "./canvas/editor-driver";
+import { block, clickBlock, pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
 import { createEntry } from "./support/runtime-collection";
@@ -17,6 +17,8 @@ import { fileAccount, test } from "./support/test";
 
 const RUN = Date.now().toString(36);
 const HEADING = "00000000-0000-4000-8000-00000000e001";
+/** The words the client writes in place of the heading's. */
+const WORDS = `Spring offers ${RUN}`;
 
 /** What each held control says, from the editor's glossary. */
 const LAYOUT_REASON =
@@ -83,7 +85,7 @@ test.afterAll(async () => {
 });
 
 test.describe("a client who may change words and images", () => {
-  test("edits the heading's words, with Hide on and the HTML id held with the reason", async () => {
+  test("edits and saves the heading's words, with Hide on and the HTML id held with the reason", async () => {
     await gotoAdmin(page, `/collections/pages/${pageId}/builder?field=content`);
     await expect(canvas(page)).toBeVisible({ timeout: 60_000 });
     await expect(await block(page, HEADING)).toBeVisible({ timeout: 30_000 });
@@ -92,9 +94,24 @@ test.describe("a client who may change words and images", () => {
       inspector(page).getByRole("tab", { name: "Advanced" })
     ).toBeVisible();
 
-    // The words: the Content tab's field is theirs.
+    // The words: the Content tab's field is theirs, and the change saves.
     const text = inspector(page).getByRole("textbox", { name: "Text" });
     await expect(text).toBeEnabled();
+    await text.fill(WORDS);
+    await expect(await block(page, HEADING)).toContainText(WORDS);
+    await pressSave(page);
+    await expect(
+      bar(page).getByRole("button", { name: "Saved", exact: true })
+    ).toBeVisible({ timeout: 30_000 });
+    // Stored: the page read back holds the new words.
+    await expect
+      .poll(async () => {
+        const read = await admin.get(
+          `/admin/api/collections/pages/entries/${pageId}?draft=true`
+        );
+        return JSON.stringify(await read.json()).includes(WORDS);
+      })
+      .toBe(true);
 
     // Advanced: Hide on is layout, the HTML id is code.
     await inspector(page).getByRole("tab", { name: "Advanced" }).click();

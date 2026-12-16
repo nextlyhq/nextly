@@ -27,6 +27,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import {
   refusedForRole,
+  type EditingTargetState,
   type EditorAllowedEdits,
   type EditorState,
 } from "@nextlyhq/builder/shell";
@@ -176,17 +177,21 @@ export function useRightsGuard(
  * guarded where it is made, so it is handed on as it is.
  */
 export function useActiveRightsGuard(
-  active: EditorState,
+  editing: Pick<EditingTargetState, "active" | "target">,
   page: EditorState,
   allowed: EditorAllowedEdits,
   definitions: PageEditDefinitions,
   raise: (sentence: string) => void
 ): EditorState {
+  const { active, target } = editing;
   return useRightsGuard(
     active,
     active === page ? undefined : allowed,
     definitions,
-    raise
+    raise,
+    // The region as editing it began, its latest saved version, whose blocks
+    // a block cut and pasted back may copy, as the page's saved form does.
+    target.kind === "region" ? target.document : undefined
   );
 }
 

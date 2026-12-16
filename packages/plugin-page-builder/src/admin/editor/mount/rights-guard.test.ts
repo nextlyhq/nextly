@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * The rights guard: each edit read by the server's own classifier, refused
  * where it makes a kind of change the person's role lacks the switch for,
@@ -12,9 +13,14 @@ import type {
   PageEditKind,
 } from "@nextlyhq/blocks-engine";
 import { ROLE_RIGHT_WORDS, type EditorState } from "@nextlyhq/builder/shell";
+import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { refusalForEdit, rightsGuardedState } from "./rights-guard";
+import {
+  refusalForEdit,
+  rightsGuardedState,
+  useActiveRightsGuard,
+} from "./rights-guard";
 
 /** A Text block whose `text` is on its Content tab. */
 const DEFINITIONS: PageEditDefinitions = {
@@ -239,5 +245,46 @@ describe("the guarded state", () => {
     expect(rightsGuardedState(state, undefined, DEFINITIONS, vi.fn())).toBe(
       state
     );
+  });
+});
+
+describe("a header or footer edited in place", () => {
+  it("lets a block cut from the region's saved form be pasted back", () => {
+    const styled = text("k", {
+      styles: { default: { base: { gap: "inherit" } } },
+    } as Partial<BlockNode>);
+    const saved = { ...PAGE, kind: "component", nodes: [styled] };
+    const cut = { ...saved, nodes: [] } as unknown as BlockDocument;
+    const apply = vi.fn(() => cut);
+    const active = {
+      document: cut,
+      apply,
+      applyAll: vi.fn(() => cut),
+    } as unknown as EditorState;
+    const page = { document: PAGE } as unknown as EditorState;
+    const raise = vi.fn();
+    const builds: ReadonlySet<PageEditKind> = new Set(["content", "structure"]);
+    const { result } = renderHook(() =>
+      useActiveRightsGuard(
+        {
+          active,
+          target: {
+            kind: "region",
+            area: "header",
+            document: saved as unknown as BlockDocument,
+          } as never,
+        },
+        page,
+        builds,
+        DEFINITIONS,
+        raise
+      )
+    );
+    const pasted = { ...styled, id: "k2" } as BlockNode;
+    const op = { kind: "insert", node: pasted, at } as unknown as BuilderOp;
+
+    result.current.apply(op);
+    expect(raise).not.toHaveBeenCalled();
+    expect(apply).toHaveBeenCalledWith(op);
   });
 });

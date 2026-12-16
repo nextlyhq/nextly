@@ -709,7 +709,7 @@ function useEditedState(
   // own state is left exactly as it was. A header edited in place is judged
   // as the page is: its edits of a kind the person may not make are refused.
   const editor = useActiveRightsGuard(
-    editing.active,
+    editing,
     page,
     allowedEdits,
     BLOCK_DEFINITIONS,
