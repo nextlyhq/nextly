@@ -399,9 +399,8 @@ describe("exactly one navigation source claims Pages", () => {
       COMPONENTS_SLUG,
       PATTERNS_SLUG,
       TEMPLATES_SLUG,
-      // Settings, the bindings report and the Fonts page, pages rather
-      // than collections.
-      undefined,
+      // Settings and the bindings report, pages rather than collections.
+      // Fonts is a tab of Settings, so it has no menu item of its own.
       undefined,
       undefined,
     ]);
