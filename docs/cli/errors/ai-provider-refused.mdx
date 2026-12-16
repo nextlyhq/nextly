@@ -1,0 +1,25 @@
+---
+title: AI_PROVIDER_REFUSED
+description: "The AI provider refused an AI task's request: its key (a 401 or 403 answer) or the request itself (another 4xx answer), so nothing was written."
+---
+
+## Cause
+
+The AI provider refused an AI task's request: its key (a 401 or 403 answer) or the request itself (another 4xx answer), so nothing was written.
+
+The provider answered the request with a refusal. A `401` or `403` means it refused the key: the key was revoked, mistyped, or has no access to the model the role names. Another `4xx` means it refused the request itself, for example a model name it doesn't know. Either would be refused again, so the run isn't retried and the role's fallback isn't asked. The message names the provider and the role; it never shows the key.
+
+## Fix
+
+- For a refused key, enter a working key for the provider in **Settings › AI**, or set its environment variable on the server.
+- For a refused request, check the model the role is mapped to in **Settings › AI** or in `ai({ roles })`.
+- Run the task again.
+
+## Example
+
+```text
+✗ The AI provider "openai" refused its key for the "writer" role: it may have been revoked or mistyped. Nothing was written.
+  Why:  The provider answered that it won't take the request. A refused key has been revoked, mistyped or has no access to the model; a refused request is one the same provider would refuse again, so it isn't retried.
+  Next: Enter a working key in Settings › AI, or check the model the role names, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-refused  (AI_PROVIDER_REFUSED)
+```

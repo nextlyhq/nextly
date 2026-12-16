@@ -134,6 +134,8 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "Remove the starter spacing steps and corners",
     "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
     "Starter values",
+    // How the page's own blocks are arranged, never a header & footer set.
+    "Page content and layout",
   ],
   // A header or footer the site's own code draws around the canvas.
   "canvas/site-chrome-cues.tsx": [

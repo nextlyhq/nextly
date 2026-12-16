@@ -283,13 +283,13 @@ describe("a block style's use line, on its card's tooltip and atop its ⋯", () 
         onPages(0, 0, false),
         "Button"
       )
-    ).toBe("Not counted yet");
+    ).toBe("Still checking");
   });
 
-  it('says "Not counted yet" before the site has answered', () => {
+  it('says "Still checking" before the site has answered', () => {
     expect(
       blockStyleUseLine({ own: false }, undefined, undefined, "Button")
-    ).toBe("Not counted yet");
+    ).toBe("Still checking");
     expect(
       blockStyleUseLine(
         { own: false },
@@ -297,7 +297,7 @@ describe("a block style's use line, on its card's tooltip and atop its ⋯", () 
         undefined,
         "Button"
       )
-    ).toBe("Not counted yet");
+    ).toBe("Still checking");
   });
 
   it("says a block's own style reaches every block of its type, which no count holds", () => {

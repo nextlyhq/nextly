@@ -20,6 +20,8 @@ import {
   type JSX,
 } from "react";
 
+import type { PreviewLinkDocument } from "@admin/services/previewLinkApi";
+
 import { useOptionalEntryLocale } from "../EntryLocaleContext";
 
 import type { EntryFieldsLayout } from "./entry-fields-layout";
@@ -125,6 +127,14 @@ export interface EntryFormContextValue {
    * Preview action is absent, for the same reasons.
    */
   preview?: DocumentPreview;
+
+  /**
+   * The document a shared preview link names, where the editor offers to
+   * share one: read through `useCanSharePreview` and drawn by
+   * `DocumentSharePreview`. Absent wherever the editor's own "Share preview
+   * link…" is, for the same reasons.
+   */
+  share?: PreviewLinkDocument;
 
   /**
    * The document's own fields, as the form draws them.
@@ -316,6 +326,9 @@ export interface EntryFormContextProviderProps {
    */
   openPreviewBeside?: () => void;
 
+  /** The document a shared preview link names, where the editor offers one. */
+  share?: PreviewLinkDocument | undefined;
+
   /** The document's own fields, for a field's address inside a row. */
   fields?: readonly FieldConfig[];
 
@@ -369,6 +382,7 @@ export function EntryFormContextProvider({
   entryFieldsLayout,
   openPreview,
   openPreviewBeside,
+  share,
   fields,
   keepsRecoveryPoints,
   children,
@@ -380,6 +394,16 @@ export function EntryFormContextProvider({
    */
   const status = documentStatus?.status;
   const hasWorkingDraft = documentStatus?.hasWorkingDraft;
+  // The shared document by its value, as the caller builds it afresh each
+  // render: the same document keeps the same object.
+  const shareKey = share === undefined ? undefined : JSON.stringify(share);
+  const shared = useMemo(
+    () =>
+      shareKey === undefined
+        ? undefined
+        : (JSON.parse(shareKey) as PreviewLinkDocument),
+    [shareKey]
+  );
   const value = useMemo(
     () => ({
       entryId,
@@ -413,6 +437,8 @@ export function EntryFormContextProvider({
                 : { openBeside: openPreviewBeside }),
             },
           }),
+      // Spread for the same reason: absent means nothing may be shared.
+      ...(shared === undefined ? {} : { share: shared }),
       // Spread for the same reason: absent means the surface did not say.
       ...(fields === undefined ? {} : { fields }),
       // Spread for the same reason: absent means the editor did not say.
@@ -429,6 +455,7 @@ export function EntryFormContextProvider({
       entryFieldsLayout,
       openPreview,
       openPreviewBeside,
+      shared,
       fields,
       keepsRecoveryPoints,
     ]
@@ -634,6 +661,14 @@ export function useEntryFieldsLayout(): EntryFieldsLayout | null {
  */
 export function useDocumentPreview(): DocumentPreview | null {
   return useContext(EntryFormContext)?.preview ?? null;
+}
+
+/**
+ * The document a shared preview link names, where the surrounding editor
+ * offers to share one; null otherwise.
+ */
+export function useDocumentShareTarget(): PreviewLinkDocument | null {
+  return useContext(EntryFormContext)?.share ?? null;
 }
 
 export function useDocumentStatus(): DocumentStatus | null {

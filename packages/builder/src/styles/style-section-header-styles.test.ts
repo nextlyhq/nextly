@@ -210,13 +210,13 @@ describe("an inherited colour's swatch", () => {
 });
 
 describe("an inherited value's source tag", () => {
-  it("is a muted pill on the label's line, cut before the label is", () => {
+  it("is muted words, cut before the label is", () => {
     // Always shown, unlike the dot: it is half of what the greyed value in
     // the control means. One line, so the row stays one line; it gives way
     // first, its whole source in its tooltip and name.
     const tag = ruleBody(".nx-style-inspector__source-tag");
     expect(tag).toContain("color: var(--nx-builder-text-muted)");
-    expect(tag).toContain("border-radius: 999px");
+    expect(tag).not.toContain("border:");
     expect(tag).toContain("white-space: nowrap");
     expect(tag).toContain("text-overflow: ellipsis");
     expect(tag).toContain("flex: 0 100 auto");

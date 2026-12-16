@@ -110,9 +110,16 @@ function unfold(name: string): void {
 const fieldsList = (): HTMLElement =>
   screen.getByRole("list", { name: "Fields" });
 
+/** The panel on the form, its Fields unfolded: they come after Form. */
+function mountFields(...form: Parameters<typeof mount>) {
+  const editor = mount(...form);
+  unfold("Fields");
+  return editor;
+}
+
 describe("a Form's Fields", () => {
   it("lists a new form's Name, Email and Message, with their types and marks", () => {
-    mount();
+    mountFields();
     const rows = within(fieldsList()).getAllByRole("listitem");
     expect(rows.map(row => row.textContent)).toEqual([
       expect.stringMatching(/^Name \*, required.*Text$/),
@@ -122,7 +129,7 @@ describe("a Form's Fields", () => {
   });
 
   it("adds a field with '+ Add field', its name written as it is added", () => {
-    const editor = mount();
+    const editor = mountFields();
     fireEvent.click(screen.getByRole("button", { name: "+ Add field" }));
     const fields = written(editor).fields as unknown[];
     expect(fields).toHaveLength(4);
@@ -136,7 +143,7 @@ describe("a Form's Fields", () => {
   it("numbers each new field, so new rows can be told apart", () => {
     const base = (form.defaultProps as { fields: unknown[] }).fields;
     const added = (fields: unknown[]) => {
-      const editor = mount({ fields });
+      const editor = mountFields({ fields });
       fireEvent.click(screen.getByRole("button", { name: "+ Add field" }));
       cleanup();
       return (written(editor).fields as { label: string; name: string }[]).at(
@@ -159,7 +166,7 @@ describe("a Form's Fields", () => {
   });
 
   it("keeps a field's name when its label is renamed, for a field stored without one", () => {
-    const editor = mount({ fields: [{ label: "Email", type: "email" }] });
+    const editor = mountFields({ fields: [{ label: "Email", type: "email" }] });
     fireEvent.click(screen.getByRole("button", { name: /^Email/ }));
     const label = screen.getByLabelText("Label");
     fireEvent.change(label, { target: { value: "Work email" } });
@@ -170,7 +177,9 @@ describe("a Form's Fields", () => {
   });
 
   it("moves each field with its own name, for fields of one label stored without one", () => {
-    const editor = mount({ fields: [{ label: "Email" }, { label: "Email" }] });
+    const editor = mountFields({
+      fields: [{ label: "Email" }, { label: "Email" }],
+    });
     const [first] = screen.getAllByRole("button", { name: "Move Email" });
     fireEvent.keyDown(first!, { key: "ArrowDown" });
     expect(
@@ -180,7 +189,9 @@ describe("a Form's Fields", () => {
 
   it("keeps a long unbroken label whole on hover", () => {
     const long = "W".repeat(300);
-    mount({ fields: [{ label: long, name: "long" }, { label: "Email" }] });
+    mountFields({
+      fields: [{ label: long, name: "long" }, { label: "Email" }],
+    });
     const row = within(fieldsList()).getAllByRole("listitem")[0]!;
     const words = row.querySelector(".nx-form-fields__label");
     expect(words?.getAttribute("title")).toBe(long);
@@ -189,7 +200,7 @@ describe("a Form's Fields", () => {
   });
 
   it("writes the name a field is sent under where the one stored is taken, so a move cannot swap them", () => {
-    const editor = mount({
+    const editor = mountFields({
       fields: [
         { label: "Email", name: "email" },
         { label: "Work email", name: "email" },
@@ -203,7 +214,7 @@ describe("a Form's Fields", () => {
   });
 
   it("opens a field to edit its label, type and Required", () => {
-    const editor = mount();
+    const editor = mountFields();
     fireEvent.click(screen.getByRole("button", { name: /^Message/ }));
     const label = screen.getByLabelText("Label");
     fireEvent.change(label, { target: { value: "Your question" } });
@@ -225,7 +236,7 @@ describe("a Form's Fields", () => {
   it("writes a label still being typed when the page is stored", () => {
     // Save pressed from the keyboard, focus still in the label: the label
     // is written as leaving it would write it.
-    const editor = mount();
+    const editor = mountFields();
     fireEvent.click(screen.getByRole("button", { name: /^Message/ }));
     const label = screen.getByLabelText("Label");
     act(() => label.focus());
@@ -241,7 +252,7 @@ describe("a Form's Fields", () => {
   });
 
   it("offers every field type by the words an author knows", () => {
-    mount();
+    mountFields();
     fireEvent.click(screen.getByRole("button", { name: /^Message/ }));
     fireEvent.click(screen.getByRole("combobox", { name: "Field type" }));
     expect(
@@ -261,7 +272,7 @@ describe("a Form's Fields", () => {
   });
 
   it("gives a Dropdown and a Choice a list of options to edit", () => {
-    const editor = mount({
+    const editor = mountFields({
       fields: [{ label: "Size", type: "select", options: ["S", "M"] }],
     });
     fireEvent.click(screen.getByRole("button", { name: /^Size/ }));
@@ -280,7 +291,7 @@ describe("a Form's Fields", () => {
   });
 
   it("shows the name each answer is sent under, made from its label and unique", () => {
-    mount({ fields: [{ label: "Your email" }, { label: "Your email" }] });
+    mountFields({ fields: [{ label: "Your email" }, { label: "Your email" }] });
     const names: string[] = [];
     for (const row of within(fieldsList()).getAllByRole("listitem")) {
       fireEvent.click(within(row).getByRole("button", { name: /^Your email/ }));
@@ -291,7 +302,7 @@ describe("a Form's Fields", () => {
   });
 
   it("moves a field by its handle, with the arrow keys", () => {
-    const editor = mount();
+    const editor = mountFields();
     const handle = screen.getByRole("button", { name: "Move Email" });
     fireEvent.keyDown(handle, { key: "ArrowUp" });
     expect(
@@ -303,7 +314,7 @@ describe("a Form's Fields", () => {
   });
 
   it("moves a field by dragging its handle onto another row", () => {
-    const editor = mount();
+    const editor = mountFields();
     const rows = within(fieldsList()).getAllByRole("listitem");
     const handle = screen.getByRole("button", { name: "Move Message" });
     const dataTransfer = {
@@ -334,12 +345,14 @@ describe("a Form's Fields", () => {
   });
 
   it("draws a stored field whose words are not text, rather than failing", () => {
-    mount({ fields: [{ label: 42 }, { label: "Email", type: 7 }] as never });
+    mountFields({
+      fields: [{ label: 42 }, { label: "Email", type: 7 }] as never,
+    });
     expect(within(fieldsList()).getAllByRole("listitem")).toHaveLength(2);
   });
 
   it("shows the name an answer is sent under where the written one is taken", () => {
-    mount({
+    mountFields({
       fields: [
         { label: "Email", name: "email" },
         { label: "Work email", name: "email" },
@@ -353,7 +366,7 @@ describe("a Form's Fields", () => {
   });
 
   it("adds no field past the most a form draws, and says why beside the button", () => {
-    mount({
+    mountFields({
       fields: Array.from({ length: 100 }, (_, index) => ({
         label: `F${index}`,
       })),
@@ -367,7 +380,7 @@ describe("a Form's Fields", () => {
   });
 
   it("says nothing of the limit below it", () => {
-    mount();
+    mountFields();
     expect(screen.queryByText("A form holds up to 100 fields.")).toBeNull();
   });
 

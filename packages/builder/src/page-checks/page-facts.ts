@@ -58,8 +58,24 @@ export type LinkedPageFact = {
   readonly published: boolean;
 } | null;
 
+/** A field of the page's entry that its Publish would refuse now. */
+export interface PublishHoldFact {
+  /** The field's form path, which "Show me" opens Details at. */
+  readonly path: string;
+  /** What the field is called, as its form shows it. */
+  readonly label: string;
+  /** Why Publish would refuse it, in the form's own words. */
+  readonly message: string;
+}
+
 /** The facts, each where the caller knows it. */
 export interface PageFacts {
+  /**
+   * The page's fields its Publish would refuse now, judged by the editor's
+   * own publish rules; absent where they are not known, and then nothing is
+   * said to hold publishing, nor that nothing does.
+   */
+  readonly publishHolds?: readonly PublishHoldFact[];
   /**
    * The pages the page's menus pick, by the key `readPickedPages` answers
    * them under (`<collection>` NUL `<id>`), from one

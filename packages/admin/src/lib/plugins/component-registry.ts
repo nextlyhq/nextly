@@ -152,6 +152,13 @@ export interface DocumentCreateDialogProps {
  * read when it mounts, and anything it writes into the form as it unmounts is
  * replaced by the restore.
  */
+/**
+ * @experimental Why a document stays read-only for as long as it is open:
+ * the person's access (they may read it but not change it), or the removal
+ * of its collection or Single from code.
+ */
+export type DocumentReadOnlyReason = "access" | "removed-from-code";
+
 export interface DocumentViewProps {
   /** The collection's slug, when the document is an entry. */
   collectionSlug?: string;
@@ -166,10 +173,20 @@ export interface DocumentViewProps {
    */
   control: Control<FieldValues>;
   /**
-   * True while a colleague holds the document: the view shows it and takes
-   * no edits, matching the banner the admin draws above it.
+   * True while the document may not be changed here: a colleague holds it,
+   * or the person may only read it (see `readOnlyBecause`). The view shows it
+   * and takes no edits, matching the banner the admin draws above it.
    */
   readOnly: boolean;
+  /**
+   * @experimental Why `readOnly` holds for as long as the view is open:
+   * `"access"`, someone who may read the document but not change it (a view
+   * that declares `opensForReaders` is opened for them), or
+   * `"removed-from-code"`, a document whose collection or Single was removed
+   * from code. Absent where `readOnly` is false, or true only for now (a
+   * colleague's claim, a lost connection), which a view may wait out.
+   */
+  readOnlyBecause?: DocumentReadOnlyReason;
   /** Return to the document's own edit screen, keeping unsaved work. */
   exit: () => void;
   /**

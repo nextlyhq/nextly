@@ -24,6 +24,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { test } from "./support/test";
+import { countEveryPage } from "./support/usage-count";
 
 const API = "/admin/api";
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
@@ -68,6 +69,10 @@ test("the Components list: Used on, no Slug or API until turned on, New ▾, the
     }
   );
   expect(created.ok(), await created.text()).toBe(true);
+  // Counted through first: a server no scheduler drains, and no migrate has
+  // counted, reads every count as a floor, which says "None found" rather
+  // than "Not used".
+  await countEveryPage(page.request);
 
   await gotoAdmin(page, "/collections/components");
   await expect(

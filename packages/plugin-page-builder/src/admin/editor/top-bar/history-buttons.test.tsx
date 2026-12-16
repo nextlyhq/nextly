@@ -7,13 +7,23 @@
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { InlineEditOutcome } from "@nextlyhq/builder/shell";
 
-import { HistoryButtons } from "./history-buttons";
+// The page's saved version on screen, if any, set by a case.
+const saved = vi.hoisted(() => ({ version: null as unknown }));
+vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
+  useDocumentViewHistory: () =>
+    saved.version === null ? null : { version: saved.version },
+}));
 
-afterEach(cleanup);
+const { HistoryButtons } = await import("./history-buttons");
+
+afterEach(() => {
+  cleanup();
+  saved.version = null;
+});
 
 function mount(
   state: { canUndo: boolean; canRedo: boolean },
@@ -153,5 +163,14 @@ describe("HistoryButtons", () => {
     );
     expect(html).toContain('title="Undo"');
     expect(html).toContain('title="Redo"');
+  });
+});
+
+describe("undo and redo while a saved version is on screen", () => {
+  it("step nothing back or forward out of sight", () => {
+    saved.version = { versionNo: 3 };
+    mount({ canUndo: true, canRedo: true });
+    expect(button("Undo").hasAttribute("disabled")).toBe(true);
+    expect(button("Redo").hasAttribute("disabled")).toBe(true);
   });
 });

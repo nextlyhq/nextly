@@ -11,6 +11,12 @@
  * with the carry-over released, as an upgrade starts it, and every page must
  * draw exactly what it drew.
  *
+ * The sets' storage outlives their screens: on a carried-over site, on one
+ * whose carry-over has not finished, and on one starting this release with no
+ * carry-over ever run, the sets' table and the page's and settings' set
+ * columns are all still on the database, and no set route or screen is
+ * declared.
+ *
  * @module default-layout/carry-over.integration.test
  */
 
@@ -134,6 +140,20 @@ function probePlugin(probe: Probe): PluginDefinition {
     },
   });
 }
+
+/** The routes the sets' screens and actions called, removed with them. */
+const REMOVED_SET_ROUTES: readonly string[] = [
+  "/layouts/:id/make-default",
+  "/layouts/:id/remove",
+  "/layouts/counts",
+  "/layouts/:id/title",
+  "/layouts/:id/duplicate",
+  "/layouts/new",
+  "/layouts/:id/areas/:area",
+  "/layouts/areas/:area/component",
+  "/default-layout/areas/:area",
+  "/layouts/area-choices",
+];
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
@@ -690,6 +710,83 @@ describe.each(getConfiguredTestDialects())(
       );
     });
 
+    /*
+     * The sets' screens and write routes are gone, and their storage stays:
+     * the `layouts` collection, a page's `layout` and `noHeaderFooter`, and
+     * the settings' `defaultLayout` and `seededLayout` stay declared, so no
+     * upgrade's migration drops them, and the carry-over reads them on every
+     * site that has not run it yet.
+     */
+    it("keeps a carried-over site's set storage, with every page drawn as before and no set route or screen offered", async () => {
+      const before = await siteBeforeTheUpgrade();
+      const drawnBefore = await everyPageDrawn(before.t);
+      // The site carries its sets over on a start of the release before.
+      await startOn(database!, "released");
+      const carried = await mark().read();
+      expect(isCarriedRecord(carried)).toBe(true);
+      warnings = [];
+
+      // Then it upgrades: a start on a site whose carry-over is done.
+      const t = await startOn(database!, "released");
+
+      // The record is the one the earlier start wrote: this start carried
+      // nothing over again, it found the carry-over done.
+      expect(await mark().read()).toBe(carried);
+      expect(warnings.filter(line => line.includes("carried over"))).toEqual(
+        []
+      );
+      expect(drawable(await everyPageDrawn(t))).toEqual(drawable(drawnBefore));
+      await expectSetStorageKept(t);
+      expect(setScreensAndRoutesOffered()).toEqual([]);
+    });
+
+    it("removes nothing on a site whose carry-over has not finished, drawing every page as before", async () => {
+      const before = await siteBeforeTheUpgrade();
+      const drawnBefore = await everyPageDrawn(before.t);
+
+      probe.failRemoval = true;
+      const t = await startOn(database!, "released");
+
+      expect(warnings).toContain(CARRY_OVER_UNFINISHED);
+      expect(await mark().read()).toBe(SETS_RETIRING);
+      expect(drawable(await everyPageDrawn(t))).toEqual(drawable(drawnBefore));
+      await expectSetStorageKept(t);
+      // Every set is where it was: none is removed until every page is
+      // carried over, and their table stays after that.
+      const sets = await t.nextly.find({
+        collection: LAYOUTS_SLUG,
+        status: "all",
+        depth: 0,
+        overrideAccess: true,
+      });
+      expect(sets.items.map(row => String(row.id)).sort()).toEqual(
+        Object.values(before.sets).sort()
+      );
+      expect(setScreensAndRoutesOffered()).toEqual([]);
+    });
+
+    it("carries over a site that never ran the carry-over on its first start on this release, and drops nothing", async () => {
+      // A site as an earlier release left it: its sets, its pages on them,
+      // and no record of a carry-over in the plugin's options table.
+      const before = await siteBeforeTheUpgrade();
+      expect(await mark().read()).toBeNull();
+      const drawnBefore = await everyPageDrawn(before.t);
+
+      const t = await startOn(database!, "released");
+
+      expect(warnings.filter(line => line.includes("carried over"))).toEqual(
+        []
+      );
+      expect(isCarriedRecord(await mark().read())).toBe(true);
+      expect(drawable(await everyPageDrawn(t))).toEqual(drawable(drawnBefore));
+      expect(await stored(t, before.pages.blackFriday)).toMatchObject({
+        layout: null,
+        header: before.ids.promoHeader,
+      });
+      await expectSetStorageKept(t);
+      expect(setScreensAndRoutesOffered()).toEqual([]);
+    });
+
     it("carries over, by the same rule, a set and a page an import brings back after the upgrade", async () => {
       const before = await siteBeforeTheUpgrade();
       let t = await startOn(database!, "released");
@@ -837,6 +934,66 @@ describe.each(getConfiguredTestDialects())(
         }
       );
       return response.status;
+    }
+
+    /**
+     * What of the sets' removed screens and routes the installed plugin still
+     * declares: their write routes, the set's view in the builder, and the
+     * set form's toolbar slot.
+     */
+    function setScreensAndRoutesOffered(): string[] {
+      const contributes = installed?.contributes;
+      const routes = (contributes?.routes ?? [])
+        .map(route => route.path)
+        .filter(path => REMOVED_SET_ROUTES.includes(path));
+      const views =
+        contributes?.admin?.views?.[LAYOUTS_SLUG] === undefined
+          ? []
+          : [`view of ${LAYOUTS_SLUG}`];
+      const slot =
+        contributes?.admin !== undefined &&
+        "entryFormToolbarSlot" in contributes.admin
+          ? ["entry form toolbar slot"]
+          : [];
+      return [...routes, ...views, ...slot];
+    }
+
+    /**
+     * The sets' storage, still on the database: the sets' table, a page's two
+     * set columns and the settings' two set columns. Read with SQL, so a
+     * column a declaration no longer offers is still found where it is kept.
+     */
+    async function expectSetStorageKept(t: TestNextly): Promise<void> {
+      const collections = t.getService(
+        "collectionRegistryService"
+      ) as unknown as {
+        getCollectionBySlug(
+          slug: string
+        ): Promise<{ tableName: string } | null>;
+      };
+      const singles = t.getService("singleRegistryService") as unknown as {
+        getSingleBySlug(slug: string): Promise<{ tableName: string } | null>;
+      };
+      const sets = (await collections.getCollectionBySlug(LAYOUTS_SLUG))
+        ?.tableName;
+      const pages = (await collections.getCollectionBySlug(PAGES_SLUG))
+        ?.tableName;
+      const settings = (
+        await singles.getSingleBySlug(PAGE_BUILDER_SETTINGS_SLUG)
+      )?.tableName;
+      if (sets === undefined || pages === undefined || settings === undefined) {
+        throw new Error("a set storage table is not registered");
+      }
+      expect(await t.adapter.tableExists(sets)).toBe(true);
+      const name = (part: string) =>
+        dialect === "mysql" ? `\`${part}\`` : `"${part}"`;
+      // A select naming a column that is gone fails, on every dialect.
+      await t.adapter.executeQuery(
+        `SELECT ${name("layout")}, ${name("no_header_footer")} FROM ${name(pages)} WHERE 1 = 0`
+      );
+      await t.adapter.executeQuery(
+        `SELECT ${name("default_layout")}, ${name("seeded_layout")} FROM ${name(settings)} WHERE 1 = 0`
+      );
     }
 
     /** GET the sets' entries over REST as `userId`: the answer's status. */

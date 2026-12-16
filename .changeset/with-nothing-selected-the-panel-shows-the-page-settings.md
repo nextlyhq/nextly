@@ -12,6 +12,7 @@
 "@nextlyhq/eslint-plugin": patch
 "@nextlyhq/module-specifiers": patch
 "@nextlyhq/plugin-accounts": patch
+"@nextlyhq/plugin-ai": patch
 "@nextlyhq/plugin-commerce": patch
 "@nextlyhq/plugin-form-builder": patch
 "@nextlyhq/plugin-mcp": patch
@@ -28,4 +29,4 @@
 "nextly": patch
 ---
 
-With nothing selected, the page builder's right panel shows the page's settings instead of "Select a block to edit it.": its title, its address with a copy button, its header & footer, the search result it would show, and "All page settings…". They edit the same fields Settings does, and the panel keeps its width, so the canvas no longer moves on a click. Components, saved sections and collection templates show their own settings there.
+With nothing selected, the page builder's right panel shows the page's settings instead of "Select a block to edit it.": its title, its address with a copy button, its header & footer and the search result it would show. They edit the same fields Settings does, and the panel keeps its width, so the canvas no longer moves on a click. Components, saved sections and collection templates show their own settings there.

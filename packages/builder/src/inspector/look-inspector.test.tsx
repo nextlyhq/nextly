@@ -176,7 +176,7 @@ function mount(lookId: string, selectedId: string | null = null) {
 
 /** Set the Opacity field, under Effects, and leave it. */
 function setOpacity(percent: string): void {
-  // Open unless it already is, as it is when the look sets a value there.
+  // Open unless it already is: a value the look sets there doesn't open it.
   const effects = screen.getByRole("button", { name: /^Effects/ });
   if (effects.getAttribute("aria-expanded") !== "true")
     fireEvent.click(effects);

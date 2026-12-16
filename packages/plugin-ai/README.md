@@ -73,8 +73,17 @@ for `@nextlyhq/plugin-ai` under `security.pluginPrivateHosts` in your config
 (see Nextly's plugin security docs). Bedrock regions outside
 AWS's standard partition, such as `cn-north-1`, aren't supported.
 
-In this version a plugin's AI task can't run yet: its run is refused, saying
-the task pipeline isn't in place, and no model is asked.
+## Runs
+
+Every run of an AI task goes through one pipeline: the task's instructions in
+one part of the request and the site's content, as data, in another; only the
+fields the task declares, never passwords, keys, tokens, people's email
+addresses, form submissions or fields on the site's never-send list
+(`GET`/`PUT /never-send`); no tools; a time limit on each try with at most
+two retries, inside one deadline for the whole call; and the answer handed
+back for Nextly to check against the task's shape. A task's run needs the
+same version of `nextly`, which describes the task with each run. Streaming a
+task's text isn't available yet. See the AI docs' "How an AI run works".
 
 ## Keys
 
@@ -104,7 +113,7 @@ The AI settings routes, each asking for "Manage AI settings", answer under
 `/admin/api/plugins/@nextlyhq/plugin-ai`: `GET /settings`,
 `PUT`/`DELETE /keys/:provider` (`DELETE` also removes a key left by a
 provider the config no longer lists, which `GET /settings` lists as
-`unusedKeys`) and `PUT`/`DELETE /roles/:role`.
+`unusedKeys`), `PUT`/`DELETE /roles/:role` and `GET`/`PUT /never-send`.
 
 A provider whose key is nowhere refuses the run before any request, rather
 than the provider looking for a key anywhere else.

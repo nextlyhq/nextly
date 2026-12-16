@@ -65,11 +65,15 @@ const CHECKS_GROUP = "checks";
  */
 const CHANGE_DESIGN_PERMISSION = `update-${SITE_STYLE_SLUG}`;
 
+/**
+ * Who Settings is for: whoever may manage the site (General, Screen sizes,
+ * Code) or change its design (Fonts). Its item and its page ask the same, and
+ * the page shows each tab to those the tab's own permission names.
+ */
+const SETTINGS_PERMISSIONS = [MANAGE_SITE_PERMISSION, CHANGE_DESIGN_PERMISSION];
+
 /** The Fonts page's address segment, after the plugin's own: Settings on Fonts. */
 const FONTS_PAGE_PATH = "/fonts";
-
-/** The Fonts page's address from the admin's root, which its item opens. */
-const FONTS_PAGE_HREF = `/admin/plugins/nextlyhq-plugin-page-builder${FONTS_PAGE_PATH}`;
 
 /**
  * The plugin's placement in the admin: standalone, after Forms, opening the
@@ -110,14 +114,13 @@ export const PAGE_BUILDER_PAGES: PluginAdminPage[] = [
     component: FONTS_PAGE_COMPONENT,
     requiredPermission: CHANGE_DESIGN_PERMISSION,
   },
-  // The site's settings, with no permission of its own: a page asks one,
-  // and its tabs answer to two, the site's (General, Screen sizes, Code) and
-  // the design's (Fonts). The page shows each tab to those its permission
-  // names, and someone holding neither is told so; every write on it still
-  // asks its own permission at the server.
+  // The site's settings, opened by either permission its tabs answer to. The
+  // page shows each tab to those its own permission names, and every write on
+  // it still asks its own permission at the server.
   {
     path: SETTINGS_PAGE_PATH,
     component: SETTINGS_PAGE_COMPONENT,
+    requiredPermission: SETTINGS_PERMISSIONS,
   },
 ];
 
@@ -151,8 +154,8 @@ function libraryItem(
 }
 
 /**
- * The panel's items: the libraries, then the site's Settings and Fonts,
- * then the site-wide report of bindings that no longer fit.
+ * The panel's items: the libraries, then the site's Settings, then
+ * the site-wide report of bindings that no longer fit.
  *
  * Components holds the site's headers and footers too, under its tabs.
  *
@@ -161,9 +164,10 @@ function libraryItem(
  * collection, so its count is that collection's too.
  *
  * Each library's item is gated on reading its collection, through its
- * `collection`; "Bindings to fix" asks what its page asks. Its badge is the
+ * `collection`; "Missing fields" asks what its page asks. Its badge is the
  * report's Needs your attention line, so the panel, the dashboard and the
- * page give one number, and none at all while nothing needs fixing.
+ * page give one number; while that number is 0 the item is left out of the
+ * panel, and the page stays at its address.
  */
 export const PAGE_BUILDER_MENU: PluginMenuItem[] = [
   libraryItem("Components", COMPONENTS_SLUG, "Component"),
@@ -174,36 +178,24 @@ export const PAGE_BUILDER_MENU: PluginMenuItem[] = [
   // The designs collections' entries are drawn with, and where each
   // collection's entries are served.
   libraryItem("Collection templates", TEMPLATES_SLUG, "LayoutDashboard"),
-  // The site's settings: homepage, header and footer, screen sizes, code.
+  // The site's settings: homepage, header and footer, fonts, screen sizes,
+  // code. Listed for everyone one of its tabs is for.
   {
     label: "Settings",
     to: SETTINGS_PAGE_HREF,
     icon: "Settings",
-    // Listed for those who may manage the site, whom every tab but Fonts is
-    // for; an item asks one permission, so someone who may change only the
-    // design reaches Settings through the Fonts item instead.
-    requiredPermission: MANAGE_SITE_PERMISSION,
+    requiredPermission: SETTINGS_PERMISSIONS,
     group: SITE_GROUP,
   },
   {
-    label: "Connected fields to fix",
+    label: "Missing fields",
     to: BINDINGS_TO_FIX_PAGE_HREF,
-    // Neutral: the entry is there whether or not anything needs fixing; the
-    // badge says how many when something does.
     icon: "Unlink",
     requiredPermission: EDIT_PAGES_PERMISSION,
     group: CHECKS_GROUP,
+    // The badge says how many fields are missing; with none, the item is
+    // left out of the panel (shown while the number is read, or can't be).
     badge: { attention: BINDINGS_TO_FIX_ATTENTION_ID },
-  },
-  // Settings, open on Fonts. An item asks one permission and Settings is
-  // for two, so this is the way in for someone who may change the design but
-  // not manage the site; someone who may do both sees both items.
-  {
-    label: "Fonts",
-    to: FONTS_PAGE_HREF,
-    icon: "Type",
-    // Asks what its page asks, so it is listed only for those it opens for.
-    requiredPermission: CHANGE_DESIGN_PERMISSION,
-    group: SITE_GROUP,
+    hidesAtZero: true,
   },
 ];

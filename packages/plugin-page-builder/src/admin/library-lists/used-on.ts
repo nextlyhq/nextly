@@ -17,15 +17,35 @@ export const USED_ON_LABEL = "Used on";
 const NOT_USED = "Not used";
 
 /**
+ * What a count of none says when it could not check every page: none was
+ * found, which is not the same as unused, since the pages it could not check
+ * may use the component.
+ */
+const NONE_FOUND = "None found";
+
+/** Why a count found none without being able to say the component is unused. */
+const PARTIAL_COUNT_NOTE = "Some pages couldn't be checked";
+
+/**
  * How many pages use a component: "1 page", "3 pages", "Not used", and "At
  * least 500 pages" for a count that stopped at a bound, which as a bare
- * number would read as barely used.
+ * number would read as barely used. A bounded count that found none says
+ * "None found" rather than "At least 0 pages", which says nothing.
  */
 export function pagesUsedOnWords(count: ComponentUsedOn): string {
   const noun = count.pages === 1 ? "page" : "pages";
+  if (count.floor && count.pages === 0) return NONE_FOUND;
   if (count.floor) return `At least ${String(count.pages)} ${noun}`;
   if (count.pages === 0) return NOT_USED;
   return `${String(count.pages)} ${noun}`;
+}
+
+/**
+ * The note beside "None found": why the count could not say the component is
+ * unused. None for any other count, whose words say what is known.
+ */
+export function pagesUsedOnNote(count: ComponentUsedOn): string | undefined {
+  return count.floor && count.pages === 0 ? PARTIAL_COUNT_NOTE : undefined;
 }
 
 /** How many entries a template draws: "1 entry", "51 entries", "Not used". */

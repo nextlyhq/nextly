@@ -21,6 +21,10 @@ import { chromeStylesheetSource } from "./chrome-stylesheet";
  * the admin's token later becomes. That red is measured here on the panel and
  * the page ground, in both themes.
  *
+ * The same measure holds a value the block panel shows from elsewhere, in
+ * an empty field's placeholder and in its "from …" words: a value in force,
+ * read at 4.5:1, never drawn as if disabled.
+ *
  * jsdom computes no stylesheet, so this reads the editor's sheet and the
  * design system's theme and resolves each token as the browser would.
  *
@@ -246,4 +250,34 @@ describe("the editor's words in the destructive red", () => {
     const { ratio } = lowestContrast("oklch(0.63 0.19 23.03)");
     expect(ratio).toBeLessThan(SMALL_TEXT);
   });
+});
+
+describe("a value the block panel shows from elsewhere", () => {
+  /** The colour and strength a rule draws its words in. */
+  function inked(prelude: RegExp): { colour: string; opacity: number } {
+    const body = ruleBody(CHROME, prelude);
+    const colour = /(?:^|[;\s])color:\s*([^;]+);/.exec(body)?.[1];
+    if (colour === undefined) throw new Error(`no colour in ${prelude}`);
+    const opacity = /(?:^|[;\s])opacity:\s*([\d.]+);/.exec(body)?.[1];
+    return { colour: colour.trim(), opacity: Number(opacity ?? "1") };
+  }
+
+  for (const [name, prelude] of [
+    [
+      "an empty field's placeholder",
+      /^\.nx-style-inspector \.nx-inspector__field input::placeholder\s*\{/m,
+    ],
+    ["its from words", /^\.nx-style-inspector__source-tag\s*\{/m],
+  ] as const) {
+    it(`reads 4.5:1 on the panel and the page in light and dark: ${name}`, () => {
+      const { colour, opacity } = inked(prelude);
+      // At full strength: a faded colour is mixed with its ground, which the
+      // ratio below would not see.
+      expect(opacity).toBe(1);
+      const { ratio, where } = lowestContrast(colour);
+      expect(ratio, `${ratio.toFixed(2)}:1 on ${where}`).toBeGreaterThanOrEqual(
+        SMALL_TEXT
+      );
+    });
+  }
 });

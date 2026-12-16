@@ -3,7 +3,7 @@
 /**
  * The Colours tab's usage filter: "All", "Unused" and "Used on this page",
  * "All" by default. Unused claims only what the site's count has shown
- * unused, and says "Counting usage…" while the count is not whole; "Used on
+ * unused, and says "Still checking" while the count is not whole; "Used on
  * this page" follows the open page as it changes, before any save.
  */
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
@@ -95,7 +95,6 @@ function access(complete = true): VariablesAccess {
       return {
         whole: complete,
         counting: !complete,
-        mayCount: false,
         variables,
       };
     },
@@ -166,13 +165,13 @@ describe("the Colours tab's usage filter", () => {
     fireEvent.click(option("Unused"));
     // Accent is named by the Lift shadow; Button only by a core block.
     await waitFor(() => expect(listed()).toEqual(["Spare", "Button"]));
-    expect(screen.queryByText("Counting usage…")).toBeNull();
+    expect(screen.queryByText("Still checking")).toBeNull();
   });
 
   it("claims nothing unused while the count is not whole, and says so", async () => {
     render(<Panel usage={access(false)} />);
     fireEvent.click(option("Unused"));
-    expect(await screen.findByText("Counting usage…")).toBeDefined();
+    expect(await screen.findByText("Still checking")).toBeDefined();
     expect(listed()).toEqual([]);
   });
 
@@ -192,7 +191,7 @@ describe("the Colours tab's usage filter", () => {
         "Some pages can't be counted, so unused colors can't be listed safely."
       )
     ).toBeDefined();
-    expect(screen.queryByText("Counting usage…")).toBeNull();
+    expect(screen.queryByText("Still checking")).toBeNull();
     expect(listed()).toEqual([]);
   });
 

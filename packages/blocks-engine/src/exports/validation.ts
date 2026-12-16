@@ -86,3 +86,16 @@ export type {
   ValidationIssue,
   ValidationMode,
 } from "../validation";
+// What kinds of change a write makes to a stored page (words, structure,
+// layout, custom values, code): the reading a role's Page Builder rights are
+// judged by on the server and offered by in the editor.
+export {
+  PAGE_EDIT_KINDS,
+  pageEditKinds,
+  pageEditKindsPerForm,
+} from "../page-edit-kinds";
+export type {
+  PageEditDefinitions,
+  PageEditKind,
+  PageEditKindsOptions,
+} from "../page-edit-kinds";
