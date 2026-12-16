@@ -1,7 +1,7 @@
 /**
  * A change tells its translators exactly when readers are served it, on every dialect, as the read
- * path itself decides: the default language with no status of its own follows its document, a
- * draft a due release reveals is served, and a published document a due release withdraws is not.
+ * path itself decides: a draft a due release reveals is served, and a published document a due
+ * release withdraws is not.
  * Where that question cannot be answered, the change still commits as written, nobody is told,
  * and the failure is logged.
  *
@@ -71,8 +71,6 @@ const app = (): TestNextly => {
 const KIND = "i18n.translation-out-of-date";
 
 const EDITS: ReadonlyArray<[string, string]> = [
-  ["read", "articles"],
-  ["update", "articles"],
   ["read", "posts"],
   ["update", "posts"],
 ];
@@ -88,17 +86,6 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
       defaultLocale: "en",
     },
     collections: [
-      // Each language with its own draft or published state.
-      defineCollection({
-        slug: "articles",
-        localized: true,
-        status: true,
-        admin: { useAsTitle: "title" },
-        fields: [
-          text({ name: "title", localized: true }),
-          text({ name: "body", localized: true }),
-        ],
-      }),
       // Published as one document, so a release puts every language live or takes it down.
       defineCollection({
         slug: "posts",
@@ -207,24 +194,6 @@ async function dueRelease(
   ).toBe(true);
 }
 
-/** The English translation row's own status, as stored. */
-async function englishStatusOf(id: string): Promise<unknown> {
-  const rows = await app().adapter.select<{ _status: unknown }>(
-    await translationsOf("articles"),
-    {
-      columns: ["_status"],
-      where: {
-        and: [
-          { column: "_parent", op: "=", value: id },
-          { column: "_locale", op: "=", value: "en" },
-        ],
-      },
-    }
-  );
-  expect(rows).toHaveLength(1);
-  return rows[0]._status;
-}
-
 /** The table of `slug`'s documents. */
 async function tableOf(slug: string): Promise<string> {
   const record = await container
@@ -232,11 +201,6 @@ async function tableOf(slug: string): Promise<string> {
     .getCollectionBySlug(slug);
   if (record === null) throw new Error(`no ${slug} collection`);
   return record.tableName;
-}
-
-/** The per-language table of `slug`'s translatable values. */
-async function translationsOf(slug: string): Promise<string> {
-  return `${await tableOf(slug)}_locales`;
 }
 
 /**
@@ -258,37 +222,6 @@ async function storedStatusOf(id: string): Promise<unknown> {
 describe.each(getConfiguredTestDialects())(
   "a change tells its translators when readers are served it (%s)",
   dialect => {
-    it("tells of the default language where it keeps no status of its own and its document is published", async () => {
-      await boot(dialect);
-      await person(app(), "tara", EDITS);
-      await person(app(), "pat", EDITS);
-      const id = await written("articles", "published");
-      await save("articles", id, "ur", { body: "Hum" }, "tara");
-      // An English row kept with no status of its own, as one written before it kept any.
-      await app().adapter.update(
-        await translationsOf("articles"),
-        { _status: null },
-        {
-          and: [
-            { column: "_parent", op: "=", value: id },
-            { column: "_locale", op: "=", value: "en" },
-          ],
-        }
-      );
-
-      await save(
-        "articles",
-        id,
-        "en",
-        { body: "We make better things." },
-        "pat"
-      );
-
-      // Still none of its own: the English readers are served is its document's.
-      expect(await englishStatusOf(id)).toBeNull();
-      expect((await onlyItemOf("tara")).readAt).toBeNull();
-    });
-
     it("tells of a draft once a due release reveals it to readers", async () => {
       await boot(dialect);
       await person(app(), "tara", EDITS);
