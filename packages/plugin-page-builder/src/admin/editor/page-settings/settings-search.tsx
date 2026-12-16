@@ -2,11 +2,12 @@
 
 /**
  * Where the builder shows the page's search result: in Page settings'
- * General, and in the right panel's page settings. A plugin that edits SEO
- * draws it there, at the Settings place, as a block (`at` says which of the
- * two), so the page's one SEO panel is that plugin's and no second preview
- * of the page can disagree with it. Only where no plugin adds a block does
- * the builder draw its own plain preview, built from the page itself.
+ * General, and, in one line, in the right panel's page settings. A plugin
+ * that edits SEO draws it there, at the Settings place, as a block (`at` says
+ * which of the two), so the page's one SEO panel is that plugin's and no
+ * second preview of the page can disagree with it. Only where no plugin adds
+ * a block does the builder draw its own: a plain preview on General, a line in
+ * the panel.
  *
  * The builder never decides whether a plugin edits SEO for the page: that
  * is the plugin's to say, by the same rule its SEO tab is drawn by.

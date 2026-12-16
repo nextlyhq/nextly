@@ -36,6 +36,7 @@ import {
   pageAddressOf,
   type PageFacts,
 } from "../page-settings/editor-settings";
+import { PageOrBlock } from "../page-settings/page-or-block";
 import type { SettingsPlace } from "../page-settings/settings-place";
 
 import { viewServices, withSettingMaker } from "./editor-services";
@@ -76,7 +77,25 @@ export function editorInspector<TFieldValues extends FieldValues>(
     componentFacts,
     componentVariants,
   } = view;
-  return (
+  const choice = offersPageOrBlock(view);
+  // The open document's own settings, editing the entry's form as its fields
+  // do, saved with the page's draft: drawn with nothing selected, and beside
+  // a selected block where the panel offers the choice.
+  const settingsWith = (own: React.ReactNode | null): React.JSX.Element => (
+    <DocumentSettingsPanel
+      kind={view.initialDocument.kind}
+      own={own}
+      control={form.control as unknown as Control<FieldValues>}
+      onOpenSettings={view.pages.openSettings}
+      address={pageAddressOf(view, form.page)}
+      // The same place Settings' General draws the search result at.
+      place={form.place}
+      // The page's data, shown once it nears its limit.
+      pageData={<PageReadMeter count={form.pageData} place="settings" />}
+      named={choice}
+    />
+  );
+  const panel = (
     <InspectorPanel
       editor={editor}
       // While a header or footer is edited in place, its blocks are said to
@@ -201,26 +220,53 @@ export function editorInspector<TFieldValues extends FieldValues>(
       // A header or footer selected on the canvas: what it is, where it
       // comes from and how to change it, in place of the page's settings.
       {...regionCardOf(view)}
-      // With nothing selected: the open document's own settings, editing
-      // the entry's form as Settings does, saved with the page's draft.
+      // With nothing selected: the open document's own settings.
       documentSettings={own =>
-        view.set !== undefined ? (
-          setSettingsOf(view, view.set, own, form.control)
-        ) : (
-          <DocumentSettingsPanel
-            kind={view.initialDocument.kind}
-            own={own}
-            control={form.control as unknown as Control<FieldValues>}
-            onOpenSettings={view.pages.openSettings}
-            address={pageAddressOf(view, form.page)}
-            // The same place Settings' General draws the search result at.
-            place={form.place}
-            // The page's data, shown once it nears its limit.
-            pageData={<PageReadMeter count={form.pageData} place="settings" />}
-          />
-        )
+        view.set !== undefined
+          ? setSettingsOf(view, view.set, own, form.control)
+          : settingsWith(own)
       }
     />
+  );
+  // Around every document, the choice drawn or not, so the panel keeps its
+  // place, and its open tab, as a header is selected or edited in place.
+  return (
+    <PageOrBlock
+      editor={editor}
+      {...(choice ? { pageSettings: settingsWith(null) } : {})}
+      // The state the canvas is held in (hover, say) is the Style tab's to
+      // show and clear, and the tab leaves the screen with the block.
+      onShowPage={() => styleStateBinding.onChange("base")}
+    >
+      {panel}
+    </PageOrBlock>
+  );
+}
+
+/**
+ * Whether the panel offers "Page settings | Block": on a page, while what it
+ * shows is the page or a block of it. A component, a saved section and a
+ * template are their own settings with nothing selected, and a set has no
+ * page. A header or footer selected, or edited in place, and a style being
+ * edited on its own, are neither the page nor one of its blocks.
+ */
+export function offersPageOrBlock(
+  view: Pick<EditorView, "set"> & {
+    initialDocument: Pick<EditorView["initialDocument"], "kind">;
+    editor: { selectedId: string | null };
+    regionEditing: Pick<EditorView["regionEditing"], "area">;
+    selectedRegion: Pick<EditorView["selectedRegion"], "card">;
+    lookEditing: Pick<EditorView["lookEditing"], "look">;
+  }
+): boolean {
+  if (view.initialDocument.kind !== "page" || view.set !== undefined) {
+    return false;
+  }
+  if (view.regionEditing.area !== undefined) return false;
+  // A selected block is what the panel shows, whatever was chosen before it.
+  if (view.editor.selectedId !== null) return true;
+  return (
+    view.selectedRegion.card === undefined && view.lookEditing.look === null
   );
 }
 
