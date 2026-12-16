@@ -40,7 +40,7 @@ export interface NamingDirectApi {
 /** What the installed plugin hands the counter. */
 export interface RemovalSite {
   /** The shared walk's view of the site; `null` before the plugin is installed. */
-  readonly site: () => (DocumentSite & { readonly layouts: string }) | null;
+  readonly site: () => DocumentSite | null;
   /** The booted Direct API, for naming documents as the caller. */
   readonly naming: () => Promise<NamingDirectApi>;
   /** Where component definitions are stored. */
@@ -53,7 +53,6 @@ interface PlaceSlugs {
   readonly pages: string;
   readonly components: string;
   readonly patterns: string;
-  readonly layouts: string;
 }
 
 /** Which place a document is in. */
@@ -62,7 +61,6 @@ function placeOf(slugs: PlaceSlugs, host: HostAddress): RemovalPlace {
   if (host.slug === slugs.pages) return "pages";
   if (host.slug === slugs.components) return "components";
   if (host.slug === slugs.patterns) return "patterns";
-  if (host.slug === slugs.layouts) return "layouts";
   return "entries";
 }
 
@@ -258,7 +256,6 @@ export async function countRemovalOnSite(
       ctx.self.collections[COMPONENTS_SLUG] ??
       COMPONENTS_SLUG,
     patterns: ctx.self.collections[PATTERNS_SLUG] ?? PATTERNS_SLUG,
-    layouts: site.layouts,
   };
   const documents = siteDocuments(site);
   return countRemoval(removed, {

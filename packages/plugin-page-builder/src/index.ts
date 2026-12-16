@@ -306,8 +306,8 @@ export type {
 export { TEMPLATES_SLUG } from "./collections/templates";
 export type { ActionBy } from "./component-actions-contract";
 export type { ActionAnswer } from "./composition-route-kit";
-// What a client reads before composing: the site's patterns, components and
-// Layouts by the ids the actions take, and the actions with their schemas.
+// What a client reads before composing: the site's patterns and components
+// by the ids the actions take, and the actions with their schemas.
 export {
   compositionManifestSchema,
   MANIFEST_FORMAT_VERSION,
@@ -318,7 +318,6 @@ export type {
   CompositionManifest,
   ManifestAction,
   ManifestComponent,
-  ManifestLayout,
   ManifestPattern,
   ManifestRequest,
   ManifestTier,

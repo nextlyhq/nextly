@@ -53,7 +53,6 @@ import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
 import { useBuilderRoute } from "./builder-route-read";
 import { askComponentFactsAgain } from "./component-facts-client";
-import { askToEndRegionEditing } from "./editor/header-footer/region-edit-asks";
 import { useHeaderFooterInCode } from "./header-footer-in-code";
 import type {
   LayoutChoicesState,
@@ -104,15 +103,13 @@ export interface UnsavedPageChoice {
   readonly savedIsLive?: boolean;
 }
 
-/** The one page menu's unsaved choice, and the header & footers to drop. */
+/** The one page menu's unsaved choice. */
 const pageChoice: {
   current: UnsavedPageChoice | null;
   readonly listeners: Set<() => void>;
-  readonly droppers: Set<(setId: string) => void>;
 } = {
   current: null,
   listeners: new Set(),
-  droppers: new Set(),
 };
 
 /** Say the open page's unsaved choice, or null once it is saved. */
@@ -133,16 +130,6 @@ export function useUnsavedPageChoice(): UnsavedPageChoice | null {
     () => pageChoice.current,
     () => null
   );
-}
-
-/**
- * A header & footer is gone (deleted from the Pages panel): an open page
- * whose unsaved choice names it goes back to the site's own, and editing it
- * in place ends.
- */
-export function dropPageChoiceOf(setId: string): void {
-  askToEndRegionEditing(setId);
-  for (const drop of pageChoice.droppers) drop(setId);
 }
 
 /** Whether two stored choices say the same. */
@@ -507,7 +494,7 @@ export function PageLayoutPicker<T extends FieldValues>({
 }
 
 /**
- * The page's Header and Footer rows over its form: each choice writes the six
+ * The page's Header and Footer rows over its form: each choice writes the four
  * stored values together, registered here once the form is known to be a
  * page's.
  */
@@ -520,11 +507,7 @@ function PartRows<T extends FieldValues>({
   stored: StoredPageParts;
   disabled: boolean;
 }): JSX.Element {
-  const layout = useController({ control, name: LAYOUT_FIELD as Path<T> });
   const fields = {
-    layout: layout.field,
-    noHeaderFooter: useController({ control, name: SWITCH_FIELD as Path<T> })
-      .field,
     header: useController({
       control,
       name: PART_FIELDS.header.component as Path<T>,
@@ -555,9 +538,7 @@ function PartRows<T extends FieldValues>({
       pending={state.kind === "pending"}
       stale={stale}
       failed={state.kind === "failed" ? retry : undefined}
-      // A save the server refused for the page's set, such as one being
-      // removed: the set's field is hidden, so the rows say why.
-      refused={layout.fieldState.error?.message}
+      refused={undefined}
       disabled={disabled || state.kind === "forbidden"}
       write={write}
     />
@@ -624,32 +605,6 @@ function PartOffer({
 }
 
 /**
- * A header & footer deleted from the Pages panel: a choice of it, not saved
- * yet, goes back to the site's own.
- */
-function useDropDeletedChoice(
-  stored: StoredLayoutChoice,
-  write: (next: StoredLayoutChoice) => void,
-  follow: boolean
-): void {
-  const latest = useRef(stored);
-  useEffect(() => {
-    latest.current = stored;
-  }, [stored]);
-  useEffect(() => {
-    if (!follow) return;
-    const drop = (setId: string) => {
-      if (layoutRelationId(latest.current.layout) !== setId) return;
-      write({ layout: null, noHeaderFooter: false });
-    };
-    pageChoice.droppers.add(drop);
-    return () => {
-      pageChoice.droppers.delete(drop);
-    };
-  }, [write, follow]);
-}
-
-/**
  * The open page's header & footer choice, followed for as long as the page
  * is open in the builder, not only while one of its menus is drawn: the
  * right panel's menu goes while a block is selected or the header is edited
@@ -666,17 +621,6 @@ export function usePageChoiceFollowed<T extends FieldValues>(
   // choice is then not the live page's, which the counts read.
   const savedIsLive = useDocumentStatus()?.hasWorkingDraft !== true;
   useUnsavedChoiceShared(control, stored, follow, savedIsLive);
-  // Written through the page's form, which the builder sits inside.
-  const form = useFormContext() as ReturnType<typeof useFormContext> | null;
-  const write = useCallback(
-    (next: StoredLayoutChoice) => {
-      if (form === null) return;
-      form.setValue(LAYOUT_FIELD, next.layout, { shouldDirty: true });
-      form.setValue(SWITCH_FIELD, next.noHeaderFooter, { shouldDirty: true });
-    },
-    [form]
-  );
-  useDropDeletedChoice(stored, write, follow);
 }
 
 /**
