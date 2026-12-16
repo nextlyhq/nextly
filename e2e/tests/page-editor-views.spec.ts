@@ -15,8 +15,13 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { block, clickBlock, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { LOCK } from "./support/locks";
 import { pageDetails } from "./support/settings-doors";
 import { test } from "./support/test";
+
+// One test opens the Homepage in the builder, which claims it: holding its
+// lock keeps other files off it and frees it from a file that ran before.
+test.describe.configure({ lock: [LOCK.homepage] });
 
 const API = "/admin/api";
 

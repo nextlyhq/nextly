@@ -203,7 +203,10 @@ test("keeps its title, tabs and search in reach at the end of a long tab, with o
     list.evaluate(
       element => element.scrollHeight - element.clientHeight - element.scrollTop
     );
-  expect(await left(), "the tab is longer than its room").toBeGreaterThan(200);
+  expect(
+    await list.evaluate(element => element.scrollHeight - element.clientHeight),
+    "the tab is longer than its room"
+  ).toBeGreaterThan(200);
   await expect(async () => {
     await page.mouse.wheel(0, 2_000);
     expect(await left()).toBeLessThanOrEqual(1);

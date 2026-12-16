@@ -289,6 +289,24 @@ const typed =
   };
 
 /**
+ * Types a type size: one that grows with the screen, as a new site's first
+ * headings do, in its "On large screens" field, and any other in its one Size.
+ */
+const typeSizeTyped = async (
+  page: Page,
+  editor: Locator,
+  round: number
+): Promise<void> => {
+  const fluid = editor.getByRole("textbox", { name: "On large screens" });
+  const fixed = editor.getByRole("textbox", { name: "Size, light" });
+  await expect(fluid.or(fixed).first()).toBeVisible();
+  const edit = (await fluid.isVisible())
+    ? typed("On large screens", ["40", "42", "44", "46", "50"])
+    : typed("Size, light", ["1", "1.25", "1.5", "1.75", "2"]);
+  await edit(page, editor, round);
+};
+
+/**
  * Renames the variable, a name no other variable has: two variables may not
  * share a name, and both the first and the last row are renamed.
  */
@@ -323,7 +341,7 @@ const KINDS: readonly Kind[] = [
     name: "a type size",
     tab: /^(Type|Text)$/,
     rows: variableRows(/^Type scale, \d+$/),
-    edit: typed("Size, light", ["1", "1.25", "1.5", "1.75", "2"]),
+    edit: typeSizeTyped,
   },
   {
     name: "a font",
