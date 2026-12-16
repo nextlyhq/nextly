@@ -17,14 +17,13 @@
  * @module word-style-editor
  */
 import {
-  cssColor,
   isTokenRef,
   resolveSiteTokens,
   STYLE_CATALOG,
   tokenDisplayLabel,
   tokenIdentity,
   tokenRef,
-  wordStyleEm,
+  wordStyleClassName,
   WORD_STYLE_SIZE_RANGE,
   type SiteTokenSet,
   type StyleLeaf,
@@ -41,6 +40,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { wordStylePreviewCss } from "../../canvas/format-word-style";
 import { WORD_STYLE_DESIGN_WORDS as WORDS } from "../../glossary/word-style-words";
 
 import { NAMED_WEIGHTS, weightName } from "./font-library";
@@ -70,23 +70,6 @@ export function siteColorName(
     each => tokenIdentity(each) === identity
   );
   return token === undefined ? undefined : tokenDisplayLabel(token);
-}
-
-/**
- * A style's color as a sample draws it in `mode`: a site color read as its
- * value, a color of its own as it is; nothing for none, or one the format
- * would not draw.
- */
-function drawnColor(
-  color: WordStyleDraft["color"],
-  tokens: SiteTokenSet | undefined,
-  mode: TokenMode
-): string | undefined {
-  if (!isTokenRef(color)) return cssColor(color);
-  const token = resolveSiteTokens(tokens).tokens.find(
-    each => tokenIdentity(each) === color.$token
-  );
-  return cssColor(token?.values[mode] ?? token?.values.light);
 }
 
 /** What the editor is handed. */
@@ -138,30 +121,38 @@ export function WordStyleEditor(
 
 /**
  * A line of text with a few words in the style, drawn at the panel's own
- * text size, so the words stand out from it as they will on a page.
+ * text size, so the words stand out from it as they will on a page. Drawn by
+ * the site sheet's own rules over the site's variables, declared on the
+ * sample alone (`wordStylePreviewCss`), the style standing in under the id
+ * `sample`, so a site color and a `var()` color look as they will.
  */
-function Sample({
-  style,
-  tokens,
-  mode,
-}: WordStyleEditorProps): React.JSX.Element {
-  const color = drawnColor(style.color, tokens, mode);
+function Sample({ style, tokens }: WordStyleEditorProps): React.JSX.Element {
+  // A class of the sample's own, so its rules reach no other sample.
+  const scope = `nx-word-styles__sample-${React.useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  const css = wordStylePreviewCss(
+    {
+      ...(tokens ?? { tokens: [] }),
+      wordStyles: [{ ...style, id: SAMPLE_ID, name: SAMPLE_NAME }],
+    },
+    `.${scope}`
+  );
   return (
-    <p className="nx-word-styles__sample" aria-hidden="true">
-      {WORDS.sample}{" "}
-      <span
-        style={{
-          fontSize: wordStyleEm(style.size),
-          ...(color === undefined ? {} : { color }),
-          ...(style.weight === undefined ? {} : { fontWeight: style.weight }),
-        }}
-      >
-        {WORDS.sampleWords}
-      </span>{" "}
-      {WORDS.sampleAfter}
-    </p>
+    <>
+      {css === "" ? null : <style>{css}</style>}
+      <p className={`nx-word-styles__sample ${scope}`} aria-hidden="true">
+        {WORDS.sample}{" "}
+        <span className={wordStyleClassName(SAMPLE_ID)}>
+          {WORDS.sampleWords}
+        </span>{" "}
+        {WORDS.sampleAfter}
+      </p>
+    </>
   );
 }
+
+/** The id and name the sample's style stands in under. */
+const SAMPLE_ID = "sample";
+const SAMPLE_NAME = "Sample";
 
 /** A text field that hands its value up when left or on Enter. */
 function useCommitted(
