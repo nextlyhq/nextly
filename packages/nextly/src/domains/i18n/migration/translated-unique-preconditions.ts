@@ -21,7 +21,10 @@ import {
   readIndexUniqueness,
   uniqueIndexNames,
 } from "../../schema/pipeline/live-table-facts";
-import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
+import {
+  type ColumnOrigin,
+  fieldsStoredOnRow,
+} from "../../schema/services/field-column-descriptor";
 import { uniquenessCanBeAnIndex } from "../../schema/services/index-name";
 
 import {
@@ -161,7 +164,13 @@ export function refuseUnindexableTranslatedUnique(
   adapter: Pick<DrizzleAdapter, "getCapabilities">,
   change: TranslatedUniqueChange
 ): UniqueTranslatedColumn[] {
-  if (!change.isLocalized || !change.newFields.some(isUniqueField)) return [];
+  // Asked of the fields a row holds: a unique field inside a group with no name is one too.
+  if (
+    !change.isLocalized ||
+    !fieldsStoredOnRow(change.newFields).some(isUniqueField)
+  ) {
+    return [];
+  }
   const dialect = adapter.getCapabilities().dialect;
   const columnsOf = (fields: readonly UniqueFieldLike[], localized: boolean) =>
     uniqueTranslatedColumns({

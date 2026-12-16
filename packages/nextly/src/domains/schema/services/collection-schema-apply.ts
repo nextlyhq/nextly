@@ -1763,8 +1763,10 @@ async function companionUniqueNamesHeld(
   if (collection.localized !== true) return [];
   const companionTable = `${collection.tableName}_locales`;
   const wanted = uniqueTranslatedColumns({
-    // Only a named field has a column; a group's name is optional, and an unnamed one holds none.
-    fields: collection.fields.filter(
+    // The fields a row holds, a group with no name's among them: a unique translated field inside
+    // one has its per-language index, whose name is checked as a top-level one's is. Only a named
+    // field has a column.
+    fields: fieldsStoredOnRow(collection.fields).filter(
       (f): f is typeof f & { name: string } => typeof f.name === "string"
     ),
     entityLocalized: true,
