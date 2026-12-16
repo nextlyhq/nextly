@@ -15,7 +15,8 @@
  *
  * The dialog is outside the canvas page, which is the only place the site's
  * own sheet is, so the page here carries the site's colours itself
- * (`useWordColourForms`): words are drawn in the colours they will have.
+ * (`useWordColourForms`): words are drawn in the colours they will have, light
+ * or dark as the admin is, since its background is what they are read on.
  *
  * ## Done keeps, Cancel discards
  *
@@ -40,6 +41,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { useAdminThemeAt } from "../../canvas/admin-theme";
 import { isElement } from "../../canvas/dom-kind";
 import {
   BLOCK_BUTTON_FACES,
@@ -159,7 +161,7 @@ export function RichTextFullEditor({
   const [reason, setReason] = React.useState<PropRefusal | undefined>(
     undefined
   );
-  const colours = useWordColourForms(null);
+  const colours = useWordColourForms(page);
   // The passage, the services and the colours' forms it opened with, read once
   // by the effect that attaches it: a later stored value does not re-open the
   // editor over the words being typed.
@@ -301,7 +303,7 @@ export function RichTextFullEditor({
           <DialogTitle>{label}</DialogTitle>
           <DialogDescription>{FULL_EDITOR_WORDS.description}</DialogDescription>
         </DialogHeader>
-        <FullEditorToolbar session={ready} selection={selection} />
+        <FullEditorToolbar session={ready} selection={selection} page={page} />
         <div
           ref={setPage}
           className="nx-rich-text-editor__page"
@@ -365,10 +367,14 @@ function movedTo(key: string, at: number, count: number): number | undefined {
 function FullEditorToolbar({
   session,
   selection,
+  page,
 }: {
   session: Attached | null;
   selection: FormatSelection | null;
+  /** Where the words are drawn, whose light or dark the colours show. */
+  page: Element | null;
 }): React.JSX.Element {
+  const mode = useAdminThemeAt(page);
   const [linking, setLinking] = React.useState(false);
   const [colouring, setColouring] = React.useState<WordColourAction | null>(
     null
@@ -439,7 +445,7 @@ function FullEditorToolbar({
           action={colouring}
           custom={custom}
           held={selection?.styles?.[WORD_COLOUR_BUTTONS[colouring].property]}
-          blockId={null}
+          mode={mode}
           className="nx-rich-text-editor__link"
           onChoose={value => {
             const { property } = WORD_COLOUR_BUTTONS[colouring];

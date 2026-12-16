@@ -494,7 +494,13 @@ export function RichTextField({
   refusalOf?: ((value: unknown) => PropRefusal) | undefined;
   services: ContentServices | undefined;
 }): React.JSX.Element {
-  const field = React.useRef<HTMLDivElement>(null);
+  const field = React.useRef<HTMLDivElement | null>(null);
+  // The field as state too: what is drawn in it follows the theme it sits in.
+  const [drawnField, setDrawnField] = React.useState<HTMLElement | null>(null);
+  const holdField = React.useCallback((element: HTMLDivElement | null) => {
+    field.current = element;
+    setDrawnField(element);
+  }, []);
   const session = React.useRef<RichTextSession | null>(null);
   // Whether the field still has focus, so an editor that finishes loading
   // after the author has moved on is not attached to a field nobody is in.
@@ -525,7 +531,7 @@ export function RichTextField({
   const typing = React.useRef<object | null>(null);
   const [dropped, setDropped] = React.useState(false);
   // How words given one of the site's colours are held and drawn here.
-  const colours = useWordColourForms(null);
+  const colours = useWordColourForms(drawnField);
   const custom = useCustomWordColours();
   // The keys typed while the editor loads, each new line a `\n`: kept here,
   // since the field takes no typing itself, and handed to the editor with
@@ -777,7 +783,7 @@ export function RichTextField({
     <>
       <div
         id={id}
-        ref={field}
+        ref={holdField}
         className="nx-inspector__rich-text"
         style={colours.properties}
         role="textbox"

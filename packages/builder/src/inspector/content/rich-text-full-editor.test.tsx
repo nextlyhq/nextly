@@ -36,7 +36,10 @@ import { FULL_EDITOR_WORDS } from "./rich-text-full-editor";
 // jsdom lays nothing out, so it has no scrolling into view.
 Element.prototype.scrollIntoView ??= () => undefined;
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  document.body.classList.remove("dark");
+});
 
 /** A site with one colour of its own, as the canvas beside the panel draws it. */
 const SITE = {
@@ -48,7 +51,7 @@ const SITE = {
         name: "color.brand",
         label: "Brand",
         kind: "color",
-        values: { light: "#112233" },
+        values: { light: "#112233", dark: "#ddeeff" },
       },
     ],
     order: ["color.brand"],
@@ -241,6 +244,13 @@ describe("a Rich text's panel", () => {
     }
   );
 
+  it("draws them in the panel's field for the admin's dark theme", () => {
+    document.body.classList.add("dark");
+    drawPanel({ colours: true });
+    const field = screen.getByRole("textbox", { name: "Text" });
+    expect(field.style.getPropertyValue("--acme-color-brand")).toBe("#ddeeff");
+  });
+
   it("offers neither for a Text, whose words are one paragraph", () => {
     drawPanel({ oneParagraph: true });
     expect(screen.queryByText(FULL_EDITOR_WORDS.line)).toBeNull();
@@ -396,6 +406,32 @@ describe("the full editor", () => {
     expect(options?.styles?.store(drawn)).toBe(
       "color: site-color(color.brand)"
     );
+  });
+
+  it("draws them as the admin's theme reads, words and list alike, when it changes too", async () => {
+    const { editor } = await openFullEditor({ colours: true });
+    const drawn = () =>
+      editor.attached[0]?.element.style.getPropertyValue("--acme-color-brand");
+    const swatch = () =>
+      screen
+        .getByRole("option", { name: "Brand" })
+        .querySelector<HTMLElement>(".nx-vars__swatch--main")
+        ?.getAttribute("style");
+    fireEvent.click(screen.getByRole("button", { name: "Text color" }));
+    const light = swatch();
+    expect(drawn()).toBe("#112233");
+    await act(async () => {
+      document.body.classList.add("dark");
+      await Promise.resolve();
+    });
+    expect(drawn()).toBe("#ddeeff");
+    expect(swatch()).not.toBe(light);
+    await act(async () => {
+      document.body.classList.remove("dark");
+      await Promise.resolve();
+    });
+    expect(drawn()).toBe("#112233");
+    expect(swatch()).toBe(light);
   });
 
   it("closes a color's choices on Escape, and the address, not the dialog around them", async () => {

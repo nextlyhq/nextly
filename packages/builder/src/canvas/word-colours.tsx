@@ -28,6 +28,7 @@ import {
   tokenCustomProperty,
   wordColoursOnly,
   type SiteTokenSet,
+  type TokenMode,
 } from "@nextlyhq/blocks-engine";
 import { sharedStyleInputs } from "@nextlyhq/blocks-react";
 import { Button } from "@nextlyhq/ui";
@@ -51,6 +52,7 @@ import {
   type SiteVariable,
 } from "../styles/style-colour";
 
+import { useAdminThemeAt } from "./admin-theme";
 import { useCanvasInputs, type CanvasInputs } from "./canvas-inputs";
 import { FORMAT_BAR_WORDS, WORD_COLOUR_BUTTONS } from "./format-actions";
 import {
@@ -59,7 +61,6 @@ import {
   type FormatInlineStyles,
   type WordColourAction,
 } from "./format-bar-state";
-import { useCanvasTokenModeAt } from "./prefers-dark";
 
 /** The site's sheet as the canvas draws with it, where the host serves one. */
 function siteSheetOf(inputs: CanvasInputs | undefined) {
@@ -76,13 +77,12 @@ export function useOffersWordColours(): boolean {
   return siteSheetOf(useCanvasInputs()) !== undefined;
 }
 
-/** The site's colours, every one of them, in the mode the canvas shows. */
-function useSiteColours(blockId: string | null): {
+/** The site's colours, every one of them, as they are in `mode`. */
+function useSiteColours(mode: TokenMode): {
   readonly tokens: SiteTokenSet | undefined;
   readonly colours: readonly SiteVariable[];
 } {
   const tokens = siteSheetOf(useCanvasInputs())?.tokens;
-  const mode = useCanvasTokenModeAt(blockId);
   return React.useMemo(
     () => ({
       tokens,
@@ -161,7 +161,7 @@ export function WordColourChoices({
   action,
   custom = false,
   held,
-  blockId,
+  mode,
   className,
   onChoose,
   onClose,
@@ -171,14 +171,14 @@ export function WordColourChoices({
   readonly custom?: boolean;
   /** What the selected words hold now, marked in the list. */
   readonly held: FormatStyleValue | undefined;
-  /** The block the words are in, whose light or dark the swatches show. */
-  readonly blockId: string | null;
+  /** Light or dark, as the words are drawn, which the swatches show. */
+  readonly mode: TokenMode;
   readonly className: string;
   readonly onChoose: (value: string | null) => void;
   readonly onClose: () => void;
 }): React.JSX.Element {
   const { name, none } = WORD_COLOUR_BUTTONS[action];
-  const { tokens, colours } = useSiteColours(blockId);
+  const { tokens, colours } = useSiteColours(mode);
   const hidden = React.useContext(HiddenColours);
   const heldKey = heldKeyOf(held);
   const { rows, groups } = React.useMemo(
@@ -334,10 +334,11 @@ function formsUnder(prefix: string): FormatInlineStyles {
  * How an editor holds the site's colours on words: what stored words are drawn
  * as, what is stored back, and what a paste keeps of them, where the host
  * serves the site's styles. With the colours themselves as custom properties,
- * for a passage attached outside the canvas: only the canvas page carries the
- * site's own sheet.
+ * for a passage attached to `element`, outside the canvas: only the canvas page
+ * carries the site's own sheet. They are in the admin's theme there, which is
+ * the background the words are on.
  */
-export function useWordColourForms(blockId: string | null): {
+export function useWordColourForms(element: Element | null): {
   readonly forms: FormatInlineStyles | undefined;
   readonly properties: React.CSSProperties;
 } {
@@ -351,7 +352,7 @@ export function useWordColourForms(blockId: string | null): {
       : sharedStyleInputs(inputs?.render?.styleContext, sheet).tokenPrefix;
   const { prefix } = resolveTokenPrefix(stated ?? undefined);
   const served = sheet !== undefined;
-  const { colours } = useSiteColours(blockId);
+  const { colours } = useSiteColours(useAdminThemeAt(element));
   return React.useMemo(
     () => ({
       forms: served ? formsUnder(prefix) : undefined,

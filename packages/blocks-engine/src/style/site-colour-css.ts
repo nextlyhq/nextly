@@ -12,6 +12,7 @@
 import { safeTokenPrefix, tokenCustomProperty } from "./declarations";
 import {
   readDeclaration,
+  SITE_COLOUR_PROPERTIES,
   siteColourId,
   splitDeclarations,
   takesSiteColour,
@@ -47,13 +48,41 @@ export function siteColourVar(identity: string, tokenPrefix?: string): string {
  */
 const DRAWN = /^var\(\s*--[a-z0-9-]+\s*,\s*(site-color\([^()]*\))\s*\)$/;
 
-/** Rewrites the colour values of a style, leaving the rest as it was written. */
+/**
+ * The declarations with those of each colour property put weakest first, in the
+ * places that property already had: the one a browser applies is then also the
+ * last one written. An editor keeps one value per property when it changes any
+ * of a run's style, the last, so an earlier `!important` colour would give way
+ * to a later plain one as soon as the words were given a highlight.
+ */
+function weakestFirst(declarations: readonly string[]): string[] {
+  const out = [...declarations];
+  const read = declarations.map(readDeclaration);
+  for (const property of SITE_COLOUR_PROPERTIES) {
+    const places = [...read.keys()].filter(
+      at => read[at]?.property === property
+    );
+    const ranked = [
+      ...places.filter(at => read[at]?.important !== true),
+      ...places.filter(at => read[at]?.important === true),
+    ];
+    places.forEach((place, rank) => {
+      out[place] = declarations[ranked[rank] ?? place] ?? "";
+    });
+  }
+  return out;
+}
+
+/**
+ * Rewrites the colour values of a style, leaving the rest as it was written.
+ * A rewritten one keeps its `!important`, so the colour that applied still does.
+ */
 function mapColours(
   style: string,
   rewrite: (value: string) => string | undefined
 ): string {
   let changed = false;
-  const out = splitDeclarations(style).map(text => {
+  const out = weakestFirst(splitDeclarations(style)).map(text => {
     const declaration = readDeclaration(text);
     if (declaration === undefined || !takesSiteColour(declaration.property)) {
       return text;
@@ -61,7 +90,8 @@ function mapColours(
     const value = rewrite(declaration.value);
     if (value === undefined) return text;
     changed = true;
-    return `${declaration.property}: ${value}`;
+    const priority = declaration.important ? " !important" : "";
+    return `${declaration.property}: ${value}${priority}`;
   });
   // The very string where nothing was a reference, so a style this has no
   // business with is never rewritten by being shown in an editor.

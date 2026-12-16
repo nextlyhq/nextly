@@ -128,6 +128,21 @@ const drawnStyle = (element: HTMLElement, text: string): string | null =>
     .find(span => span.textContent === text)
     ?.getAttribute("style") ?? null;
 
+describe("a run's style stored with a priority", () => {
+  it("is said as its value alone, and keeps the priority when another is set", async () => {
+    const { session, element } = await attach(
+      passage(run("Hello", "color: house(sea) !important"))
+    );
+    select(element, 0, 5);
+    await settle();
+    expect(session.selection()?.styles.color).toBe("house(sea)");
+    session.setStyle("background-color", "house(sun)");
+    const [held] = runsOf(session);
+    expect(held?.style).toContain("color: house(sea) !important");
+    expect(held?.style).toContain("background-color: house(sun)");
+  });
+});
+
 describe("a run's style, set over the selection", () => {
   it("goes on the selected words alone and comes off again", async () => {
     const { session, element } = await attach(passage(run("Hello world")), {});

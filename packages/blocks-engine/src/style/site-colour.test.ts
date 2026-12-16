@@ -197,6 +197,36 @@ describe("an editor's form of a site colour", () => {
     ).toBe("color: site-color(a.b); font-size:9px");
   });
 
+  it.each([
+    [
+      "color: site-color(a) !important; color: site-color(b)",
+      "color: site-color(b);color: site-color(a) !important",
+      "color: site-color(a);",
+    ],
+    [
+      "color: #ff0000 !important; font-size: 9px; color: site-color(b)",
+      "color: site-color(b); font-size: 9px;color: #ff0000 !important",
+      "",
+    ],
+    [
+      "background-color: site-color(a)!important;background-color: #00ff00;",
+      "background-color: #00ff00;background-color: site-color(a) !important;",
+      "background-color: site-color(a);",
+    ],
+  ])(
+    "keeps the colour that applies, and writes it last: %s",
+    (stored, held, site) => {
+      const back = storeSiteColours(drawSiteColours(stored, "--acme-"));
+      expect(back.replace(/;\s+/g, ";")).toBe(held.replace(/;\s+/g, ";"));
+      // The site colour that applies, read from the stored words and again
+      // from what the editor gives back.
+      expect(siteColoursOnly(stored).style).toBe(site);
+      expect(siteColoursOnly(back).style).toBe(site);
+      // Opening the same words again changes nothing more.
+      expect(storeSiteColours(drawSiteColours(back, "--acme-"))).toBe(back);
+    }
+  );
+
   it("leaves a style with no site colour exactly as it is", () => {
     for (const style of [
       "",

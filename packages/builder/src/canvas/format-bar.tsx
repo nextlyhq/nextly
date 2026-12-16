@@ -71,6 +71,7 @@ import {
   type WordColourAction,
 } from "./format-bar-state";
 import { canvasContentRect, overlaySpaceOf } from "./geometry-dom";
+import { useCanvasTokenModeAt } from "./prefers-dark";
 import { TURN_INTO_TARGETS, type TurnIntoOffer } from "./turn-into-verb";
 import {
   useCustomWordColours,
@@ -407,6 +408,11 @@ function WordColours({
   // words' blur has to find the bar holding the focus, or it ends the edit.
   React.useLayoutEffect(() => formatBar.setHoldsFocus(true), []);
   const { property } = WORD_COLOUR_BUTTONS[action];
+  // The swatches show the light or dark the words' own block is drawn in.
+  const mode = useCanvasTokenModeAt(
+    target.element.closest("[data-nx-node]")?.getAttribute("data-nx-node") ??
+      null
+  );
   const close = (): void => {
     formatBar.setColouring(null);
     backToWords(target);
@@ -416,11 +422,7 @@ function WordColours({
       action={action}
       custom={state.customColours}
       held={state.selection?.styles?.[property]}
-      blockId={
-        target.element
-          .closest("[data-nx-node]")
-          ?.getAttribute("data-nx-node") ?? null
-      }
+      mode={mode}
       className={`${FORMAT_BAR_CLASS}__choices`}
       onChoose={value => {
         target.session.setStyle?.(property, value);
