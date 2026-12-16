@@ -14,7 +14,10 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import type { ColumnSpec, TableSpec } from "../../schema/pipeline/diff/types";
 import type { ColumnMovedToCompanion } from "../../schema/pipeline/moved-to-companion";
-import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
+import {
+  type ColumnOrigin,
+  fieldsStoredOnRow,
+} from "../../schema/services/field-column-descriptor";
 import { isFieldLocalized } from "../classify-fields";
 import {
   publishesPerLanguage,
@@ -50,10 +53,13 @@ export function fieldsJoiningTranslation(
   oldFields: readonly CompanionFieldLike[],
   newFields: readonly CompanionFieldLike[]
 ): string[] {
+  // A group with no name is layout only: the fields it holds are stored on the row.
   const nowTranslated = new Set(
-    newFields.filter(f => isFieldLocalized(f, true)).map(f => f.name)
+    fieldsStoredOnRow(newFields)
+      .filter(f => isFieldLocalized(f, true))
+      .map(f => f.name)
   );
-  return oldFields
+  return fieldsStoredOnRow(oldFields)
     .filter(f => !isFieldLocalized(f, true) && nowTranslated.has(f.name))
     .map(f => f.name);
 }
@@ -124,9 +130,10 @@ export function buildFieldsJoiningTranslationStatements(args: {
    */
   liveMain?: readonly ColumnSpec[];
 }): FieldsJoiningTranslationPlan {
-  const joining = new Set(
-    fieldsJoiningTranslation(args.oldFields, args.newFields)
-  );
+  // Every walk below reads the fields a row holds, a group with no name's among them.
+  const oldFields = fieldsStoredOnRow(args.oldFields);
+  const newFields = fieldsStoredOnRow(args.newFields);
+  const joining = new Set(fieldsJoiningTranslation(oldFields, newFields));
   const none = {
     fields: [],
     columns: [],
@@ -144,7 +151,7 @@ export function buildFieldsJoiningTranslationStatements(args: {
     );
     return carried ? { ...column, carried } : column;
   };
-  const columns = args.newFields
+  const columns = newFields
     .filter(f => joining.has(f.name))
     .flatMap(f => {
       const column = fieldToLocalizedColumnSpec(f, args.dialect, args.builtBy);
@@ -171,7 +178,7 @@ export function buildFieldsJoiningTranslationStatements(args: {
     const spec = deriveCompanionSpec({
       slug: args.slug,
       dbName: args.tableName,
-      fields: [...args.newFields],
+      fields: [...newFields],
       dialect: args.dialect,
       defaultLocale: args.defaultLocale,
       collectionLocalized: true,
@@ -180,9 +187,7 @@ export function buildFieldsJoiningTranslationStatements(args: {
     });
     if (!spec) return none;
     return {
-      fields: args.newFields
-        .filter(f => isFieldLocalized(f, true))
-        .map(f => f.name),
+      fields: newFields.filter(f => isFieldLocalized(f, true)).map(f => f.name),
       columns: names,
       createsCompanion: true,
       statements: [
@@ -352,7 +357,9 @@ export async function planJoiningMovesForApply(args: {
   ];
   const result: JoiningMovesForApply = { moved: [], statements: [] };
   for (const entry of entities) {
-    const { e, builtBy } = entry;
+    const { builtBy } = entry;
+    // The fields a row holds: a group with no name's are stored there as the entity's own.
+    const e = { ...entry.e, fields: fieldsStoredOnRow(entry.e.fields) };
     // Every entity whose translatable values live in its companion, as the desired main table that
     // drops their columns is laid out (`storesPerLanguage`): a translated one, or every one on a
     // site that keeps every translatable field per language.

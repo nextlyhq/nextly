@@ -82,16 +82,20 @@ export function disableDroppingOverlays(args: {
     args.liveCompanionColumns === undefined
       ? undefined
       : new Set(args.liveCompanionColumns);
-  const containers = args.oldFields.filter(keepsOverlay).flatMap(field => {
-    const column = fieldToLocalizedColumnSpec(
-      field,
-      args.dialect,
-      args.builtBy
-    );
-    return column && (live === undefined || live.has(column.name))
-      ? [column.name]
-      : [];
-  });
+  // Read from the fields a row holds, a group with no name's among them: its overlay is the
+  // row's too, and a disable must refuse to drop it like a top-level overlay.
+  const containers = fieldsStoredOnRow(args.oldFields)
+    .filter(keepsOverlay)
+    .flatMap(field => {
+      const column = fieldToLocalizedColumnSpec(
+        field,
+        args.dialect,
+        args.builtBy
+      );
+      return column && (live === undefined || live.has(column.name))
+        ? [column.name]
+        : [];
+    });
   return disableKeepingOverlaysRefusal(
     { kind: args.kind, slug: args.slug },
     containers
@@ -121,19 +125,24 @@ export function overlaysLeftBehind(args: {
     args.liveCompanionColumns === undefined
       ? undefined
       : new Set(args.liveCompanionColumns);
-  const after = new Map(args.newFields.map(field => [field.name, field]));
-  const containers = args.oldFields.filter(keepsOverlay).flatMap(field => {
-    const now = after.get(field.name);
-    if (now === undefined || keepsOverlay(now)) return [];
-    const column = fieldToLocalizedColumnSpec(
-      field,
-      args.dialect,
-      args.builtBy
-    );
-    return column && (live === undefined || live.has(column.name))
-      ? [column.name]
-      : [];
-  });
+  const rowNew = fieldsStoredOnRow(args.newFields);
+  const after = new Map(rowNew.map(field => [field.name, field]));
+  // Read from the fields a row holds, a group with no name's among them: its overlay is the
+  // row's too, and a disable must refuse to drop it like a top-level overlay.
+  const containers = fieldsStoredOnRow(args.oldFields)
+    .filter(keepsOverlay)
+    .flatMap(field => {
+      const now = after.get(field.name);
+      if (now === undefined || keepsOverlay(now)) return [];
+      const column = fieldToLocalizedColumnSpec(
+        field,
+        args.dialect,
+        args.builtBy
+      );
+      return column && (live === undefined || live.has(column.name))
+        ? [column.name]
+        : [];
+    });
   return overlayLeftBehindRefusal(
     { kind: args.kind, slug: args.slug },
     containers
@@ -987,8 +996,15 @@ export function buildLeavingFieldsArchiveStatements(args: {
  *  - No transition (stayed non-localized): nothing.
  */
 export function buildCompanionTransitionStatements(
-  args: CompanionTransitionArgs
+  given: CompanionTransitionArgs
 ): CompanionTransitionPlan {
+  // A group with no name is layout only: its fields are stored on the row as the entity's own, so
+  // every walk below, and every helper given `args`, reads the fields a row holds.
+  const args: CompanionTransitionArgs = {
+    ...given,
+    oldFields: fieldsStoredOnRow(given.oldFields),
+    newFields: fieldsStoredOnRow(given.newFields),
+  };
   const {
     slug,
     kind,
