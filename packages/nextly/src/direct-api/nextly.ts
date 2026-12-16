@@ -68,7 +68,6 @@ import { RolePermissionService } from "../domains/auth/services/role-permission-
 import { RoleService } from "../domains/auth/services/role-service";
 import { EmailDeliveryActivity } from "../domains/email/delivery-activity";
 import type { EmailDeliveryService } from "../domains/email/services/email-delivery-service";
-import type { FieldGroupMetadataService } from "../domains/field-groups/services/field-group-metadata-service";
 import type { FieldRewriteResult } from "../domains/versions/field-rewrite";
 import { NextlyError } from "../errors/nextly-error";
 import { assertBootMigrationsSettled } from "../init/boot-migrations-gate";
@@ -208,7 +207,6 @@ import type {
   CheckAccessArgs,
   CheckApiKeyArgs,
   CreateApiKeyArgs,
-  CreateFieldGroupArgs,
   CreateEmailProviderArgs,
   CreateEmailTemplateArgs,
   CreateFolderArgs,
@@ -216,7 +214,6 @@ import type {
   CreateRoleArgs,
   CreateUserArgs,
   CreateUserFieldArgs,
-  DeleteFieldGroupArgs,
   DeleteEmailProviderArgs,
   DeleteEmailTemplateArgs,
   DeleteMediaArgs,
@@ -272,7 +269,6 @@ import type {
   TestEmailProviderArgs,
   UnlinkIdentityArgs,
   UpdateApiKeyArgs,
-  UpdateFieldGroupArgs,
   UpdateEmailProviderArgs,
   UpdateEmailTemplateArgs,
   UpdateMediaArgs,
@@ -603,13 +599,6 @@ export class Nextly implements NextlyContext {
   public get fieldGroupRegistryService(): FieldGroupRegistryService {
     return container.get<FieldGroupRegistryService>(
       "fieldGroupRegistryService"
-    );
-  }
-
-  /** @internal */
-  public get fieldGroupMetadataService(): FieldGroupMetadataService {
-    return container.get<FieldGroupMetadataService>(
-      "fieldGroupMetadataService"
     );
   }
 
@@ -1570,12 +1559,6 @@ export const nextly = {
       (await requireNextlyOnceStarted()).fieldGroups.find(args),
     findBySlug: async (args: FindFieldGroupBySlugArgs) =>
       (await requireNextlyOnceStarted()).fieldGroups.findBySlug(args),
-    create: async (args: CreateFieldGroupArgs) =>
-      (await requireNextlyOnceStarted()).fieldGroups.create(args),
-    update: async (args: UpdateFieldGroupArgs) =>
-      (await requireNextlyOnceStarted()).fieldGroups.update(args),
-    delete: async (args: DeleteFieldGroupArgs) =>
-      (await requireNextlyOnceStarted()).fieldGroups.delete(args),
   },
 
   email: {

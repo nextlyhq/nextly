@@ -2641,6 +2641,7 @@ export class SingleMutationService extends BaseService {
           setup.componentSchemas?.get(componentSlug)?.fields,
         options: { ...caller, overrideAccess: false },
         grants,
+        visitor: this.fieldRuleVisitor,
         readsEntry,
         localization: this.localization,
         tableName: meta.tableName,
@@ -2741,8 +2742,12 @@ export class SingleMutationService extends BaseService {
             },
           }),
           // Who the write is made as, from the reader its access is judged
-          // by, as a collection entry's write is told it.
-          caller: fieldWriteCaller(args.reader),
+          // by, as a collection entry's write is told it; a visitor by the
+          // Public role this service's gate reads.
+          caller: fieldWriteCaller({
+            ...args.reader,
+            visitor: this.fieldRuleVisitor,
+          }),
         },
       }
     );
@@ -4724,6 +4729,7 @@ export class SingleMutationService extends BaseService {
                 singleComponentSchemas?.get(componentSlug)?.fields,
               options,
               grants: promoteGrants,
+              visitor: this.fieldRuleVisitor,
               readsEntry: promoteReads,
               localization: this.localization,
               tableName: singleMeta.tableName,
@@ -8143,7 +8149,15 @@ export class SingleMutationService extends BaseService {
         ),
         enforceLocalizedRequired:
           locale === null || locale === this.localization?.defaultLocale,
-        write: { ...write, caller: fieldWriteCaller({ user: person }) },
+        // The person the run is for, the run's only caller (a restore run
+        // carries no key scope), asked on the restore's transaction.
+        write: {
+          ...write,
+          caller: fieldWriteCaller(
+            { user: person, visitor: this.fieldRuleVisitor },
+            executor
+          ),
+        },
       }
     );
     const issues: RestoreIssue[] = found.map(issue => ({
@@ -9560,14 +9574,31 @@ export class SingleMutationService extends BaseService {
         // a save in that language may.
         enforceLocalizedRequired:
           copy.locale === null || copy.locale === defaultLocale,
-        write: storedFieldRead.entryWriteContext({
-          kind: "single",
-          slug,
-          ...(copy.locale === null ? {} : { locale: copy.locale }),
-          // Every stored read a validator makes runs on the rewrite's own
-          // transaction, which already holds the Single's row.
-          connection: { db: tx, executor: tx.getDrizzle(), defaultLocale },
-        }),
+        write: {
+          ...storedFieldRead.entryWriteContext({
+            kind: "single",
+            slug,
+            ...(copy.locale === null ? {} : { locale: copy.locale }),
+            // Every stored read a validator makes runs on the rewrite's own
+            // transaction, which already holds the Single's row.
+            connection: { db: tx, executor: tx.getDrizzle(), defaultLocale },
+          }),
+          // Who the rewrite is made as, as its field rules judge it.
+          caller: fieldWriteCaller(
+            {
+              ...(call.user === undefined ? {} : { user: call.user }),
+              ...(call.overrideAccess === undefined
+                ? {}
+                : { overrideAccess: call.overrideAccess }),
+              ...(call.authenticatedScope === undefined
+                ? {}
+                : { authenticatedScope: call.authenticatedScope }),
+              ...(args.grants === undefined ? {} : { grants: args.grants }),
+              visitor: this.fieldRuleVisitor,
+            },
+            tx.getDrizzle()
+          ),
+        },
       }
     );
     refuseRewrittenValue(issues, copy);

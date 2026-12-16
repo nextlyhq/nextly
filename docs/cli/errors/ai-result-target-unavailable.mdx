@@ -1,0 +1,24 @@
+---
+title: AI_RESULT_TARGET_UNAVAILABLE
+description: "An AI task keeps its result as a suggestion or a draft, which this version of the AI package can't write yet, so nothing was sent to a model and nothing was written."
+---
+
+## Cause
+
+An AI task keeps its result as a suggestion or a draft, which this version of the AI package can't write yet, so nothing was sent to a model and nothing was written.
+
+A task declares where its result goes: back to the caller, a suggestion beside its target, or a draft written as the person the run is for. This version of `@nextlyhq/plugin-ai` hands results back to the caller only. A task that keeps its result as a suggestion or a draft is refused before its content is read or sent, so the run costs nothing.
+
+## Fix
+
+- Upgrade `@nextlyhq/plugin-ai` and `nextly` together to a version that keeps suggestions and drafts.
+- Run the task again.
+
+## Example
+
+```text
+✗ The AI task "@acme/seo/meta-description" saves its result as a suggestion, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.
+  Why:  A task's result is kept only where the AI package can write it, as the person the run is for, and never published. This version can hand a result back to the caller only.
+  Next: Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-result-target-unavailable  (AI_RESULT_TARGET_UNAVAILABLE)
+```

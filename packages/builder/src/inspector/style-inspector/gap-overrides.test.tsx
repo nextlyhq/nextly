@@ -48,15 +48,24 @@ beforeAll(() => {
   element.releasePointerCapture = () => {};
   (window as unknown as Record<string, unknown>).ResizeObserver =
     class ResizeObserver {
-      observe(): void {}
+      constructor(private readonly told: ResizeObserverCallback) {}
+      observe(): void {
+        resized.add(this.told);
+      }
       unobserve(): void {}
-      disconnect(): void {}
+      disconnect(): void {
+        resized.delete(this.told);
+      }
     };
 });
+
+/** What each live ResizeObserver calls, to stand in for a resize of the canvas. */
+const resized = new Set<ResizeObserverCallback>();
 
 beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 afterEach(() => {
   cleanup();
+  resized.clear();
   clearBlocks();
   vi.restoreAllMocks();
   document.querySelector("[data-test-canvas]")?.remove();
@@ -101,7 +110,12 @@ const pageOf = (styles?: BlockNode["styles"]): BlockDocument => ({
  * gap marker, and the blocks whose ids are given carrying a top margin of
  * their own, which stays whether the marker is there or not.
  */
-function drawCanvas(boxDisplay: string, own: readonly string[]): void {
+function drawCanvas(
+  boxDisplay: string | (() => string),
+  own: readonly string[]
+): void {
+  const displayOf = () =>
+    typeof boxDisplay === "string" ? boxDisplay : boxDisplay();
   const canvas = document.createElement("div");
   canvas.setAttribute("data-test-canvas", "");
   canvas.innerHTML = `
@@ -115,11 +129,11 @@ function drawCanvas(boxDisplay: string, own: readonly string[]): void {
   ) => {
     const style = real(element);
     if (element.getAttribute(NODE_ID_ATTRIBUTE) === "box") {
-      return { ...style, display: boxDisplay } as CSSStyleDeclaration;
+      return { ...style, display: displayOf() } as CSSStyleDeclaration;
     }
     if (element.tagName === "H2" && element.closest("[data-test-canvas]")) {
       const spaced =
-        boxDisplay === "block" &&
+        displayOf() === "block" &&
         element.previousElementSibling !== null &&
         element.parentElement?.classList.contains(CHILD_GAP_CLASS) === true;
       const id = element.getAttribute(NODE_ID_ATTRIBUTE) ?? "";
@@ -194,6 +208,25 @@ describe("the gap, where a block's own margin overrides it", () => {
     );
   });
 
+  it("reads again when the canvas is resized, where a query lays the container out flex", () => {
+    // The canvas's width crosses a query that turns the Box to flex, with no
+    // element added or re-marked: only the resize says so.
+    let display = "block";
+    drawCanvas(() => display, ["c"]);
+    mount();
+    expect(overridesLine()).toBe(
+      "Note has its own margin, which overrides this gap."
+    );
+
+    display = "flex";
+    act(() => {
+      for (const told of resized) {
+        told([], {} as ResizeObserver);
+      }
+    });
+    expect(overridesLine()).toBeNull();
+  });
+
   it("names every such block", () => {
     drawCanvas("block", ["b", "c"]);
     mount();
@@ -215,9 +248,9 @@ describe("the gap, where a block's own margin overrides it", () => {
     expect(overridesLine()).toBeNull();
   });
 
-  it("says nothing where the container holds a gap of its own in block flow, which reaches no block", () => {
-    // As a Grid's gap is left once the Box is set back to Stack: the blocks
-    // are still spaced by the default gap, not by the one the field shows.
+  it("says so where the container holds a gap of its own in block flow, which spaces its blocks", () => {
+    // A Stack's own gap is the top margin of each block after the first, as
+    // the default is, so a block's own margin overrides it the same way.
     drawCanvas("block", ["c"]);
     mount(
       pageOf({
@@ -225,7 +258,9 @@ describe("the gap, where a block's own margin overrides it", () => {
       })
     );
     expect(gapRow()).toBeDefined();
-    expect(overridesLine()).toBeNull();
+    expect(overridesLine()).toBe(
+      "Note has its own margin, which overrides this gap."
+    );
   });
 
   it("follows the page: the line goes once the block's margin does", () => {

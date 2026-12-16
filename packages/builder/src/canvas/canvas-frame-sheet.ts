@@ -954,6 +954,68 @@ ${EMPTY_LIST}[data-nx-list-visitors]:not([data-nx-list-still])::before {
   display: contents;
 }
 
+/* An entry's shared frame, drawn above and below the entry's own design:
+   quietened as a region is, on a dashed edge, never selected, so no hover
+   ring. Its bar names it in the admin's face and colours, the scale the
+   canvas is painted at undone, and offers the one way to edit it. */
+.nx-canvas-region.nx-canvas-entry-frame {
+  margin: 0.5em 0;
+  border: 1.5px dashed var(--nx-builder-border);
+  border-radius: var(--radius-sm, 0.25rem);
+}
+
+.nx-canvas-region.nx-canvas-entry-frame::after,
+.nx-canvas-region.nx-canvas-entry-frame:hover::after {
+  display: none;
+}
+
+.nx-canvas-region .nx-canvas-entry-frame__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25em 0.75em;
+  padding: 0.35em 0.75em;
+  color-scheme: var(--nx-builder-scheme, light);
+  background: var(--nx-builder-surface-raised, Canvas);
+  color: var(--nx-builder-text-muted, GrayText);
+  font-family: var(--font-sans, system-ui), sans-serif;
+  font-size: calc(0.75rem / var(--nx-canvas-zoom, 1));
+  line-height: 1.5;
+}
+
+.nx-canvas-region .nx-canvas-entry-frame__tag {
+  font-weight: 500;
+}
+
+.nx-canvas-region .nx-canvas-entry-frame__note {
+  color: var(--nx-builder-text, CanvasText);
+}
+
+.nx-canvas-region .nx-canvas-entry-frame__edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  margin-inline-start: auto;
+  padding: 0.15em 0.6em;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm, 0.25rem);
+  background: transparent;
+  color: var(--nx-builder-text, CanvasText);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.nx-canvas-region .nx-canvas-entry-frame__edit > svg {
+  width: 1em;
+  height: 1em;
+}
+
+.nx-canvas-region .nx-canvas-entry-frame__edit:focus-visible {
+  outline: 2px solid var(--nx-builder-select, Highlight);
+  outline-offset: -2px;
+}
+
 /* A region edited in place is no longer one thing to select: its blocks take
    the canvas's own marks, so its ring and its pointer go. */
 .nx-canvas-region[data-nx-region-edited] {

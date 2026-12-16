@@ -111,7 +111,12 @@ function styleInBox(
     block.previousElementSibling !== null &&
     block.parentElement?.classList.contains(CHILD_GAP_CLASS) === true;
   const late = moves && block.style.transitionProperty === "";
-  const taken = spaced || late ? gap : "0px";
+  // A margin is read in px, as a browser computes it: a gap of zero in any
+  // unit (`0%`, `0rem`) draws a margin of `0px`, and so does `normal`, which
+  // the page writes as no space in flow.
+  const drawnGap =
+    gap === "normal" || Number.parseFloat(gap) === 0 ? "0px" : gap;
+  const taken = spaced || late ? drawnGap : "0px";
   return {
     display: "block",
     writingMode: "horizontal-tb",
@@ -195,6 +200,28 @@ describe("whose space a block's top margin is", () => {
     const [, second, third] = boxDrawn("block", { gap: "0px" });
     expect(gapReadingOf(second)).toEqual({ kind: "none" });
     expect(gapReadingOf(third)).toEqual({ kind: "none" });
+  });
+
+  it("is no one's where the gap is zero in another unit, which leaves nothing to override either", () => {
+    for (const gap of ["0%", "0rem", "0em"]) {
+      const [, second, third] = boxDrawn("block", { gap });
+      expect(gapReadingOf(second)).toEqual({ kind: "none" });
+      expect(gapReadingOf(third)).toEqual({ kind: "none" });
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("is no one's where the gap is normal, which is no space between blocks", () => {
+    // A computed `row-gap` keeps the keyword, and the page spaces blocks in
+    // flow by nothing for it.
+    const [, second, third] = boxDrawn("block", { gap: "normal" });
+    expect(gapReadingOf(second)).toEqual({ kind: "none" });
+    expect(gapReadingOf(third)).toEqual({ kind: "none" });
+  });
+
+  it("is the block's own where the gap is a small length, not zero", () => {
+    const [, , third] = boxDrawn("block", { gap: "0.5%" });
+    expect(gapReadingOf(third)).toEqual({ kind: "own", ownerId: "box" });
   });
 
   it("overrides nothing once the container lays its blocks out flex", () => {

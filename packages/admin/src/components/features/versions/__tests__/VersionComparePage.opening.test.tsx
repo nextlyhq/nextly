@@ -9,7 +9,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-import { render, screen, within } from "@admin/__tests__/utils";
+import { render, screen } from "@admin/__tests__/utils";
 
 const { useVersionsMock, baselineMock } = vi.hoisted(() => ({
   useVersionsMock: vi.fn(),
@@ -60,6 +60,8 @@ vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
 
 import { VersionComparePage } from "../VersionComparePage";
+
+import { pickedValue, pickerOptions } from "./version-picker";
 
 const scope = { kind: "collection" as const, slug: "posts", entryId: "e1" };
 
@@ -166,9 +168,7 @@ describe("VersionComparePage, opened with no versions named", () => {
       screen.getByText(/what is published \(version 1\)/i)
     ).toBeInTheDocument();
     // Said as the baseline it is, as the prototype opens: published → draft.
-    expect(screen.getByRole("combobox", { name: "Compare" })).toHaveValue(
-      "published"
-    );
+    expect(pickedValue("Compare")).toBe("published");
   });
 
   it("compares the newest version with the one before it where there is no draft", () => {
@@ -185,7 +185,7 @@ describe("VersionComparePage, opened with no versions named", () => {
 
     expect(screen.getByTestId("diff-view")).toHaveTextContent("2-3");
     // The fallback is a pair of versions, and says so.
-    expect(screen.getByRole("combobox", { name: "Compare" })).toHaveValue("2");
+    expect(pickedValue("Compare")).toBe("2");
     // The fallback is the page's own choice, not a refusal to show.
     expect(
       screen.queryByText(/nothing else published to compare it with/)
@@ -225,7 +225,7 @@ describe("VersionComparePage, opened with no versions named", () => {
     expect(screen.getByTestId("diff-view")).toHaveTextContent("2-6");
   });
 
-  it("offers the same choices as a past version's bar", () => {
+  it("offers the same choices as a past version's bar", async () => {
     history([
       row(4, "draft", null),
       row(3, "draft", null),
@@ -236,10 +236,7 @@ describe("VersionComparePage, opened with no versions named", () => {
 
     renderPage();
 
-    const compare = screen.getByRole("combobox", { name: "Compare" });
-    const options = within(compare)
-      .getAllByRole("option")
-      .map(option => option.textContent);
+    const options = await pickerOptions("Compare");
     // The server answers only for what is published here.
     expect(options.slice(0, 2)).toEqual([
       "The version before",

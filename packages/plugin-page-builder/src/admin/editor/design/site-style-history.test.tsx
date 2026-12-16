@@ -59,6 +59,7 @@ const { RemountOnStyleReplay, StyleRevisionContext, useSiteStyleHistory } =
 const { SiteStyleHistoryContext, useSaveSiteStyle } = await import(
   "../../site-style-client"
 );
+const { useOneStyleStep } = await import("./site-style-one-step");
 
 /** What a step's half came to, as the site style client reports it. */
 type Outcome = { stored: boolean; section: "tokens"; value: unknown };
@@ -392,6 +393,88 @@ describe("a Design writer's save and its undo, through the editor's read", () =>
     expect(history.result.current.replay.revision).toBe(before + 1);
     expect(history.result.current.replay.settling).toBe(false);
     expect(toastError).not.toHaveBeenCalled();
+  });
+});
+
+describe("an import's writes and its undo, through the editor's read", () => {
+  it("stores variables, text styles and Site text one by one, and one Undo takes them all back", async () => {
+    const BEFORE = { tokens: [{ name: "brand" }] };
+    const VARIABLES = { tokens: [{ name: "brand" }, { name: "accent" }] };
+    const ROWS = { ...VARIABLES, siteText: { h2: { textStyle: "lead" } } };
+    const STYLES = [{ id: "lead", slug: "lead" }];
+    read = { data: { tokens: BEFORE, classes: [] }, refetch };
+    const history = renderHook(() => useSiteStyleHistory());
+    const recorded: EditorStep[] = [];
+    act(() => history.result.current.connect(record(recorded)));
+    const value = history.result.current.history;
+    const { result } = renderHook(
+      () => ({ ...useSaveSiteStyle(), oneStep: useOneStyleStep() }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(SiteStyleHistoryContext.Provider, { value }, children),
+      }
+    );
+
+    await act(async () => {
+      const { oneStep, save } = result.current;
+      const within = oneStep();
+      await within(() => save("tokens", VARIABLES));
+      await within(() => save("classes", STYLES));
+      // Held for the author's pause as an edit is, and yet written at once:
+      // waiting, it would join the next edit's step.
+      await within(() => save("tokens", ROWS, { hold: true }));
+    });
+    expect(singleWrites).toEqual([
+      { _overwrite: true, tokens: VARIABLES },
+      { _overwrite: true, classes: STYLES },
+      { _overwrite: true, tokens: ROWS },
+    ]);
+    expect(recorded).toHaveLength(1);
+
+    singleWrites.length = 0;
+    let undone: boolean | undefined;
+    await act(async () => {
+      undone = await recorded[0]?.undo();
+    });
+    expect(undone).toBe(true);
+    // The rows first: the site keeps a text style while a row follows it.
+    expect(singleWrites).toEqual([
+      { _overwrite: true, tokens: VARIABLES },
+      { _overwrite: true, classes: [] },
+      { _overwrite: true, tokens: BEFORE },
+    ]);
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("leaves an edit still waiting for the author's pause its own step", async () => {
+    const BEFORE = { tokens: [{ name: "brand" }] };
+    const TYPED = { tokens: [{ name: "brand", label: "Brand" }] };
+    const IMPORTED = { tokens: [...TYPED.tokens, { name: "accent" }] };
+    read = { data: { tokens: BEFORE }, refetch };
+    const history = renderHook(() => useSiteStyleHistory());
+    const recorded: EditorStep[] = [];
+    act(() => history.result.current.connect(record(recorded)));
+    const value = history.result.current.history;
+    const { result } = renderHook(
+      () => ({ ...useSaveSiteStyle(), oneStep: useOneStyleStep() }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(SiteStyleHistoryContext.Provider, { value }, children),
+      }
+    );
+    await act(async () => {
+      const { oneStep, save } = result.current;
+      const typed = save("tokens", TYPED, { hold: true });
+      await oneStep()(() => save("tokens", IMPORTED));
+      await typed;
+    });
+    // Joined to the waiting edit, one Undo would take back both.
+    expect(recorded).toHaveLength(2);
+    singleWrites.length = 0;
+    await act(async () => {
+      await recorded[1]?.undo();
+    });
+    expect(singleWrites).toEqual([{ _overwrite: true, tokens: TYPED }]);
   });
 });
 

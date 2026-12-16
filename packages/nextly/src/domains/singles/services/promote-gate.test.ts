@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { FieldConfig } from "../../../collections/fields/types";
 import type { PluginFieldValidateArgs } from "../../../plugins/contributions";
-import type { EntryWriteContext } from "../../../shared/lib/entry-validation";
+import type { JudgedEntryWrite } from "../../../shared/lib/entry-validation";
 import {
   clearFieldFunctions,
   registerFieldFunctions,
@@ -20,7 +20,17 @@ import {
   registerFieldType,
 } from "../../schema/field-types/field-type-registry";
 
-import { assertDraftsMayBePromoted } from "./promote-gate";
+import { assertDraftsMayBePromoted, promoteCallerFor } from "./promote-gate";
+
+/** A promotion made by trusted code, which every check lets through. */
+const TRUSTED_WRITE: JudgedEntryWrite = {
+  kind: "single",
+  slug: "landing",
+  inTransaction: true,
+  caller: { kind: "system", can: () => Promise.resolve(true) },
+  readStored: async () => ({ kind: "absent" }),
+  readStoredOf: async () => new Map(),
+};
 
 afterEach(() => {
   clearFieldFunctions();
@@ -48,6 +58,7 @@ describe("promoting a pending change", () => {
       {
         slug: "landing",
         entryId: "s1",
+        write: TRUSTED_WRITE,
         fields: fields as FieldConfig[],
         grants: async () => ({ permissions: [], roles: [] }),
         toLogical: doc => doc,
@@ -74,6 +85,7 @@ describe("promoting a pending change", () => {
         {
           slug: "landing",
           entryId: "s1",
+          write: TRUSTED_WRITE,
           fields: fields as FieldConfig[],
           grants: async () => ({ permissions: [], roles: [] }),
           toLogical: doc => doc,
@@ -105,6 +117,7 @@ describe("promoting a pending change", () => {
         {
           slug: "landing",
           entryId: "s1",
+          write: TRUSTED_WRITE,
           fields: fields as FieldConfig[],
           grants: async () => ({ permissions: [], roles: [] }),
           toLogical: doc => doc,
@@ -161,10 +174,11 @@ describe("promoting a pending change", () => {
         return true;
       },
     });
-    const write: EntryWriteContext = {
+    const write: JudgedEntryWrite = {
       kind: "single",
       slug: "landing",
       inTransaction: true,
+      caller: { kind: "system", can: () => Promise.resolve(true) },
       readStored: async () => ({ kind: "absent" }),
       readStoredOf: async () => new Map(),
     };
@@ -193,5 +207,32 @@ describe("promoting a pending change", () => {
     expect(languages.slice(0, 1)).toEqual(["en"]);
     expect(languages).toContain("de");
     expect(languages).not.toContain(undefined);
+  });
+});
+
+describe("the write a promotion is judged under", () => {
+  const tx = { getDrizzle: () => ({}) } as unknown as Parameters<
+    typeof promoteCallerFor
+  >[0]["tx"];
+  const callerOf = (
+    options: Parameters<typeof promoteCallerFor>[0]["options"]
+  ) =>
+    promoteCallerFor({
+      tx,
+      slug: "landing",
+      defaultLocale: "en",
+      fields: [],
+      options,
+    }).write?.caller;
+
+  it("names the person publishing, so a validator judges the promoted document by them", () => {
+    expect(callerOf({ user: { id: "u1" }, overrideAccess: false })?.kind).toBe(
+      "user"
+    );
+  });
+
+  it("names trusted code as such, and nobody signed in as a visitor, never as trusted", () => {
+    expect(callerOf({ overrideAccess: true })?.kind).toBe("system");
+    expect(callerOf({ overrideAccess: false })?.kind).toBe("visitor");
   });
 });

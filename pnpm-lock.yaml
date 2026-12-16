@@ -1543,6 +1543,9 @@ importers:
       '@ai-sdk/openai-compatible':
         specifier: 3.0.98
         version: 3.0.98(zod@4.6.7)
+      '@opentelemetry/api':
+        specifier: ^1.9.1
+        version: 1.9.1
       ai:
         specifier: 7.0.187
         version: 7.0.187(zod@4.6.7)

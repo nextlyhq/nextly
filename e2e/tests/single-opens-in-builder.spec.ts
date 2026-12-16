@@ -1,8 +1,10 @@
 /**
  * A Single whose main field is the page builder opens in the builder, as a
  * page does: the playground's Homepage (a title and a page layout) from the
- * sidebar, its search and the Content screen's row. In the builder, the ⋯ menu's "Open in the content editor" reaches the Homepage's
- * form, with its side panel, whose bar and card both lead back. The back
+ * sidebar, its search and the Content screen's row. In the builder, the ⋯
+ * menu holds no way to the form: the Single's Details draws its fields and
+ * side panel, and History is in the editor's own bar. The form is still at
+ * its own address, whose bar and card both lead back. The back
  * arrow reads "Back to content", asks while work is unsaved and opens the
  * Content screen; there is no "Exit editor". Contact details, whose first
  * field is not the builder, opens as a form, and a reader who may only read
@@ -17,6 +19,7 @@ import { STORAGE_STATE } from "../global-setup";
 import { block, clickBlock, pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { mainMenuRow } from "./support/document-bar";
+import { pageDetails } from "./support/settings-doors";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { waitForShellAnswers } from "./support/shell-geometry";
@@ -92,7 +95,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("where a Single opens", () => {
-  test("the sidebar's Homepage opens the builder; Open in the content editor reaches its form and panel, and Open in builder comes back", async ({
+  test("the sidebar's Homepage opens the builder, whose Details holds the form's panel, and its form leads back", async ({
     page,
   }) => {
     await seed(page);
@@ -106,24 +109,42 @@ test.describe("where a Single opens", () => {
     await expect(page).toHaveURL(BUILDER_URL);
     await builderOpen(page);
 
+    // The editor keeps History in its own bar, so its ⋯ has no way to the
+    // form, whose versions it was the way to.
+    await expect(
+      page.getByRole("button", { name: "History", exact: true })
+    ).toBeVisible();
     await moreMenu(page);
+    await expect(
+      page.getByRole("menuitem", { name: "Open in the content editor" })
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    // The form's side panel is in the Single's Details.
     await page
-      .getByRole("menuitem", { name: "Open in the content editor" })
+      .getByRole("group", { name: "View" })
+      .getByRole("button", { name: "Details" })
       .click();
-    await expect(page).toHaveURL(FORM_URL);
-    await expect(page.getByRole("textbox", { name: "Title" })).toBeVisible({
-      timeout: 60_000,
+    const panel = pageDetails(page).getByRole("complementary", {
+      name: "Document panel",
     });
-    const toggle = page.getByRole("button", { name: "Show document panel" });
-    if (await toggle.isVisible()) await toggle.click();
     for (const section of [
       "What this is",
       "Last changed",
       "Shown on (from the builder)",
       "Details",
     ]) {
-      await expect(page.getByRole("region", { name: section })).toBeVisible();
+      await expect(panel.getByRole("region", { name: section })).toBeVisible({
+        timeout: 60_000,
+      });
     }
+
+    // The form is still at its own address.
+    await gotoAdmin(page, "/singles/homepage");
+    await expect(page).toHaveURL(FORM_URL);
+    await expect(page.getByRole("textbox", { name: "Title" })).toBeVisible({
+      timeout: 60_000,
+    });
 
     // The form leads back by its bar, on the main button's menu, and by the
     // card. The row is a link, to its address.
@@ -265,7 +286,7 @@ test.describe("the back arrow on a Single", () => {
   });
 });
 
-test("a reader who may only read the Homepage opens its form, read-only", async ({
+test("a reader who may only read the Homepage opens it in the page editor, View only, taking no lock", async ({
   browser,
   playwright,
 }, testInfo) => {
@@ -285,21 +306,45 @@ test("a reader who may only read the Homepage opens its form, read-only", async 
   }
   try {
     const page = await reader.context.newPage();
+    // Every claim of the document's lock the reader's page asks for, from
+    // the first request.
+    const claims: string[] = [];
+    page.on("request", request => {
+      const { pathname } = new URL(request.url());
+      if (
+        request.method() === "POST" &&
+        pathname === "/admin/api/document-lock"
+      ) {
+        claims.push(request.url());
+      }
+    });
     await page.setViewportSize({ width: 1440, height: 900 });
     // A reader of Singles alone is sent to the Singles table, beside the
-    // same Content panel.
+    // same Content panel; the Homepage opens in the page editor, as for
+    // everyone, marked View only.
     await gotoAdmin(page, "/singles");
     await waitForShellAnswers(page);
     const link = contentList(page).getByRole("link", {
       name: "Homepage",
       exact: true,
     });
-    await expect(link).toHaveAttribute("href", FORM_URL);
+    await expect(link).toHaveAttribute("href", BUILDER_URL);
     await link.click();
-    await expect(page).toHaveURL(FORM_URL);
-    await expect(page.getByTestId("document-lock-banner")).toHaveText(
-      "Your access lets you view this, but not change it. If you need to change it, ask an admin."
-    );
+    await expect(page).toHaveURL(BUILDER_URL);
+    await builderOpen(page);
+    const mark = page.getByTestId("builder-view-only");
+    await expect(mark).toBeVisible({ timeout: 60_000 });
+    await expect(mark).toContainText("View only");
+    // No tool that edits the page.
+    const bar = page.locator('header[aria-label="Editor actions"]');
+    for (const name of [/^Undo/, /^Redo/, /^Search/, /^Save/, /^Publish/]) {
+      await expect(bar.getByRole("button", { name })).toHaveCount(0);
+    }
+    await expect(
+      page.getByRole("navigation", { name: "Editor panels" })
+    ).toHaveCount(0);
+    // And no lock taken.
+    expect(claims).toEqual([]);
   } finally {
     await reader.context.close();
   }

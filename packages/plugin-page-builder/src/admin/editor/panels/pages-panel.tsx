@@ -26,8 +26,10 @@ import {
   useCurrentUserId,
   useDocumentField,
   useDocumentIdentity,
+  useDocumentActions,
   useDocumentStatus,
   validationIssues,
+  type DocumentAction,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
@@ -84,6 +86,7 @@ import {
 import { useNewPageDialog } from "../../new-page/new-page-dialog";
 import { deletePage, duplicatePage, renamePage } from "../../pages-client";
 import { navigateWithin } from "../../plain-click";
+import { DeletePageDialog } from "../delete-page-dialog";
 import { builderAddress, collectionListPath } from "../mount/builder-address";
 import { pagesFoldsStoreFor } from "../mount/editor-preference-stores";
 import { useGroupFolds } from "../shared/group-folds";
@@ -635,6 +638,9 @@ function isHome(page: PageReference, home: HomeFacts): boolean {
   );
 }
 
+/** The document action that deletes the open page. */
+const DELETE_ACTION = "delete";
+
 /** The panel's actions, each reporting a refusal in plain words. */
 function useActions({
   current,
@@ -650,6 +656,8 @@ function useActions({
   remove: (page: PageItem) => Promise<void>;
   setHome: (page: PageItem) => Promise<void>;
 } {
+  // The open page's own actions, which its Delete runs through.
+  const documentActions = useDocumentActions();
   // The route's own reason where it refuses, as the other actions report.
   const setHomePage = useSetHomePage(error =>
     report(`Couldn't set the homepage. ${apiErrorMessage(error, "")}`.trim())
@@ -691,11 +699,21 @@ function useActions({
       attempt(`duplicate "${page.title}"`, async () => {
         openPage(await duplicatePage(page));
       }),
+    // The open page is deleted as the editor's own Delete deletes it, with
+    // its permission, holds and plugin overrides, and the editor then leaves
+    // for the list; any other page by its row.
     remove: page =>
-      attempt(`delete "${page.title}"`, async () => {
-        await deletePage(page);
-        list.reload();
-      }),
+      isCurrent(page, current) && documentActions !== null
+        ? attempt(`delete "${page.title}"`, async () => {
+            const outcome = await documentActions.run(DELETE_ACTION);
+            if (!outcome.ok && outcome.reason !== "cancelled") {
+              throw new Error(outcome.message);
+            }
+          })
+        : attempt(`delete "${page.title}"`, async () => {
+            await deletePage(page);
+            list.reload();
+          }),
     setHome: page =>
       attempt(`set "${page.title}" as the homepage`, async () => {
         // Undefined is a refusal, reported as the write fails.
@@ -1193,10 +1211,9 @@ function RowMenu({
         />
         <DropdownMenuSeparator />
         {/* Not the homepage: `/` would be left with nothing to serve, so
-            another page is set first. Not the page being edited: deleting it
-            under the editor would either leave the author on a page that no
-            longer exists or, when its unsaved work asks first, delete a page
-            they chose to keep. */}
+            another page is set first. The page being edited only through
+            the editor's own Delete, which leaves for the list once it is
+            done. */}
         <DeleteItem
           home={home}
           editing={editing}
@@ -1208,9 +1225,20 @@ function RowMenu({
 }
 
 /** Why a page's Delete is unavailable, or null where it may be chosen. */
-function deleteHold(home: boolean, editing: boolean): string | null {
+function deleteHold(
+  home: boolean,
+  editing: boolean,
+  openDelete: DocumentAction | undefined
+): string | null {
   if (home) return HOME_PAGE_DELETE_HINT;
-  if (editing) return "Open another page to delete this one.";
+  // The open page is deleted through the editor's own Delete, held for the
+  // reason it is held; where the editor offers none, from another page's
+  // list, as before.
+  if (editing) {
+    return openDelete === undefined
+      ? "Open another page to delete this one."
+      : (openDelete.disabledReason ?? null);
+  }
   return null;
 }
 
@@ -1224,7 +1252,10 @@ function DeleteItem({
   editing: boolean;
   onSelect: () => void;
 }): React.JSX.Element {
-  const hold = deleteHold(home, editing);
+  const openDelete = useDocumentActions()?.actions.find(
+    action => action.id === DELETE_ACTION
+  );
+  const hold = deleteHold(home, editing, openDelete);
   return hold === null ? (
     <DropdownMenuItem variant="destructive" onSelect={onSelect}>
       Delete…
@@ -1425,57 +1456,13 @@ function RowQuestions({
         }}
       />
       <DeletePageDialog
-        page={deleting}
+        title={deleting === null ? null : deleting.title}
         onCancel={() => onDeleting(null)}
-        onConfirm={page => {
+        onConfirm={() => {
           onDeleting(null);
-          void act.remove(page);
+          if (deleting !== null) void act.remove(deleting);
         }}
       />
     </>
-  );
-}
-
-/** Deleting asks first, naming the page. */
-function DeletePageDialog({
-  page,
-  onCancel,
-  onConfirm,
-}: {
-  page: PageItem | null;
-  onCancel: () => void;
-  onConfirm: (page: PageItem) => void;
-}): React.JSX.Element {
-  return (
-    <AlertDialog
-      open={page !== null}
-      onOpenChange={open => {
-        if (!open) onCancel();
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            Delete “{page?.title || "Untitled"}”?
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            The page and its content are deleted. This can&rsquo;t be undone.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          {/* The dialog's own destructive action, whose colours are the pair
-              the admin keeps readable for deletes. */}
-          <AlertDialogAction
-            variant="destructive"
-            onClick={() => {
-              if (page !== null) onConfirm(page);
-            }}
-          >
-            Delete page
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

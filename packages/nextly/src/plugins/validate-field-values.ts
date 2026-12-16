@@ -22,7 +22,10 @@ import type {
   ValidatableField,
   ValidationIssue,
 } from "../shared/lib/entry-validation";
-import { validateEntryData } from "../shared/lib/entry-validation";
+import {
+  NOT_AN_ENTRY_WRITE,
+  validateEntryData,
+} from "../shared/lib/entry-validation";
 
 /** Canonical tokens, for telling a typo apart from a plugin's own type. */
 const BUILT_IN_FIELD_TYPES = new Set<string>(
@@ -211,6 +214,9 @@ export async function validateFieldValues(
   // what the minimal shape names.
   return validateEntryData(values, [...fields] as ValidatableField[], {
     mode: options.mode ?? "create",
+    // Values a plugin holds and checks on its own: no entry write is behind
+    // them, and the plugin decides who may send them.
+    write: NOT_AN_ENTRY_WRITE,
     req: options.req,
     // A loose document's numbers are JSON, not a typed column a fraction
     // would corrupt: the whole-number floor binds integer columns alone, so

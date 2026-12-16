@@ -119,22 +119,22 @@ a size can take its share of a Row or a Grid without declaring anything more.
 
 ### layout
 
-| Property              | Flag | Value                                         | Tokens    | Emits                   | Applies when                           |
-| --------------------- | ---- | --------------------------------------------- | --------- | ----------------------- | -------------------------------------- |
-| `boxSizing`           |      | keyword (`content-box`/`border-box`)          |           | `box-sizing`            | always                                 |
-| `display`             |      | keyword                                       |           | `display`               | always                                 |
-| `flexDirection`       |      | keyword                                       |           | `flex-direction`        | flex-container                         |
-| `flexWrap`            |      | keyword                                       |           | `flex-wrap`             | flex-container                         |
-| `justifyContent`      |      | keyword (`start`/`end`, never `left`/`right`) |           | `justify-content`       | flex-or-grid-container                 |
-| `alignItems`          |      | keyword                                       |           | `align-items`           | flex-or-grid-container                 |
-| `alignContent`        |      | keyword                                       |           | `align-content`         | wrapping-flex-or-grid, block-container |
-| `gap`                 |      | dimension                                     | dimension | `gap`                   | flex-or-grid-container                 |
-| `rowGap`              |      | dimension                                     | dimension | `row-gap`               | flex-or-grid-container                 |
-| `columnGap`           |      | dimension                                     | dimension | `column-gap`            | flex-or-grid-container                 |
-| `gridTemplateColumns` |      | css value                                     |           | `grid-template-columns` | grid-container                         |
-| `gridTemplateRows`    |      | css value                                     |           | `grid-template-rows`    | grid-container                         |
-| `gridAutoFlow`        |      | keyword                                       |           | `grid-auto-flow`        | grid-container                         |
-| `justifyItems`        |      | keyword                                       |           | `justify-items`         | grid-container                         |
+| Property              | Flag | Value                                         | Tokens    | Emits                   | Applies when                            |
+| --------------------- | ---- | --------------------------------------------- | --------- | ----------------------- | --------------------------------------- |
+| `boxSizing`           |      | keyword (`content-box`/`border-box`)          |           | `box-sizing`            | always                                  |
+| `display`             |      | keyword                                       |           | `display`               | always                                  |
+| `flexDirection`       |      | keyword                                       |           | `flex-direction`        | flex-container                          |
+| `flexWrap`            |      | keyword                                       |           | `flex-wrap`             | flex-container                          |
+| `justifyContent`      |      | keyword (`start`/`end`, never `left`/`right`) |           | `justify-content`       | flex-or-grid-container                  |
+| `alignItems`          |      | keyword                                       |           | `align-items`           | flex-or-grid-container                  |
+| `alignContent`        |      | keyword                                       |           | `align-content`         | wrapping-flex-or-grid, block-container  |
+| `gap`                 |      | dimension                                     | dimension | `gap`                   | flex-or-grid-container, block-container |
+| `rowGap`              |      | dimension                                     | dimension | `row-gap`               | flex-or-grid-container                  |
+| `columnGap`           |      | dimension                                     | dimension | `column-gap`            | flex-or-grid-container                  |
+| `gridTemplateColumns` |      | css value                                     |           | `grid-template-columns` | grid-container                          |
+| `gridTemplateRows`    |      | css value                                     |           | `grid-template-rows`    | grid-container                          |
+| `gridAutoFlow`        |      | keyword                                       |           | `grid-auto-flow`        | grid-container                          |
+| `justifyItems`        |      | keyword                                       |           | `justify-items`         | grid-container                          |
 
 ### dimensions
 

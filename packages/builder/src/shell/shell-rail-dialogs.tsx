@@ -48,9 +48,12 @@ export function panelTopology(
  * with.
  */
 export function panelAvailability(
-  availablePanels: readonly LeftPanel[] | undefined
+  availablePanels: readonly LeftPanel[] | undefined,
+  /** A document the person may only read, whose shell offers no panel. */
+  readOnly = false
 ): (panel: LeftPanel) => boolean {
   return panel =>
+    !readOnly &&
     isLeftPanel(panel) &&
     (availablePanels === undefined || availablePanels.includes(panel));
 }
@@ -77,6 +80,8 @@ type RailAndDialogsProps = Pick<
   EditorRailProps,
   "openPanel" | "isAvailable" | "onSelect" | "railRef"
 > & {
+  /** Draws nothing: a read-only document's shell has no left bar. */
+  hidden?: boolean;
   active: boolean;
   renderSettings: BuilderShellProps["renderSettings"];
   /** Whether a panel key pressed now is this rail's to answer. */
@@ -99,11 +104,14 @@ type RailAndDialogsProps = Pick<
  * shows the selected block. `isAvailable` is read while drawing, so the shell
  * keeps it as one function for as long as the host's panels are the same.
  */
-export function RailAndDialogs(props: RailAndDialogsProps): React.JSX.Element {
+export function RailAndDialogs(
+  props: RailAndDialogsProps
+): React.JSX.Element | null {
   const railRef = useLatestCallback(props.railRef);
   const onSelect = useLatestCallback(props.onSelect);
   const claimsKeys = useLatestCallback(props.claimsKeys);
   const onKeysChange = useLatestCallback(props.panelKeys.onChange);
+  if (props.hidden === true) return null;
   return (
     <KeptRailAndDialogs
       active={props.active}

@@ -1,0 +1,168 @@
+import { NextlyError } from "@nextlyhq/plugin-sdk";
+import type { Tracer } from "@opentelemetry/api";
+import {
+  AI_FIELDS_LEFT_OUT_MAX,
+  type AIProviderRunOutcome,
+  type AIRunUsage,
+} from "nextly/ai-contract";
+
+import { endRunSpan, startRunSpan } from "./spans";
+import type {
+  ModelAnswer,
+  PipelineRun,
+  PipelineSteps,
+  RunEnd,
+  RunRecord,
+} from "./types";
+
+/**
+ * The usage core is handed, with how many fields the run left out of its
+ * request: core's usage event then carries the count as the run's record,
+ * never which fields or what they held. Capped at the most core reads, which
+ * no real request comes near.
+ */
+function withLeftOut(usage: AIRunUsage, leftOut: number): AIRunUsage {
+  return {
+    ...usage,
+    fieldsLeftOut: Math.min(leftOut, AI_FIELDS_LEFT_OUT_MAX),
+  };
+}
+
+/** The code a failed run's record and span carry: its error's own, when it has one. */
+function codeOf(error: unknown): string {
+  return NextlyError.is(error) ? String(error.code) : "INTERNAL_ERROR";
+}
+
+/**
+ * One run, in one order, whoever started it (an admin button, the command
+ * line, an agent, a bulk job):
+ *
+ * 1. permissions and 2. budget, both preconditions, before anything is read
+ *    or sent (core has already checked the person may use AI on the target);
+ * 3. the site's instructions and 4. the content to send, gathered (reads
+ *    only), since the cache is keyed by what would be sent;
+ * 5. the cache, which may answer at no cost;
+ * 6. the request, in its instruction and data parts;
+ * 7. the call, with a time limit and at most two retries;
+ * 8. core's check of the answer against the task's shape, a cached answer
+ *    as a fresh one, then keeping a fresh one that passed for a later run;
+ * 9. the result, handed where the task says;
+ * 10. the record, however the run ended.
+ *
+ * Only an answer core's check passed reaches the cache or the result. One it
+ * refuses goes back with what it cost, and core fails the run; with no check
+ * to call, the answer goes back as it came, for core to check at the end.
+ *
+ * Each step is a function in `steps`, so a step filled in later takes the
+ * same place. A run refused before it was gathered is recorded as refused; one
+ * that fails after is recorded as failed, with what the model had used by
+ * then. The run's span starts first and ends with the record.
+ */
+export async function runPipeline(
+  run: PipelineRun,
+  steps: PipelineSteps,
+  tracer: Tracer
+): Promise<AIProviderRunOutcome> {
+  const span = startRunSpan(tracer, run);
+  let usage: AIRunUsage = {
+    model: run.role.model,
+    tokensIn: 0,
+    tokensOut: 0,
+    estimatedCostMicroUsd: null,
+  };
+  let provider = run.role.provider;
+  let leftOutFields = 0;
+  let admitted = false;
+  let recorded = false;
+
+  // `afterFailure`: the run already failed, and its own failure is what its
+  // caller must see, so a record that can't be written as well is noted on
+  // the span rather than thrown over it.
+  const record = async (
+    result: RunEnd,
+    code: string | null,
+    afterFailure = false
+  ) => {
+    recorded = true;
+    const ended: RunRecord = {
+      task: {
+        owner: run.task.owner,
+        name: run.task.name,
+        version: run.task.version,
+      },
+      role: run.role.role,
+      provider,
+      model: usage.model ?? run.role.model,
+      usage,
+      result,
+      code,
+      leftOutFields,
+      personId: run.request.personId,
+      agentId: run.request.agent?.id ?? null,
+    };
+    try {
+      await steps.usage(ended);
+    } catch (error) {
+      if (!afterFailure) throw error;
+      span.addEvent("nextly.ai.record_failed");
+    } finally {
+      endRunSpan(span, ended);
+    }
+  };
+
+  try {
+    await steps.permissions(run);
+    await steps.budget(run);
+    admitted = true;
+    const siteInstructions = await steps.instructions(run);
+    const data = await steps.data(run);
+    leftOutFields = data.leftOut.length;
+    const prepared = { siteInstructions, data };
+
+    // The answer, from the cache or from the model. Either goes through
+    // core's own check before anything is done with it.
+    const cached = await steps.cacheLook(run, prepared);
+    let fresh: ModelAnswer | undefined;
+    if (cached === undefined) {
+      const request = steps.request(run, prepared);
+      fresh = await steps.call(run, request, span);
+      usage = fresh.usage;
+      provider = fresh.answeredBy.provider;
+    }
+    const raw = fresh === undefined ? cached?.answer : fresh.answer;
+    const ended: RunEnd = fresh === undefined ? "cached" : "answered";
+    const verdict = await steps.check(run, raw);
+    if (verdict.verdict === "refused") {
+      // Nothing is written or kept. The answer goes back with what it cost,
+      // and core's own check of the output fails the run there, its cost on
+      // the run's usage event.
+      await record("failed", "AI_ANSWER_UNUSABLE");
+      return { output: raw, usage: withLeftOut(usage, leftOutFields) };
+    }
+    if (verdict.verdict === "unavailable") {
+      // With no check to call, the answer reaches neither the cache nor the
+      // result: it goes back as it came, for core to check at the end.
+      await record(ended, null);
+      return { output: raw, usage: withLeftOut(usage, leftOutFields) };
+    }
+    // What passed is kept and written as the value core's check made of it.
+    const handed = { answer: verdict.output };
+    if (fresh !== undefined) {
+      await steps.cacheKeep(run, prepared, handed, fresh);
+    }
+    await steps.result(run, handed);
+    await record(ended, null);
+    // Core is handed back the answer it checked, never the value its check
+    // made: core knows the answer it checked and hands on its own value, so
+    // the shape's transforms run once. A transformed value handed back would
+    // be checked again against the shape, and one that is no longer an
+    // object (an answer made into a number) can't be told apart from a new
+    // answer.
+    return { output: raw, usage: withLeftOut(usage, leftOutFields) };
+  } catch (error) {
+    if (!recorded) {
+      await record(admitted ? "failed" : "refused", codeOf(error), true);
+    }
+    throw error;
+  }
+}

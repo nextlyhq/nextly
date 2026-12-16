@@ -49,7 +49,7 @@ import { TIMED_OUT, within } from "./within-time";
  * How long a removal may spend counting the pages, where the usage index is
  * not whole, before it judges: long enough to count a small site in one go,
  * short enough that the request stays responsive. A site larger than that is
- * refused as not counted yet, and its Count now, or a scheduler, counts it.
+ * refused as not counted yet; the next removal, or a scheduler, counts on.
  * Naming the first use a refusal names is held to a box of the same length.
  */
 export const REMOVAL_COUNT_MS = 5_000;

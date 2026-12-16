@@ -48,6 +48,7 @@ export function RoleForm({ roleId }: RoleFormProps): JSX.Element {
   const {
     form,
     role,
+    allPermissions,
     levelRows,
     pluginGroups,
     otherPermissions,
@@ -186,6 +187,7 @@ export function RoleForm({ roleId }: RoleFormProps): JSX.Element {
                   isLoading={busy}
                   readOnly={screenMode === "preset"}
                   visitors={screenMode === "public"}
+                  allPermissions={allPermissions}
                 />
               </RolePermissionsArea>
             </SettingsSection>

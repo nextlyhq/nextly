@@ -125,6 +125,7 @@ export type {
   PluginContributions,
   PluginHookPointDeclaration,
   PluginPermission,
+  PermissionHolding,
   PluginRole,
   PluginEmailProvider,
   PluginEmailTemplate,

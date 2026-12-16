@@ -255,9 +255,9 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
-      "refuses a declared task's run and stream, naming the missing pipeline, and asks no model",
+      "runs a declared task through the run pipeline, over core's transport alone, and still refuses its stream",
       async () => {
-        const server = await startStubModelServer({ alt: "unused" });
+        const server = await startStubModelServer({ alt: "A red bicycle." });
         const guard = installNetworkGuard([]);
         const site = await boot(dialect, [
           mediaTasks(),
@@ -265,33 +265,30 @@ describe.each(getConfiguredTestDialects())(
         ]);
         try {
           const task = { owner: "@test/media", name: "alt-text" };
-          for (const start of [
-            () =>
-              site.nextly.ai.run({
-                ...trusted,
-                task,
-                input: { image: "red-bicycle.jpg" },
-              }),
-            () =>
-              site.nextly.ai.stream({
-                ...trusted,
-                task,
-                input: { image: "red-bicycle.jpg" },
-              }),
-          ]) {
-            const refused = await start().then(
+          const ran = await site.nextly.ai.run({
+            ...trusted,
+            task,
+            input: { image: "red-bicycle.jpg" },
+          });
+          expect(ran.output).toEqual({ alt: "A red bicycle." });
+          expect(server.requests).toHaveLength(1);
+
+          // Streaming a task's text isn't run through the pipeline yet.
+          const refused = await site.nextly.ai
+            .stream({ ...trusted, task, input: { image: "red-bicycle.jpg" } })
+            .then(
               () => undefined,
               (error: unknown) => error
             );
-            expect(NextlyError.is(refused)).toBe(true);
-            expect(
-              NextlyError.is(refused) ? refused.logContext : undefined
-            ).toMatchObject({
-              reason: "ai-task-pipeline-missing",
-              task: "@test/media/alt-text",
-            });
-          }
-          expect(server.requests).toEqual([]);
+          expect(NextlyError.is(refused)).toBe(true);
+          expect(
+            NextlyError.is(refused) ? refused.logContext : undefined
+          ).toMatchObject({
+            reason: "ai-task-pipeline-missing",
+            task: "@test/media/alt-text",
+          });
+          expect(server.requests).toHaveLength(1);
+          // The process's own fetch was never used.
           expect(guard.requested).toEqual([]);
         } finally {
           guard.restore();

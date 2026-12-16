@@ -58,4 +58,47 @@ describe("seedCustomPermissions", () => {
     ]);
     expect(second).toMatchObject({ created: 0, skipped: 1 });
   });
+
+  it("finds a permission spelled in another case before granting it on creation, adding no second row", async () => {
+    current = await bootWithCoreTables();
+    const seed = current.getService("permissionSeedService");
+    await seed.seedCustomPermissions([
+      {
+        action: "export",
+        resource: "reports",
+        slug: "export-reports",
+        name: "Export Reports",
+        owner: "@acme/x",
+        source: "plugin",
+        group: "General",
+        danger: false,
+      },
+    ]);
+    const second = await seed.seedCustomPermissions([
+      {
+        action: "Export",
+        resource: "Reports",
+        slug: "Export-Reports",
+        name: "Export Reports",
+        owner: "@acme/x",
+        source: "plugin",
+        group: "General",
+        danger: false,
+        grantOnCreationToHoldersOf: [{ action: "read", resource: "reports" }],
+      },
+    ]);
+    expect(second).toMatchObject({ created: 0, skipped: 1 });
+    const rows = await current.adapter.select<{ id: string }>("permissions", {
+      where: {
+        and: [
+          {
+            column: "slug",
+            op: "IN",
+            value: ["export-reports", "Export-Reports"],
+          },
+        ],
+      },
+    });
+    expect(rows).toHaveLength(1);
+  });
 });
