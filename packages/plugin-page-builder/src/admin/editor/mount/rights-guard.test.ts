@@ -113,6 +113,16 @@ describe("what the guard refuses", () => {
     );
   });
 
+  it("lets a detached component leave its design, as the server vouches", () => {
+    const left = text("d", {
+      origin: { from: "component", id: "c1" },
+      styles: { default: { base: { gap: "inherit" } } },
+    } as Partial<BlockNode>);
+    const op = { kind: "insert", node: left, at } as unknown as BuilderOp;
+    const builds: ReadonlySet<PageEditKind> = new Set(["content", "structure"]);
+    expect(refusalForEdit(PAGE, [op], builds, DEFINITIONS)).toBeUndefined();
+  });
+
   it("refuses nothing for a role that holds every switch", () => {
     const op = { kind: "insert", node: text("b"), at } as unknown as BuilderOp;
     expect(refusalForEdit(PAGE, [op], undefined, DEFINITIONS)).toBeUndefined();

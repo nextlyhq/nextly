@@ -10,8 +10,8 @@
  * reading the page) is the state's own.
  *
  * The edit is read against the page as it stands, and a block it places from
- * the site's saved sections brings its design whole, as the server vouches
- * for a section placed from the library. The server judges every save again,
+ * the site's saved sections, or leaves by detaching a placed component,
+ * brings its design whole, as the server vouches for both. The server judges every save again,
  * whatever the editor does; this keeps the screen honest about it.
  *
  * @module admin/editor/mount/rights-guard
@@ -32,17 +32,24 @@ import {
 } from "@nextlyhq/builder/shell";
 import { useMemo } from "react";
 
-/** Whether a block was placed from the site's saved sections. */
+/** Where a block came from in the site's library, which brings its design whole. */
+const LIBRARY_ORIGINS: ReadonlySet<unknown> = new Set(["pattern", "component"]);
+
+/**
+ * Whether a block came from the site's library: placed from a saved section
+ * (`pattern`), or left by detaching a placed component (`component`), whose
+ * design the component brought, as the server vouches for both.
+ */
 function placedFromLibrary(node: BlockNode): boolean {
   const origin = (node as { origin?: unknown }).origin;
   return (
     typeof origin === "object" &&
     origin !== null &&
-    (origin as { from?: unknown }).from === "pattern"
+    LIBRARY_ORIGINS.has((origin as { from?: unknown }).from)
   );
 }
 
-/** The blocks of `document` placed from the site's saved sections, as one document. */
+/** The blocks of `document` that came from the site's library, as one document. */
 function libraryPlaced(document: BlockDocument): BlockDocument {
   const nodes: BlockNode[] = [];
   walkNodes(document.nodes, (node: BlockNode) => {
