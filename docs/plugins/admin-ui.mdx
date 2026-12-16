@@ -1493,9 +1493,10 @@ The site's `admin.dashboard.suggestions` is deprecated for the same reason: it i
 A site writes its own default as widget ids, or as cards with a size in grid units and
 starting settings. An entry marked `optional` is left out where its widget is not installed,
 such as a plugin's on a site without that plugin, and takes none of the dashboard's room; any
-other entry must name a widget the install has, or startup refuses it. A widget that allows
-several cards may be listed more than once: each further card names an `id` of its own, which
-no other card and no widget has, and keeps its own settings under it:
+other entry must name a widget the install has, or startup refuses it. A retired card, such as
+`core/content-table`, is refused whether it is marked `optional` or not, with what replaced it.
+A widget that allows several cards may be listed more than once: each further card names an
+`id` of its own, which no other card and no widget has, and keeps its own settings under it:
 
 ```ts
 admin: {
@@ -1539,7 +1540,10 @@ admin: {
 ```
 
 - **`hide`**: nobody is offered a hidden widget and no card of it is drawn. Cards already saved
-  are kept, and come back where they were once the widget is no longer hidden.
+  are kept, and come back where they were once the widget is no longer hidden. A retired card in
+  `hide`, such as `core/content-table` or `core/quick-create`, is gone already: startup goes on
+  and logs a warning saying what replaced it, so you can remove the entry. Named in
+  `defaultLayout`, `overrides` or `replace`, a retired card stops startup instead.
 - **`replace`**: a plugin offers an alternative to a built-in in `contributes.dashboard.alternatives`,
   and the site puts it in the built-in's place. The default places the alternative where the
   built-in was, at the alternative's own starting size. The built-in is then kept off the

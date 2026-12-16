@@ -398,7 +398,10 @@ describe.each(getConfiguredTestDialects())(
         })
       );
       expect(refused.status).toBe(400);
-      expect(await refused.text()).toContain("core/content-table");
+      // Told what replaced it, not only that nobody may place the id.
+      expect(await refused.text()).toContain(
+        `\\"core/content-table\\" is a retired card: every collection and Single is listed in the Content menu.`
+      );
       expect(await storedRow()).toEqual(before);
     });
 

@@ -32,8 +32,9 @@
 The dashboard no longer has a Content card. Every collection and Single is listed in the Content menu, so the card was a second copy of it. "Continue where you left off" keeps its place on the default dashboard, and the cards after it move up one.
 
 - A saved dashboard that holds the Content card is drawn without it, every other card where it was. The saved layout is not changed.
-- The card is no longer offered when you customize the dashboard, and saving a layout that names `core/content-table` is refused.
-- A site config that names `core/content-table` in `admin.dashboard` stops at start-up with a message naming it. This covers `defaultLayout`, `hide`, `overrides` and `replace`: remove that entry. An entry marked `optional: true` in `defaultLayout` is left out, as for any widget that is not installed.
+- The card is no longer offered when you customize the dashboard, and saving a layout that names `core/content-table` is refused with a message pointing to the Content menu.
+- A site config that names `core/content-table` in `admin.dashboard.hide` keeps starting and logs a warning: the card is gone already, so remove the entry. This now holds for every retired card in `hide`, such as `core/quick-create` and the `collection/` and `single/` cards, which used to stop start-up there.
+- Named in `defaultLayout`, `overrides` or `replace`, `core/content-table` stops start-up with a message pointing to the Content menu: remove that entry. A `defaultLayout` entry marked `optional: true` is refused too, since no install has the card.
 - The `CoreWidgetId` type no longer includes `core/content-table`, so a plugin naming it in `alternatives`, or a site naming it in `replace`, no longer type-checks: remove that entry.
 - To create an entry, use the New button on its collection's list, or "New" and its name in the command palette (⌘K, or Ctrl+K), such as "New Post".
 - The `system:content` widget source is unchanged, so a site's own card that reads it keeps working.

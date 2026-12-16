@@ -119,7 +119,8 @@ const FORM_SUBMISSIONS_WIDGET_ID = "form-builder/new-submissions";
  * from the add panel. Nor is a Create card: an entry is created from its
  * collection's list or from the command palette. Nor is a card listing the
  * collections and Singles: the Content menu lists them, so the dashboard keeps
- * Continue where you left off, the person's own work, in that place. A site's own `defaultLayout` takes this one's place whole.
+ * Continue where you left off, the person's own work, in that place. A site's
+ * own `defaultLayout` takes this one's place whole.
  *
  * Here, beside the ids and importing no widget, so the site dashboard's check
  * and the default's builder read it without loading every core card.
