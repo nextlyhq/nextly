@@ -21,9 +21,12 @@ import {
 
 import type { InsertEntry, SlotSource } from "./inserter-types";
 import {
+  choiceOf,
   entryRoles,
+  holdsBlocks,
   insertionCandidates,
   insertionFor,
+  otherPlace,
   type EntryRole,
   type InsertionCandidate,
 } from "./insertion-candidates";
@@ -152,11 +155,14 @@ describe("where a clicked block lands", () => {
     });
   });
 
-  it("puts a Box after a selected Box, so Box then Box gives two siblings", () => {
-    let document = page(node("b1", "core/box"));
+  it("puts a Box after a selected Box that holds blocks, so Box then Box gives two siblings", () => {
+    // Filled: an empty Box takes the new one inside instead (below).
+    const filled = (id: string) =>
+      node(id, "core/box", { children: [node(`${id}-h`, "core/heading")] });
+    let document = page(filled("b1"));
     const at = lands(document, "b1", "core/box", "layout")?.at;
     expect(at).toEqual({ index: 1 });
-    document = page(node("b1", "core/box"), node("b2", "core/box"));
+    document = page(filled("b1"), filled("b2"));
     expect(lands(document, "b2", "core/box", "layout")?.at).toEqual({
       index: 2,
     });
@@ -394,6 +400,200 @@ describe("where a clicked block lands", () => {
         at: { parentId: "gone", slot: "children", index: 0 },
       })
     ).toEqual([]);
+  });
+});
+
+describe("an empty container takes the new block inside", () => {
+  it("puts a Box inside a selected EMPTY Box, where a filled Box gives two siblings", () => {
+    const empty = page(node("box", "core/box"));
+    expect(lands(empty, "box", "core/box", "layout")).toMatchObject({
+      kind: "inside",
+      insideId: "box",
+      at: { parentId: "box", slot: "children", index: 0 },
+    });
+    // The control: the same Box holding a block keeps the sibling rule.
+    const filled = page(
+      node("box", "core/box", { children: [node("h", "core/heading")] })
+    );
+    expect(lands(filled, "box", "core/box", "layout")).toMatchObject({
+      kind: "after-selection",
+      afterId: "box",
+    });
+  });
+
+  it("reads a Box with an empty region the same as one with none yet", () => {
+    const document = page(node("box", "core/box", { children: [] }));
+    expect(lands(document, "box", "core/box", "layout")?.kind).toBe("inside");
+  });
+
+  it("falls back as before where the empty container refuses the block", () => {
+    // A Column belongs only in Columns: refused inside the empty Box and
+    // after it, inside its Column, so it goes after that Column.
+    const document = page(
+      node("cols", "core/columns", {
+        children: [
+          node("col", "core/column", { children: [node("box", "core/box")] }),
+        ],
+      })
+    );
+    expect(
+      insertionCandidates(document, "box", { slots, role: "layout" }).map(
+        place => place.kind
+      )
+    ).toEqual([
+      "inside",
+      "after-selection",
+      "after-ancestor",
+      "after-ancestor",
+    ]);
+    expect(lands(document, "box", "core/column", "layout")).toMatchObject({
+      kind: "after-ancestor",
+      afterId: "col",
+      at: { parentId: "cols", slot: "children", index: 1 },
+    });
+  });
+
+  it("keeps a Section and a saved section after the band, even with an empty Box selected in it", () => {
+    const document = page(
+      node("hero", "core/section", { children: [node("box", "core/box")] })
+    );
+    expect(lands(document, "box", "core/section", "band")).toEqual({
+      kind: "after-ancestor",
+      afterId: "hero",
+      at: { index: 1 },
+      target: { kind: "root" },
+    });
+    // A selected empty top-level Section keeps a Section after it too.
+    const lone = page(node("s", "core/section"));
+    expect(lands(lone, "s", "core/section", "band")).toMatchObject({
+      kind: "after-selection",
+      afterId: "s",
+    });
+  });
+});
+
+describe("the place an author chose: inside the selection, or after it", () => {
+  /** Hero holding a Box that holds a Heading, and an empty Box after it. */
+  function boxes(): BlockDocument {
+    return page(
+      node("hero", "core/section", {
+        children: [
+          node("buttons", "core/box", {
+            children: [node("h", "core/heading")],
+          }),
+          node("empty", "core/box"),
+        ],
+      })
+    );
+  }
+
+  it("puts a content block after a filled Box when After is chosen", () => {
+    expect(
+      insertionFor(
+        insertionCandidates(boxes(), "buttons", {
+          slots,
+          role: "content",
+          place: "after",
+        }),
+        takes("core/image")
+      )?.answer
+    ).toMatchObject({
+      kind: "after-selection",
+      afterId: "buttons",
+      at: { parentId: "hero", slot: "children", index: 1 },
+    });
+  });
+
+  it("puts a layout block inside a filled Box when Inside is chosen, and nowhere else", () => {
+    expect(
+      insertionCandidates(boxes(), "buttons", {
+        slots,
+        role: "layout",
+        place: "inside",
+      })
+    ).toEqual([
+      {
+        kind: "inside",
+        at: { parentId: "buttons", slot: "children", index: 1 },
+        target: { kind: "slot", parentType: "core/box", slot: "children" },
+        insideId: "buttons",
+      },
+    ]);
+  });
+
+  it("puts a Section and a saved section inside an empty Box in a band when Inside is chosen", () => {
+    // The same call for both: a saved section's entry is a band too.
+    expect(
+      insertionCandidates(boxes(), "empty", {
+        slots,
+        role: "band",
+        place: "inside",
+      })
+    ).toMatchObject([
+      { kind: "inside", insideId: "empty", at: { parentId: "empty" } },
+    ]);
+    expect(
+      insertionCandidates(boxes(), "empty", {
+        slots,
+        role: "band",
+        place: "after",
+      })
+    ).toMatchObject([{ kind: "after-ancestor", afterId: "hero" }]);
+  });
+
+  it("puts a block after an empty Box when After is chosen", () => {
+    expect(
+      insertionCandidates(boxes(), "empty", {
+        slots,
+        role: "layout",
+        place: "after",
+      }).map(candidate => candidate.kind)
+    ).toEqual(["after-selection", "after-ancestor"]);
+  });
+
+  it("ignores a chosen place where an explicit place was given", () => {
+    expect(
+      insertionCandidates(boxes(), "buttons", {
+        slots,
+        role: "content",
+        place: "after",
+        inside: "empty",
+      })
+    ).toMatchObject([{ kind: "inside", insideId: "empty" }]);
+  });
+});
+
+describe("which half of the switch a place is, and the other one", () => {
+  it("reads a place inside the selection as Inside, and every other as After", () => {
+    const document = page(
+      node("hero", "core/section", {
+        children: [node("box", "core/box", { children: [] })],
+      })
+    );
+    const [inside, after, outer] = insertionCandidates(document, "box", {
+      slots,
+      role: "content",
+    });
+    expect(inside && choiceOf(inside, "box")).toBe("inside");
+    expect(after && choiceOf(after, "box")).toBe("after");
+    expect(outer && choiceOf(outer, "box")).toBe("after");
+  });
+
+  it("gives the other place for Alt", () => {
+    expect(otherPlace("inside")).toBe("after");
+    expect(otherPlace("after")).toBe("inside");
+  });
+
+  it("knows a selected block that holds blocks, empty or not, from one that holds none", () => {
+    const document = page(
+      node("box", "core/box"),
+      node("h", "core/heading"),
+      node("hero", "core/section", { children: [node("t", "core/text")] })
+    );
+    expect(holdsBlocks(document, "box", slots)).toBe(true);
+    expect(holdsBlocks(document, "hero", slots)).toBe(true);
+    expect(holdsBlocks(document, "h", slots)).toBe(false);
+    expect(holdsBlocks(document, null, slots)).toBe(false);
   });
 });
 

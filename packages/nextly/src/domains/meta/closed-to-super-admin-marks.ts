@@ -121,6 +121,66 @@ export interface DeclaredClosedMarksDeps {
   transaction: (work: (executor: unknown) => Promise<void>) => Promise<void>;
 }
 
+/** What the configuration says about each mark it names, by slug: the first word on a slug wins. */
+function declaredMarks(
+  collections: ReadonlyArray<{ slug: string; closedToSuperAdmin?: boolean }>
+): Map<string, boolean> {
+  const declared = new Map<string, boolean>();
+  for (const { slug, closedToSuperAdmin } of collections) {
+    if (typeof closedToSuperAdmin === "boolean" && !declared.has(slug)) {
+      declared.set(slug, closedToSuperAdmin);
+    }
+  }
+  return declared;
+}
+
+/**
+ * What applying `declared` over what was last applied changes: each mark
+ * that moves, with its value before and after, and whether the record of
+ * what the configuration said stays as it is. The one comparison both the
+ * locked apply and the unlocked look ahead of it make.
+ */
+function outcomeOf(
+  declared: ReadonlyMap<string, boolean>,
+  applied: ReadonlyMap<string, boolean>,
+  stored: ReadonlySet<string>
+): { changes: DeclaredClosedMarkChange[]; same: boolean } {
+  const changes: DeclaredClosedMarkChange[] = [];
+  const slugs = new Set([...applied.keys(), ...declared.keys()]);
+  for (const collection of [...slugs].sort()) {
+    const before = applied.get(collection) ?? stored.has(collection);
+    const after = declared.get(collection) ?? stored.has(collection);
+    if (before !== after) changes.push({ collection, before, after });
+  }
+  const same =
+    applied.size === declared.size &&
+    [...declared].every(([slug, closed]) => applied.get(slug) === closed);
+  return { changes, same };
+}
+
+/**
+ * Whether applying the configuration's marks would change nothing, read
+ * without a lock or a transaction: no mark moves and the record of what it
+ * said stays as it is. Asked before the locked apply, so a start whose
+ * configuration said the same as the last one opens no transaction and owes
+ * no content expiry. An answer of "unchanged" that is already out of date
+ * leaves nothing undone: whatever changed it was a run applying its own
+ * marks, which records and expires for itself.
+ */
+export async function declaredClosedMarksUnchanged(
+  meta: Pick<MetaService, "getEntry">,
+  collections: ReadonlyArray<{ slug: string; closedToSuperAdmin?: boolean }>
+): Promise<boolean> {
+  const applied = await readAppliedDeclaredMarks(meta);
+  const stored = new Set(await readStoredClosedMarks(meta));
+  const { changes, same } = outcomeOf(
+    declaredMarks(collections),
+    applied,
+    stored
+  );
+  return changes.length === 0 && same;
+}
+
 /**
  * Records what the configuration says about each collection's mark, and
  * answers each collection whose mark that changes, with its value before and
@@ -134,16 +194,9 @@ export async function applyDeclaredClosedMarks(
   deps: DeclaredClosedMarksDeps,
   collections: ReadonlyArray<{ slug: string; closedToSuperAdmin?: boolean }>
 ): Promise<DeclaredClosedMarkChange[]> {
-  const declared = new Map<string, boolean>();
-  for (const { slug, closedToSuperAdmin } of collections) {
-    if (typeof closedToSuperAdmin === "boolean" && !declared.has(slug)) {
-      declared.set(slug, closedToSuperAdmin);
-    }
-  }
+  const declared = declaredMarks(collections);
   let changes: DeclaredClosedMarkChange[] = [];
   await deps.transaction(async executor => {
-    // Started afresh by an attempt the adapter retries.
-    changes = [];
     // Made first, so the locked read has a row to lock (as for the admin's
     // marks above): two first runs at once then report each change once.
     await deps.meta.insertIfAbsent(DECLARED_KEY, { collections: {} }, executor);
@@ -151,16 +204,12 @@ export async function applyDeclaredClosedMarks(
       lock: true,
     });
     const stored = new Set(await readStoredClosedMarks(deps.meta, executor));
-    const slugs = new Set([...applied.keys(), ...declared.keys()]);
-    for (const collection of [...slugs].sort()) {
-      const before = applied.get(collection) ?? stored.has(collection);
-      const after = declared.get(collection) ?? stored.has(collection);
-      if (before !== after) changes.push({ collection, before, after });
+    // Started afresh by an attempt the adapter retries.
+    const outcome = outcomeOf(declared, applied, stored);
+    changes = outcome.changes;
+    if (!outcome.same) {
+      await recordAppliedDeclaredMarks(deps.meta, executor, declared);
     }
-    const same =
-      applied.size === declared.size &&
-      [...declared].every(([slug, closed]) => applied.get(slug) === closed);
-    if (!same) await recordAppliedDeclaredMarks(deps.meta, executor, declared);
   });
   return changes;
 }

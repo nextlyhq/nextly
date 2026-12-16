@@ -16,6 +16,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import type { RequestActor } from "../../../auth/request-actor";
 import { toDbError } from "../../../database/errors";
+import { getDialectTables } from "../../../database/index";
 import { getStaticRelations } from "../../../database/static-relations";
 import { NextlyError } from "../../../errors";
 import {
@@ -28,7 +29,10 @@ import {
 import { env } from "../../../lib/env";
 import { getBaseUrl } from "../../../lib/get-base-url";
 import { maskingServiceLogger } from "../../../observability/mask-emails";
-import { linkedTransaction } from "../../../plugins/database/plugin-transaction-link";
+import {
+  linkedTransaction,
+  type LinkedTransaction,
+} from "../../../plugins/database/plugin-transaction-link";
 import {
   isStaffPersonId,
   principalRefOf,
@@ -44,8 +48,22 @@ import { BaseService } from "../../../shared/base-service";
 import { assertNoOpenTransaction } from "../../../shared/lib/open-transaction";
 import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
-import { runAdapterTransaction } from "../../../shared/lib/run-adapter-transaction";
+import {
+  afterCommit,
+  runAdapterTransaction,
+} from "../../../shared/lib/run-adapter-transaction";
 import { rowLockServer } from "../../audit/audit-log-writer";
+import {
+  type PrincipalDigestDb,
+  principalDigestTablesOf,
+  readPrincipalDigests,
+} from "../../audit/principal-digest";
+import {
+  ruleNamedBy,
+  type EmailRule,
+  type EmailRuleSource,
+} from "../../environments/catch-all/email-rule";
+import type { HeldGate } from "../../environments/held/gate";
 import { pluginSettingsSecrets } from "../../plugins/settings-service";
 import { warnQuietly } from "../../retention/safe-log";
 import {
@@ -74,7 +92,12 @@ import {
 import { warnAboutLateQueuedEmail } from "../queued-email-warning";
 import { retryQueuedEmailAsPerson } from "../queued-retry";
 import {
+  emailQueueTableFor,
+  heldKeyMeets,
+  type HeldPageDb,
+  holdQueuedEmail,
   type QueuedEmail,
+  type QueuedEmailInput,
   type QueuedEmailState,
   type QueuedMessage,
   queuedEmailState,
@@ -112,9 +135,9 @@ import {
   versionOf,
 } from "../template-ownership";
 import type {
-  EmailAttachmentInput,
   EmailConfig,
   EmailProviderAdapter,
+  EmailSendAttachmentInput,
   ResolvedAttachment,
 } from "../types";
 import { storedFormat } from "../written/fields";
@@ -124,12 +147,19 @@ import type {
   AttachmentMediaRecord,
   ResolveAttachmentsDeps,
 } from "./attachment-resolver";
-import { resolveAttachments } from "./attachment-resolver";
+import {
+  assertAttachableFiles,
+  resolveAttachments,
+} from "./attachment-resolver";
 import type { EmailDeliveryService } from "./email-delivery-service";
 import { getEmailProviderRegistry } from "./email-provider-registry";
 import type { EmailProviderService } from "./email-provider-service";
 import type { EmailTemplateService } from "./email-template-service";
-import { LOG_PROVIDER_TYPE } from "./providers/log-provider";
+import {
+  createLogProvider,
+  LOG_PROVIDER_TYPE,
+  logProviderConfigFor,
+} from "./providers/log-provider";
 import {
   type CallOutcome,
   pendingEnvelope,
@@ -145,6 +175,7 @@ import {
   recipientsOf,
   messagesFor,
   toAddressList,
+  toCatchAll,
   type SendEnvelope,
   type SendMessage,
 } from "./recipients";
@@ -168,7 +199,10 @@ import {
   repeatedOutcomes,
   unknownOutcomes,
 } from "./send-recipient-report";
-import { mergeTemplateAttachments } from "./template-attachment-merge";
+import {
+  mergeTemplateAttachments,
+  templateDefaultAttachments,
+} from "./template-attachment-merge";
 import { htmlToText, validateTemplateVariables } from "./template-engine";
 
 /**
@@ -179,11 +213,23 @@ import { htmlToText, validateTemplateVariables } from "./template-engine";
 export interface EmailAttachmentSource {
   findMedia: (mediaId: string) => Promise<AttachmentMediaRecord | null>;
   readBytes: (storagePath: string) => Promise<Buffer>;
+  /** @experimental A collection's ready private file, for `{ file }` attachments. */
+  readFile?: ResolveAttachmentsDeps["readFile"];
 }
 
 // ============================================================
 // Email Service
 // ============================================================
+
+/**
+ * The plain-text alternative a send ships: the caller's own text, else one
+ * derived from the HTML.
+ */
+function plainTextOf(options: { plainText?: string; html: string }): string {
+  return options.plainText?.trim()
+    ? options.plainText
+    : htmlToText(options.html);
+}
 
 /**
  * Every address a message actually went to, with the line it was on.
@@ -267,6 +313,55 @@ export interface TestDelivery {
   type: string;
   /** False for the log provider, which writes the email to the server log and delivers nothing. */
   delivers: boolean;
+  /**
+   * @experimental The email rule of the site's environment the send follows,
+   * where it sends otherwise than as addressed: the log on a local site, the
+   * catch-all address on a staging site. Absent where it sends as addressed,
+   * as a production site does.
+   */
+  rule?: EmailRule;
+}
+
+/**
+ * The envelope that goes out under `rule`: to its catch-all address alone,
+ * naming who it was meant for, under a rule that has one; else as addressed.
+ */
+function envelopeUnder(
+  rule: EmailRule | undefined,
+  envelope: SendEnvelope
+): SendEnvelope {
+  return rule?.route === "catch-all"
+    ? toCatchAll(envelope, {
+        address: rule.address,
+        environment: rule.environment,
+      })
+    : envelope;
+}
+
+/**
+ * The mailboxes a message sent in place of `addressed` names in its body
+ * (`envelopeUnder`), or none for one that went as addressed.
+ */
+function namedRecipientsOf(
+  sent: SendEnvelope,
+  addressed: SendEnvelope
+): string[] {
+  return sent === addressed
+    ? []
+    : recipientsOf(addressed).map(({ address }) => mailboxOf(address));
+}
+
+/** Who delivers a send through `provider`, under `rule`. */
+function testDeliveryOf(
+  provider: { providerName: string; providerType: string },
+  rule: EmailRule | undefined
+): TestDelivery {
+  return {
+    provider: provider.providerName,
+    type: provider.providerType,
+    delivers: provider.providerType !== LOG_PROVIDER_TYPE,
+    ...ruleNamedBy(rule),
+  };
 }
 
 /** A provider kind as the admin names it, or the kind itself when unknown. */
@@ -293,7 +388,7 @@ interface TemplateSendOptions {
   replyTo?: string;
   cc?: string[];
   bcc?: string[];
-  attachments?: EmailAttachmentInput[];
+  attachments?: EmailSendAttachmentInput[];
   /**
    * @experimental The plugin-defined person `to` is, by kind and id, so
    * the delivery record names them and their deletion report erases it.
@@ -316,6 +411,12 @@ interface DispatchContext {
   templateVersion?: DeliveryTemplateVersion;
   /** The send's secrets, blanked out of a provider's failure wherever it is written. */
   secrets: readonly string[];
+  /**
+   * The recipients a message sent to a catch-all address names in its body,
+   * where they are no longer among its own: a provider's id is checked
+   * against them as against its recipients.
+   */
+  namedRecipients: readonly string[];
   /** The queued email this send is an attempt of. */
   queuedId?: string;
   person: PrincipalRef | null;
@@ -572,6 +673,16 @@ interface QueueChecks {
   idempotencyKey: string | undefined;
 }
 
+/**
+ * The open transaction a queued email is stored in: a plugin's, linked to
+ * its adapter transaction, or one of core's own. Runs the store on it, and
+ * holds the first attempt until it has committed.
+ */
+interface QueueTransaction {
+  run: LinkedTransaction["run"];
+  afterCommit(effect: () => unknown): unknown;
+}
+
 export class EmailService extends BaseService {
   /** Who sends through this instance: a keyed send is scoped to them. */
   private keyScope: string = CORE_KEY_SCOPE;
@@ -581,6 +692,11 @@ export class EmailService extends BaseService {
    * set (`withTemplateCopies`).
    */
   private frozenCopies?: { cc: string[]; bcc: string[] };
+  /**
+   * The collections this view may attach private files from, set on a view
+   * made by `scopedTo` with them; any, when unset.
+   */
+  private attachableFiles?: ReadonlySet<string>;
   /** Set on a view made by `withProviderReport`. */
   private providerReport?: (provider: SentProvider) => void;
   /** Set on a view made by `withRecipientReport`. */
@@ -617,7 +733,21 @@ export class EmailService extends BaseService {
      * stored. Optional so a service built without the job queue -- a test's
      * -- still queues; the email then waits for the jobs trigger.
      */
-    private readonly runQueuedJob?: (jobId: string) => Promise<unknown>
+    private readonly runQueuedJob?: (jobId: string) => Promise<unknown>,
+    /**
+     * Whether the site is held, asked in front of every send: a held site
+     * keeps each email unsent, as a held queued email. Optional so a test
+     * that does not care builds a service that is not held; the site's own
+     * service always has it.
+     */
+    private readonly heldGate?: HeldGate,
+    /**
+     * Where the site's email goes by its environment, asked in front of every
+     * send: the log, the one catch-all address, or as addressed. Optional so
+     * a test that does not care builds a service that sends as addressed; the
+     * site's own service always has it.
+     */
+    private readonly emailRule?: EmailRuleSource
   ) {
     // Masked here whatever logger an app supplied: what this service logs,
     // a provider error quoting a recipient included, never carries a full
@@ -633,7 +763,7 @@ export class EmailService extends BaseService {
    * propagate.
    */
   private async resolveAttachmentsOrNone(
-    inputs: EmailAttachmentInput[] | undefined
+    inputs: EmailSendAttachmentInput[] | undefined
   ): Promise<ResolvedAttachment[] | undefined> {
     if (!inputs || inputs.length === 0) return undefined;
     if (!this.attachmentSource) {
@@ -648,6 +778,12 @@ export class EmailService extends BaseService {
       limits: getAttachmentLimits(),
       findMedia: this.attachmentSource.findMedia,
       readBytes: this.attachmentSource.readBytes,
+      ...(this.attachmentSource.readFile !== undefined
+        ? { readFile: this.attachmentSource.readFile }
+        : {}),
+      ...(this.attachableFiles !== undefined
+        ? { fileCollections: this.attachableFiles }
+        : {}),
     };
     return resolveAttachments(inputs, deps);
   }
@@ -660,10 +796,18 @@ export class EmailService extends BaseService {
    * @experimental This service as `scope` sends through it: the same service,
    * with every idempotency key scoped to that caller. The surface a send came
    * through chooses the scope, never the caller.
+   *
+   * Given `fileCollections`, its sends attach private files only from those
+   * collections: a plugin's view attaches its own collections' files and no
+   * other's. Checked when a send or a queued email is given its attachments,
+   * before anything is read or queued.
    */
-  scopedTo(scope: string): EmailService {
+  scopedTo(scope: string, fileCollections?: Iterable<string>): EmailService {
     const view = Object.create(this) as EmailService;
     view.keyScope = scope;
+    if (fileCollections !== undefined) {
+      view.attachableFiles = new Set(fileCollections);
+    }
     return view;
   }
 
@@ -803,6 +947,14 @@ export class EmailService extends BaseService {
     variables: Record<string, unknown>,
     options?: TemplateSendOptions
   ): Promise<EmailSendOutcome> {
+    // A held site keeps the template send as it would queue it, so it is
+    // rendered from the template as saved when a person sends it on.
+    const rest = options ?? {};
+    const kept = await this.keptIfHeld(
+      { kind: "template", slug: templateSlug, to, variables, options: rest },
+      { to, person: rest.person, idempotencyKey: rest.idempotencyKey }
+    );
+    if (kept) return kept;
     return this.sendTemplate(templateSlug, to, variables, options, {
       templateCopies: true,
     });
@@ -857,19 +1009,39 @@ export class EmailService extends BaseService {
    * Who would deliver a send through this provider, or the default one: the
    * provider by name, and whether it delivers at all. The log provider, which
    * a site with no provider falls back to, writes the email to the server log
-   * and reaches nobody.
+   * and reaches nobody; so it is on a site whose environment's rule writes
+   * every email there, and the answer names that rule.
    *
-   * @throws NextlyError when `providerId` names a provider that can't be used
+   * @throws NextlyError when `providerId` names a provider that can't be
+   *   used, on a site whose rule sends through one
    */
   async testDelivery(providerId?: string | null): Promise<TestDelivery> {
-    const { providerType, providerName } = await this.resolveProviderForSend(
-      providerId ?? undefined
+    // By the site's email rule, as the send will be: a local site's test is
+    // written to the log whatever provider it names.
+    const rule = await this.ruleNow();
+    return testDeliveryOf(
+      await this.providerForRule(rule, providerId ?? undefined),
+      rule
     );
-    return {
-      provider: providerName,
-      type: providerType,
-      delivers: providerType !== LOG_PROVIDER_TYPE,
-    };
+  }
+
+  /**
+   * @experimental The email rule of the site's environment, as every send
+   * follows it now, for the email screens to say; null for a service built
+   * without one, which sends as addressed.
+   */
+  async emailRuleInEffect(): Promise<EmailRule | null> {
+    return (await this.ruleNow()) ?? null;
+  }
+
+  /**
+   * The email rule a send follows now, asked of the site's source; undefined
+   * for a service built without one, which sends as addressed.
+   */
+  private ruleNow(): Promise<EmailRule | undefined> {
+    return this.emailRule === undefined
+      ? Promise.resolve(undefined)
+      : this.emailRule.now();
   }
 
   private async sendTemplate(
@@ -983,7 +1155,7 @@ export class EmailService extends BaseService {
       const { subject, html, text: plainText } = rendered;
 
       // Merge template-default attachments with per-send attachments.
-      // Dedupe by mediaId — per-send entries win on conflict.
+      // Dedupe by the file each names — per-send entries win on conflict.
       const mergedAttachments = mergeTemplateAttachments(
         dbTemplate.attachments,
         options?.attachments
@@ -1044,7 +1216,10 @@ export class EmailService extends BaseService {
       // per-send ones (same rules as DB templates — a later entry wins by
       // mediaId, combined list validated by the resolver).
       const mergedAttachments = mergeTemplateAttachments(
-        mergeTemplateAttachments(result.attachments, settings?.attachments),
+        mergeTemplateAttachments(
+          result.attachments,
+          templateDefaultAttachments(settings?.attachments)
+        ),
         options?.attachments
       );
 
@@ -1127,7 +1302,7 @@ export class EmailService extends BaseService {
       providerId?: string;
       cc?: string[];
       bcc?: string[];
-      attachments?: EmailAttachmentInput[];
+      attachments?: EmailSendAttachmentInput[];
       /**
        * Which template produced this message, for the delivery log.
        *
@@ -1169,6 +1344,18 @@ export class EmailService extends BaseService {
      */
     observe?: { provider?: (delivery: TestDelivery) => void }
   ): Promise<EmailSendOutcome> {
+    // Before anything is resolved or sent: a held site keeps the email
+    // unsent. The template slug goes with it, so the send that follows
+    // records which template the message came from, as this one would have.
+    const kept = await this.keptIfHeld(
+      { kind: "message", send: options },
+      {
+        to: options.to,
+        person: options.person,
+        idempotencyKey: options.idempotencyKey,
+      }
+    );
+    if (kept) return kept;
     if (options.idempotencyKey !== undefined) {
       assertIdempotencyKey(options.idempotencyKey);
     }
@@ -1194,18 +1381,18 @@ export class EmailService extends BaseService {
       options.attachments
     );
 
+    // Where the site's email goes by its environment, asked once for this
+    // send before any provider is resolved: on a site whose rule writes to
+    // the log, no provider is sent through, whichever is set up or named.
+    const rule = await this.ruleNow();
+    const resolved = await this.providerForRule(rule, options.providerId);
     const {
       adapter,
       from: resolvedFrom,
       providerType,
-      providerName,
       resolvedProviderId,
-    } = await this.resolveProviderForSend(options.providerId);
-    observe?.provider?.({
-      provider: providerName,
-      type: providerType,
-      delivers: providerType !== LOG_PROVIDER_TYPE,
-    });
+    } = resolved;
+    observe?.provider?.(testDeliveryOf(resolved, rule));
 
     // A per-template From override wins over the provider's default From.
     const from = options.from?.trim() ? options.from : resolvedFrom;
@@ -1218,9 +1405,7 @@ export class EmailService extends BaseService {
     // Always ship a plain-text alternative (multipart/alternative) — use the
     // caller-supplied text, else derive one from the HTML. HTML-only mail
     // hurts deliverability and breaks text-only clients.
-    const plainText = options.plainText?.trim()
-      ? options.plainText
-      : htmlToText(options.html);
+    const plainText = plainTextOf(options);
 
     //
     // `to` stays one string for a one-recipient send, which is every send a
@@ -1303,15 +1488,25 @@ export class EmailService extends BaseService {
 
     // The recipients the caller excluded, left out of what the filters
     // returned (`send-recipient-report`). Nobody left: nothing is sent.
-    const { envelope, excluded, perMessage } = await this.withoutExclusions(
+    const {
+      envelope: addressed,
+      excluded,
+      perMessage,
+    } = await this.withoutExclusions(
       filteredEnvelope,
       exclusions,
       maxToPerMessage
     );
-    if (envelope.to.length === 0) {
-      this.reportRecipients(envelope, [], excluded);
+    if (addressed.to.length === 0) {
+      this.reportRecipients(addressed, [], excluded);
       return { success: true };
     }
+
+    // Under a rule that sends every email to one catch-all address, the
+    // message that goes out is to that address alone and names who it was
+    // meant for, filters' recipients included. Everything after this claims,
+    // sends, records and reports that message, as it went out.
+    const envelope = envelopeUnder(rule, addressed);
 
     // Claimed on the envelope that goes out, so a filter's change is part of
     // the message the key names. A repeat is answered here, sending nothing.
@@ -1381,6 +1576,7 @@ export class EmailService extends BaseService {
         (options.templateSlug === undefined ? "none" : undefined),
       queuedId: this.queuedAttempt,
       secrets: this.sendingSecrets,
+      namedRecipients: namedRecipientsOf(envelope, addressed),
       person,
       resolvedAttachments,
       keyed: claimed?.keyed,
@@ -1789,7 +1985,10 @@ export class EmailService extends BaseService {
     const safeMessageId = isRecognisedMessageId(result.messageId)
       ? messageIdWithoutRecipients(
           result.messageId,
-          recipients.map(recipient => recipient.to),
+          [
+            ...recipients.map(recipient => recipient.to),
+            ...context.namedRecipients,
+          ],
           (context.resolvedAttachments ?? []).map(
             attachment => attachment.filename
           )
@@ -2105,6 +2304,42 @@ export class EmailService extends BaseService {
   }
 
   /**
+   * Queue an email inside one of core's own transactions, `tx`, as `queue`
+   * queues one inside a plugin's: stored there, so it exists only if `tx`
+   * commits, and attempted once the outermost transaction has committed,
+   * then retried through the job queue as every queued email is. For core's
+   * own notices that must go with the change they report, and never without
+   * it. Takes a message, never a template: such a notice's words are core's
+   * own, which no template edit changes.
+   *
+   * @internal
+   */
+  async queueInCoreTransaction(
+    tx: TransactionContext,
+    options: Omit<Parameters<EmailService["send"]>[0], "templateSlug">
+  ): Promise<QueuedEmail> {
+    const checks = {
+      to: options.to,
+      person: options.person,
+      idempotencyKey: options.idempotencyKey,
+    };
+    const message: QueuedMessage = { kind: "message", send: options };
+    this.assertAttachable(message);
+    // Only an answer already decided is read inside the transaction, as for
+    // a plugin's: deciding reads the database on the pool.
+    const held = this.heldGate?.known()?.held === true;
+    return this.storeWithin(
+      {
+        run: work => work(tx),
+        afterCommit: effect => afterCommit(this.adapter, effect),
+      },
+      message,
+      checks,
+      (sealed, person) => this.queuedInput(sealed, person, held)
+    );
+  }
+
+  /**
    * @experimental Where the queued emails among `ids` stand, those this
    * caller queued only (a plugin's own, through its `ctx.services.email`);
    * any other id is left out. At most 500 ids.
@@ -2174,7 +2409,8 @@ export class EmailService extends BaseService {
    * `manage-email-deliveries` first.
    *
    * @throws {NextlyError} `NOT_FOUND` for no such email; `CONFLICT` for one
-   *   being sent now, already sent or cancelled, or whose message was cleared.
+   *   being sent now, already sent or cancelled, held, or whose message was
+   *   cleared.
    */
   async retryQueued(
     id: string,
@@ -2266,7 +2502,136 @@ export class EmailService extends BaseService {
     // Refused before anything is read: a lookup on the pool from inside an
     // open transaction can wait on that transaction's own connection.
     if (tx === undefined) assertNoOpenTransaction(this.adapter, operation);
-    const input = (sealed: QueuedMessage, person: PrincipalRef | null) => ({
+    // A held site stores it held. Inside a transaction only an answer
+    // already decided is read, since deciding reads the database on the
+    // pool; one not yet decided is asked once the transaction commits,
+    // before the email's first attempt (`afterQueued`).
+    const held =
+      tx === undefined
+        ? await this.isHeld()
+        : this.heldGate?.known()?.held === true;
+    return this.store(message, checks, tx, operation, held);
+  }
+
+  /**
+   * After a transaction stored a waiting email: its first attempt, unless the
+   * site turns out to be held, asked now that the transaction has committed,
+   * where the email is held before any attempt. The email is this site's
+   * own, so it is held whatever database the site runs on.
+   */
+  private async afterQueued(id: string, jobId: string): Promise<void> {
+    if (await this.isHeld()) {
+      await holdQueuedEmail(this.adapter, id, new Date());
+      return;
+    }
+    await this.firstAttempt(jobId);
+  }
+
+  /**
+   * Whether the site is held: the gate's answer, decided on the first ask.
+   * A service built without a gate is not held.
+   */
+  private async isHeld(): Promise<boolean> {
+    return (await this.heldGate?.now())?.held === true;
+  }
+
+  /**
+   * Keep an email the site was asked to send, where it is held: stored as a
+   * held queued email, unsent, with the checks a queued email gets, and the
+   * caller told it was taken, and held. Undefined where the site is not held,
+   * or for an attempt at a queued email, which its own gate asked.
+   */
+  private async keptIfHeld(
+    message: QueuedMessage,
+    checks: QueueChecks
+  ): Promise<EmailSendOutcome | undefined> {
+    if (this.queuedAttempt !== undefined || !(await this.isHeld())) {
+      return undefined;
+    }
+    assertNoOpenTransaction(this.adapter, "email.send");
+    if (checks.idempotencyKey !== undefined) {
+      assertIdempotencyKey(checks.idempotencyKey);
+      return this.keepHeldKeyed(message, checks, checks.idempotencyKey);
+    }
+    await this.store(message, checks, undefined, "email.send", true);
+    return { success: true, held: true };
+  }
+
+  /**
+   * Keep a keyed send a held site was asked for, as its claim would when the
+   * site is not held: the key's message is kept once. The same message again
+   * is a repeat, answered as one and not stored; another message under the
+   * key is refused. The check and the store are one step: both run in one
+   * transaction under the digest key's lock, taken exclusive, so two sends
+   * with one key at once cannot both find it new.
+   */
+  private async keepHeldKeyed(
+    message: QueuedMessage,
+    checks: QueueChecks,
+    key: string
+  ): Promise<EmailSendOutcome> {
+    this.assertAttachable(message);
+    // As it is stored: a template's copies taken, so a retry of the same send
+    // compares equal to the one kept.
+    const sealed = await this.sealed(message);
+    const person = await this.assertQueueable(checks);
+    const secrets = pluginSettingsSecrets(env);
+    return runAdapterTransaction<EmailSendOutcome, TransactionContext>(
+      run => this.adapter.transaction(ctx => run(ctx)),
+      async tx => {
+        await readPrincipalDigests(
+          tx.getDrizzle<PrincipalDigestDb>(),
+          rowLockServer(this.adapter, this.dialect),
+          principalDigestTablesOf(getDialectTables(this.dialect)),
+          "exclusive",
+          secrets
+        );
+        const met = await heldKeyMeets(
+          tx.getDrizzle<HeldPageDb>(),
+          emailQueueTableFor(this.dialect),
+          { scope: this.keyScope, dialect: this.dialect },
+          key,
+          sealed,
+          secrets
+        );
+        if (met === "repeat") {
+          return { success: true, held: true, repeat: true };
+        }
+        if (met === "different-message") {
+          throw new NextlyError({
+            code: "CONFLICT",
+            publicMessage:
+              "This idempotency key was already used for a different message.",
+            logContext: { reason: "idempotency-key-reused" },
+          });
+        }
+        await storeQueuedEmail(tx, this.queuedInput(sealed, person, true));
+        return { success: true, held: true };
+      }
+    );
+  }
+
+  /**
+   * Refuse a private file this view may not attach before the email is
+   * queued: the attempt that sends it runs in the queue's own view, which no
+   * longer knows whose send it was.
+   */
+  private assertAttachable(message: QueuedMessage): void {
+    assertAttachableFiles(
+      message.kind === "template"
+        ? message.options.attachments
+        : message.send.attachments,
+      this.attachableFiles
+    );
+  }
+
+  /** What storing `sealed` for `person` writes, held or not. */
+  private queuedInput(
+    sealed: QueuedMessage,
+    person: PrincipalRef | null,
+    held: boolean
+  ): QueuedEmailInput {
+    return {
       scope: this.keyScope,
       message: sealed,
       person,
@@ -2274,26 +2639,31 @@ export class EmailService extends BaseService {
       lockServer: rowLockServer(this.adapter, this.dialect),
       dialect: this.dialect,
       now: new Date(),
-    });
+      held,
+    };
+  }
+
+  /**
+   * Store a queued email, held or not, and start its first attempt once it
+   * is durable: a held one has no attempt to start.
+   */
+  private async store(
+    message: QueuedMessage,
+    checks: QueueChecks,
+    tx: TxOption["tx"],
+    operation: string,
+    held: boolean
+  ): Promise<QueuedEmail> {
+    this.assertAttachable(message);
+    const input = (sealed: QueuedMessage, person: PrincipalRef | null) =>
+      this.queuedInput(sealed, person, held);
     if (tx !== undefined) {
-      const link = linkedTransaction(tx, operation);
-      const stored = await link.run(async adapterTx => {
-        // The template is read on the transaction's own connection: read
-        // through the pool, it would wait for a connection that this
-        // transaction only gives back once it commits, and on a pool of one
-        // it would never get one. A copy is taken, so no lock is held.
-        const sealed = await runReadsInTransaction(
-          adapterTx,
-          () => this.sealed(message),
-          "none"
-        );
-        const person = await this.assertQueueable(checks, adapterTx);
-        return storeQueuedEmail(adapterTx, input(sealed, person));
-      });
-      if (stored.state === "waiting") {
-        link.afterCommit(() => this.firstAttempt(stored.jobId));
-      }
-      return { id: stored.id, state: stored.state };
+      return this.storeWithin(
+        linkedTransaction(tx, operation),
+        message,
+        checks,
+        input
+      );
     }
     const sealed = await this.sealed(message);
     const person = await this.assertQueueable(checks);
@@ -2305,12 +2675,52 @@ export class EmailService extends BaseService {
       ctx => storeQueuedEmail(ctx, input(sealed, person))
     );
     // Stored cancelled: its person was deleted first, and nothing is sent.
-    if (stored.state === "cancelled") return stored;
+    // Stored held: nothing is sent while the site is held.
+    if (stored.state !== "waiting") return stored;
     await this.firstAttempt(stored.jobId);
     return {
       id: stored.id,
       state: await this.stateAfterFirstAttempt(stored.id),
     };
+  }
+
+  /**
+   * Store a queued email inside an open transaction, `within`, and start its
+   * first attempt once that transaction has committed: never for one that
+   * rolls back, which leaves no email.
+   */
+  private async storeWithin(
+    within: QueueTransaction,
+    message: QueuedMessage,
+    checks: QueueChecks,
+    input: (
+      sealed: QueuedMessage,
+      person: PrincipalRef | null
+    ) => QueuedEmailInput
+  ): Promise<QueuedEmail> {
+    const stored = await within.run(async adapterTx => {
+      // The template is read on the transaction's own connection: read
+      // through the pool, it would wait for a connection that this
+      // transaction only gives back once it commits, and on a pool of one
+      // it would never get one. A copy is taken, so no lock is held.
+      const sealed = await runReadsInTransaction(
+        adapterTx,
+        () => this.sealed(message),
+        "none"
+      );
+      const person = await this.assertQueueable(checks, adapterTx);
+      return storeQueuedEmail(adapterTx, input(sealed, person));
+    });
+    if (stored.state === "waiting") {
+      // Undecided as it was stored: asked before its first attempt.
+      const undecided = this.heldGate?.known() === undefined;
+      await within.afterCommit(() =>
+        undecided
+          ? this.afterQueued(stored.id, stored.jobId)
+          : this.firstAttempt(stored.jobId)
+      );
+    }
+    return { id: stored.id, state: stored.state };
   }
 
   /**
@@ -2710,6 +3120,36 @@ export class EmailService extends BaseService {
     }
   }
 
+  /**
+   * The provider a send goes through under `rule`: the log on a site whose
+   * rule writes every email there, whatever provider is set up or named,
+   * with the From that provider would send from where one resolves, so the
+   * log shows the message as it would go out; else the provider the send
+   * resolves, as `resolveProviderForSend` does.
+   */
+  private async providerForRule(
+    rule: EmailRule | undefined,
+    providerId?: string
+  ): ReturnType<EmailService["resolveProviderForSend"]> {
+    if (rule?.route !== "log") return this.resolveProviderForSend(providerId);
+    let from = this.emailConfig?.from ?? "nextly@localhost";
+    try {
+      ({ from } = await this.resolveProvider(providerId));
+    } catch {
+      // None is set up, or the one named can't be used here: nothing is sent
+      // through it, so the site's own From stands in.
+    }
+    return {
+      adapter: createLogProvider({
+        ...logProviderConfigFor(process.env.NODE_ENV),
+        site: rule.environment,
+      }),
+      from,
+      providerType: LOG_PROVIDER_TYPE,
+      providerName: providerLabel(LOG_PROVIDER_TYPE),
+    };
+  }
+
   private async resolveProvider(providerId?: string): Promise<{
     adapter: EmailProviderAdapter;
     from: string;
@@ -2880,10 +3320,20 @@ export class EmailService extends BaseService {
   // ============================================================
 
   /**
+   * The address this service's links will name, or the refusal that says
+   * which setting to add. Public so a flow that must not reveal anything by
+   * failing late (a password reset answers the same whether or not an
+   * account exists) can ask first, before it looks anyone up.
+   */
+  linkOrigin(): string {
+    return this.getBaseUrl();
+  }
+
+  /**
    * Get the base URL for email links. Delegates to the shared `getBaseUrl`
    * helper so email templates and absolutized media URLs resolve through
-   * the same priority chain (emailConfig.baseUrl > NEXT_PUBLIC_APP_URL >
-   * localhost).
+   * the same priority chain (emailConfig.baseUrl > NEXT_PUBLIC_APP_URL > the
+   * request's known address), and refuses rather than guess a host.
    */
   private getBaseUrl(): string {
     return getBaseUrl(this.emailConfig?.baseUrl);

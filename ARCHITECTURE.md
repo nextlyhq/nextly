@@ -47,7 +47,6 @@ packages/
 ├── plugin-page-builder ├ first-party plugins
 ├── storage-s3          │
 ├── storage-vercel-blob ├ media storage adapters
-├── storage-uploadthing │
 ├── create-nextly-app   scaffolding CLI (consumes /templates)
 ├── telemetry           anonymous CLI telemetry (private)
 ├── prettier-config, tsconfig                  shared tooling (private)
@@ -188,10 +187,11 @@ The same operations exist twice, on purpose:
 
 - **Direct API** (`nextly.find/create/update/delete` from `nextly`,
   `src/direct-api/`): in-process, no HTTP, fully typed after
-  `nextly generate:types`. Defaults to `overrideAccess: true` (trusted server
-  context); passing `overrideAccess: false` plus `user` enforces the same
-  access control, hooks, and validation as REST. This is the recommended path
-  for the user's own server code.
+  `nextly generate:types`. Checked by default: a call is judged by the same
+  access control, hooks, and validation as REST, as the `user` it names or as
+  a signed-out visitor when it names none. Trusted server code asks for trust
+  with `overrideAccess: true`. This is the recommended path for the user's own
+  server code.
 - **REST API**: the dispatcher flow above, for untrusted or external callers.
 
 Both return the same shapes (`{ items, meta }`, `.item`), so knowledge
@@ -257,7 +257,7 @@ Plugins are declared with `definePlugin` and registered in `nextly.config.ts`:
 ## Media and storage
 
 Media entries live in core with a storage-adapter interface; the storage
-packages (S3/R2/MinIO, Vercel Blob, UploadThing) implement upload, URL
+packages (S3 and S3-compatible, Vercel Blob) implement upload, URL
 resolution, and deletion. Uploads pass a security pipeline (filename and
 extension checks, MIME and magic-byte verification, size limits, SVG
 sanitization) whose failure modes are first-class error codes.

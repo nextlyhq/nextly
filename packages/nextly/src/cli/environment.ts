@@ -13,6 +13,11 @@
  * configuration that branches on `NODE_ENV` declares, under `nextly migrate
  * --mode production`, the same schema `next build` evaluates it with.
  *
+ * The mode chooses files and nothing else. Whether the database is on this
+ * machine is decided by where it is (`shared/lib/database-place`), once a
+ * run, so a laptop in development mode whose `.env` holds a remote URL
+ * prints that it is about to use a live database.
+ *
  * Nothing here imports an application module: the program runs this before a
  * command's work is loaded, because that code may read `process.env` as it
  * loads.
@@ -24,9 +29,24 @@ import { createRequire } from "node:module";
 import { relative, resolve } from "node:path";
 
 import type * as NextEnv from "@next/env";
+import { detectIsCi } from "@nextlyhq/telemetry/ci";
 import type { Command } from "commander";
+import pc from "picocolors";
 
-import { databaseTarget } from "./database-target";
+import {
+  settingsDisagreement,
+  type DatabasePlace,
+} from "../shared/lib/database-place";
+import { schemaDatabaseUrl } from "../shared/lib/database-url";
+
+import {
+  databaseTarget,
+  databaseText,
+  type DatabaseTarget,
+} from "./database-target";
+import { databaseSettingsDisagree } from "./errors/areas/database";
+import type { CliError } from "./errors/cli-error";
+import { recordRunRefusal, startRunWithoutRefusal } from "./errors/run-refusal";
 
 /** The modes a run can be in, as Next.js names them. */
 export const CLI_MODES = ["development", "production", "test"] as const;
@@ -48,6 +68,8 @@ interface CliEnvironment {
 let current: CliEnvironment | undefined;
 let writeModeLine: ((line: string) => void) | undefined;
 let modeLinePrinted = false;
+/** The database this run uses and where it is, decided once a run (`runDatabase`). */
+let decided: DatabaseTarget | undefined;
 
 function isMode(value: string | undefined): value is CliMode {
   return (CLI_MODES as readonly string[]).includes(value ?? "");
@@ -102,8 +124,10 @@ export function loadCliEnvironment(
     info: () => {},
     error: (...args: unknown[]) => console.error(...args),
   });
-  // A run starts here, and its line is printed once a run.
+  // A run starts here: its line is printed, and its database judged, once a run.
   modeLinePrinted = false;
+  decided = undefined;
+  startRunWithoutRefusal();
   current = {
     mode,
     folder,
@@ -187,6 +211,19 @@ function sourceOf(environment: CliEnvironment, name: string): string {
 }
 
 /**
+ * `name`'s value where the process environment set it, and undefined where it
+ * is unset or only an environment file set it: for a setting a project's file
+ * must never decide, such as which live site a command reaches. With no
+ * environment loaded, as in a test that calls a command directly, no file was
+ * read, so the process's own value is the answer.
+ */
+export function fromProcessEnvironment(name: string): string | undefined {
+  if (current !== undefined && !current.preset.has(name)) return undefined;
+  const value = process.env[name];
+  return value === undefined || value.trim() === "" ? undefined : value.trim();
+}
+
+/**
  * The environment files this run read, as absolute paths, highest precedence
  * first; none when no environment was loaded, as in a test that calls a
  * command directly.
@@ -207,24 +244,136 @@ export function environmentFolder(): string | undefined {
 }
 
 /**
- * The line naming the database a run is about to use, its mode and where its
- * URL came from, as `Database: PostgreSQL db.internal:5432/shop (production;
- * DATABASE_URL from .env.production)`; `undefined` when no environment was
- * loaded, as in a test that calls a command directly. Of the URL it says the
- * target alone (`databaseTarget`): never a user name, a password or a query
- * parameter.
+ * The database this run uses, and whether it is on this machine, decided
+ * once a run: at the first ask, which is the line a command prints before
+ * its first connection, so before anything is read or changed. Every rule
+ * that depends on where the database is reads this one answer
+ * (`runDatabasePlace`), never a second reading. `undefined` when no
+ * environment was loaded, as in a test that calls a command directly.
  */
-export function modeLine(): string | undefined {
+function runDatabase(): DatabaseTarget | undefined {
   if (!current) return undefined;
-  const target = databaseTarget({
-    url: process.env.DATABASE_URL,
+  decided ??= databaseTarget({
+    // The URL the run's commands connect with: the direct one where it is set.
+    url: schemaDatabaseUrl(process.env)?.url,
     dialect: process.env.DB_DIALECT,
     env: process.env,
     // Where the connection resolves a relative file: the folder the
     // process is in now, which a command told to work elsewhere has entered.
     folder: process.cwd(),
   });
-  return `Database: ${target} (${current.mode}; DATABASE_URL ${sourceOf(current, "DATABASE_URL")})`;
+  return decided;
+}
+
+/**
+ * Whether this run's database is on this machine (`local`) or anywhere else
+ * (`live`), by where it is and never by the mode: `--mode` and `NODE_ENV`
+ * only choose the environment files. The run's one answer; `undefined` when
+ * no environment was loaded.
+ */
+export function runDatabasePlace(): DatabasePlace | undefined {
+  return runDatabase()?.place;
+}
+
+/**
+ * The database this run uses, as the run's line names it: the same one answer the line and
+ * `runDatabasePlace` read, for a caller that reports it elsewhere (the JSON document's `target`).
+ * `undefined` when no environment was loaded.
+ */
+export function runDatabaseTarget(): Readonly<DatabaseTarget> | undefined {
+  return runDatabase();
+}
+
+/**
+ * The database this run has used, once something has asked for it (its line,
+ * or its connection), and `undefined` until then: asked by usage data at the
+ * end of a run, which must name the database the run reached and never decide
+ * one for a run that reached none.
+ */
+export function runDatabaseReached(): Readonly<DatabaseTarget> | undefined {
+  return decided;
+}
+
+/**
+ * The line naming the database a run is about to use, where it is, the
+ * run's mode and where its URL came from:
+ * `● local · /srv/app/data/nextly.db · SQLite (development; DATABASE_URL from .env)`
+ * or `● LIVE database db.internal:5432/shop · PostgreSQL (production;
+ * DATABASE_URL from .env.production)`; `undefined` when no environment was
+ * loaded, as in a test that calls a command directly. Of the URL it says the
+ * target alone (`databaseTarget`): never a user name, a password or a query
+ * parameter.
+ */
+export function modeLine(): string | undefined {
+  const database = runDatabase();
+  if (!current || !database) return undefined;
+  // The variable the URL came from, so a run over `DATABASE_URL_UNPOOLED` says so.
+  const name = schemaDatabaseUrl(process.env)?.name ?? "DATABASE_URL";
+  const facts = `(${current.mode}; ${name} ${sourceOf(current, name)})`;
+  if (database.kind === "none") return `● no database ${facts}`;
+  const where = databaseText(database);
+  return database.place === "local"
+    ? `● local · ${where} ${facts}`
+    : `● LIVE database ${where} ${facts}`;
+}
+
+/**
+ * The run's refusal where `DB_DIALECT` and `DATABASE_URL` name different databases
+ * (`settingsDisagreement`), recorded so the run ends with it, exit 2; undefined where they agree.
+ * Asked by every step that comes before a command uses its database: its first line, which is not
+ * printed for such settings (it could only name a database the command will not open), its
+ * settings check, which reports the refusal as the command reports a missing setting (in the
+ * error shape, or in the document `--json` asks for), and its connection, which throws it before
+ * the driver is loaded, so no SQLite file named after a server's address is created. Only in a
+ * run the program started; an app's own start reads the settings its own way.
+ */
+export function runSettingsRefusal(): CliError | undefined {
+  if (!current) return undefined;
+  const disagreement = settingsDisagreement({
+    url: schemaDatabaseUrl(process.env)?.url,
+    dialect: process.env.DB_DIALECT,
+  });
+  if (disagreement === undefined) return undefined;
+  const refusal = databaseSettingsDisagree(disagreement);
+  recordRunRefusal(refusal);
+  return refusal;
+}
+
+/** What a live database's line adds, outside a deploy pipeline. */
+const LIVE_HINT =
+  "This database isn't on this machine. If it's a development copy: nextly db mark-dev";
+
+/**
+ * Whether this run is a CI or hosting build's, where a live database is the
+ * one it means to reach, so the line needs no hint. The one list of CI and
+ * host markers, telemetry's, read through its light entry so the first line
+ * loads nothing more.
+ */
+function inDeployPipeline(): boolean {
+  return detectIsCi(process.env);
+}
+
+/**
+ * Whether the run's line goes to a terminal that takes color: off under
+ * `NO_COLOR` and `--no-color`, and where standard error is not a terminal.
+ * Every line printed through `announceStart` is colored by this one answer.
+ */
+export function runLineInColor(): boolean {
+  return pc.isColorSupported && process.stderr.isTTY === true;
+}
+
+/**
+ * The run's line in color when standard error is a terminal that takes
+ * color: the local dot in the success color, a live database's whole line
+ * in the danger color, the hint dimmed. Plain text otherwise, so a pipe, a
+ * log and a test read the words alone.
+ */
+function colored(line: string, place: DatabasePlace | undefined): string {
+  if (!runLineInColor()) return line;
+  if (place === "local") return line.replace(/^●/, pc.green("●"));
+  return place === "live" && line.startsWith("● LIVE")
+    ? pc.red(pc.bold(line))
+    : line;
 }
 
 /**
@@ -250,13 +399,25 @@ export function announceStart(line: string): void {
 /**
  * Prints the run's line once a run, through the writer the program set. Called
  * where a command first validates its database settings, so every command
- * that reaches a database names the database, the mode it runs in and where its URL
- * came from, and a command that does not stays as quiet as it was.
+ * that reaches a database names the database, whether it is on this machine,
+ * the mode it runs in and where its URL came from, and a command that does
+ * not stays as quiet as it was. A live database outside a deploy pipeline
+ * gets a second line saying how to mark a development copy. Settings that
+ * name two different databases get no line: the step that checks them next
+ * refuses them (`runSettingsRefusal`).
  */
 export function announceMode(): void {
-  if (modeLinePrinted || !writeModeLine) return;
+  if (runSettingsRefusal() !== undefined) return;
+  // The run's database is decided here whether or not its line is printed, so a `--quiet` run
+  // reaches the same one answer, which its usage data reports.
   const line = modeLine();
+  if (modeLinePrinted || !writeModeLine) return;
   if (line === undefined) return;
   modeLinePrinted = true;
-  writeModeLine(line);
+  const place = decided?.kind === "none" ? undefined : decided?.place;
+  writeModeLine(colored(line, place));
+  if (place === "live" && !inDeployPipeline()) {
+    const hint = `  ${LIVE_HINT}`;
+    writeModeLine(runLineInColor() ? pc.dim(hint) : hint);
+  }
 }

@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 
+import { NO_RAIL_SECTION } from "@admin/constants/nav-sections";
 import { ROUTES } from "@admin/constants/routes";
+import { pluginSurfaceSection } from "@admin/lib/navigation/section-resolvers";
+import {
+  clearPluginPages,
+  registerPluginPage,
+} from "@admin/lib/plugins/plugin-route-registry";
 import type { ApiCollection } from "@admin/types/entities";
 
+import { railItemOf } from "../lib/content-rail";
 import {
   resolveActiveSection,
   type ActiveSectionContext,
 } from "../lib/resolve-section";
+import { MAIN_MENU_ITEMS } from "../sidebar-types";
 
 /**
  * A collection carrying only the fields section resolution reads. The rest of
@@ -58,11 +66,39 @@ describe("resolveActiveSection", () => {
           context({
             pathname: "/admin/collections/tickets",
             standalonePlugins: [
-              { name: "@acme/helpdesk", collections: ["tickets"] },
+              {
+                name: "@acme/helpdesk",
+                placement: "standalone",
+                collections: ["tickets"],
+              },
             ],
           })
         )
       ).toBe("standalone-acme-helpdesk");
+    });
+
+    /**
+     * A plugin placed under Collections with one item in the main menu has an
+     * entry there, but its collections are listed under Collections, so
+     * opening one lights Collections, the panel that lists it.
+     */
+    it("does not claim a collection its entry does not list, its plugin being placed elsewhere", () => {
+      expect(
+        resolveActiveSection(
+          context({
+            pathname: "/admin/collections/tickets",
+            collections: [collection("tickets", true)],
+            getCollectionPlacement: placementFrom({ tickets: "collections" }),
+            standalonePlugins: [
+              {
+                name: "@acme/helpdesk",
+                placement: "collections",
+                collections: ["tickets"],
+              },
+            ],
+          })
+        )
+      ).toBe("collections");
     });
 
     it("does not claim a collection it does not own", () => {
@@ -99,7 +135,7 @@ describe("resolveActiveSection", () => {
       ).toBe(expected);
     });
 
-    it("falls to Plugins when its plugin declares no placement", () => {
+    it("lights no rail entry when its plugin declares no placement", () => {
       expect(
         resolveActiveSection(
           context({
@@ -107,8 +143,23 @@ describe("resolveActiveSection", () => {
             collections: [collection("audit-log", true)],
           })
         )
-      ).toBe("plugins");
+      ).toBe(NO_RAIL_SECTION);
     });
+
+    it.each(["none", "plugins"])(
+      "lights no rail entry when its plugin is placed %s",
+      placement => {
+        expect(
+          resolveActiveSection(
+            context({
+              pathname: "/admin/collections/audit-log",
+              collections: [collection("audit-log", true)],
+              getCollectionPlacement: placementFrom({ "audit-log": placement }),
+            })
+          )
+        ).toBe(NO_RAIL_SECTION);
+      }
+    );
 
     it("leaves a NON-plugin collection to the Collections arm", () => {
       expect(
@@ -193,6 +244,54 @@ describe("resolveActiveSection", () => {
       [ROUTES.DASHBOARD, "dashboard"],
     ])("%s resolves to %s", (pathname, expected) => {
       expect(resolveActiveSection(context({ pathname }))).toBe(expected);
+    });
+  });
+
+  describe("a page that belongs to no rail entry", () => {
+    it("the person's own account page resolves to no rail section, not Settings or Dashboard", () => {
+      // It sits on its own: neither Settings, where it used to land, nor the
+      // Dashboard a path no route serves would fall to.
+      const section = resolveActiveSection(
+        context({ pathname: ROUTES.ACCOUNT })
+      );
+      expect(section).toBe(NO_RAIL_SECTION);
+      expect(railItemOf(section!)).not.toBe("settings");
+      expect(MAIN_MENU_ITEMS.map(item => item.id)).not.toContain(
+        railItemOf(section!)
+      );
+    });
+
+    it("a plugin page placed nowhere stands apart too, as the account page does", () => {
+      expect(pluginSurfaceSection("none", undefined, "acme")).toBe(
+        NO_RAIL_SECTION
+      );
+      expect(pluginSurfaceSection(undefined, "none", "acme")).toBe(
+        NO_RAIL_SECTION
+      );
+      // The positive control: a place the vocabulary has is kept.
+      expect(pluginSurfaceSection("collections", undefined, "acme")).toBe(
+        "collections"
+      );
+    });
+
+    it("a registered plugin page placed nowhere lights no rail entry", () => {
+      registerPluginPage({
+        slug: "acme",
+        path: "hidden",
+        component: "@acme/x/admin#Hidden",
+        section: pluginSurfaceSection("none", "standalone", "acme"),
+      });
+      try {
+        const section = resolveActiveSection(
+          context({ pathname: "/admin/plugins/acme/hidden" })
+        );
+        expect(section).toBe(NO_RAIL_SECTION);
+        expect(MAIN_MENU_ITEMS.map(item => item.id)).not.toContain(
+          railItemOf(section!)
+        );
+      } finally {
+        clearPluginPages();
+      }
     });
   });
 

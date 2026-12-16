@@ -80,12 +80,51 @@ describe("a container kept out of search previews", () => {
     ["core/gallery", "section"],
     ["core/section", "section"],
     ["core/box", "div"],
+    ["core/collection-loop", "div"],
+    ["core/collection-loop", "section"],
+    ["core/collection-loop", "article"],
   ])("marks the root of %s rendered as <%s>", async (type, as) => {
     const { tag, opening } = marked(
       await rendered(type, as, { nosnippet: true })
     );
     // The container's own root, by the tag its author picked.
     expect(tag).toBe(as);
+    expect(opening).toMatch(/ class="nx-/);
+  });
+
+  // A linked Box or Card keeps its own tag, with its link drawn inside it,
+  // so the mark sits on an element Google reads it on, not on a link.
+  it.each([
+    ["core/box", "div"],
+    ["core/card", "section"],
+  ])("marks the root of a linked %s rendered as <%s>", async (type, as) => {
+    const { tag } = marked(
+      await rendered(type, as, {
+        nosnippet: true,
+        props: { as, link: "/pricing" },
+      })
+    );
+    expect(tag).toBe(as);
+  });
+
+  it("marks the root of an Entry content drawing the entry's blocks", async () => {
+    // The host composes the entry's blocks into its slot; it draws a <div>.
+    const { tag, opening } = marked(
+      await rendered("core/entry-content", "div", {
+        nosnippet: true,
+        slots: {
+          content: [
+            {
+              id: "words",
+              type: "core/text",
+              version: 1,
+              props: { text: "Plans from $29" },
+            } as BlockNode,
+          ],
+        },
+      })
+    );
+    expect(tag).toBe("div");
     expect(opening).toMatch(/ class="nx-/);
   });
 

@@ -80,17 +80,13 @@ function page(...nodes: BlockNode[]): BlockDocument {
 }
 
 describe("turnIntoOffers", () => {
-  it("offers a Text Rich text and Heading, saying what Heading removes", () => {
+  it("offers a Text Rich text and Heading, each keeping its bold", () => {
     const offers = turnIntoOffers(page(text()), "t1");
     expect(
       offers.map(({ label, enabled, note }) => ({ label, enabled, note }))
     ).toEqual([
       { label: "Turn into Rich text", enabled: true, note: undefined },
-      {
-        label: "Turn into Heading",
-        enabled: true,
-        note: "Bold and links are removed",
-      },
+      { label: "Turn into Heading", enabled: true, note: undefined },
     ]);
   });
 
@@ -139,9 +135,9 @@ describe("turnIntoOffers", () => {
   it("says a binding the new block cannot show is removed", () => {
     const bound = text({ bindings: { text: { $bind: "title" } } });
     const [toRichText, toHeading] = turnIntoOffers(page(bound), "t1");
-    expect(toRichText?.note).toBe("Its bound field is removed");
+    expect(toRichText?.note).toBe("Its connected field is removed");
     // A Heading shows the field's words, so its binding moves with it.
-    expect(toHeading?.note).toBe("Bold and links are removed");
+    expect(toHeading?.note).toBeUndefined();
   });
 
   it("says when part of a block style gives way to a shared style", () => {
@@ -301,7 +297,7 @@ function editorOver(document: BlockDocument): TurnIntoEditor & {
 }
 
 describe("runTurnInto", () => {
-  it("turns the block with one op and says what it removed", () => {
+  it("turns the block with one op, its words and bold kept", () => {
     const editor = editorOver(page(text()));
     const say = vi.fn();
     expect(runTurnInto(editor, "t1", "core/heading", say)).toBe(true);
@@ -309,11 +305,9 @@ describe("runTurnInto", () => {
     expect(editor.applied[0]).toMatchObject({
       kind: "turnInto",
       id: "t1",
-      node: { type: "core/heading", props: { text: "Read the bold news." } },
+      node: { type: "core/heading", props: { text: MARKED } },
     });
-    expect(say).toHaveBeenCalledWith(
-      "Turned into Heading. Bold and links are removed"
-    );
+    expect(say).toHaveBeenCalledWith("Turned into Heading");
   });
 
   it("says only that it turned when nothing is removed", () => {
@@ -369,8 +363,9 @@ describe("the block menu", () => {
       label: "Turn into Heading",
       inMenu: true,
       enabled: true,
-      note: "Bold and links are removed",
     });
+    // A Heading keeps a Text's bold, so its choice says nothing is removed.
+    expect(heading?.note).toBeUndefined();
   });
 
   it("says in the menu what a block style gives way to, from the site's styles", () => {

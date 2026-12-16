@@ -160,6 +160,17 @@ describe("the pages search reads AS THE CALLER", () => {
         totalPages: 1,
         hasNext: false,
         hasPrev: false,
+        // The list meta's own optional extension: each page collection
+        // read, with its own count, for a list grouped by collection.
+        collections: [
+          {
+            slug: "pages",
+            label: "pages",
+            primary: true,
+            total: 1,
+            hasNext: false,
+          },
+        ],
       },
     });
   });

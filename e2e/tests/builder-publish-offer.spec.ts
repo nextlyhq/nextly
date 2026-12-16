@@ -1,11 +1,12 @@
 /**
- * Publishing a page whose components or Layout are not published: the editor
- * says so before the publish, offers to publish them too, and never blocks.
+ * Publishing a page whose components are not published: the editor says so
+ * before the publish, offers to publish them too, and never blocks.
  *
  * Seeded through the admin API as the dev administrator, who may publish
  * everything, so the offer covers every part. Each test seeds its own page and
  * components under a fresh stamp, so the tests share nothing but the site's
- * default Layout, which the last test changes and puts back.
+ * default header and footer, which every page here draws: the lock keeps
+ * another spec from changing them while the offer is read.
  *
  * @module tests/builder-publish-offer.spec
  */
@@ -18,7 +19,6 @@ import { includingHidden, test } from "./support/test";
 test.describe.configure({ mode: "serial", lock: [LOCK.siteDefaultLayout] });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 
 const stamp = () =>
   `${Date.now().toString(36)}${Math.round(Math.random() * 1e4).toString(36)}`;
@@ -78,31 +78,11 @@ async function component(
   );
 }
 
-async function layout(
-  api: APIRequestContext,
-  title: string,
-  header: string,
-  status: "published" | "draft"
-): Promise<string> {
-  return idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title,
-        slug: title.toLowerCase().replaceAll(" ", "-"),
-        areas: [{ area: "header", component: header }],
-        status,
-      },
-    }),
-    `creating ${title}`
-  );
-}
-
-/** A draft page placing `places`, inside `layoutId` when one is named. */
+/** A draft page placing `places`. */
 async function draftPage(
   api: APIRequestContext,
   title: string,
-  places: readonly string[],
-  layoutId: string | null = null
+  places: readonly string[]
 ): Promise<string> {
   return idOf(
     await api.post(`${API}/collections/pages/entries`, {
@@ -115,7 +95,6 @@ async function draftPage(
           kind: "page",
           nodes: [heading("body", `${title} body`), ...placing(places)],
         },
-        ...(layoutId === null ? {} : { layout: layoutId }),
       },
     }),
     `creating ${title}`
@@ -230,28 +209,6 @@ test("names a component that a published component places", async ({
   expect(await statusOf(api, "components", badge)).toBe("published");
 });
 
-test("names the page's unpublished Layout, and publishes it with the page", async ({
-  page,
-}) => {
-  await gotoAdmin(page, "/");
-  const api = page.request;
-  const s = stamp();
-  const header = await component(api, `Header ${s}`, "published");
-  const landing = await layout(api, `Landing ${s}`, header, "draft");
-  const pageId = await draftPage(api, `In Landing ${s}`, [], landing);
-
-  await openBuilder(page, pageId);
-  await pressPublish(page);
-  await expect(offer(page)).toContainText(
-    "This page's header & footer set isn't published"
-  );
-  await expect(offer(page)).toContainText("site's default header & footer set");
-  await expect(offer(page)).toContainText(`Landing ${s}`);
-  await offer(page).getByRole("button", { name: "Publish both" }).click();
-  await expect(pageStatus(page)).toHaveText("Page status: Published");
-  expect(await statusOf(api, "layouts", landing)).toBe("published");
-});
-
 test("cancelling leaves the page a draft and the save state as it was", async ({
   page,
 }) => {
@@ -290,146 +247,4 @@ test("asks the same question when the page is published from its form", async ({
     .poll(() => statusOf(api, "pages", pageId), { timeout: 15_000 })
     .toBe("published");
   expect(await statusOf(api, "components", card)).toBe("published");
-});
-
-test("asks about a Layout chosen on the form while the question was out", async ({
-  page,
-}) => {
-  await gotoAdmin(page, "/");
-  const api = page.request;
-  const s = stamp();
-  const header = await component(api, `Late header ${s}`, "published");
-  await layout(api, `Late ${s}`, header, "draft");
-  const pageId = await draftPage(api, `Edited while asked ${s}`, []);
-
-  await gotoAdmin(page, `/collections/pages/${pageId}`);
-  const picker = page.getByRole("combobox", { name: "Header & footer" });
-  await expect(picker).toBeVisible({ timeout: 30_000 });
-
-  // The first question is held until the Layout has changed, so its answer is
-  // about the draft from before the change.
-  let arrived!: () => void;
-  const asked = new Promise<void>(resolve => {
-    arrived = resolve;
-  });
-  let release!: () => void;
-  const released = new Promise<void>(resolve => {
-    release = resolve;
-  });
-  let questions = 0;
-  await page.route("**/publish-readiness", async route => {
-    try {
-      questions += 1;
-      if (questions === 1) {
-        arrived();
-        await released;
-      }
-      await route.continue();
-    } catch {
-      // The page went away with the request held: nothing is left to answer.
-    }
-  });
-
-  await page.getByRole("button", { name: "Publish", exact: true }).click();
-  await asked;
-  await picker.click();
-  await page.getByRole("option", { name: new RegExp(`^Late ${s}`) }).click();
-  release();
-
-  await expect(offer(page)).toContainText(
-    "This page's header & footer set isn't published"
-  );
-  await expect(offer(page)).toContainText(`Late ${s}`);
-  expect(questions).toBe(2);
-  await offer(page).getByRole("button", { name: "Cancel" }).click();
-  await expect(offer(page)).toBeHidden();
-  expect(await statusOf(api, "pages", pageId)).toBe("draft");
-});
-
-test("makes a set the site default from the Header & footer list, asking first about its unpublished header", async ({
-  page,
-}) => {
-  await gotoAdmin(page, "/");
-  const api = page.request;
-  const s = stamp();
-  const choices = (await (
-    await api.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as { meta: { defaultLayout: string | null } };
-  const previous = choices.meta.defaultLayout;
-  const header = await component(api, `Site header ${s}`, "draft");
-  const site = await layout(api, `Site ${s}`, header, "published");
-  const pageId = await draftPage(api, `Settings page ${s}`, []);
-
-  try {
-    // The row's own actions on the admin's Header & footer list. A clickable
-    // row is drawn as a button, so it is found by the link it holds.
-    await gotoAdmin(page, "/collections/layouts");
-    const row = page.locator("tr", {
-      has: page.getByRole("link", { name: `Site ${s}` }),
-    });
-    await row.getByRole("button", { name: "Row actions" }).click();
-    await page.getByRole("menuitem", { name: "Make site default" }).click();
-
-    await expect(offer(page)).toContainText(
-      "This header & footer set uses 1 component that isn't published"
-    );
-    await offer(page)
-      .getByRole("button", { name: "Publish it, then make default" })
-      .click();
-    await expect(
-      page.getByText(`Site ${s} is now the site default header & footer.`)
-    ).toBeVisible({ timeout: 15_000 });
-    expect(await statusOf(api, "components", header)).toBe("published");
-    const after = (await (
-      await api.get(`${PLUGIN}/layouts/choices`)
-    ).json()) as { meta: { defaultLayout: string | null } };
-    expect(after.meta.defaultLayout).toBe(site);
-
-    // The default's own row no longer offers to become it.
-    await row.getByRole("button", { name: "Row actions" }).click();
-    await expect(page.getByRole("menuitem", { name: "Export" })).toBeVisible();
-    await expect(
-      page.getByRole("menuitem", { name: "Make site default" })
-    ).toHaveCount(0);
-    await page.keyboard.press("Escape");
-
-    // Site settings names it, and chooses nothing itself.
-    await openBuilder(page, pageId);
-    await page
-      .getByRole("navigation", { name: "Editor panels" })
-      .getByRole("button", { name: "Settings" })
-      .click();
-    await page
-      .getByRole("dialog", { name: /^Page settings · / })
-      .getByRole("button", { name: "Site settings" })
-      .click();
-    const settings = page.getByRole("dialog", { name: "Site settings" });
-    const line = settings.getByRole("region", {
-      name: "Site default header & footer",
-    });
-    await expect(line).toContainText(`Site default header & footer: Site ${s}`);
-    await expect(settings.getByRole("combobox")).toHaveCount(0);
-    // In the editor, the way to change it is the Pages panel, in this
-    // window: Settings closes and the panel shows its Header & footer sets.
-    await line
-      .getByRole("button", { name: "Change in Pages ▸ Header & footer" })
-      .click();
-    await expect(settings).toBeHidden();
-    await expect(
-      page.getByRole("list", { name: "Header & footer sets" })
-    ).toBeVisible();
-  } finally {
-    if (previous !== null) {
-      const csrf = (await (await api.get(`${API}/auth/csrf`)).json()) as {
-        token: string;
-      };
-      await api.post(`${PLUGIN}/layouts/${previous}/make-default`, {
-        headers: {
-          "x-csrf-token": csrf.token,
-          origin: new URL(page.url()).origin,
-        },
-        data: {},
-      });
-    }
-  }
 });

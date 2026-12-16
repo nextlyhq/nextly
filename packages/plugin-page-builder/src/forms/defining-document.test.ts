@@ -18,6 +18,7 @@ import {
 const STORES: DefiningStores = {
   pages: "pages",
   templates: "templates",
+  picks: "template-picks",
   layouts: "layouts",
   components: { collection: "components", field: "content" },
 };
@@ -52,6 +53,17 @@ function directApi(rows: Record<string, Record<string, unknown>[]>) {
                 Object.entries(condition).every(
                   ([field, test]) => row[field] === test.equals
                 )
+              )
+            ),
+          };
+        }
+        if (where.id === undefined) {
+          // One field's equality, as an entry's pick is found by its key.
+          return {
+            items: stored.filter(row =>
+              Object.entries(where).every(
+                ([field, test]) =>
+                  row[field] === (test as { equals?: unknown }).equals
               )
             ),
           };
@@ -370,6 +382,43 @@ describe("a form in an entry's own blocks, drawn by its design", () => {
         nodeId
       ).toBe("core/form");
     }
+  });
+});
+
+describe("a form in the alternate template an entry picked", () => {
+  it("is found as the entry's page draws it, with the alternate it picked, and the default's is not", async () => {
+    const template = (id: string) => ({
+      formatVersion: 1,
+      kind: "template",
+      nodes: [form(id)],
+    });
+    const { api } = directApi({
+      posts: [{ id: "e1", title: "Hello" }],
+      templates: [
+        {
+          id: "t1",
+          collection: "posts",
+          entry: null,
+          content: template("default-form"),
+        },
+        {
+          id: "a1",
+          collection: null,
+          alternateOf: "posts",
+          entry: null,
+          content: template("featured-form"),
+        },
+      ],
+      "template-picks": [{ id: "k1", entry: "posts/e1", template: "a1" }],
+    });
+    const entry = parseDefiningDocument("entry:posts:e1");
+    expect(
+      (await publishedNode(api, STORES, entry!, "featured-form", undefined))
+        ?.type
+    ).toBe("core/form");
+    expect(
+      await publishedNode(api, STORES, entry!, "default-form", undefined)
+    ).toBeNull();
   });
 });
 

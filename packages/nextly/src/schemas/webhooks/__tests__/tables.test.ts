@@ -97,6 +97,22 @@ describe("webhook system tables", () => {
   });
 
   for (const dialect of DIALECTS) {
+    it(`gives each endpoint its staging switch, off unless set (${dialect})`, () => {
+      // "Send from this staging site": a row an installation already holds,
+      // or one a production site writes, reads as off, so a copy of
+      // production's database sends nothing from a staging site.
+      const webhooks = getCoreSchema(dialect).tables.find(
+        t => t.name === "nextly_webhooks"
+      );
+      const column = webhooks?.columns.find(
+        c => c.name === "send_from_staging"
+      );
+      expect(column).toMatchObject({ nullable: false });
+      expect(["false", "0"]).toContain(String(column?.default));
+    });
+  }
+
+  for (const dialect of DIALECTS) {
     it(`gives the event ledger a fanned_out_at drain marker (${dialect})`, () => {
       // The drain's fan-out pass claims events by fanned_out_at IS NULL, so the
       // column must exist on every dialect.

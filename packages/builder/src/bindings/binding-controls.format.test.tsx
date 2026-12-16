@@ -24,7 +24,7 @@ import type {
   BindingFieldSource,
 } from "./binding-services";
 import type { ContentServices } from "../inspector/content/content-controls";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "../inspector/inspector-panel";
 import type { CustomSource } from "../inspector/content/named-query-model";
 
@@ -191,7 +191,7 @@ describe("a bound prop's Format", () => {
     // fields are read, and no Format.
     mount({ label: { $bind: "title" } });
     await screen.findByRole("button", {
-      name: "Text: bound to Title of this post",
+      name: "Text: connected to Title of this post",
     });
     expect(screen.queryByRole("combobox", { name: "Format" })).toBeNull();
   });
@@ -391,7 +391,7 @@ describe("a bound prop's Format", () => {
     );
     expect(
       await screen.findByRole("button", {
-        name: "Text: bound to Price of each blog post in the list",
+        name: "Text: connected to Price of each blog post in the list",
       })
     ).toBeTruthy();
     fireEvent.click(await formatMenu());
@@ -417,7 +417,7 @@ describe("a bound prop's Format", () => {
       }
     );
     await screen.findByRole("button", {
-      name: /^Text: bound to Title of each/,
+      name: /^Text: connected to Title of each/,
     });
     expect(screen.queryByRole("combobox", { name: "Format" })).toBeNull();
   });
@@ -475,7 +475,7 @@ describe("a bound prop's Format", () => {
     );
     expect(
       await screen.findByRole("button", {
-        name: "Text: bound to Price of each blog post in the list",
+        name: "Text: connected to Price of each blog post in the list",
       })
     ).toBeTruthy();
     fireEvent.click(await formatMenu());
@@ -503,7 +503,7 @@ describe("a bound prop's Format", () => {
       }
     );
     await screen.findByRole("button", {
-      name: /^Text: bound to Title of each/,
+      name: /^Text: connected to Title of each/,
     });
     expect(screen.queryByRole("combobox", { name: "Format" })).toBeNull();
   });

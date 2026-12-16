@@ -413,7 +413,11 @@ The schema is created when the first start or `nextly migrate` connects, if
 the database user may create schemas; otherwise create it first and grant that
 user `USAGE` and `CREATE` on it. Every connection uses it as its
 `search_path`, so code that queries Nextly's tables directly reaches them
-without a schema prefix.
+without a schema prefix. Behind a connection pooler that does not pass
+`search_path` on, set it on the database role too
+(`ALTER ROLE <role> SET search_path = cms`): every connect checks that the
+server uses the configured schema, and fails rather than write to `public`.
+See [Behind a connection pooler](/docs/database/postgres#behind-a-connection-pooler).
 
 Choose the schema before the first start and keep it. A start whose configured
 schema holds no installation, while another schema of the same database does,
@@ -585,7 +589,10 @@ migrations made it; once the plugin is removed from the config, the app's next
 
 It reaches the row's id and the columns the CALLER contributed, and nothing
 else: naming the table's own columns, or a column another plugin contributed,
-is refused before anything runs. There is no insert or delete, because the
+is refused before anything runs. On `audit_log` and `activity_log` it reads
+and never sets: log rows can't be edited after they're written, so a value
+belongs on the row when it's written, and `set` there is refused whatever it
+names (see [Keeping the log append-only](/docs/audit-log/append-only)). There is no insert or delete, because the
 rows belong to the entry API, and no free-form `where`, because a predicate
 could read any column. The table itself stays unreachable through the other
 `ctx.db` methods and through a relational `with`. It works the same inside

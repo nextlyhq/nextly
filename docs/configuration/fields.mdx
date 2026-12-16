@@ -852,6 +852,8 @@ json({ name: "metadata" });
 
 **Database storage:** PostgreSQL uses `JSONB`, MySQL uses `JSON`, SQLite uses `TEXT`. Schema validation happens at the application level so behavior is consistent across adapters.
 
+**Media named by id (experimental):** the media library counts a JSON value's media by the addresses it holds under `src` and `url`. A value that names media items by their id instead says so with `mediaReferences`: a function given the stored value that returns `{ path, mediaId }` pairs, such as `[{ path: "options.image", mediaId: "…" }]`. Those items then list the document under "Used in", and the library says so before one is deleted. The function is read from your configuration on each save and on `nextly media reindex-usage`, and only for a collection's or Single's own top-level `json` fields. Anything it throws or returns that isn't such a pair is ignored.
+
 ```typescript
 json({
   name: "settings",
@@ -879,7 +881,7 @@ Every field type inherits the following from `BaseFieldConfig`. Where a specific
 | `name`      | `string`                  | —                | **Required.** Unique identifier. Lowercase, underscores or numbers — no hyphens, no spaces, no SQL reserved words.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `type`      | `FieldType`               | Set by helper    | Field type literal. The helper functions (`text`, `number`, etc.) set this for you.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `label`     | `string`                  | Auto from `name` | Display label in the admin UI (e.g. `user_name` → `User Name`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `required`  | `boolean`                 | `false`          | Whether the field must have a non-null, non-empty value.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `required`  | `boolean`                 | `false`          | Whether the field must have a non-null, non-empty value. On a collection with `status: true`, a draft may leave it empty and publishing checks it ([Draft / Published status](/docs/guides/draft-published-status)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `unique`    | `boolean`                 | `false`          | Enforce database-level uniqueness.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `index`     | `boolean`                 | `false`          | Create a single-field database index.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `localized` | `boolean`                 | Per type         | On a localized collection, Single or field group: whether the field keeps a value per language. Unset, the text-like types (`text`, `textarea`, `richText`, `email`, `code`) are translated and every other type is shared. `password` and virtual fields are never translated, and the flag does nothing where the collection or Single is not localized. Nor does it on a `component` reference, which has no value of its own to translate: set `localized` on the component's own fields instead. A many-to-many `relationship` keeps its links in one table for every language, so it is shared whatever the flag says. See [Choose what gets translated](/docs/localization#choose-what-gets-translated). |
@@ -900,11 +902,41 @@ Shared UI options:
 | `disabled`          | `boolean`                                             | `false`  | Disable the input.                                               |
 | `hidden`            | `boolean`                                             | `false`  | Hide the field from the UI entirely (still settable via API).    |
 | `condition`         | `FieldCondition`                                      | —        | Conditionally show/hide based on another field's value.          |
+| `pageSettings`      | `boolean`                                             | `false`  | Experimental. Also show it in the Page Builder's Page settings.  |
 | `className`         | `string`                                              | —        | Custom CSS class on the wrapper.                                 |
 | `style`             | `Record<string, string>`                              | —        | Inline styles on the wrapper.                                    |
 | `components.Field`  | `React.ComponentType<FieldComponentProps>`            | —        | Custom form-field renderer.                                      |
 | `components.Cell`   | `React.ComponentType<CellComponentProps>`             | —        | Custom list/table cell renderer.                                 |
 | `components.Filter` | `React.ComponentType<FilterComponentProps>`           | —        | Custom list-view filter UI.                                      |
+
+#### Beside the page
+
+An author often sets a field such as an excerpt while looking at the page. In the
+[Page Builder](/docs/page-builder/editor#page-settings-and-block), `pageSettings: true`
+shows it in the right panel's **Page settings** too, beside the canvas:
+
+```typescript
+import { textarea } from "nextly";
+
+textarea({
+  name: "excerpt",
+  label: "Excerpt",
+  admin: { pageSettings: true },
+});
+```
+
+It stays in the entry's form, and both edit the one value, under the field's own access,
+condition and validation. It works on the top-level fields of a collection defined in code.
+A field inside a group isn't one, even where the group has no name. The Schema Builder has
+no setting for it, and doesn't keep it on a collection made there. A field a plugin's tab
+holds, such as the SEO plugin's, stays on that tab, and a Single shows none.
+
+These stay in **Details** alone even when marked, because their inputs keep something the
+form's value doesn't hold, and two of them at once would disagree: a repeater, a component,
+an upload, a JSON field, a page layout, and a group with one of them anywhere inside it. The
+line at the end of **Page settings** names them, with the way there. An input of your own
+(`admin.component`, or a plugin's field type) is drawn in both places, so it should keep
+nothing but the field's value.
 
 #### Conditional logic
 
@@ -939,7 +971,7 @@ text({
 
 Each function receives the same context a collection's rule does — the caller (`user`, `roles`, `principal`), its `permissions`, the `operation` and the `target` the field belongs to — together with `req`, and the entry's `id` and `data` where they are known. It returns `boolean | Promise<boolean>`. `permissions` is the caller's, spelled as the Roles screen spells them (`update-users`); decide by it rather than by a role's name. Field-level access is checked **in addition to** collection/single access.
 
-A rule can also be `true` or `false`, for a field always allowed or always refused. Like a function rule, it decides reads and writes that are checked (REST, and the Direct API with `overrideAccess: false`); a trusted Direct API call, the default, skips field rules. So `read: false` keeps a field out of every checked response. The keys are `create`, `read` and `update`. Any other key, such as a misspelt `reed`, is refused when the collection is defined, naming the key.
+A rule can also be `true` or `false`, for a field always allowed or always refused. Like a function rule, it decides reads and writes that are checked (REST, and the Direct API with `overrideAccess: false`); a trusted Direct API call (`overrideAccess: true`) skips field rules. So `read: false` keeps a field out of every checked response. The keys are `create`, `read` and `update`. Any other key, such as a misspelt `reed`, is refused when the collection is defined, naming the key.
 
 ### `hooks`
 
@@ -963,6 +995,11 @@ collection-level `afterRead` before it.
 Every handler receives its own `value` and a `data` object at the field's own
 nesting level: for a field inside a group or a repeater, the containing row
 rather than the top-level document.
+
+A field's hooks are not handed the hook `context`, so they cannot tell an
+[update's dry run](/docs/configuration/collections#an-updates-dry-run-and-outside-effects)
+from an update. Its `beforeValidate` and `beforeChange` run in a dry run, so
+keep them to working out the value; its `afterChange` does not run in one.
 
 **Before the write** (`beforeValidate`, `beforeChange`), `data` is the record
 as transformed so far, not a copy of what the caller sent. On an ordinary

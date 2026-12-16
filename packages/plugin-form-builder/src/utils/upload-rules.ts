@@ -122,8 +122,8 @@ export function readableBytes(bytes: number): string {
   return `${bytes} bytes`;
 }
 
-/** The media ids a file answer names: one id, or a list of them. */
-export function mediaIdsOf(answer: unknown): string[] {
+/** The file ids a file answer names: one id, or a list of them. */
+export function fileIdsOf(answer: unknown): string[] {
   if (typeof answer === "string") return answer === "" ? [] : [answer];
   if (!Array.isArray(answer)) return [];
   return answer.filter(

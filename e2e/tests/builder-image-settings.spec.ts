@@ -146,7 +146,7 @@ test.describe("an image's settings", () => {
       .click();
     await content.getByRole("button", { name: /^Link:/ }).click();
     const search = page.getByRole("combobox", {
-      name: "Search pages or paste a URL for link",
+      name: "Search pages or paste a link for link",
     });
     await search.fill("/about");
     await search.press("Enter");

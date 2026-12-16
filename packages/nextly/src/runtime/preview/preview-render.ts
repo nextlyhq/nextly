@@ -39,6 +39,11 @@ export interface PreviewRender {
   readonly locale: string | undefined;
   /** The person who shared the link, as the access checks ask about them. */
   readonly sharer: UserContext;
+  /**
+   * Whether the link was minted to also show the drafts of what the document
+   * embeds, each still judged as the sharer by the route that honours it.
+   */
+  readonly embeddedDrafts: boolean;
 }
 
 /**
@@ -64,7 +69,7 @@ export async function openPreviewRender(
 ): Promise<PreviewRender | null> {
   const verified = await readPreviewSession(config);
   if (verified === null) return null;
-  const { scope, minter } = verified;
+  const { scope, minter, embeddedDrafts } = verified;
 
   const requested = requestedFrom(scope, document);
   if (requested === null || !previewTokenCovers(scope, requested)) {
@@ -81,7 +86,12 @@ export async function openPreviewRender(
   const sharer = await resolvePreviewIdentity(minter);
   if (sharer === null) return null;
 
-  return { scope, locale: scope.locale, sharer };
+  return {
+    scope,
+    locale: scope.locale,
+    sharer,
+    embeddedDrafts: embeddedDrafts === true,
+  };
 }
 
 /**

@@ -20,10 +20,18 @@ import { AsyncResource } from "node:async_hooks";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../errors/nextly-error";
+import { outsideHandler } from "../../shared/lib/run-adapter-transaction";
 import type { StatementKind } from "../transaction-scope";
 
 /** What core code needs from a plugin's open transaction. */
 export interface LinkedTransaction {
+  /**
+   * The transaction is a read-only snapshot (`{ isolation: "snapshot" }`): a
+   * core write offered its handle refuses it, as the plugin's own writes
+   * through it are refused, on SQLite as on the dialects whose database
+   * refuses them itself.
+   */
+  readonly readOnly: boolean;
   /**
    * Run `work` on the plugin's transaction. Refused once the transaction has
    * finished; counted among its statements in flight while it runs, so the
@@ -87,7 +95,9 @@ export function linkPluginTransaction(
   tx: TransactionContext,
   scope: TransactionScopeView,
   /** Holds an effect until the transaction commits; see `afterCommit`. */
-  onCommit: (effect: () => unknown) => void
+  onCommit: (effect: () => unknown) => void,
+  /** A read-only snapshot transaction; see {@link LinkedTransaction.readOnly}. */
+  readOnly = false
 ): void {
   // The contained run before which the next one waits.
   let lastContained: Promise<unknown> = Promise.resolve();
@@ -100,6 +110,7 @@ export function linkPluginTransaction(
     <T>(register: () => T): T => register()
   );
   links.set(surface, {
+    readOnly,
     // Async so a refusal, or work that throws before it returns its promise,
     // rejects rather than throws, as every other path does. Nothing here
     // awaits before `track`, so the check and the tracking still happen as
@@ -121,8 +132,10 @@ export function linkPluginTransaction(
       // Bound to the caller's context as it registers, so the effect runs
       // with the caller's stores (who is asking, a request's scope, an
       // event's cause), not the transaction opener's: the transaction only
-      // decides when it runs.
-      const inCaller = AsyncResource.bind(effect);
+      // decides when it runs. The one store it leaves is the in-transaction
+      // handler's: the effect runs after the commit, so a call it makes is
+      // not that handler's to warn about.
+      const inCaller = AsyncResource.bind(() => outsideHandler(effect));
       inTransaction(() => onCommit(inCaller));
     },
   });

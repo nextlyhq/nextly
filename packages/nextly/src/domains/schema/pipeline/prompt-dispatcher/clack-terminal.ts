@@ -31,6 +31,7 @@ import {
   resolveDataLossConsent,
   type Deletion,
 } from "../../migrate/data-loss-consent";
+import { assertMayConsentToDataLoss } from "../../migrate/data-loss-consent-check";
 import { consentForColumn } from "../../repair-columns/consent";
 import {
   describeClassed,
@@ -163,9 +164,12 @@ function makesColumnRequired(event: ClassifierEvent): boolean {
  * A prompt's answer. A cancel (Ctrl+C) is not a no: under a `nextly` command
  * it ends the run with exit 130 (`answered`); inside the app's dev server
  * (`next dev`), where nothing turns `cancelEndsRun` on, it stops only this
- * apply and the server keeps running.
+ * apply and the server keeps running. A cancel arrives as clack's
+ * `CANCEL_SYMBOL`, so `T` is the answer alone.
  */
-async function answeredHere<T>(answer: T | symbol): Promise<T> {
+async function answeredHere<T>(
+  answer: T | typeof clack.CANCEL_SYMBOL
+): Promise<T> {
   if (clack.isCancel(answer) && !cancelEndsRun()) {
     throw new PromptCancelledError();
   }
@@ -187,7 +191,9 @@ async function askInTerminal(question: string): Promise<boolean> {
  * goes as `answeredHere`. A cancel is not the "Cancel everything" answer,
  * which stops only the apply.
  */
-async function answeredOrClosed<T>(answer: T | symbol): Promise<T> {
+async function answeredOrClosed<T>(
+  answer: T | typeof clack.CANCEL_SYMBOL
+): Promise<T> {
   if (clack.isCancel(answer)) clack.outro("Cancelled");
   return answeredHere(answer);
 }
@@ -312,6 +318,9 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
       env: process.env,
       honours: ["NEXTLY_ALLOW_CODE_FIRST_DROPS"],
     });
+    // Clearing values is deleting data: a consent given, or a question about to be asked, is
+    // honoured only for whoever may consent to that.
+    if (consent.given !== null || interactive) assertMayConsentToDataLoss();
     const judged = lossy.map(event => ({
       event,
       consent: consentForColumn(

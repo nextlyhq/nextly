@@ -46,6 +46,11 @@
  * @module domains/widgets/kept-off-dashboard
  */
 
+import { getService, isServicesRegistered } from "../../di";
+import {
+  internalContentSlugs,
+  type InternalContentSlugs,
+} from "../content-menu/internal-content-slugs";
 import { rowRemovedFromCode } from "../dynamic-collections/services/removed-from-code-writes";
 
 /** The two kinds of content the dashboard lists. */
@@ -97,7 +102,7 @@ export function isKeptOffDashboard(
 
 /**
  * Whether a registry record of a collection or Single is kept off the dashboard: hidden from
- * the admin's navigation, or removed from code.
+ * the admin's navigation, removed from code, or declared internal by the configuration.
  *
  * Takes the record's stored `admin` as `unknown` and checks it at the point of use, because the
  * registry row is stored JSON and its shape is not something to assume.
@@ -106,7 +111,45 @@ export function keptOffDashboard(
   kind: DashboardContentKind,
   record: KeptOffRecord
 ): boolean {
-  return hiddenFromNavigation(record) || removedFromCode(kind, record);
+  return (
+    hiddenFromNavigation(record) ||
+    removedFromCode(kind, record) ||
+    declaredInternal(kind, record)
+  );
+}
+
+/**
+ * The internal slugs of the configuration they were last worked out from, so a dashboard read
+ * that asks this of every record works them out once per configuration rather than once per row.
+ */
+let internalOfConfig:
+  | { config: object; slugs: { collection: Set<string>; single: Set<string> } }
+  | undefined;
+
+/**
+ * Whether the configuration declares the record's entity internal (`internal: true`), as the
+ * admin's content-menu read leaves it out. A plugin's internal collection carries no `admin`
+ * block in its registry record, so only the configuration can say. Unknown before the services
+ * are registered, and then nothing is left out by it, as `removedFromCode` leaves nothing out
+ * while no configuration is published.
+ */
+function declaredInternal(
+  kind: DashboardContentKind,
+  record: KeptOffRecord
+): boolean {
+  if (typeof record.slug !== "string" || !isServicesRegistered()) return false;
+  const config = getService("config");
+  if (internalOfConfig?.config !== config) {
+    const internal: InternalContentSlugs = internalContentSlugs(config);
+    internalOfConfig = {
+      config,
+      slugs: {
+        collection: new Set(internal.collections),
+        single: new Set(internal.singles),
+      },
+    };
+  }
+  return internalOfConfig.slugs[kind].has(record.slug);
 }
 
 /** Whether the record's stored `admin` hides the entity from the admin's navigation. */

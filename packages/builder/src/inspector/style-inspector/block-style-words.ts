@@ -2,8 +2,8 @@
  * The words a block gives one of its Style properties' fields, where the
  * catalog's are wrong for what the block draws. A Divider draws one line,
  * which is its top border: "Top", "Bottom", "Left", "Right", "Style" and
- * "Colour" name a box it does not have. It names its own fields (Thickness,
- * Line style, Line colour), draws only those, and says where the line comes
+ * "Color" name a box it does not have. It names its own fields (Thickness,
+ * Line style, Line color), draws only those, and says where the line comes
  * from. What is stored, and where, is the catalog's as ever.
  *
  * @module block-style-words
@@ -29,7 +29,7 @@ const BLOCK_STYLE_WORDS: Readonly<
   "core/divider": {
     border: {
       labels: {
-        color: "Line colour",
+        color: "Line color",
         "width.blockStart": "Thickness",
         style: "Line style",
       },

@@ -22,12 +22,20 @@ import {
 } from "./admin-contributions";
 import type { PluginDefinition } from "./plugin-context";
 import { renamedSlug } from "./plugin-slug";
+import type { PluginRouteMount } from "./routes/route-types";
 
 /** One action override as the admin is given it, on the slug it applies to. */
 export interface PublishedDocumentActionOverride {
   slug: string;
   action: OverridableDocumentAction;
   override: PluginDocumentActionOverride;
+}
+
+/** One collection's action holds read as the admin is given it. */
+export interface PublishedActionHolds {
+  slug: string;
+  path: string;
+  mount?: PluginRouteMount;
 }
 
 /** One panel section as the admin is given it, on the slug it applies to. */
@@ -82,6 +90,38 @@ function sectionsOf(plugin: PluginDefinition): PublishedPanelSection[] {
       component: section.component,
     }))
   );
+}
+
+/** Every action holds read one plugin declares, on the slugs they apply to. */
+function holdsOf(plugin: PluginDefinition): PublishedActionHolds[] {
+  const views = plugin.contributes?.admin?.views ?? {};
+  return Object.entries(views).flatMap(([declared, view]) => {
+    const holds = view.actionHolds;
+    if (holds === undefined) return [];
+    return [
+      {
+        slug: renamedSlug(plugin, declared),
+        path: holds.path,
+        ...(holds.mount === undefined ? {} : { mount: holds.mount }),
+      },
+    ];
+  });
+}
+
+/** Why one action holds read cannot be asked, or `undefined` when it can. */
+function holdsReason(slug: string, holds: unknown): string | undefined {
+  if (holds === undefined) return undefined;
+  if (!isMap(holds)) {
+    return `declares actionHolds on "${slug}" that is not an object naming a route`;
+  }
+  const { path, mount } = holds;
+  if (!filled(path) || !path.startsWith("/")) {
+    return `declares actionHolds on "${slug}" whose path does not start with "/"`;
+  }
+  if (mount !== undefined && mount !== "plugin" && mount !== "root") {
+    return `declares actionHolds on "${slug}" whose mount is neither "plugin" nor "root"`;
+  }
+  return undefined;
 }
 
 /** Whether a value is text with something in it. */
@@ -149,7 +189,9 @@ function isMap(value: unknown): value is Record<string, unknown> {
  */
 function shapeReason(slug: string, view: unknown): string | undefined {
   if (!isMap(view)) return undefined;
-  const { documentActions, panelSections, foldedPanel } = view;
+  const { documentActions, panelSections, foldedPanel, actionHolds } = view;
+  const holds = holdsReason(slug, actionHolds);
+  if (holds !== undefined) return holds;
   // Read by the prebuilt admin page as well as the admin, so anything but a
   // yes or a no is refused here rather than read two ways.
   if (foldedPanel !== undefined && typeof foldedPanel !== "boolean") {
@@ -209,6 +251,7 @@ function assertOwnSurfaces(plugin: PluginDefinition): DeclaredOverride[] {
  * a config edit, and that edit must not be what stops an install starting.
  */
 export function assertDocumentSurfaces(plugins: PluginDefinition[]): void {
+  assertOneHoldsReadEach(plugins);
   const claimed: DeclaredOverride[] = [];
   for (const declared of plugins.flatMap(assertOwnSurfaces)) {
     const earlier = claimed.find(
@@ -228,6 +271,29 @@ export function assertDocumentSurfaces(plugins: PluginDefinition[]): void {
       );
     }
     claimed.push(declared);
+  }
+}
+
+/**
+ * One action holds read per collection: two would answer one action two
+ * ways, and the admin would have to pick one silently.
+ */
+function assertOneHoldsReadEach(plugins: PluginDefinition[]): void {
+  const claimed = new Map<string, string>();
+  for (const plugin of plugins) {
+    // Shapes first, so a malformed one is refused by name, not walked.
+    assertSurfaceShapes(plugin);
+    for (const holds of holdsOf(plugin)) {
+      const earlier = claimed.get(holds.slug);
+      if (earlier !== undefined) {
+        throw surfaceError(
+          plugin.name,
+          `declares actionHolds on "${holds.slug}", which "${earlier}" already declares. One collection's holds are read from one route: drop one of the two`,
+          { collection: holds.slug, other: earlier }
+        );
+      }
+      claimed.set(holds.slug, plugin.name);
+    }
   }
 }
 
@@ -255,9 +321,10 @@ function publishedOverride(override: unknown): PluginDocumentActionOverride {
 export function publishedDocumentSurfaces(plugin: PluginDefinition): {
   documentActions: PublishedDocumentActionOverride[];
   panelSections: PublishedPanelSection[];
+  actionHolds: PublishedActionHolds[];
 } {
   if (plugin.enabled === false) {
-    return { documentActions: [], panelSections: [] };
+    return { documentActions: [], panelSections: [], actionHolds: [] };
   }
   const documentActions = overridesOf(plugin).flatMap(declared =>
     isKnownAction(declared.action)
@@ -270,5 +337,10 @@ export function publishedDocumentSurfaces(plugin: PluginDefinition): {
         ]
       : []
   );
-  return { documentActions, panelSections: sectionsOf(plugin) };
+  return {
+    documentActions,
+    panelSections: sectionsOf(plugin),
+    // A new object for each, holding only what the boot check judged.
+    actionHolds: holdsOf(plugin),
+  };
 }

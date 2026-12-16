@@ -27,6 +27,10 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
   {
     add: ["@nextlyhq/plugin-seo"],
     build: [],
+    codemods: [],
+    // A report over the test's own folder: it changes nothing.
+    "codemods run": ["checked-server-calls"],
+    commands: [],
     "db:sync": [],
     events: [],
     "events abandon": [],
@@ -37,8 +41,19 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "generate:widget": ["first-line-widget"],
     "i18n:convert-zoned-dates": [],
     "i18n:restore": ["--collection", "fl_posts"],
+    info: [],
     init: [],
+    jobs: [],
+    // A run ID as a site's run record makes one; the run is stopped before anything reads it.
+    "jobs cancel": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    "jobs get": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    "jobs list": [],
+    "jobs resume": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    login: ["https://first-line.invalid"],
+    logout: ["https://first-line.invalid"],
     media: [],
+    "media make-thumbnails": [],
+    "media move-uploads": [],
     "media orphans": [],
     "media reindex-usage": [],
     "media remove-sizes": [],
@@ -57,19 +72,33 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "plugins info": ["first-line-plugin"],
     "plugins install": [],
     "plugins list": [],
+    "plugins search": [],
     "plugins uninstall": ["first-line-plugin"],
     prune: [],
     "repair-columns": [],
     "setup-token": [],
+    sites: [],
+    // A site nothing answers at: the run stops at its first line before calling it.
+    "sites add": ["first-line", "https://first-line.invalid"],
+    "sites list": [],
+    "sites remove": ["first-line"],
     telemetry: [],
+    trash: [],
+    "trash empty": [],
+    "trash list": [],
+    "trash restore": ["first-line-id"],
     "telemetry disable": [],
     "telemetry enable": [],
     "telemetry reset": [],
     "telemetry status": [],
     upgrade: [],
+    users: [],
+    "users create": ["--role", "admin"],
+    "users create-admin": [],
     "users:clear-plaintext-passwords": [],
     "users:create-admin": [],
     "webhooks:prune": [],
+    whoami: [],
     "workflow:move-stranded": [
       "--to",
       "draft",
@@ -145,7 +174,8 @@ export function commandPathOf(
 
 /**
  * Why `line`, the first a run of the command `path` names printed, is not the
- * one it declared, or `undefined` when it is: the `Database: …` line, its
+ * one it declared, or `undefined` when it is: the database line (`● local · …`,
+ * `● LIVE database …` or `● no database …`), its
  * start line, or, for a command that prints its own at once, any line but
  * Commander's refusal (the arguments never reached it). A parent that only
  * holds subcommands (`hasAction`) answers with its help.
@@ -166,9 +196,9 @@ export function wrongFirstLine(
   const first = declaredFirstLine(command);
   if (first === undefined) return "declares no first line";
   if (first.kind === "database") {
-    return line.startsWith("Database: ")
+    return /^● (local · |LIVE database |no database )/.test(line)
       ? undefined
-      : `expected the Database line, got: ${line}`;
+      : `expected the database line, got: ${line}`;
   }
   if (first.kind === "start") {
     return line === first.line

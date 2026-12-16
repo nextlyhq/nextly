@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   compositionIssues,
+  type CompositionSetup,
   type BrokenHosts,
   type HostFinder,
   type HostRef,
@@ -216,6 +217,7 @@ function judge(
     localized?: boolean;
     listFields?: ListFieldsReader;
     templates?: TemplateTargets;
+    siteDefinitions?: CompositionSetup["siteDefinitions"];
   } = {}
 ) {
   const { status, limits, composesDocuments, localized, ...callbacks } =
@@ -2713,6 +2715,273 @@ describe("a placement's own values", () => {
         write(readStored, "pages", "home")
       )
     ).toEqual([]);
+  });
+});
+
+describe("a copy's block style on a write", () => {
+  const look = (id: string, blockType?: string) => ({
+    id,
+    slug: id,
+    orderIndex: 0,
+    styles: {},
+    ...(blockType === undefined ? {} : { blockType }),
+  });
+  const classes = [
+    look("text-dark", "acme/text"),
+    look("text-yellow", "acme/text"),
+    look("box-dark", "acme/box"),
+  ];
+  const siteDefinitions = vi.fn(async () => ({
+    classIds: new Set(classes.map(cls => cls.id)),
+    breakpointIds: new Set<string>(),
+    tokenIds: new Set<string>(),
+    classes,
+  }));
+  const chip = component([{ ...node("t"), classes: ["text-dark"] }], {
+    exposed: [
+      {
+        id: "look",
+        label: "Style",
+        nodeId: "t",
+        propPath: "blockStyle",
+        type: "style",
+      },
+    ],
+  });
+  const styled = (value: unknown) =>
+    placing("p", "chip", {
+      props: { componentId: "chip", overrides: { look: value } },
+    });
+
+  it("refuses a new write of a style the block can't wear", async () => {
+    const { readStored } = storeOf({
+      [COMPONENTS]: { chip: { published: chip } },
+    });
+    const issues = await judge(
+      page([styled("text-gone")]),
+      write(readStored, "pages", "home"),
+      { siteDefinitions }
+    );
+    expect(issues).toEqual([
+      expect.objectContaining({
+        code: "PLACEMENT_STYLE_UNKNOWN",
+        message:
+          "Style names a block style this site no longer has. Choose one of the block's styles.",
+      }),
+    ]);
+    expect(
+      codes(
+        await judge(
+          page([styled("box-dark")]),
+          write(readStored, "pages", "home"),
+          { siteDefinitions }
+        )
+      )
+    ).toEqual(["PLACEMENT_STYLE_UNKNOWN"]);
+  });
+
+  it("accepts one of the block's styles, and reads the site's styles only where a component has a style property", async () => {
+    const { readStored } = storeOf({
+      [COMPONENTS]: {
+        chip: { published: chip },
+        plain: { published: component([node("t")]) },
+      },
+    });
+    siteDefinitions.mockClear();
+    expect(
+      await judge(
+        page([placing("q", "plain")]),
+        write(readStored, "pages", "home"),
+        { siteDefinitions }
+      )
+    ).toEqual([]);
+    expect(siteDefinitions).not.toHaveBeenCalled();
+    expect(
+      await judge(
+        page([styled("text-yellow")]),
+        write(readStored, "pages", "home"),
+        { siteDefinitions }
+      )
+    ).toEqual([]);
+  });
+
+  it("keeps a style the stored page already holds, deleted since", async () => {
+    const { readStored } = storeOf({
+      [COMPONENTS]: { chip: { published: chip } },
+      pages: { home: { published: page([styled("text-gone")]) } },
+    });
+    expect(
+      await judge(
+        page([styled("text-gone")]),
+        write(readStored, "pages", "home"),
+        { siteDefinitions }
+      )
+    ).toEqual([]);
+  });
+
+  it("refuses a new style on a block the component locks in Layers", async () => {
+    const lockedChip = component(
+      [{ ...node("t"), classes: ["text-dark"], locked: true }],
+      { exposed: chip.exposed }
+    );
+    const { readStored } = storeOf({
+      [COMPONENTS]: { chip: { published: lockedChip } },
+      pages: { home: { published: page([placing("p", "chip")]) } },
+    });
+    expect(
+      codes(
+        await judge(
+          page([styled("text-yellow")]),
+          write(readStored, "pages", "home"),
+          { siteDefinitions }
+        )
+      )
+    ).toEqual(["layers-lock-changed"]);
+    // Its own style, unchanged, is no change.
+    expect(
+      await judge(
+        page([styled("text-dark")]),
+        write(readStored, "pages", "home"),
+        { siteDefinitions }
+      )
+    ).toEqual([]);
+  });
+
+  it("refuses an outer component's variant that sets a new style on a block a nested one locks", async () => {
+    const lockedChip = component(
+      [{ ...node("t"), classes: ["text-dark"], locked: true }],
+      { exposed: chip.exposed }
+    );
+    // The outer component relays the chip's Style through a setting of its
+    // own, which its Active variant sets.
+    const outer = (variants: Node) =>
+      component([placing("c", "chip")], {
+        exposed: [
+          {
+            id: "relay",
+            label: "Chip style",
+            nodeId: "c",
+            propPath: "overrides.look",
+            type: "text",
+          },
+        ],
+        variants,
+      });
+    const { readStored } = storeOf({
+      [COMPONENTS]: {
+        chip: { published: lockedChip },
+        outer: { published: outer({}) },
+      },
+    });
+    expect(
+      codes(
+        await judge(
+          outer({
+            active: { label: "Active", overrides: { relay: "text-yellow" } },
+          }),
+          write(readStored, COMPONENTS, "outer"),
+          { siteDefinitions }
+        )
+      )
+    ).toContain("layers-lock-changed");
+  });
+
+  it("refuses a new style on a block inside a slot locked to its content", async () => {
+    // Stored with the Style already exposed, and the slot locked since.
+    const sealedChip = component(
+      [
+        {
+          ...node("s", "acme/sealed"),
+          slots: { body: [{ ...node("t"), classes: ["text-dark"] }] },
+        },
+      ],
+      { exposed: chip.exposed }
+    );
+    const { readStored } = storeOf({
+      [COMPONENTS]: { chip: { published: sealedChip } },
+      pages: { home: { published: page([placing("p", "chip")]) } },
+    });
+    expect(
+      codes(
+        await judge(
+          page([styled("text-yellow")]),
+          write(readStored, "pages", "home"),
+          { siteDefinitions }
+        )
+      )
+    ).toEqual(["locked-slot-content-only"]);
+    // Its own style, unchanged, is no change.
+    expect(
+      await judge(
+        page([styled("text-dark")]),
+        write(readStored, "pages", "home"),
+        { siteDefinitions }
+      )
+    ).toEqual([]);
+  });
+
+  it("refuses a component's new variant style on a block inside a slot locked to its content, where a page wears that variant", async () => {
+    // Stored with the Style exposed and a variant wearing the block's own
+    // look, as the slot starts, and the slot locked since: a page wearing
+    // that variant draws the block in whatever style the variant names.
+    const sealedChip = (style: string) =>
+      component(
+        [
+          {
+            ...node("s", "acme/sealed"),
+            slots: { body: [node("t")] },
+          },
+        ],
+        {
+          exposed: chip.exposed,
+          variants: {
+            active: { label: "Active", overrides: { look: style } },
+          },
+        }
+      );
+    const { readStored } = storeOf({
+      [COMPONENTS]: { chip: { published: sealedChip("") } },
+      pages: {
+        home: {
+          published: page([
+            placing("p", "chip", {
+              props: { componentId: "chip", variant: "active" },
+            }),
+          ]),
+        },
+      },
+    });
+    const { hostsOf } = listing([
+      { slug: "pages", id: "home", field: FIELD, localized: false },
+    ]);
+    const saving = (style: string) =>
+      judge(sealedChip(style), write(readStored, COMPONENTS, "chip"), {
+        hostsOf,
+        status: "published",
+        siteDefinitions,
+      });
+    expect(codes(await saving("text-yellow"))).toEqual([
+      "COMPONENT_HOST_BROKEN",
+    ]);
+    // The variant's style kept is no change to the page.
+    expect(await saving("")).toEqual([]);
+  });
+
+  it("refuses a component's new variant style its block can't wear", async () => {
+    const { readStored } = storeOf({});
+    const withVariant = component(chip.nodes, {
+      exposed: chip.exposed,
+      variants: {
+        active: { label: "Active", overrides: { look: "box-dark" } },
+      },
+    });
+    expect(
+      codes(
+        await judge(withVariant, write(readStored, COMPONENTS, "chip"), {
+          siteDefinitions,
+        })
+      )
+    ).toEqual(["PLACEMENT_STYLE_UNKNOWN"]);
   });
 });
 

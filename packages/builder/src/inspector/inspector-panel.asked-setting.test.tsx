@@ -23,8 +23,8 @@ import {
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
 
-import type { SettingAsked } from "../editor-asks";
-import type { EditorState } from "../editor-state";
+import type { SettingAsked } from "../store/editor-asks";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -162,5 +162,105 @@ describe("a setting asked for from a page check", () => {
     fireEvent.mouseDown(tab("Advanced"));
     ask({ id: "a", tab: "content", setting: "alt", seq: 2 });
     expect(tab("Advanced").getAttribute("aria-selected")).toBe("true");
+  });
+});
+
+describe("an item of a setting's list asked for", () => {
+  /** A Menu with two links, its panel open on it. */
+  async function mountMenu() {
+    const { menu } = await import("@nextlyhq/blocks-react/blocks");
+    registerBlocks([menu] as never, { source: "asked-setting-test" });
+    const document = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: "m",
+          type: "core/menu",
+          version: 1,
+          props: {
+            links: [
+              { id: "one", label: "One", href: "/one" },
+              { id: "two", label: "Two", href: "/two" },
+            ],
+          },
+        } as BlockNode,
+      ],
+    } as BlockDocument;
+    const editor = {
+      document,
+      selectedId: "m",
+      selection: { ids: ["m"], primary: "m" },
+      applyAll: vi.fn(() => document),
+      select: vi.fn(),
+      apply: vi.fn(() => document),
+      undo: vi.fn(),
+      redo: vi.fn(),
+      canUndo: false,
+      canRedo: false,
+      undoDepth: 0,
+      composed: () => undefined,
+    } as unknown as EditorState;
+    const view = render(<InspectorPanel editor={editor} />);
+    const ask = (asked: SettingAsked) =>
+      view.rerender(
+        <InspectorPanel editor={{ ...editor, settingAsked: asked }} />
+      );
+    return { ask };
+  }
+
+  it("opens that item and puts the cursor in it", async () => {
+    const { ask } = await mountMenu();
+    expect(screen.queryByLabelText("Label")).toBeNull();
+    ask({ id: "m", tab: "content", setting: "links", item: "two", seq: 1 });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByLabelText("Label"))
+    );
+    expect(screen.getByLabelText("Label").closest("[data-setting-item]")).toBe(
+      document.querySelector('[data-setting-item="two"]')
+    );
+  });
+
+  it("without an item, reaches the setting's own first field as ever, opening nothing", async () => {
+    const { ask } = await mountMenu();
+    ask({ id: "m", tab: "content", setting: "links", seq: 1 });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Move One" })
+      )
+    );
+    expect(screen.queryByLabelText("Label")).toBeNull();
+  });
+
+  it("opens that item where focus is asked to stay, as a click on the canvas asks, its row saying so", async () => {
+    const { ask } = await mountMenu();
+    // Focus is elsewhere (the canvas), and stays there.
+    const canvas = document.createElement("button");
+    document.body.append(canvas);
+    canvas.focus();
+    const scrolled = vi.spyOn(window.Element.prototype, "scrollIntoView");
+    ask({
+      id: "m",
+      tab: "content",
+      setting: "links",
+      item: "two",
+      focus: false,
+      seq: 1,
+    });
+    const label = await screen.findByLabelText("Label");
+    expect(label.closest("[data-setting-item]")).toBe(
+      document.querySelector('[data-setting-item="two"]')
+    );
+    // The row's title says it is open, to a screen reader as to sight.
+    expect(
+      screen
+        .getByRole("button", { name: /^Two/, expanded: true })
+        .getAttribute("aria-expanded")
+    ).toBe("true");
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(document.activeElement).toBe(canvas);
+    scrolled.mockRestore();
+    canvas.remove();
   });
 });

@@ -35,7 +35,7 @@ import type {
   FormSource,
   PickedFormState,
 } from "../inspector/content/content-services";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
 import { FormStates } from "./form-states";

@@ -1,0 +1,80 @@
+---
+title: The .nextly archive format
+description: One portable file for a site's data, that opens on PostgreSQL, MySQL and SQLite alike, with its JSON Schemas.
+---
+
+<Callout type="info">
+  The archive format is `@experimental` until exporting and importing a site are
+  finished. Its version starts at 1, and every later version ships with the step
+  that brings an older file up to it, so a file a release wrote, a later release
+  can open.
+</Callout>
+
+A `.nextly` file holds a site's data: its content in every language, its media, the settings that
+move with content, and each plugin's own data. Nextly writes it through the site's own services,
+never by copying database rows, so a file made on SQLite opens on PostgreSQL or MySQL. The same
+file is a seed, an export of chosen items and, later, the format of ready-made sites.
+
+## The layout
+
+A `.nextly` file is a tar stream. Its first entry is `manifest.json`, so a reader learns what the
+file holds before it reads anything else.
+
+```text
+manifest.json                       what the file holds, and the SHA-256 of every part
+schema/schema.json                  the collections, Singles and field groups it came from
+settings/content.json               settings that move with content
+settings/site.json                  settings of the site alone (a backup only)
+content/<collection>/<n>.ndjson     one entry per line, with every language
+singles/<slug>.json                 one Single
+versions/collections/<slug>/<n>.ndjson  one version per line, when history was asked for
+versions/singles/<slug>/<n>.ndjson       the same, for a Single
+media/folders.ndjson                one media folder per line
+media/index.ndjson                  one media record per line
+plugins/<plugin>/<table>/<n>.ndjson one row per line, through the plugin's archive hook
+media/files/<sha256>                each media file once, named by the SHA-256 of its bytes
+```
+
+- **Parts are checked.** The manifest lists every part once, with the SHA-256 and length of its
+  bytes. A reader refuses a part that does not match, an entry the manifest does not list, and
+  anything that is not a plain file.
+- **Content is one entry per line.** Each line holds the entry's id, status, dates, author, the
+  values its languages share, and each language's own values and status. A pending change not
+  yet published travels with its entry. A part holds at most 1,000 entries or 8 MB.
+- **Media is stored once.** Two records of one file name the same SHA-256, and the file is in the
+  archive once. Nextly hashes the bytes it writes, so a stale fingerprint on a record never names
+  a file. The files are exactly those the records name: a reader refuses a file no record names
+  and a record whose file is missing. Files can be left out and their records kept. Columns a
+  plugin adds to media records are not in the file yet.
+- **Settings carry a mark.** `content` settings, such as the site's name and languages, move with
+  content. `site` settings, such as the site's address, describe the site itself and never move to
+  another one.
+- **Never a secret.** A value leaves only when its label lets it: passwords, keys, tokens, webhook
+  addresses and sealed settings stay home, and so does a plugin column its plugin did not label.
+
+## Profiles
+
+The manifest's `profile` says what kind of file it is.
+
+| Profile  | What it is for                 | Encrypted                                                                             |
+| -------- | ------------------------------ | ------------------------------------------------------------------------------------- |
+| `export` | Moving content to another site | Never, and it never holds a credential or a secret                                    |
+| `backup` | Restoring the same site        | Always: every part but the manifest, which names the key's fingerprint, never the key |
+
+## JSON Schemas
+
+Each part's shape is published as JSON Schema (draft 2020-12). They are made from the schemas
+Nextly checks every file against when it writes and reads one, so they always describe the
+format this release writes.
+
+| Schema                                                                                                                       | Describes                                                                                    |
+| ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [`manifest.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/manifest.schema.json)         | `manifest.json`                                                                              |
+| [`schema.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/schema.schema.json)             | `schema/schema.json`                                                                         |
+| [`entry.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/entry.schema.json)               | one line of `content/<collection>/<n>.ndjson`                                                |
+| [`single.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/single.schema.json)             | `singles/<slug>.json`                                                                        |
+| [`version.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/version.schema.json)           | one line of `versions/collections/<slug>/<n>.ndjson` or `versions/singles/<slug>/<n>.ndjson` |
+| [`media-folder.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/media-folder.schema.json) | one line of `media/folders.ndjson`                                                           |
+| [`media-record.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/media-record.schema.json) | one line of `media/index.ndjson`                                                             |
+| [`settings.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/settings.schema.json)         | `settings/content.json` and `settings/site.json`                                             |
+| [`plugin-row.schema.json`](https://github.com/nextlyhq/nextly/blob/main/docs/data/archive-format/plugin-row.schema.json)     | one line of `plugins/<plugin>/<table>/<n>.ndjson`                                            |

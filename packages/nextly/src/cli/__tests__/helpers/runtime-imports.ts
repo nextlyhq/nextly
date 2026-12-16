@@ -24,8 +24,15 @@ export interface RuntimeImports {
   packages: Map<string, string[]>;
 }
 
-/** What importing `entry`, a path under `src`, loads. */
-export async function runtimeImportsOf(entry: string): Promise<RuntimeImports> {
+/**
+ * What importing `entry`, a path under `src`, loads. With `followDynamic`,
+ * an `import()` counts too, as a bundler that traces it into the same output
+ * counts it: what an app's build must be able to place.
+ */
+export async function runtimeImportsOf(
+  entry: string,
+  { followDynamic = false }: { followDynamic?: boolean } = {}
+): Promise<RuntimeImports> {
   const { metafile } = await build({
     absWorkingDir: SOURCE,
     entryPoints: [resolve(SOURCE, entry)],
@@ -39,7 +46,11 @@ export async function runtimeImportsOf(entry: string): Promise<RuntimeImports> {
     packages: "external",
     outdir: resolve(SOURCE, "unwritten"),
   });
-  return walk(metafile, inputName(relative(SOURCE, resolve(SOURCE, entry))));
+  return walk(
+    metafile,
+    inputName(relative(SOURCE, resolve(SOURCE, entry))),
+    followDynamic
+  );
 }
 
 /**
@@ -50,15 +61,22 @@ export function inputName(path: string, separator: string = sep): string {
   return path.split(separator).join("/");
 }
 
-/** The modules and packages `entry` reaches in `metafile` through static imports. */
-function walk(metafile: Metafile, entry: string): RuntimeImports {
+/**
+ * The modules and packages `entry` reaches in `metafile` through static
+ * imports, and through dynamic ones too where `followDynamic` says so.
+ */
+function walk(
+  metafile: Metafile,
+  entry: string,
+  followDynamic: boolean
+): RuntimeImports {
   const packages = new Map<string, string[]>();
   const reachedBy = new Map<string, string[]>([[entry, [entry]]]);
   const queue = [entry];
   for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
     const chain = reachedBy.get(file) ?? [];
     for (const { path, kind, external } of metafile.inputs[file].imports) {
-      if (kind === "dynamic-import") continue;
+      if (kind === "dynamic-import" && !followDynamic) continue;
       if (external) {
         if (!isBuiltin(path) && !packages.has(path)) packages.set(path, chain);
       } else if (!reachedBy.has(path)) {

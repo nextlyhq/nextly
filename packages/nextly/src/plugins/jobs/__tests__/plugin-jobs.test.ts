@@ -50,7 +50,14 @@ const hostOf = (run: (slug: string, ms: number) => Promise<RunJobsResult>) => {
   return { registry: () => jobs, run };
 };
 
-const ran = { claimed: 1, done: 1, failed: 0, retried: 0, unrecorded: 0 };
+const ran = {
+  claimed: 1,
+  done: 1,
+  failed: 0,
+  retried: 0,
+  cancelled: 0,
+  unrecorded: 0,
+};
 
 describe("running a plugin's own sweep now", () => {
   it("runs a sweep the plugin contributes, bounded, and says it ran", async () => {

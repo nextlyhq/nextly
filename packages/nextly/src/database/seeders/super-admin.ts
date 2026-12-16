@@ -15,6 +15,34 @@ type AdapterWithDrizzle = {
   dialect: string;
 };
 
+/** What every call of {@link seedSuperAdmin} names. */
+interface SeedSuperAdminCommon {
+  email: string;
+  name?: string;
+  silent?: boolean;
+}
+
+/**
+ * The seeder's options: with the Super Admin role given by the seeder itself
+ * (the default), a password is required, since the seeder may create the
+ * account; with `assignRole: false`, as setup and `nextly users create` call it
+ * once the account exists and already holds the role, only the role's
+ * permissions are ensured, and the account may have no password yet, as one
+ * made to set its own from a one-time sign-in link has none.
+ */
+type SeedSuperAdminOptions =
+  | (SeedSuperAdminCommon & {
+      password: string;
+      /**
+       * Whether the seeder gives the account the Super Admin role itself. True
+       * by default. False for setup, whose account already holds it through the
+       * first-administrator grant its creation made, and which only needs the
+       * role's permissions ensured here.
+       */
+      assignRole?: true;
+    })
+  | (SeedSuperAdminCommon & { password?: string | null; assignRole: false });
+
 // Seed a super admin user with a role that has all permissions.
 // No fallback credentials are shipped: the caller MUST supply an email and
 // password. Every real caller already does (the /admin/setup wizard via
@@ -27,19 +55,7 @@ export async function seedSuperAdmin(
   // form) is handled at runtime with a proper VALIDATION_ERROR rather than a raw
   // TypeError. `email`/`password` stay required inside the object, so any caller
   // that does pass options is still compile-time forced to supply both.
-  options?: {
-    email: string;
-    password: string;
-    name?: string;
-    silent?: boolean;
-    /**
-     * Whether the seeder gives the account the Super Admin role itself. True
-     * by default. False for setup, whose account already holds it through the
-     * first-administrator grant its creation made, and which only needs the
-     * role's permissions ensured here.
-     */
-    assignRole?: boolean;
-  }
+  options?: SeedSuperAdminOptions
 ): Promise<SeederResult> {
   // `name` keeps a harmless display default; credentials never do.
   // `options || {}` guards the runtime case where a JS caller omits the
@@ -55,8 +71,10 @@ export async function seedSuperAdmin(
   } = options || {};
 
   // Fail closed: require real credentials rather than falling back to a
-  // hardcoded default that would be a security hole if it ever shipped.
-  if (!email || !password) {
+  // hardcoded default that would be a security hole if it ever shipped. A
+  // password only where the seeder may create the account: an account the
+  // caller already made, and gave the role, is never created here.
+  if (!email || (assignRole && !password)) {
     throw new NextlyError({
       code: "VALIDATION_ERROR",
       statusCode: 400,
@@ -108,6 +126,17 @@ export async function seedSuperAdmin(
       log(`  User already exists: ${email}`);
       userId = String(existingUser.id);
       skipped++;
+    } else if (!password) {
+      // Without a password the caller said the account exists already; a
+      // missing one is not made here without the credential it would need.
+      // The code's own status, from its one mapping.
+      throw new NextlyError({
+        code: "VALIDATION_ERROR",
+        publicMessage: "Cannot create the super admin account.",
+        logMessage:
+          "seedSuperAdmin() was given no password for an account that does " +
+          "not exist. Create the account first, or pass a password.",
+      });
     } else {
       // Create super admin user using createLocalUser.
       // PR 4 (unified-error-system): createLocalUser returns the
@@ -188,16 +217,22 @@ export async function seedSuperAdmin(
     if (roleAlreadyExists) {
       log("\n Ensuring Super Admin role has all permissions...");
       let assignedCount = 0;
+      // Only the grants the role did not hold yet are created: a seed run
+      // again over a role holding them all creates nothing.
+      let addedCount = 0;
 
       for (const permission of allPermissions) {
         try {
-          // addPermissionToRole returns void, so just call it
-          await rolePermissionService.addPermissionToRole(roleId, {
-            action: permission.action,
-            resource: permission.resource,
-            name: permission.name,
-          });
+          const added = await rolePermissionService.addPermissionToRole(
+            roleId,
+            {
+              action: permission.action,
+              resource: permission.resource,
+              name: permission.name,
+            }
+          );
           assignedCount++;
+          if (added) addedCount++;
         } catch (error) {
           // Permission might already be assigned, which is fine
           const errorMsg =
@@ -211,7 +246,7 @@ export async function seedSuperAdmin(
       }
 
       log(`Ensured ${assignedCount} permissions are assigned`);
-      created += assignedCount;
+      created += addedCount;
     }
 
     // Step 5: Assign Super Admin role to user, unless the caller leaves that

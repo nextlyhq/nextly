@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   planFullWidth,
-  planHeight,
+  planFullScreen,
   FULL_SCREEN,
   SIZES,
 } from "../styles/block-shortcuts";
@@ -13,7 +13,7 @@ import {
   BUILT_IN_WRITES,
   declarationsText,
   FULL_WIDTH_WRITES,
-  heightShortcutWrites,
+  fullScreenWrites,
   hideOnWrites,
   controlWrites,
   propWrites,
@@ -148,11 +148,8 @@ describe("what a control writes", () => {
 });
 
 describe("what the block shortcuts write", () => {
-  it("says the Height choices as the shortcut writes them", () => {
-    expect(heightShortcutWrites(FULL_SCREEN)).toEqual({
-      auto: "min-height: auto",
-      screen: "min-height: 100svh",
-    });
+  it("says what Full screen writes, as it writes it", () => {
+    expect(fullScreenWrites(FULL_SCREEN)).toBe("min-height: 100svh");
     // The control: the shortcut itself writes that value.
     const node = {
       id: "s",
@@ -162,7 +159,7 @@ describe("what the block shortcuts write", () => {
     } as never;
     expect(
       JSON.stringify(
-        planHeight(node, "screen", { state: "base", breakpoint: "base" })
+        planFullScreen(node, true, { state: "base", breakpoint: "base" })
       )
     ).toContain(`"minHeight":"${FULL_SCREEN}"`);
   });

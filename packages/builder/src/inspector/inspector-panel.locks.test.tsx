@@ -38,7 +38,7 @@ import {
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -176,7 +176,7 @@ describe("a block inside a contentOnly area", () => {
     expect(
       document.querySelector('[data-lock="contentOnly"]')?.textContent
     ).toMatch(
-      /This area of Frame is locked to its content\..*can't be unlocked here/
+      /This part of Frame is locked to its content\..*can't be unlocked here/
     );
     // Content: the content prop is writable, the design prop is not.
     expect(disabled("Body")).toBe(false);
@@ -194,9 +194,11 @@ describe("a block inside a contentOnly area", () => {
     const padding = document.querySelector(
       '[data-property="padding"]'
     ) as HTMLElement;
-    expect(
-      (padding.querySelector("input") as HTMLInputElement).matches(":disabled")
-    ).toBe(true);
+    // Padding's rows: each picker held.
+    const pickers = padding.querySelectorAll('[role="combobox"]');
+    expect(pickers.length).toBeGreaterThan(0);
+    for (const picker of pickers)
+      expect(picker.matches(":disabled")).toBe(true);
   });
 
   it("holds Lock, with the reason: the area pins the block's own lock", () => {
@@ -204,7 +206,7 @@ describe("a block inside a contentOnly area", () => {
     openMenu();
     const lock = screen.getByRole("menuitem", { name: /^Lock/ });
     expect(lock.getAttribute("aria-disabled")).toBe("true");
-    expect(lock.textContent).toContain("The area it sits in fixes this.");
+    expect(lock.textContent).toContain("The part it sits in fixes this.");
     // The positive control: Rename is offered and not held.
     expect(
       screen
@@ -313,7 +315,7 @@ describe("several blocks, some inside a contentOnly area", () => {
     // the save refusing the held one would change none of the others.
     const editor = selected(["free"]);
     expect(document.querySelector('[data-lock="held"]')?.textContent).toBe(
-      "1 of them sits in an area that fixes its lock, so it can't be locked or unlocked here."
+      "1 of them sits in a part that fixes its lock, so it can't be locked or unlocked here."
     );
     openSelectionMenu(2);
     fireEvent.click(screen.getByRole("menuitem", { name: "Lock the others" }));
@@ -341,9 +343,9 @@ describe("several blocks, some inside a contentOnly area", () => {
     openSelectionMenu(2);
     const item = screen.getByRole("menuitem", { name: /^Lock all/ });
     expect(item.getAttribute("aria-disabled")).toBe("true");
-    expect(item.textContent).toContain("The area each sits in fixes this.");
+    expect(item.textContent).toContain("The part each sits in fixes this.");
     expect(document.querySelector('[data-lock="held"]')?.textContent).toMatch(
-      /^Each sits in an area/
+      /^Each sits in a part/
     );
   });
 });

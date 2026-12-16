@@ -45,7 +45,9 @@ describe("DATABASE_CONFIGS", () => {
 describe("DATABASE_LABELS", () => {
   it("should have labels for all database types", () => {
     expect(DATABASE_LABELS.sqlite.label).toBe("SQLite");
-    expect(DATABASE_LABELS.sqlite.hint).toContain("trying out Nextly");
+    expect(DATABASE_LABELS.sqlite.hint).toBe(
+      "great on your own machine and on a single server; on Vercel, choose PostgreSQL"
+    );
     expect(DATABASE_LABELS.postgresql.label).toBe("PostgreSQL");
     expect(DATABASE_LABELS.postgresql.hint).toContain("production");
     expect(DATABASE_LABELS.mysql.label).toBe("MySQL");

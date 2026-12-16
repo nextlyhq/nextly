@@ -30,6 +30,15 @@ same scaffold and quality bar.
 
 That's it — there's no marketplace submission or approval gate in v1. Trust is npm trust.
 
+### Tell people in their Inbox
+
+A plugin can add its own kinds of Inbox notice: a For-you item for the people it names, or an
+alert for everyone who holds a permission. Declare each with `defineNoticeKind` from
+`@nextlyhq/plugin-sdk`, list them in `contributes.notices`, and record them from your server code
+with `ctx.notices.record`. A kind says what it is for, who may receive it and how it reaches them
+by default; it is never an advert and never critical. See
+[A plugin's own kinds](/docs/notices#a-plugins-own-kinds) for the rules and a worked example.
+
 ## Get your plugin listed
 
 The [plugins index](/docs/plugins) carries a curated list of community plugins. To add

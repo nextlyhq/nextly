@@ -44,7 +44,11 @@ export const requireFeaturedAlt: HookHandler = async ({ data, req }) => {
   // below, so only a read that truly failed reaches the catch.
   let media;
   try {
-    media = await nextly.media.findByID({ id: mediaId, disableErrors: true });
+    media = await nextly.media.findByID({
+      overrideAccess: true,
+      id: mediaId,
+      disableErrors: true,
+    });
   } catch (error) {
     console.error(
       `[blog] requireFeaturedAlt: could not read media ${mediaId} to check its alt text.`,

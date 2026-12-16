@@ -1,11 +1,13 @@
 /**
- * A fresh site's starter header and footer: the default set the boot seeded,
- * tagged as the starter on the canvas, and drawn around a published page at
- * a phone's width and a laptop's.
+ * A fresh site's starter header and footer: the site's default header and
+ * footer the boot seeded, tagged as the starter on the canvas, and drawn
+ * around a published page at a phone's width and a laptop's.
  *
- * The browser tests start on a fresh database, so the site default is the
- * boot's own seed. Specs that change the default hold the same lock and put
- * the previous default back, and none edits the starter.
+ * The browser tests start on a fresh database, so the site's defaults are the
+ * boot's own seed; the run's setup spends the first fill and puts the
+ * starter back, so no spec's seeded header takes its place. Specs that change
+ * the defaults hold the same lock and put the previous ones back, and none
+ * edits the starter.
  *
  * Black box like the rest of `e2e/`: no product code is imported.
  *
@@ -16,6 +18,7 @@ import { expect, type Page } from "@playwright/test";
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import { readSiteParts } from "./support/site-parts";
 import { test } from "./support/test";
 
 test.describe.configure({ mode: "serial", lock: [LOCK.siteDefaultLayout] });
@@ -27,13 +30,10 @@ const TITLE = `Starter check ${STAMP}`;
 const SLUG = `starter-check-${STAMP}`;
 
 interface Choices {
-  items: {
-    id: string;
-    title: string;
-    regions: { area: string; componentId: string }[];
-  }[];
+  items: unknown[];
   meta: {
     defaultLayout: string | null;
+    siteParts?: { defaultHeader: string | null; defaultFooter: string | null };
     regionComponents: Record<string, { untouchedStarter?: string }>;
   };
 }
@@ -46,7 +46,7 @@ async function choices(page: Page): Promise<Choices> {
   return (await answer.json()) as Choices;
 }
 
-/** A published page naming no set, so it is drawn inside the default. */
+/** A published page naming no header or footer, so it draws the site's. */
 async function seedPage(page: Page): Promise<string> {
   if (pageId !== undefined) return pageId;
   await gotoAdmin(page, "/");
@@ -77,23 +77,23 @@ async function seedPage(page: Page): Promise<string> {
   return pageId;
 }
 
-test("the site default on a fresh site is Main, holding the untouched starter", async ({
+test("the site default header and footer on a fresh site are the untouched starter header and starter footer", async ({
   page,
 }) => {
   await seedPage(page);
+  const parts = await readSiteParts(page.request);
+  expect(parts.header?.kind, "the site's default header").toBe("component");
+  expect(parts.footer?.kind, "the site's default footer").toBe("component");
+  const header = parts.header?.kind === "component" ? parts.header.id : "";
+  const footer = parts.footer?.kind === "component" ? parts.footer.id : "";
   const { items, meta } = await choices(page);
-  const main = items.find(item => item.id === meta.defaultLayout);
-  expect(main?.title).toBe("Main");
-  const byArea = Object.fromEntries(
-    (main?.regions ?? []).map(r => [r.area, r.componentId])
-  );
-  expect(Object.keys(byArea).sort()).toEqual(["footer", "header"]);
-  expect(meta.regionComponents[byArea.header ?? ""]?.untouchedStarter).toBe(
-    "header"
-  );
-  expect(meta.regionComponents[byArea.footer ?? ""]?.untouchedStarter).toBe(
-    "footer"
-  );
+  // No header & footer set is listed or the default: the site's own parts are.
+  expect(items).toEqual([]);
+  expect(meta.defaultLayout).toBeNull();
+  expect(meta.siteParts?.defaultHeader).toBe(header);
+  expect(meta.siteParts?.defaultFooter).toBe(footer);
+  expect(meta.regionComponents[header]?.untouchedStarter).toBe("header");
+  expect(meta.regionComponents[footer]?.untouchedStarter).toBe("footer");
 });
 
 test("tags the starter on the canvas, in the builder only", async ({
@@ -115,10 +115,10 @@ test("tags the starter on the canvas, in the builder only", async ({
   );
 
   await expect(header).toHaveAccessibleName(
-    "Starter header, from the Main header & footer"
+    "Starter header, from the site default"
   );
   await expect(footer).toHaveAccessibleName(
-    "Starter footer, from the Main header & footer"
+    "Starter footer, from the site default"
   );
   // The starter's tag, shown inside it while the pointer is on it.
   await header.hover();
@@ -141,7 +141,7 @@ test("tags the starter on the canvas, in the builder only", async ({
 });
 
 for (const width of [375, 1280]) {
-  test(`draws the starter around a published page at ${width}px, its links wrapping on a phone`, async ({
+  test(`draws the starter around a published page at ${width}px: the name and Contact us, and no menu while the site had no pages`, async ({
     page,
   }) => {
     await seedPage(page);
@@ -151,20 +151,22 @@ for (const width of [375, 1280]) {
     await expect(
       header.getByRole("link", { name: "Contact us" })
     ).toHaveAttribute("href", "/contact");
-    // The site's name, then its pages (the oldest five), then Contact us.
+    // The boot seeded the starter before the site had a page, so its Menu
+    // holds no links and draws nothing: the site's name, then Contact us.
     const links = header.getByRole("link");
-    expect(await links.count()).toBeGreaterThanOrEqual(3);
+    await expect(links).toHaveCount(2);
+    await expect(header.getByRole("navigation")).toHaveCount(0);
     // Nothing runs off the side of the screen.
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
     );
     expect(overflow).toBeLessThanOrEqual(0);
     const nameBox = await links.nth(0).boundingBox();
-    const firstPage = links.nth(1);
-    const pageBox = await firstPage.boundingBox();
-    expect(nameBox !== null && pageBox !== null).toBe(true);
-    // The rows the name and the links sit in wrap onto more lines.
-    const wraps = await firstPage.evaluate(link => {
+    const contact = links.nth(1);
+    const contactBox = await contact.boundingBox();
+    expect(nameBox !== null && contactBox !== null).toBe(true);
+    // The rows the name and Contact us sit in wrap onto more lines.
+    const wraps = await contact.evaluate(link => {
       const rows: string[] = [];
       for (let at = link.parentElement; at !== null; at = at.parentElement) {
         if (at.tagName === "HEADER") break;
@@ -175,9 +177,9 @@ for (const width of [375, 1280]) {
     });
     expect(wraps.length).toBeGreaterThan(0);
     expect(wraps.every(value => value === "wrap")).toBe(true);
-    if (width === 1280 && nameBox !== null && pageBox !== null) {
-      // On a laptop the links sit beside the name.
-      expect(Math.abs(pageBox.y - nameBox.y)).toBeLessThan(nameBox.height);
+    if (width === 1280 && nameBox !== null && contactBox !== null) {
+      // On a laptop Contact us sits beside the name.
+      expect(Math.abs(contactBox.y - nameBox.y)).toBeLessThan(nameBox.height);
     }
     await page.screenshot({
       path: test.info().outputPath(`starter-${width}-light.png`),

@@ -2,7 +2,7 @@
  * One address rule on every road, against a real database.
  *
  * For each kind (collection, Single, field group) and each road that creates one (a Builder save,
- * the field-group Direct API, configuration at start), on a fresh project: `team-updates` is
+ * configuration at start), on a fresh project: `team-updates` is
  * created, an entry of it is written and read, and its table carries the snake_case name with the
  * kind's prefix. Then `team_updates`, which has the same snake_case form, and the addresses the
  * rule refuses for other reasons, are refused on the same road, with the tables and the registry
@@ -11,9 +11,6 @@
  * The upgrade case: a database holding a Builder collection made under `admin` before the rule,
  * and a code-first collection under `cascade` (a SQL word configuration accepted before the rule),
  * starts, and both keep being read, written and edited.
- *
- * The Direct API creates field groups only: nothing in it creates a collection or a Single, so
- * that road is exercised for field groups alone.
  *
  * Each case owns its database, so a boot that is refused can be inspected afterwards: a throwaway
  * database on PostgreSQL and MySQL, one in-memory SQLite connection otherwise.
@@ -50,7 +47,7 @@ import {
 } from "../../plugins/test-nextly";
 import { DynamicCollectionRegistryService } from "../../domains/dynamic-collections/services/dynamic-collection-registry-service";
 import { DynamicCollectionSchemaService } from "../../domains/dynamic-collections/services/dynamic-collection-schema-service";
-import { STORAGE_FORMAT } from "../../schemas/storage-format";
+import { MIGRATION_TARGET } from "../../domains/field-groups/migration/target";
 import type { ServiceContainer } from "../../services";
 import { judgeAddress } from "../address-rule";
 import { consoleLogger } from "../types";
@@ -135,7 +132,7 @@ const REFUSED = ["admin", "select", "accounts", "a".repeat(51), "posts-"];
 const REGISTRY = {
   collection: "dynamic_collections",
   single: "dynamic_singles",
-  fieldGroup: STORAGE_FORMAT.registryTable,
+  fieldGroup: MIGRATION_TARGET.registryTable,
 } as const;
 
 /** Where the app under test keeps its files: the Builder writes its migrations below it. */
@@ -163,7 +160,7 @@ async function stateOf(
     `SELECT slug FROM ${REGISTRY[kind]}`
   );
   const tables = await Promise.all(
-    ["dc_team_updates", "single_team_updates", "comp_team_updates"].map(t =>
+    ["dc_team_updates", "single_team_updates", "fg_team_updates"].map(t =>
       adapter.tableExists(t)
     )
   );
@@ -541,14 +538,6 @@ for (const dialect of getConfiguredTestDialects()) {
               }
             )
           ),
-        "the Direct API": (slug: string) =>
-          inDevelopment(() =>
-            (current as TestNextly).nextly.fieldGroups.create({
-              slug,
-              label: "Team updates",
-              fields: BODY as never,
-            })
-          ),
       };
 
       for (const [road, create] of Object.entries(roads)) {
@@ -556,7 +545,7 @@ for (const dialect of getConfiguredTestDialects()) {
           const t = await boot();
           await create("team-updates");
 
-          expect(await t.adapter.tableExists("comp_team_updates")).toBe(true);
+          expect(await t.adapter.tableExists("fg_team_updates")).toBe(true);
           expect(await writeAndRead(t)).toBe("hello");
 
           const before = await stateOf(t.adapter as never, "fieldGroup");
@@ -581,7 +570,7 @@ for (const dialect of getConfiguredTestDialects()) {
         });
         const t = await boot({ fieldGroups: [teamUpdates] });
 
-        expect(await t.adapter.tableExists("comp_team_updates")).toBe(true);
+        expect(await t.adapter.tableExists("fg_team_updates")).toBe(true);
         expect(await writeAndRead(t)).toBe("hello");
 
         const before = await stateOf(database.adapter, "fieldGroup");

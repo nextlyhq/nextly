@@ -24,7 +24,8 @@ import {
 
 import { block, clickBlock, selection } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { storedPageNodes } from "./support/stored-page";
+import { openPanelSection } from "./support/builder-chrome";
+import { storedPageNodes, storedWords } from "./support/stored-page";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -97,6 +98,7 @@ async function select(page: Page, id: string): Promise<void> {
 /** Type `words` at the end of the Form's first field's label, staying in it. */
 async function typeInLabel(page: Page, words: string): Promise<Locator> {
   await select(page, FORM);
+  await openPanelSection(page, "Content", "Fields");
   await inspector(page)
     .getByRole("list", { name: "Fields" })
     .getByRole("button", { name: /^Name/ })
@@ -145,7 +147,10 @@ function wordsOf(nodes: readonly Record<string, unknown>[]): {
       unknown
     >;
   const fields = props(FORM).fields as { label?: unknown }[] | undefined;
-  return { heading: props(HEADING).text, label: fields?.[0]?.label };
+  return {
+    heading: storedWords(props(HEADING).text),
+    label: fields?.[0]?.label,
+  };
 }
 
 /** What the page holds as saved, its working draft laid over it. */

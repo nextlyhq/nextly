@@ -29,15 +29,11 @@ import { refuseFieldGroupFieldsChangedInHost } from "../domains/field-groups/fie
 import { withSchemaChangeExcluded } from "../domains/schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../domains/schema/services/schema-hash";
 import {
-  coerceBuilderMaxPerDoc,
-  resolveBuilderVersions,
-} from "../domains/versions/builder-versions";
-import {
   draftSplitResponseFields,
   schemaDraftSplit,
 } from "../domains/versions/draft-split-eligibility";
 import { resolveBuilderWebhooks } from "../domains/webhooks/builder-webhooks";
-import { shownWorkflowSummary } from "../domains/workflows/stage-presentation";
+import { schemaReadWorkflow } from "../domains/workflows/stage-presentation";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import { getNextlyLogger } from "../observability/logger";
@@ -46,7 +42,7 @@ import {
   type CollectionWithAdmin,
 } from "../plugins/admin-views";
 import { resolveBuilderRevalidate } from "../revalidation/builder-revalidate";
-import { getHandlerConfig } from "../route-handler/auth-handler";
+import { getHandlerConfig } from "../route-handler/handler-config";
 import type { CollectionRegistryService } from "../services/collections/collection-registry-service";
 import type { FieldGroupRegistryService } from "../services/field-groups/field-group-registry-service";
 import { requireBuilderEnabled } from "../shared/builder-access";
@@ -157,11 +153,12 @@ export const GET = withErrorHandler(
       ...(collectionWithViews as unknown as typeof collection),
       fields: enrichedFields,
       ...draftSplitResponseFields(draftSplit),
-      // The workflow that holds its publishing, as the dispatcher's read names it.
-      workflow: await shownWorkflowSummary(
+      // The workflow that holds its publishing, and the one its definition file names that this
+      // start could not use, as every schema read says them (`schemaReadWorkflow`).
+      ...(await schemaReadWorkflow(
         "collection",
         (collection as { slug?: string }).slug ?? ""
-      ),
+      )),
     } as unknown as typeof collection);
   }
 );
@@ -261,32 +258,9 @@ export const PATCH = withErrorHandler(
       updateData.localized = body.localized === true;
     }
 
-    // Version history toggle, normalized to the resolved config the column
-    // holds; off writes null. `status` is deliberately not passed to the
-    // resolver — it aliases to a versioned config for back-compat, which would
-    // stop the toggle from turning versioning off on a Draft/Published
-    // collection.
-    // Retention without the on/off switch is ambiguous — the resolver needs to
-    // know whether history is enabled — so a retention-only patch is rejected
-    // rather than silently ignored. The switch and its retention always travel
-    // together from the Builder.
-    if (body.versionsMaxPerDoc !== undefined && body.versions === undefined) {
-      throw NextlyError.validation({
-        errors: [
-          {
-            path: "versionsMaxPerDoc",
-            code: "MISSING_DEPENDENCY",
-            message: "versionsMaxPerDoc requires versions to be set.",
-          },
-        ],
-      });
-    }
-    if (body.versions !== undefined) {
-      updateData.versions = resolveBuilderVersions(
-        body.versions === true,
-        coerceBuilderMaxPerDoc(body.versionsMaxPerDoc)
-      );
-    }
+    // Version history: the switch and its retention are stored as the Builder's own update stores
+    // them, over the stored setting, once that is read under the lock below
+    // (`settleSchemaRouteSave`, which refuses a retention sent without the switch).
 
     // Cache-revalidation toggle, normalized to the resolved config the write
     // path reads; on writes null (standard tags), off writes the disable config.
@@ -350,33 +324,54 @@ export const PATCH = withErrorHandler(
       },
       async () => {
         const hasOverrides = Object.keys(adminOverrides).length > 0;
-        const existing =
-          hasOverrides || body.fields !== undefined
-            ? await registry.getCollection(slug)
-            : undefined;
+        // Read for every save: the history it stores and its workflow's judgement start from it.
+        const existing = await registry.getCollection(slug);
+        // The history this save stores and the judgement of the workflow it names, before the
+        // write, as the Builder's own update has them.
+        await (
+          await import(
+            "../domains/dynamic-collections/services/builder-workflow-refresh"
+          )
+        ).settleSchemaRouteSave("collection", slug, body, existing, updateData);
         if (body.fields !== undefined) {
           // A field name the collection already holds keeps working whatever its case; one this
           // save creates is the Builder's own.
-          assertBuilderFieldNames(body.fields, existing?.fields ?? []);
+          assertBuilderFieldNames(body.fields, existing.fields ?? []);
           // A field group's fields are changed only in its own editor: compared with each field
           // group as stored while the lock is held.
           await refuseFieldGroupFieldsChangedInHost(
             body.fields,
             getService("fieldGroupRegistryService"),
-            () => existing?.fields
+            () => existing.fields
           );
         }
         if (hasOverrides) {
           updateData.admin = {
-            ...(existing?.admin || {}),
+            ...(existing.admin || {}),
             ...adminOverrides,
           };
         }
 
         // Update collection (source: "ui" to enforce locking rules)
-        return registry.updateCollection(slug, updateData, {
+        const written = await registry.updateCollection(slug, updateData, {
           source: "ui",
         });
+        // The workflow it names takes effect in this process, as after the Builder's own save, in
+        // the same critical section as the write, so refreshes serialize with saves. The route
+        // takes no workflow, so none is passed as sent.
+        await (
+          await import(
+            "../domains/dynamic-collections/services/builder-workflow-refresh"
+          )
+        ).refreshAfterBuilderSave(
+          {},
+          {
+            kind: "collection",
+            slug,
+            workflow: (written as { workflow?: unknown } | null)?.workflow,
+          }
+        );
+        return written;
       }
     );
 

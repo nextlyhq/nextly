@@ -674,14 +674,17 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
     const id = await create(t, PAGES, { layout: "wide", status: "published" });
     const version = (await read(t, PAGES, id))._rev as string;
     expect(pluginCtx).toBeDefined();
-    await pluginCtx!.services.collections.rewriteField({
-      collection: PAGES,
-      id,
-      field: "layout",
-      expectedVersion: version,
-      set: { value: "narrow" },
-      reason: REASON,
-    });
+    await pluginCtx!.services.collections.rewriteField(
+      {
+        collection: PAGES,
+        id,
+        field: "layout",
+        expectedVersion: version,
+        set: { value: "narrow" },
+        reason: REASON,
+      },
+      { as: "system" }
+    );
     const rewrite = (await events(t, PAGES, id)).find(
       e => e.kind === "field-rewritten"
     );

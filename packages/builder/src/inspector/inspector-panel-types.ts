@@ -19,10 +19,11 @@ import type { BlockResolver, PageStyleCascade } from "@nextlyhq/blocks-react";
 import * as React from "react";
 
 import type { CanvasPassage } from "../canvas/canvas-passage";
-import type { EditorState } from "../editor-state";
 import type { SavedComponent } from "../panels/add/inserter";
 import type { ComponentFieldsHost } from "../panels/components/component-fields";
 import type { ComponentVariantsHost } from "../panels/components/component-variants";
+import type { SampleRender } from "../specimen/sample-document";
+import type { EditorState } from "../store/editor-state";
 import type { StylePolicy } from "../styles/style-values";
 
 import type { CardVerbs } from "./block-card";
@@ -59,6 +60,13 @@ export type BlockInspectorResolver = (
 ) => React.ComponentType<BlockInspectorProps> | undefined;
 
 export interface InspectorPanelProps {
+  /**
+   * How many blocks the author has added from Add, counted by the host. Each
+   * new count shows the Content tab for the block just added (its first tab
+   * where it has no Content), once; the author's next choice of tab stands.
+   * Absent, a block added keeps the tab chosen before.
+   */
+  added?: number;
   /**
    * The component placement's exposed passage the canvas is editing in place,
    * whose field the inspector holds meanwhile; `null` or omitted while the
@@ -106,6 +114,15 @@ export interface InspectorPanelProps {
    * @experimental Settles with the Design panel's Block looks group.
    */
   lookEditing?: LookEditing;
+  /**
+   * The canvas's render inputs (the site's sheet and the renderer's other
+   * inputs, as the canvas is handed them), which a style editor's sample is
+   * compiled from, so the sample is the block the canvas would draw. The one
+   * way those inputs reach the style editor. Absent, no sample is drawn.
+   *
+   * @experimental Settles with the style editors' samples.
+   */
+  sampleRender?: SampleRender;
   /**
    * The site's fonts, carried to the Style tab's Font control. See
    * {@link StyleInspectorPanelProps.fonts}.

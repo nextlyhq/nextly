@@ -27,7 +27,6 @@ import {
 } from "@nextlyhq/plugin-sdk";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 
 import { fillMarkStore, type FillMarkStore } from "./fill-mark";
 import {
@@ -50,14 +49,10 @@ export async function takeFillNotices(
   marks: Pick<FillMarkStore, "take">,
   nextly: Pick<DefaultLayoutDirectApi, "find">
 ): Promise<FillNoticesResult> {
-  const layouts = ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG;
-  const setsAddress = `/admin/collections/${encodeURIComponent(layouts)}`;
   const user = ctx.user?.id;
-  if (typeof user !== "string" || user === "") {
-    return { fills: [], setsAddress };
-  }
+  if (typeof user !== "string" || user === "") return { fills: [] };
   const taken = await marks.take(user);
-  if (taken.length === 0) return { fills: [], setsAddress };
+  if (taken.length === 0) return { fills: [] };
   const components = ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG;
   const found = await nextly.find({
     collection: components,
@@ -87,7 +82,7 @@ export async function takeFillNotices(
       },
     };
   });
-  return { fills, setsAddress };
+  return { fills };
 }
 
 /** The route declaration. */
@@ -110,7 +105,7 @@ export function fillNoticesRoute(): {
       return respondMutation<FillNoticesResult>(
         result.fills.length === 0
           ? "Nothing is waiting to be told."
-          : "The default header & footer set was filled.",
+          : "The default header & footer was filled.",
         result
       );
     },

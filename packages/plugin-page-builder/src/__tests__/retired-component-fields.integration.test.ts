@@ -232,6 +232,83 @@ describe.each(getConfiguredTestDialects())(
       expect(overridesOf(single.content)).toEqual({ body: "Kept" });
     });
 
+    it("retires a block style property as any other, and strips its value from the next write", async () => {
+      const t = await boot();
+      // The hero's title heading wears a block style each page may change.
+      const styled = (withStyle: boolean): Row => ({
+        ...hero(["body"]),
+        exposed: [
+          ...(withStyle
+            ? [
+                {
+                  id: "look",
+                  label: "Style",
+                  nodeId: "h-title",
+                  propPath: "blockStyle",
+                  type: "style",
+                },
+              ]
+            : []),
+          {
+            id: "body",
+            label: "body",
+            nodeId: "h-body",
+            propPath: "text",
+            type: "text",
+          },
+        ],
+      });
+      const created = await t.nextly.create({
+        collection: COMPONENTS_SLUG,
+        data: {
+          title: "Hero",
+          slug: "hero",
+          content: styled(true),
+          status: "published",
+        },
+        overrideAccess: true,
+      });
+      const heroId = String(created.item.id);
+      const noted = await t.nextly.create({
+        collection: NOTES,
+        data: {
+          title: "Note",
+          content: page(heroId, { look: "", body: "Kept" }),
+          status: "published",
+        },
+        overrideAccess: true,
+      });
+      const noteId = String(noted.item.id);
+
+      await t.nextly.update({
+        collection: COMPONENTS_SLUG,
+        id: heroId,
+        data: { content: styled(false), status: "published", _overwrite: true },
+        overrideAccess: true,
+      });
+      expect(
+        (await retiredRows(t)).map(row => [
+          row.componentId,
+          row.kind,
+          row.exposureId,
+        ])
+      ).toEqual([[heroId, "property", "look"]]);
+
+      await t.nextly.update({
+        collection: NOTES,
+        id: noteId,
+        data: {
+          title: "Edited",
+          content: page(heroId, { look: "", body: "Kept" }),
+          _overwrite: true,
+        },
+        overrideAccess: true,
+      });
+      expect(overridesOf((await storedNote(t, noteId)).content)).toEqual({
+        body: "Kept",
+      });
+    });
+
     it("records an exposure id longer than a short text column holds", async () => {
       const t = await boot();
       const long = `field-${"x".repeat(300)}`;

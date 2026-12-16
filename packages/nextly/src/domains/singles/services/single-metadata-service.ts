@@ -95,6 +95,7 @@ import type {
   CollectionSaveDeps,
 } from "../../schema/builder-save/collection-save";
 import { entitySaveDeps } from "../../schema/builder-save/entity-save-deps";
+import type { PendingCreateJournal } from "../../schema/builder-save/file-road-journal";
 import { entityRelations } from "../../schema/builder-save/single-relations";
 import { singleEntity } from "../../schema/builder-save/stored-entity";
 import {
@@ -129,6 +130,14 @@ import type {
 const loadEntitySave = () => import("../../schema/builder-save/entity-save");
 const loadCollectionSave = () =>
   import("../../schema/builder-save/collection-save");
+const loadFileRoadJournal = () =>
+  import("../../schema/builder-save/file-road-journal");
+
+/** How a create's statements ended: its status, and the reason it failed where it did. */
+interface CreateApplied {
+  status: SingleMigrationStatus;
+  problem?: string;
+}
 
 /**
  * 🔴 The schema generators, the runtime-schema builder and the companion reconcile are loaded on
@@ -216,6 +225,14 @@ export interface UpdateSingleSchemaInput {
   updateData: Record<string, unknown>;
   /** The new field list, or undefined when the save changes only flags. */
   fields?: FieldDefinition[];
+  /**
+   * The registry columns that are settled from the Single as stored: called with the row re-read
+   * under the schema lock, before anything is planned or written, and answering the columns to
+   * write over `updateData`. A Builder save's version history and workflow judgement
+   * (`settleBuilderSave`) run here, so they start from the row the write replaces, never from one
+   * read before the lock that another save has since changed. It may refuse the save by throwing.
+   */
+  settle?: (current: DynamicSingleRecord) => Promise<Record<string, unknown>>;
   isLocalized: boolean;
   wasLocalized: boolean;
   /**
@@ -510,7 +527,7 @@ export class SingleMetadataService {
     // 🔴 The exclusion wraps ALL THREE phases, not just the apply. A storage migration renaming
     // tables between the plan and the row write would leave this create describing storage that
     // moved underneath it, and the row is as much a part of the schema as the table is.
-    return withSchemaChangeExcluded(
+    const created = await withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
@@ -518,12 +535,29 @@ export class SingleMetadataService {
         migrationsDir: this.builderSave?.migrationsDir,
         issuesDdl: true,
       },
-      () => this.createSingleExcluded(input)
+      // The create's journal row, once its file has run, is recorded on every way out of it.
+      // The workflow it names takes effect in this process, for every caller of this service, in
+      // the same critical section as the write: refreshes serialize with saves, so an older one
+      // never publishes over a newer save's.
+      async () => {
+        const { withCreateJournal } = await loadFileRoadJournal();
+        const made = await withCreateJournal(journal =>
+          this.createSingleExcluded(input, journal)
+        );
+        await workflowsFollowSave(
+          { workflow: input.workflow },
+          input.slug,
+          made.record
+        );
+        return made;
+      }
     );
+    return created;
   }
 
   private async createSingleExcluded(
-    input: CreateSingleInput
+    input: CreateSingleInput,
+    journal: PendingCreateJournal
   ): Promise<CreateSingleResult> {
     // 0. RE-ASSERT ownership, now that the exclusion is held.
     //
@@ -534,6 +568,19 @@ export class SingleMetadataService {
     // the process restarts, even though the registry insert afterwards correctly rejects the
     // duplicate. The insert is what makes the row safe; it is not what makes the process safe.
     await this.assertCreateStillPossible(input);
+    // The workflow it names, and what it brings to every other entity, judged as a start judges
+    // them (`judgeBuilderSave`), under this lock and before anything is planned or written.
+    await (
+      await import(
+        "../../dynamic-collections/services/builder-workflow-refresh"
+      )
+    ).judgeBuilderSave("single", input.slug, null, {
+      status: input.status === true,
+      versions: input.versions ?? null,
+      localized: input.localized === true,
+      fields: input.fields ?? [],
+      workflow: input.workflow,
+    });
     // A new Single holds no pair of sibling fields yet, so every pair it is created with is new.
     assertNoNewSiblingClashes(
       { kind: "single", slug: input.slug },
@@ -573,10 +620,11 @@ export class SingleMetadataService {
     // The direct apply never throws (a failure is a status the row records); the writer refuses
     // a save it could not write, leaving neither file nor table.
     const deps = this.saveDeps();
-    const migrationStatus =
+    const applied =
       deps === undefined
         ? await this.applyCreateDdl(input, plan)
-        : await this.writeCreate(deps, input, plan);
+        : await this.writeCreate(deps, input, plan, journal);
+    const migrationStatus = applied.status;
 
     // 4. RECORD, with the outcome already known.
     //
@@ -602,6 +650,10 @@ export class SingleMetadataService {
           { ...input, migrationStatus },
           { writeRow: write => writeRegistryRowsWith(this.adapter, write) }
         );
+
+    // 5. The journal's row of a create whose file ran here, now that its status is recorded: one
+    // row, done or failed with the reason, never "done" for a create the row above records failed.
+    await journal.record(migrationStatus, applied.problem);
 
     return { record, migrationStatus };
   }
@@ -1001,7 +1053,7 @@ export class SingleMetadataService {
     // Only named fields at the top level, as a collection's API takes them: a field cannot be
     // created in, or moved into, a group with no name there (`assertTopLevelFieldsNamed`).
     if (input.fields !== undefined) assertTopLevelFieldsNamed(input.fields);
-    return withSchemaChangeExcluded(
+    const saved = await withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
@@ -1018,8 +1070,20 @@ export class SingleMetadataService {
         // whose DDL would then run with no claim held.
         issuesDdl: mayIssueSchemaDdl(input),
       },
-      () => this.updateSingleSchemaExcluded(input)
+      // A change to its workflow, or to what the workflow needs, takes effect in this process, for
+      // every caller of this service, in the same critical section as the write: refreshes
+      // serialize with saves, so an older one never publishes over a newer save's.
+      async () => {
+        const updated = await this.updateSingleSchemaExcluded(input);
+        await workflowsFollowSave(
+          { workflow: input.updateData.workflow },
+          input.slug,
+          updated.record
+        );
+        return updated;
+      }
     );
+    return saved;
   }
 
   private async updateSingleSchemaExcluded(
@@ -1083,8 +1147,11 @@ export class SingleMetadataService {
       wasStatus,
       hasStatus,
     });
+    // The columns settled from the row as this lock holds it (`settle`), before anything changes.
+    const settled = args.settle === undefined ? {} : await args.settle(current);
     const input: UpdateSingleSchemaInput = {
       ...args,
+      updateData: { ...args.updateData, ...settled },
       existing: current,
       wasLocalized: layout.wasStored,
       wasStatus,
@@ -3501,10 +3568,11 @@ export class SingleMetadataService {
   private async writeCreate(
     deps: CollectionSaveDeps,
     input: CreateSingleInput,
-    plan: CreateDdlPlan
-  ): Promise<SingleMigrationStatus> {
+    plan: CreateDdlPlan,
+    journal: PendingCreateJournal
+  ): Promise<CreateApplied> {
     const { writeCollectionSave } = await loadCollectionSave();
-    await writeCollectionSave(deps, {
+    const save: CollectionSave = {
       kind: "single",
       slug: input.slug,
       previous: null,
@@ -3519,22 +3587,33 @@ export class SingleMetadataService {
         [],
         plan.fields
       )),
+    };
+    // The create's journal row is this service's to write, once the check below has decided how
+    // the create went.
+    const written = await writeCollectionSave(deps, save, {
+      journal: "caller",
     });
-    if (!deps.applies) return "pending";
+    // Held from here: the file has run and committed, so every way out records the row.
+    journal.hold(
+      written.journalEvent === undefined
+        ? undefined
+        : { adapter: deps.adapter, save, event: written.journalEvent }
+    );
+    if (!deps.applies) return { status: "pending" };
     return this.finishCreate(input, plan, deps.adapter);
   }
 
   private async applyCreateDdl(
     input: CreateSingleInput,
     plan: CreateDdlPlan
-  ): Promise<SingleMigrationStatus> {
+  ): Promise<CreateApplied> {
     const { migrationSQL } = plan;
     const adapter = this.adapter;
     if (!adapter) {
       this.logger.warn(
         "[Singles] No adapter registered, migration not executed"
       );
-      return "pending";
+      return { status: "pending" };
     }
 
     try {
@@ -3546,12 +3625,11 @@ export class SingleMetadataService {
         this.busyTableWait(adapter)
       );
     } catch (error) {
-      this.logger.error(
-        `[Singles] Migration execution failed for "${input.tableName}": ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      return "failed";
+      const problem = `Migration execution failed for "${input.tableName}": ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      this.logger.error(`[Singles] ${problem}`);
+      return { status: "failed", problem };
     }
 
     return this.finishCreate(input, plan, adapter);
@@ -3566,7 +3644,7 @@ export class SingleMetadataService {
     input: CreateSingleInput,
     plan: CreateDdlPlan,
     adapter: DrizzleAdapter
-  ): Promise<SingleMigrationStatus> {
+  ): Promise<CreateApplied> {
     const { fields, isLocalized, hasStatus } = plan;
     // Observed, not assumed. "Applied" has to mean the table is there, holding every requested
     // column as the type asked for: the desired table a push compares the live one with, built as
@@ -3592,18 +3670,16 @@ export class SingleMetadataService {
         })
       );
     } catch (error) {
-      this.logger.error(
-        `[Singles] Could not read the columns of "${input.tableName}" after migration: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      return "failed";
+      const problem = `Could not read the columns of "${input.tableName}" after migration: ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      this.logger.error(`[Singles] ${problem}`);
+      return { status: "failed", problem };
     }
     if (leftOut.length > 0) {
-      this.logger.error(
-        `[Singles] Table "${input.tableName}" was not created as requested: ${describeColumnsLeftOut(leftOut)}`
-      );
-      return "failed";
+      const problem = `Table "${input.tableName}" was not created as requested: ${describeColumnsLeftOut(leftOut)}`;
+      this.logger.error(`[Singles] ${problem}`);
+      return { status: "failed", problem };
     }
 
     await this.registerRuntimeSchema(
@@ -3639,15 +3715,14 @@ export class SingleMetadataService {
         adapter,
       });
     } catch (error) {
-      this.logger.error(
-        `[Singles] Companion provisioning failed for "${input.tableName}": ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      return "failed";
+      const problem = `Companion provisioning failed for "${input.tableName}": ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      this.logger.error(`[Singles] ${problem}`);
+      return { status: "failed", problem };
     }
 
-    return "applied";
+    return { status: "applied" };
   }
 
   /**
@@ -3717,7 +3792,7 @@ async function refuseFillsTheirFieldsRefuse(
   // A renamed field keeps its column and its value; only a field new to the table is filled.
   const renamedTo = schemaService.detectFieldRename(oldFields, newFields)?.to
     .name;
-  const { validateEntryData } = await import(
+  const { validateEntryData, NOT_AN_ENTRY_WRITE } = await import(
     "../../../shared/lib/entry-validation"
   );
   const errors: { path: string; code: string; message: string }[] = [];
@@ -3733,6 +3808,9 @@ async function refuseFillsTheirFieldsRefuse(
     if (fill === undefined) continue;
     const issues = await validateEntryData({ [field.name]: fill }, [field], {
       mode: "create",
+      // The value a new field's column is filled with as the schema changes:
+      // the schema's own default, which no one writes.
+      write: NOT_AN_ENTRY_WRITE,
     });
     for (const issue of issues) {
       errors.push({
@@ -3746,4 +3824,24 @@ async function refuseFillsTheirFieldsRefuse(
     }
   }
   if (errors.length > 0) throw NextlyError.validation({ errors });
+}
+
+/**
+ * After a Single save this service made, its workflow takes effect in this process
+ * (`refreshAfterBuilderSave`): the one place every Single create and schema update reaches, the
+ * Builder's and the exported services' alike, so none has to ask for it and none asks twice.
+ * Called holding the save's schema lock.
+ */
+async function workflowsFollowSave(
+  sent: { workflow?: unknown },
+  slug: string,
+  record: { workflow?: unknown }
+): Promise<void> {
+  await (
+    await import("../../dynamic-collections/services/builder-workflow-refresh")
+  ).refreshAfterBuilderSave(sent, {
+    kind: "single",
+    slug,
+    workflow: record.workflow,
+  });
 }

@@ -38,6 +38,7 @@ import {
   type BlockNode,
   type BlockRegistryReader,
   type BoundValue,
+  type NamedQuerySource,
   type PropSchema,
 } from "@nextlyhq/blocks-engine";
 import type { KeptProps, UnbindKeep } from "@nextlyhq/builder/ops";
@@ -45,6 +46,7 @@ import { getCachedNextly } from "@nextlyhq/plugin-sdk";
 
 import type { UnbindAnswer } from "./composition-actions-contract";
 import { publicSourceReader } from "./entry-reads";
+import { currentBindingProblems } from "./fields/binding-judgement";
 
 /** What a visitor sees of one bound prop, as the published page fills it. */
 export interface VisitorView {
@@ -156,7 +158,7 @@ export function unbindPlan(
       answer: {
         kept: "own",
         reason:
-          "The binding fills nothing for visitors now, so the block keeps its own value.",
+          "The connection fills nothing for visitors now, so the block keeps its own value.",
       },
     };
   }
@@ -235,7 +237,7 @@ function undrawnImagePlan(
           fallback.value,
           "fallback",
           declared,
-          "The bound image can't be found, so visitors see the fallback; it's kept in the image's address."
+          "The connected image can't be found, so visitors see the fallback; it's kept in the image's address."
         )
       : {
           kept: {
@@ -246,7 +248,7 @@ function undrawnImagePlan(
             kept: "fallback",
             value: fallback.value,
             reason:
-              "The bound image can't be found, so visitors see the fallback; it's kept.",
+              "The connected image can't be found, so visitors see the fallback; it's kept.",
           },
         };
   }
@@ -259,7 +261,7 @@ function undrawnImagePlan(
     answer: {
       kept: "visitor",
       reason:
-        "The bound image can't be found, so visitors see no image here; the image is left empty.",
+        "The connected image can't be found, so visitors see no image here; the image is left empty.",
     },
   };
 }
@@ -328,6 +330,11 @@ export interface UnbindSource {
   readonly templateTarget?: string;
   /** The site's block registry, whose blocks the page is drawn with. */
   readonly blocks: BlockRegistryReader;
+  /**
+   * The site's named queries, whose declared rows a list's item bindings
+   * read; absent, a field gone from one can't be told.
+   */
+  readonly namedQueries?: NamedQuerySource;
 }
 
 /** Why the visitor's value can't be read here, and what to give instead. */
@@ -455,14 +462,80 @@ async function drawnFor(
   if (bound.holds !== "media") return true;
   if (typeof value !== "string" && typeof value !== "number") return false;
   const nextly = await getCachedNextly();
+  // Read as the server, as the renderer reads the images a page draws,
+  // whatever the Public role holds: otherwise a site that took `read-media`
+  // off it would have a drawn image read here as missing.
   const record: unknown = await nextly.media
-    .findByID({ id: String(value), disableErrors: true })
+    .findByID({ id: String(value), disableErrors: true, overrideAccess: true })
     .catch(() => null);
   if (!isPlainRecord(record)) return false;
   // Drawn only where the renderer's own address filter lets its url be
   // requested; no host image rules, which are a page route's own.
   const { fetchableUrl } = await import("@nextlyhq/blocks-react");
   return fetchableUrl(record.url, undefined) !== undefined;
+}
+
+/**
+ * Whether the field `prop` is connected to is gone from its source, by the
+ * judgement the report of missing fields lists it by: the declared fields,
+ * the ones visitors may not read included. `false` where they can't be read.
+ */
+async function fieldIsGone(
+  source: UnbindSource,
+  document: BlockDocument,
+  nodeId: string,
+  prop: string
+): Promise<boolean> {
+  const { declaredFieldShapes } = await import("nextly/runtime");
+  const { found } = await currentBindingProblems(
+    document,
+    source.kind === "single"
+      ? { single: source.collection }
+      : { collection: source.templateTarget ?? source.collection },
+    {
+      shapesOf: declaredFieldShapes,
+      blocks: source.blocks,
+      ...(source.namedQueries === undefined
+        ? {}
+        : { namedQueries: source.namedQueries }),
+    }
+  );
+  return found.some(
+    problem =>
+      problem.nodeId === nodeId &&
+      problem.code === "binding-field-missing" &&
+      problem.path.endsWith(`/bindings/${prop}`)
+  );
+}
+
+/**
+ * What every entry, or every item of the list, shows of a prop whose field is
+ * gone: none has a value for it, so each shows its fallback, or the block's
+ * own value. Filled by the visitor's own pass, over an item with no values.
+ */
+async function goneFieldView(
+  source: UnbindSource,
+  node: BlockNode,
+  prop: string
+): Promise<VisitorView> {
+  const visitor = await visitorRun(source, node, {
+    entry: {
+      collection: source.templateTarget ?? source.collection,
+      ...(source.kind === "single" ? { single: true as const } : {}),
+    },
+  });
+  if (visitor === undefined) return { filled: node.props, bound: undefined };
+  const binding = node.bindings?.[prop];
+  const list =
+    binding !== undefined && "list" in binding ? binding.list : undefined;
+  const scope: BindingScope =
+    binding?.source !== "item"
+      ? { phase: "page" }
+      : list === undefined
+        ? { phase: "item", item: {} }
+        : { phase: "item", lists: new Map([[list, { item: {} }]]) };
+  const result = resolveNodeBindings(node, visitor.run, scope);
+  return { filled: result.props, bound: result.bound?.[prop] };
 }
 
 /** Where a node's bindings read, as {@link readsOf} names it. */
@@ -518,7 +591,8 @@ async function visitorRun(
  * What a visitor sees of `prop` on block `nodeId`, read as the published page
  * reads it: through its own binding pipeline, with the public reader. `keep`
  * names the entry, or the list item, a value varies by; a page's own entry is
- * the page itself, and a template's has to be named.
+ * the page itself, and a template's has to be named, unless the field is gone
+ * from its source: then every entry and item shows the same.
  */
 async function visitorViewOf(
   source: UnbindSource,
@@ -530,7 +604,12 @@ async function visitorViewOf(
   const node = findNode(document.nodes, nodeId);
   if (node === undefined) return { needs: `There is no block “${nodeId}”.` };
   const reads = readsOf(source, document, node, prop, keep);
-  if ("needs" in reads) return reads;
+  if ("needs" in reads) {
+    return keep === "visitor" &&
+      (await fieldIsGone(source, document, nodeId, prop))
+      ? goneFieldView(source, node, prop)
+      : reads;
+  }
   const visitor = await visitorRun(source, node, reads);
   // Nothing to read for a visitor: the binding fills nothing on the page.
   if (visitor === undefined) return { filled: node.props, bound: undefined };
@@ -611,7 +690,7 @@ export function outOfReachOf(
   if (binding.source === "item" && followsRelation(binding, run, itemRef)) {
     return {
       needs:
-        "This binding reads through a relation of the list's items, which the list reads ahead: give the value to keep.",
+        "This connection reads through a relation of the list's items, which the list reads ahead: give the value to keep.",
     };
   }
   return undefined;
@@ -702,7 +781,7 @@ export function itemOf(
   if (list === undefined && namedList !== undefined) {
     return {
       needs:
-        "This binding reads the entries of a list this block isn't inside: give the value to keep.",
+        "This connection reads the entries of a list this block isn't inside: give the value to keep.",
     };
   }
   const collection =
@@ -785,7 +864,9 @@ export async function planUnbind(
   }
   const binding = node.bindings?.[prop];
   if (binding === undefined) {
-    return { refusal: `"${prop}" of block "${nodeId}" is not bound.` };
+    return {
+      refusal: `"${prop}" of block "${nodeId}" is not connected to a field.`,
+    };
   }
   const declared = source.blocks.get(node.type)?.props;
   if (typeof keep === "object" && "value" in keep) {
@@ -911,7 +992,7 @@ export function pairedBindingRefusal(
   return bound === undefined
     ? plan
     : {
-        refusal: `“${bound}” is bound as well, and its binding would fill it again: unbind it first.`,
+        refusal: `“${bound}” is connected as well, and its connection would fill it again: disconnect it first.`,
       };
 }
 

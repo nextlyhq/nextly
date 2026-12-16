@@ -27,7 +27,7 @@ import type { BlockResolver } from "@nextlyhq/blocks-react";
 import * as React from "react";
 
 import { ShowWhen } from "../conditions/condition-controls";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 
 import { AdvancedPanel } from "./advanced-panel";
 import {

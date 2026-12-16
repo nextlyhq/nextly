@@ -52,6 +52,7 @@ import type { RetiredExposures } from "./retired-exposures";
 import { settingBindingIssues } from "./setting-bindings";
 import { withSettingDefaults } from "./setting-defaults";
 import { contentPropsOf } from "./slot-lock";
+import { STYLE_PROP_PATH } from "./style/component-style";
 import type { SlotDefaultSource } from "./tree";
 import {
   componentEnvelopeIssues,
@@ -73,7 +74,8 @@ import { variantPrunes } from "./variant-prune";
 export const VISIBILITY_PROP_PATH = "visibility";
 
 /**
- * What an exposure drives: one prop of a node, or the node's visibility.
+ * What an exposure drives: one prop of a node, the node's visibility, or the
+ * node's block style.
  *
  * @experimental Settles when the component editor that uses it ships.
  */
@@ -83,12 +85,25 @@ export type ExposureTarget =
       /** A prop the node's block declares, by name. */
       readonly propPath: string;
       readonly visibility?: undefined;
+      readonly style?: undefined;
     }
   | {
       readonly nodeId: string;
       /** Let placements hide the node. */
       readonly visibility: true;
       readonly propPath?: undefined;
+      readonly style?: undefined;
+    }
+  | {
+      readonly nodeId: string;
+      /**
+       * Let placements choose the node's block style, among its type's.
+       *
+       * @experimental Settles with the component style property.
+       */
+      readonly style: true;
+      readonly propPath?: undefined;
+      readonly visibility?: undefined;
     };
 
 /**
@@ -480,6 +495,12 @@ function pointAt(
       propPath: VISIBILITY_PROP_PATH,
       type: "visibility",
     };
+  }
+  // A block style is how the block looks, not its content, so an area
+  // locked to its content keeps it, as it keeps visibility.
+  if (target.style === true) {
+    if (locked) return { problem: "content-only" };
+    return { nodeId: target.nodeId, propPath: STYLE_PROP_PATH, type: "style" };
   }
   return pointAtProp(target, definitions.get(node.type)?.props, locked);
 }

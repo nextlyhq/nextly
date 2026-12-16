@@ -47,9 +47,9 @@ import { getCoreVersion } from "../../plugins/core-version";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import { SCHEMA_OWNERS_TABLE } from "../../schemas/schema-owners";
 import { busyTableNotices } from "../busy-table-options";
+import type { CommandContext } from "../context";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
 import { plannedOrRefused } from "../dry-run-refusal";
-import type { CommandContext } from "../program";
 import { createCliAdapter, openCommandAdapter } from "../utils/adapter";
 import { loadConfig } from "../utils/config-loader";
 import { askToDeleteInTerminal } from "../utils/data-loss-consent";
@@ -101,6 +101,27 @@ interface RunnerOptions {
 
 /** How the command's schema changes wait for a busy table: its bounds, and where notices go. */
 type BusyTableWait = Omit<BusyTableRun, "appliedBefore">;
+
+/**
+ * Each field group's stored table and type column, as an extension compile takes them, so a
+ * contribution to a group is read against the table it is in: `fg_<slug>` on a site on the current
+ * names.
+ */
+async function storedFieldGroups(
+  adapter: DrizzleAdapter,
+  config: { fieldGroups?: readonly unknown[] }
+) {
+  const { declaredFieldGroupStorage } = await import(
+    "../../domains/field-groups/services/field-group-stored-tables"
+  );
+  const stored = await declaredFieldGroupStorage(adapter, config.fieldGroups);
+  return stored === undefined
+    ? {}
+    : {
+        fieldGroupTables: stored.tables,
+        fieldGroupTypeColumns: stored.typeColumns,
+      };
+}
 
 /**
  * The busy-table wait from the command's flags over the environment over the defaults. Throws
@@ -671,6 +692,7 @@ async function connect(
       "../../domains/schema/extension/publish"
     );
     const extensionSchema = await compileExtensionSchema({
+      ...(await storedFieldGroups(drizzleAdapter, config)),
       dialect,
       plugins: definitions,
       config,
@@ -989,6 +1011,7 @@ async function connect(
         "../../domains/schema/extension/publish"
       );
       const extensionSchema = await compileExtensionSchema({
+        ...(await storedFieldGroups(drizzleAdapter, config)),
         dialect,
         plugins: definitions,
         config,

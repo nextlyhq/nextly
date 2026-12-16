@@ -33,7 +33,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { applyOps, type BuilderOp } from "../../ops";
 import { NoticeSinkProvider } from "../../shell/builder-notices";
 import { FocalFrame } from "./focal-frame";
@@ -63,7 +63,7 @@ async function hintOf(label: string): Promise<string> {
 
 /**
  * Open a section of the panel unless it is open already: sections fold on
- * their own, and one holding a value, or the first, starts open.
+ * their own, and only the first starts open.
  */
 function openSection(name: RegExp): void {
   const header = screen.getByRole("button", { name });
@@ -622,13 +622,13 @@ describe("the shared style target", () => {
     const host = queuedHost();
     mountTarget({
       classes: ["c-card"],
-      supports: { effects: true, spacing: true },
+      supports: { effects: true, dimensions: true },
       writeStyles: host.writeStyles as never,
     });
     chooseTarget("Card");
-    const side = fieldsOf("padding").getByLabelText("Block start");
-    fireEvent.change(side, { target: { value: "12px" } });
-    fireEvent.blur(side);
+    const width = fieldsOf("width").getByLabelText("Width");
+    fireEvent.change(width, { target: { value: "12px" } });
+    fireEvent.blur(width);
     // The second edit is made before the first has been stored and read back.
     openSection(/^Effects/);
     const opacity = screen.getByRole("textbox", { name: "Opacity" });
@@ -639,7 +639,7 @@ describe("the shared style target", () => {
 
     expect(host.stored()).toEqual({
       base: {
-        [BASE_BREAKPOINT]: { opacity: 0.8, padding: { blockStart: "12px" } },
+        [BASE_BREAKPOINT]: { opacity: 0.8, width: "12px" },
       },
     });
   });
@@ -703,6 +703,36 @@ describe("the shared style target", () => {
         },
       },
     ]);
+  });
+
+  it("moves a border's four linked widths to Card together, as its one value", async () => {
+    const host = queuedHost();
+    const width = {
+      blockStart: "2px",
+      blockEnd: "2px",
+      inlineStart: "2px",
+      inlineEnd: "2px",
+    };
+    mountTarget({
+      classes: ["c-card"],
+      supports: { border: true },
+      styles: { base: { [BASE_BREAKPOINT]: { border: { width } } } },
+      writeStyles: host.writeStyles as never,
+    });
+    chooseTarget("Card");
+    openSection(/^Border/);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Move Border width to Card" })
+    );
+    await host.settle();
+    expect(
+      (
+        host.stored() as Record<
+          string,
+          Record<string, { border?: { width?: unknown } }>
+        >
+      ).base?.[BASE_BREAKPOINT]?.border?.width
+    ).toEqual(width);
   });
 
   it("keeps a new value the author gives the same control while Move to is on its way", async () => {
@@ -769,7 +799,7 @@ describe("the shared style target", () => {
     const item = screen.getByRole("menuitem", { name: /^Detach\s*Card/ });
     expect(item.getAttribute("aria-disabled")).toBe("true");
     expect(item.textContent).toContain(
-      "This look depends on screen and container width together, so it can't be detached yet."
+      "This style depends on screen and container width together, so it can't be detached yet."
     );
     fireEvent.click(item);
     expect(editor.applyAll).not.toHaveBeenCalled();
@@ -819,12 +849,12 @@ describe("the shared style target", () => {
       ).toEqual(["Default", "Soft"]);
     });
 
-    it("keeps a hidden look on the block already wearing it, saying Hidden", () => {
+    it("keeps a hidden look on the block already wearing it, saying Not offered", () => {
       const hidden = { ...outline, hidden: true as const };
       mountTarget({ classes: [hidden.id], library: [card, hidden] });
       const worn = within(looks()).getByRole("radio", { checked: true });
       expect(worn.querySelector(".nx-look-tile__name")?.textContent).toBe(
-        "OutlineHidden"
+        "OutlineNot offered"
       );
     });
 
@@ -1186,7 +1216,7 @@ describe("the shared style target", () => {
     openTargetMenu();
     fireEvent.click(
       screen.getByRole("menuitem", {
-        name: /^Detach\s*Card.*Keep the look on this block only/,
+        name: /^Detach\s*Card.*Keep its styles on this block only/,
       })
     );
     expect(editor.applyAll.mock.calls[0]?.[0]?.[0]).toEqual({
@@ -1221,14 +1251,21 @@ describe("sections", () => {
     expect(effects.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("opens a section that holds a value, whatever its place", () => {
+  it("keeps a section holding a value closed, saying how many it holds", () => {
     const styles = {
       base: { [BASE_BREAKPOINT]: { opacity: 0.5 } },
     } as NodeStyles;
     mount({ spacing: true, effects: true }, styles);
+    const effects = screen.getByRole("button", { name: /Effects/ });
+    // Holding a value is no reason to open: the heading says it instead.
+    expect(effects.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      effects.querySelector(".nx-style-inspector__section-count")?.textContent
+    ).toBe("· 1 set");
+    // CONTROL: the first section still opens for being first.
     expect(
       screen
-        .getByRole("button", { name: /Effects/ })
+        .getByRole("button", { name: /Spacing/ })
         .getAttribute("aria-expanded")
     ).toBe("true");
   });
@@ -1284,6 +1321,8 @@ describe("sections", () => {
       base: { [BASE_BREAKPOINT]: { mixBlendMode: "multiply" } },
     } as NodeStyles;
     mount({ effects: true }, styles);
+    // Nothing added there: only opened.
+    openSection(/^CSS properties/);
 
     expect(
       document.querySelector('[data-property="mixBlendMode"]')
@@ -1319,19 +1358,26 @@ describe("sections", () => {
 
 describe("controls", () => {
   it("shows the value stored at this address", () => {
+    // A border's width and a position's offsets both have a block start; the
+    // offsets are drawn once the block is positioned.
     const styles = {
-      base: { [BASE_BREAKPOINT]: { padding: { blockStart: "12px" } } },
+      base: {
+        [BASE_BREAKPOINT]: {
+          border: { width: { blockStart: "12px" } },
+          position: { type: "absolute" },
+        },
+      },
     } as NodeStyles;
-    mount({ spacing: true }, styles);
+    mount({ border: true, position: true }, styles);
 
     expect(
-      (fieldsOf("padding").getByLabelText("Block start") as HTMLInputElement)
+      (fieldsOf("border").getByLabelText("Block start") as HTMLInputElement)
         .value
     ).toBe("12");
     // The same side of a DIFFERENT property is empty, which is what says the
     // read is addressed rather than by leaf name.
     expect(
-      (fieldsOf("margin").getByLabelText("Block start") as HTMLInputElement)
+      (fieldsOf("position").getByLabelText("Block start") as HTMLInputElement)
         .value
     ).toBe("");
   });
@@ -1360,10 +1406,10 @@ describe("controls", () => {
      * when the edit ends), so it is what Enter has left to write.
      */
     const styles = {
-      base: { [BASE_BREAKPOINT]: { padding: { blockStart: "12px" } } },
+      base: { [BASE_BREAKPOINT]: { width: "12px" } },
     } as NodeStyles;
-    const editor = mount({ spacing: true }, styles);
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const editor = mount({ dimensions: true }, styles);
+    const field = fieldsOf("width").getByLabelText("Width");
 
     fireEvent.change(field, { target: { value: "" } });
     expect(editor.applyAll).not.toHaveBeenCalled();
@@ -1380,8 +1426,8 @@ describe("controls", () => {
   });
 
   it("writes through the store as it is typed, and not again on blur", () => {
-    const editor = mount({ spacing: true });
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const editor = mount({ dimensions: true });
+    const field = fieldsOf("minWidth").getByLabelText("Min width");
 
     fireEvent.change(field, { target: { value: "12px" } });
     expect(editor.applyAll).toHaveBeenCalledTimes(1);
@@ -1395,7 +1441,7 @@ describe("controls", () => {
       id: "a",
       patch: {
         styles: {
-          base: { [BASE_BREAKPOINT]: { padding: { blockStart: "12px" } } },
+          base: { [BASE_BREAKPOINT]: { minWidth: "12px" } },
         },
       },
     });
@@ -1405,10 +1451,10 @@ describe("controls", () => {
     // A stored `""` would pin the property to nothing here and beat the tier an
     // author is asking to get back — and the validator refuses it anyway.
     const styles = {
-      base: { [BASE_BREAKPOINT]: { padding: { blockStart: "12px" } } },
+      base: { [BASE_BREAKPOINT]: { width: "12px" } },
     } as NodeStyles;
-    const editor = mount({ spacing: true }, styles);
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const editor = mount({ dimensions: true }, styles);
+    const field = fieldsOf("width").getByLabelText("Width");
 
     fireEvent.change(field, { target: { value: "" } });
     fireEvent.blur(field);
@@ -1454,8 +1500,8 @@ describe("controls", () => {
   });
 
   it("shows the catalog's own refusal and applies nothing", () => {
-    const editor = mount({ spacing: true });
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const editor = mount({ dimensions: true });
+    const field = fieldsOf("minWidth").getByLabelText("Min width");
 
     fireEvent.change(field, { target: { value: "12 furlongs" } });
     fireEvent.blur(field);
@@ -1471,25 +1517,25 @@ describe("controls", () => {
     // applied from somewhere else, leaves the SELECTION alone — so the remount
     // key does not change and nothing else would clear the message, leaving an
     // error under a field that now shows a different value.
-    register({ spacing: true });
+    register({ dimensions: true });
     const editor = editorFor(documentOf());
     const { rerender } = render(<StyleInspectorPanel editor={editor} />);
 
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const field = fieldsOf("minWidth").getByLabelText("Min width");
     fireEvent.change(field, { target: { value: "12 furlongs" } });
     fireEvent.blur(field);
     expect(screen.getByRole("alert")).toBeDefined();
 
     const repaired = editorFor(
       documentOf({
-        base: { [BASE_BREAKPOINT]: { padding: { blockStart: "4px" } } },
+        base: { [BASE_BREAKPOINT]: { minWidth: "4px" } },
       } as NodeStyles)
     );
     rerender(<StyleInspectorPanel editor={repaired} />);
 
     expect(screen.queryByRole("alert")).toBeNull();
     expect(
-      (fieldsOf("padding").getByLabelText("Block start") as HTMLInputElement)
+      (fieldsOf("minWidth").getByLabelText("Min width") as HTMLInputElement)
         .value
     ).toBe("4");
   });
@@ -1499,12 +1545,13 @@ describe("controls", () => {
     // engine answers with the catalog's first arm when nothing is stored.
     mount({ border: { radius: true } });
 
-    // A toggle on the property's own row, its forms named in plain words.
+    // A toggle on the property's own row, its forms icons named in plain
+    // words.
     const forms = screen.getByRole("radiogroup", { name: "Border radius" });
     expect(
       within(forms)
         .getAllByRole("radio")
-        .map(radio => radio.textContent)
+        .map(radio => radio.getAttribute("aria-label"))
     ).toEqual(["All", "Corners"]);
     expect(
       within(forms)
@@ -1519,10 +1566,9 @@ describe("controls", () => {
     ).toBeDefined();
   });
 
-  it("clears the stored value when the form changes under it", () => {
-    // One radius is not four corners, so there is nothing to carry across — and
-    // leaving the value would snap the panel straight back, because a stored
-    // value decides its own arm.
+  it("keeps a radius's value on every corner when the form changes to Corners", () => {
+    // One radius is the same radius on four corners, so it is carried
+    // across, as a border's width is across "Same on all sides".
     const styles = {
       base: { [BASE_BREAKPOINT]: { borderRadius: "4px" } },
     } as NodeStyles;
@@ -1531,11 +1577,23 @@ describe("controls", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Corners" }));
 
     expect(editor.applyAll).toHaveBeenCalledTimes(1);
-    expect(editor.applyAll.mock.calls[0]?.[0]?.[0]).toEqual({
+    expect(editor.applyAll.mock.calls[0]?.[0]?.[0]).toMatchObject({
       kind: "update",
       id: "a",
-      patch: {},
-      unset: ["styles"],
+      patch: {
+        styles: {
+          base: {
+            [BASE_BREAKPOINT]: {
+              borderRadius: {
+                startStart: "4px",
+                startEnd: "4px",
+                endStart: "4px",
+                endEnd: "4px",
+              },
+            },
+          },
+        },
+      },
     });
   });
 
@@ -1549,6 +1607,7 @@ describe("controls", () => {
       },
     } as NodeStyles;
     const editor = mount({ position: true }, styles);
+    openSection(/^CSS properties/);
 
     // A form of one keyword is named by it: "Auto", not "Keyword".
     const forms = screen.getByRole("radiogroup", { name: "Z index" });
@@ -1603,12 +1662,12 @@ describe("controls", () => {
     // `styleWriteOp` judges the edited leaf; `applyOp` judges the whole
     // document. A page at its byte limit refuses an edit whose value is valid,
     // and an unreported refusal leaves the field reading as saved.
-    register({ spacing: true });
+    register({ dimensions: true });
     const editor = editorFor(documentOf());
     editor.applyAll.mockReturnValue(null);
     render(<StyleInspectorPanel editor={editor} />);
 
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const field = fieldsOf("minWidth").getByLabelText("Min width");
     fireEvent.change(field, { target: { value: "12px" } });
 
     // Said as it is typed, and still said once the field is left.
@@ -1626,7 +1685,7 @@ describe("controls", () => {
     // Exported standalone, so a host can mount it with no wrapper to make this
     // refusal for it — and `selectedId` is the PRIMARY, so it would silently
     // change one block while the canvas outlines six.
-    register({ spacing: true });
+    register({ dimensions: true });
     const editor = editorFor(documentOf());
     const many = {
       ...editor,
@@ -1637,7 +1696,7 @@ describe("controls", () => {
     expect(
       screen.getByText("2 blocks selected. Select one to style it.")
     ).toBeDefined();
-    expect(screen.queryByLabelText("Block start")).toBeNull();
+    expect(screen.queryByLabelText("Min width")).toBeNull();
   });
 
   it("stores only the numeric grammar CSS accepts, leaving other spellings alone", () => {
@@ -1804,13 +1863,13 @@ describe("controls", () => {
   it("hints at a value in words short enough to read inside the field", () => {
     // A hint cut off mid-word ("16px or 50%, or xx-sm…") tells the author
     // less than a short one. Keywords stay valid to type; the hint shows the
-    // form a value takes, not every value it may take. A length shows its
-    // unit beside the field, so its hint is the number alone.
+    // form a value takes, not every value it may take. An empty length shows
+    // nothing: an example number ("16") read as a size it holds.
     mount({ typography: true, color: true });
 
     expect(
       (screen.getByLabelText("Font size") as HTMLInputElement).placeholder
-    ).toBe("16");
+    ).toBe("");
     expect(fieldsOf("color").getByPlaceholderText("Name or hex")).toBeDefined();
   });
 
@@ -1830,7 +1889,7 @@ describe("controls", () => {
     // "Justify", its CSS name in the label's tooltip: "Justify content" was cut
     // short in the 7rem label column.
     const group = screen.getByRole("radiogroup", { name: "Justify" });
-    expect(await hintOf("Justify")).toMatch(/^Justify content/);
+    expect(await hintOf("Justify")).toMatch(/^How .*justify-content$/);
     const start = within(group).getByRole("radio", { name: "Start" });
     expect(start.getAttribute("data-icon")).toBe("AlignVerticalJustifyStart");
 
@@ -1914,18 +1973,16 @@ describe("controls", () => {
     // a paragraph, so the association is dropped silently and the value has no
     // accessible name at all.
     const styles = {
-      base: {
-        [BASE_BREAKPOINT]: { padding: { blockStart: { $token: "space.4" } } },
-      },
+      base: { [BASE_BREAKPOINT]: { width: { $token: "space.4" } } },
     } as NodeStyles;
-    mount({ spacing: true }, styles);
+    mount({ dimensions: true }, styles);
 
     // The COMPUTED accessible name, not the raw attribute. Asserting
     // `aria-labelledby` and resolving the id by hand passes even when the
     // element's role prohibits a name — which a bare paragraph's does — so it
     // would have reported this association as working while it was dropped.
     expect(
-      fieldsOf("padding").getByRole("group", { name: "Block start" })
+      fieldsOf("width").getByRole("group", { name: "Width" })
     ).toBeDefined();
   });
 
@@ -1937,21 +1994,28 @@ describe("controls", () => {
     const styles = {
       base: {
         [BASE_BREAKPOINT]: {
-          padding: { blockStart: { $token: "space.4" } },
-          margin: { blockStart: { $token: "space.2" } },
+          border: { width: { blockStart: { $token: "space.4" } } },
+          position: {
+            type: "absolute",
+            inset: { blockStart: { $token: "space.2" } },
+          },
         },
       },
     } as NodeStyles;
-    mount({ spacing: true }, styles);
+    mount({ border: true, position: true }, styles);
 
-    // Each names the PROPERTY it resets, not just the side: `padding` and
-    // `margin` both have a block start, so a name built from the side alone
-    // says the same thing twice.
+    // Each names the PROPERTY it resets, not just the side: a border's width
+    // and a position's offsets both have a block start, so a name built from
+    // the side alone says the same thing twice.
     expect(
-      screen.getByRole("button", { name: /^Reset Padding block start at / })
+      fieldsOf("border").getByRole("button", {
+        name: /^Reset Border block start at /,
+      })
     ).toBeDefined();
     expect(
-      screen.getByRole("button", { name: /^Reset Margin block start at / })
+      fieldsOf("position").getByRole("button", {
+        name: /^Reset Position block start at /,
+      })
     ).toBeDefined();
     expect(screen.queryByRole("button", { name: /^Clear / })).toBeNull();
   });
@@ -1967,6 +2031,7 @@ describe("controls", () => {
       base: { [BASE_BREAKPOINT]: { mixBlendMode: "multiply", filter: "none" } },
     } as NodeStyles;
     mount({ effects: true }, styles);
+    openSection(/^CSS properties/);
 
     expect(
       screen.getByRole("button", { name: /^Reset mix-blend-mode/ })
@@ -1978,10 +2043,10 @@ describe("controls", () => {
     // `String.prototype.trim` strips NBSP; CSS does not. Reading it as empty
     // turns a value the engine refuses into a silent clear of the declaration.
     const styles = {
-      base: { [BASE_BREAKPOINT]: { padding: { blockStart: "12px" } } },
+      base: { [BASE_BREAKPOINT]: { width: "12px" } },
     } as NodeStyles;
-    const editor = mount({ spacing: true }, styles);
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const editor = mount({ dimensions: true }, styles);
+    const field = fieldsOf("width").getByLabelText("Width");
 
     fireEvent.change(field, { target: { value: "\u00a0" } });
     fireEvent.blur(field);
@@ -2009,11 +2074,11 @@ describe("controls", () => {
     // A host switching state or breakpoint leaves this field mounted, and where
     // both addresses hold the same value the synchronisation effect does not
     // run — so an unfinished draft would commit into the new address.
-    register({ spacing: true });
+    register({ dimensions: true });
     const editor = editorFor(documentOf());
     const { rerender } = render(<StyleInspectorPanel editor={editor} />);
 
-    fireEvent.change(fieldsOf("padding").getByLabelText("Block start"), {
+    fireEvent.change(fieldsOf("minWidth").getByLabelText("Min width"), {
       target: { value: "99px" },
     });
 
@@ -2021,7 +2086,7 @@ describe("controls", () => {
 
     // A fresh field for the new address, not the base breakpoint's draft.
     expect(
-      (fieldsOf("padding").getByLabelText("Block start") as HTMLInputElement)
+      (fieldsOf("minWidth").getByLabelText("Min width") as HTMLInputElement)
         .value
     ).toBe("");
   });
@@ -2030,8 +2095,8 @@ describe("controls", () => {
     // `role="alert"` announces once and is then gone. Without the relationship
     // being stated, a screen-reader user returning to the field — or meeting
     // several rejected controls — cannot tell which message belongs to which.
-    const editor = mount({ spacing: true });
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const editor = mount({ dimensions: true });
+    const field = fieldsOf("minWidth").getByLabelText("Min width");
 
     fireEvent.change(field, { target: { value: "12 furlongs" } });
     fireEvent.blur(field);
@@ -2050,20 +2115,16 @@ describe("controls", () => {
     // store the token's NAME as a literal — a value that looks right in the
     // field and compiles to nothing.
     const styles = {
-      base: {
-        [BASE_BREAKPOINT]: { padding: { blockStart: { $token: "space.4" } } },
-      },
+      base: { [BASE_BREAKPOINT]: { width: { $token: "space.4" } } },
     } as NodeStyles;
-    const editor = mount({ spacing: true }, styles);
-    const padding = fieldsOf("padding");
+    const editor = mount({ dimensions: true }, styles);
+    const width = fieldsOf("width");
 
-    expect(padding.getByText("space.4")).toBeDefined();
-    expect(padding.queryByDisplayValue("space.4")).toBeNull();
+    expect(width.getByText("space.4")).toBeDefined();
+    expect(width.queryByDisplayValue("space.4")).toBeNull();
 
     // The row's Reset removes it.
-    fireEvent.click(
-      padding.getByRole("button", { name: /^Reset Padding block start at / })
-    );
+    fireEvent.click(width.getByRole("button", { name: /^Reset Width at / }));
 
     expect(editor.applyAll).toHaveBeenCalledTimes(1);
   });
@@ -2148,6 +2209,9 @@ describe("the background image and gradient, which both write background-image",
   it("draws the image picker for the image only, and the gradient as its own field", () => {
     // Both rows set `background-image`; only the image is a file to choose.
     mount({ background: { image: true, gradient: true } });
+    // A block holding no blocks keeps its image behind "+ Image" while a
+    // gradient is up front beside it.
+    fireEvent.click(screen.getByRole("button", { name: "+ Image" }));
     expect(
       fieldsOf("background").getByRole("group", { name: "Image" })
     ).toBeTruthy();
@@ -2491,14 +2555,15 @@ describe("naming a value the panel cannot edit", () => {
 });
 
 describe("the numeric affordances a simple measurement earns", () => {
-  const withPadding = (value: string): NodeStyles =>
+  /** One side of a border's width set, so its four sides are drawn apart. */
+  const withBorderWidth = (value: string): NodeStyles =>
     ({
-      base: { [BASE_BREAKPOINT]: { padding: { blockStart: value } } },
+      base: { [BASE_BREAKPOINT]: { border: { width: { blockStart: value } } } },
     }) as NodeStyles;
 
   it("steps a measurement with the arrow keys, keeping its unit", () => {
-    const editor = mount({ spacing: true }, withPadding("12px"));
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const editor = mount({ border: true }, withBorderWidth("12px"));
+    const field = fieldsOf("border").getByLabelText("Block start");
 
     fireEvent.keyDown(field, { key: "ArrowUp" });
 
@@ -2507,22 +2572,26 @@ describe("the numeric affordances a simple measurement earns", () => {
       id: "a",
       patch: {
         styles: {
-          base: { [BASE_BREAKPOINT]: { padding: { blockStart: "13px" } } },
+          base: {
+            [BASE_BREAKPOINT]: { border: { width: { blockStart: "13px" } } },
+          },
         },
       },
     });
   });
 
   it("steps by ten with Shift, which is what every comparable editor does", () => {
-    const editor = mount({ spacing: true }, withPadding("12px"));
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const editor = mount({ border: true }, withBorderWidth("12px"));
+    const field = fieldsOf("border").getByLabelText("Block start");
 
     fireEvent.keyDown(field, { key: "ArrowDown", shiftKey: true });
 
     expect(editor.applyAll.mock.calls[0]?.[0]?.[0]).toMatchObject({
       patch: {
         styles: {
-          base: { [BASE_BREAKPOINT]: { padding: { blockStart: "2px" } } },
+          base: {
+            [BASE_BREAKPOINT]: { border: { width: { blockStart: "2px" } } },
+          },
         },
       },
     });
@@ -2534,10 +2603,10 @@ describe("the numeric affordances a simple measurement earns", () => {
     // an expression the author spent real effort on — silently, because the
     // result is a perfectly valid declaration.
     const editor = mount(
-      { spacing: true },
-      withPadding("clamp(1rem, 2vw, 3rem)")
+      { border: true },
+      withBorderWidth("clamp(1rem, 2vw, 3rem)")
     );
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const field = fieldsOf("border").getByLabelText("Block start");
 
     fireEvent.keyDown(field, { key: "ArrowUp" });
     fireEvent.keyDown(field, { key: "ArrowDown", shiftKey: true });
@@ -2547,15 +2616,15 @@ describe("the numeric affordances a simple measurement earns", () => {
   });
 
   it("declines a step the property would reject, rather than writing and being refused", () => {
-    // `padding` takes no negative measurement, so stepping `0px` down has no
+    // A border's width takes no negative measurement, so stepping `0px` down has no
     // legal answer. The distinction the assertions draw is between DECLINING
     // and writing something the validator then rejects: both leave the document
     // untouched, so `apply` alone cannot tell them apart. A rejected write also
     // raises the refusal message beside the field, so its ABSENCE is what says
     // the step never happened — the author gets a key that quietly does
     // nothing, not an error for a value they never typed.
-    const editor = mount({ spacing: true }, withPadding("0px"));
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const editor = mount({ border: true }, withBorderWidth("0px"));
+    const field = fieldsOf("border").getByLabelText("Block start");
 
     fireEvent.keyDown(field, { key: "ArrowDown" });
 
@@ -2565,49 +2634,47 @@ describe("the numeric affordances a simple measurement earns", () => {
   });
 
   it("offers a unit menu only where the value is one measurement", () => {
-    mount({ spacing: true }, withPadding("12px"));
+    mount({ border: true }, withBorderWidth("12px"));
     expect(
-      fieldsOf("padding").getByLabelText("Unit for Padding block start")
+      fieldsOf("border").getByLabelText("Unit for Border block start")
     ).toBeDefined();
 
     cleanup();
     clearBlocks();
-    mount({ spacing: true }, withPadding("auto"));
+    mount({ border: true }, withBorderWidth("auto"));
     // A menu rendered over `auto` could only offer no-ops, and a control that
     // silently does nothing is worse than one that is not drawn.
     expect(
-      fieldsOf("padding").queryByLabelText("Unit for Padding block start")
+      fieldsOf("border").queryByLabelText("Unit for Border block start")
     ).toBeNull();
   });
 
   it("names each side's unit menu for that side, not for the property", () => {
     // A composite draws one menu per side. Named from the property alone, all
-    // four would announce "Unit for Padding" and a screen-reader user could not
+    // four would announce "Unit for Border" and a screen-reader user could not
     // tell which side a menu edits, so the distinctness is asserted by naming
     // two of them rather than by matching one string.
-    mount({ spacing: true }, {
+    mount({ border: true }, {
       base: {
         [BASE_BREAKPOINT]: {
-          padding: { blockStart: "12px", blockEnd: "4px" },
+          border: { width: { blockStart: "12px", blockEnd: "4px" } },
         },
       },
     } as NodeStyles);
-    const padding = fieldsOf("padding");
+    const border = fieldsOf("border");
 
-    expect(
-      padding.getByLabelText("Unit for Padding block start")
-    ).toBeDefined();
-    expect(padding.getByLabelText("Unit for Padding block end")).toBeDefined();
+    expect(border.getByLabelText("Unit for Border block start")).toBeDefined();
+    expect(border.getByLabelText("Unit for Border block end")).toBeDefined();
   });
 
   it("keeps a stored unit the menu does not offer, rather than showing an empty one", () => {
     // `ch` is a valid length this build does not put in the menu. A controlled
     // select with no matching item renders a BLANK trigger over a value that is
     // doing something, so the stored unit is carried as its own item.
-    mount({ spacing: true }, withPadding("12ch"));
+    mount({ border: true }, withBorderWidth("12ch"));
 
     expect(
-      fieldsOf("padding").getByLabelText("Unit for Padding block start")
+      fieldsOf("border").getByLabelText("Unit for Border block start")
     ).toHaveProperty("textContent", "ch");
   });
 
@@ -2615,23 +2682,24 @@ describe("the numeric affordances a simple measurement earns", () => {
     // `1e-3rem` is a legal value with no decimal count that both preserves it
     // and survives a step: composing one back rounds it to `0`. Declining is
     // what keeps it intact, so neither affordance is offered.
-    const editor = mount({ spacing: true }, withPadding("1e-3rem"));
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const editor = mount({ border: true }, withBorderWidth("1e-3rem"));
+    const field = fieldsOf("border").getByLabelText("Block start");
 
     fireEvent.keyDown(field, { key: "ArrowUp" });
 
     expect(editor.applyAll).not.toHaveBeenCalled();
     expect(field).toHaveProperty("value", "1e-3rem");
     expect(
-      fieldsOf("padding").queryByLabelText("Unit for Padding block start")
+      fieldsOf("border").queryByLabelText("Unit for Border block start")
     ).toBeNull();
   });
 });
 
 describe("dragging a number field's label", () => {
-  const withPadding = (value: string): NodeStyles =>
+  /** One side of a border's width set, so its four sides are drawn apart. */
+  const withBorderWidth = (value: string): NodeStyles =>
     ({
-      base: { [BASE_BREAKPOINT]: { padding: { blockStart: value } } },
+      base: { [BASE_BREAKPOINT]: { border: { width: { blockStart: value } } } },
     }) as NodeStyles;
 
   /** A pointer event carrying the fields the gesture and React read. */
@@ -2657,9 +2725,15 @@ describe("dragging a number field's label", () => {
     return event;
   }
 
-  /** The label naming one of padding's sides, and its field. */
+  /**
+   * The label naming one side of a border's width, and its field, with "Same
+   * on all sides" turned off where the sides agree, so each is drawn.
+   */
   function side(name: string): { label: HTMLElement; field: HTMLInputElement } {
-    const field = fieldsOf("padding").getByLabelText(name) as HTMLInputElement;
+    const border = fieldsOf("border");
+    const link = border.getByRole("button", { name: "Same on all sides" });
+    if (link.getAttribute("aria-pressed") === "true") fireEvent.click(link);
+    const field = border.getByLabelText(name) as HTMLInputElement;
     const label = document.querySelector(`label[for="${field.id}"]`);
     if (!(label instanceof HTMLElement))
       throw new Error(`no label for ${name}`);
@@ -2697,7 +2771,7 @@ describe("dragging a number field's label", () => {
     );
 
   it("marks the label as draggable on a field holding one measurement", () => {
-    mount({ spacing: true }, withPadding("12px"));
+    mount({ border: true }, withBorderWidth("12px"));
     const { label } = side("Block start");
     expect(label.hasAttribute("data-scrub")).toBe(true);
     // Out of the admin's `[data-slot="label"]` pointer cursor, which would
@@ -2707,14 +2781,14 @@ describe("dragging a number field's label", () => {
   });
 
   it("does not mark a label whose value is not one measurement", () => {
-    mount({ spacing: true }, withPadding("clamp(1rem, 2vw, 3rem)"));
+    mount({ border: true }, withBorderWidth("clamp(1rem, 2vw, 3rem)"));
     const { label } = side("Block start");
     expect(label.hasAttribute("data-scrub")).toBe(false);
     expect(label.getAttribute("data-slot")).toBe("label");
   });
 
   it("shows the value in the field at once, and writes the release's value", () => {
-    const editor = mount({ spacing: true }, withPadding("12px"));
+    const editor = mount({ border: true }, withBorderWidth("12px"));
     const { label, field } = side("Block start");
 
     drag(label, [6, 10, 20], {}, false);
@@ -2730,7 +2804,7 @@ describe("dragging a number field's label", () => {
   });
 
   it("treats a press that stays inside the dead zone as a click, writing nothing", () => {
-    const editor = mount({ spacing: true }, withPadding("12px"));
+    const editor = mount({ border: true }, withBorderWidth("12px"));
     const { label, field } = side("Block start");
 
     drag(label, [2, 3]);
@@ -2740,26 +2814,27 @@ describe("dragging a number field's label", () => {
   });
 
   it("steps by ten with Shift and by a tenth with Alt", () => {
-    const shifted = mount({ spacing: true }, withPadding("12px"));
+    const shifted = mount({ border: true }, withBorderWidth("12px"));
     drag(side("Block start").label, [5], { shiftKey: true });
     expect(written(shifted)).toEqual(['"62px"']);
 
     cleanup();
     clearBlocks();
-    const fine = mount({ spacing: true }, withPadding("12px"));
+    const fine = mount({ border: true }, withBorderWidth("12px"));
     drag(side("Block start").label, [5], { altKey: true });
     expect(written(fine)).toEqual(['"12.5px"']);
   });
 
   it("keeps the field's unit, and rests at what the property takes", () => {
-    const editor = mount({ spacing: true }, withPadding("2rem"));
-    // Padding takes no negative length: dragged far left it rests at zero.
+    const editor = mount({ border: true }, withBorderWidth("2rem"));
+    // A border's width takes no negative length: dragged far left it rests at
+    // zero.
     drag(side("Block start").label, [-40]);
     expect(written(editor)).toEqual(['"0rem"']);
   });
 
   it("restores the value on Escape and writes nothing", () => {
-    const editor = mount({ spacing: true }, withPadding("12px"));
+    const editor = mount({ border: true }, withBorderWidth("12px"));
     const { label, field } = side("Block start");
 
     drag(label, [30], {}, false);
@@ -2778,7 +2853,7 @@ describe("dragging a number field's label", () => {
   });
 
   it("writes the value at the release, where the last move fell short of it", () => {
-    const editor = mount({ spacing: true }, withPadding("12px"));
+    const editor = mount({ border: true }, withBorderWidth("12px"));
     drag(side("Block start").label, [10], {}, false);
     act(() => {
       document.dispatchEvent(pointer("pointerup", { clientX: 125 }));
@@ -2787,7 +2862,7 @@ describe("dragging a number field's label", () => {
   });
 
   it("puts the value back when the pointer is cancelled mid-drag, writing nothing", () => {
-    const editor = mount({ spacing: true }, withPadding("12px"));
+    const editor = mount({ border: true }, withBorderWidth("12px"));
     const { label, field } = side("Block start");
 
     drag(label, [30], {}, false);
@@ -2804,7 +2879,7 @@ describe("dragging a number field's label", () => {
     // Focus stays in the field through the press, so its blur can come
     // mid-drag: it must not write the preview, leaving the release to write
     // once.
-    const editor = mount({ spacing: true }, withPadding("12px"));
+    const editor = mount({ border: true }, withBorderWidth("12px"));
     const { label, field } = side("Block start");
     field.focus();
 
@@ -2824,7 +2899,7 @@ describe("dragging a number field's label", () => {
     // The drag's value came from the old block, so neither block is
     // written and the field shows the new one's, whether the row is drawn
     // afresh for it (section bodies are keyed by block) or reused.
-    register({ spacing: true });
+    register({ border: true });
     const document = {
       formatVersion: 1,
       kind: "page",
@@ -2834,14 +2909,14 @@ describe("dragging a number field's label", () => {
           type: "acme/box",
           version: 1,
           props: {},
-          styles: withPadding("12px"),
+          styles: withBorderWidth("12px"),
         },
         {
           id: "b",
           type: "acme/box",
           version: 1,
           props: {},
-          styles: withPadding("40px"),
+          styles: withBorderWidth("40px"),
         },
       ],
     } as unknown as BlockDocument;
@@ -2862,7 +2937,7 @@ describe("dragging a number field's label", () => {
   });
 
   it("does not scrub on touch, so a tap still reaches the field", () => {
-    const editor = mount({ spacing: true }, withPadding("12px"));
+    const editor = mount({ border: true }, withBorderWidth("12px"));
     const { label } = side("Block start");
 
     const press = pointer("pointerdown", {
@@ -2883,13 +2958,13 @@ describe("dragging a number field's label", () => {
   });
 
   it("starts an empty field from zero in the field's unit", () => {
-    const editor = mount({ spacing: true });
+    const editor = mount({ border: true });
     drag(side("Block start").label, [8]);
     expect(written(editor)).toEqual(['"8px"']);
   });
 
   it("steps by a tenth with Alt on the arrow keys too", () => {
-    const editor = mount({ spacing: true }, withPadding("12px"));
+    const editor = mount({ border: true }, withBorderWidth("12px"));
     fireEvent.keyDown(side("Block start").field, {
       key: "ArrowUp",
       altKey: true,
@@ -2899,9 +2974,10 @@ describe("dragging a number field's label", () => {
 });
 
 describe("what the arrow keys do and do not claim", () => {
-  const withPadding = (value: string): NodeStyles =>
+  /** One side of a border's width set, so its four sides are drawn apart. */
+  const withBorderWidth = (value: string): NodeStyles =>
     ({
-      base: { [BASE_BREAKPOINT]: { padding: { blockStart: value } } },
+      base: { [BASE_BREAKPOINT]: { border: { width: { blockStart: value } } } },
     }) as NodeStyles;
 
   it("steps the DRAFT an author is mid-edit on, not the stored value", () => {
@@ -2909,8 +2985,8 @@ describe("what the arrow keys do and do not claim", () => {
     // arrow doing nothing precisely while the field is being used — and reading
     // `stored` instead would step from a value the author has already moved on
     // from, discarding what they typed.
-    const editor = mount({ spacing: true }, withPadding("12px"));
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const editor = mount({ border: true }, withBorderWidth("12px"));
+    const field = fieldsOf("border").getByLabelText("Block start");
 
     fireEvent.change(field, { target: { value: "20px" } });
     fireEvent.keyDown(field, { key: "ArrowUp" });
@@ -2920,7 +2996,9 @@ describe("what the arrow keys do and do not claim", () => {
     expect(editor.applyAll.mock.calls[1]?.[0]?.[0]).toMatchObject({
       patch: {
         styles: {
-          base: { [BASE_BREAKPOINT]: { padding: { blockStart: "21px" } } },
+          base: {
+            [BASE_BREAKPOINT]: { border: { width: { blockStart: "21px" } } },
+          },
         },
       },
     });
@@ -2931,8 +3009,8 @@ describe("what the arrow keys do and do not claim", () => {
     // An IME uses the arrows to move through conversion candidates. Stepping
     // there edits the style AND suppresses the candidate move, so the author
     // loses the keystroke twice over. The shortcut manager states the same rule.
-    const editor = mount({ spacing: true }, withPadding("12px"));
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const editor = mount({ border: true }, withBorderWidth("12px"));
+    const field = fieldsOf("border").getByLabelText("Block start");
 
     fireEvent.keyDown(field, { key: "ArrowUp", isComposing: true });
 
@@ -2946,8 +3024,8 @@ describe("what the arrow keys do and do not claim", () => {
       // Claiming one mutates a style and adds an undo entry from a keystroke
       // the author aimed somewhere else entirely. Alt is a field's fine step,
       // as on a label drag: see "dragging a number field's label".
-      const editor = mount({ spacing: true }, withPadding("12px"));
-      const field = fieldsOf("padding").getByLabelText("Block start");
+      const editor = mount({ border: true }, withBorderWidth("12px"));
+      const field = fieldsOf("border").getByLabelText("Block start");
 
       fireEvent.keyDown(field, { key: "ArrowUp", [modifier]: true });
 
@@ -2959,15 +3037,16 @@ describe("what the arrow keys do and do not claim", () => {
     // Two controls edit one value. With the draft private to the text field,
     // the menu read `stored` instead — so typing `20` over `12px` and then
     // picking `rem` committed `12rem`, silently discarding the 20 on screen.
-    // `20` alone is refused on blur (padding takes no unitless number), which
-    // is exactly why the stale value was still there to be composed from.
-    const editor = mount({ spacing: true }, withPadding("12px"));
-    const padding = fieldsOf("padding");
-    const field = padding.getByLabelText("Block start");
+    // The editor here never stores the `20px` that typing writes, so the
+    // stored value is still `12px` when the unit is picked: a menu composing
+    // from it would write `12rem`.
+    const editor = mount({ border: true }, withBorderWidth("12px"));
+    const border = fieldsOf("border");
+    const field = border.getByLabelText("Block start");
 
     fireEvent.change(field, { target: { value: "20" } });
     fireEvent.blur(field);
-    fireEvent.click(padding.getByLabelText("Unit for Padding block start"));
+    fireEvent.click(border.getByLabelText("Unit for Border block start"));
     fireEvent.click(screen.getByRole("option", { name: "rem" }));
 
     const written = editor.applyAll.mock.calls.at(-1)?.[0]?.[0] as {
@@ -2975,23 +3054,23 @@ describe("what the arrow keys do and do not claim", () => {
         styles?: Record<string, Record<string, Record<string, unknown>>>;
       };
     };
-    const side = written.patch?.styles?.base?.[BASE_BREAKPOINT]?.padding as
-      | { blockStart?: unknown }
+    const stored = written.patch?.styles?.base?.[BASE_BREAKPOINT]?.border as
+      | { width?: { blockStart?: unknown } }
       | undefined;
-    expect(side?.blockStart).toBe("20rem");
+    expect(stored?.width?.blockStart).toBe("20rem");
   });
 
   it("points a refusal at the unit menu as well as the field", () => {
     // A unit change can be refused, and the message explaining it is rendered
     // once for the whole field. A screen-reader user who returns to the MENU is
     // otherwise sitting on the control that failed with nothing saying so.
-    // `-5px` is refused because `padding` takes no negative measurement, and it
+    // `-5px` is refused because a border's width takes no negative measurement, and it
     // is still A MEASUREMENT — which matters, because the menu follows the
     // draft. A refusal that leaves unparseable text behind removes the menu
     // legitimately, so it could not carry a description at all.
-    mount({ spacing: true }, withPadding("12px"));
-    const padding = fieldsOf("padding");
-    const field = padding.getByLabelText("Block start");
+    mount({ border: true }, withBorderWidth("12px"));
+    const border = fieldsOf("border");
+    const field = border.getByLabelText("Block start");
 
     fireEvent.change(field, { target: { value: "-5px" } });
     fireEvent.blur(field);
@@ -3000,7 +3079,7 @@ describe("what the arrow keys do and do not claim", () => {
     // pass in the world where it is absent — which is the world the assertion
     // is supposed to rule out — so the menu is required first and described
     // second.
-    const unit = padding.getByLabelText("Unit for Padding block start");
+    const unit = border.getByLabelText("Unit for Border block start");
     const description = field.getAttribute("aria-describedby");
     expect(description).not.toBeNull();
     expect(unit.getAttribute("aria-describedby")).toBe(description);
@@ -3011,10 +3090,10 @@ describe("what the arrow keys do and do not claim", () => {
     // The engine accepts more fractional digits than `toFixed` takes, so
     // composing one would raise a RangeError in the middle of a keystroke.
     const editor = mount(
-      { spacing: true },
-      withPadding(`0.${"1".repeat(101)}px`)
+      { border: true },
+      withBorderWidth(`0.${"1".repeat(101)}px`)
     );
-    const field = fieldsOf("padding").getByLabelText("Block start");
+    const field = fieldsOf("border").getByLabelText("Block start");
 
     expect(() => fireEvent.keyDown(field, { key: "ArrowUp" })).not.toThrow();
     expect(editor.applyAll).not.toHaveBeenCalled();
@@ -3022,12 +3101,29 @@ describe("what the arrow keys do and do not claim", () => {
 });
 
 describe("a length field's unit", () => {
+  /**
+   * The box as a component's top block, which goes wherever the component is
+   * placed: no parent is known, so "Inside its parent" draws no Width and
+   * Size keeps its own, the length field these cases type in. In a page,
+   * that Width is drawn under "Inside its parent" instead.
+   */
+  function mount(
+    supports: Record<string, boolean | Record<string, boolean>>,
+    styles?: NodeStyles
+  ) {
+    register(supports);
+    const editor = editorFor({ ...documentOf(styles), kind: "component" });
+    render(<StyleInspectorPanel editor={editor} />);
+    return editor;
+  }
+
   /** Width inherited from a class `.card`, nothing stored on the box. */
   function mountCardedWidth(value: string): void {
     register({ dimensions: true });
     const editor = editorFor({
       formatVersion: 1,
-      kind: "page",
+      // A component's top block, as `mount` above says why.
+      kind: "component",
       nodes: [
         {
           id: "a",
@@ -3135,9 +3231,12 @@ describe("a length field's unit", () => {
   });
 
   it("hints at a number alone for a length whose unset value is not a word", () => {
-    // Margin allows `auto` but starts at 0, so its hint stays a number.
-    mount({ spacing: true });
-    const top = fieldsOf("padding").getByLabelText(
+    // A position's offset allows `auto`, which an author sets there on
+    // purpose, so an "Auto" hint on an unset one would read as that value.
+    mount({ position: true }, {
+      base: { [BASE_BREAKPOINT]: { position: { type: "absolute" } } },
+    } as NodeStyles);
+    const top = fieldsOf("position").getByLabelText(
       "Block start"
     ) as HTMLInputElement;
     expect(top.placeholder).not.toBe("Auto");
@@ -3306,14 +3405,16 @@ describe("a length field's unit", () => {
   it("drops a held number once the stored value moves under it", () => {
     // An undo while the menu is open must not be reversed when it closes.
     register({ dimensions: true });
-    const before = editorFor(documentOf());
+    // A component's top block, as `mount` above says why.
+    const before = editorFor({ ...documentOf(), kind: "component" });
     const view = render(<StyleInspectorPanel editor={before} />);
     const trigger = typeThenFocusUnit("20");
-    const after = editorFor(
-      documentOf({
+    const after = editorFor({
+      ...documentOf({
         base: { [BASE_BREAKPOINT]: { width: "50px" } },
-      } as NodeStyles)
-    );
+      } as NodeStyles),
+      kind: "component",
+    });
     // The typing itself was written as it went in.
     expect(before.applyAll).toHaveBeenCalledTimes(1);
     view.rerender(<StyleInspectorPanel editor={after} />);
@@ -3348,6 +3449,10 @@ describe("a side or a corner, in plain words", () => {
         {...(orientation === undefined ? {} : { sideOrientation: orientation })}
       />
     );
+    // A border's width is one value until "Same on all sides" is turned off.
+    const linked = screen.queryByRole("button", { name: "Same on all sides" });
+    if (linked?.getAttribute("aria-pressed") === "true")
+      fireEvent.click(linked);
     return Array.from(
       document.querySelectorAll(
         `[data-property="${property}"] .nx-style-inspector__field-label-text`
@@ -3355,15 +3460,15 @@ describe("a side or a corner, in plain words", () => {
     ).map(label => label.textContent);
   }
 
-  it("names a border's sides Top, Bottom, Left and Right", () => {
-    // "Top" and "Right" are CSS's logical words, not an
+  it("names a border's sides Top, Right, Bottom and Left", () => {
+    // "Block start" and "Inline end" are CSS's logical words, not an
     // author's. Named for a left-to-right horizontal element unless the
-    // canvas says otherwise.
+    // canvas says otherwise, going round the box.
     const labels = sideLabels("border", { border: true }, LTR);
-    expect(labels.slice(0, 4)).toEqual(["Top", "Bottom", "Left", "Right"]);
+    expect(labels.slice(0, 4)).toEqual(["Top", "Right", "Bottom", "Left"]);
   });
 
-  it("names them from the element's direction, Right first on a right-to-left page", () => {
+  it("names them from the element's direction, its inline start Right on a right-to-left page", () => {
     const labels = sideLabels(
       "border",
       { border: true },
@@ -3372,28 +3477,28 @@ describe("a side or a corner, in plain words", () => {
         direction: "rtl",
       }
     );
-    expect(labels.slice(0, 4)).toEqual(["Top", "Bottom", "Right", "Left"]);
+    expect(labels.slice(0, 4)).toEqual(["Top", "Right", "Bottom", "Left"]);
   });
 
   it("keeps the logical words until the canvas has said which way the element runs", () => {
     // A guessed "Left" is wrong on a right-to-left or vertical page; the
-    // logical word is true on every page.
+    // logical word is true on every page. In the shorthand's order.
     const labels = sideLabels("border", { border: true }, undefined);
     expect(labels.slice(0, 4)).toEqual([
       "Block start",
+      "Inline end",
       "Block end",
       "Inline start",
-      "Inline end",
     ]);
   });
 
-  it("hints at a border's width as a border is drawn, not as a length in general", () => {
-    // "16px" read as a heavy frame where a border is usually a hairline.
+  it("shows an empty border width as empty, never an example width", () => {
+    // An example ("1", or "16px" before it) reads as a width the border has.
     mount({ border: true });
     const top = document.querySelector<HTMLInputElement>(
       '[data-property="border"] input'
     );
-    expect(top?.placeholder).toBe("1");
+    expect(top?.placeholder).toBe("");
   });
 
   it("names a radius's corners Top left and the rest", () => {
@@ -3437,20 +3542,21 @@ describe("a property named like its section", () => {
   });
 
   it("keeps the heading of a property its section does not name", () => {
-    mount({ spacing: true });
-    // Padding's four sides, in the section titled Spacing.
+    mount({ effects: true });
+    // The appear animation's fields, in the section titled Effects.
     const heading = document.querySelector(
-      '[data-property="padding"] .nx-style-inspector__property-label'
+      '[data-property="appear"] .nx-style-inspector__property-label'
     );
-    expect(heading?.textContent).toBe("Padding");
+    expect(heading?.textContent).toBe("Animation when it appears");
   });
 });
 
 describe("where a control's value came from", () => {
   /** The dot for one property's single control. */
+  /** The field's provenance mark: the dot, or the tag an inherited value wears. */
   const dotIn = (property: string) =>
     document.querySelector(
-      `[data-property="${property}"] .nx-style-inspector__provenance`
+      `[data-property="${property}"] :is(.nx-style-inspector__provenance, [data-source-tag])`
     );
 
   /**
@@ -3526,9 +3632,8 @@ describe("where a control's value came from", () => {
   const fromCard = (over: Record<string, unknown>) =>
     entry({ origin: { kind: "class", id: "cls-1", slug: "card" }, ...over });
   const sourceIn = (property: string) =>
-    document.querySelector(
-      `[data-property="${property}"] .nx-style-inspector__provenance-source`
-    )?.textContent;
+    document.querySelector(`[data-property="${property}"] [data-source-tag]`)
+      ?.textContent;
 
   it("lays out a shared target's controls by its own display, not the block's", () => {
     // Card stores `display: flex`; this block overrides it to `block`. While
@@ -3792,7 +3897,7 @@ describe("where a control's value came from", () => {
     );
     expect(input?.getAttribute("placeholder")).toBe("#123456");
     expect(input?.value).toBe("");
-    expect(sourceIn("color")).toBe("From .card");
+    expect(sourceIn("color")).toBe("from .card");
   });
 
   it("shows an inherited opacity in percent, however small its number is written", () => {
@@ -3822,9 +3927,9 @@ describe("where a control's value came from", () => {
   it("opens the picker on the inherited colour it paints", () => {
     // From the fallback, a small adjustment committed an unrelated colour.
     mountCarded([fromCard({ value: "#336699" })], { color: true });
-    fireEvent.click(screen.getByRole("button", { name: "Colour for Colour" }));
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
     // The raw picker sits under Custom colour, after the site's variables.
-    fireEvent.click(screen.getByRole("button", { name: "Custom colour" }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     const picker = document.querySelector<HTMLElement>(
       ".nx-style-inspector__picker"
     );
@@ -3833,6 +3938,24 @@ describe("where a control's value came from", () => {
     expect(
       (hex as HTMLInputElement | undefined)?.value.toLowerCase()
     ).toContain("336699");
+  });
+
+  it("names where an inherited colour comes from on the picker's Not set", () => {
+    mountCarded([fromCard({ value: "#336699" })], { color: true });
+    fireEvent.click(screen.getByRole("button", { name: "Color for Color" }));
+    const unset = within(
+      screen.getByRole("listbox", { name: "Site colors" })
+    ).getByRole("option", { name: /^Not set/ });
+    // The tag's whole source, beside the colour it paints.
+    expect(unset.textContent).toBe(
+      `Not set${dotIn("color")?.getAttribute("aria-label")}`
+    );
+    expect(unset.textContent).toContain("Comes from .card");
+    expect(
+      unset
+        .querySelector<HTMLElement>('[data-row="unset"]')
+        ?.style.getPropertyValue("--nx-swatch")
+    ).toBe("#336699");
   });
 
   it("paints an inherited colour in its swatch, marked as inherited", () => {
@@ -3855,7 +3978,7 @@ describe("where a control's value came from", () => {
     );
     const flex = screen.getByRole("radio", { name: "Flex, inherited" });
     expect(flex.getAttribute("aria-checked")).toBe("false");
-    expect(sourceIn("display")).toBe("From .card");
+    expect(sourceIn("display")).toBe("from .card");
   });
 
   it("shows an inherited weight by its name, not Not set", () => {
@@ -3863,8 +3986,11 @@ describe("where a control's value came from", () => {
     mountCarded([fromCard({ property: "font-weight", value: "700" })], {
       typography: true,
     });
-    expect(screen.getByLabelText(/^Font weight/).textContent).toBe("Bold 700");
-    expect(sourceIn("fontWeight")).toBe("From .card");
+    // The value, then where it comes from, in the list's own box.
+    expect(screen.getByLabelText(/^Font weight/).textContent).toBe(
+      "Bold 700from .card"
+    );
+    expect(sourceIn("fontWeight")).toBe("from .card");
   });
 
   it("names the enclosing block an inherited colour comes from, as Layers does", () => {
@@ -3904,10 +4030,8 @@ describe("where a control's value came from", () => {
         }
       />
     );
-    expect(sourceIn("color")).toBe("From Hero");
-    expect(dotIn("color")?.getAttribute("aria-label")).toBe(
-      "Inherited from Hero"
-    );
+    expect(sourceIn("color")).toBe("from Hero");
+    expect(dotIn("color")?.getAttribute("aria-label")).toBe("Comes from Hero");
     expect(
       document
         .querySelector('[data-property="color"] input')
@@ -3966,7 +4090,7 @@ describe("where a control's value came from", () => {
     );
     const dot = dotIn("color");
     expect(dot?.getAttribute("data-provenance")).toBe("inherited");
-    expect(dot?.getAttribute("aria-label")).toBe("From .card");
+    expect(dot?.getAttribute("aria-label")).toBe("Comes from .card");
   });
 
   it("refuses to style a block whose id another block also uses", () => {
@@ -4058,7 +4182,7 @@ describe("where a control's value came from", () => {
       />
     );
 
-    expect(dotIn("color")?.getAttribute("aria-label")).toBe("From .card");
+    expect(dotIn("color")?.getAttribute("aria-label")).toBe("Comes from .card");
   });
 
   it("puts the same sentence in TEXT, for someone who tabs rather than points", () => {
@@ -4107,28 +4231,20 @@ describe("where a control's value came from", () => {
       />
     );
 
-    // An inherited value's source is shown without focus, in brief, with the
-    // dot's whole sentence on the caption for a pointer.
-    const source = document.querySelector(
-      '[data-property="color"] .nx-style-inspector__provenance-source'
-    );
-
-    // The POPULATION first. Both sides of the comparison below read through
-    // `?.`, so a query that found nothing would compare `undefined` with
-    // `undefined` and pass while nothing was rendered at all.
-    expect(dotIn("color")).not.toBeNull();
-    expect(source).not.toBeNull();
-    expect(source?.getAttribute("title")).toBe(
-      dotIn("color")?.getAttribute("aria-label")
-    );
-    expect(source?.textContent).toBe("From .card");
-    expect(source?.getAttribute("aria-hidden")).toBe("true");
-    // And the whole sentence in text for a keyboard user, as for "Set here":
-    // the caption is brief and may be cut short.
+    // An inherited value's source is shown without focus, in brief, as a
+    // tag named by the whole source: one element carries both, so there is
+    // no second copy to announce or to drift.
+    const tag = dotIn("color");
+    expect(tag).not.toBeNull();
+    expect(tag?.textContent).toBe("from .card");
+    expect(tag?.getAttribute("aria-label")).toBe("Comes from .card");
+    // And the whole source in text for a keyboard user, shown on focus: the
+    // tag takes no focus of its own. Hidden from assistive technology, which
+    // has it as the tag's name already.
     const text = document.querySelector(
       '[data-property="color"] .nx-style-inspector__provenance-text'
     );
-    expect(text?.textContent).toBe(dotIn("color")?.getAttribute("aria-label"));
+    expect(text?.textContent).toBe(tag?.getAttribute("aria-label"));
     expect(text?.getAttribute("aria-hidden")).toBe("true");
   });
 
@@ -4363,7 +4479,7 @@ describe("where a control's value came from", () => {
      */
     mountWithTrace(undefined);
     expect(dotIn("color")).toBeNull();
-    expect(fieldsOf("color").getByLabelText("Colour")).toBeTruthy();
+    expect(fieldsOf("color").getByLabelText("Color")).toBeTruthy();
   });
 
   it("draws nothing when the trace cannot say WHICH control wrote it", () => {
@@ -4423,12 +4539,12 @@ describe("where a control's value came from", () => {
      * several controls on screen, all of them answer, which is only possible
      * from one shared subject.
      */
-    register({ spacing: true });
+    register({ border: true });
     const editor = editorFor(
       documentOf({
         base: {
           [BASE_BREAKPOINT]: {
-            padding: { blockStart: "8px", blockEnd: "12px" },
+            border: { width: { blockStart: "8px", blockEnd: "12px" } },
           },
         },
       })
@@ -4440,18 +4556,19 @@ describe("where a control's value came from", () => {
           {
             nodes: editor.document.nodes,
             entries: [
-              entry({ property: "padding-block-start", value: "8px" }),
-              entry({ property: "padding-block-end", value: "12px" }),
+              entry({ property: "border-block-start-width", value: "8px" }),
+              entry({ property: "border-block-end-width", value: "12px" }),
             ] as never,
           } as never
         }
       />
     );
 
-    // `spacing` draws a field per side, so the panel is answering for several
-    // controls at once — which one shared subject is what makes affordable.
+    // A border's width whose sides differ draws a field per side, so the panel
+    // is answering for several controls at once — which one shared subject is
+    // what makes affordable.
     const dots = document.querySelectorAll(
-      '[data-property="padding"] .nx-style-inspector__provenance'
+      '[data-property="border"] .nx-style-inspector__provenance'
     );
     expect(dots.length).toBe(2);
     expect(
@@ -4678,7 +4795,7 @@ describe("naming the place a value came from", () => {
         editing as never,
         "a:hover"
       )?.text
-    ).toBe("Inherited from the Link colour control");
+    ).toBe("Inherited from the Link color control");
   });
 
   it("still says 'this block' when the control's OWN rule won", () => {
@@ -4714,7 +4831,7 @@ describe("naming the place a value came from", () => {
     expect(describeProvenance(undefined, editing as never)).toBeNull();
   });
 
-  describe("in brief, as the caption shown beside an inherited value", () => {
+  describe("in brief, as the tag beside an inherited value says it", () => {
     const sourceFor = (
       origin: unknown,
       entry = at(),
@@ -4733,52 +4850,50 @@ describe("naming the place a value came from", () => {
       // already knows: they selected this block.
       expect(
         sourceFor({ kind: "node", id: "a" }, at({ breakpoint: "md" }))
-      ).toBe("From Medium");
+      ).toBe("Medium");
       expect(sourceFor({ kind: "node", id: "a" }, at({ state: "hover" }))).toBe(
-        "From Hover"
+        "Hover"
       );
       expect(
         sourceFor(
           { kind: "node", id: "a" },
           at({ breakpoint: "md", state: "hover" })
         )
-      ).toBe("From Medium · Hover");
+      ).toBe("Medium · Hover");
     });
 
     it("names the tier it came from, with what differs after it", () => {
       expect(sourceFor({ kind: "class", id: "cls-1", slug: "card" })).toBe(
-        "From .card"
+        ".card"
       );
       expect(
         sourceFor(
           { kind: "class", id: "cls-1", slug: "card" },
           at({ breakpoint: "md" })
         )
-      ).toBe("From .card · Medium");
-      expect(sourceFor({ kind: "page" })).toBe("From the page");
+      ).toBe(".card · Medium");
+      expect(sourceFor({ kind: "page" })).toBe("the page");
       expect(sourceFor({ kind: "node", id: "outer" })).toBe(
-        "From an enclosing block"
+        "an enclosing block"
       );
     });
 
     it("calls a block's defaults and the typography baseline defaults", () => {
       expect(sourceFor({ kind: "blockType", type: "acme/box" })).toBe(
-        "From block defaults"
+        "Block defaults"
       );
       expect(sourceFor({ kind: "blockType", type: "acme/section" })).toBe(
-        "From enclosing block defaults"
+        "Enclosing block defaults"
       );
       // A heading's weight from the h2 baseline: the element an author sees
       // in the HTML tag control, not the tier's internal name.
-      expect(sourceFor({ kind: "element", tag: "h2" })).toBe(
-        "From H2 defaults"
-      );
+      expect(sourceFor({ kind: "element", tag: "h2" })).toBe("H2 defaults");
     });
 
     it("names the Site text row a heading's size or the page's text came from", () => {
       expect(
         sourceFor({ kind: "element", tag: "h2" }, at({ property: "font-size" }))
-      ).toBe("From Site text: Heading 2");
+      ).toBe("H2 · default text");
       const text = describeProvenance(
         {
           kind: "inherited",
@@ -4787,14 +4902,14 @@ describe("naming the place a value came from", () => {
         } as never,
         editing as never
       )?.text;
-      expect(text).toBe("From Site text: Body");
+      expect(text).toBe("From Default text: Body");
       // A heading's weight is the element's own default, not a row's.
       expect(
         sourceFor(
           { kind: "element", tag: "h2" },
           at({ property: "font-weight" })
         )
-      ).toBe("From H2 defaults");
+      ).toBe("H2 defaults");
     });
 
     it("names no breakpoint after defaults, which no breakpoint edits", () => {
@@ -4802,13 +4917,13 @@ describe("naming the place a value came from", () => {
       // is not, since defaults are no tier's to edit.
       expect(
         sourceFor({ kind: "element", tag: "h2" }, at({ breakpoint: "md" }))
-      ).toBe("From H2 defaults");
+      ).toBe("H2 defaults");
       expect(
         sourceFor(
           { kind: "blockType", type: "acme/box" },
           at({ breakpoint: "md" })
         )
-      ).toBe("From block defaults");
+      ).toBe("Block defaults");
     });
 
     it("names the control a descendant rule came from by its label alone", () => {
@@ -4818,7 +4933,7 @@ describe("naming the place a value came from", () => {
           at({ property: "color", descendant: " a" }),
           "a:hover"
         )
-      ).toBe("From Link colour");
+      ).toBe("Link color");
     });
   });
 });
@@ -4937,12 +5052,12 @@ describe("the action a control's breakpoint provenance earns", () => {
 
     const label = action("reset")?.getAttribute("aria-label");
     /*
-     * Named by the PROPERTY, not the leaf alone. `margin` and `padding` both
-     * have a block start, so two controls would offer buttons called "Reset
-     * Block start" and a screen-reader user could not tell which style each
+     * Named by the PROPERTY, not the leaf alone. A border's width and a
+     * position's offsets both have a block start, so two controls would offer
+     * buttons called "Reset Block start" and a screen-reader user could not tell which style each
      * removes — the same reason the panel computes an action name for `Clear`.
      */
-    expect(label).toContain("Colour");
+    expect(label).toContain("Color");
     /*
      * The tier a reset falls back to is NAMED, not left to be guessed. The
      * unconditional tier is called what the device switcher calls it — the
@@ -5012,17 +5127,20 @@ describe("the action a control's breakpoint provenance earns", () => {
 
   it("names the action by its PROPERTY, not by the leaf alone", () => {
     /*
-     * `margin` and `padding` both have a block start, so a button named from
-     * the leaf alone reads "Reset Block start" on both and a screen-reader user
+     * A border's width and a position's offsets both have a block start, so a
+     * button named from the leaf alone reads "Reset Block start" on both and a
+     * screen-reader user
      * cannot tell which style each removes. The panel already computes an
      * action name for exactly this — `Clear` on a token value uses it — and a
      * simple property like `color` cannot show the difference, because there
      * the property label and the leaf label are the same word.
      */
-    register({ spacing: true });
+    register({ border: true });
     const editor = editorFor(
       documentOf({
-        base: { [BASE_BREAKPOINT]: { padding: { blockStart: "8px" } } },
+        base: {
+          [BASE_BREAKPOINT]: { border: { width: { blockStart: "8px" } } },
+        },
       })
     );
     render(
@@ -5036,7 +5154,7 @@ describe("the action a control's breakpoint provenance earns", () => {
             entries: [
               {
                 origin: { kind: "node", id: "a" },
-                property: "padding-block-start",
+                property: "border-block-start-width",
                 value: "8px",
                 state: "base",
                 breakpoint: BASE_BREAKPOINT,
@@ -5049,10 +5167,10 @@ describe("the action a control's breakpoint provenance earns", () => {
     );
 
     const label = document
-      .querySelector('[data-property="padding"] [data-action="reset"]')
+      .querySelector('[data-property="border"] [data-action="reset"]')
       ?.getAttribute("aria-label");
 
-    expect(label).toContain("Padding");
+    expect(label).toContain("Border");
     expect(label).toContain("Reset");
   });
 
@@ -5153,7 +5271,7 @@ describe("the action a control's breakpoint provenance earns", () => {
 
     expect(action("jump")?.textContent).toBe("From Tablet");
     expect(action("jump")?.getAttribute("aria-label")).toMatch(
-      /^Edit Colour at Tablet/
+      /^Edit Color at Tablet/
     );
     expect(
       document.querySelector(
@@ -5498,378 +5616,6 @@ describe("a segmented keyword control behaves as a toggle", () => {
   });
 });
 
-/**
- * A per-side property drawn as the box it describes.
- *
- * Two things are asserted here that no CSS file can state: that the box is
- * drawn ONLY when the edited element's axes are known, and that each side is
- * marked with WHICH side it is so the stylesheet can place it by identity
- * rather than by counting siblings.
- *
- * The orientation is supplied rather than measured in most of these, because
- * jsdom computes neither `writing-mode` nor `direction` — which is the same
- * reason the panel treats an unreadable orientation as a reason to draw rows.
- * The last test does the measuring, through the wrapper that owns the canvas.
- */
-describe("a per-side property is drawn as a box", () => {
-  const LTR = { writingMode: "horizontal-tb", direction: "ltr" } as const;
-
-  /** The Style panel with an orientation already resolved, or deliberately not. */
-  function mountWithOrientation(
-    orientation: { writingMode: string; direction: string } | undefined
-  ) {
-    register({ spacing: true });
-    const editor = editorFor(documentOf());
-    render(
-      <StyleInspectorPanel
-        editor={editor}
-        {...(orientation === undefined ? {} : { sideOrientation: orientation })}
-      />
-    );
-    return document.querySelector(
-      '[data-property="padding"]'
-    ) as HTMLElement | null;
-  }
-
-  /** The element carrying the box arrangement, which is INSIDE the property. */
-  const frameOf = (box: HTMLElement | null) =>
-    box?.querySelector(".nx-style-inspector__side-box") as HTMLElement | null;
-
-  /** The one spacing box, margin around padding, in the element's axes. */
-  function mountSpacingBox(orientation: {
-    writingMode: string;
-    direction: string;
-  }) {
-    register({ spacing: true });
-    const editor = editorFor(documentOf());
-    render(
-      <StyleInspectorPanel editor={editor} sideOrientation={orientation} />
-    );
-    return {
-      editor,
-      box: document.querySelector(".nx-spacing-box") as HTMLElement | null,
-    };
-  }
-
-  it("draws margin and padding as ONE box, padding inside margin", () => {
-    // The design's box model: margin the outer ring, padding the inner, the
-    // element in the middle, rather than two separate crosses of fields.
-    const { box } = mountSpacingBox(LTR);
-
-    expect(document.querySelectorAll(".nx-spacing-box")).toHaveLength(1);
-    const margin = box?.querySelector('[data-ring="margin"]');
-    const padding = margin?.querySelector('[data-ring="padding"]');
-    expect(padding).toBeTruthy();
-    expect(margin?.querySelectorAll(":scope > [data-side]")).toHaveLength(4);
-    expect(padding?.querySelectorAll(":scope > [data-side]")).toHaveLength(4);
-  });
-
-  it("names each side in plain words for the element's axes", () => {
-    // "Margin top" rather than "Top": the box is drawn because the
-    // element's axes are known, and in them the sides have physical names.
-    const { box } = mountSpacingBox(LTR);
-    const within_ = within(box as HTMLElement);
-
-    expect(within_.getByLabelText("Margin top")).toBeDefined();
-    expect(within_.getByLabelText("Margin left")).toBeDefined();
-    expect(within_.getByLabelText("Padding right")).toBeDefined();
-    expect(within_.getByLabelText("Padding bottom")).toBeDefined();
-  });
-
-  it("mirrors the inline names on a right-to-left element", () => {
-    const { box } = mountSpacingBox({
-      writingMode: "horizontal-tb",
-      direction: "rtl",
-    });
-    const field = within(box as HTMLElement).getByLabelText("Padding right");
-
-    expect(field.closest("[data-side]")?.getAttribute("data-side")).toBe(
-      "inlineStart"
-    );
-  });
-
-  it("marks each side with WHICH side it is, not with its position", () => {
-    /*
-     * The property the stylesheet places on. The heading, a form selector and
-     * the notice for a withdrawn property are all siblings of the four sides,
-     * so a rule counting elements moves every side the moment one appears.
-     */
-    const box = mountWithOrientation(LTR);
-
-    expect(frameOf(box)?.getAttribute("data-sides")).toBe("logical");
-    // In the document in the order Tab visits them, the shorthand's order:
-    // top, then the inline end (right in a left-to-right page), bottom, and
-    // the inline start. Where each is DRAWN is the stylesheet's, by side.
-    expect(
-      Array.from(box?.querySelectorAll("[data-side]") ?? [], field =>
-        field.getAttribute("data-side")
-      )
-    ).toEqual(["blockStart", "inlineEnd", "blockEnd", "inlineStart"]);
-  });
-
-  it("moves Tab through margin then padding, each Top, Right, Bottom, Left, and never onto a reset", () => {
-    /*
-     * Typed as an author types a box: a value, Tab, a value. Every side holds
-     * a value first, so each has a reset beside it; a reset that was a Tab
-     * stop would take the next value instead of the next side.
-     *
-     * The sequence is read as the browser builds it, since jsdom moves no
-     * focus on Tab: every element in the box that takes focus from the
-     * keyboard, in document order (no positive tabindex is used here). The
-     * browser test in e2e presses the real key.
-     */
-    const all = {
-      blockStart: "1px",
-      inlineEnd: "1px",
-      blockEnd: "1px",
-      inlineStart: "1px",
-    };
-    register({ spacing: true });
-    const editor = editorFor(
-      documentOf({
-        base: { [BASE_BREAKPOINT]: { margin: all, padding: all } },
-      } as unknown as NodeStyles)
-    );
-    render(<StyleInspectorPanel editor={editor} sideOrientation={LTR} />);
-    const box = within(
-      document.querySelector(".nx-spacing-box") as HTMLElement
-    );
-    // The control: every side does have a reset to land on.
-    expect(box.getAllByRole("button", { name: /^Reset / })).toHaveLength(8);
-
-    const order = [
-      "Margin top",
-      "Margin right",
-      "Margin bottom",
-      "Margin left",
-      "Padding top",
-      "Padding right",
-      "Padding bottom",
-      "Padding left",
-    ];
-    const stops = Array.from(
-      document
-        .querySelector(".nx-spacing-box")
-        ?.querySelectorAll<HTMLElement>("input, button, [tabindex]") ?? []
-    ).filter(
-      element =>
-        element.tabIndex >= 0 &&
-        !(element as HTMLInputElement | HTMLButtonElement).disabled
-    );
-    const visited = stops.map(
-      element =>
-        element.getAttribute("aria-label") ??
-        (element as HTMLInputElement).labels?.[0]?.textContent?.trim() ??
-        ""
-    );
-
-    expect(visited).toEqual(order);
-  });
-
-  it("resets the focused side with Alt+Backspace, as its reset button does", () => {
-    const styles = {
-      base: { [BASE_BREAKPOINT]: { margin: { blockStart: "8px" } } },
-    } as unknown as NodeStyles;
-    register({ spacing: true });
-    const byButton = editorFor(documentOf(styles));
-    const first = render(
-      <StyleInspectorPanel editor={byButton} sideOrientation={LTR} />
-    );
-    fireEvent.click(
-      within(
-        document.querySelector(".nx-spacing-box") as HTMLElement
-      ).getByRole("button", { name: /^Reset Margin top/ })
-    );
-    first.unmount();
-
-    const byKey = editorFor(documentOf(styles));
-    render(<StyleInspectorPanel editor={byKey} sideOrientation={LTR} />);
-    const top = within(
-      document.querySelector(".nx-spacing-box") as HTMLElement
-    ).getByLabelText("Margin top");
-    fireEvent.keyDown(top, { key: "Backspace", altKey: true });
-
-    // The same write the button makes, so the key is the reset and not a
-    // second, slightly different one.
-    expect(byKey.applyAll).toHaveBeenCalledTimes(1);
-    expect(byKey.applyAll.mock.calls[0]?.[0]).toEqual(
-      byButton.applyAll.mock.calls[0]?.[0]
-    );
-  });
-
-  it("leaves Alt+Backspace alone on a side with nothing to reset", () => {
-    const { editor, box } = mountSpacingBox(LTR);
-    const top = within(box as HTMLElement).getByLabelText("Margin top");
-
-    // `fireEvent` answers whether the default went ahead: the key still
-    // deletes a word in the field when there is nothing to reset.
-    const wentAhead = fireEvent.keyDown(top, {
-      key: "Backspace",
-      altKey: true,
-    });
-
-    expect(wentAhead).toBe(true);
-    expect(editor.applyAll).not.toHaveBeenCalled();
-  });
-
-  it("goes round the box mirrored on a right-to-left element", () => {
-    // The order is the sides' logical one: top, inline end, bottom, inline
-    // start, which on a right-to-left element is top, left, bottom, right.
-    const { box } = mountSpacingBox({
-      writingMode: "horizontal-tb",
-      direction: "rtl",
-    });
-    const names = Array.from(
-      box?.querySelectorAll<HTMLButtonElement>(
-        "[data-ring='margin'] > [data-side] .nx-spacing-side"
-      ) ?? [],
-      side => side.labels?.[0]?.textContent?.trim() ?? ""
-    );
-
-    expect(names).toEqual([
-      "Margin top",
-      "Margin left",
-      "Margin bottom",
-      "Margin right",
-    ]);
-  });
-
-  /** A side's description, read as assistive technology reads it. */
-  function descriptionOf(field: HTMLElement): string {
-    return (field.getAttribute("aria-describedby") ?? "")
-      .split(" ")
-      .map(id => document.getElementById(id)?.textContent ?? "")
-      .join(" ");
-  }
-
-  it("names the reset key in each side's description, as this keyboard spells it", () => {
-    const { box } = mountSpacingBox(LTR);
-    const top = within(box as HTMLElement).getByLabelText("Margin top");
-
-    expect(descriptionOf(top)).toBe("Alt+Backspace resets this side.");
-    // A description, not an error: the side is not marked invalid by it.
-    expect(top.getAttribute("aria-invalid")).toBeNull();
-  });
-
-  it("names the key Option+Delete on a Mac, in words", () => {
-    const original = Object.getOwnPropertyDescriptor(
-      window.navigator,
-      "platform"
-    );
-    Object.defineProperty(window.navigator, "platform", {
-      value: "MacIntel",
-      configurable: true,
-    });
-    try {
-      const { box } = mountSpacingBox(LTR);
-      const top = within(box as HTMLElement).getByLabelText("Margin top");
-
-      // In words, as a Mac keyboard labels the keys: a spoken description
-      // where glyphs like ⌥ would be skipped.
-      expect(descriptionOf(top)).toBe("Option+Delete resets this side.");
-    } finally {
-      if (original !== undefined) {
-        Object.defineProperty(window.navigator, "platform", original);
-      }
-    }
-  });
-
-  it("carries the EDITED ELEMENT's axes, so its grid resolves in them", () => {
-    /*
-     * Grid columns run along the inline axis, so putting the element's own
-     * writing mode on the box is what makes column one the inline START edge in
-     * a right-to-left page as well as a left-to-right one. Read from the style
-     * attribute because that is the whole mechanism — there is no map from
-     * logical side to physical edge anywhere to assert instead.
-     */
-    const box = mountWithOrientation({
-      writingMode: "vertical-rl",
-      direction: "rtl",
-    });
-
-    /*
-     * Read as custom properties, which is how they are handed over: applied
-     * inline they would outrank every selector, and the narrow fallback could
-     * only take the axes back by shouting.
-     */
-    expect(frameOf(box)?.style.getPropertyValue("--nx-side-writing-mode")).toBe(
-      "vertical-rl"
-    );
-    expect(frameOf(box)?.style.getPropertyValue("--nx-side-direction")).toBe(
-      "rtl"
-    );
-  });
-
-  it("draws ROWS, not a box, when the element's axes are unknown", () => {
-    /*
-     * The whole reason the reading is allowed to fail. A box is a positional
-     * claim — this control is the leading edge — and an unknown orientation
-     * cannot support one. Four labelled rows name their side in words instead,
-     * which is true whichever way the element runs.
-     *
-     * `undefined` here is the ordinary state, not an error: the canvas mounts
-     * after styles load, and a block whose render returns a promise shows a
-     * fallback first.
-     */
-    const box = mountWithOrientation(undefined);
-
-    expect(frameOf(box)).toBeNull();
-    expect(box?.querySelectorAll("[data-side]").length).toBe(0);
-    // The sides are still all there and still named — the fallback is a layout
-    // change, never a control that goes missing.
-    expect(
-      within(box as HTMLElement).getByLabelText("Block start")
-    ).toBeDefined();
-    expect(
-      within(box as HTMLElement).getByLabelText("Inline start")
-    ).toBeDefined();
-  });
-
-  it("resolves the axes from the CANVAS, through the panel that owns it", () => {
-    /*
-     * The forwarding hop, and the only test here that measures rather than is
-     * told. `StyleInspectorPanel` taking an orientation proves nothing about
-     * `InspectorPanel` reading one, and that is the component the page-builder
-     * plugin mounts.
-     */
-    const canvasRoot = document.createElement("div");
-    const drawn = document.createElement("div");
-    drawn.setAttribute("data-nx-node", "a");
-    canvasRoot.append(drawn);
-    document.body.append(canvasRoot);
-
-    const real = window.getComputedStyle.bind(window);
-    vi.spyOn(window, "getComputedStyle").mockImplementation(((
-      element: Element,
-      pseudo?: string | null
-    ) =>
-      element === drawn
-        ? ({
-            writingMode: "horizontal-tb",
-            direction: "rtl",
-          } as unknown as CSSStyleDeclaration)
-        : real(element, pseudo)) as typeof window.getComputedStyle);
-
-    register({ spacing: true });
-    render(
-      <InspectorPanel
-        editor={editorFor(documentOf())}
-        canvasRoot={canvasRoot}
-      />
-    );
-    // The Inspector opens on Content, and the box lives in the Style tab.
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
-
-    const box = document.querySelector(
-      '[data-property="padding"]'
-    ) as HTMLElement | null;
-    expect(frameOf(box)?.getAttribute("data-sides")).toBe("logical");
-    expect(frameOf(box)?.style.getPropertyValue("--nx-side-direction")).toBe(
-      "rtl"
-    );
-  });
-});
-
 describe("opacity in percent", () => {
   it("shows a stored opacity in percent, in the field and on its slider", () => {
     mount({ effects: true }, { base: { [BASE_BREAKPOINT]: { opacity: 0.5 } } });
@@ -6051,6 +5797,7 @@ describe("an image's focal point", () => {
 
   it("is drawn over the block's own picture, and writes object-position", () => {
     const editor = mountImage("cover", "/team.png");
+    openSection(/^Size/);
     expect(
       document.querySelector(".nx-focal__picture")?.getAttribute("src")
     ).toBe("/team.png");
@@ -6063,28 +5810,33 @@ describe("an image's focal point", () => {
 
   it("does not choose a point when its label is clicked", () => {
     const editor = mountImage("cover");
+    openSection(/^Size/);
     fireEvent.click(screen.getByText("Focal point"));
     expect(editor.applyAll).not.toHaveBeenCalled();
   });
 });
 
 describe("an image's fit", () => {
-  it("is named Fit, its CSS name in the label's tooltip", async () => {
-    // "Object fit" is how CSS names it. Plain "Fit", since the same row fits
-    // a video, an embed or a canvas as well as an image.
-    mount(
-      { dimensions: true },
-      { base: { [BASE_BREAKPOINT]: { objectFit: "cover" } } }
+  it("is named Image fit, its CSS name in the label's tooltip", async () => {
+    // "Object fit" is how CSS names it; the panel's word is "Image fit".
+    register({ dimensions: true });
+    render(
+      <StyleInspectorPanel
+        editor={editorFor(
+          documentOf({ base: { [BASE_BREAKPOINT]: { objectFit: "cover" } } })
+        )}
+        renderedTag="img"
+      />
     );
     openSection(/^Size/);
-    expect(screen.getByRole("radiogroup", { name: "Fit" })).toBeDefined();
+    expect(screen.getByRole("radiogroup", { name: "Image fit" })).toBeDefined();
     // Size's own Fit, not Inside its parent's Fill / Fit / Fixed choice.
     const row = document.querySelector<HTMLElement>(
       '[data-property="objectFit"]'
     )!;
     fireEvent.pointerMove(row.querySelector(".nx-inspector__field")!);
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
-    expect(tip.textContent).toMatch(/^Object fit/);
+    expect(tip.textContent).toMatch(/^How the picture fills .*object-fit/);
   });
 });
 
@@ -6152,8 +5904,8 @@ describe("text decoration", () => {
       { typography: true },
       { base: { [BASE_BREAKPOINT]: { textDecoration: "underline dotted" } } }
     );
-    const label = document.querySelector(
-      '[data-property="textDecoration"] label'
+    const label = propertyRow("textDecoration")?.querySelector(
+      "label"
     ) as HTMLLabelElement;
     expect(label.htmlFor).toBe("");
     fireEvent.click(label);
@@ -6169,8 +5921,8 @@ describe("text decoration", () => {
       { typography: true },
       { base: { [BASE_BREAKPOINT]: { textDecoration: "underline overline" } } }
     );
-    const label = document.querySelector(
-      '[data-property="textDecoration"] label'
+    const label = propertyRow("textDecoration")?.querySelector(
+      "label"
     ) as HTMLLabelElement;
     expect(label.htmlFor).toBe(
       fieldsOf("textDecoration").getByRole("textbox").id
@@ -6179,15 +5931,15 @@ describe("text decoration", () => {
 });
 
 describe("letter case", () => {
-  it("is named by its CSS name in CSS properties, its plain words in the tooltip", async () => {
-    // Added in "CSS properties", where the CSS name is what a developer
-    // looks for; "Letter case" says what it is.
+  it("is up front in Text as Letter case, its plain words in the tooltip", async () => {
+    // Drawn in Text without being added, named as a text style's editor
+    // names its choices.
     mount(
       { typography: true },
       { base: { [BASE_BREAKPOINT]: { textTransform: "uppercase" } } }
     );
-    const group = screen.getByRole("radiogroup", { name: "text-transform" });
-    expect(await hintOf("text-transform")).toMatch(/^Letter case/);
+    const group = screen.getByRole("radiogroup", { name: /^Letter case/ });
+    expect(await hintOf("Letter case")).toMatch(/^Show the text in capitals/);
     expect(
       within(group).getByRole("radio", { name: "Uppercase" })
     ).toBeDefined();
@@ -6240,6 +5992,7 @@ describe("the Baseline gate on the panel", () => {
       },
     } as NodeStyles;
     mount({ layout: true }, styles);
+    openSection(/^CSS properties/);
     fireEvent.click(screen.getByRole("combobox", { name: /^grid-auto-flow/ }));
     const options = screen.getAllByRole("option", { name: "Row, fill gaps" });
     expect(options).toHaveLength(1);
@@ -6330,11 +6083,11 @@ describe("a read-only design", () => {
     // The guard is the write path's own, asked of the live document: a lock set
     // in Layers after the panel drew still stops the next edit, though the
     // field on screen was drawn editable.
-    register({ spacing: true });
+    register({ dimensions: true });
     const document = documentOf();
     const editor = editorFor(document);
     render(<StyleInspectorPanel editor={editor} />);
-    const input = fieldsOf("margin").getByLabelText("Block start");
+    const input = fieldsOf("minWidth").getByLabelText("Min width");
 
     editor.document = {
       ...document,
@@ -6374,6 +6127,43 @@ describe("which elements count as media for the fit controls", () => {
     // A `<picture>` only chooses a source; the image inside it is what fits.
     expect(fitShown("picture")).toBe(false);
     expect(fitShown("div")).toBe(false);
+  });
+
+  it("names the fit Image fit on an image, and plainly Fit on a frame or a video", () => {
+    const fitName = (renderedTag: string) => {
+      register({ dimensions: true });
+      const editor = editorFor(documentOf());
+      const { unmount } = render(
+        <StyleInspectorPanel
+          editor={editor}
+          renderedTag={renderedTag}
+          cascade={{ nodes: editor.document.nodes, entries: [] } as never}
+        />
+      );
+      openSection(/^Size/);
+      // The fit's choices, by the name an assistive reader hears.
+      const name = ["Image fit", "Fit"].find(
+        each => screen.queryByRole("radiogroup", { name: each }) !== null
+      );
+      unmount();
+      clearBlocks();
+      return name;
+    };
+    // An Embed draws a frame, which may hold a video, a map or a page.
+    expect(fitName("iframe")).toBe("Fit");
+    expect(fitName("video")).toBe("Fit");
+    // The control: a picture keeps its own word.
+    expect(fitName("img")).toBe("Image fit");
+  });
+
+  it("names the fit plainly Fit where nothing says the block draws a picture", () => {
+    // As a block style is edited from Design: no block on the canvas, so
+    // nothing says what it draws, and an Embed's style is no picture's.
+    register({ dimensions: true });
+    render(<StyleInspectorPanel editor={editorFor(documentOf())} />);
+    openSection(/^Size/);
+    expect(screen.queryByRole("radiogroup", { name: "Fit" })).not.toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Image fit" })).toBeNull();
   });
 
   it("shows them before the canvas has said what the block draws", () => {
@@ -6519,7 +6309,7 @@ describe("what the Style tab tells the panel's filter", () => {
     // And says a shared style is the target, which draws no block shortcuts.
     expect(report.mock.lastCall?.[0]?.shared).toBe(true);
     // And reports the style's own values at every state and device, which
-    // "Also changed on" reads, not the block's.
+    // "Also set on" reads, not the block's.
     expect(report.mock.lastCall?.[0]?.styles).toEqual({
       base: { [BASE_BREAKPOINT]: { color: "#ff0000" } },
     });

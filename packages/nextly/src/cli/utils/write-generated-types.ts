@@ -82,9 +82,12 @@ export function generateTypesFile(
 ): GeneratedFile {
   // Without these names the types write `PermissionSlug` and `EventName` as
   // bare `string`, widening what the app's own permissions and events narrow.
+  // Every collection and Single typed below names its permissions and events,
+  // the Schema Builder's included, as boot seeds and emits them for all.
   const { permissionSlugs, eventNames } = collectCodegenNames(
     options.config,
-    options.plugins
+    options.plugins,
+    { collections: options.collections, singles: options.singles }
   );
 
   const typesFile = new TypeGenerator({

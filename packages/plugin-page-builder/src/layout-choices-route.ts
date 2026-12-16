@@ -22,12 +22,13 @@ import {
   type BlockDocument,
   type DocumentLimits,
   type LayoutRegion,
+  type PagePart,
+  type StoredSiteParts,
 } from "@nextlyhq/blocks-engine";
 import {
   NextlyError,
   PENDING_CHANGE_KEY,
   type PluginRouteContext,
-  type PluginRoutePermissionScope,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
@@ -35,6 +36,8 @@ import { COMPONENTS_SLUG } from "./collections/components";
 import { LAYOUTS_SLUG } from "./collections/layouts";
 import { PAGES_SLUG } from "./collections/pages";
 import { TEMPLATES_SLUG } from "./collections/templates";
+import { AS_THE_SYSTEM, type SystemReading } from "./component-store-source";
+import { SETS_READ_CONTEXT } from "./default-layout/sets-retirement";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
 import {
   starterRecordStore,
@@ -49,6 +52,7 @@ import { idsKeptByWorkflowKey } from "./entry-reads";
 import {
   LAYOUT_CHOICES_DRAFTS_PARAM,
   LAYOUT_CHOICES_LOCALE_PARAM,
+  LAYOUT_CHOICES_PART_PARAMS,
   LAYOUT_CHOICES_PICTURES_PARAM,
   LAYOUT_CHOICES_ROUTE_PATH,
   LAYOUT_CHOICES_SEARCH_PARAM,
@@ -60,6 +64,7 @@ import {
   type LayoutChoice,
   type LayoutChoicesResponse,
   type PageCollectionResponse,
+  type PartComponentFacts,
   type RegionComponentFacts,
 } from "./layout-choices-contract";
 import { fencedStateOf } from "./layout-removal/page-reference-guard";
@@ -75,6 +80,10 @@ import {
 } from "./library-route";
 import { publishedDefinitionsOf } from "./published-definitions";
 import { parseRouteQuery } from "./route-query";
+import {
+  mayReadForBuilderDrawing,
+  type SiteStyleRouteContext,
+} from "./site-style-route";
 
 /**
  * How many Layouts one answer lists. A site has a handful; the bound is there
@@ -96,6 +105,8 @@ export type LayoutChoicesContext = Pick<PluginRouteContext, "caller" | "self">;
 export interface LayoutChoicesRequest {
   /** The Layout the page has selected, by id, or null for none. */
   readonly selected: string | null;
+  /** The components the page chooses for its parts, by id. */
+  readonly parts?: Readonly<Partial<Record<PagePart, string>>>;
   /**
    * Where each listed Layout stands with Remove Layout's fence, asked once for
    * the whole list. Absent, no Layout is marked.
@@ -131,10 +142,56 @@ export interface LayoutChoicesRequest {
    * Absent, no region is told it shows the starter.
    */
   readonly starter?: () => Promise<StarterRecord | "made" | null>;
+  /**
+   * For someone admitted only to look at a page drawn: the published
+   * Layouts and components alone, read past the permissions they do not
+   * hold, with no draft asked about (`postureFor`).
+   */
+  readonly forDrawing?: boolean;
 }
 
 type Row = Record<string, unknown>;
-type AsUser = Awaited<ReturnType<typeof readingAsUser>>;
+/**
+ * As whom the reads are made: the caller, or, for someone admitted only to
+ * look at a page drawn (`forDrawing`), past the collections' permissions they
+ * do not hold, bounded to what is published.
+ */
+type AsUser = Awaited<ReturnType<typeof readingAsUser>> | SystemReading;
+
+/**
+ * How every read below is made: as whom, in which lifecycle states, and
+ * whether a working draft is asked about at all.
+ */
+interface ReadingPosture {
+  readonly reading: AsUser;
+  readonly status: "all" | "published";
+  readonly drafts: boolean;
+}
+
+/**
+ * The posture for the request: as the caller, every state they may read,
+ * with the drafts they may see; or, for drawing a page for someone who may
+ * only look at it, the published Layouts and components alone, read past
+ * the permissions they do not hold, and no draft asked about.
+ */
+async function postureFor(
+  ctx: LayoutChoicesContext,
+  request: LayoutChoicesRequest
+): Promise<ReadingPosture> {
+  if (request.forDrawing === true) {
+    // As the renderer reads what a visitor's page embeds.
+    return { reading: AS_THE_SYSTEM, status: "published", drafts: false };
+  }
+  return { reading: await readingAsUser(ctx), status: "all", drafts: true };
+}
+
+/** `ids`, where the posture asks about drafts; none where it does not. */
+function draftsAskedOf(
+  posture: ReadingPosture,
+  ids: readonly string[]
+): readonly string[] {
+  return posture.drafts ? ids : [];
+}
 
 /** The rows of a list read, whatever shape a double answers with. */
 function rowsOf(found: { items?: unknown }): Row[] {
@@ -184,7 +241,8 @@ export async function readLayoutChoices(
     ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ?? PAGE_BUILDER_SETTINGS_SLUG;
   // AS THE CALLER, every read below: a route reading as the instance would
   // answer every author with every Layout, whatever their rights say.
-  const asUser = await readingAsUser(ctx);
+  const posture = await postureFor(ctx, request);
+  const asUser = posture.reading;
 
   // In the language being edited: a Layout's regions are region content.
   const inLocale =
@@ -192,22 +250,25 @@ export async function readLayoutChoices(
   const listing = await nextly.find({
     collection: layouts,
     ...asUser,
+    // The plugin's own read: once the sets are retired it answers none
+    // rather than "not found".
+    context: { ...SETS_READ_CONTEXT },
     ...inLocale,
     ...(request.search === undefined
       ? {}
       : { where: { title: { contains: request.search } } }),
     // Every lifecycle state the caller may read: an unpublished Layout is a
     // choice the picker offers, marked as such.
-    status: "all",
+    status: posture.status,
     sort: "title",
     limit: MAX_LAYOUT_CHOICES,
     depth: 0,
   });
   const listed = rowsOf(listing);
-  const { defaultLayout } = await readLayoutSettings(nextly, {
-    layouts,
-    settings,
-  });
+  const { defaultLayout, parts: storedSiteParts } = await readLayoutSettings(
+    nextly,
+    { layouts, settings }
+  );
   // The two Layouts the page can be drawn inside, in that order.
   const focus = [
     ...new Set(
@@ -221,6 +282,7 @@ export async function readLayoutChoices(
     ...(await rowsPastTheBound(nextly, layouts, focus, listed, {
       ...asUser,
       ...inLocale,
+      status: posture.status,
     })),
   ];
   const items = rows
@@ -249,11 +311,27 @@ export async function readLayoutChoices(
   const drafts = await pendingDrafts(
     nextly,
     layouts,
-    focused.filter(item => item.published).map(item => item.id),
+    draftsAskedOf(
+      posture,
+      focused.filter(item => item.published).map(item => item.id)
+    ),
     { ...asUser, ...inLocale }
   );
+  // The components chosen per part, by the page and by the site, read as
+  // this author: what the per-part rule asks of each, and its title. None
+  // is read for a page and a site that choose no part on their own.
+  const partFacts = await partComponentFacts(
+    nextly,
+    components,
+    partIdsOf(request.parts, storedSiteParts),
+    { ...asUser, ...inLocale, status: posture.status }
+  );
+  const partRegions = partRegionsOf(request.parts, storedSiteParts, partFacts);
   const focusedComponents = [
-    ...new Set(focused.flatMap(item => item.regions.map(r => r.componentId))),
+    ...new Set([
+      ...focused.flatMap(item => item.regions.map(r => r.componentId)),
+      ...partRegions.map(region => region.componentId),
+    ]),
   ];
   // Only the Layouts a page can be drawn inside: the canvas draws no other,
   // and every other Layout's graph would only grow the answer. The menu's
@@ -272,6 +350,7 @@ export async function readLayoutChoices(
     },
     [
       focused.flatMap(item => item.regions),
+      partRegions,
       ...(request.pictures === true
         ? items
             .filter(item => !focus.includes(item.id))
@@ -291,9 +370,9 @@ export async function readLayoutChoices(
     components,
     // Each region's own component first, so a deep header cannot crowd the
     // footer's out of the bound.
-    [
+    draftsAskedOf(posture, [
       ...new Set([...focusedComponents, ...[...reachable.values()].flat()]),
-    ].slice(0, MAX_NESTED_DRAFT_READS),
+    ]).slice(0, MAX_NESTED_DRAFT_READS),
     { ...asUser, ...inLocale }
   );
 
@@ -370,8 +449,120 @@ export async function readLayoutChoices(
         ])
       ),
       regionDefinitions,
+      ...siteAnswer(storedSiteParts, partFacts),
+      partComponents: Object.fromEntries(partFacts),
     },
   };
+}
+
+/** The ids the page and the site name for their parts, once each. */
+function partIdsOf(
+  page: LayoutChoicesRequest["parts"],
+  site: StoredSiteParts
+): string[] {
+  return [
+    ...new Set(
+      [
+        page?.header,
+        page?.footer,
+        site.noDefaultHeader === true ? null : site.defaultHeader,
+        site.noDefaultFooter === true ? null : site.defaultFooter,
+      ].filter((id): id is string => typeof id === "string" && id !== "")
+    ),
+  ];
+}
+
+/**
+ * The regions the parts named on their own draw, whose PUBLISHED definitions
+ * the canvas needs: each named component the caller may read and that is
+ * published now. A part named but not published falls back by the rule, to a
+ * default whose definitions are read beside it.
+ */
+function partRegionsOf(
+  page: LayoutChoicesRequest["parts"],
+  site: StoredSiteParts,
+  facts: ReadonlyMap<string, PartComponentFacts>
+): LayoutRegion[] {
+  const named: [PagePart, string | null | undefined][] = [
+    ["header", page?.header],
+    ["footer", page?.footer],
+    ["header", site.noDefaultHeader === true ? null : site.defaultHeader],
+    ["footer", site.noDefaultFooter === true ? null : site.defaultFooter],
+  ];
+  const seen = new Set<string>();
+  return named.flatMap(([area, id]) => {
+    if (typeof id !== "string" || facts.get(id)?.published !== true) return [];
+    const key = `${area}:${id}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ area, componentId: id }];
+  });
+}
+
+/**
+ * The site's own part defaults as this author is told them: a component they
+ * cannot read is left out and marked, as an unreadable default set is.
+ */
+function siteAnswer(
+  stored: StoredSiteParts,
+  facts: ReadonlyMap<string, PartComponentFacts>
+): Pick<LayoutChoicesResponse["meta"], "siteParts" | "sitePartsUnreadable"> {
+  const unreadable: Partial<Record<PagePart, true>> = {};
+  const readable = (part: PagePart, id: string | null | undefined) => {
+    if (typeof id !== "string" || id === "") return null;
+    if (facts.has(id)) return id;
+    unreadable[part] = true;
+    return null;
+  };
+  return {
+    siteParts: {
+      defaultHeader: readable("header", stored.defaultHeader),
+      noDefaultHeader: stored.noDefaultHeader === true,
+      defaultFooter: readable("footer", stored.defaultFooter),
+      noDefaultFooter: stored.noDefaultFooter === true,
+    },
+    sitePartsUnreadable: unreadable,
+  };
+}
+
+/**
+ * The title and published state of each of `ids` the caller may read, in one
+ * read. A caller who may not read components is told of none.
+ */
+async function partComponentFacts(
+  nextly: LayoutChoicesDirectApi,
+  components: string,
+  ids: readonly string[],
+  reading: AsUser & { locale?: string; status: ReadingPosture["status"] }
+): Promise<Map<string, PartComponentFacts>> {
+  const wanted = [...new Set(ids)];
+  if (wanted.length === 0) return new Map();
+  let found: { items?: unknown };
+  try {
+    found = await nextly.find({
+      collection: components,
+      where: { id: { in: wanted } },
+      ...reading,
+      limit: wanted.length,
+      depth: 0,
+    });
+  } catch (error) {
+    if (NextlyError.isForbidden(error)) return new Map();
+    throw error;
+  }
+  const facts = new Map<string, PartComponentFacts>();
+  for (const row of rowsOf(found)) {
+    const id = rowId(row);
+    if (id === null) continue;
+    facts.set(id, {
+      title:
+        typeof row.title === "string" && row.title.trim() !== ""
+          ? row.title
+          : id,
+      published: row.status === "published",
+    });
+  }
+  return facts;
 }
 
 /**
@@ -434,7 +625,7 @@ async function rowsPastTheBound(
   layouts: string,
   focus: readonly string[],
   listed: readonly Row[],
-  reading: AsUser & { locale?: string }
+  reading: AsUser & { locale?: string; status: ReadingPosture["status"] }
 ): Promise<Row[]> {
   const have = new Set(listed.map(rowId));
   const missing = focus.filter(id => !have.has(id));
@@ -444,7 +635,7 @@ async function rowsPastTheBound(
       collection: layouts,
       where: { id: { in: missing } },
       ...reading,
-      status: "all",
+      context: { ...SETS_READ_CONTEXT },
       limit: missing.length,
       depth: 0,
     })
@@ -532,14 +723,14 @@ async function publishedDefinitions(
   drawings: readonly (readonly LayoutRegion[])[],
   read: { reading: AsUser; limits: DocumentLimits }
 ): Promise<Record<string, BlockDocument>> {
-  return publishedDefinitionsOf(
-    nextly,
-    store,
-    drawings
-      .filter(regions => regions.length > 0)
-      .map(regions => regionDocument(regions)),
-    read
-  );
+  const documents = drawings
+    .filter(regions => regions.length > 0)
+    .map(regions => regionDocument(regions));
+  // Each reading on its own, so the read is typed as the one it is.
+  const { reading, limits } = read;
+  return reading.overrideAccess
+    ? publishedDefinitionsOf(nextly, store, documents, { reading, limits })
+    : publishedDefinitionsOf(nextly, store, documents, { reading, limits });
 }
 
 /** An optional text parameter, where an empty value is none. */
@@ -569,6 +760,8 @@ const choicesQuery = z.object({
   // rather than read as "no pictures".
   [LAYOUT_CHOICES_PICTURES_PARAM]: z.literal("1").optional(),
   [LAYOUT_CHOICES_DRAFTS_PARAM]: z.literal("1").optional(),
+  [LAYOUT_CHOICES_PART_PARAMS.header]: optionalText(LAYOUT_ID_MAX),
+  [LAYOUT_CHOICES_PART_PARAMS.footer]: optionalText(LAYOUT_ID_MAX),
 });
 
 /** What the request asks, as the route reads it. */
@@ -578,6 +771,7 @@ export interface LayoutChoicesQuery {
   readonly search: string | undefined;
   readonly pictures: boolean;
   readonly drafts: boolean;
+  readonly parts: Readonly<Partial<Record<PagePart, string>>>;
 }
 
 /**
@@ -593,6 +787,8 @@ export function parseChoicesQuery(url: string | URL): LayoutChoicesQuery {
       LAYOUT_CHOICES_SEARCH_PARAM,
       LAYOUT_CHOICES_PICTURES_PARAM,
       LAYOUT_CHOICES_DRAFTS_PARAM,
+      LAYOUT_CHOICES_PART_PARAMS.header,
+      LAYOUT_CHOICES_PART_PARAMS.footer,
     ],
     choicesQuery,
     "header & footer choices route"
@@ -603,6 +799,21 @@ export function parseChoicesQuery(url: string | URL): LayoutChoicesQuery {
     search: query[LAYOUT_CHOICES_SEARCH_PARAM],
     pictures: query[LAYOUT_CHOICES_PICTURES_PARAM] === "1",
     drafts: query[LAYOUT_CHOICES_DRAFTS_PARAM] === "1",
+    parts: partsOfQuery(
+      query[LAYOUT_CHOICES_PART_PARAMS.header],
+      query[LAYOUT_CHOICES_PART_PARAMS.footer]
+    ),
+  };
+}
+
+/** The parts the query names, leaving out a part it names nothing for. */
+function partsOfQuery(
+  header: string | undefined,
+  footer: string | undefined
+): Partial<Record<PagePart, string>> {
+  return {
+    ...(header === undefined ? {} : { header }),
+    ...(footer === undefined ? {} : { footer }),
   };
 }
 
@@ -622,27 +833,55 @@ export function fenceStates(
 }
 
 /**
- * The route declaration: `read` on the Layouts collection, as resolved, with
- * component definitions read from the store the plugin was told about, under
- * the bounds the published renderer draws with.
+ * How the Layout choices answer the caller: as themselves, for whoever may
+ * read the Layouts collection (under the host's rename); the published
+ * Layouts and components alone, for someone who may only read a document
+ * the builder opens, so the page they look at is drawn inside its header
+ * and footer as on the site (`mayReadForBuilderDrawing`); or not at all.
+ */
+async function layoutChoicesAdmission(
+  ctx: SiteStyleRouteContext,
+  store: ComponentStore
+): Promise<"own" | "drawing" | null> {
+  if (ctx.caller === null) return null;
+  const layouts = ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG;
+  if (await ctx.caller.can("read", layouts)) return "own";
+  return (await mayReadForBuilderDrawing(ctx, store)) ? "drawing" : null;
+}
+
+/**
+ * The route declaration: `read` on the Layouts collection, as resolved, or
+ * the drawing admission above, judged by the handler before anything is
+ * read, with component definitions read from the store the plugin was told
+ * about, under the bounds the published renderer draws with.
  */
 export function layoutChoicesRoute(
   store: ComponentStore = DEFAULT_COMPONENT_STORE,
   limits: () => DocumentLimits = () => DEFAULT_LIMITS
 ): {
   method: "GET";
+  checksAccess: true;
   path: string;
-  requiredPermission: (scope: PluginRoutePermissionScope) => string;
-  handler: (req: Request, ctx: PluginRouteContext) => Promise<Response>;
+  handler: (
+    req: Request,
+    ctx: PluginRouteContext & SiteStyleRouteContext
+  ) => Promise<Response>;
 } {
   return {
     method: "GET",
     path: LAYOUT_CHOICES_ROUTE_PATH,
-    // A COMPUTED permission, so a host that renamed the collection still has
-    // a route its authors can call.
-    requiredPermission: ({ collection }) => collection(LAYOUTS_SLUG, "read"),
+    checksAccess: true, // The handler judges each caller.
     handler: async (req, ctx) => {
-      const query = parseChoicesQuery(req.url);
+      const admitted = await layoutChoicesAdmission(ctx, store);
+      if (admitted === null) {
+        throw NextlyError.forbidden({
+          logContext: { reason: "layout-choices-need-reading-rights" },
+        });
+      }
+      const query = {
+        ...parseChoicesQuery(req.url),
+        ...(admitted === "drawing" ? { forDrawing: true } : {}),
+      };
       // The Direct API through the plugin SDK, resolved per request, as the
       // plugin's other paths resolve it.
       const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");

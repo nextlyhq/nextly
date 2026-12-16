@@ -7,6 +7,12 @@
   color: var(--nx-muted-foreground);
 }
 
+/* A heading led by a name an author typed (a component's): shown as typed,
+   where the panel's own headings are set in capitals. */
+.nx-inspector__heading.nx-inspector__heading--typed {
+  text-transform: none;
+}
+
 /*
  * A rich-text field in the Content tab, drawn as a field at least four lines
  * high, so it never reads as a one-line input, and growing with its words (a
@@ -49,6 +55,22 @@
   line-height: inherit;
 }
 
+/*
+ * A list's markers and a quote's line, which the editor leaves to whatever
+ * draws the passage: on the canvas the page's own styles, here this sheet,
+ * since the admin's reset takes both away. The full editor draws the same
+ * (`format-bar.css`).
+ */
+.nx-builder-chrome .nx-inspector__rich-text :is(ul, ol) {
+  list-style-type: revert;
+  padding-inline-start: 1.5em;
+}
+
+.nx-builder-chrome .nx-inspector__rich-text blockquote {
+  border-inline-start: 4px solid var(--nx-border);
+  padding-inline-start: 0.75em;
+}
+
 /* "Open the full editor", under the panel's line on where Rich text is edited. */
 .nx-inspector__full-editor {
   align-self: flex-start;
@@ -60,6 +82,50 @@
   margin-inline-start: 0.5rem;
   font-family: var(--font-mono, ui-monospace, monospace);
   color: var(--nx-muted-foreground);
+}
+
+/*
+ * The chosen option in a closed menu ("Section — a themed part of the page"
+ * and <section>). The value is the short, exact part, so it always shows
+ * whole. The words show beside it, cut with an ellipsis, while at least 6em
+ * of them fit; with less room they are dropped rather than cut to a couple
+ * of letters, and the value shows alone. The words read whole in the open
+ * list, and the field's text, which a screen reader reads, keeps both.
+ *
+ * How: the two wrap as flex items in a box one line tall. The value is laid
+ * out first (`order`) and drawn after the words (`row-reverse`), so where the
+ * words' 6em does not fit beside it, the words wrap onto the hidden second
+ * line. No box runs past the field: a box laid out beyond its clipped end is
+ * hidden but still past the panel's edge.
+ */
+[data-slot="select-value"] > .nx-inspector__option {
+  display: flex;
+  flex-flow: row-reverse wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  height: 1lh;
+  min-width: 0;
+  overflow: hidden;
+}
+
+[data-slot="select-value"] .nx-inspector__option-words {
+  flex: 1 1 6em;
+  min-width: min(6em, 100%);
+  max-width: max-content;
+  padding-inline-end: 0.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-slot="select-value"] .nx-inspector__option-value {
+  order: -1;
+  flex: none;
+  max-width: 100%;
+  margin-inline-start: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The control, and a held row's reason under it, in the row's second column. */
@@ -131,6 +197,16 @@
 }
 
 /*
+ * A placement row's notes (a copy's Style saying the style it holds is not
+ * worn), in the note room a colour's notes keep, under the row across its
+ * whole width.
+ */
+.nx-inspector__field--exposed > .nx-style-inspector__colour-notes {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+/*
  * Where a row's value came from, as a quiet line under the field ("From the
  * component", "Set on this page") in sentence case at the panel's small size,
  * where a 10px capitalised tag read as an internal term. Muted for the
@@ -163,6 +239,29 @@
   font-size: var(--text-xs);
   line-height: 1.4;
   color: var(--nx-builder-destructive-text);
+}
+
+/* How many characters a text has left once it nears its limit: muted, in
+   figures of one width so the count does not jitter as it changes; in the
+   destructive tone once the text is past the limit. */
+.nx-inspector__text-count {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: var(--nx-muted-foreground);
+}
+
+.nx-inspector__text-count[data-over] {
+  color: var(--nx-builder-destructive-text);
+}
+
+/* Advice about a value that is allowed: the warning tone, never an error. */
+.nx-inspector__advice {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--nx-builder-warning-text);
 }
 
 /*
@@ -272,7 +371,10 @@
   width: var(--nx-expose-toggle-size);
   height: var(--nx-expose-toggle-size);
   /* The label column's end, reaching half into the gap after it. */
-  margin-left: calc(6.5rem + 0.25rem - var(--nx-expose-toggle-size));
+  margin-left: calc(
+    var(--nx-field-label-column) + var(--nx-field-gap) / 2 -
+      var(--nx-expose-toggle-size)
+  );
   margin-top: 0.25rem;
   padding: 0;
   border: 1px solid transparent;
@@ -284,22 +386,16 @@
 
 /*
  * Where the label does not sit in a column of its own (a switch row with its
- * words beside it, a stacked field, a block's own inspector listing names
- * alone, or a field stacked in a narrow rail) the icon goes to the row's end,
- * where nothing is drawn.
+ * words beside it, a row labelled above its field, a block's own inspector
+ * listing names alone) the icon goes to the row's end, where nothing is
+ * drawn: at the label column's end it would sit on the label above.
  */
 .nx-inspector__prop:has(> .nx-inspector__field--inline) .nx-expose__toggle,
 .nx-inspector__prop:has(> .nx-inspector__field--stacked) .nx-expose__toggle,
+.nx-inspector__prop:has([data-row="above"]) .nx-expose__toggle,
 [data-expose-rows] .nx-expose__toggle {
   justify-self: end;
   margin-left: 0;
-}
-
-@container nx-inspector-fields (max-width: 18rem) {
-  .nx-inspector__prop .nx-expose__toggle {
-    justify-self: end;
-    margin-left: 0;
-  }
 }
 
 .nx-expose__toggle:hover {
@@ -630,24 +726,25 @@
 
 /*
  * The banner over a component's own view: Webflow's banner over a main
- * component, a band tinted with the component's hue, so the author reads the
- * whole view as "this is the shared thing". A band rather than a toast,
- * because it holds for the whole view. It carries the builder's token class,
- * so the hue resolves here above the shell.
+ * component, a band tinted with the warning amber, as every bar for an edit
+ * that reaches many pages is, so the author reads the whole view as "this
+ * changes everywhere it is used". A band rather than a toast, because it
+ * holds for the whole view. It carries the builder's token class, so the hue
+ * resolves here above the shell.
  *
- * The tint is stronger on the dark ground: 8% of the purple over a near-black
+ * The tint is stronger on the dark ground: 8% of the amber over a near-black
  * page is barely there, so dark takes 16% over the card surface, as the
  * accepted proposal draws it.
  */
 .nx-component-banner {
   --nx-component-banner-wash: color-mix(
     in oklch,
-    var(--nx-builder-component) 8%,
+    var(--nx-builder-warning) 8%,
     var(--nx-background)
   );
   --nx-component-banner-line: color-mix(
     in oklch,
-    var(--nx-builder-component) 35%,
+    var(--nx-builder-warning) 35%,
     var(--nx-background)
   );
   display: flex;
@@ -665,12 +762,12 @@
 .nx-component-banner.dark {
   --nx-component-banner-wash: color-mix(
     in oklch,
-    var(--nx-builder-component) 16%,
+    var(--nx-builder-warning) 16%,
     var(--nx-card)
   );
   --nx-component-banner-line: color-mix(
     in oklch,
-    var(--nx-builder-component) 45%,
+    var(--nx-builder-warning) 45%,
     var(--nx-background)
   );
 }
@@ -757,38 +854,63 @@
 }
 
 /*
- * A label BESIDE its control rather than stacked above it.
+ * The panel's three row types (`field-row.tsx`), one look for all three:
  *
- * Stacked, every field spent two rows and a gap on one value, so a panel
- * offering eleven groups of properties showed a handful at a time and an author
- * scrolled to compare two numbers that belong together. Beside, the same field
- * is one row: the panel roughly halves in height and a group can be read at
- * once, which is what makes a group a group.
+ * - beside (`data-row="beside"`, and any row that names no type): the label
+ *   in the one label column, the control beside it, then the end slot;
+ * - above (`data-row="above"`): the label on its own line, the control the
+ *   row's width under it, the end slot beside the control;
+ * - side by side (`.nx-field-pair`): related values next to each other,
+ *   each a row labelled above its control.
  *
- * The label column is bounded rather than sized to content. Content sizing
- * would let the longest label in a group set the indent for every other one, so
- * the controls in Typography and the controls in Spacing would start at
- * different places and stop reading as columns at all.
+ * Beside, one value is one row: a panel offering eleven groups of
+ * properties reads a group at once instead of a handful of stacked fields.
+ * Above is for the values that need the width (long text, links, media,
+ * lists, code), where a control beside a label would show a few letters.
  *
- * Its width is what the longest ORDINARY label needs rather than a round
- * number: the logical side names — "Block start", "Inline start" — are the
- * longest the catalog produces, and at a narrower column they wrap onto two
- * lines, which puts the row back to the height the stacked layout had.
+ * ONE label column for the rows drawn by these parts, on every tab, the
+ * Style tab's included, so the controls start at one place and read as a
+ * column. It is fixed rather
+ * than sized to the longest label, and never gives its room to a control: a
+ * long label takes a second line instead of being cut, so it reads whole.
+ *
+ * The end slot holds a row's reset, or a field's "Connect to a field"
+ * button. It is kept whether or not the row fills it, so every control in a
+ * group ends at one edge, and none changes width when a value is set,
+ * reset or becomes connectable.
+ *
+ * A row keeps its type at every width the panel takes. Nothing here asks
+ * the panel's width: a label moving above its control as the panel narrowed
+ * made the same setting read two ways, and did so at the panel's default
+ * width as soon as a classic scrollbar took its room.
  */
+:where(
+  .nx-inspector__field,
+  .nx-inspector__prop,
+  .nx-binding-row,
+  .nx-field-pair
+) {
+  --nx-field-label-column: 6rem;
+  --nx-field-end-slot: 1.5rem;
+  --nx-field-gap: 0.5rem;
+}
+
 .nx-inspector__field {
   display: grid;
-  grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr);
+  grid-template-columns:
+    var(--nx-field-label-column) minmax(0, 1fr)
+    var(--nx-field-end-slot);
   align-items: center;
-  column-gap: 0.5rem;
+  column-gap: var(--nx-field-gap);
   row-gap: 0.25rem;
 }
 
 /*
- * Everything that is not the label sits in the second column and stacks: a
- * field holds its control, sometimes a breakpoint action, and sometimes an
- * error, and all three describe the same value. Addressed by position rather
- * than by element, because the control is whichever component the value's kind
- * chose and naming them here would be a list to keep in step.
+ * Everything that is not the label sits in the control column and stacks: a
+ * field holds its control, sometimes a note or an error, and all describe
+ * the same value. Addressed by position rather than by element, because the
+ * control is whichever component the value's kind chose and naming them
+ * here would be a list to keep in step.
  */
 .nx-inspector__field > * {
   grid-column: 2;
@@ -796,17 +918,30 @@
 }
 
 /*
- * The label, addressed as a LABEL rather than as the first child.
- *
- * Position is not a property a field has: a checkbox row puts its control
- * first so the box sits beside the words it names, and a positional rule sends
- * that checkbox to the label column and the words to the control column. The
- * element answers what the position only usually implies, and it keeps
- * answering for a field whose children arrive in another order.
+ * The label, addressed as a LABEL rather than as the first child: a row
+ * whose children arrive in another order still puts its words first. Its
+ * words wrap onto a second line where they must, between words.
  */
-.nx-inspector__field > label {
+.nx-inspector__field > label,
+.nx-inspector__field > .nx-inspector__field-name {
   grid-column: 1;
   grid-row: 1;
+  /* One label style for a label and a plain name alike, on a line tall
+     enough for a second one (the shared label sets its line to its size). */
+  font-size: var(--nx-builder-font-size);
+  font-weight: 500;
+  line-height: var(--nx-builder-line-height);
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+
+/* The end slot, on the control's line at the row's end. */
+.nx-inspector__field > .nx-inspector__field-end {
+  display: inline-grid;
+  place-items: center;
+  grid-column: 3;
+  grid-row: 1;
+  inline-size: var(--nx-field-end-slot);
 }
 
 /*
@@ -815,59 +950,83 @@
  * place and weight, so the row still reads as the field it is.
  */
 .nx-inspector__field-name {
-  grid-column: 1;
-  grid-row: 1;
   margin: 0;
   font-size: var(--nx-builder-font-size);
   font-weight: 500;
 }
 
+/* Above: the label across the row, then the control with the end slot. */
+.nx-inspector__field[data-row="above"] {
+  grid-template-columns: minmax(0, 1fr) var(--nx-field-end-slot);
+}
+
+.nx-inspector__field[data-row="above"] > * {
+  grid-column: 1;
+}
+
+.nx-inspector__field[data-row="above"] > label,
+.nx-inspector__field[data-row="above"] > .nx-inspector__field-name {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.nx-inspector__field[data-row="above"] > .nx-inspector__field-end {
+  grid-column: 2;
+  grid-row: 2;
+}
+
 /*
- * Below the width where a label and a control can share a row, the field goes
- * back to stacking. Asked of the CONTAINER: the rail can be dragged narrow
- * while the window stays wide, and a media query would answer for the window.
- *
- * The threshold is the row's own arithmetic rather than a round number: the
- * label column is 6.5rem and the gap 0.5rem, so a control keeps less than 11rem
- * below 18rem — under what the widest segmented control needs to show its whole
- * vocabulary. The inspector's supported minimum is 280px, which is 16rem of
- * container once its 0.75rem padding is taken, so this fires there rather than
- * leaving a control to overflow the rail it is drawn in.
- *
- * It decides ONLY whether the label sits beside the control or above it. What
- * keeps a control inside the rail is the control's own layout — see the
- * segmented control, whose buttons may shrink — so this number and the
- * eligibility rules are not two answers to the same question.
+ * Side by side: two cells to a line, each a row labelled above its control,
+ * its end slot at the end of the label's line so the halves keep their
+ * width. A pair that wants four to a line where there is room says so in
+ * its own class (a position's offsets). A cell is a row drawn in a
+ * side-by-side row or among cells laid out by the rows around them (a
+ * minimum beside a maximum), which `FieldRow` marks `data-cell`.
  */
-@container nx-inspector-fields (max-width: 18rem) {
-  .nx-inspector__field {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.nx-field-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--nx-builder-row-gap);
+}
 
-  .nx-inspector__field > *,
-  .nx-inspector__field > label {
-    grid-column: 1;
-  }
+.nx-inspector__field[data-cell] {
+  grid-template-columns: minmax(0, 1fr) var(--nx-field-end-slot);
+  align-content: start;
+}
 
-  /*
-   * Stacked, a placement's row too: the name above its control, the reset
-   * after it. Weighed as the placements above, and after them, so it wins.
-   */
-  .nx-inspector__field.nx-inspector__field--exposed {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.nx-inspector__field[data-cell] > * {
+  grid-column: 1 / -1;
+}
 
-  .nx-inspector__field.nx-inspector__field--exposed > * {
-    grid-column: 1;
-    grid-row: auto;
-    min-height: 0;
-  }
+/* The label's line is the end slot's height, set or not, so the cells'
+   controls start on one line. */
+.nx-inspector__field[data-cell] > :is(label, .nx-inspector__field-name) {
+  grid-column: 1;
+  grid-row: 1;
+  min-block-size: var(--nx-field-end-slot);
+  display: flex;
+  align-items: center;
+}
 
-  /* An empty reset slot draws nothing stacked, not a blank row. */
-  .nx-inspector__field.nx-inspector__field--exposed
-    > .nx-inspector__exposed-reset-slot:empty {
-    display: none;
-  }
+.nx-inspector__field[data-cell] > .nx-inspector__field-end {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+/*
+ * A form's ways on under its picker, "Edit this form" and "or use a simple
+ * form", sized to their words at the start of the column.
+ */
+.nx-form-source .nx-inspector__field > :is(a, .nx-form-source__simple) {
+  justify-self: start;
+}
+
+/*
+ * A switch or a box keeps its own size at the start of its column, rather
+ * than stretched across it, whichever row type it is in.
+ */
+.nx-inspector__field > :is([role="switch"], [role="checkbox"]) {
+  justify-self: start;
 }
 
 /*
@@ -899,7 +1058,12 @@
   box-shadow: var(--nx-builder-section-frame);
 }
 
-/* A section's controls a row apart, under its header. */
+/*
+ * A section's rows a row apart, under its header: the body's own parts
+ * (a section the builder draws in parts, as an Embed's Link, its status
+ * line and the settings for what the link is), and the rows in each.
+ */
+.nx-panel-section__body,
 .nx-panel-section__body > div {
   display: flex;
   flex-direction: column;
@@ -908,8 +1072,8 @@
 }
 
 /*
- * The tabs and, at the row's end, the panel's options menu, over the one
- * line the tab list drew alone. It stays at the top of the panel while a tab
+ * The tab bar, which draws its own edge, so the row adds no line under it.
+ * It stays at the top of the panel while a tab
  * scrolls (the block card scrolls away), so the tabs and the panel's options
  * stay in reach and the Style tab's editing bar can stay in view under it.
  * Sticky offsets count from inside the panel's 12px padding, so -0.75rem
@@ -923,14 +1087,12 @@
   align-items: stretch;
   gap: 0.25rem;
   min-width: 0;
-  border-block-end: 1px solid var(--nx-builder-border);
   background: var(--nx-builder-surface, var(--nx-background));
 }
 
 .nx-inspector__tabrow > .nx-inspector__tablist {
   flex: 1;
   min-width: 0;
-  border-block-end: 0;
 }
 
 .nx-inspector__options {
@@ -987,125 +1149,7 @@
 }
 
 /*
- * A container's Arrange: Stack, Row or Grid, the CSS it writes small under
- * the choice, and the rows the choice offers.
- */
-.nx-arrange {
-  display: grid;
-  row-gap: var(--nx-builder-row-gap);
-  min-width: 0;
-}
-
-.nx-arrange__css {
-  margin: 0;
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.6875rem;
-  line-height: 1.3;
-  color: var(--nx-muted-foreground);
-  overflow-wrap: anywhere;
-}
-
-.nx-arrange__custom,
-.nx-arrange__unused {
-  margin: 0;
-  font-size: var(--nx-builder-font-size);
-  color: var(--nx-muted-foreground);
-}
-
-.nx-arrange__link,
-.nx-arrange__clear {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--nx-foreground);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-  justify-self: start;
-}
-
-.nx-arrange__link:focus-visible,
-.nx-arrange__clear:focus-visible {
-  outline: 2px solid var(--nx-ring);
-  outline-offset: 2px;
-}
-
-.nx-arrange__select {
-  inline-size: 100%;
-  min-inline-size: 0;
-  block-size: var(--nx-builder-control-height);
-  border: 1px solid var(--nx-border);
-  border-radius: var(--radius-md);
-  background: var(--nx-background);
-  color: var(--nx-foreground);
-  font-size: var(--nx-builder-font-size);
-}
-
-/*
- * The 3×3 Align: nine named points, the chosen one filled. Small enough to sit
- * beside its label at the panel's narrowest width.
- */
-.nx-align-grid__wrap {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.nx-align-grid__wrap .nx-inspector__note {
-  margin: 0;
-}
-
-.nx-align-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1.25rem);
-  grid-template-rows: repeat(3, 1.25rem);
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--radius-md);
-  flex: none;
-}
-
-.nx-align-grid__point {
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  cursor: pointer;
-}
-
-.nx-align-grid__point::after {
-  content: "";
-  inline-size: 4px;
-  block-size: 4px;
-  border-radius: 50%;
-  background: var(--nx-muted-foreground);
-}
-
-.nx-align-grid__point:hover::after {
-  background: var(--nx-foreground);
-}
-
-.nx-align-grid__point[aria-checked="true"] {
-  background: var(--nx-foreground);
-}
-
-.nx-align-grid__point[aria-checked="true"]::after {
-  background: var(--nx-background);
-}
-
-.nx-align-grid__point:focus-visible {
-  outline: 2px solid var(--nx-ring);
-  outline-offset: 0;
-}
-
-/*
- * "Find a setting" and "Only changed", under the tabs on every tab: the field
+ * "Find a setting" and "Set here", under the tabs on every tab: the field
  * takes the row, the toggle keeps its words, and both fit at 280px.
  */
 .nx-settings-search {
@@ -1332,4 +1376,79 @@
   font-size: var(--text-xs);
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+/*
+ * A size in rem or em read out in px after its unit ("2.25 rem ▾ · 36 px"),
+ * inside the field's one box: muted as the unit is, kept on one line, and
+ * never shrunk past its words, so the number and the unit keep their room.
+ */
+.nx-style-inspector__px-reading {
+  flex: 0 0 auto;
+  padding-inline-end: 0.5rem;
+  white-space: nowrap;
+  font-size: var(--nx-builder-font-size);
+  color: var(--nx-builder-text-muted);
+}
+
+/*
+ * The saved-values button beside a size field: a ◇ and how many saved values
+ * fit it ("◇ 4"). As wide as its words need, never narrower than the 24px
+ * square WCAG 2.2 asks of a target, and held to one line so the field beside
+ * it never moves.
+ */
+/*
+ * The ◇ before the count, drawn here so the button's text is the count its
+ * name holds ("Saved spacing: 4"). Its alternative text is empty: a mark,
+ * not a word to read.
+ */
+.nx-variable-menu.nx-saved-values::before {
+  content: "◇";
+  content: "◇" / "";
+  margin-inline-end: 0.25em;
+}
+
+.nx-variable-menu.nx-saved-values {
+  inline-size: auto;
+  min-inline-size: 1.5rem;
+  padding-inline: 0.25rem;
+  white-space: nowrap;
+  font-size: var(--nx-builder-font-size);
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * The saved values' last row, the way to where they are kept: "Manage in
+ * Design › Spacing", set apart from the values above it by a line.
+ */
+.nx-saved-values__manage {
+  display: flex;
+  inline-size: 100%;
+  min-block-size: 1.5rem;
+  align-items: center;
+  margin-block-start: 0.25rem;
+  padding: 0.375rem 0.5rem;
+  border-block-start: 1px solid var(--nx-border);
+  font-size: var(--nx-builder-font-size);
+  color: var(--nx-foreground);
+  text-align: start;
+  cursor: pointer;
+}
+
+.nx-saved-values__manage:hover {
+  background: var(--nx-muted);
+}
+
+.nx-saved-values__manage:focus-visible {
+  outline: 2px solid var(--nx-accent);
+  outline-offset: -2px;
+}
+
+/*
+ * An Embed's status line ("YouTube detected…"), kept in place while it
+ * says nothing so a screen reader hears it change, takes no row's room:
+ * the gap before it is given back, so the rows around it stay a row apart.
+ */
+.nx-panel-section__body > .nx-embed-note:empty {
+  margin-block-start: calc(var(--nx-builder-row-gap) * -1);
 }

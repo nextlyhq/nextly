@@ -12,34 +12,34 @@
  *
  * @module admin/page-layout
  */
+import { layoutRelationId, type PagePart } from "@nextlyhq/blocks-engine";
 import {
-  layoutRelationId,
-  regionDocument,
-  type BlockDocument,
-  type RegionArea,
-} from "@nextlyhq/blocks-engine";
-import type { CanvasRegion, LayersRegionRow } from "@nextlyhq/builder/shell";
-import {
+  useDocumentField,
   useDocumentIdentity,
   useDocumentLocale,
+  useDocumentStatus,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
-import { Button, Label } from "@nextlyhq/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
+  useSyncExternalStore,
   type JSX,
 } from "react";
 import {
   useController,
+  useFormContext,
+  useFormState,
   useWatch,
   type Control,
   type FieldValues,
   type Path,
+  type UseFormReturn,
 } from "react-hook-form";
 
 import {
@@ -52,26 +52,106 @@ import {
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
 import { useBuilderRoute } from "./builder-route-read";
+import { askComponentFactsAgain } from "./component-facts-client";
+import { askToEndRegionEditing } from "./editor/header-footer/region-edit-asks";
 import { useHeaderFooterInCode } from "./header-footer-in-code";
-import { HeaderFooterMenu, type MenuSearch } from "./header-footer-menu";
-import { useSetPictures } from "./header-footer-pictures";
-import {
-  layoutPickerView,
-  layoutValue,
-  NO_HEADER_FOOTER_VALUE,
-  SITE_DEFAULT_VALUE,
-  storedFor,
-  type EffectiveLayout,
-  type LayoutChoicesState,
-  type LayoutPickerView,
-  type PickerOption,
+import type {
+  LayoutChoicesState,
+  StoredLayoutChoice,
 } from "./layout-choice-view";
+import { PagePartRows, UseAnotherPart, usePartMenu } from "./page-part-rows";
+import {
+  PART_FIELDS,
+  type PartsWrite,
+  type StoredPageParts,
+} from "./page-parts-view";
+import {
+  NOTHING_DRAWN,
+  regionsOf,
+  type PageLayoutRegions,
+  type RegionCardFacts,
+} from "./page-regions";
 import { useRefreshOnReturn } from "./refresh-on-return";
+
+// The canvas's regions and their cards are drawn in their own module; their
+// names are offered from here, where the editor has always read them.
+export {
+  siteRegionName,
+  type PageLayoutRegions,
+  type RegionCardFacts,
+} from "./page-regions";
 
 /** The page's stored Layout reference, as the pages collection names it. */
 const LAYOUT_FIELD = "layout";
 /** The page's stored switch for no header or footer. */
 const SWITCH_FIELD = "noHeaderFooter";
+/** The page's title, which a header & footer made for it is named after. */
+const TITLE_FIELD = "title";
+
+/**
+ * The open page's header & footer choice while it is not saved: what the
+ * page is saved with, and what its menu now says. The Pages panel moves the
+ * page between their "Used on N pages" counts before the Save stores it.
+ */
+export interface UnsavedPageChoice {
+  readonly saved: StoredLayoutChoice;
+  readonly chosen: StoredLayoutChoice;
+  /**
+   * False where the form's saved values are a pending working draft: the
+   * counts read the live page, which may choose otherwise, so nothing is
+   * moved. True, or absent, where they are the live page's.
+   */
+  readonly savedIsLive?: boolean;
+}
+
+/** The one page menu's unsaved choice, and the header & footers to drop. */
+const pageChoice: {
+  current: UnsavedPageChoice | null;
+  readonly listeners: Set<() => void>;
+  readonly droppers: Set<(setId: string) => void>;
+} = {
+  current: null,
+  listeners: new Set(),
+  droppers: new Set(),
+};
+
+/** Say the open page's unsaved choice, or null once it is saved. */
+export function setUnsavedPageChoice(next: UnsavedPageChoice | null): void {
+  pageChoice.current = next;
+  for (const listener of pageChoice.listeners) listener();
+}
+
+function subscribeChoice(listener: () => void): () => void {
+  pageChoice.listeners.add(listener);
+  return () => pageChoice.listeners.delete(listener);
+}
+
+/** The open page's unsaved header & footer choice, or null when saved. */
+export function useUnsavedPageChoice(): UnsavedPageChoice | null {
+  return useSyncExternalStore(
+    subscribeChoice,
+    () => pageChoice.current,
+    () => null
+  );
+}
+
+/**
+ * A header & footer is gone (deleted from the Pages panel): an open page
+ * whose unsaved choice names it goes back to the site's own, and editing it
+ * in place ends.
+ */
+export function dropPageChoiceOf(setId: string): void {
+  askToEndRegionEditing(setId);
+  for (const drop of pageChoice.droppers) drop(setId);
+}
+
+/** Whether two stored choices say the same. */
+function sameChoice(a: StoredLayoutChoice, b: StoredLayoutChoice): boolean {
+  return (
+    layoutRelationId(a.layout) === layoutRelationId(b.layout) &&
+    a.noHeaderFooter === b.noHeaderFooter
+  );
+}
 
 /**
  * The Layout choices, read as the author, with where the read stands.
@@ -84,7 +164,12 @@ const SWITCH_FIELD = "noHeaderFooter";
 function useLayoutChoices(
   enabled: boolean,
   selected: string | null,
-  ask: { search?: string; pictures?: boolean } = {}
+  ask: {
+    search?: string;
+    pictures?: boolean;
+    /** The components the page chooses for its parts, answered for. */
+    parts?: { header: string | null; footer: string | null };
+  } = {}
 ): {
   state: LayoutChoicesState;
   /** Whether `state` is the last answer, held while a new one is asked. */
@@ -93,13 +178,14 @@ function useLayoutChoices(
 } {
   // In the language being edited, so the regions read as the page reads.
   const locale = useDocumentLocale()?.code ?? null;
-  const { search, pictures } = ask;
+  const { search, pictures, parts } = ask;
   const read = usePluginRoute<LayoutChoicesResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
     path: layoutChoicesPath(selected, {
       locale,
       ...(search === undefined ? {} : { search }),
       ...(pictures === true ? { pictures } : {}),
+      ...(parts === undefined ? {} : { parts }),
     }),
     enabled,
     // Asked again on every mount, and when the author comes back to the tab
@@ -172,8 +258,12 @@ export function useAskChoicesAgain(): () => void {
  * may hold a field of the same name; the picker must not draw there, register
  * a `layout` field, or write that collection's own switch.
  */
-function useIsPageForm(): boolean {
-  const identity = useDocumentIdentity();
+function useIsPageForm(
+  given?: ReturnType<typeof useDocumentIdentity>
+): boolean {
+  const inEditor = useDocumentIdentity();
+  // Told of the document where drawn outside its editor (a dialog beside it).
+  const identity = given === undefined ? inEditor : given;
   const candidate = identity?.kind === "collection";
   const read = useBuilderRoute<PageCollectionResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
@@ -191,10 +281,94 @@ function useIsPageForm(): boolean {
  */
 function useStoredLayout<T extends FieldValues>(
   control: Control<T>
-): { layout: unknown; noHeaderFooter: boolean } | undefined {
+): StoredPageParts | undefined {
   const isPage = useIsPageForm();
-  const watched = useWatchedLayout(control);
+  const watched = useWatchedParts(control);
   return isPage ? watched : undefined;
+}
+
+/** The six values a page stores about its header and footer, as `control` holds them. */
+function useWatchedParts<T extends FieldValues>(
+  control: Control<T>
+): StoredPageParts {
+  const { layout, noHeaderFooter } = useWatchedLayout(control);
+  const [header, noHeader, footer, noFooter] = useWatch({
+    control,
+    name: [
+      PART_FIELDS.header.component,
+      PART_FIELDS.header.none,
+      PART_FIELDS.footer.component,
+      PART_FIELDS.footer.none,
+    ] as Path<T>[],
+  }) as unknown[];
+  const headerId = layoutRelationId(header);
+  const footerId = layoutRelationId(footer);
+  // One object per set of values, so a reader keyed on it recomputes only
+  // when the choice changes.
+  return useMemo(
+    () => ({
+      layout,
+      noHeaderFooter,
+      header: headerId,
+      noHeader: noHeader === true,
+      footer: footerId,
+      noFooter: noFooter === true,
+    }),
+    [layout, noHeaderFooter, headerId, noHeader, footerId, noFooter]
+  );
+}
+
+/**
+ * The choices read for a page's stored values: about its set, and the
+ * components its parts name. One read, shared by its rows, the canvas and
+ * the selected header's card, which ask it with the same values.
+ */
+function usePageChoices(
+  stored: StoredPageParts | undefined
+): ReturnType<typeof useLayoutChoices> {
+  const header = layoutRelationId(stored?.header);
+  const footer = layoutRelationId(stored?.footer);
+  const parts = useMemo(() => ({ header, footer }), [header, footer]);
+  return useLayoutChoices(stored !== undefined, selectedOf(stored), {
+    parts,
+  });
+}
+
+/**
+ * What a Single is drawn with: the site's default, as its route draws it when
+ * given `layouts`. A Single has no picker and no switch, so this never reads
+ * the form: a Single whose fields share the page fields' names chooses
+ * nothing.
+ */
+const SINGLE_FOLLOWS_DEFAULT: StoredPageParts = {
+  layout: null,
+  noHeaderFooter: false,
+  header: null,
+  noHeader: false,
+  footer: null,
+  noFooter: false,
+};
+
+/**
+ * The choice the canvas draws regions for: a page's stored values, the
+ * site's default on a Single, or `undefined` on any other form.
+ */
+function useDrawnLayout<T extends FieldValues>(
+  control: Control<T>
+): {
+  readonly stored: StoredPageParts | undefined;
+  /** Whether this is a Single's form, which offers nothing to fill. */
+  readonly single: boolean;
+} {
+  const stored = useStoredLayout(control);
+  const single = useDocumentIdentity()?.kind === "single";
+  return useMemo(
+    () =>
+      stored === undefined && single
+        ? { stored: SINGLE_FOLLOWS_DEFAULT, single }
+        : { stored, single: false },
+    [stored, single]
+  );
 }
 
 /** The two values as `control` holds them, whatever form it is. */
@@ -227,13 +401,41 @@ export function usePageLayoutAsk<T extends FieldValues>(
   control: Control<T>
 ): { layout: string | null; siteDefault: boolean } {
   const stored = useStoredLayout(control);
-  return useMemo(() => {
-    if (stored === undefined || stored.noHeaderFooter) {
-      return { layout: null, siteDefault: false };
-    }
-    const layout = selectedOf(stored);
-    return { layout, siteDefault: layout === null };
-  }, [stored]);
+  return useMemo(() => layoutAskOf(stored), [stored]);
+}
+
+/**
+ * The same question as the page's stored values answer it: what the form
+ * was last loaded or saved with (its default values, which a save resets),
+ * not a choice made since and unsaved. For a publish of what is stored, such
+ * as the parts chosen in "Choose what to publish…", which a menu opens
+ * without saving. `document` names the page where this is drawn outside its
+ * editor, as that dialog is.
+ */
+export function useSavedPageLayoutAsk<T extends FieldValues>(
+  control: Control<T>,
+  document?: ReturnType<typeof useDocumentIdentity>
+): { layout: string | null; siteDefault: boolean } {
+  const isPage = useIsPageForm(document);
+  const { defaultValues } = useFormState({ control });
+  const saved = defaultValues as Record<string, unknown> | undefined;
+  const layout = saved?.[LAYOUT_FIELD];
+  const noHeaderFooter = saved?.[SWITCH_FIELD] === true;
+  return useMemo(
+    () => layoutAskOf(isPage ? { layout, noHeaderFooter } : undefined),
+    [isPage, layout, noHeaderFooter]
+  );
+}
+
+/** The Layout a publish asks about, for a page's values, or none. */
+function layoutAskOf(
+  stored: { layout: unknown; noHeaderFooter: boolean } | undefined
+): { layout: string | null; siteDefault: boolean } {
+  if (stored === undefined || stored.noHeaderFooter) {
+    return { layout: null, siteDefault: false };
+  }
+  const layout = selectedOf(stored);
+  return { layout, siteDefault: layout === null };
 }
 
 /** The id the stored values select, which the choices are asked about. */
@@ -272,7 +474,7 @@ function PageLayoutSection<T extends FieldValues>({
           Header and footer
         </h3>
         <p className="text-xs text-muted-foreground">
-          Which header & footer set this page is drawn inside.
+          Which header and footer this page shows.
         </p>
       </div>
       <PageLayoutPicker control={control} />
@@ -301,356 +503,224 @@ export function PageLayoutPicker<T extends FieldValues>({
   // nothing it shows, so there is none. The page's stored choice is kept.
   const inCode = useHeaderFooterInCode();
   if (stored === undefined || inCode) return null;
-  return <Picker control={control} stored={stored} disabled={disabled} />;
+  return <PartRows control={control} stored={stored} disabled={disabled} />;
 }
 
 /**
- * The "Header & footer" menu for a page not made yet: the same picker, over
- * the New page dialog's own small form, which holds the two values and is
- * known to make a page. "Manage headers & footers" is left out there, since
- * it would leave the dialog and what is typed in it.
+ * The page's Header and Footer rows over its form: each choice writes the six
+ * stored values together, registered here once the form is known to be a
+ * page's.
  */
-export function NewPageLayoutPicker<T extends FieldValues>({
-  control,
-}: {
-  control: Control<T>;
-}): JSX.Element | null {
-  const stored = useWatchedLayout(control);
-  // None where the site draws its header and footer in code, as on a page.
-  if (useHeaderFooterInCode()) return null;
-  return (
-    <Picker control={control} stored={stored} disabled={false} manage={false} />
-  );
-}
-
-/** Above this many sets the menu is searched rather than scrolled. */
-const SEARCH_ABOVE = 10;
-
-/**
- * How many sets the site has, as the answer lists them. Counted from the
- * answer rather than the menu's rows: the menu draws the default set as
- * "Site default" and drops its named row, so its rows run one short of the
- * sets whenever the page follows the default. Before an answer, the rows
- * named are all there is to count.
- */
-function setCount(state: LayoutChoicesState, view: LayoutPickerView): number {
-  if (state.kind === "ready") return state.choices.items.length;
-  return view.options.filter(
-    option =>
-      option.value !== SITE_DEFAULT_VALUE &&
-      option.value !== NO_HEADER_FOOTER_VALUE
-  ).length;
-}
-
-/**
- * Each option's picture. Every listed set's definitions are asked for once
- * the menu first opens, not before, so a page's form opens with the canvas's
- * own read only; until they arrive, the two sets the page can be drawn inside
- * (its own and the default) are drawn from that read.
- */
-function useOptionPictures(
-  opened: boolean,
-  selected: string | null,
-  state: LayoutChoicesState,
-  /** What a search found, past the list: its sets' definitions, once in. */
-  found: LayoutChoicesResponse["meta"]["regionDefinitions"] | undefined
-): (option: PickerOption) => JSX.Element {
-  const [wanted, setWanted] = useState(false);
-  useEffect(() => {
-    if (opened) setWanted(true);
-  }, [opened]);
-  const { state: all } = useLayoutChoices(wanted, selected, {
-    pictures: true,
-  });
-  const listed =
-    all.kind === "ready"
-      ? all.choices.meta.regionDefinitions
-      : state.kind === "ready"
-        ? state.choices.meta.regionDefinitions
-        : NO_DEFINITIONS;
-  // A search's matches can sit past the list, so their definitions come with
-  // the search's own answer, drawn beside the list's.
-  const definitions = useMemo(
-    () => (found === undefined ? listed : { ...listed, ...found }),
-    [listed, found]
-  );
-  // Answered, or failed: a region still without its definition then draws
-  // the broken-picture icon rather than waiting on a read that is done.
-  const settled = all.kind !== "pending";
-  const picture = useSetPictures(definitions, settled);
-  return option => <>{picture(option.picture)}</>;
-}
-
-const NO_DEFINITIONS: LayoutChoicesResponse["meta"]["regionDefinitions"] = {};
-
-/** Where "Manage headers & footers ↗" opens: the admin's list of sets. */
-function manageHrefOf(state: LayoutChoicesState): string | undefined {
-  if (state.kind !== "ready") return undefined;
-  return `/admin/collections/${encodeURIComponent(state.choices.meta.layoutsCollection)}`;
-}
-
-function Picker<T extends FieldValues>({
+function PartRows<T extends FieldValues>({
   control,
   stored,
   disabled,
-  manage = true,
 }: {
   control: Control<T>;
-  stored: { layout: unknown; noHeaderFooter: boolean };
+  stored: StoredPageParts;
   disabled: boolean;
-  /** Whether the menu offers "Manage headers & footers". */
-  manage?: boolean;
 }): JSX.Element {
-  // Registered only here, once the form is known to hold both fields.
-  const { field: layoutField, fieldState } = useController({
-    control,
-    name: LAYOUT_FIELD as Path<T>,
-  });
-  const { field: switchField } = useController({
-    control,
-    name: SWITCH_FIELD as Path<T>,
-  });
-  const selected = selectedOf(stored);
-  const { state, retry } = useLayoutChoices(true, selected);
-  const view = layoutPickerView(stored, state);
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const whyId = `${id}-why`;
-  const errorId = `${id}-error`;
-  // A save the server refused for this field, such as a set being removed.
-  // The `layout` field is hidden from the form, so this menu is the only
-  // place the reason can be shown.
-  const refused = fieldState.error?.message;
-
-  const choose = (value: string) => {
-    const next = storedFor(value, stored);
-    layoutField.onChange(next.layout);
-    switchField.onChange(next.noHeaderFooter);
+  const layout = useController({ control, name: LAYOUT_FIELD as Path<T> });
+  const fields = {
+    layout: layout.field,
+    noHeaderFooter: useController({ control, name: SWITCH_FIELD as Path<T> })
+      .field,
+    header: useController({
+      control,
+      name: PART_FIELDS.header.component as Path<T>,
+    }).field,
+    noHeader: useController({
+      control,
+      name: PART_FIELDS.header.none as Path<T>,
+    }).field,
+    footer: useController({
+      control,
+      name: PART_FIELDS.footer.component as Path<T>,
+    }).field,
+    noFooter: useController({
+      control,
+      name: PART_FIELDS.footer.none as Path<T>,
+    }).field,
   };
-
-  // More sets than ten, or than one answer lists: the menu searches titles on
-  // the server, so every set the author may read can be found and chosen.
-  const capped = state.kind === "ready" && state.choices.meta.more;
-  const searchable = capped || setCount(state, view) > SEARCH_ABOVE;
-  const { definitions: foundDefinitions, ...search } = useLayoutSearch(
-    open && searchable,
-    stored,
-    view
-  );
-  const picture = useOptionPictures(open, selected, state, foundDefinitions);
-
+  const { state, stale, retry } = usePageChoices(stored);
+  const write = (next: PartsWrite) => {
+    for (const [name, value] of Object.entries(next)) {
+      fields[name as keyof PartsWrite].onChange(value);
+    }
+  };
   return (
-    <div className="flex min-w-0 flex-col gap-1.5" data-slot="page-layout">
-      <Label htmlFor={id}>Header & footer</Label>
-      <HeaderFooterMenu
-        id={id}
-        describedBy={describedByOf(whyId, errorId, refused)}
-        invalid={refused !== undefined}
-        view={view}
-        pending={state.kind === "pending"}
-        disabled={disabled || view.readOnly}
-        open={open}
-        onOpenChange={setOpen}
-        onChoose={choose}
-        picture={picture}
-        {...(searchable
-          ? { search: { ...search, ...(capped ? { note: CAPPED_NOTE } : {}) } }
-          : {})}
-        {...(manage ? withManage(manageHrefOf(state)) : {})}
-      />
-      <WhyLine id={whyId} view={view} state={state} retry={retry} />
-      <RefusedLine id={errorId} refused={refused} />
-    </div>
+    <PagePartRows
+      stored={stored}
+      choices={state.kind === "ready" ? state.choices : undefined}
+      pending={state.kind === "pending"}
+      stale={stale}
+      failed={state.kind === "failed" ? retry : undefined}
+      // A save the server refused for the page's set, such as one being
+      // removed: the set's field is hidden, so the rows say why.
+      refused={layout.fieldState.error?.message}
+      disabled={disabled || state.kind === "forbidden"}
+      write={write}
+    />
   );
 }
 
-/** The menu's "Manage headers & footers ↗", where there is a list to open. */
-function withManage(href: string | undefined): { manageHref?: string } {
-  return href === undefined ? {} : { manageHref: href };
+/**
+ * "Use another header on this page" (or footer), for the card of a header
+ * selected on the canvas: the page's own Header (or Footer) row's list,
+ * written through the page's form, which the builder sits inside. Nothing
+ * outside a page's form, or where the page can't be changed now.
+ */
+/**
+ * Whether the selected header's card may offer the page's own choice: the
+ * card sits inside a page's form, and the page can be changed now. Where it
+ * can't, the card keeps saying where a page chooses its header.
+ */
+export function useMayOfferAnotherPart(): boolean {
+  const form =
+    useFormContext<FieldValues>() as UseFormReturn<FieldValues> | null;
+  const held = useDocumentField(TITLE_FIELD)?.writable === false;
+  const isPage = useIsPageForm();
+  return form !== null && !held && isPage;
 }
 
-/** The menu's description: why the set applies, and a refusal if any. */
-function describedByOf(
-  whyId: string,
-  errorId: string,
-  refused: string | undefined
-): string {
-  return refused === undefined ? whyId : `${whyId} ${errorId}`;
-}
-
-/** The server's reason a save was refused for this field, under the menu. */
-function RefusedLine({
-  id,
-  refused,
+export function UseAnotherPartOnPage({
+  part,
 }: {
-  id: string;
-  refused: string | undefined;
+  part: PagePart;
 }): JSX.Element | null {
-  if (refused === undefined) return null;
-  return (
-    <p id={id} role="alert" className="text-xs text-destructive">
-      {refused}
-    </p>
-  );
+  const form =
+    useFormContext<FieldValues>() as UseFormReturn<FieldValues> | null;
+  const held = useDocumentField(TITLE_FIELD)?.writable === false;
+  if (form === null || held) return null;
+  return <PartOffer part={part} form={form} />;
 }
 
-/** How long typing pauses before set titles are searched again. */
-const SEARCH_PAUSE_MS = 200;
-
-/** The words under a capped list, saying how to reach the rest. */
-const CAPPED_NOTE = "Showing the first 200; search to find more.";
-
-/**
- * The menu's search: what is typed, the server's answer for it once the
- * typing pauses, and the options to show.
- *
- * Searching from the first keystroke: what is typed is the query, and until
- * its own answer arrives nothing shown may claim to match it. A search's
- * answer belongs to its own query, so the last one's matches are never shown
- * for the next. Titles are matched by the database, by its own collation, so
- * a search finds what the site's own search would.
- */
-function useLayoutSearch(
-  open: boolean,
-  stored: { layout: unknown; noHeaderFooter: boolean },
-  view: LayoutPickerView
-): MenuSearch & {
-  /** The answered search's set definitions, for its matches' pictures. */
-  definitions: LayoutChoicesResponse["meta"]["regionDefinitions"] | undefined;
-} {
-  const [typed, setTyped] = useState("");
-  const [search, setSearch] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setSearch(typed.trim()), SEARCH_PAUSE_MS);
-    return () => clearTimeout(timer);
-  }, [typed]);
-  const searching = typed.trim() !== "";
-  const { state: found, retry } = useLayoutChoices(
-    open && search !== "",
-    selectedOf(stored),
-    // With the pictures of what it finds, which may be past the list.
-    { search, pictures: true }
-  );
-  const current = searching && search === typed.trim();
-  const answered = current && found.kind === "ready";
-  const failed =
-    current && (found.kind === "failed" || found.kind === "forbidden");
-  const options = !searching
-    ? view.options
-    : found.kind === "ready" && answered
-      ? matchingOptions(stored, found)
-      : [];
-  const definitions =
-    answered && found.kind === "ready"
-      ? found.choices.meta.regionDefinitions
-      : undefined;
-  return {
-    typed,
-    setTyped,
-    searching,
-    answered,
-    failed,
-    options,
-    retry,
-    definitions,
-  };
-}
-
-/**
- * The options a search found: exactly the rows the server says matched.
- *
- * The answer also carries rows the route adds whatever the query (the page's
- * own set and the default), and the view adds the default and "None" to
- * every list; none of those matched, so none is a result, and "No header &
- * footer sets match." can say so. Which rows matched is the server's answer
- * alone: the database compares by its own collation ("cafe" finds "Café" on
- * one dialect), which no comparison here could repeat. The current choice
- * stays in the trigger.
- */
-function matchingOptions(
-  stored: { layout: unknown; noHeaderFooter: boolean },
-  found: Extract<LayoutChoicesState, { kind: "ready" }>
-): PickerOption[] {
-  const matched = new Set(found.choices.meta.matched.map(layoutValue));
-  return layoutPickerView(stored, found).options.filter(option =>
-    matched.has(option.value)
-  );
-}
-
-/** Which set is in effect and why; or the read's own state. */
-function WhyLine({
-  id,
-  view,
-  state,
-  retry,
+function PartOffer({
+  part,
+  form,
 }: {
-  id: string;
-  view: LayoutPickerView;
-  state: LayoutChoicesState;
-  retry: () => void;
-}): JSX.Element {
-  if (state.kind === "failed") {
-    return (
-      <p
-        id={id}
-        className="flex items-center gap-2 text-xs text-muted-foreground"
-      >
-        Couldn&apos;t load headers & footers
-        <Button type="button" variant="ghost" size="sm" onClick={retry}>
-          Try again
-        </Button>
-      </p>
-    );
-  }
-  return (
-    <p id={id} className="text-xs text-muted-foreground" aria-live="polite">
-      {state.kind === "pending" ? "Loading headers & footers…" : view.why}
-    </p>
+  part: PagePart;
+  form: UseFormReturn<FieldValues>;
+}): JSX.Element | null {
+  const stored = useStoredLayout(form.control);
+  const { state, stale } = usePageChoices(stored);
+  const write = useCallback(
+    (next: PartsWrite) => {
+      for (const [name, value] of Object.entries(next)) {
+        form.setValue(name, value, { shouldDirty: true });
+      }
+    },
+    [form]
   );
+  const menu = usePartMenu(
+    part,
+    stored ?? SINGLE_FOLLOWS_DEFAULT,
+    stored !== undefined && state.kind === "ready" ? state.choices : undefined,
+    write,
+    stale
+  );
+  if (stored === undefined) return null;
+  return <UseAnotherPart part={part} menu={menu} />;
 }
 
 /**
- * What the sidebar card for a selected header or footer is drawn from: the
- * component the region places, the set it comes from, whether it is the
- * site's untouched starter, and which part has changes a visitor does not
- * see yet.
+ * A header & footer deleted from the Pages panel: a choice of it, not saved
+ * yet, goes back to the site's own.
  */
-export interface RegionCardFacts {
-  readonly area: RegionArea;
-  readonly componentId: string;
-  /** The header & footer set the region comes from, by id. */
-  readonly setId: string;
-  /** The title of the header & footer set the region comes from. */
-  readonly setTitle: string;
-  readonly starter: boolean;
-  readonly note?: string;
+function useDropDeletedChoice(
+  stored: StoredLayoutChoice,
+  write: (next: StoredLayoutChoice) => void,
+  follow: boolean
+): void {
+  const latest = useRef(stored);
+  useEffect(() => {
+    latest.current = stored;
+  }, [stored]);
+  useEffect(() => {
+    if (!follow) return;
+    const drop = (setId: string) => {
+      if (layoutRelationId(latest.current.layout) !== setId) return;
+      write({ layout: null, noHeaderFooter: false });
+    };
+    pageChoice.droppers.add(drop);
+    return () => {
+      pageChoice.droppers.delete(drop);
+    };
+  }, [write, follow]);
 }
 
 /**
- * An area of the site's default set that shows nothing, on a page that
- * follows the default: where the canvas draws its "No header yet" band.
+ * The open page's header & footer choice, followed for as long as the page
+ * is open in the builder, not only while one of its menus is drawn: the
+ * right panel's menu goes while a block is selected or the header is edited
+ * in place, and the form still holds the choice. The Pages panel's counts
+ * and "Not saved yet", and the in-place bar's count, read it; a header &
+ * footer deleted there takes an unsaved choice of it back to the site's own.
  */
-export interface EmptyDefaultArea {
-  readonly area: RegionArea;
-  /** The default set, by id: where a header made or chosen here goes. */
-  readonly setId: string;
-  readonly setTitle: string;
+export function usePageChoiceFollowed<T extends FieldValues>(
+  control: Control<T>,
+  follow: boolean
+): void {
+  const stored = useWatchedLayout(control);
+  // The form holds a pending working draft where there is one: its saved
+  // choice is then not the live page's, which the counts read.
+  const savedIsLive = useDocumentStatus()?.hasWorkingDraft !== true;
+  useUnsavedChoiceShared(control, stored, follow, savedIsLive);
+  // Written through the page's form, which the builder sits inside.
+  const form = useFormContext() as ReturnType<typeof useFormContext> | null;
+  const write = useCallback(
+    (next: StoredLayoutChoice) => {
+      if (form === null) return;
+      form.setValue(LAYOUT_FIELD, next.layout, { shouldDirty: true });
+      form.setValue(SWITCH_FIELD, next.noHeaderFooter, { shouldDirty: true });
+    },
+    [form]
+  );
+  useDropDeletedChoice(stored, write, follow);
 }
 
-/** The regions drawn around the page, their Layers rows and their cards. */
-export interface PageLayoutRegions {
-  readonly canvas: readonly CanvasRegion[];
-  readonly layers: readonly LayersRegionRow[];
-  readonly cards: readonly RegionCardFacts[];
-  /** The default's empty areas, while the page follows the default. */
-  readonly empty: readonly EmptyDefaultArea[];
-  /** Whether the page follows the site default: names no set, not off. */
-  readonly followsDefault: boolean;
-}
-
-/** What a header or footer is called in the editor. */
-export function siteRegionName(area: RegionArea): string {
-  return area === "header" ? "Site header" : "Site footer";
+/**
+ * Share the open page's unsaved choice, in the builder, for the Pages
+ * panel's counts: what the form was saved with beside what it says now.
+ * Shared from the one hook that follows the page, so its own end clears it.
+ */
+function useUnsavedChoiceShared<T extends FieldValues>(
+  control: Control<T>,
+  stored: StoredLayoutChoice,
+  share: boolean,
+  savedIsLive: boolean
+): void {
+  const { defaultValues } = useFormState({ control });
+  const savedLayout: unknown = (
+    defaultValues as Record<string, unknown> | undefined
+  )?.[LAYOUT_FIELD];
+  const savedSwitch = (defaultValues as Record<string, unknown> | undefined)?.[
+    SWITCH_FIELD
+  ];
+  const savedId = layoutRelationId(savedLayout);
+  const saved = useMemo(
+    () => ({ layout: savedId, noHeaderFooter: savedSwitch === true }),
+    [savedId, savedSwitch]
+  );
+  useEffect(() => {
+    if (!share) return;
+    setUnsavedPageChoice(
+      sameChoice(saved, stored) ? null : { saved, chosen: stored, savedIsLive }
+    );
+  }, [share, saved, stored, savedIsLive]);
+  // A Save that changed the page's choice changes which pages a header
+  // reaches, so every component's facts are asked again.
+  const savedOnce = useRef(saved);
+  useEffect(() => {
+    if (savedOnce.current === saved) return;
+    savedOnce.current = saved;
+    if (share) askComponentFactsAgain();
+  }, [share, saved]);
+  // The page left, or no longer followed: nothing unsaved is said.
+  useEffect(() => {
+    if (!share) return;
+    return () => setUnsavedPageChoice(null);
+  }, [share]);
 }
 
 /**
@@ -670,18 +740,18 @@ export function usePageLayoutRegions<T extends FieldValues>(
    */
   readonly reread: () => void;
 } {
-  const stored = useStoredLayout(control);
-  const { state, stale, retry } = useLayoutChoices(
-    stored !== undefined,
-    selectedOf(stored)
-  );
+  const { stored, single } = useDrawnLayout(control);
+  const { state, stale, retry } = usePageChoices(stored);
   // Nothing new while the answer for a new choice is on its way: the held one
   // lacks the new Layout's definitions, so drawing from it would show its
   // regions as missing components for a moment. The last regions drawn stay.
-  const fresh = useMemo(
-    () => (stale ? undefined : regionsOf(stored, state, canvasRoot)),
-    [stale, stored, state, canvasRoot]
-  );
+  // A Single's cards say so: it always shows the default, so a different
+  // header is chosen in the sets, not in its settings.
+  const fresh = useMemo(() => {
+    if (stale) return undefined;
+    const drawn = regionsOf(stored, state, canvasRoot);
+    return single ? { ...drawn, cards: drawn.cards.map(asSingles) } : drawn;
+  }, [stale, stored, state, canvasRoot, single]);
   const [shown, setShown] = useState(NOTHING_DRAWN);
   useEffect(() => {
     if (fresh !== undefined) setShown(fresh);
@@ -696,194 +766,7 @@ export function usePageLayoutRegions<T extends FieldValues>(
   );
 }
 
-/** What is drawn before any answer has arrived. */
-const NOTHING_DRAWN: PageLayoutRegions = {
-  canvas: [],
-  layers: [],
-  cards: [],
-  empty: [],
-  followsDefault: false,
-};
-
-/** Whether a page follows the site default: it names no set, and is not off. */
-function followsDefaultOf(stored: {
-  layout: unknown;
-  noHeaderFooter: boolean;
-}): boolean {
-  return layoutRelationId(stored.layout) === null && !stored.noHeaderFooter;
-}
-
-/** The areas a set has, header first. */
-const AREAS: readonly RegionArea[] = ["header", "footer"];
-
-/**
- * The default's areas that show nothing, for a page that follows the
- * default: one naming no set and not switched off. Asked of the PUBLISHED
- * areas the set fills, the ones a visitor gets, so a header still loading is
- * never taken for none. Nothing for a default that is not published or is
- * being removed: no page is drawn inside it.
- */
-function emptyDefaultAreasOf(
-  stored: { layout: unknown; noHeaderFooter: boolean },
-  choices: LayoutChoicesResponse
-): readonly EmptyDefaultArea[] {
-  if (!followsDefaultOf(stored)) return [];
-  const { defaultLayout } = choices.meta;
-  const set = choices.items.find(item => item.id === defaultLayout);
-  if (set === undefined || !set.published || set.removal !== undefined) {
-    return [];
-  }
-  return AREAS.filter(area => !set.areasFilled.includes(area)).map(area => ({
-    area,
-    setId: set.id,
-    setTitle: set.title,
-  }));
-}
-
-/** The regions to draw for `stored`, their Layers rows and their cards. */
-function regionsOf(
-  stored: { layout: unknown; noHeaderFooter: boolean } | undefined,
-  state: LayoutChoicesState,
-  canvasRoot: HTMLElement | null
-): PageLayoutRegions {
-  if (stored === undefined || state.kind !== "ready") return NOTHING_DRAWN;
-  const empty = emptyDefaultAreasOf(stored, state.choices);
-  const followsDefault = followsDefaultOf(stored);
-  const effective = layoutPickerView(stored, state).effective;
-  if (effective === null || effective.regions.length === 0) {
-    return { ...NOTHING_DRAWN, empty, followsDefault };
-  }
-  const { meta } = state.choices;
-  const definitions = new Map<string, BlockDocument>(
-    Object.entries(meta.regionDefinitions)
-  );
-  const canvas = effective.regions.map(
-    (region): CanvasRegion => ({
-      area: region.area,
-      document: regionDocument([region]),
-      definitions,
-      ...regionWords(effective, region, meta),
-      ...editOf(effective, meta),
-    })
-  );
-  const layers = effective.regions.map(
-    (region): LayersRegionRow => ({
-      area: region.area,
-      name: regionWords(effective, region, meta).name,
-      origin: `${effective.title} header & footer`,
-      onActivate: () => {
-        // Shown and focused on the canvas, where it is selected.
-        const drawn = canvasRoot?.querySelector<HTMLElement>(
-          `[data-nx-region="${region.area}"]`
-        );
-        drawn?.scrollIntoView({ block: "nearest" });
-        drawn?.focus();
-      },
-    })
-  );
-  const cards = effective.regions.map(
-    (region): RegionCardFacts => ({
-      area: region.area,
-      componentId: region.componentId,
-      setId: effective.id,
-      setTitle: effective.title,
-      starter: starterOf(region, meta) === region.area,
-      ...noteOf(effective, region, meta),
-    })
-  );
-  return { canvas, layers, cards, empty, followsDefault };
-}
-
-/** The area the region's component is the untouched starter for, if any. */
-function starterOf(
-  region: EffectiveLayout["regions"][number],
-  meta: LayoutChoicesResponse["meta"]
-): RegionArea | undefined {
-  return meta.regionComponents[region.componentId]?.untouchedStarter;
-}
-
-/**
- * What a region is called on the canvas: where it comes from, or, while it
- * shows the site's starter header or footer as seeded, that it is the
- * starter, so an author knows it is theirs to edit or replace.
- */
-function regionWords(
-  effective: EffectiveLayout,
-  region: EffectiveLayout["regions"][number],
-  meta: LayoutChoicesResponse["meta"]
-): Pick<CanvasRegion, "label" | "badge" | "name"> {
-  return regionNaming(
-    effective.title,
-    region.area,
-    starterOf(region, meta) === region.area
-  );
-}
-
-/**
- * What a region of set `setTitle` is called on the canvas and in Layers:
- * where it comes from, or, while it shows the site's starter as seeded, that
- * it is the starter, so an author knows it is theirs to edit or replace.
- */
-export function regionNaming(
-  setTitle: string,
-  area: RegionArea,
-  starter: boolean
-): Pick<CanvasRegion, "label" | "badge" | "name"> {
-  const from = `from the ${setTitle} header & footer`;
-  if (starter) {
-    return {
-      label: `${STARTER_NAMES[area]}, ${from}`,
-      badge: STARTER_BADGES[area],
-      name: STARTER_NAMES[area],
-    };
-  }
-  const name = siteRegionName(area);
-  return {
-    label: `${name}, ${from}`,
-    badge: `${name} · ${setTitle}`,
-    name,
-  };
-}
-
-/** The starter's names, as its region is called. */
-const STARTER_NAMES: Readonly<Record<RegionArea, string>> = {
-  header: "Starter header",
-  footer: "Starter footer",
-};
-
-/** The starter's short tags on the canvas. */
-const STARTER_BADGES: Readonly<Record<RegionArea, string>> = {
-  header: "Starter header · edit or replace",
-  footer: "Starter footer",
-};
-
-/** The way to edit the Layout, for an author who may: a new tab. */
-function editOf(
-  effective: EffectiveLayout,
-  meta: LayoutChoicesResponse["meta"]
-): Pick<CanvasRegion, "edit"> {
-  if (!meta.canUpdateLayouts) return {};
-  return {
-    edit: {
-      href: `/admin/collections/${encodeURIComponent(meta.layoutsCollection)}/${encodeURIComponent(effective.id)}`,
-      text: "Edit header & footer set ↗",
-      name: `Edit header & footer set ${effective.title} (opens in a new tab)`,
-    },
-  };
-}
-
-/** Which part has changes a visitor does not see yet, when one does. */
-function noteOf(
-  effective: EffectiveLayout,
-  region: EffectiveLayout["regions"][number],
-  meta: LayoutChoicesResponse["meta"]
-): Pick<RegionCardFacts, "note"> {
-  if (effective.draftChangesNotLive) {
-    return {
-      note: `Draft changes not live: header & footer set ${effective.title}`,
-    };
-  }
-  return meta.regionComponents[region.componentId]?.draftChangesNotLive === true
-    ? { note: `Draft changes not live: ${region.area} component` }
-    : {};
+/** A card's facts on a Single, which always shows the site default. */
+function asSingles(card: RegionCardFacts): RegionCardFacts {
+  return { ...card, single: true };
 }

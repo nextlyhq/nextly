@@ -21,6 +21,7 @@ import { NextlyError } from "../../errors/nextly-error";
 import type { PluginTransaction } from "../../plugins/database/plugin-database";
 import { linkedTransaction } from "../../plugins/database/plugin-transaction-link";
 import { PLUGIN_EVENTS_TABLE } from "../../schemas/plugin-events";
+import { adapterAfterCommit } from "../../shared/lib/run-adapter-transaction";
 
 /** The largest payload recorded, in bytes of its JSON. */
 export const MAX_DURABLE_PAYLOAD_BYTES = 64 * 1024;
@@ -103,8 +104,10 @@ async function runDurableWrite<R>(
   }
   const result = await adapter.transaction(work);
   // Held until the transaction the calling flow holds commits, if it holds
-  // one; run now when the write committed in a transaction of its own.
-  await adapter.afterCommit(committed);
+  // one; run now when the write committed in a transaction of its own. Run
+  // outside an in-transaction handler that emitted it, since it runs after
+  // that handler's transaction commits.
+  await adapterAfterCommit(adapter, committed);
   return result;
 }
 

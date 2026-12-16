@@ -1,8 +1,11 @@
-import { DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
+import { BUILT_IN_BREAKPOINTS, DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
+import { phoneMenuWidthOf, sharedStyleInputs } from "@nextlyhq/blocks-react";
+import { routeSiteStyles } from "@nextlyhq/blocks-react/next";
 import { describe, expect, it } from "vitest";
 
 import { CUSTOM_CSS_CHECKER_ID } from "../site-code/css-check";
-
+import { siteSheet } from "../site-style";
+import { loadSiteStyle } from "../site-style-storage";
 import { pageRenderInputs } from "./page-render-inputs";
 
 /** A site style declaring one bounded tier, so a container is worth naming. */
@@ -160,5 +163,37 @@ describe("pageRenderInputs", () => {
     const inputs = pageRenderInputs({ ...base, siteStyle: WITH_TIERS });
 
     expect(inputs.definitions).toBe(DEFINITIONS);
+  });
+});
+
+describe("a site stating no screen sizes, on the canvas and published", () => {
+  it("resolves one set on both: the built-in Tablet and Mobile, so ☰ shows at the same width", async () => {
+    // What both surfaces read: the site's style with nothing configured and
+    // nothing stored.
+    const style = await loadSiteStyle({
+      nextly: { findSingle: async () => null },
+    });
+
+    // The canvas: the editor's render inputs and the site sheet it hands the
+    // renderer, reconciled as the renderer does.
+    const canvas = pageRenderInputs({ ...base, siteStyle: style });
+    const onCanvas = sharedStyleInputs(
+      canvas.styleContext,
+      siteSheet(style)
+    ).breakpoints;
+    // Published: the site style the route draws with, for a route stating no
+    // style context and reading the same loaded style, reconciled as the
+    // renderer does.
+    const published = sharedStyleInputs(
+      undefined,
+      routeSiteStyles(style, undefined)
+    ).breakpoints;
+
+    expect(canvas.styleContext.breakpoints).toBe(BUILT_IN_BREAKPOINTS);
+    expect(onCanvas).toBe(BUILT_IN_BREAKPOINTS);
+    expect(published).toBe(BUILT_IN_BREAKPOINTS);
+    // A Menu left at the default "Show ☰ menu on" switches at Tablet on both.
+    expect(phoneMenuWidthOf(undefined, onCanvas?.viewport)).toBe(1024);
+    expect(phoneMenuWidthOf(undefined, published?.viewport)).toBe(1024);
   });
 });

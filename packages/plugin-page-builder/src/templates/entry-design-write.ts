@@ -33,10 +33,18 @@
  *   link, or waits and is refused, the template gone. Without the hold, a
  *   copy written while the delete walked the copies would commit after it,
  *   naming a template that no longer exists.
+ * - for a write that newly makes an alternate (a create, or "Make it a
+ *   template" turning an own design into one), that its collection's default
+ *   is still there, holding the default's row for share until the write
+ *   ends. Deleting the default reads the collection's alternates on its own
+ *   transaction after locking its row (`template-picks`), so the two take
+ *   turns: the alternate commits first and the default's delete is refused,
+ *   or waits and is refused, no default left to be an alternate to.
  *
  * @module templates/entry-design-write
  */
 import {
+  TEMPLATE_ALTERNATE_OF_FIELD,
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_ENTRY_COLLECTION_FIELD,
   TEMPLATE_ENTRY_FIELD,
@@ -47,12 +55,14 @@ import {
 import {
   designShapeProblem,
   designShapeRefusal,
+  isConverting,
   isEntryDesign,
   type DesignShapeProblem,
 } from "./entry-designs";
 import {
   GUARDED_COLLECTIONS_CONTEXT,
   namedCollection,
+  noDefaultMessage,
   TEMPLATE_COLLECTION_FIELDS,
   templateCollectionRefusal,
 } from "./template-guard";
@@ -73,6 +83,7 @@ const SHAPE_FIELDS = [
   TEMPLATE_ENTRY_FIELD,
   TEMPLATE_ENTRY_COLLECTION_FIELD,
   TEMPLATE_ENTRY_ID_FIELD,
+  TEMPLATE_ALTERNATE_OF_FIELD,
 ] as const;
 
 /**
@@ -179,7 +190,13 @@ function judgeUpdate(
   original: Readonly<Record<string, unknown>> | null
 ): void {
   if (original === null) return;
-  refuseShape(designShapeProblem(original, changedShape(original, data)));
+  refuseShape(
+    designShapeProblem(
+      original,
+      changedShape(original, data),
+      isConverting(context)
+    )
+  );
   refuseUnguardedCollection(context, data, original);
 }
 
@@ -246,17 +263,56 @@ async function holdNewSource<Tx>(
 }
 
 /**
+ * The collection a write newly makes an alternate of: a create naming one,
+ * or an update that names one the stored row did not. None otherwise.
+ */
+function newAlternateOf(
+  data: Readonly<Record<string, unknown>>,
+  original: Readonly<Record<string, unknown>> | null
+): string | undefined {
+  const collection = namedCollection(data[TEMPLATE_ALTERNATE_OF_FIELD]);
+  if (collection === null) return undefined;
+  if (
+    original !== null &&
+    namedCollection(original[TEMPLATE_ALTERNATE_OF_FIELD]) === collection
+  ) {
+    return undefined;
+  }
+  return collection;
+}
+
+/**
+ * Hold the default template of the collection a write newly makes an
+ * alternate of, on the write's transaction, and refuse the write where the
+ * collection has none: see the module's note.
+ */
+async function holdDefaultOfNewAlternate<Tx>(
+  holdDefault: ((tx: Tx, collection: string) => Promise<boolean>) | undefined,
+  tx: Tx,
+  data: Readonly<Record<string, unknown>>,
+  original: Readonly<Record<string, unknown>> | null
+): Promise<void> {
+  const collection = newAlternateOf(data, original);
+  if (collection === undefined || holdDefault === undefined) return;
+  if (await holdDefault(tx, collection)) return;
+  throw templateCollectionRefusal(noDefaultMessage(collection));
+}
+
+/**
  * The in-transaction handler for the templates collection: the shape of
  * every create and update judged again, the collections it newly names
  * held to those the guard let through, a new own design's entry held and
  * refused once it is gone, and the template a write newly names in
- * `forkedFrom` held and refused once it is gone. `holdEntry` answers whether
+ * `forkedFrom` held and refused once it is gone, and a new alternate's
+ * default held and refused once it is gone. `holdEntry` answers whether
  * an entry exists, holding its row until the transaction ends; `templates`
- * is the RESOLVED templates slug, which a host may rename.
+ * is the RESOLVED templates slug, which a host may rename; `holdDefault`
+ * answers whether a collection has its default, holding its row.
  */
 export function judgeTemplateInTransaction<Tx>(
   holdEntry: (tx: Tx, collection: string, id: string) => Promise<boolean>,
-  templates: string
+  templates: string,
+  holdDefault?: (tx: Tx, collection: string) => Promise<boolean>
 ): (write: TemplateWrite<Tx>) => Promise<void> {
   return async write => {
     if (write.operation === "delete") return;
@@ -271,11 +327,18 @@ export function judgeTemplateInTransaction<Tx>(
         data,
         original
       );
+      await holdDefaultOfNewAlternate(
+        holdDefault,
+        write.transaction,
+        data,
+        original
+      );
       return;
     }
     refuseShape(designShapeProblem(null, data));
     refuseUnguardedCollection(write.context, data, null);
     await holdNewDesignEntry(holdEntry, write.transaction, data);
     await holdNewSource(holdEntry, templates, write.transaction, data, null);
+    await holdDefaultOfNewAlternate(holdDefault, write.transaction, data, null);
   };
 }

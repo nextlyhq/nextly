@@ -10,13 +10,14 @@
  * Reading entities stays open in every environment: production still lists collections and
  * singles to manage their entries, and entry writes are never refused here.
  *
- * Kept apart from `builder-refusal.ts` because this one reads the stored configuration through
- * the route handler, and the code-side schema saves (the Direct API, a plugin's services, the
- * start) must not import the route handler.
+ * Kept apart from `builder-refusal.ts` because this one reads the route's stored configuration
+ * (the route handler's config store, `route-handler/handler-config`), which the code-side schema
+ * saves (the Direct API, a plugin's services, the start) must not depend on. The store alone is
+ * imported, not the route handler, so a reader of this module does not load the request path.
  */
 
 import type { NextlyError } from "../errors/nextly-error";
-import { getHandlerConfig } from "../route-handler/auth-handler";
+import { getHandlerConfig } from "../route-handler/handler-config";
 
 import {
   builderDisabledError,
@@ -70,8 +71,9 @@ export function requireBuilderEnabled(operation: string): void {
 /**
  * Dispatcher methods the schema builder owns, by service.
  *
- * These read and write the schema itself. Entry CRUD is deliberately absent:
- * a deployed site still manages its content. The previews are included because
+ * These read and write the schema itself, a custom user field's definition
+ * among it. Entry CRUD is deliberately absent: a deployed site still manages
+ * its content, and its users their own values. The previews are included because
  * they exist only to feed the builder's diff UI — they are dry runs, but there
  * is no reason to answer them where the builder cannot run.
  */
@@ -122,6 +124,13 @@ const BUILDER_METHODS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
       "previewComponentReconcile",
       "checkComponentAddress",
     ]),
+  ],
+  [
+    // A custom user field's definition is schema too: each write adds, changes or drops a
+    // `user_ext` column, or rewrites the definitions it is built from. Reading the definitions,
+    // and every user's values, stays open, so profiles and the user forms keep every field.
+    "userFields",
+    new Set(["createField", "updateField", "deleteField", "reorderFields"]),
   ],
 ]);
 

@@ -66,10 +66,15 @@ interface PluginVersions {
     },
     opts?: ServiceOpts
   ): Promise<unknown>;
-  get(ref: VersionRef, versionNo: number): Promise<{ label?: string | null }>;
+  get(
+    ref: VersionRef,
+    versionNo: number,
+    opts?: ServiceOpts
+  ): Promise<{ label?: string | null }>;
   getAutosave(
     ref: VersionRef,
-    createdBy: string | null
+    createdBy: string | null,
+    opts?: ServiceOpts
   ): Promise<{ snapshot: unknown } | undefined>;
 }
 
@@ -234,7 +239,9 @@ describe.each(getConfiguredTestDialects())(
           { ref, status: "draft", snapshot, locale: "en" },
           asEditor()
         );
-        expect(await versions.getAutosave(ref, editorId)).toBeDefined();
+        expect(
+          await versions.getAutosave(ref, editorId, { as: "system" })
+        ).toBeDefined();
       });
 
       it("is refused in French where the rule closes French, and nothing is kept", async () => {
@@ -245,7 +252,9 @@ describe.each(getConfiguredTestDialects())(
             asEditor()
           )
         ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
-        expect(await versions.getAutosave(ref, editorId)).toBeUndefined();
+        expect(
+          await versions.getAutosave(ref, editorId, { as: "system" })
+        ).toBeUndefined();
       });
 
       it("is refused in English where the rule opens only where French is involved, and nothing is kept", async () => {
@@ -256,7 +265,9 @@ describe.each(getConfiguredTestDialects())(
             asEditor()
           )
         ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
-        expect(await versions.getAutosave(ref, editorId)).toBeUndefined();
+        expect(
+          await versions.getAutosave(ref, editorId, { as: "system" })
+        ).toBeUndefined();
       });
     });
 
@@ -270,7 +281,9 @@ describe.each(getConfiguredTestDialects())(
             versions.setLabel(ref, 1, "named", undefined, asEditor())
           )
         ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
-        expect((await versions.get(ref, 1)).label ?? null).toBeNull();
+        expect(
+          (await versions.get(ref, 1, { as: "system" })).label ?? null
+        ).toBeNull();
       });
     });
   }

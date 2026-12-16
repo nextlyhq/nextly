@@ -13,6 +13,7 @@ import {
   DOCUMENT_FORMAT_VERSION,
   planTurnInto,
   TEXT_FORMAT,
+  toOneParagraph,
   turnIntoTargets,
   type BlockDocument,
   type BlockNode,
@@ -127,33 +128,32 @@ describe("Text → Rich text", () => {
 });
 
 describe("Text → Heading", () => {
-  it("keeps the words and says bold and links are removed", () => {
+  it("keeps the words, bold and the link, and says nothing is lost", () => {
+    // A heading holds what a Text holds: one paragraph of words with bold,
+    // italic, links and line breaks.
     const plan = turn(block(TEXT_BLOCK, { text: MARKED }), HEADING_BLOCK);
-    expect(plan.op.node.props).toEqual({
-      text: "Read the bold news here.",
-      level: "h2",
-    });
-    expect(plan.dropped).toBe("Bold and links are removed");
+    expect(plan.op.node.props).toEqual({ text: MARKED, level: "h2" });
+    expect(plan.dropped).toBeUndefined();
   });
 
-  it("says nothing is lost for plain words, and puts a line break's words on one line", () => {
+  it("says nothing is lost for plain words, and keeps a line break as the heading's", () => {
     const plan = turn(block(TEXT_BLOCK, { text: "One\nTwo" }), HEADING_BLOCK);
-    expect(plan.op.node.props).toEqual({ text: "One Two", level: "h2" });
+    expect(plan.op.node.props).toEqual({
+      text: root(para(words("One"), { type: "linebreak" }, words("Two"))),
+      level: "h2",
+    });
     expect(plan.dropped).toBeUndefined();
   });
 });
 
 describe("Rich text → Heading", () => {
-  it("keeps one paragraph's words and says bold and links are removed", () => {
+  it("keeps one paragraph's words, bold and the link, and says nothing is lost", () => {
     const plan = turn(
       block(RICH_TEXT_BLOCK, { content: MARKED }),
       HEADING_BLOCK
     );
-    expect(plan.op.node.props).toEqual({
-      text: "Read the bold news here.",
-      level: "h2",
-    });
-    expect(plan.dropped).toBe(TURN_INTO_WORDS.marksRemoved);
+    expect(plan.op.node.props).toEqual({ text: MARKED, level: "h2" });
+    expect(plan.dropped).toBeUndefined();
   });
 
   it("keeps one heading's words and its level", () => {
@@ -163,15 +163,29 @@ describe("Rich text → Heading", () => {
       children: [words("Our team")],
     });
     const plan = turn(block(RICH_TEXT_BLOCK, { content }), HEADING_BLOCK);
-    expect(plan.op.node.props).toEqual({ text: "Our team", level: "h3" });
+    expect(plan.op.node.props).toEqual({
+      text: root(para(words("Our team"))),
+      level: "h3",
+    });
     expect(plan.dropped).toBeUndefined();
   });
 
-  it("says formatting is removed when there is no bold or link to name", () => {
-    const content = root(para(words("Soft", TEXT_FORMAT.ITALIC)));
-    const plan = turn(block(RICH_TEXT_BLOCK, { content }), HEADING_BLOCK);
-    expect(plan.op.node.props).toEqual({ text: "Soft", level: "h2" });
-    expect(plan.dropped).toBe("Formatting is removed");
+  it("keeps italic, and says what a heading cannot hold is removed", () => {
+    const soft = root(para(words("Soft", TEXT_FORMAT.ITALIC)));
+    const kept = turn(block(RICH_TEXT_BLOCK, { content: soft }), HEADING_BLOCK);
+    expect(kept.op.node.props).toEqual({ text: soft, level: "h2" });
+    expect(kept.dropped).toBeUndefined();
+
+    const underlined = root(para(words("Line", TEXT_FORMAT.UNDERLINE)));
+    const plan = turn(
+      block(RICH_TEXT_BLOCK, { content: underlined }),
+      HEADING_BLOCK
+    );
+    expect(plan.op.node.props).toEqual({
+      text: root(para(words("Line"))),
+      level: "h2",
+    });
+    expect(plan.dropped).toBe(TURN_INTO_WORDS.onlyLightMarks);
   });
 
   it("is not offered for a paragraph holding a button, and says why", () => {
@@ -337,6 +351,51 @@ describe("Heading → Text and Rich text", () => {
     expect(plan.dropped).toBe("The link is removed");
   });
 
+  it("keeps the heading's bold, italic and word links", () => {
+    const plan = turn(
+      block(HEADING_BLOCK, { text: MARKED, level: "h3" }),
+      TEXT_BLOCK
+    );
+    expect(plan.op.node.props).toEqual({ text: MARKED });
+    expect(plan.dropped).toBeUndefined();
+
+    const passage = turn(
+      block(HEADING_BLOCK, { text: MARKED, level: "h3" }),
+      RICH_TEXT_BLOCK
+    );
+    expect(passage.op.node.props).toEqual({
+      content: root({
+        type: "heading",
+        tag: "h3",
+        children: MARKED.root.children[0]?.children ?? [],
+      }),
+    });
+  });
+
+  it("puts the heading's own link around its words, a word's link kept as its words", () => {
+    // As the heading draws it: one link, holding all its words.
+    const plan = turn(
+      block(HEADING_BLOCK, {
+        text: MARKED,
+        href: "https://example.com/team",
+      }),
+      TEXT_BLOCK
+    );
+    expect(plan.op.node.props).toEqual({
+      text: root(
+        para({
+          type: "link",
+          url: "https://example.com/team",
+          children: [
+            words("Read the "),
+            words("bold", TEXT_FORMAT.BOLD),
+            words(" news here."),
+          ],
+        })
+      ),
+    });
+  });
+
   it("removes a link to an entry, which a Text cannot hold, and says so", () => {
     const props = {
       ...HEADING_PROPS,
@@ -411,5 +470,153 @@ describe("what a turned block keeps", () => {
     const back = turn(there, TEXT_BLOCK);
     expect(back.op.node).toEqual(DRESSED);
     expect(back.dropped).toBeUndefined();
+  });
+});
+
+describe("a heading's line breaks, turned", () => {
+  const BROKEN = "YOUR WORKING\nPARTNER.";
+
+  it("Heading → Text keeps each break as the Text's own line break", () => {
+    const plan = turn(block(HEADING_BLOCK, { text: BROKEN }), TEXT_BLOCK);
+    expect(plan.op.node.props).toEqual({ text: toOneParagraph(BROKEN).value });
+  });
+
+  it("keeps the breaks inside a link to an address", () => {
+    const plan = turn(
+      block(HEADING_BLOCK, { text: BROKEN, href: "https://example.com" }),
+      TEXT_BLOCK
+    );
+    const kept = plan.op.node.props.text as RichTextValue;
+    const linked = kept.root.children[0]?.children?.[0];
+    expect(linked?.type).toBe("link");
+    expect(linked?.children?.map(node => node.type)).toEqual([
+      "text",
+      "linebreak",
+      "text",
+    ]);
+  });
+
+  it("keeps every line of a heading of very many lines inside its link, as Text and as Rich text", () => {
+    // More lines than one restriction reads nodes: the words go into the
+    // link once restricted, and no second walk may cut the last ones.
+    const props = {
+      text: `${"x\n".repeat(25_001)}END`,
+      href: "https://example.com",
+      level: "h2",
+    };
+    const text = turn(block(HEADING_BLOCK, props), TEXT_BLOCK);
+    const rich = turn(block(HEADING_BLOCK, props), RICH_TEXT_BLOCK);
+    const kept = [
+      (text.op.node.props.text as RichTextValue).root.children[0],
+      (rich.op.node.props.content as RichTextValue).root.children[0],
+    ];
+    for (const holder of kept) {
+      const linked = holder?.children?.[0];
+      expect(linked?.type).toBe("link");
+      expect(linked?.children).toHaveLength(50_003);
+      expect(linked?.children?.at(-1)).toEqual(words("END"));
+    }
+    expect(text.dropped).toBeUndefined();
+    expect(rich.dropped).toBeUndefined();
+  });
+
+  it("keeps every word of a word link wider than a call takes arguments, inside the heading's link", () => {
+    // Its words are taken out of the word link one by one: never handed to
+    // a call as arguments, which a list this long would overflow.
+    const many = Array.from({ length: 200_000 }, (_, index) =>
+      words(index % 2 === 0 ? "x" : "y", index % 2)
+    );
+    const props = {
+      text: root(para(link("https://example.com/word", many))),
+      href: "https://example.com",
+      level: "h2",
+    };
+    const plan = turn(block(HEADING_BLOCK, props), TEXT_BLOCK);
+    const linked = (plan.op.node.props.text as RichTextValue).root.children[0]
+      ?.children?.[0];
+    expect(linked?.type).toBe("link");
+    expect(linked?.url).toBe("https://example.com");
+    expect(linked?.children?.length).toBeGreaterThan(0);
+  });
+
+  it("says what the one restriction left out of a heading's words, as Text and as Rich text", () => {
+    // More runs than the restriction reads: the last word is not kept, and a
+    // turn that stores the shorter words says so rather than losing them in
+    // silence.
+    const many = Array.from({ length: 50_000 }, (_, index) =>
+      words("x", index % 2 === 0 ? 1 : 2)
+    );
+    const props = { text: root(para(...many, words("END"))), level: "h2" };
+    // The fixture reaches the budget: the restriction itself leaves words out.
+    expect(toOneParagraph(props.text).dropped).toBe(true);
+    const text = turn(block(HEADING_BLOCK, props), TEXT_BLOCK);
+    const rich = turn(block(HEADING_BLOCK, props), RICH_TEXT_BLOCK);
+    expect(text.dropped).toBe(TURN_INTO_WORDS.onlyLightMarks);
+    expect(rich.dropped).toBe(TURN_INTO_WORDS.onlyLightMarks);
+  });
+
+  it("says both the words left out and the link removed, for a heading that links to an entry", () => {
+    const many = Array.from({ length: 50_000 }, (_, index) =>
+      words("x", index % 2 === 0 ? 1 : 2)
+    );
+    const props = {
+      text: root(para(...many, words("END"))),
+      level: "h2",
+      entryCollection: "people",
+      entryId: "p1",
+    };
+    const plan = turn(block(HEADING_BLOCK, props), TEXT_BLOCK);
+    expect(plan.dropped).toBe(
+      `${TURN_INTO_WORDS.onlyLightMarks}. ${TURN_INTO_WORDS.linkRemoved}`
+    );
+  });
+
+  it("Heading → Text → Heading gives the same words, breaks and all", () => {
+    const text = turn(block(HEADING_BLOCK, { text: BROKEN }), TEXT_BLOCK);
+    const back = turn(
+      block(TEXT_BLOCK, text.op.node.props as Record<string, unknown>),
+      HEADING_BLOCK
+    );
+    expect(back.op.node.props).toMatchObject({
+      text: toOneParagraph(BROKEN).value,
+    });
+  });
+
+  it("Rich text → Heading keeps its one paragraph's breaks", () => {
+    const plan = turn(
+      block(RICH_TEXT_BLOCK, {
+        content: root(
+          para(words("YOUR WORKING"), { type: "linebreak" }, words("PARTNER."))
+        ),
+      }),
+      HEADING_BLOCK
+    );
+    expect(plan.op.node.props).toMatchObject({
+      text: toOneParagraph(BROKEN).value,
+    });
+  });
+
+  it("Rich text → Heading turns words nested deeper than a call stack runs", () => {
+    // A chain of links as deep as a stored document's size allows: read
+    // without recursing, so turning it never overflows the stack.
+    let node: RichTextNode = words("deep");
+    for (let depth = 0; depth < 100_000; depth += 1) {
+      node = { type: "link", url: "https://example.com", children: [node] };
+    }
+    expect(() =>
+      turn(block(RICH_TEXT_BLOCK, { content: root(para(node)) }), HEADING_BLOCK)
+    ).not.toThrow();
+  });
+
+  it("Rich text → Heading keeps a tab between words as a space", () => {
+    const plan = turn(
+      block(RICH_TEXT_BLOCK, {
+        content: root(para(words("YOUR"), { type: "tab" }, words("WORKING"))),
+      }),
+      HEADING_BLOCK
+    );
+    expect(plan.op.node.props).toMatchObject({
+      text: root(para(words("YOUR WORKING"))),
+    });
   });
 });

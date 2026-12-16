@@ -12,6 +12,7 @@ import {
   COMPONENT_INSTANCE_TYPE,
   DOCUMENT_FORMAT_VERSION,
   findNode,
+  LINE_BREAKS_OPTION,
   registerBlocks,
   resolveComponentInstances,
   type BlockDocument,
@@ -113,6 +114,7 @@ describe("composedTextAt", () => {
           placementId: "p1",
           exposureId: "title",
           multiline: false,
+          lineBreaks: false,
           value: "Site name",
         },
       }
@@ -187,6 +189,36 @@ describe("composedTextAt", () => {
     expect(composedTextAt(document, undefined, headingOf("p1"), "text")).toBe(
       null
     );
+  });
+
+  it("says exposed text takes line breaks when its field does", () => {
+    // The same heading, its text now declaring the option: Shift+Enter on
+    // the canvas breaks a placement's line as it breaks the block's own.
+    clearBlocks();
+    registerBlocks(
+      [
+        {
+          name: "acme/heading",
+          version: 1,
+          description: "A heading.",
+          example: { props: {} },
+          render: () => null,
+          props: {
+            text: {
+              type: "text",
+              inline: true,
+              role: "content",
+              [LINE_BREAKS_OPTION]: true,
+            },
+            kicker: { type: "text", inline: true, role: "content" },
+          },
+        },
+      ] as never,
+      { source: "acme" }
+    );
+    const { document, composed, headingOf } = setUp(placed("p1"));
+    const answer = composedTextAt(document, composed, headingOf("p1"), "text");
+    expect(answer?.kind === "exposed" && answer.target.lineBreaks).toBe(true);
   });
 });
 

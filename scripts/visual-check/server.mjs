@@ -7,6 +7,8 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 
+import { markTestProject } from "../usage-data-test-project.mjs";
+
 import {
   BUILD_COMMAND,
   NEXTLY_ROOT,
@@ -274,6 +276,9 @@ export function stopCommand(pid) {
  * capturing it would show a change that is not the one under review.
  */
 export async function startProductionServer({ port, keep, log }) {
+  // The playground built and served here is the team's own run, never a real
+  // site: its usage data, and the build's, go to the test project.
+  markTestProject();
   const baseURL = `http://localhost:${port}`;
   if (await answers(baseURL)) {
     throw new Error(

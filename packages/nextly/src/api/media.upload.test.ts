@@ -37,6 +37,11 @@ async function mountedHandlers(): Promise<{
     ctx: { params: Promise<{ path?: string[] }> }
   ) => Promise<Response>;
 }> {
+  // The gated mount answers a write with the item's admin thumbnails, read
+  // from the database after the write. Here the database holds none, as for
+  // a file no image processing made them for, so the answer is the item as
+  // the service returned it.
+  container.registerSingleton("adapter", () => ({ select: async () => [] }));
   const { createMediaHandlers } = await import("./media-handlers");
   const handlers = createMediaHandlers({ requireAuth: true });
   return {

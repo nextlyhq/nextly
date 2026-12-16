@@ -9,6 +9,13 @@ import { pressSave } from "../canvas/editor-driver";
 import { gotoAdmin } from "../support/admin";
 import { test } from "../support/visible";
 import { signIn } from "../support/production-sign-in";
+import {
+  component,
+  NONE,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "../support/site-parts";
 
 /**
  * The page builder's composition exit tests, against a PRODUCTION build.
@@ -20,7 +27,7 @@ import { signIn } from "../support/production-sign-in";
  * with `--grep "exit test"` across both configs.
  *
  * Pages are read where a public site serves them: `/site/<slug>`, the
- * playground's cached route over the same pages and Layouts as the root
+ * playground's cached route over the same pages and parts as the root
  * route. A cached page is what lets exit test 3 count rebuilds: Next answers
  * whether it served a stored render (`x-nextjs-cache: HIT`) or made a new one.
  * That count holds only on a server nothing else writes to, which is this
@@ -137,40 +144,26 @@ async function createComponent(
   api: APIRequestContext,
   slug: string,
   content: unknown,
-  status: "published" | "draft" = "published"
+  status: "published" | "draft" = "published",
+  /** The component's "Use as": a header or a footer a page can choose. */
+  area?: "header" | "footer"
 ): Promise<string> {
   return idOf(
     await api.post(`${API}/collections/components/entries`, {
-      data: { title: slug, slug: `${slug}-${STAMP}`, content, status },
+      data: {
+        title: slug,
+        slug: `${slug}-${STAMP}`,
+        content,
+        status,
+        ...(area === undefined ? {} : { area }),
+      },
     }),
     `creating the component ${slug}`
   );
 }
 
-async function createLayout(
-  api: APIRequestContext,
-  slug: string,
-  areas: { header?: string; footer?: string }
-): Promise<string> {
-  return idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `${slug} ${STAMP}`,
-        slug: `${slug}-${STAMP}`,
-        areas: [
-          ...(areas.header
-            ? [{ area: "header", component: areas.header }]
-            : []),
-          ...(areas.footer
-            ? [{ area: "footer", component: areas.footer }]
-            : []),
-        ],
-        status: "published",
-      },
-    }),
-    `creating the Layout ${slug}`
-  );
-}
+/** A page's own None for both parts: drawn with no header and no footer. */
+const NO_PARTS = { noHeader: true, noFooter: true } as const;
 
 async function createPage(
   api: APIRequestContext,
@@ -275,34 +268,15 @@ async function warmed(
 const count = (haystack: string, needle: string) =>
   haystack.split(needle).length - 1;
 
-/** The site's default Layout as it stood before this file changed it. */
-let previousDefault: string | null | undefined;
-
-async function makeDefault(page: Page, id: string): Promise<void> {
-  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
-    headers: await pluginHeaders(page),
-    data: {},
-  });
-  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
-    true
-  );
-}
-
-async function currentDefault(api: APIRequestContext): Promise<string | null> {
-  const choices = (await (
-    await api.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as {
-    meta: { defaultLayout: string | null };
-  };
-  return choices.meta.defaultLayout;
-}
+/** The site's default header and footer as they stood before this file changed them. */
+let previousParts: SiteParts | undefined;
 
 test.afterAll(async ({ browser }) => {
-  if (previousDefault == null) return;
+  if (previousParts === undefined) return;
   const page = await browser.newPage();
   try {
     await signIn(page);
-    await makeDefault(page, previousDefault);
+    await setSiteParts(page, previousParts);
   } finally {
     await page.close();
   }
@@ -362,7 +336,7 @@ test.describe("the composition exit tests", () => {
       .getByRole("navigation", { name: "Editor panels" })
       .getByRole("button", { name: "Add", exact: true });
     if ((await add.getAttribute("aria-pressed")) !== "true") await add.click();
-    await page.getByRole("tab", { name: "Saved sections" }).click();
+    await page.getByRole("tab", { name: "Sections" }).click();
     const tile = page.getByRole("option", { name: patternTitle, exact: true });
     await tile.click();
     await tile.click();
@@ -432,27 +406,26 @@ test.describe("the composition exit tests", () => {
       "unrelated-card",
       cardDefinition(`Unrelated title ${STAMP}`, `Unrelated body ${STAMP}`)
     );
-    const layout = await createLayout(api, "measured", { header: card });
 
     // Placed on one page, with a title of its own; drawn as another page's
-    // header by its Layout; and a third page that uses neither.
+    // own header; and a third page that uses neither.
     const placed = await createPage(
       api,
       "places-the-card",
       [placement("placed", card, { title: `Placed title ${STAMP}` })],
-      { noHeaderFooter: true }
+      NO_PARTS
     );
     const framed = await createPage(
       api,
-      "in-the-card-layout",
+      "card-as-header",
       [heading("framed-body", `Framed body ${STAMP}`)],
-      { layout }
+      { header: card, noFooter: true }
     );
     const other = await createPage(
       api,
       "uses-neither",
       [placement("other", unrelated)],
-      { noHeaderFooter: true }
+      NO_PARTS
     );
 
     for (const target of [placed, framed, other]) {
@@ -509,24 +482,27 @@ test.describe("the composition exit tests", () => {
     expect(otherAfter.drawn).toContain(`Unrelated body ${STAMP}`);
   });
 
-  test("exit test 4: switching a page's Layout leaves another page on the default", async ({
+  test("exit test 4: switching a page's header leaves another page on the default", async ({
     page,
   }) => {
     const api = await signIn(page);
-    previousDefault ??= await currentDefault(api);
+    previousParts ??= await readSiteParts(api);
     const defaultHeader = await createComponent(
       api,
       "default-header",
       pageDocumentOf("component", [heading("dh", `Default header ${STAMP}`)])
     );
-    const otherHeader = await createComponent(
+    await createComponent(
       api,
-      "other-header",
-      pageDocumentOf("component", [heading("oh", `Other header ${STAMP}`)])
+      `other-header-${STAMP}`,
+      pageDocumentOf("component", [heading("oh", `Other header ${STAMP}`)]),
+      "published",
+      "header"
     );
-    const main = await createLayout(api, "main", { header: defaultHeader });
-    await createLayout(api, "other", { header: otherHeader });
-    await makeDefault(page, main);
+    await setSiteParts(page, {
+      header: component(defaultHeader),
+      footer: NONE,
+    });
 
     const switching = await idOf(
       await api.post(`${API}/collections/pages/entries`, {
@@ -543,19 +519,23 @@ test.describe("the composition exit tests", () => {
       heading("st", `Staying body ${STAMP}`),
     ]);
 
-    // Chosen on the page's form, then published, as an author does.
+    // Chosen in the page's Header row on its form, then published, as an
+    // author does.
     await gotoAdmin(page, `/collections/pages/${switching}`);
-    const picker = page.getByRole("combobox", { name: "Header & footer" });
+    const picker = page.getByRole("combobox", { name: "Header", exact: true });
     await expect(picker).toBeVisible({ timeout: 30_000 });
-    await expect(picker).toContainText(`Site default (main ${STAMP})`);
+    // The default is "Site default", never its stored name; its picture,
+    // the header made above, says it is this run's default.
+    await expect(picker).toContainText("Site default");
+    await expect(picker).toContainText(`Default header ${STAMP}`);
     await picker.click();
-    // By the option's bold name: its note follows it in the row.
+    // By the option's bold name: the other header, by its own title.
     await page
       .getByRole("option")
       .filter({
         has: page
           .locator('[data-slot="hf-name"]')
-          .getByText(`other ${STAMP}`, { exact: true }),
+          .getByText(`other-header-${STAMP}`, { exact: true }),
       })
       .click();
     await page.getByRole("button", { name: "Publish", exact: true }).click();
@@ -596,7 +576,7 @@ test.describe("the composition exit tests", () => {
     page,
   }) => {
     const api = await signIn(page);
-    previousDefault ??= await currentDefault(api);
+    previousParts ??= await readSiteParts(api);
     const header = await createComponent(
       api,
       "bare-header",
@@ -607,8 +587,10 @@ test.describe("the composition exit tests", () => {
       "bare-footer",
       pageDocumentOf("component", [paragraph("bf", `Bare footer ${STAMP}`)])
     );
-    const framing = await createLayout(api, "framing", { header, footer });
-    await makeDefault(page, framing);
+    await setSiteParts(page, {
+      header: component(header),
+      footer: component(footer),
+    });
 
     // The control: a page on the default draws both, so their absence below
     // is the switch's doing.
@@ -619,19 +601,19 @@ test.describe("the composition exit tests", () => {
     expect(control.drawn).toContain(`Bare header ${STAMP}`);
     expect(control.drawn).toContain(`Bare footer ${STAMP}`);
 
-    // Switched off, and switched off while also naming a Layout: the switch
-    // wins either way.
+    // None for each part, and None while the page also names that part's
+    // component: None wins either way.
     const bare = await createPage(
       api,
       "no-header-or-footer",
       [heading("nb", `Bare body ${STAMP}`)],
-      { noHeaderFooter: true }
+      NO_PARTS
     );
     const both = await createPage(
       api,
       "named-and-switched-off",
       [heading("ns", `Named body ${STAMP}`)],
-      { layout: framing, noHeaderFooter: true }
+      { header, footer, ...NO_PARTS }
     );
     for (const [target, body] of [
       [bare, `Bare body ${STAMP}`],
@@ -683,9 +665,10 @@ test.describe("the composition exit tests", () => {
     const header = await createComponent(
       api,
       "api-header",
-      pageDocumentOf("component", [heading("ah", `API header ${STAMP}`)])
+      pageDocumentOf("component", [heading("ah", `API header ${STAMP}`)]),
+      "published",
+      "header"
     );
-    const layout = await createLayout(api, "api", { header });
     const target = await idOf(
       await api.post(`${API}/collections/pages/entries`, {
         data: {
@@ -702,13 +685,11 @@ test.describe("the composition exit tests", () => {
     const manifest = (await (await api.get(`${PLUGIN}/manifest`)).json()) as {
       patterns: { items: { id: string }[] };
       components: { items: { id: string; fields: { id: string }[] }[] };
-      layouts: { items: { id: string }[] };
       actions: { path: string }[];
     };
     expect(manifest.patterns.items.map(item => item.id)).toContain(pattern);
     const listed = manifest.components.items.find(item => item.id === card);
     expect(listed?.fields.map(field => field.id)).toEqual(["title"]);
-    expect(manifest.layouts.items.map(item => item.id)).toContain(layout);
 
     const act = async (action: Json, extra: Json = {}) =>
       itemOf<{
@@ -812,9 +793,15 @@ test.describe("the composition exit tests", () => {
       variant: variant.targetId,
     });
 
-    // Exit tests 4 and 5's steps: the page's Layout chosen, published with
-    // the change; then switched off, and on again.
-    await act({ kind: "set-layout", layout }, { publish: true });
+    // Exit tests 4 and 5's steps: the page's header chosen on the page,
+    // published with the change; then switched off.
+    const pageEntry = `${API}/collections/pages/entries/${target}`;
+    await itemOf(
+      await api.patch(pageEntry, {
+        data: { header, status: "published", _overwrite: true },
+      }),
+      "choosing the page's header"
+    );
     const framed = await served(page.request, `/site/through-the-api-${STAMP}`);
     expect(framed.status).toBe(200);
     expect(framed.drawn).toContain(`API header ${STAMP}`);
@@ -825,39 +812,32 @@ test.describe("the composition exit tests", () => {
     // stores the page in the background from what that visit read. A publish
     // made while that store is still running is older than the page it
     // stores, so the old page would stay current. Waiting for the cached page
-    // keeps this step about the action, not about that window, which any
+    // keeps this step about the write, not about that window, which any
     // write shares.
     await warmed(page.request, `/site/through-the-api-${STAMP}`);
 
-    await act(
-      { kind: "set-layout", layout, noHeaderFooter: true },
-      { publish: true }
+    await itemOf(
+      await api.patch(pageEntry, {
+        data: { noHeader: true, status: "published", _overwrite: true },
+      }),
+      "switching the page's header off"
     );
     const bare = await served(page.request, `/site/through-the-api-${STAMP}`);
     expect(bare.drawn).toContain(`Set through the API ${STAMP}`);
     expect(bare.drawn).not.toContain(`API header ${STAMP}`);
-
-    // Making a Layout the site's default, as a dry run: answered, and the
-    // default is as it was.
-    const before = await currentDefault(api);
-    const madeDry = await page.request.post(
-      `${PLUGIN}/layouts/${layout}/make-default`,
-      { headers, data: { dryRun: true } }
-    );
-    expect(madeDry.ok(), await madeDry.text()).toBe(true);
-    expect(await currentDefault(api)).toBe(before);
   });
 
-  test("exit test 7: a page built from a Layout, a pattern and components adds no client JavaScript", async ({
+  test("exit test 7: a page built from a header and footer, a pattern and components adds no client JavaScript", async ({
     page,
   }) => {
     const api = await signIn(page);
-    // The baseline: a page of one heading, with no Layout, on the same route.
+    // The baseline: a page of one heading, with no header or footer, on the
+    // same route.
     const plain = await createPage(
       api,
       "plain",
       [heading("plain", `Plain ${STAMP}`, "h1")],
-      { noHeaderFooter: true }
+      NO_PARTS
     );
     await page.context().clearCookies();
 
@@ -865,8 +845,8 @@ test.describe("the composition exit tests", () => {
      * What a visitor's browser is given to run for a page: every script file
      * it loads, by path; the client components the page's payload asks it to
      * hydrate, by module and export; and any script inside the page's own
-     * markup, which is where a Layout's regions, a placed component or a
-     * pattern's blocks would add one.
+     * markup, which is where a header's or a footer's region, a placed
+     * component or a pattern's blocks would add one.
      *
      * The files alone cannot tell: Next loads every client chunk a route's
      * module graph holds, whether or not a page draws it, so a client
@@ -927,7 +907,7 @@ test.describe("the composition exit tests", () => {
       };
     };
 
-    // The seeded welcome page: a Layout's header and footer, an inserted
+    // The seeded welcome page: its own header and footer, an inserted
     // pattern and three placements of a component with exposed fields.
     const composed = await scriptsOf("/site/welcome");
     await expect(page.getByRole("banner")).toBeVisible();
@@ -953,14 +933,14 @@ test.describe("the composition exit tests", () => {
 });
 
 test.describe("the demo site's welcome page", () => {
-  test("is served, built from a pattern, a component with exposed fields and a Layout with a locked header", async ({
+  test("is served, built from a pattern, a component with exposed fields and its own header, locked, and footer", async ({
     page,
   }) => {
     const api = await signIn(page);
 
-    // As stored: the page names the "Site" Layout, whose header is locked;
-    // its hero is a copy of the "Hero" pattern; and it places the feature
-    // card three times, each with its own values.
+    // As stored: the page names its own header, "Site header", which is
+    // locked, and its own footer; its hero is a copy of the "Hero" pattern;
+    // and it places the feature card three times, each with its own values.
     const found = (await (
       await api.get(
         `${API}/collections/pages/entries?where[slug][equals]=welcome&status=all&depth=0`
@@ -968,21 +948,15 @@ test.describe("the demo site's welcome page", () => {
     ).json()) as { items: Json[] };
     expect(found.items).toHaveLength(1);
     const welcome = found.items[0];
-    const layoutId = welcome.layout as string;
-    expect(typeof layoutId).toBe("string");
-    const layout = (await (
-      await api.get(`${API}/collections/layouts/entries/${layoutId}?depth=0`)
-    ).json()) as Json;
-    const layoutItem = (layout.item ?? layout) as {
-      title: string;
-      areas: { area: string; component: string }[];
-    };
-    expect(layoutItem.title).toBe("Site");
-    const headerId = layoutItem.areas.find(a => a.area === "header")?.component;
+    const headerId = welcome.header as string;
+    expect(typeof headerId).toBe("string");
+    expect(typeof welcome.footer).toBe("string");
     const header = (await (
       await api.get(`${API}/collections/components/entries/${String(headerId)}`)
     ).json()) as Json;
-    const headerContent = ((header.item ?? header) as Json).content as {
+    const headerItem = (header.item ?? header) as Json;
+    expect(headerItem.title).toBe("Site header");
+    const headerContent = headerItem.content as {
       nodes: { locked?: boolean }[];
     };
     expect(headerContent.nodes[0]?.locked).toBe(true);
@@ -994,7 +968,7 @@ test.describe("the demo site's welcome page", () => {
     expect(cards.map(node => (node.props.overrides as Json).title)).toEqual([
       "Patterns",
       "Components",
-      "Layouts",
+      "Headers and footers",
     ]);
 
     // As served, at both of its addresses.
@@ -1004,7 +978,7 @@ test.describe("the demo site's welcome page", () => {
       expect(response.drawn).toContain('data-nextly-region="header"');
       expect(response.drawn).toContain('data-nextly-region="footer"');
       expect(response.drawn).toContain("Build pages, not pipelines");
-      for (const title of ["Patterns", "Components", "Layouts"]) {
+      for (const title of ["Patterns", "Components", "Headers and footers"]) {
         expect(response.drawn).toContain(title);
       }
     }
@@ -1021,7 +995,7 @@ test.describe("the demo site's welcome page", () => {
     await expect(page.getByRole("heading", { level: 3 })).toHaveText([
       "Patterns",
       "Components",
-      "Layouts",
+      "Headers and footers",
     ]);
     await expect(
       page

@@ -28,6 +28,49 @@
   background: var(--nx-muted);
 }
 
+/*
+ * A media control, a Content tab's file (`.nx-inspector__media`) and a
+ * Style tab's background image alike: what is chosen, then its buttons on a
+ * line of their own, a gap between every part so nothing sits on another.
+ */
+.nx-inspector__media,
+.nx-background-image {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+
+/* The file's buttons, side by side, wrapping before they would overflow. */
+.nx-background-image__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+/* A Content file's group holds its buttons directly: they sit on one line. */
+.nx-inspector__media {
+  flex-flow: row wrap;
+  align-items: center;
+}
+
+.nx-inspector__media > :not(button) {
+  flex: 1 1 100%;
+}
+
+/*
+ * The Style row holding a background image is drawn above, as every media
+ * value is (`styleRowType`): its label across the row, the control the
+ * row's width under it with the end slot beside it, its reset at the top of
+ * the control rather than the middle of its lines of buttons.
+ */
+.nx-style-inspector
+  .nx-inspector__field:has(.nx-background-image)
+  > .nx-inspector__field-end {
+  align-self: start;
+}
+
 .nx-inspector__media-text {
   min-inline-size: 0;
 }
@@ -38,15 +81,6 @@
   font-size: var(--text-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/*
- * An on/off row's switch at the start of the control column, its own size,
- * rather than stretched across it.
- */
-.nx-inspector__field[data-content-control="checkbox"] > [role="switch"],
-.nx-inspector__field[data-display="switch"] > [role="switch"] {
-  justify-self: start;
 }
 
 /*
@@ -76,10 +110,13 @@
 /*
  * Text decoration: its line's icons, then Style… for the line's style,
  * thickness and colour, in a popover laid out as label and control rows.
+ * One line, never wrapped: Style… is the strip's last segment, as More is on
+ * the other icon choices, and the row's label gives way to the two rather
+ * than Style… dropping under the icons.
  */
 .nx-style-inspector__decoration {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0.375rem;
   min-width: 0;
@@ -271,11 +308,10 @@
 }
 
 /*
- * A background's size: Cover, Fit and Tile as one row of buttons across the
- * field's whole width, and under them the readout with "…" at its end for a
- * size written as CSS. Beside the buttons, "…" left the three words 30px
- * each at the default width and cut "Cover" to "Cov"; across the column they
- * read whole and start and end where every other control does.
+ * A background's size: Cover, Fit and Tile as one row of icons across the
+ * field's whole width, and under them the readout, the chosen size's name and
+ * what it does, with "…" at its end for a size written as CSS. Across the
+ * column the icons start and end where every other control does.
  */
 .nx-background-size {
   display: grid;
@@ -304,12 +340,15 @@
 }
 
 /*
- * Each choice is at least as wide as its word. A toggle's buttons may shrink
- * to nothing so most strips fit any column; these hold their words instead.
- * Named through the field as well, to outweigh the toggle's own rule.
+ * Each choice is at least as wide as its icon. A toggle's buttons may shrink
+ * to nothing so most strips fit any column; these hold their icons instead.
+ * Named through the field as well, to outweigh the toggle's own rule. A wider
+ * strip shares its extra room out among the choices, so the pad shows only
+ * where a choice is at its least.
  */
 .nx-background-size .nx-background-size__choices > button {
   min-width: max-content;
+  padding-inline: 0.375rem;
 }
 
 /* Inherited: drawn, but not pressed, so it never reads as set here. */
@@ -328,8 +367,7 @@
  */
 /* The tiles take the panel's width, under their label, so each reads whole. */
 .nx-inspector__field.nx-columns-layout__layout {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.375rem;
+  row-gap: 0.375rem;
 }
 
 .nx-columns-layout__tiles {
@@ -391,8 +429,17 @@
   background: var(--nx-foreground);
 }
 
+/*
+ * A row of choices fills its field column, every choice as wide as the
+ * next: options sized to their words left an empty end to the row that read
+ * as a missing option. A choice never narrows past its own words; where they
+ * do not all fit, its words wrap (below).
+ */
 .nx-segment {
-  display: inline-flex;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  min-inline-size: 0;
   border: 1px solid var(--nx-builder-border);
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -418,6 +465,13 @@
 
 .nx-segment__option:last-child {
   border-inline-end: 0;
+}
+
+/* A choice drawn as an icon: the icon centred in its share of the row. */
+.nx-segment__option > svg,
+.nx-style-inspector__toggle > button > svg {
+  display: block;
+  margin-inline: auto;
 }
 
 .nx-segment__option:focus-visible {
@@ -454,8 +508,18 @@
   min-width: 0;
 }
 
+/* Wide enough for its range in full, "0 to 100", while nothing is set. */
 .nx-style-inspector__opacity > .nx-style-inspector__numeric {
-  flex: 0 0 3.5rem;
+  flex: 0 0 4.25rem;
+}
+
+/*
+ * A range's number keeps a slimmer inset than a field's, so the range reads
+ * whole and the slider beside it keeps its room.
+ */
+.nx-style-inspector__opacity > .nx-style-inspector__numeric > input,
+.nx-style-inspector__unit-field > .nx-style-inspector__numeric > input {
+  padding-inline: 0.375rem;
 }
 
 .nx-style-inspector__percent {
@@ -472,8 +536,9 @@
   min-width: 0;
 }
 
+/* Wide enough for its range in full, "0 to 10,000", while nothing is set. */
 .nx-style-inspector__unit-field > .nx-style-inspector__numeric {
-  flex: 0 0 4.5rem;
+  flex: 0 0 5.25rem;
 }
 
 .nx-style-inspector__unit {
@@ -661,10 +726,14 @@
   margin: 0;
 }
 
+/*
+ * The strip fills the field column, its icons sharing the room equally and
+ * More at its own width at the end; never narrower than its icons, so it is
+ * whole or stacked under its label, never clipped.
+ */
 .nx-icon-choice__strip {
-  display: inline-flex;
-  /* Whole or stacked under its label, never clipped. */
-  flex: none;
+  display: flex;
+  flex: 1 0 auto;
   overflow: hidden;
   border: 1px solid var(--nx-builder-border);
   border-radius: var(--radius-sm);
@@ -672,7 +741,18 @@
 }
 
 .nx-icon-choice__group {
-  display: inline-flex;
+  display: flex;
+  flex: 1 0 auto;
+}
+
+.nx-icon-choice__group > .nx-icon-choice__option {
+  flex: 1 1 0;
+  min-inline-size: 1.5rem;
+}
+
+/* Letters are never cut: equal while the row has room for them all. */
+.nx-icon-choice__group > .nx-icon-choice__option--letters {
+  min-inline-size: max-content;
 }
 
 .nx-icon-choice__option,
@@ -691,6 +771,16 @@
 .nx-icon-choice__option + .nx-icon-choice__option,
 .nx-icon-choice .nx-icon-choice__more {
   border-inline-start: 1px solid var(--nx-builder-border);
+}
+
+/* Letter case drawn as the letters it makes: as wide as its letters. */
+.nx-icon-choice__option--letters {
+  inline-size: auto;
+  min-inline-size: 1.5rem;
+  padding-inline: 0.375rem;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 /* A value from the list, shown by its own spelling, widens the segment. */
@@ -782,11 +872,15 @@
 }
 
 /* "Decorative, no alt text": the box and its words on one line. */
-.nx-image-alt__decorative {
+/*
+ * An Image's groups (its source, its alt text and the decorative mark): each
+ * a stack of rows a row apart, as the rows of a section are.
+ */
+.nx-image-group {
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-block-start: 0.5rem;
+  flex-direction: column;
+  gap: var(--nx-builder-row-gap);
+  min-inline-size: 0;
 }
 
 /* "When clicked", with the link's own settings under Link. */
@@ -802,20 +896,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
-}
-
-/*
- * A Section's Padding above the spacing box: Compact, Normal and Roomy, then
- * the line saying where the space comes from, or that a side is Custom.
- */
-.nx-section-padding {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.25rem;
-  min-inline-size: 0;
-  margin: 0 0 0.5rem;
-  padding: 0;
-  border: 0;
 }
 
 /*
@@ -918,4 +998,215 @@
   outline: 2px solid var(--nx-accent);
   outline-offset: 2px;
   border-radius: 2px;
+}
+
+/*
+ * "Pin to": the nine points of a block's frame in a square three points
+ * across, each a 24px target, with the point it reads as (or "Custom") beside
+ * it. A point not offered is drawn faint and takes no press.
+ */
+.nx-pin {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "label label"
+    "points readout";
+  align-items: center;
+  column-gap: 0.75rem;
+  row-gap: 0.375rem;
+  min-width: 0;
+}
+
+.nx-pin__label {
+  grid-area: label;
+  margin: 0;
+  font-size: var(--nx-builder-font-size);
+  font-weight: 500;
+}
+
+.nx-pin__points {
+  grid-area: points;
+  display: grid;
+  grid-template-columns: repeat(3, 24px);
+  grid-template-rows: repeat(3, 24px);
+  border: 1px solid var(--nx-builder-border);
+  border-radius: var(--radius-md);
+  background: var(--nx-muted);
+}
+
+.nx-pin__point {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.nx-pin__point::after {
+  content: "";
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--nx-background);
+  box-shadow: 0 0 0 1px var(--nx-foreground);
+}
+
+.nx-pin__point[aria-checked="true"]::after {
+  inline-size: 12px;
+  block-size: 12px;
+  background: var(--nx-foreground);
+  box-shadow: 0 0 0 2px var(--nx-foreground);
+}
+
+.nx-pin__point[aria-disabled="true"] {
+  cursor: default;
+}
+
+.nx-pin__point[aria-disabled="true"]::after {
+  opacity: 0.35;
+}
+
+.nx-pin__point:focus-visible {
+  outline: 2px solid var(--nx-accent);
+  outline-offset: -2px;
+}
+
+.nx-pin__readout {
+  grid-area: readout;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--nx-builder-font-size);
+  line-height: var(--nx-builder-line-height);
+  color: var(--nx-builder-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/*
+ * A position's offsets, Top, Right, Bottom and Left, as one row of their
+ * own: each a label over its field, its reset at the label's end, four
+ * across where there is room for four whole fields (a number, its unit and
+ * the variables button, about 8rem each) and two by two where there isn't,
+ * which is every width the block panel takes, its narrowest included.
+ * Reading order is the row's order either way. Two by two is the
+ * side-by-side row's own layout (`.nx-field-pair`); only the four across is
+ * the offsets'.
+ */
+@container nx-inspector-fields (min-width: 34rem) {
+  .nx-position__offsets {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/*
+ * The number gives up a character of its room before the field overflows:
+ * at the panel's narrowest, with a classic scrollbar, a half-width field
+ * holds the number, "Auto" in place of a unit, and the variables button
+ * only so.
+ */
+.nx-style-inspector
+  .nx-position__offsets
+  .nx-style-inspector__numeric:has(> .nx-style-inspector__unit)
+  > input:first-child {
+  min-width: calc(3ch + 0.75rem);
+  padding-inline: 0.375rem;
+}
+
+/*
+ * A value reaching an offset from elsewhere names its source on the label's
+ * line, which has the room, rather than in the number's box, which at half
+ * the panel's width has none: there the tag would be hidden and still keep
+ * its place, cutting the value it belongs to ("au" for auto).
+ */
+.nx-style-inspector
+  .nx-position__offsets
+  .nx-style-inspector__numeric
+  > .nx-style-inspector__in-field-tag {
+  display: none;
+}
+
+.nx-style-inspector
+  .nx-position__offsets
+  > .nx-inspector__field:has(.nx-style-inspector__in-field-tag)
+  > label
+  .nx-style-inspector__source-tag {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+
+/*
+ * A value set on four sides as one (a border's width, a radius): its field,
+ * or the row that says the sides differ, with the link toggle at its end.
+ * The toggle is a square the height of the controls beside it, outlined like
+ * them, and filled while pressed the way every pressed choice in the panel
+ * is, so "one value for all four" reads at a glance in light and dark.
+ */
+.nx-linked-sides[data-linked=""] {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+}
+
+.nx-linked-sides[data-linked=""] > .nx-inspector__field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nx-linked-sides__head {
+  align-items: center;
+}
+
+/* The split row's control column: "Sides differ", then the toggle. */
+.nx-linked-sides__state {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.nx-linked-sides__differ {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--nx-muted-foreground);
+  font-size: var(--nx-builder-font-size);
+}
+
+.nx-link-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--nx-control-height);
+  block-size: var(--nx-control-height);
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-md);
+  background: var(--nx-background);
+  color: var(--nx-muted-foreground);
+  cursor: pointer;
+}
+
+.nx-link-toggle:hover {
+  color: var(--nx-foreground);
+}
+
+.nx-link-toggle:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+.nx-link-toggle[aria-pressed="true"] {
+  background: var(--nx-foreground);
+  border-color: var(--nx-foreground);
+  color: var(--nx-background);
+}
+
+.nx-link-toggle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

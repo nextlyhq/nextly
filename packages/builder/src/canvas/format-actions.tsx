@@ -11,7 +11,7 @@
  */
 
 import { isLinkableUrl } from "@nextlyhq/blocks-engine";
-import { List, ListOrdered, Quote } from "lucide-react";
+import { List, ListOrdered, Quote, RemoveFormatting } from "lucide-react";
 import type * as React from "react";
 
 import type {
@@ -28,6 +28,7 @@ export const FORMAT_BAR_WORDS = {
   italic: "I",
   italicName: "Italic",
   link: "Link",
+  clear: "Clear formatting",
   h2: "H2",
   h2Name: "Heading 2",
   h3: "H3",
@@ -93,6 +94,14 @@ export const BLOCK_BUTTON_FACES: Record<
     name: FORMAT_BAR_WORDS.quote,
   },
 };
+
+/**
+ * What Clear formatting shows: the mark editors draw it with (a T struck
+ * through), named in words, as the list and quote buttons are.
+ */
+export const CLEAR_BUTTON_FACE: React.ReactNode = (
+  <RemoveFormatting aria-hidden="true" size={14} />
+);
 
 /** Whether the caret's block is the one `action` makes, so its button is on. */
 export function blockIsOn(

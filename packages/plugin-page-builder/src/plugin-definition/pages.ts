@@ -6,6 +6,7 @@
  * panel's writes and the pages collection's name.
  */
 import { NextlyError, type PluginRoute } from "@nextlyhq/plugin-sdk";
+import { isRetryableConflict } from "@nextlyhq/plugin-sdk/schema";
 
 import { version as PLUGIN_VERSION } from "../../package.json";
 import {
@@ -14,13 +15,18 @@ import {
   type PagesInTransactionRead,
   type PagesReader,
 } from "../address-claims/backfill";
-import { committedClaims, type Tx } from "../address-claims/claim-store";
+import {
+  committedClaims,
+  holdersIn,
+  type Tx,
+} from "../address-claims/claim-store";
 import { contentAddressService } from "../address-claims/content-addresses";
 import { entryDesignReads } from "../address-claims/design-reads";
 import { ENTRY_SLUG_FIELD } from "../address-claims/entry-claims";
 import {
   collectionClaimInputs,
   registerEntryAddressClaims,
+  settlePickedEntries,
   releaseUndeclared,
   settleEntryClaimsAtStart,
   type EntryClaimsDeps,
@@ -38,11 +44,15 @@ import {
   type RowsState,
 } from "../address-claims/start-pass";
 import { addressWaitingRoute } from "../address-claims/waiting-report-route";
+import { codedErrorIn } from "../coded-error";
 import { mayBeTemplated } from "../collection-reach";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { PAGES_SLUG } from "../collections/pages";
-import { TEMPLATES_SLUG } from "../collections/templates";
+import { pagesAddressWarning } from "../collections/pages-address";
+import { TEMPLATE_PICKS_SLUG, TEMPLATES_SLUG } from "../collections/templates";
 import { entriesRoute } from "../entries-route";
+import { homePageRoutes } from "../home-page/route";
+import { rootPageIn } from "../home-page/service";
 import { pageCollectionRoute } from "../layout-choices-route";
 import { pageAddressRoute, pagesSearchRoute } from "../pages-search-route";
 import { pagesWriteRoutes } from "../pages-write-route";
@@ -117,9 +127,21 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       ctx.config.localization?.locales.map(locale => locale.code) ?? [],
       ctx.config.localization?.defaultLocale
     );
+  // A `pagePreviewPath` that can't be a public address leaves the pages
+  // undeclared (`pagesAddress`): said once a start, with what to use instead.
+  const addressWarning = pagesAddressWarning(opts.pagePreviewPath);
+  if (addressWarning !== null) ctx.logger.warn(addressWarning);
   state.pageClaimsInit += 1;
   state.pageClaimsBackfilled = false;
   const claimsInit = state.pageClaimsInit;
+  // Settled when this initialization's passes are told to stop, so a pass
+  // still waiting for the boot to finish stops waiting: a teardown during a
+  // failed boot's rollback waits for the passes, and the boot never finishes.
+  let stopStart!: () => void;
+  const startStopped = new Promise<null>(resolve => {
+    stopStart = () => resolve(null);
+  });
+  state.stopAddressStart = stopStart;
   // On the save's own connection, so naming a refusal takes no second
   // connection from the pool while the save holds one.
   const readPage = async (
@@ -138,6 +160,55 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       if (NextlyError.isNotFound(error)) return null;
       throw error;
     }
+  };
+  // The pages `ids` as stored, each matched by its id exactly (a database
+  // may compare loosely): their own columns, no relationship expanded,
+  // past every read hook, as the pages' pass judges their claims.
+  const pagesWithIds = (rows: readonly unknown[], ids: readonly string[]) =>
+    (rows as Readonly<Record<string, unknown>>[]).filter(
+      row =>
+        (typeof row.id === "string" || typeof row.id === "number") &&
+        ids.includes(String(row.id))
+    );
+  // The page `id` as last committed, read on `tx` with no row lock, its
+  // own columns at depth 0: what a page's claims and addresses follow from.
+  const readPageUnlocked = async (
+    tx: Tx,
+    id: string
+  ): Promise<Readonly<Record<string, unknown>> | null> => {
+    const found = await ctx.services.ownCollections.listEntriesInTransaction(
+      tx,
+      pagesSlug,
+      {
+        where: { id: { equals: id } },
+        pagination: { limit: 1 },
+        depth: 0,
+      },
+      { lock: "none" }
+    );
+    return pagesWithIds(found.data, [id])[0] ?? null;
+  };
+  // What the pages `ids` hold now, told to the site's address record on
+  // `tx` as their saves would tell it, where the site's root moved between
+  // them without a save: answered with whether none was refused.
+  const recheckPages = async (
+    tx: Tx,
+    ids: readonly string[]
+  ): Promise<boolean> => {
+    const documents = [];
+    for (const id of ids) {
+      // With no row lock: the caller may hold the page's claims lock, which
+      // a save of the page, holding its row, waits for. A save of it that
+      // has not committed waits for this transaction, so the row as last
+      // committed is the one it holds.
+      const document = await readPageUnlocked(tx, id);
+      if (document !== null) {
+        documents.push({ collection: pagesSlug, id, document });
+      }
+    }
+    if (documents.length === 0) return true;
+    const { refused } = await ctx.publicAddresses.recheck(documents, tx);
+    return refused.length === 0;
   };
   // The Pages collection read on a write's transaction, for the walk a
   // save makes over every published page while the start-up pass runs,
@@ -162,18 +233,17 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     // them, on the save's own transaction: a save holding the pool's
     // last connection never waits for a second one.
     publishedPages: tx => publishedPagesInTransaction(readPagesOn, tx),
+    homeInCode: def.siteHomePage === "code",
+    // The homepage taking a language's root in a save, told to the site's
+    // address record on the save's transaction.
+    ...(def.siteHomePage === "code" ? {} : { recheck: recheckPages }),
   });
-  // The pages `ids` as stored, each matched by its id exactly (a database
-  // may compare loosely): their own columns, no relationship expanded,
-  // past every read hook, as the pages' pass judges their claims.
-  const pagesWithIds = (rows: readonly unknown[], ids: readonly string[]) =>
-    (rows as Readonly<Record<string, unknown>>[]).filter(
-      row =>
-        (typeof row.id === "string" || typeof row.id === "number") &&
-        ids.includes(String(row.id))
-    );
   const pageClaimsBackfill = async () => {
     const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+    // The booted instance, or null where the passes were stopped first: an
+    // unfinished pass, which the next start runs again.
+    const nextly = await Promise.race([getCachedNextly(), startStopped]);
+    if (nextly === null) return false;
     const complete = await backfillPageClaims({
       pages: pagesSlug,
       claims: claimsStore,
@@ -181,27 +251,14 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       ...(opts.pagePreviewPath === undefined
         ? {}
         : { pathTemplate: opts.pagePreviewPath }),
-      nextly: (await getCachedNextly()) as unknown as PagesReader,
+      nextly: nextly as unknown as PagesReader,
       // With no row lock: the pass holds the page's claims lock, which a
       // save of the page takes before it commits, while a share lock
       // here would wait for a save holding the row that is itself
       // waiting for that claims lock. At depth 0: a page's claims follow
       // from its own columns, and expanding its relationships costs a
       // read per related document.
-      readPage: async (tx, id) => {
-        const found =
-          await ctx.services.ownCollections.listEntriesInTransaction(
-            tx,
-            pagesSlug,
-            {
-              where: { id: { equals: id } },
-              pagination: { limit: 1 },
-              depth: 0,
-            },
-            { lock: "none" }
-          );
-        return pagesWithIds(found.data, [id])[0] ?? null;
-      },
+      readPage: readPageUnlocked,
       readPages: async ids => {
         const found = await ctx.services.ownCollections.listEntries(pagesSlug, {
           where: { id: { in: [...ids] } },
@@ -213,6 +270,9 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       withTransaction: work => ctx.services.collections.withTransaction(work),
       warn: (message, meta) => ctx.logger.warn(message, meta),
       current: () => claimsInit === state.pageClaimsInit,
+      // The homepage taking a language's root in the pass, told to the
+      // site's address record as its choice would tell it.
+      ...(def.siteHomePage === "code" ? {} : { recheck: recheckPages }),
     });
     // Only a pass that settled every page ends the saves' part in it: a
     // page it failed to read or claim is still unclaimed, so saves keep
@@ -227,6 +287,8 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
   // the collection's template are published, in the save's transaction,
   // beside the pages, so an entry and a page never share an address.
   const templatesSlug = ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG;
+  const picksSlug =
+    ctx.self.collections[TEMPLATE_PICKS_SLUG] ?? TEMPLATE_PICKS_SLUG;
   // Named as a page's save names the document in its way.
   const describeHolder = (tx: Tx) =>
     describeFor({ pages: pagesSlug, readPage }, tx);
@@ -274,6 +336,56 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       if (rows.length === 0 || page * 500 >= total) return waiting.size;
     }
   };
+  // What a template's publish reaches, read on the publish's own
+  // transaction, so a dry run's answer is what its write made happen.
+  state.publishReachOf = {
+    // Held through the template: an entry its own published design serves
+    // holds its address whatever the template does, so it is left out.
+    servedEntries: async (collection, tx) => {
+      const designed = await claimsDeps.publishedDesigns(collection, tx);
+      return (
+        await holdersIn(
+          claimsStore,
+          tx,
+          {
+            kind: { equals: "address" },
+            holderCollection: { equals: collection },
+          },
+          holder => holder.collection === collection
+        )
+      )
+        .map(holder => holder.id)
+        .filter(id => !designed.has(id));
+    },
+    followingEntries: async (collection, tx) => {
+      const designed = await claimsDeps.publishedDesigns(collection, tx);
+      const following: string[] = [];
+      for (let page = 1; ; page += 1) {
+        const { data } =
+          await ctx.services.collections.listEntriesInTransaction(
+            tx,
+            collection,
+            {
+              select: { id: true },
+              sort: { field: "id", direction: "asc" },
+              pagination: { limit: 500, page },
+              depth: 0,
+            },
+            // Every entry the template draws, as the system, whoever
+            // publishes: the claims and designs beside it are read the same
+            // way, and what the publisher may read is judged where the
+            // answer is shown.
+            { as: "system" }
+          );
+        for (const row of data as Readonly<Record<string, unknown>>[]) {
+          const id = row.id;
+          if (typeof id !== "string" && typeof id !== "number") continue;
+          if (!designed.has(String(id))) following.push(String(id));
+        }
+        if (data.length < 500) return following;
+      }
+    },
+  };
   // Each published page among `rows`, with the claims it holds.
   const pageHoldings = (rows: readonly unknown[]) =>
     (rows as Readonly<Record<string, unknown>>[]).flatMap(row =>
@@ -290,6 +402,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     claims: claimsStore,
     addresses: templateAddresses,
     templates: templatesSlug,
+    picks: picksSlug,
     locales: siteLocales,
     describe: describeHolder,
     pages: pagesSlug,
@@ -361,7 +474,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     },
     // The entry's own design and the collection's template, judged for a
     // list split into pages, on the write's own transaction.
-    ...entryDesignReads(ctx.services.ownCollections, templatesSlug),
+    ...entryDesignReads(ctx.services.ownCollections, templatesSlug, picksSlug),
     // The host's collection, read as the system, as a template's walk
     // reads it, but on the write's own transaction: a write holding the
     // pool's last connection never waits for a second one. One read
@@ -376,7 +489,8 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
           pagination: { limit: ids.length },
           select: { id: true, [ENTRY_SLUG_FIELD]: true, status: true },
           depth: 0,
-        }
+        },
+        { as: "system" }
       );
       return found.data;
     },
@@ -428,7 +542,8 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
           sort: { field: "id", direction: "asc" },
           pagination: { limit: size, page },
           depth: 0,
-        }
+        },
+        { as: "system" }
       );
       return found.data;
     },
@@ -436,6 +551,9 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
   // Whatever is declared in code: a collection created at runtime is
   // given its address on its template, at any time after start.
   registerEntryAddressClaims(ctx.hooks, claimsDeps);
+  // The entries a deleted alternate's picks went with, settled together.
+  state.settleRepicked = (tx, collection, ids) =>
+    settlePickedEntries(claimsDeps, tx, collection, ids);
   const passDeps = {
     ...claimsDeps,
     withTransaction: <T>(work: (tx: Tx) => Promise<T>) =>
@@ -462,18 +580,39 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       ? `The collection "${collection}" is localized, and a localized collection's entries cannot be served under a template address yet.`
       : null;
   };
+  // The stored template addresses, or null where the database lacks a
+  // column of the templates collection that a newer release added. A start
+  // must not stop on that: a development start adds the column only once
+  // every plugin's `onReady` has run, so a start stopped here never reaches
+  // that step, and every start after it stops the same way. The addresses
+  // declared in code are still checked; the comparison with the stored ones
+  // and the passes wait for the next start.
+  const storedAddressesUnlessBehind = async (
+    storedAtStart: () => Promise<ReadonlyMap<string, string>>
+  ): Promise<ReadonlyMap<string, string> | null> => {
+    try {
+      return await storedAtStart();
+    } catch (error) {
+      const behind = notMigratedIn(error);
+      if (behind === null) throw error;
+      ctx.logger.warn(
+        `[page-builder] the template addresses set in the admin were not checked at this start, because the database is behind the code: ${behind.message} In development, \`nextly db:sync\` adds what is missing, and a development start adds it itself once this start finishes; in production, \`nextly migrate\` does. The addresses given in code were checked; pages and entries keep the addresses they hold, and the stored ones are checked at the next start.`
+      );
+      return null;
+    }
+  };
   const checkTemplateAddresses = async (
     storedAtStart: () => Promise<ReadonlyMap<string, string>>
-  ) => {
+  ): Promise<boolean> => {
     const own = new Set(Object.values(ctx.self.collections));
     const problems: string[] = [];
     // An address declared in code is compared with every other
     // collection's stored one: two collections may not share one. A
     // collection promoted into code taking over its own stored address
     // is no clash.
-    const stored = await storedAtStart();
+    const stored = await storedAddressesUnlessBehind(storedAtStart);
     for (const [collection, address] of declaredPaths) {
-      for (const [other, held] of stored) {
+      for (const [other, held] of stored ?? []) {
         if (held === address && other !== collection) {
           problems.push(
             `"${collection}" is given the address "${address}" in code, which the collection "${other}" is already served at, set on its template in the admin. Each collection needs an address of its own: change one of them.`
@@ -490,6 +629,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
         `[page-builder] templates.addresses cannot be used: ${problems.join(" ")}`
       );
     }
+    return stored !== null;
   };
   // Where the start-up passes record that the store is settled.
   const startMarks = startMarkStore(ctx.db, ctx.dialect);
@@ -589,8 +729,38 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
         }),
     };
   };
+  // Which page `/` serves: the holder of the site's root, chosen through
+  // the home page route and read by it.
+  state.homePage = {
+    claims: claimsStore,
+    pages: pagesSlug,
+    locales: siteLocales,
+    defaultLocale: () =>
+      ctx.config.localization?.defaultLocale || siteLocales()[0] || "en",
+    readPage,
+    withTransaction: work => ctx.services.collections.withTransaction(work),
+    describe: describeHolder,
+    // The pages the root moved between, told to the site's address record
+    // as their saves would tell it, on the choice's own transaction.
+    recheck: recheckPages,
+    // A choice the database ended as a deadlock with a save of the same
+    // page runs again (`chooseHomePage`).
+    retryable: error => isRetryableConflict(ctx.dialect, error),
+  };
+  // The page chosen as the homepage is served at the site's root, so core
+  // answers the root as its public address: its canonical link, what its
+  // saves hold, the sitemap. A site serving `/` from its own code has no
+  // homepage page.
+  if (def.siteHomePage !== "code") {
+    ctx.publicAddresses.siteRoot({
+      collection: pagesSlug,
+      holderIn: (locale, { transaction }) =>
+        rootPageIn(claimsStore, pagesSlug, locale, transaction),
+    });
+  }
   state.contentAddresses = contentAddressService({
     claims: claimsStore,
+    homeInCode: def.siteHomePage === "code",
     // The site's default language, where a localized site names one.
     defaultLocale: () =>
       ctx.config.localization?.defaultLocale || siteLocales()[0] || "en",
@@ -632,13 +802,15 @@ export async function startAddressClaims(
   // refuses to start, naming it: checked once every plugin's
   // collections are registered.
   const addressStart = state.beginAddressStart?.() ?? null;
-  await addressStart?.check();
+  // False where the database lacks a newer column of the templates the
+  // passes read: they wait for the next start, as the check said.
+  const passesMayRun = (await addressStart?.check()) ?? false;
   // Existing pages' addresses, claimed in the background, then the
   // entries' under their collections' addresses, pages first, unless
   // nothing they follow from changed since the last start that settled
   // them (see `runAddressStartup`): the passes never throw, and a boot
   // is not held for them.
-  if (addressStart !== null) {
+  if (addressStart !== null && passesMayRun) {
     // Not awaited, so the boot is not held; the address listing joins it
     // instead (see the content address service), which is also how a
     // test waits for it.
@@ -648,6 +820,29 @@ export async function startAddressClaims(
       if (state.addressStartup === startup) state.addressStartup = null;
     });
   }
+}
+
+/**
+ * Stop the start-up passes over the address store and wait for them to end,
+ * as the plugin is torn down: at a shutdown, a reload, and a command that
+ * booted the site to run a hook (`nextly migrate`'s `onMigrate`), which
+ * closes the database as soon as the teardown returns. The passes run in the
+ * background, and a pass left running would read through the closed
+ * connection and say it could not.
+ *
+ * Moving the initialization on stops the pages' pass at its next page, as a
+ * reload's own start does (the pass asks whether it still belongs to the
+ * running site before each one), and a pass still waiting for the boot to
+ * finish stops waiting: a teardown can be a failed boot's rollback, which
+ * waits for this while the boot waits for the rollback. No mark is written
+ * for a start that stopped part way, so the next start runs the passes
+ * again. The passes never reject.
+ */
+export async function stopAddressClaims(state: DefinitionState): Promise<void> {
+  state.pageClaimsInit += 1;
+  state.stopAddressStart?.();
+  const running = state.addressStartup;
+  if (running !== null) await running;
 }
 
 /** The routes pages and documents contribute, by name. */
@@ -664,9 +859,23 @@ export function routesForPages(
   readonly addressWaiting: PluginRoute;
   readonly pagesWrite: PluginRoute[];
   readonly pageCollection: PluginRoute;
+  readonly homePage: PluginRoute[];
 } {
   const { opts } = def;
   return {
+    // Which page the site serves at `/`: read by any person who may read
+    // pages, chosen by one who manages the site and may publish pages.
+    homePage: homePageRoutes({
+      deps: () => {
+        if (def.state.homePage === null) {
+          throw new Error(
+            "[page-builder] the home page was asked for before the plugin was installed"
+          );
+        }
+        return def.state.homePage;
+      },
+      mode: def.siteHomePage,
+    }),
     // What a publish would leave unpublished, asked by the editor before
     // it, and the offer's write: each chosen component or Layout
     // published as the author.
@@ -698,4 +907,9 @@ export function routesForPages(
     // that collection's forms and no other.
     pageCollection: pageCollectionRoute(),
   };
+}
+
+/** The "not migrated" error in `error` or its causes, or null. */
+function notMigratedIn(error: unknown): NextlyError | null {
+  return codedErrorIn(error, "ENTITY_NOT_MIGRATED");
 }

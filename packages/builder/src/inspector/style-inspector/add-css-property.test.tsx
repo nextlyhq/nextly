@@ -33,7 +33,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { useEditorState, type EditorState } from "../../editor-state";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 
 beforeAll(() => {
@@ -272,12 +272,23 @@ describe("+ Add CSS property", () => {
     expect(offered()).toContain("columnGap");
   });
 
-  it("keeps the option chosen from the keyboard in view", () => {
+  it("keeps the option chosen from the keyboard in view, scrolling the list alone", () => {
     mount();
     openPicker();
     const search = screen.getByRole("combobox", {
       name: "Search CSS properties",
     });
+    const list = screen.getByRole("listbox", { name: "CSS properties" });
+    // jsdom lays nothing out: the list shows 100px, each option 20px tall,
+    // drawn where its place in the list and the list's scroll put it.
+    const rect = (top: number, height: number): DOMRect =>
+      ({ top, bottom: top + height, height }) as DOMRect;
+    list.getBoundingClientRect = () => rect(0, 100);
+    const options = screen.getAllByRole("option");
+    options.forEach((option, at) => {
+      option.getBoundingClientRect = () => rect(at * 20 - list.scrollTop, 20);
+    });
+    // Nothing around the list is scrolled to reach it.
     const scrolled: Element[] = [];
     const scroll = window.Element.prototype.scrollIntoView;
     window.Element.prototype.scrollIntoView = function into(): void {
@@ -286,12 +297,13 @@ describe("+ Add CSS property", () => {
     try {
       // Up from the first wraps to the last, past the list's first screen.
       fireEvent.keyDown(search, { key: "ArrowUp" });
-      const options = screen.getAllByRole("option");
       const last = options.at(-1);
       expect(last?.getAttribute("aria-selected")).toBe("true");
-      expect(scrolled.at(-1)).toBe(last);
+      // Its bottom at the list's bottom edge.
+      expect(list.scrollTop).toBe((options.length - 1) * 20 + 20 - 100);
       fireEvent.keyDown(search, { key: "ArrowDown" });
-      expect(scrolled.at(-1)).toBe(options[0]);
+      expect(list.scrollTop).toBe(0);
+      expect(scrolled).toEqual([]);
     } finally {
       window.Element.prototype.scrollIntoView = scroll;
     }
@@ -384,8 +396,8 @@ describe("removing an added property", () => {
   });
 
   it("stays open, at + Add CSS property, once the last value it held is removed", () => {
-    // Opened because it holds a value, with no fold of the author's: removing
-    // that value must not close the section being worked in.
+    // Removing the last value the section held must not close it while it is
+    // being worked in.
     mount(pageOf(at({ display: "block", mixBlendMode: "multiply" }), STACK));
     const section = screen.getByRole("button", { name: /^CSS properties/ });
     expect(section.getAttribute("aria-expanded")).toBe("true");
@@ -415,6 +427,42 @@ describe("removing an added property", () => {
     expect(rowOf("position.zIndex")).toBeNull();
     act(() => editor().select("box"));
     expect(rowOf("position.zIndex")).not.toBeNull();
+  });
+});
+
+describe("the CSS properties heading", () => {
+  /** The heading's own words, its dot's included. */
+  const heading = (): string | undefined =>
+    document.querySelector(
+      '[data-section="css-properties"] .nx-style-inspector__section-label'
+    )?.textContent;
+  const dot = (): Element | null =>
+    document.querySelector(
+      '[data-section="css-properties"] .nx-style-inspector__section-dot'
+    );
+
+  it("counts the values it holds and draws its dot with them", () => {
+    mount(
+      pageOf(
+        at({
+          display: "block",
+          mixBlendMode: "multiply",
+          position: { zIndex: 3 },
+        }),
+        STACK
+      )
+    );
+    expect(heading()).toBe("CSS properties· 2 sethas changes");
+    expect(dot()).not.toBeNull();
+  });
+
+  it("says neither for a property added with no value yet", () => {
+    mount();
+    pick("z-index");
+    // CONTROL: the row is there; only its value isn't.
+    expect(rowOf("position.zIndex")).not.toBeNull();
+    expect(heading()).toBe("CSS properties");
+    expect(dot()).toBeNull();
   });
 });
 

@@ -2,7 +2,7 @@
  * The authenticated caller of a REST request, as request context carries it:
  * present for the dispatch that set it, and nowhere else.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   currentCallerScope,
@@ -107,6 +107,92 @@ describe("a plugin route request's actor", () => {
       runDetachedFromRequest(() => {
         expect(currentRouteActor()).toBeUndefined();
       });
+    });
+  });
+});
+
+/** A fresh copy of this module, as a second bundler entry loads it beside the first. */
+async function anotherCopy(): Promise<typeof import("./caller-scope")> {
+  vi.resetModules();
+  return import("./caller-scope");
+}
+
+describe("every copy of the module in one process", () => {
+  const key: RouteActor = {
+    userId: "u1",
+    actor: { type: "apiKey", id: "key-1" },
+  };
+  const scope = { actorType: "apiKey" as const, permissions: [] };
+
+  it("reads what another copy pinned: the caller, the scope and the route actor", async () => {
+    // The route handler pins the request in its copy; the services the boot built read theirs.
+    const route = await anotherCopy();
+    const boot = await anotherCopy();
+    expect(boot).not.toBe(route);
+
+    await route.runWithCallerScope(scope, () =>
+      route.runWithRequestCaller(ada, () =>
+        route.runWithRouteActor(key, async () => {
+          await Promise.resolve();
+          expect(boot.currentRequestCaller()).toBe(ada);
+          expect(boot.currentCallerScope()).toBe(scope);
+          expect(boot.currentRouteActor()).toBe(key);
+        })
+      )
+    );
+    expect(boot.currentRequestCaller()).toBeUndefined();
+    expect(boot.currentCallerScope()).toBeUndefined();
+    expect(boot.currentRouteActor()).toBeUndefined();
+  });
+
+  it("never lends one request's caller to another running at the same time, across copies", async () => {
+    const route = await anotherCopy();
+    const boot = await anotherCopy();
+    const seen = await Promise.all(
+      [ada, bob].map(caller =>
+        route.runWithRequestCaller(caller, async () => {
+          // Interleaved: each yields before reading, so the two are in flight together.
+          await new Promise(resolve => setTimeout(resolve, 5));
+          return boot.currentRequestCaller();
+        })
+      )
+    );
+    expect(seen).toEqual([ada, bob]);
+  });
+
+  it("detaches work from the request whichever copy detaches it", async () => {
+    const route = await anotherCopy();
+    const boot = await anotherCopy();
+    await route.runWithCallerScope(scope, () =>
+      route.runWithRequestCaller(ada, () =>
+        route.runWithRouteActor(key, () =>
+          boot.runDetachedFromRequest(() => {
+            expect(route.currentRequestCaller()).toBeUndefined();
+            expect(route.currentCallerScope()).toBeUndefined();
+            expect(route.currentRouteActor()).toBeUndefined();
+          })
+        )
+      )
+    );
+  });
+
+  it("keeps the store the first copy installed: a later copy, or code, cannot replace it", async () => {
+    await anotherCopy();
+    const slot = Symbol.for("nextly.requestCaller");
+    const installed: unknown = Reflect.get(globalThis, slot);
+    expect(installed).toBeDefined();
+
+    const later = await anotherCopy();
+    expect(Reflect.get(globalThis, slot)).toBe(installed);
+    // Not writable and not configurable: an assignment or a redefinition leaves it as it was.
+    expect(Reflect.set(globalThis, slot, {})).toBe(false);
+    expect(() =>
+      Object.defineProperty(globalThis, slot, { value: {} })
+    ).toThrow(TypeError);
+    expect(Reflect.get(globalThis, slot)).toBe(installed);
+    // And the later copy still pins in it.
+    later.runWithRequestCaller(bob, () => {
+      expect((installed as { getStore(): unknown }).getStore()).toBe(bob);
     });
   });
 });

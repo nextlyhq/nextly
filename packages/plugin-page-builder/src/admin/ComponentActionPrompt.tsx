@@ -208,7 +208,9 @@ function Buttons({
 }): React.JSX.Element {
   return (
     <DialogFooter>
-      <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+      {/* The outline button at the main button's height, as every builder
+          dialog's Cancel is. */}
+      <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
         Cancel
       </Button>
       <Button type="submit" disabled={disabled || busy}>
@@ -490,8 +492,8 @@ function UpdatePatternForm({
 
   return (
     <ActionDialog
-      title="Update a saved section"
-      description={`${subject} replaces the saved section's content. Pages that inserted it earlier keep their own copies.`}
+      title="Update a section"
+      description={`${subject} replaces the section's content. Pages that added it earlier keep their own copies.`}
       busy={busy}
       onClose={onClose}
       returnFocusTo={returnFocusTo}
@@ -500,17 +502,17 @@ function UpdatePatternForm({
         <Buttons
           busy={busy}
           disabled={pattern === undefined}
-          verb="Update saved section"
+          verb="Update section"
           working="Updating…"
           onClose={onClose}
         />
       }
     >
       <div className="grid gap-1.5">
-        <Label htmlFor="nx-update-pattern">Saved section</Label>
+        <Label htmlFor="nx-update-pattern">Section</Label>
         <Select value={chosen} onValueChange={setChosen} disabled={busy}>
-          <SelectTrigger id="nx-update-pattern" aria-label="Saved section">
-            <SelectValue placeholder="Choose a saved section" />
+          <SelectTrigger id="nx-update-pattern" aria-label="Section">
+            <SelectValue placeholder="Choose a section" />
           </SelectTrigger>
           <SelectContent>
             {patterns.map(entry => (
@@ -522,15 +524,14 @@ function UpdatePatternForm({
         </Select>
         {patterns.length === 0 ? (
           <p className="text-xs text-muted-foreground">
-            There are no saved sections yet. Save one with “Save as section…”
-            first.
+            There are no sections yet. Save one with “Save as section…” first.
           </p>
         ) : null}
       </div>
       <Problem
         text={
           failed
-            ? (update.error ?? "The saved section could not be updated.")
+            ? (update.error ?? "The section could not be updated.")
             : undefined
         }
       />

@@ -311,7 +311,7 @@ const CONTEXT7_RULES = [
     () =>
       context7Finding(
         "retired-category",
-        `"app framework" — the category is "content platform"; say what this is for`
+        `"app framework" — the category is "open-source Next.js CMS"; say what this is for`
       ),
   ],
   [
@@ -2283,7 +2283,7 @@ export async function runChecks({
         check: "retired-category",
         file: rel,
         line: null,
-        message: `"app framework" — the category is "content platform"; say what this is for`,
+        message: `"app framework" — the category is "open-source Next.js CMS"; say what this is for`,
       });
       break;
     }
@@ -2308,7 +2308,7 @@ export async function runChecks({
       check: "retired-category",
       file: rel,
       line: null,
-      message: `"app framework" — the category is "content platform"; say what this is for`,
+      message: `"app framework" — the category is "open-source Next.js CMS"; say what this is for`,
     });
   }
 

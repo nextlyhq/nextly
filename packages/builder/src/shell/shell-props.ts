@@ -29,6 +29,20 @@ export interface SettingsDialogState {
   onOpenChange: (open: boolean) => void;
   /** The control focus returns to when the dialog closes: the rail's item. */
   returnFocus: () => HTMLElement | null;
+  /**
+   * What opened it last: the rail's Settings item (`"rail"`), or the host's
+   * own `openSettingsRequest` (`"request"`). A host whose requests open a
+   * different part of its settings than the item does draws that part.
+   * Kept while the dialog closes, so it closes as what it was.
+   */
+  openedBy: "rail" | "request";
+  /**
+   * The person's own editor preferences, drawn by the shell (today the
+   * single-letter shortcuts switch), for the host to place in its Settings.
+   * They apply at once and are this person's in this browser, not the
+   * site's, so a host draws them apart from settings it saves for the site.
+   */
+  editorPreferences?: React.ReactNode;
 }
 
 export interface BuilderShellProps {
@@ -116,6 +130,13 @@ export interface BuilderShellProps {
      * hid themselves stays hidden.
      */
     readonly unlessHidden?: boolean;
+    /**
+     * Views the author's own last choice stands at: when the panel's
+     * remembered view is one of these it stays, and `view` is shown only
+     * otherwise. "Variables" opens Design on the variables tab the author
+     * last used, and on `view` when that was another part of the panel.
+     */
+    readonly keepViews?: readonly string[];
   };
   /**
    * Reports the canvas zoom, and takes the change back.
@@ -133,9 +154,9 @@ export interface BuilderShellProps {
    * A count travels with it for the reason `openPanelRequest` carries one: the
    * same device asked for twice is two requests, and a value that repeated
    * itself would look unchanged. The shell stores the choice with the author's
-   * other preferences and, when it is a different device from the one being
-   * edited, puts the zoom back to fitting, since a zoom chosen for one width
-   * rarely suits another.
+   * other preferences and leaves the zoom as it is: fitting fits the new
+   * width, and a chosen scale stays, so a switch never changes how the author
+   * is looking at the page.
    */
   editingBreakpointRequest?: {
     readonly breakpoint: string | null;
@@ -184,6 +205,21 @@ export interface BuilderShellProps {
   topBarEnd?: React.ReactNode;
   /** The ancestor breadcrumb, along the bottom bar. */
   breadcrumb?: React.ReactNode;
+  /**
+   * A second view of the document, drawn in place of the canvas and the
+   * panels around it while `shown`: the document's own fields, say. The top
+   * bar stays, less the canvas's tools (the host's centre column, the zoom
+   * and the side-panel toggles), and so do its keys; the left bar, both side
+   * panels, the canvas and the bottom bar step aside.
+   *
+   * Neither side is unmounted by a switch. What steps aside is only made
+   * invisible and inert, keeping its size, so the canvas keeps its zoom, its
+   * scroll and its selection and the second view keeps its place. The second
+   * view is drawn from the first time it is shown, and kept after.
+   *
+   * @experimental
+   */
+  details?: { readonly shown: boolean; readonly content: React.ReactNode };
   /**
    * A card floated over the canvas — the getting-started checklist today.
    *
@@ -248,5 +284,28 @@ export interface BuilderShellProps {
    * for a case that a new object already solves.
    */
   store?: PreferenceStore;
+  /**
+   * A document the person may look at but not change: the shell leaves out
+   * its editing tools, the left bar with its panels and Settings, the right
+   * panel, and the top bar's buttons and keys that show them, so the canvas
+   * takes the whole width. The top bar, the second view (`details`), the zoom
+   * and the bottom bar stay, so the page can still be looked around. What
+   * the host hands in is the host's to leave editing out of; the shell draws
+   * no tool that would edit. Preferences are left as they were, so the sides
+   * come back as the author left them once they may edit.
+   *
+   * @experimental
+   */
+  readOnly?: boolean;
+  /**
+   * Another way to the document where the shell is given less width than the
+   * editor needs, offered in the notice beside the exit, ahead of it: the
+   * document's own screen, which fits any width, so someone reading it on a
+   * narrow screen can go on reading. Absent, the notice offers the exit
+   * alone. Read only with `onExit`.
+   *
+   * @experimental
+   */
+  narrowAlternative?: { readonly label: string; readonly open: () => void };
   className?: string;
 }

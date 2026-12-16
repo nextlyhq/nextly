@@ -10,12 +10,15 @@
 // the admin feed — file_apply / core_apply are migrate/upgrade events, not
 // the dev-time apply journal the NotificationCenter shows.
 //
-// Powers `GET /api/schema/journal`, which drives the admin NotificationBell.
+// Powers `GET /api/schema/journal`, which the admin's Schema changes page reads.
 
 import { and, desc, inArray, lt } from "drizzle-orm";
 
 import { schemaEventsTables } from "../../../schemas/schema-events";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
+import { SCHEMA_CHANGE_STALE_MS } from "../events/schema-problems";
+
+import { readAppliedBy, type JournalAppliedBy } from "./applied-by";
 
 export type Dialect = "postgresql" | "mysql" | "sqlite";
 
@@ -31,7 +34,18 @@ export type JournalScopeApi =
 export interface JournalRowApi {
   id: string;
   source: "ui" | "code";
-  status: "in_progress" | "success" | "failed" | "aborted";
+  /**
+   * Which of the three ways the change came: a Schema Builder save, a push
+   * from code, or `nextly db:sync`. `source` folds the last two into "code".
+   */
+  event: JournalEvent;
+  /** Who made the change, where a request did; null for code and db:sync. */
+  appliedBy: JournalAppliedBy | null;
+  /**
+   * `interrupted`: still open past the bound System health reads a change as
+   * running for (`SCHEMA_CHANGE_STALE_MS`), so it never ended.
+   */
+  status: "in_progress" | "interrupted" | "success" | "failed" | "aborted";
   scope: JournalScopeApi | null;
   summary: {
     added: number;
@@ -54,6 +68,8 @@ export interface ReadJournalArgs {
   // Optional ISO 8601 cursor: when set, only rows strictly older than
   // this timestamp are returned. Used for "load more" pagination.
   before?: string;
+  // When an open change is judged from; now, unless a test says.
+  now?: Date;
 }
 
 export interface ReadJournalResult {
@@ -66,6 +82,8 @@ const MAX_LIMIT = 100;
 
 // Event types that make up the admin "schema journal" feed.
 const JOURNAL_EVENT_TYPES = ["dev_push", "ui_save", "db_sync"] as const;
+
+export type JournalEvent = (typeof JOURNAL_EVENT_TYPES)[number];
 
 interface DrizzleSelectChain {
   from: (t: unknown) => DrizzleSelectChain;
@@ -110,14 +128,15 @@ export async function readJournal(
   const raw = await chain.limit(limit + 1);
   const trimmed = raw.slice(0, limit);
   const hasMore = raw.length > limit;
-  return { rows: trimmed.map(mapRow), hasMore };
+  const now = args.now ?? new Date();
+  return { rows: trimmed.map(row => mapRow(row, now)), hasMore };
 }
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
 }
 
-function mapRow(r: Record<string, unknown>): JournalRowApi {
+function mapRow(r: Record<string, unknown>, now: Date): JournalRowApi {
   const scopeKind = r.scopeKind as string | null | undefined;
   const scopeSlug = r.scopeSlug as string | null | undefined;
   let scope: JournalScopeApi | null = null;
@@ -144,7 +163,9 @@ function mapRow(r: Record<string, unknown>): JournalRowApi {
   return {
     id: String(r.id),
     source: r.eventType === "ui_save" ? "ui" : "code",
-    status: mapStatus(r.status as string),
+    event: journalEvent(r.eventType),
+    appliedBy: readAppliedBy(r.appliedBy),
+    status: mapStatus(r.status as string, r.startedAt, now),
     scope,
     // The events table does not persist per-kind counts (only renames_applied);
     // the admin DTO summary is therefore always null. See Plan C1 scope notes.
@@ -157,14 +178,31 @@ function mapRow(r: Record<string, unknown>): JournalRowApi {
   };
 }
 
-function mapStatus(status: string): JournalRowApi["status"] {
+// The read filters on these three, so any other value cannot arrive; one that
+// did would be read as a push from code, as `source` reads it.
+function journalEvent(eventType: unknown): JournalEvent {
+  return eventType === "ui_save" || eventType === "db_sync"
+    ? eventType
+    : "dev_push";
+}
+
+function mapStatus(
+  status: string,
+  startedAt: unknown,
+  now: Date
+): JournalRowApi["status"] {
   switch (status) {
     case "applied":
       return "success";
     case "failed":
       return "failed";
     case "in_progress":
-      return "in_progress";
+      // Past the bound System health reads a change as running for, the
+      // change was interrupted: so the page and the card say the same.
+      return now.getTime() - new Date(toIso(startedAt)).getTime() >
+        SCHEMA_CHANGE_STALE_MS
+        ? "interrupted"
+        : "in_progress";
     default:
       // rolled_back / superseded → "aborted" for the admin feed.
       return "aborted";

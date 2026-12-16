@@ -38,7 +38,9 @@
  */
 import {
   checkTokenKind,
+  codeNameOf,
   emitTokenBlocks,
+  inStoredOrder,
   tokenDisplayLabel,
   tokenKindExample,
   tokenLabelIssue,
@@ -81,7 +83,7 @@ import {
  * own identifier.
  */
 export const TOKEN_KIND_LABELS: Readonly<Record<TokenKind, string>> = {
-  color: "Colour",
+  color: "Color",
   dimension: "Size",
   fontFamily: "Font",
   fontWeight: "Weight",
@@ -355,7 +357,7 @@ export function tokenNameIssue(
   name: string
 ): string | undefined {
   const trimmed = name.trim();
-  if (trimmed === "") return "A token needs a name.";
+  if (trimmed === "") return "A variable needs a name.";
   // Asked of the token the rename would PRODUCE, not of the label alone. A
   // rename keeps a working identity pinned, so a long label is fine — but where
   // the current identity is one the engine cannot write, the rename re-pins to
@@ -375,7 +377,7 @@ export function tokenNameIssue(
     return `A name holds at most ${MAX_TOKEN_NAME_SEGMENTS} dot-separated parts.`;
   }
   if (problem?.reason === "length") {
-    return `A name is at most ${MAX_TOKEN_NAME_LENGTH} characters when it is what the token is written under.`;
+    return `A name is at most ${MAX_TOKEN_NAME_LENGTH} characters when it is what the variable is written under.`;
   }
   // Compared by the custom property each token is WRITTEN under, not by the
   // name an author reads. The mapping is deliberately not injective — a dot and
@@ -389,7 +391,7 @@ export function tokenNameIssue(
   // reads: two tokens answering to one name is a table nobody can use, whatever
   // each is written under.
   if (others.some(token => token.name === trimmed)) {
-    return `Another token is already called "${trimmed}".`;
+    return `Another variable is already called "${trimmed}".`;
   }
 
   // And this one is what the engine writes. The name-to-property mapping is
@@ -823,7 +825,7 @@ const VARIABLE_GROUPS: readonly VariableGroup[] = [
 
 /** Each group's heading, in plain words. */
 const VARIABLE_GROUP_LABELS: Readonly<Record<VariableGroup, string>> = {
-  colours: "Colours",
+  colours: "Colors",
   type: "Type scale",
   fonts: "Fonts and weights",
   spacing: "Spacing",
@@ -1086,22 +1088,42 @@ export function variableGroups(
 
 /**
  * A group's rows in the order they are listed: colours in the site's colour
- * order, the one every picker lists them in; any other kind as stored.
+ * order; every other kind in the site's stored order, read by the one rule
+ * every list shares, so a move in one list never reorders another. Spacing
+ * lists its own values first, then the Spacing steps, each in its order.
  */
 function inListedOrder(
   group: VariableGroup,
   entries: VariableEntry[],
   tokens: SiteTokenSet | undefined
 ): VariableEntry[] {
-  if (group !== "colours") return entries;
-  const rank = new Map(
-    colourOrder(tokens).map((identity, at) => [identity, at])
+  if (group === "colours") {
+    const rank = new Map(colourOrder(tokens).map((id, at) => [id, at]));
+    const last = rank.size;
+    return [...entries].sort(
+      (a, b) =>
+        (rank.get(a.row.identity) ?? last) - (rank.get(b.row.identity) ?? last)
+    );
+  }
+  const listed = inStoredOrder(
+    entries,
+    entry => entry.row.identity,
+    tokens?.order
   );
-  return [...entries].sort(
-    (a, b) =>
-      (rank.get(a.row.identity) ?? rank.size) -
-      (rank.get(b.row.identity) ?? rank.size)
-  );
+  if (group !== "spacing") return listed;
+  const step = (entry: VariableEntry) => isSpacingStep(tokens, entry);
+  return [...listed.filter(e => !step(e)), ...listed.filter(step)];
+}
+
+/** The display group a spacing value is listed under "Spacing steps" by. */
+export const SPACING_STEPS_GROUP = "Spacing steps";
+
+/** Whether a Spacing row is one of the Spacing steps, by its display group. */
+export function isSpacingStep(
+  tokens: SiteTokenSet | undefined,
+  entry: VariableEntry
+): boolean {
+  return tokens?.tokens[entry.row.at]?.group === SPACING_STEPS_GROUP;
 }
 
 /**
@@ -1225,7 +1247,9 @@ const NEW_VARIABLES: Readonly<
   Record<NewVariable, { prefix: string; kind: TokenKind; value: string }>
 > = {
   colour: { prefix: "color", kind: "color", value: "#000000" },
-  "type size": { prefix: "font-size", kind: "dimension", value: "16px" },
+  // In rem, as the built-in type sizes are, so it follows the reader's
+  // text size.
+  "type size": { prefix: "font-size", kind: "dimension", value: "1rem" },
   spacing: { prefix: "space", kind: "dimension", value: "16px" },
   radius: { prefix: "radius", kind: "dimension", value: "4px" },
   shadow: { prefix: "shadow", kind: "shadow", value: TOKEN_KIND_SEEDS.shadow },
@@ -1314,14 +1338,21 @@ export function addVariable(
 export function labelNewVariable(
   tokens: SiteTokenSet,
   at: number,
-  label: string
+  label: string,
+  /**
+   * What the code name is made from, where that isn't the label: a variable
+   * named from its kind and value says its kind in its prefix already, so
+   * "Radius 12 px" makes `radius.12-px`.
+   */
+  codeWords: string = label
 ): SiteTokenSet {
   const token = tokens.tokens[at];
   if (token === undefined || token.id !== undefined) {
     return relabelToken(tokens, at, label);
   }
   const relabelled = relabelToken(tokens, at, label);
-  const slug = slugOf(label);
+  // The engine's one code-name rule, which an imported name follows too.
+  const slug = codeNameOf(codeWords);
   if (slug === "") return relabelled;
   const dot = token.name.indexOf(".");
   const prefix = dot === -1 ? token.name : token.name.slice(0, dot);
@@ -1389,7 +1420,7 @@ export function duplicateVariable(
   const words = freeWords(
     tokens,
     prefix,
-    slugOf(copyLabel) || "copy",
+    codeNameOf(copyLabel) || "copy",
     partner !== undefined
   );
   const copies: SiteToken[] = [
@@ -1433,19 +1464,11 @@ function withoutId(token: SiteToken): SiteToken {
   return rest;
 }
 
-/** A label as code-name words: lowercase letters, digits and dashes. */
-function slugOf(label: string): string {
-  return label
-    .normalize("NFKD")
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, "-")
-    .replaceAll(/^-+|-+$/g, "");
-}
-
 /**
  * Words free under `prefix` (and under the line-height prefix too, for a type
  * size), suffixed `-2`, `-3`… when taken. Compared as custom properties, which
- * is the real uniqueness boundary, against names and identities alike.
+ * is the real uniqueness boundary, against names and identities alike. Cut
+ * where the whole name would be longer than one the engine writes.
  */
 function freeWords(
   tokens: SiteTokenSet,
@@ -1458,8 +1481,13 @@ function freeWords(
     !used.has(tokenCustomProperty(`${prefix}.${candidate}`, "")) &&
     (!withLineHeight ||
       !used.has(tokenCustomProperty(`${LINE_HEIGHT_PREFIX}${candidate}`, "")));
-  if (free(words)) return words;
-  for (let n = 2; ; n += 1) {
-    if (free(`${words}-${n}`)) return `${words}-${n}`;
+  const longest = withLineHeight
+    ? Math.max(prefix.length + 1, LINE_HEIGHT_PREFIX.length)
+    : prefix.length + 1;
+  for (let n = 1; ; n += 1) {
+    const tail = n === 1 ? "" : `-${n}`;
+    const room = Math.max(1, MAX_TOKEN_NAME_LENGTH - longest - tail.length);
+    const candidate = `${words.slice(0, room).replace(/-$/, "")}${tail}`;
+    if (free(candidate)) return candidate;
   }
 }

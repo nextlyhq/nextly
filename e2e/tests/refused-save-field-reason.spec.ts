@@ -2,12 +2,12 @@
  * A save the server refuses with a field's reason shows that reason on the
  * field, and keeps what the author changed.
  *
- * A Layout's areas are refused at the write when two rows fill one area: the
- * rule is a server-side `validate`, which the browser does not run, so the
- * form sends the save and the server answers 400 with the reason on `areas`.
- * The fetcher throws that answer as an `ApiError`, and before the form read
- * one, the author got "Validation failed." in a toast and nothing on the
- * field.
+ * A page's Title is refused at the write when it is longer than 200
+ * characters: the rule is a server-side hook, which the browser does not
+ * run, so the form sends the save and the server answers 400 with the reason
+ * on `title`. The fetcher throws that answer as an `ApiError`, and before the
+ * form read one, the author got "Validation failed." in a toast and nothing
+ * on the field.
  *
  * Only a browser shows this whole: the request, the refusal's body and the
  * form that reads it are three layers, and a unit test stubs at least one.
@@ -17,71 +17,47 @@
 import { expect } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
-import { includingHidden, test } from "./support/test";
 import { chooseFromMainMenu } from "./support/document-bar";
+import { includingHidden, test } from "./support/test";
 
 const API = "/admin/api";
+const PAGES = `${API}/collections/pages/entries`;
 // Unique to this attempt: a retry seeds again.
 const RUN = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
-const REASON = "Two rows both fill the header area.";
+const REASON = "Title must be 200 characters or less.";
 
 test("a refused save puts the server's reason on its field and keeps the edit", async ({
   page,
 }) => {
   await gotoAdmin(page, "/");
   const api = page.request;
-  // A component for the rows to place, and a Layout of two rows, one per area.
-  const component = await api.post(`${API}/collections/components/entries`, {
+  const title = `Refused ${RUN}`;
+  const created = await api.post(PAGES, {
     data: {
-      title: `Band ${RUN}`,
-      slug: `band-${RUN}`,
-      status: "published",
-      content: {
-        formatVersion: 1,
-        kind: "component",
-        nodes: [
-          {
-            id: "t",
-            type: "core/heading",
-            version: 1,
-            props: { text: "Band", level: "h2" },
-          },
-        ],
-      },
-    },
-  });
-  expect(component.ok(), await component.text()).toBe(true);
-  const componentId = ((await component.json()) as { item: { id: string } })
-    .item.id;
-  const layout = await api.post(`${API}/collections/layouts/entries`, {
-    data: {
-      title: `Two rows ${RUN}`,
-      slug: `two-rows-${RUN}`,
-      areas: [
-        { area: "header", component: componentId },
-        { area: "footer", component: componentId },
-      ],
+      title,
+      slug: `refused-${RUN}`,
       status: "draft",
+      content: { formatVersion: 1, kind: "page", nodes: [] },
     },
   });
-  expect(layout.ok(), await layout.text()).toBe(true);
-  const layoutId = ((await layout.json()) as { item: { id: string } }).item.id;
+  expect(created.ok(), await created.text()).toBe(true);
+  const pageId = ((await created.json()) as { item: { id: string } }).item.id;
 
-  await gotoAdmin(page, `/collections/layouts/${layoutId}`);
+  await gotoAdmin(page, `/collections/pages/${pageId}`);
   const main = page.locator("main");
-  const areas = main.getByRole("combobox", { name: "Area" });
-  await expect(areas).toHaveCount(2);
-  await expect(areas.nth(1)).toHaveText(/footer/i);
+  const titleField = main.getByRole("textbox", { name: "Title", exact: true });
+  await expect(titleField).toHaveValue(title);
 
-  // The edit the server will refuse: the second row fills the header too.
-  await areas.nth(1).click();
-  await page.getByRole("option", { name: "Header", exact: true }).click();
-  await expect(areas.nth(1)).toHaveText(/header/i);
+  // The edit the server will refuse: a title past 200 characters, which the
+  // form itself does not judge.
+  const tooLong = `${title} ${"t".repeat(200)}`;
+  await titleField.fill(tooLong);
+  await expect(titleField).toHaveValue(tooLong);
 
   const answer = page.waitForResponse(
     response =>
       response.request().method() === "PATCH" &&
-      response.url().includes(`/collections/layouts/entries/${layoutId}`)
+      response.url().includes(`/collections/pages/entries/${pageId}`)
   );
   await chooseFromMainMenu(page, "Save draft");
   const refusal = await answer;
@@ -92,28 +68,29 @@ test("a refused save puts the server's reason on its field and keeps the edit", 
     error: { data: { errors: { path: string; message: string }[] } };
   };
   expect(error.data.errors).toContainEqual(
-    expect.objectContaining({ path: "areas", message: REASON })
+    expect.objectContaining({ path: "title", message: REASON })
   );
 
-  // The form says it on the Areas field, as a field's own error (the alert a
-  // field draws under itself), not in a toast that only says the save
-  // failed. The save state's announcement carries the reason too, but as a
-  // live region rather than an alert, so finding the words anywhere on the
-  // page would prove nothing.
+  // The form names Title in its list of fields to fix, with the server's
+  // own reason, rather than a message that only says the save failed. The
+  // entry in the list is a button that takes the author to the field.
+  const fix = page
+    .getByRole("listitem")
+    .filter({ hasText: "Please fix the following errors" });
+  await expect(fix).toBeVisible();
   await expect(
-    main.getByRole("alert").filter({ hasText: REASON })
+    fix.getByRole("button", { name: "Title", exact: true })
   ).toBeVisible();
+  await expect(fix).toContainText(REASON);
   await expect(
     includingHidden(page).getByText("Validation failed.", { exact: true })
   ).toHaveCount(0);
 
   // The author's edit is still there, and nothing was stored.
-  await expect(areas.nth(1)).toHaveText(/header/i);
-  const read = await api.get(
-    `${API}/collections/layouts/entries/${layoutId}?status=all&depth=0`
-  );
+  await expect(titleField).toHaveValue(tooLong);
+  const read = await api.get(`${PAGES}/${pageId}?status=all&depth=0`);
   expect(read.ok(), await read.text()).toBe(true);
   // A read by id answers with the document itself.
-  const stored = (await read.json()) as { areas: { area: string }[] };
-  expect(stored.areas.map(row => row.area)).toEqual(["header", "footer"]);
+  const stored = (await read.json()) as { title: string };
+  expect(stored.title).toBe(title);
 });

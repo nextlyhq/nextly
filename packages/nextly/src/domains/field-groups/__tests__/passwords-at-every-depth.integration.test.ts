@@ -147,7 +147,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       checked = new Nextly({ overrideAccess: false });
       const reader = (
         await trusted.users.create({
@@ -227,7 +227,7 @@ describe.each(getConfiguredTestDialects())(
           depth: 0,
         } as never)) as Doc;
         const holderId = String((read.one as Doc | undefined)?.id);
-        const holder = await rawRow("comp_pwholder", holderId);
+        const holder = await rawRow("fg_pwholder", holderId);
         expect(await hashes(valuesAt(holder.box, "pin")[0], "in-c")).toBe(true);
       });
 
@@ -309,7 +309,7 @@ describe.each(getConfiguredTestDialects())(
 
       expect(valuesAt(read.direct, "pin")).toEqual([]);
       const directId = String((read.direct as Doc | undefined)?.id);
-      const stored = await rawRow("comp_pwpin", directId);
+      const stored = await rawRow("fg_pwpin", directId);
       expect(await hashes(stored.pin, "direct-d")).toBe(true);
     });
   }
@@ -383,7 +383,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
     }, 180_000);
 
     afterAll(async () => {

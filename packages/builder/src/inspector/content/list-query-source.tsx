@@ -7,11 +7,11 @@
  * @module list-query-source
  */
 import { NAMED_QUERY_TEXT, type ListQuery } from "@nextlyhq/blocks-engine";
-import { Label } from "@nextlyhq/ui";
 import { Link2, TriangleAlert } from "lucide-react";
 import * as React from "react";
 
-import type { ListedChoice } from "../../choice-list";
+import type { ListedChoice } from "../../shared/choice-list";
+import { FieldRow } from "../field-row";
 
 import {
   alphabetical,
@@ -406,10 +406,12 @@ export function SourceField({
   const hinted =
     !refused && (currentRelated !== undefined || namedHinted(named));
   return (
-    <div className="nx-inspector__field" data-content-control="listSource">
-      <Label id={labelId} htmlFor={id}>
-        Show entries from
-      </Label>
+    <FieldRow
+      label="Show entries from"
+      htmlFor={id}
+      labelId={labelId}
+      data-content-control="listSource"
+    >
       <LoopPicker
         id={id}
         labelId={labelId}
@@ -464,7 +466,7 @@ export function SourceField({
       {hasNoSource(query, named) ? (
         <p className="nx-inspector__note">{CHOOSE_ON_CANVAS}</p>
       ) : null}
-    </div>
+    </FieldRow>
   );
 }
 

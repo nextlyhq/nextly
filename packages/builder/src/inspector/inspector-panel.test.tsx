@@ -42,7 +42,7 @@ import {
 import type { ContentServices } from "./content/content-controls";
 import { editedStyleState, InspectorPanel } from "./inspector-panel";
 import { applyOp } from "../ops";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { SharedBlockVerbs } from "../shell/keyboard-actions";
 
 /** Verbs as a host shares them: the menu's locked answers are the same list. */
@@ -160,8 +160,8 @@ describe("what InspectorPanel forwards to the style tab", () => {
   });
 
   it("names Content and Style for the inspector's own tab rules", () => {
-    // Named for the stylesheet's compact underlined tab rules, which apply
-    // to the inspector's tabs only.
+    // Named for the stylesheet's segmented tab bar rules, which apply to the
+    // inspector's tabs only.
     register();
     render(<InspectorPanel editor={editorFor(documentOf({}))} />);
     const style = screen.getByRole("tab", { name: "Style" });
@@ -457,6 +457,8 @@ describe("the picture the canvas draws, carried to the focal point", () => {
     );
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    const size = screen.getByRole("button", { name: /^Size/ });
+    if (size.getAttribute("aria-expanded") !== "true") fireEvent.click(size);
 
     const backdrop = document.querySelector(
       ".nx-focal__picture"
@@ -1184,8 +1186,8 @@ describe("a refused row survives its own commit", () => {
     fireEvent.blur(field);
 
     expect(editor.apply).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert").textContent).toContain(
-      "already uses that id"
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Another block already uses this anchor. Pick another so links jump to the right place."
     );
   });
 });
@@ -1450,7 +1452,7 @@ describe("a node carrying both a css id and a legacy id attribute", () => {
       .getAllByRole("alert")
       .map(each => each.textContent ?? "")
       .join(" ");
-    expect(said).toContain("already uses that id");
+    expect(said).toContain("already uses this anchor");
     expect(editor.apply).not.toHaveBeenCalled();
   });
 
@@ -1897,7 +1899,7 @@ describe("a refused id while an unrelated attribute saves", () => {
     expect(
       screen
         .queryAllByRole("alert")
-        .some(each => each.textContent?.includes("already uses that id"))
+        .some(each => each.textContent?.includes("already uses this anchor"))
     ).toBe(true);
   });
 });
@@ -1939,7 +1941,7 @@ describe("the block set the collision check answers about", () => {
 
     expect(editor.apply).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toContain(
-      "already uses that id"
+      "already uses this anchor"
     );
   });
 
@@ -2277,14 +2279,14 @@ describe("a block inside an area locked to its content", () => {
     openCardMenu("Headline");
     const lock = screen.getByRole("menuitem", { name: /^Lock/ });
     expect(lock.getAttribute("aria-disabled")).toBe("true");
-    expect(lock.textContent).toContain("The area it sits in fixes this.");
+    expect(lock.textContent).toContain("The part it sits in fixes this.");
   });
 
   it("says why, in the words the store's refusal uses, tied to the controls it holds", () => {
     mountHeld();
 
     const reason = screen.getByText(
-      "This area of Hero is locked to its content. Headline's design and settings can't change here."
+      "This part of Hero is locked to its content. Headline's design and settings can't change here."
     );
     const held = screen.getByLabelText("Align").closest("fieldset");
     expect(held?.getAttribute("aria-describedby")).toBe(reason.id);

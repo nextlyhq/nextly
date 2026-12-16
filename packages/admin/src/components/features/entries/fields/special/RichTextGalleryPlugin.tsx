@@ -42,6 +42,7 @@ import type { JSX } from "react";
 
 import { MediaPickerDialog } from "@admin/components/features/media-library/MediaPickerDialog";
 import { GalleryHorizontalEnd, X, AlertCircle } from "@admin/components/icons";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import type { Media } from "@admin/types/media";
 
 import {
@@ -278,7 +279,7 @@ export function RichTextGalleryPlugin({
                   <div key={index} className="relative group">
                     <div className="aspect-square rounded-md overflow-hidden bg-primary/5">
                       <img
-                        src={image.src}
+                        src={adminMediaSrc(image.src)}
                         alt={image.alt}
                         className="w-full h-full object-cover"
                       />

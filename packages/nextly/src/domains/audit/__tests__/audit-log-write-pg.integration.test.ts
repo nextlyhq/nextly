@@ -78,25 +78,29 @@ describePg("audit log writes (postgres jsonb)", () => {
     // `audit_log` is a fixed system table with no per-test prefix, and the
     // harness disconnects on teardown without truncating, so a reused database
     // carries rows from earlier runs. Tag this row so the assertion can find
-    // it among them.
+    // it among them, in its `path`, a fact `csrf-failed` declares: a row keeps
+    // only its kind's declared facts.
     const marker = `probe-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     await buildAuditLogWriter((name: string) =>
       current!.getService(name)
     ).write({
       kind: "csrf-failed",
-      metadata: { path: "/x", method: "POST", marker },
+      metadata: { path: `/x/${marker}`, method: "POST" },
     });
 
     const stored = await current.adapter.select<{
-      metadata: { marker?: string } | null;
+      metadata: { path?: string } | null;
     }>("audit_log");
-    const mine = stored.filter(r => r.metadata?.marker === marker);
+    const mine = stored.filter(r => r.metadata?.path === `/x/${marker}`);
 
     expect(mine).toHaveLength(1);
     // jsonb round-trips to an object. A string would mean it was encoded twice
     // and every consumer must double-parse — and would also make the filter
-    // above find nothing, since `.marker` is undefined on a string.
+    // above find nothing, since `.path` is undefined on a string.
     expect(typeof mine[0].metadata).toBe("object");
-    expect(mine[0].metadata).toMatchObject({ path: "/x", method: "POST" });
+    expect(mine[0].metadata).toMatchObject({
+      path: `/x/${marker}`,
+      method: "POST",
+    });
   });
 });

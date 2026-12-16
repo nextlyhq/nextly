@@ -35,6 +35,16 @@ import { useCanvasFrame } from "./canvas-frame-context";
 import { isElement } from "./dom-kind";
 
 /**
+ * The clipboard keys, by the block verb each does: what Help lists here, and
+ * what a menu naming a verb's key reads.
+ */
+export const CLIPBOARD_KEYS = {
+  copy: "mod+c",
+  cut: "mod+x",
+  paste: "mod+v",
+} as const;
+
+/**
  * The keys, as Help lists them.
  *
  * Bindings that never fire (`when` is always false): the keys act through
@@ -43,9 +53,9 @@ import { isElement } from "./dom-kind";
  * which reads the editor's bindings, lists what these keys do.
  */
 export const CLIPBOARD_KEY_HELP: readonly ShortcutBinding[] = [
-  ["mod+c", "Copy the selected blocks"],
-  ["mod+x", "Cut the selected blocks"],
-  ["mod+v", "Paste copied blocks"],
+  [CLIPBOARD_KEYS.copy, "Copy the selected blocks"],
+  [CLIPBOARD_KEYS.cut, "Cut the selected blocks"],
+  [CLIPBOARD_KEYS.paste, "Paste copied blocks"],
 ].map(
   ([keys = "", description = ""]): ShortcutBinding => ({
     keys,
@@ -72,6 +82,10 @@ export function blocksTakeClipboardEvent(
   const doc = element.ownerDocument;
   // A dialog over the editor owns the keyboard, Copy included.
   if (modalIsOpen(editorDocument)) return false;
+  // A press inside a popover is the popover's: a popover is no modal, so the
+  // check above lets the canvas and the panels copy and paste while one is
+  // open, and this keeps the popover's own controls out of it.
+  if (element.closest('[role="dialog"]') !== null) return false;
   // A field, or a block's text being edited: the text's own copy and paste.
   if (isTextEntry(element)) return false;
   // Text the author highlighted is what they meant to copy or cut; a paste

@@ -658,3 +658,36 @@ describe("a save refused because the document changed since", () => {
     });
   });
 });
+
+describe("a newer version arriving while a save validates", () => {
+  it("leaves the save on the version its copy started from, for the conflict check", async () => {
+    update.mockRejectedValueOnce(staleVersion());
+    const rendered = render();
+    act(() => {
+      rendered.result.current.form.setValue("title", "Mine", {
+        shouldDirty: true,
+      });
+    });
+
+    let saving: Promise<unknown> = Promise.resolve();
+    act(() => {
+      saving = rendered.result.current.handleSubmit();
+    });
+    // Ana's save reaches the page while validation runs.
+    act(() => rendered.rerender({ entry: anas }));
+    await act(async () => {
+      await saving;
+    });
+
+    // Written as made from version 3, so the server refuses it over Ana's 4
+    // rather than storing it over her change.
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Mine", _rev: "3" })
+    );
+    // And the refusal keeps the edits on screen for the author's choice.
+    await waitFor(() =>
+      expect(rendered.result.current.form.getValues("title")).toBe("Mine")
+    );
+  });
+});

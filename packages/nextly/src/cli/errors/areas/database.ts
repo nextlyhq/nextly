@@ -8,6 +8,7 @@
  * @module cli/errors/areas/database
  */
 
+import { isDatabaseBusy } from "../../../database/errors";
 import { NextlyError } from "../../../errors/nextly-error";
 import type {
   DatabaseEnvValidation,
@@ -28,6 +29,18 @@ export const DATABASE_CODES = defineCodes({
   DATABASE_DIALECT_INVALID: {
     cause: "`DB_DIALECT` names a database Nextly does not support.",
   },
+  DATABASE_DIALECT_DIFFERS: {
+    cause:
+      "`DATABASE_URL` names a database of another dialect than the one the migrations are for, so `migrate:create --record-snapshot` would record another database's translation tables.",
+  },
+  DATABASE_SETTINGS_DISAGREE: {
+    cause:
+      "`DB_DIALECT` names one kind of database and `DATABASE_URL` is the address of another, so the command stopped before opening either.",
+  },
+  DIALECT_NOT_STATED: {
+    cause:
+      "A command that reads no database could not tell which one its migrations are for: no `--dialect`, no migration file naming one, and no `DB_DIALECT` or `DATABASE_URL`.",
+  },
   DATABASE_VERSION_UNSUPPORTED: {
     cause:
       "The database server is older than the oldest version Nextly supports for its dialect.",
@@ -40,12 +53,73 @@ export const DATABASE_CODES = defineCodes({
     cause:
       "The command could not connect to the database `DATABASE_URL` names.",
   },
+  DATABASE_FILE_BUSY: {
+    cause:
+      "The SQLite file `DATABASE_URL` names was held by another connection for as long as the command waited to open it.",
+  },
 });
 
 const DIALECTS = "`postgresql`, `mysql` or `sqlite`";
 
+/**
+ * The refusal of `migrate:create --record-snapshot` where `DATABASE_URL` names a database of
+ * another dialect than the migrations are for: the snapshot it writes records the database it
+ * reads, so it must be one the migrations run on.
+ */
+export function databaseDialectDiffers(
+  migrations: SupportedDialect,
+  database: SupportedDialect
+): CliError {
+  return new CliError("DATABASE_DIALECT_DIFFERS", {
+    what: `\`DATABASE_URL\` names a ${DIALECT_NAMES[database]} database, and the migrations are for ${DIALECT_NAMES[migrations]}.`,
+    why: "`--record-snapshot` records the translation tables of the database it reads, in a migration written for the migrations' dialect.",
+    next: `Point \`DATABASE_URL\` at the ${DIALECT_NAMES[migrations]} database the migrations run on, or pass the \`--dialect\` they are for.`,
+  });
+}
+
+/** How each dialect's address is written, for the fix a disagreement names. */
+const ADDRESS_EXAMPLES: Record<SupportedDialect, string> = {
+  postgresql: "`postgres://user:password@localhost:5432/app`",
+  mysql: "`mysql://user:password@localhost:3306/app`",
+  sqlite: "`file:./data/nextly.db`",
+};
+
+/**
+ * The refusal of a run whose `DB_DIALECT` and `DATABASE_URL` name different databases
+ * (`settingsDisagreement`): opened as `DB_DIALECT` says, a server's address would be a SQLite
+ * file of that name, and a file a server's host, so the run stops before either is opened. It
+ * names both settings and never repeats the URL, which can carry a password.
+ */
+export function databaseSettingsDisagree(disagreement: {
+  stated: SupportedDialect;
+  addressed: SupportedDialect;
+}): CliError {
+  const { stated, addressed } = disagreement;
+  return new CliError("DATABASE_SETTINGS_DISAGREE", {
+    what: `\`DB_DIALECT\` is \`${stated}\`, and \`DATABASE_URL\` is a ${DIALECT_NAMES[addressed]} address. Nothing was opened or created.`,
+    why: `The two settings name different databases. Opened as ${DIALECT_NAMES[stated]}, the address would be read as ${stated === "sqlite" ? "the name of a file to create" : "a server to connect to"}.`,
+    next: `To use the ${DIALECT_NAMES[addressed]} database, set \`DB_DIALECT=${addressed}\`. To use ${DIALECT_NAMES[stated]}, set \`DATABASE_URL\` to its address, such as ${ADDRESS_EXAMPLES[stated]}.`,
+  });
+}
+
+/**
+ * The refusal of a command that reads no database (`migrate:check`, `migrate:create`) where nothing
+ * says which dialect its migrations are for, and nobody is at a terminal to ask.
+ */
+export function dialectNotStated(): CliError {
+  return new CliError("DIALECT_NOT_STATED", {
+    what: "The command could not tell which database the migrations are for.",
+    why: "It reads no database, no migration file names its dialect yet, and neither `DB_DIALECT` nor `DATABASE_URL` is set.",
+    next: `Pass \`--dialect\` with ${DIALECTS}, or set \`DB_DIALECT\`.`,
+  });
+}
+
 /** The error for a failed environment check, naming the first thing to fix. */
 export function databaseEnvError(validation: DatabaseEnvValidation): CliError {
+  // Settings naming two databases carry their refusal from the check that found them.
+  if (validation.problem === "settings-disagree" && validation.refusal) {
+    return validation.refusal;
+  }
   switch (validation.problem) {
     case "dialect-undetected":
       return new CliError("DATABASE_DIALECT_UNKNOWN", {
@@ -63,7 +137,7 @@ export function databaseEnvError(validation: DatabaseEnvValidation): CliError {
     default:
       return new CliError("DATABASE_URL_MISSING", {
         what: "`DATABASE_URL` is not set, so there is no database to use.",
-        why: "The command reads the database from `DATABASE_URL`, in the environment or the project's `.env` file.",
+        why: "The command reads the database from `DATABASE_URL` (on PostgreSQL, `POSTGRES_URL` where that is unset), in the environment or the project's `.env` file.",
         next: "Set `DATABASE_URL` in `.env`, for example `DATABASE_URL=postgres://user:password@localhost:5432/app`.",
       });
   }
@@ -86,6 +160,24 @@ function databaseUnreachable(
       what: `The command could not connect to the ${DIALECT_NAMES[dialect]} database.`,
       why: deepestMessage(error) ?? "The driver gave no reason.",
       next: "Check that the database is running and that `DATABASE_URL` names its host, port, database, user and password.",
+    },
+    error instanceof Error ? error : undefined
+  );
+}
+
+/**
+ * The error for a SQLite file another connection held for as long as the open waited for it: an
+ * exclusive lock, such as a write being committed, keeps every other connection from reading the
+ * file at all. The database answered, so nothing about where `DATABASE_URL` points needs checking.
+ */
+function databaseBusy(error: unknown): CliError {
+  return new CliError(
+    "DATABASE_FILE_BUSY",
+    {
+      what: "The SQLite database is busy: another connection holds the file, so the command could not open it.",
+      why:
+        deepestMessage(error) ?? "SQLite answered that the database is locked.",
+      next: "Let the other process using the file finish (a running app's write, or another `nextly` command), then run this command again.",
     },
     error instanceof Error ? error : undefined
   );
@@ -130,7 +222,8 @@ function unsupportedVersion(
  * Every command opens its database through `createCliAdapter`, so this one place tells apart the
  * what fails there: an error that already has its code (a PostgreSQL schema Nextly cannot use)
  * keeps it; a server older than Nextly supports; the adapter's package not being installed,
- * which the factory reports as "Failed to load database adapter"; and the connection itself.
+ * which the factory reports as "Failed to load database adapter"; a SQLite file another
+ * connection holds; and the connection itself.
  */
 export function connectionFailure(
   dialect: SupportedDialect,
@@ -163,6 +256,11 @@ export function connectionFailure(
       },
       error
     );
+  }
+  // Busy is read as the rest of Nextly reads it (`isDatabaseBusy`), and only for SQLite: the one
+  // dialect whose connect can meet another connection's lock on the database itself.
+  if (dialect === "sqlite" && isDatabaseBusy(error)) {
+    return databaseBusy(error);
   }
   return databaseUnreachable(dialect, error);
 }

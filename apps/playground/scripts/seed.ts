@@ -17,7 +17,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { blocksOf } from "@nextlyhq/plugin-page-builder";
-import { getNextly } from "nextly";
+import { getNextly, getService } from "nextly";
 import { seedPermissions, seedSuperAdmin } from "nextly/database/seeders";
 
 import { isCliEntry } from "../../../scripts/cli-entry.mjs";
@@ -28,6 +28,7 @@ import {
   KITCHEN_SINK_SLUG,
   KITCHEN_SINK_TITLE,
 } from "../seed/kitchen-sink";
+import { seedHomePage, type HomePageStore } from "../seed/home-page";
 import { seedSampleForms, type SampleFormsStore } from "../seed/sample-forms";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -99,7 +100,10 @@ export async function ensureSuperAdmin(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Nextly instance from getNextly() has dynamic shape
   nextly: any
 ): Promise<{ created: number }> {
-  const existing = await nextly.users.findOne({ search: DEV_USER.email });
+  const existing = await nextly.users.findOne({
+    overrideAccess: true,
+    search: DEV_USER.email,
+  });
   if (existing) return { created: 0 };
 
   // Bootstrap permissions + super-admin via the framework's documented
@@ -122,6 +126,7 @@ async function seedCategories(nextly: any, data: SeedData) {
   let created = 0;
   for (const c of data.categories) {
     const existing = await nextly.find({
+      overrideAccess: true,
       collection: "categories",
       where: { slug: { equals: c.slug } },
       limit: 1,
@@ -131,6 +136,7 @@ async function seedCategories(nextly: any, data: SeedData) {
       continue;
     }
     const result = await nextly.create({
+      overrideAccess: true,
       collection: "categories",
       data: c,
     });
@@ -146,6 +152,7 @@ async function seedTags(nextly: any, data: SeedData) {
   let created = 0;
   for (const t of data.tags) {
     const existing = await nextly.find({
+      overrideAccess: true,
       collection: "tags",
       where: { slug: { equals: t.slug } },
       limit: 1,
@@ -155,6 +162,7 @@ async function seedTags(nextly: any, data: SeedData) {
       continue;
     }
     const result = await nextly.create({
+      overrideAccess: true,
       collection: "tags",
       data: t,
     });
@@ -173,7 +181,11 @@ async function seedMedia(nextly: any, filenames: string[]) {
     // dedicated nextly.media namespace - nextly.find({ collection: "media" })
     // routes through the dynamic-collections handler which only knows
     // about user-defined collections from nextly.config.ts.
-    const existing = await nextly.media.find({ search: filename, limit: 1 });
+    const existing = await nextly.media.find({
+      overrideAccess: true,
+      search: filename,
+      limit: 1,
+    });
     const matched = existing.items.find(
       (m: { filename?: string }) => m.filename === filename
     );
@@ -183,6 +195,7 @@ async function seedMedia(nextly: any, filenames: string[]) {
     }
     const buffer = await fs.readFile(path.join(SEED_DIR, "media", filename));
     const media = await nextly.media.upload({
+      overrideAccess: true,
       file: {
         data: buffer,
         name: filename,
@@ -208,6 +221,7 @@ async function seedPosts(
   let created = 0;
   for (const p of data.posts) {
     const existing = await nextly.find({
+      overrideAccess: true,
       collection: "posts",
       where: { slug: { equals: p.slug } },
       limit: 1,
@@ -225,6 +239,7 @@ async function seedPosts(
       : undefined;
 
     await nextly.create({
+      overrideAccess: true,
       collection: "posts",
       data: {
         title: p.title,
@@ -267,19 +282,23 @@ async function seedPosts(
  * call a type error here rather than a runtime failure during a seed.
  */
 interface BlockPageStore {
+  // The seed is trusted server work, and asks for it on each call.
   find(args: {
     collection: string;
     where: { slug: { equals: string } };
     limit: number;
+    overrideAccess?: boolean;
   }): Promise<{ meta: { total: number } }>;
   create(args: {
     collection: string;
     data: Record<string, unknown>;
+    overrideAccess?: boolean;
   }): Promise<unknown>;
 }
 
 async function seedBlockPages(nextly: BlockPageStore) {
   const existing = await nextly.find({
+    overrideAccess: true,
     collection: "block-pages",
     where: { slug: { equals: KITCHEN_SINK_SLUG } },
     limit: 1,
@@ -288,6 +307,7 @@ async function seedBlockPages(nextly: BlockPageStore) {
 
   try {
     await nextly.create({
+      overrideAccess: true,
       collection: "block-pages",
       data: {
         title: KITCHEN_SINK_TITLE,
@@ -357,16 +377,60 @@ async function seedForms(
     media: {
       upload(args: {
         file: { data: Buffer; name: string; mimetype: string; size: number };
+        overrideAccess?: boolean;
       }): Promise<{ id: unknown }>;
     };
   }
 ) {
   return seedSampleForms(nextly, async file => {
     const media = await nextly.media.upload({
+      overrideAccess: true,
       file: { ...file, size: file.data.length },
     });
     return String(media.id);
   });
+}
+
+/** The Direct API's user fields, as the seed uses them. */
+interface UserFieldStore {
+  // The seed is trusted server work, and asks for it on each call.
+  userFields: {
+    find(args?: {
+      overrideAccess?: boolean;
+    }): Promise<Array<{ name: string }> | { items?: Array<{ name: string }> }>;
+    create(args: {
+      data: { name: string; label: string; type: string };
+      overrideAccess?: boolean;
+    }): Promise<unknown>;
+  };
+}
+
+/**
+ * One custom user field, Job title, made as the user fields page makes one
+ * in development: its definition, then its column in the users' extension
+ * table. A fresh database gets it, so a production build of the playground
+ * has a field made before it was deployed, whose values its user forms save
+ * while the field itself can no longer be changed there.
+ */
+async function seedUserFields(nextly: UserFieldStore): Promise<void> {
+  const found = await nextly.userFields.find({ overrideAccess: true });
+  const fields = Array.isArray(found) ? found : (found.items ?? []);
+  if (!fields.some(field => field.name === "jobTitle")) {
+    try {
+      await nextly.userFields.create({
+        overrideAccess: true,
+        data: { name: "jobTitle", label: "Job title", type: "text" },
+      });
+    } catch (error) {
+      // A seed run beside this one made it first: the field is there, which
+      // is what this run wanted, and its column is made below all the same.
+      if (!isDuplicateRefusal(error)) throw error;
+    }
+  }
+  // The column, as the admin's save makes it after the definition.
+  const schema = getService("userExtSchemaService");
+  await schema.reloadMergedFields();
+  await schema.ensureUserExtSchema(getService("adapter").getDrizzle());
 }
 
 export async function seedForce(): Promise<SeedResult> {
@@ -377,6 +441,8 @@ export async function seedForce(): Promise<SeedResult> {
 
   const adminResult = await ensureSuperAdmin(nextly);
   result.usersCreated = adminResult.created;
+
+  await seedUserFields(nextly);
 
   const cats = await seedCategories(nextly, data);
   result.categoriesCreated = cats.created;
@@ -412,6 +478,13 @@ export async function seedForce(): Promise<SeedResult> {
   const demo = await seedDemoSite(nextly);
   result.demoPagesCreated = demo.created;
 
+  // The Home page, set as the homepage, so `/` shows a page built in the Page
+  // Builder. Left unset under the browser suite's fixtures, whose specs read
+  // the Homepage Single at `/`.
+  await seedHomePage(nextly as unknown as HomePageStore, {
+    setAsHome: process.env.NEXTLY_E2E_STYLE_FIXTURE !== "1",
+  });
+
   const forms = await seedForms(nextly);
   result.formsCreated = forms.formsCreated;
   result.submissionsCreated = forms.submissionsCreated;
@@ -425,7 +498,7 @@ export async function seedForce(): Promise<SeedResult> {
  */
 export async function seedIfEmpty(): Promise<SeedResult> {
   const nextly = await getNextly({ config });
-  const existing = await nextly.users.find({ limit: 1 });
+  const existing = await nextly.users.find({ overrideAccess: true, limit: 1 });
   if (existing.meta.total > 0) {
     /*
      * The content seeders are gated on an empty database because they write

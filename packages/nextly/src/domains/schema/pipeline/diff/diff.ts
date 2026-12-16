@@ -50,6 +50,7 @@ import { normalizeDefault } from "./normalize-default";
 import type {
   AddColumnOp,
   AddTableOp,
+  ChangeColumnCollationOp,
   ChangeColumnDefaultOp,
   ChangeColumnNullableOp,
   ChangeColumnTypeOp,
@@ -698,6 +699,8 @@ function columnTypeChange(
     // See ChangeColumnTypeOp.
     nullable: curC.nullable,
     ...(curC.default !== undefined ? { columnDefault: curC.default } : {}),
+    ...(curC.collation ? { collation: curC.collation } : {}),
+    ...(prevC.collation ? { fromCollation: prevC.collation } : {}),
     fromNullable: prevC.nullable,
     ...(prevC.default !== undefined
       ? { fromColumnDefault: prevC.default }
@@ -711,6 +714,79 @@ function columnTypeChange(
 function isJsonColumnType(type: string): boolean {
   const t = type.trim().toLowerCase();
   return t === "json" || t === "jsonb";
+}
+
+/**
+ * A character set's exact NO PAD binary collation, under either server's
+ * name: MySQL's `<set>_0900_bin` and MariaDB's `<set>_nopad_bin`. Both compare
+ * by the characters themselves, trailing spaces included, so they are one
+ * comparison (`<set>_bin`, which ignores trailing spaces, is another).
+ */
+const EXACT_NO_PAD_COLLATION = /^([a-z0-9]+)_(?:0900|nopad)_bin$/;
+
+/**
+ * Whether two collation names compare alike: the same name, or the exact NO
+ * PAD collation of one character set under MySQL's and MariaDB's names. So a
+ * MariaDB slug, or a migration file's snapshot written where no server said
+ * its own name, is neither moved nor reported as drift against the other.
+ */
+function compareAlike(a: string, b: string): boolean {
+  if (a === b) return true;
+  const set = EXACT_NO_PAD_COLLATION.exec(a)?.[1];
+  return set !== undefined && EXACT_NO_PAD_COLLATION.exec(b)?.[1] === set;
+}
+
+/**
+ * The collation change between two states of one column, where there is one.
+ * Only where both sides state a collation: the desired side states one only
+ * for a column that must compare exactly, and a side that states none (a
+ * snapshot written before collations were recorded, or a column the
+ * configuration says nothing about) is no claim to compare.
+ */
+/**
+ * The nullability a collation change restates a column with: nullable where
+ * either side is, so it never makes a column NOT NULL (`collationChanged`). A
+ * primary key's, which no ALTER changes, as it stands.
+ */
+function relaxedNullability(prevC: ColumnSpec, curC: ColumnSpec): boolean {
+  if (prevC.primaryKey === true || curC.primaryKey === true) {
+    return prevC.nullable;
+  }
+  return prevC.nullable || curC.nullable;
+}
+
+function collationChanged(
+  tableName: string,
+  prevC: ColumnSpec,
+  curC: ColumnSpec
+): ChangeColumnCollationOp[] {
+  if (prevC.collation === undefined || curC.collation === undefined) return [];
+  if (compareAlike(prevC.collation, curC.collation)) return [];
+  return [
+    {
+      type: "change_column_collation",
+      tableName,
+      columnName: curC.name,
+      // The column as it stands, only its collation moving: the type,
+      // nullability and default each have their own change, which must stay
+      // where the apply puts it (a NOT NULL after its rows are cleaned up).
+      // Its nullability is the one step it never tightens: where the column
+      // becomes nullable it is restated nullable here, so the MODIFY cannot
+      // make NOT NULL a column the database already holds as nullable (a
+      // development start applies the schema before the file runs). MySQL
+      // refuses a NOT NULL over a NULL value in strict mode, mid-file, and
+      // writes '' for it otherwise. A primary key keeps its own: MySQL holds
+      // every part of one NOT NULL.
+      column: {
+        ...prevC,
+        name: curC.name,
+        collation: curC.collation,
+        nullable: relaxedNullability(prevC, curC),
+      },
+      fromCollation: prevC.collation,
+      toCollation: curC.collation,
+    },
+  ];
 }
 
 function diffColumns(
@@ -729,6 +805,7 @@ function diffColumns(
   const typeChanges: ChangeColumnTypeOp[] = [];
   const nullableChanges: ChangeColumnNullableOp[] = [];
   const defaultChanges: ChangeColumnDefaultOp[] = [];
+  const collationChanges: ChangeColumnCollationOp[] = [];
 
   const allColumnNames = [
     ...new Set([...prevByName.keys(), ...curByName.keys()]),
@@ -832,12 +909,18 @@ function diffColumns(
           toDefault: curC.default,
         });
       }
+
+      collationChanges.push(...collationChanged(tableName, prevC, curC));
     }
   }
 
+  // A collation change first among a column's changes: it restates the
+  // column as it stands, so a type change after it (which carries the
+  // collation) is not undone by it.
   return [
     ...drops,
     ...adds,
+    ...collationChanges,
     ...typeChanges,
     ...nullableChanges,
     ...defaultChanges,

@@ -154,8 +154,13 @@ describe("core/list", () => {
   });
 
   it("survives a stored items value that is not an array", () => {
+    // Read as no items: nothing on a published page, an empty list where an
+    // author is looking.
     const stored = { items: "one, two" } as never;
-    expect(html(renderList(args(stored)))).toBe('<ul class="nx-n1"></ul>');
+    expect(renderList(args(stored))).toBeNull();
+    expect(html(renderList(args(stored, context({ diagnostics: true }))))).toBe(
+      '<ul class="nx-n1"></ul>'
+    );
   });
 });
 

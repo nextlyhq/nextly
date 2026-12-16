@@ -39,6 +39,7 @@
 import type { StyleValue } from "@nextlyhq/blocks-engine";
 
 import type { Scale } from "../geometry";
+import { MESSAGE_WORDS } from "../glossary/words";
 import type { SideOrientation } from "../styles/side-orientation";
 import { measurementOf } from "../styles/style-numeric";
 import type { LogicalSide } from "../styles/style-sides";
@@ -348,7 +349,7 @@ export function spacingStart(
   if (isTokenRef(stored)) {
     return {
       ok: false,
-      reason: "This side is set to a token. Change it in the Style panel.",
+      reason: MESSAGE_WORDS.sideUsesVariable,
     };
   }
   const px = pixelsOf(stored);

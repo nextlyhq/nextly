@@ -62,7 +62,7 @@ export function starterOffers(
   });
 }
 
-/** A starter as the New page dialog and the empty page list it. */
+/** A starter as the empty page and the New page read list it. */
 export function starterItem(
   starter: StarterPageDefinition,
   misfit?: StarterMisfit

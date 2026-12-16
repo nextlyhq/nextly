@@ -179,7 +179,9 @@ describe("a public route's image reads", () => {
     expect(derived?.image).toBeUndefined();
     // The control: the library was asked for the missing id, so the miss was
     // built at all, and an empty list below is not an empty list by absence.
+    // Asked for trust, as the page's own image reads are.
     expect(site.nextly.media.findByID).toHaveBeenCalledWith({
+      overrideAccess: true,
       id: MISSING,
       disableErrors: true,
     });
@@ -230,6 +232,7 @@ describe("a public route's image reads", () => {
     expect(metadata).toEqual({ title: "About" });
     // The control: the refused read was made, through the cache.
     expect(site.nextly.media.findByID).toHaveBeenCalledWith({
+      overrideAccess: true,
       id: REFUSED,
       disableErrors: true,
     });

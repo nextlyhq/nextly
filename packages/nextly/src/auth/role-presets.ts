@@ -15,6 +15,8 @@
  * @module auth/role-presets
  */
 
+import { APP_OWNER } from "../plugins/permissions/collect-permissions";
+import { parsePermissionSlug } from "../plugins/routes/permission-slug";
 import { isSystemResource } from "../schemas/_zod/rbac";
 
 /**
@@ -62,16 +64,35 @@ export interface RolePreset {
 /** Resources whose write actions hand out access, rather than use it. */
 const ESCALATION_RESOURCES = new Set(["roles", "permissions", "users"]);
 
+/**
+ * System resources only owners hold by default: no preset takes any of their
+ * permissions, and no role a config or plugin declares may bundle one
+ * (`plugins/roles/collect-roles`), so a role reaches one only when an owner
+ * gives it in the admin. The AI access setting decides how far AI agents
+ * reach into the site, which is an owner's decision rather than an
+ * administrator's, a configuration file's or a plugin's.
+ */
+const OWNER_ONLY_RESOURCES = new Set(["ai-access"]);
+
+/**
+ * Whether the permission `slug` (`manage-ai-access`) is on a resource only
+ * owners hold by default: the one list both the presets and declared roles
+ * are judged by.
+ */
+export function isOwnerOnlyPermission(slug: string): boolean {
+  return OWNER_ONLY_RESOURCES.has(parsePermissionSlug(slug).resource);
+}
+
 /** Actions that only ever read. */
 const READ_ONLY_ACTIONS = new Set(["read"]);
 
 /**
  * System resources whose read the Viewer preset does not take: the staff
- * accounts and the API keys. Reading them tells who can sign in and what each
- * key may do, which is not content, and a person given Viewer to look at a
- * site's content has no need of it.
+ * accounts, the API keys and the Activity log. Reading them tells who can
+ * sign in, what each key may do and what everyone did, which is not content,
+ * and a person given Viewer to look at a site's content has no need of it.
  */
-const VIEWER_WITHHELD_READS = new Set(["users", "api-keys"]);
+const VIEWER_WITHHELD_READS = new Set(["users", "api-keys", "activity-log"]);
 
 /**
  * The slugs of the built-in preset roles, the names a collection's
@@ -127,8 +148,10 @@ export const ROLE_PRESETS: RolePreset[] = [
     // Everything but escalation. Someone who can edit roles can give
     // themselves anything, so an admin who is not a super admin stops there.
     // Reading them is fine — it is changing them that escalates.
+    // Nor what only owners hold.
     grants: ({ action, resource }, { isWorkflow }) =>
       !isWorkflow &&
+      !OWNER_ONLY_RESOURCES.has(resource) &&
       !(ESCALATION_RESOURCES.has(resource) && !READ_ONLY_ACTIONS.has(action)),
   },
   {
@@ -156,7 +179,16 @@ export const ROLE_PRESETS: RolePreset[] = [
     grants: ({ action, resource }, { isSystem, isPlugin, isWorkflow }) => {
       if (isPlugin || isWorkflow) return false;
       if (isSystem && resource !== "media") return false;
-      return !["delete", "publish", "unpublish", "manage"].includes(action);
+      // The trash's two actions go with `delete`: an author neither brings a
+      // deleted entry back nor removes one for good.
+      return ![
+        "delete",
+        "publish",
+        "unpublish",
+        "manage",
+        "restore",
+        "empty",
+      ].includes(action);
     },
   },
   {
@@ -166,7 +198,9 @@ export const ROLE_PRESETS: RolePreset[] = [
     level: 10,
     // Every read but the staff accounts' and the API keys'.
     grants: ({ action, resource }) =>
-      READ_ONLY_ACTIONS.has(action) && !VIEWER_WITHHELD_READS.has(resource),
+      READ_ONLY_ACTIONS.has(action) &&
+      !VIEWER_WITHHELD_READS.has(resource) &&
+      !OWNER_ONLY_RESOURCES.has(resource),
   },
 ];
 
@@ -188,9 +222,26 @@ export function resolvePreset<P extends PresetPermission>(
   return permissions.filter(permission => {
     const opened = reach.presetsFor(permission);
     if (opened !== undefined && !opened.has(preset.slug)) return false;
-    return preset.grants(permission, {
+    // A plugin's permission whose `presets` name this preset is meant for it,
+    // so the preset's blanket "not a plugin's permission" gives way: an Editor
+    // or an Author takes a plugin's "Use AI" that names them. The preset's own
+    // meaning still decides the rest: an author never takes `manage`, a viewer
+    // only a read. A permission the app's config declares keeps the rule it
+    // had: its `presets` only narrow.
+    const named =
+      permission.owner !== null &&
+      permission.owner !== APP_OWNER &&
+      opened !== undefined;
+    // A plugin may spell its action in any case ("Manage"); the preset's own
+    // meaning is written in lower case, so a named permission is judged by
+    // its action lower-cased, or an Author would take a "Manage" it never
+    // takes as "manage". The stored spelling is left as it is.
+    const judged = named
+      ? { ...permission, action: permission.action.toLowerCase() }
+      : permission;
+    return preset.grants(judged, {
       isSystem: isSystemResource(permission.resource),
-      isPlugin: permission.owner !== null,
+      isPlugin: permission.owner !== null && !named,
       isWorkflow: isWorkflow(permission),
     });
   });

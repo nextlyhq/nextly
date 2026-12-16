@@ -53,6 +53,8 @@ export interface OutlineActions extends OutlineFieldActions {
   focusRow: (id: string) => void;
   select: (id: string) => void;
   addInside: (id: string) => void;
+  /** Open the picker for a new field just above the row, in its own container. */
+  addBefore: (id: string) => void;
   addAfter: (id: string) => void;
   /** Whether a step is a move the rule allows. */
   canMove: (id: string, step: MoveStep) => boolean;
@@ -76,4 +78,6 @@ export interface OutlineActions extends OutlineFieldActions {
   drop: (activeId: string, overId: string, levels: number) => void;
   /** Show a container on its own (Focus); absent where the outline offers no Focus. */
   focusContainer?: (id: string) => void;
+  /** Whether Focus on a row would show it on its own, as `focusContainer` judges it. */
+  canFocusContainer?: (id: string) => boolean;
 }

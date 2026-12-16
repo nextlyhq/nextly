@@ -15,10 +15,15 @@ import type { ButtonProps } from "../types/button";
 /** The arms `buttonVariants` is built from. Its type is read from them: {@link VariantsFn}. */
 export const BUTTON_VARIANT_MAP = {
   variant: {
+    // Hover paints the named `primary-hover` shade rather than fading the
+    // button with an opacity: a faded button shows the surface through its
+    // fill and its label alike, which drew the two together (a light brand
+    // fill with a black label read 3.96:1 hovered on a dark page). The shade
+    // is set where the label is chosen, so the label keeps 4.5:1 hovered.
     default:
-      "bg-primary text-primary-foreground border border-transparent hover:opacity-90",
+      "bg-primary text-primary-foreground border border-transparent hover:bg-primary-hover",
     primary:
-      "bg-primary text-primary-foreground border border-transparent hover:opacity-90",
+      "bg-primary text-primary-foreground border border-transparent hover:bg-primary-hover",
     // Solid fill uses the emphasis token so on-color text stays AA in dark
     // mode (the base token is the readable text color, too light here).
     // Hover darkens to a deeper shade rather than opacity-90, which would

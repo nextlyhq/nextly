@@ -37,15 +37,15 @@ import {
 
 import { COLUMNS_ROW } from "../canvas/columns-layout";
 import type { RefusalWording } from "../canvas/drag-refusal";
-import type { EditorState } from "../editor-state";
-import { lockRefusalWording } from "../lock-refusal";
-import { isLocked, lockBlockingEdit, lockedAncestorOf } from "../locking";
-import { refusalAnnouncement } from "../move-refusal";
 import type { BuilderOp, NodePatch } from "../op-vocabulary";
 import { blockLabel, insertionPropSets } from "../panels/add/inserter";
 import { layerLabel } from "../panels/layers/layers";
+import type { EditorState } from "../store/editor-state";
+import { lockRefusalWording } from "../store/lock-refusal";
+import { isLocked, lockBlockingEdit, lockedAncestorOf } from "../store/locking";
+import { refusalAnnouncement } from "../store/move-refusal";
 
-import { ACCORDION_BLOCK } from "./content/accordion-icon";
+import { offersFoldIcon } from "./content/accordion-icon";
 import {
   CONTENT_CONTROL_TYPES,
   hasContentControl,
@@ -320,7 +320,10 @@ export type LockState = "locked" | "unlocked" | "mixed";
  * prop, or several that only together are something, as an entry link is a
  * collection and an entry. Left out too: a prop that applies only to some
  * values of another (`onlyWhen`), while that one holds none of them, as a
- * list's "Start at" means nothing on a bulleted list. Also left out: a choice
+ * list's "Start at" means nothing on a bulleted list, unless a prop its
+ * `alsoWhenSet` names is set or bound, as an Icon's screen reader label is
+ * offered while it is not decorative, and always once it links somewhere,
+ * since a link is always named. Also left out: a choice
  * with fewer than two options, which offers nothing to pick, as a column's one
  * HTML tag, unless what is stored is not that option, since the choice is then
  * how it is put back.
@@ -331,34 +334,70 @@ function offered(
   values: Readonly<Record<string, unknown>>,
   declared: Readonly<Partial<Record<string, PropSchema>>>,
   options: readonly string[],
-  defaults: Readonly<Record<string, unknown>> | undefined
+  defaults: Readonly<Record<string, unknown>> | undefined,
+  bound: ReadonlySet<string>
 ): boolean {
-  if (hiddenByOnlyWithout(schema, values, declared)) return false;
-  if (!appliesToValues(schema, values, declared, defaults)) return false;
+  if (hiddenByOnlyWithout(schema, values, declared, bound)) return false;
+  if (
+    !appliesToValues(schema, values, declared, defaults) &&
+    !shownWhileSet(schema, values, declared, bound)
+  ) {
+    return false;
+  }
   if (schema.type !== "select" || options.length >= 2) return true;
   return propIsSet(undefined, value) && !options.includes(String(value));
 }
 
-/** Whether a prop's `onlyWithout` names a prop, or a set of them, that is set. */
+/**
+ * Whether a prop's `onlyWithout` names a prop, or a set of them, that is set
+ * or bound: a bound value is one the page reads as it reads a stored one,
+ * so a button whose address is bound links as one whose address is typed.
+ */
 function hiddenByOnlyWithout(
   schema: PropSchema,
   values: Readonly<Record<string, unknown>>,
-  declared: Readonly<Partial<Record<string, PropSchema>>>
+  declared: Readonly<Partial<Record<string, PropSchema>>>,
+  bound: ReadonlySet<string>
 ): boolean {
-  const without = schema.onlyWithout;
+  return namesSetProp(schema.onlyWithout, values, declared, bound);
+}
+
+/**
+ * Whether a list of props names one that is set or bound: each entry one
+ * prop, or several that only together are something (an entry link is a
+ * collection and an entry). One name alone is read as a list of one.
+ */
+function namesSetProp(
+  names: unknown,
+  values: Readonly<Record<string, unknown>>,
+  declared: Readonly<Partial<Record<string, PropSchema>>>,
+  bound: ReadonlySet<string>
+): boolean {
   const entries: readonly unknown[] =
-    typeof without === "string"
-      ? [without]
-      : Array.isArray(without)
-        ? without
-        : [];
+    typeof names === "string" ? [names] : Array.isArray(names) ? names : [];
   const setHere = (name: unknown): boolean =>
-    typeof name === "string" && propIsSet(declared[name], values[name]);
+    typeof name === "string" &&
+    (bound.has(name) || propIsSet(declared[name], values[name]));
   return entries.some(entry =>
     Array.isArray(entry)
       ? entry.length > 0 && entry.every(setHere)
       : setHere(entry)
   );
+}
+
+/**
+ * Whether a prop's `alsoWhenSet` names a prop, or a set of them, that is set
+ * or bound: offered then whatever its `onlyWhen` says. Bound counts as set,
+ * since the page reads a bound value as it reads a stored one (an Icon in a
+ * list links to each entry through a bound address).
+ */
+function shownWhileSet(
+  schema: PropSchema,
+  values: Readonly<Record<string, unknown>>,
+  declared: Readonly<Partial<Record<string, PropSchema>>>,
+  bound: ReadonlySet<string>
+): boolean {
+  return namesSetProp(schema.alsoWhenSet, values, declared, bound);
 }
 
 /**
@@ -531,6 +570,8 @@ export function inspectSelection(
     | Record<string, unknown>
     | undefined;
   const parent = locateNode(document.nodes, node.id)?.parent;
+  // The props a binding fills, which a prop's `alsoWhenSet` reads as set.
+  const bound = new Set(Object.keys(node.bindings ?? {}));
   const props = Object.entries(declared).flatMap<EditableProp>(
     ([name, schema]) => {
       if (schema === undefined) return [];
@@ -549,7 +590,8 @@ export function inspectSelection(
               node.props,
               declared,
               optionsOf(schema),
-              defaults
+              defaults,
+              bound
             ) && appliesUnderParent(schema, parent),
           readOnly: designLock !== undefined && !content.has(name),
         },
@@ -672,15 +714,21 @@ export function inspectorTabsOf(
 const BUILDER_CONTENT_SECTIONS: Readonly<Record<string, readonly string[]>> = {
   [COLUMNS_ROW]: ["Columns"],
   [GALLERY_BLOCK]: ["Pictures", "Layout"],
-  // Which icon the questions show, a style value chosen as content.
-  [ACCORDION_BLOCK]: ["Icon"],
 };
+
+/**
+ * The Icon section of a block whose supports offer the fold icon (an
+ * Accordion, a Table of contents): which icon its folding titles show, a
+ * style value chosen as content.
+ */
+const FOLD_ICON_SECTIONS: readonly string[] = ["Icon"];
 
 /** The Content sections the builder draws for a block, none for most. */
 export function builderContentSectionsOf(blockName: string): readonly string[] {
-  return Object.hasOwn(BUILDER_CONTENT_SECTIONS, blockName)
-    ? (BUILDER_CONTENT_SECTIONS[blockName] ?? [])
-    : [];
+  if (Object.hasOwn(BUILDER_CONTENT_SECTIONS, blockName)) {
+    return BUILDER_CONTENT_SECTIONS[blockName] ?? [];
+  }
+  return offersFoldIcon(blockName) ? FOLD_ICON_SECTIONS : [];
 }
 
 /** What a Style section is called, by its key, as the Style tab names it. */

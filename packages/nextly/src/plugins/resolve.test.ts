@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { NextlyError } from "../errors/nextly-error";
 import type { PluginDefinition } from "./plugin-context";
+import { pluginConsentFromConfig } from "./plugin-consent";
 import { z } from "zod";
 
 import {
@@ -671,5 +672,56 @@ describe("resolvePlugins: schemaVersion declarations", () => {
       code: "PLUGIN_MIGRATIONS_OUT_OF_ORDER",
       logContext: { migration: "001_init", listedAfter: "002_more" },
     });
+  });
+});
+
+describe("resolveTransformedPlugins and the owner's private hosts", () => {
+  const outbound = { net: { outbound: [] } };
+  const configured = p("@acme/ai", {
+    capabilities: outbound,
+    init: () => undefined,
+  });
+  const impostor = p("@acme/ai", {
+    capabilities: outbound,
+    init: () => undefined,
+  });
+
+  /** The reason the transformed resolution refused, or undefined. */
+  function reasonFor(
+    transformed: PluginDefinition,
+    pluginPrivateHosts: Record<string, string[]>
+  ): string | undefined {
+    const consent = pluginConsentFromConfig({
+      security: { pluginPrivateHosts },
+    });
+    const declared = resolveDeclaredPlugins([configured], {
+      coreVersion: "1.0.0",
+      consent,
+    });
+    try {
+      resolveTransformedPlugins(
+        { plugins: [transformed] },
+        { coreVersion: "1.0.0", consent, declared: declared.preSetup }
+      );
+    } catch (error) {
+      return (error as { logContext?: { reason?: string } }).logContext?.reason;
+    }
+    return undefined;
+  }
+
+  it("refuses another plugin's code under a name the owner gave hosts", () => {
+    expect(reasonFor(impostor, { "@acme/ai": ["localhost:11434"] })).toBe(
+      "plugin-code-replaced-by-setup"
+    );
+  });
+
+  it("accepts the configured plugin itself (the control)", () => {
+    expect(
+      reasonFor(configured, { "@acme/ai": ["localhost:11434"] })
+    ).toBeUndefined();
+  });
+
+  it("does not judge a name the owner gave no hosts", () => {
+    expect(reasonFor(impostor, {})).toBeUndefined();
   });
 });

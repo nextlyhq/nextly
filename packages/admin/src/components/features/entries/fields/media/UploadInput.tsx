@@ -245,6 +245,8 @@ function normalizeItem(item: unknown): UploadedFile | null {
         filename,
         url,
         thumbnailUrl,
+        // Only an item from the admin's media answers carries it.
+        thumbnail320Url: getString(obj.thumbnail320Url),
         mimeType,
         filesize:
           getNumber(obj.filesize) ||
@@ -288,6 +290,8 @@ function mediaToUploadedFile(media: Media): UploadedFile {
     filename: media.filename,
     url: media.url,
     thumbnailUrl: media.thumbnailUrl ?? undefined,
+    // The tile draws it, as the library's tiles do.
+    thumbnail320Url: media.thumbnail320Url ?? undefined,
     mimeType: media.mimeType,
     filesize: media.size,
     width: media.width ?? undefined,
@@ -499,6 +503,7 @@ export function UploadInput<TFieldValues extends FieldValues = FieldValues>({
       size: file.filesize || 0,
       url: file.url || "",
       thumbnailUrl: file.thumbnailUrl,
+      thumbnail320Url: file.thumbnail320Url,
       width: file.width,
       height: file.height,
       altText: file.altText,

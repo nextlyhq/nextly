@@ -8,6 +8,7 @@
  *
  * @module components/features/releases/__tests__/ReleaseCalendar.test
  */
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -39,7 +40,13 @@ vi.mock("@admin/hooks/queries/useReleases", async importOriginal => ({
 }));
 
 import { readerZone } from "../release-timezone";
-import { ReleaseCalendar } from "../ReleaseCalendar";
+import { useReleaseZoneChoice } from "../release-calendar-zones";
+import { ReleaseCalendar, type ReleaseCalendarProps } from "../ReleaseCalendar";
+
+/** The calendar as the page holds it: with the page's one zone choice. */
+function Calendar(props: Omit<ReleaseCalendarProps, "zoneChoice">) {
+  return <ReleaseCalendar {...props} zoneChoice={useReleaseZoneChoice()} />;
+}
 
 /**
  * The clock this suite runs on: midday UTC on Wednesday 21 October 2026, the
@@ -111,7 +118,7 @@ function dayButton(date: string): HTMLElement {
 
 describe("the calendar screen", () => {
   it("asks the server's calendar for the grid's six weeks, in the reader's zone", () => {
-    render(<ReleaseCalendar />);
+    render(<Calendar />);
     // October 2026 opens on a Thursday, so its grid starts Monday 28
     // September and ends 42 days later, on Sunday 8 November.
     expect(calendarMock).toHaveBeenCalledWith({
@@ -121,17 +128,48 @@ describe("the calendar screen", () => {
     });
   });
 
+  it("is drawn in the zone the page hands it, and hands a change back rather than keeping its own", async () => {
+    const onChange = vi.fn();
+    render(
+      <ReleaseCalendar
+        zoneChoice={{ zone: "Europe/Berlin", reader: "UTC", onChange }}
+      />
+    );
+    expect(calendarMock).toHaveBeenCalledWith(
+      expect.objectContaining({ timezone: "Europe/Berlin" })
+    );
+    const trigger = screen.getByRole("button", { name: /^Times in/ });
+    expect(trigger).toHaveAccessibleName(/^Times in Europe\/Berlin/);
+    expect(
+      screen.getByText(/Days and times are in Europe\/Berlin\./)
+    ).toBeTruthy();
+
+    await userEvent.click(trigger);
+    await userEvent.type(
+      await screen.findByPlaceholderText("Search time zones"),
+      "Karachi"
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: /Asia\/Karachi/ })
+    );
+    expect(onChange).toHaveBeenCalledWith("Asia/Karachi");
+    // The page decides: until it hands the new zone back, the grid stays.
+    expect(
+      screen.getByRole("button", { name: /^Times in/ })
+    ).toHaveAccessibleName(/^Times in Europe\/Berlin/);
+  });
+
   it("marks today, says so out loud, and offers Today on the current month", () => {
-    render(<ReleaseCalendar />);
+    render(<Calendar />);
     const marked = document.querySelectorAll('[aria-current="date"]');
     expect(marked).toHaveLength(1);
     expect(marked[0]?.getAttribute("data-day")).toBe("2026-10-21");
-    expect(marked[0]?.getAttribute("aria-label")).toMatch(/, today, /);
+    expect(screen.getByRole("button", { name: /, today, / })).toBe(marked[0]);
     expect(screen.getByRole("button", { name: "Today" })).toBeTruthy();
   });
 
   it("draws a busy day's chips with time, title and state, and '+N more' from the day's total", async () => {
-    render(<ReleaseCalendar />);
+    render(<Calendar />);
     const cell = dayButton("2026-10-23").closest("td") as HTMLElement;
     const chips = within(cell).getAllByRole("link");
     // Two chips and "+5 more": the day holds seven, whatever was sent.
@@ -144,13 +182,19 @@ describe("the calendar screen", () => {
     expect(
       within(cell).getByRole("button", { name: /^\+5 more/ })
     ).toBeTruthy();
-    expect(dayButton("2026-10-23").getAttribute("aria-label")).toMatch(
-      /7 releases, 1 stopped$/
-    );
+    // Named by what it draws, the day of the month and the count among the
+    // rest of the date, never by a label set apart from them: a person who
+    // says the words they see to use a button must reach it.
+    expect(dayButton("2026-10-23").hasAttribute("aria-label")).toBe(false);
+    expect(
+      screen.getByRole("button", {
+        name: "Friday, October 23, 2026, 7 releases, 1 stopped",
+      })
+    ).toBe(dayButton("2026-10-23"));
   });
 
   it("moves by arrow key, and pages by Page Down", () => {
-    render(<ReleaseCalendar />);
+    render(<Calendar />);
     const start = dayButton("2026-10-21");
     expect(start.tabIndex).toBe(0);
     start.focus();
@@ -167,7 +211,7 @@ describe("the calendar screen", () => {
   });
 
   it("opens a day's full list from the list filtered to that day, in the calendar's zone", () => {
-    render(<ReleaseCalendar />);
+    render(<Calendar />);
     fireEvent.click(dayButton("2026-10-23"));
     const sheet = screen.getByRole("dialog");
     expect(within(sheet).getByText(/Friday, October 23, 2026/)).toBeTruthy();
@@ -200,7 +244,7 @@ describe("the calendar screen", () => {
     calendarMock.mockReturnValue(
       calendarAnswer([{ ...BUSY, total: 3, releases: [release("c")] }])
     );
-    render(<ReleaseCalendar />);
+    render(<Calendar />);
     const cell = dayButton("2026-10-23").closest("td") as HTMLElement;
     await waitFor(() =>
       expect(within(cell).getByRole("link").textContent).toContain("Overdue")
@@ -221,7 +265,7 @@ describe("the calendar screen", () => {
         ? new Promise(() => undefined)
         : Promise.resolve({ items: [], meta: { total: 0, hasNext: false } })
     );
-    render(<ReleaseCalendar />);
+    render(<Calendar />);
     const cell = dayButton("2026-10-23").closest("td") as HTMLElement;
     await waitFor(() => expect(fetchReleasesMock).toHaveBeenCalled());
     const chips = within(cell).getAllByRole("link");
@@ -238,7 +282,7 @@ describe("the calendar screen", () => {
         ? Promise.reject(new Error("refused"))
         : Promise.resolve({ items: [], meta: { total: 0, hasNext: false } })
     );
-    render(<ReleaseCalendar />);
+    render(<Calendar />);
     expect(
       await screen.findByText("Overdue releases could not be checked")
     ).toBeTruthy();
@@ -279,7 +323,7 @@ describe("the calendar screen", () => {
         },
       ])
     );
-    render(<ReleaseCalendar />);
+    render(<Calendar />);
     const cell = dayButton("2026-10-23").closest("td") as HTMLElement;
     expect(
       within(cell)
@@ -292,7 +336,7 @@ describe("the calendar screen", () => {
   });
 
   it("says where drafts are, since a draft has no day to be drawn on", () => {
-    render(<ReleaseCalendar />);
+    render(<Calendar />);
     // The grid is described by the note, so a screen reader hears it too.
     const grid = screen.getByRole("grid");
     const note = document.getElementById(
@@ -309,7 +353,7 @@ describe("the calendar screen", () => {
       isError: true,
       refetch: vi.fn(),
     });
-    render(<ReleaseCalendar />);
+    render(<Calendar />);
     expect(
       screen.getByText("This month's releases could not be loaded")
     ).toBeTruthy();
@@ -317,5 +361,68 @@ describe("the calendar screen", () => {
     // was never read.
     expect(screen.queryByRole("grid")).toBeNull();
     expect(document.querySelectorAll("[data-day]")).toHaveLength(0);
+  });
+});
+
+describe("single-document releases on the calendar", () => {
+  /** A day holding one single-document release and one ordinary one. */
+  const MIXED: ReleaseCalendarDay = {
+    date: "2026-10-23",
+    total: 2,
+    counts: { draft: 0, scheduled: 2, published: 0, cancelled: 0, blocked: 0 },
+    releases: [
+      release("hours", { title: "Opening hours", kind: "single" }),
+      release("autumn", { title: "Autumn launch" }),
+    ],
+  };
+
+  it("marks a single-document release's chip as the list marks its row, and no other", () => {
+    calendarMock.mockReturnValue(calendarAnswer([MIXED]));
+    render(<Calendar />);
+    const cell = dayButton("2026-10-23").closest("td") as HTMLElement;
+
+    // The mark's words are in the chip's name, so they are heard as well as
+    // seen, as they are on the list's row.
+    const single = within(cell).getByRole("link", {
+      name: /^Opening hours Single document\b/,
+    });
+    expect(
+      // The mark is the parent of its words' own span.
+      within(single)
+        .getByText("Single document")
+        .parentElement?.querySelector("svg")
+    ).toHaveAttribute("aria-hidden", "true");
+    const ordinary = within(cell).getByRole("link", { name: /Autumn launch/ });
+    expect(within(ordinary).queryByText("Single document")).toBeNull();
+  });
+
+  it("asks for ordinary releases only while single documents are hidden, the day's full list too", () => {
+    render(<Calendar kind="release" />);
+    // The server leaves them out of each day's chips, its count and its
+    // "+N more" together, so all three agree with what is shown.
+    expect(calendarMock).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "release" })
+    );
+    fireEvent.click(dayButton("2026-10-23"));
+    expect(dayListMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        day: { date: "2026-10-23", timezone: readerZone() },
+        kind: "release",
+      })
+    );
+  });
+
+  it("asks for every release while nothing is hidden", () => {
+    render(<Calendar />);
+    fireEvent.click(dayButton("2026-10-23"));
+    // Both were asked, so "none narrowed" is about real reads, not none.
+    expect(calendarMock).toHaveBeenCalled();
+    expect(dayListMock).toHaveBeenCalled();
+    expect(
+      calendarMock.mock.calls.every(([params]) => !("kind" in params))
+    ).toBe(true);
+    expect(
+      dayListMock.mock.calls.every(([params]) => !("kind" in params))
+    ).toBe(true);
   });
 });

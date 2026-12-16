@@ -133,4 +133,32 @@ describe("the answers judged", () => {
       ),
     ]).toEqual([["a", ["1"]]]);
   });
+
+  it("keep a described Other choice's box, under the name its field declares", () => {
+    const colour = field("radio", {
+      name: "colour",
+      options: [{ value: "red", label: "Red" }],
+      other: {
+        label: "Other",
+        value: "__other",
+        textName: "colour:other",
+      },
+    });
+    expect([
+      ...describedAnswers(
+        [colour, field("text", { name: "a" })],
+        new Map([
+          ["colour", ["__other"]],
+          ["colour:other", ["Green"]],
+          // Only a declared box is kept: a field without Other declares
+          // none, and no other name rides along.
+          ["a:other", ["x"]],
+          ["b", ["2"]],
+        ])
+      ),
+    ]).toEqual([
+      ["colour", ["__other"]],
+      ["colour:other", ["Green"]],
+    ]);
+  });
 });

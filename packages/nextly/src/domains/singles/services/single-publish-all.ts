@@ -100,6 +100,7 @@ import {
   fieldGroupWriteAccessOf,
   type FieldGroupWriteAccess,
 } from "../../field-groups/services/field-group-mutation-service";
+import { COMPANION_UPDATED_AT_COLUMN } from "../../i18n/companion-columns";
 import { readCompanionLocaleStatusAll } from "../../i18n/companion-join";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import {
@@ -122,6 +123,7 @@ import {
   publishesPerLanguage,
   storesPerLanguage,
 } from "../../i18n/per-language-storage";
+import { settleLanguagesPutLive } from "../../i18n/provenance/record-provenance";
 import {
   buildCompanionSchema,
   type CompanionSchema,
@@ -133,6 +135,7 @@ import {
   companionFoundMissing,
   companionNotReadyMessage,
   isCompanionReady,
+  resolveCompanionColumn,
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapesOf } from "../../i18n/runtime/component-shapes";
 import {
@@ -251,6 +254,7 @@ import {
 import {
   dropRemovedRowsText,
   recordSingleProvenance,
+  recordSingleUnrecordedBehind,
   type SingleProvenanceDeps,
 } from "./single-provenance";
 import {
@@ -1910,6 +1914,15 @@ export class SinglePublishAllService extends BaseService {
     const companionReady =
       !!companion &&
       (await isCompanionReady(this.adapter, companion.companionTableName));
+    // The stamp column's verdict beside the table's own, for the recovery a
+    // publish of a held draft makes before it moves the language's stamp.
+    if (companionReady) {
+      await resolveCompanionColumn(
+        this.adapter,
+        companion.companionTableName,
+        COMPANION_UPDATED_AT_COLUMN
+      );
+    }
     const companionPublishable =
       !!companion && companion.hasStatus && companionReady;
     // A localized Single whose translations table isn't there has nowhere to
@@ -2597,6 +2610,11 @@ export class SinglePublishAllService extends BaseService {
       );
     }
 
+    // Each language put live may leave others behind, even where no text
+    // moved with it (a Single published only now): its translators hear of it
+    // once this commits, as a save that writes text does.
+    await this.settleWhatWentLive(plan, lockedStatus, priorCompanionStatuses);
+
     // The row as this publish left it, read back on the lock it holds: the
     // promotion wrote the pending changes' shared values to it, so the locked
     // row with the status laid over it would still carry the old ones, in the
@@ -2614,6 +2632,30 @@ export class SinglePublishAllService extends BaseService {
       ...(firstPublishedAt ? { first_published_at: firstPublishedAt } : {}),
     };
     return { publishedRow, mainRowTransitioned };
+  }
+
+  /**
+   * Settle the translation items of each language this publish puts live, once
+   * it commits: a language put live may leave others made from it behind.
+   */
+  private async settleWhatWentLive(
+    plan: PublishPlan,
+    priorMainStatus: string | null,
+    priorStatuses: ReadonlyMap<string, string | null>
+  ): Promise<void> {
+    await settleLanguagesPutLive({
+      document: {
+        scopeKind: "single",
+        scopeSlug: plan.slug,
+        entryId: String(plan.existingDoc.id),
+      },
+      changedBy: plan.actor,
+      publishes: true,
+      ownsStatus: plan.companionPublishable ? "language" : "document",
+      priorMainStatus,
+      priorStatuses,
+      only: plan.parts === undefined ? undefined : [...plan.parts.locales],
+    });
   }
 
   /**
@@ -2897,6 +2939,15 @@ export class SinglePublishAllService extends BaseService {
         draft.locale &&
         Object.keys(companionValues).length > 0
       ) {
+        await recordSingleUnrecordedBehind(this.provenanceDeps(), tx, {
+          slug: singleMeta.slug,
+          entryId: existingDoc.id,
+          locale: draft.locale,
+          values: companionValues,
+          localizedFields: companion.localizedFields,
+          languagesTable: companion.companionTableName,
+          companionTable: companion.table,
+        });
         await writeCompanionValues({
           tx,
           dialect: this.adapter.dialect,

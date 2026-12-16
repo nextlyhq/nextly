@@ -910,11 +910,106 @@ describe("readLayoutChoices", () => {
   });
 });
 
+describe("the parts a page and the site choose on their own", () => {
+  /**
+   * The store above, with a site that chooses its footer and components
+   * whose rows carry a title and a status, as a read of every state returns.
+   */
+  function withParts(rows: Record<string, { title: string; status: string }>) {
+    const { nextly, calls } = fake({
+      ...store,
+      components: {
+        ...store.components,
+        promo: component([]),
+        foot: component([]),
+      },
+    });
+    const find = nextly.find as unknown as (
+      args: Record<string, unknown>
+    ) => Promise<{ items: Record<string, unknown>[] }>;
+    const plain = find.bind(nextly);
+    (nextly as unknown as Record<string, unknown>).find = vi.fn(
+      async (args: Record<string, unknown>) => {
+        if (args.collection !== "components" || args.status !== "all") {
+          return plain(args);
+        }
+        calls.push(args);
+        const ids =
+          (args.where as { id?: { in?: string[] } } | undefined)?.id?.in ?? [];
+        return {
+          items: ids.flatMap(id =>
+            rows[id] === undefined ? [] : [{ id, ...rows[id] }]
+          ),
+        };
+      }
+    );
+    (nextly as unknown as Record<string, unknown>).findSingle = vi.fn(
+      async () => ({ defaultLayout: "main", defaultFooter: "foot" })
+    );
+    return { nextly, calls };
+  }
+
+  it("answers each part's component: its title, whether it is published, and its published definition", async () => {
+    const { nextly } = withParts({
+      promo: { title: "Promo", status: "published" },
+      foot: { title: "Site footer", status: "published" },
+    });
+    const { meta } = await readLayoutChoices(
+      context(),
+      nextly,
+      asked(null, DEFAULT_COMPONENT_STORE, { parts: { header: "promo" } })
+    );
+    expect(meta.partComponents).toEqual({
+      promo: { title: "Promo", published: true },
+      foot: { title: "Site footer", published: true },
+    });
+    expect(meta.siteParts).toEqual({
+      defaultHeader: null,
+      noDefaultHeader: false,
+      defaultFooter: "foot",
+      noDefaultFooter: false,
+    });
+    expect(Object.keys(meta.regionDefinitions)).toEqual(
+      expect.arrayContaining(["promo", "foot", "header"])
+    );
+  });
+
+  it("draws no definition for a chosen part that isn't published, and hides a site default the author can't read", async () => {
+    const { nextly } = withParts({
+      promo: { title: "Promo", status: "draft" },
+    });
+    const { meta } = await readLayoutChoices(
+      context(),
+      nextly,
+      asked(null, DEFAULT_COMPONENT_STORE, { parts: { header: "promo" } })
+    );
+    expect(meta.partComponents).toEqual({
+      promo: { title: "Promo", published: false },
+    });
+    expect(meta.regionDefinitions.promo).toBeUndefined();
+    expect(meta.siteParts?.defaultFooter).toBeNull();
+    expect(meta.sitePartsUnreadable).toEqual({ footer: true });
+  });
+
+  it("reads nothing more for a page and a site that choose no part on their own", async () => {
+    const { nextly, calls } = fake(store);
+    await readLayoutChoices(context(), nextly, asked());
+    expect(
+      calls.filter(
+        call =>
+          call.collection === "components" &&
+          call.status === "all" &&
+          "where" in call
+      )
+    ).toEqual([]);
+  });
+});
+
 describe("parseChoicesQuery", () => {
   it("reads the selected Layout, the language and the search, or none", () => {
     expect(
       parseChoicesQuery(
-        "http://x/layouts/choices?selected=abc&locale=de&q=Land"
+        "http://x/layouts/choices?selected=abc&locale=de&q=Land&header=promo"
       )
     ).toEqual({
       selected: "abc",
@@ -922,6 +1017,7 @@ describe("parseChoicesQuery", () => {
       search: "Land",
       pictures: false,
       drafts: false,
+      parts: { header: "promo" },
     });
     expect(parseChoicesQuery("http://x/layouts/choices")).toEqual({
       selected: null,
@@ -929,6 +1025,7 @@ describe("parseChoicesQuery", () => {
       search: undefined,
       pictures: false,
       drafts: false,
+      parts: {},
     });
     expect(
       parseChoicesQuery("http://x/layouts/choices?pictures=1").pictures

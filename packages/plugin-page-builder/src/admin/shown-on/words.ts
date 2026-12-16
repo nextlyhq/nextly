@@ -33,7 +33,7 @@ export const SHOWN_ON_WORDS = {
   anotherLanguage: "in another language",
   /** The full list's description, and a read that failed. */
   allDescription:
-    "Every builder page, header & footer set and component that shows this Single's values.",
+    "Every builder page, header & footer and component that shows this Single's values.",
   loadFailed: "Couldn't check where this Single is shown.",
   retry: "Try again",
 } as const;

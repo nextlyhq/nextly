@@ -162,11 +162,40 @@ function decodeSegment(segment) {
 }
 
 /**
+ * The plain maps a source map is made of, each with the line and column of the
+ * generated code its mappings start at. A plain map is one map, starting at the
+ * top. An index map is its `sections`, each a plain map at an offset: the form
+ * Turbopack writes since Next.js 16.5, a section per module, as it minifies
+ * each module before it builds the chunk. The format does not let a section
+ * be an index map itself, so one that is cannot be read, and throws.
+ */
+export function mapSections(map) {
+  if (!Array.isArray(map.sections)) return [{ line: 0, column: 0, map }];
+  return map.sections.map(({ offset, map: section }) => {
+    if (Array.isArray(section.sections)) {
+      throw new Error("a source map section is an index map itself");
+    }
+    return { line: offset.line, column: offset.column, map: section };
+  });
+}
+
+/** Every source a map names, in order, once each: a plain map's, or its sections'. */
+export function mapSources(map) {
+  return [
+    ...new Set(mapSections(map).flatMap(section => section.map.sources ?? [])),
+  ];
+}
+
+/**
  * Where in the generated code each mapped segment starts, with the source it
- * maps to: `{ at, source }`, `at` an offset into the code as a string.
+ * maps to: `{ at, source }`, `at` an offset into the code as a string and
+ * `source` the name the map gives it.
  *
- * Columns count UTF-16 code units, as JavaScript strings do and as the parser
- * reports node offsets, so a segment and a node compare directly.
+ * A section's mappings count from its offset: its first line from the offset's
+ * column, every later line from the start of that line, as the source map
+ * format places them. Columns count UTF-16 code units, as JavaScript strings
+ * do and as the parser reports node offsets, so a segment and a node compare
+ * directly.
  */
 export function mappedSegments(code, map) {
   const lineStarts = [0];
@@ -174,18 +203,24 @@ export function mappedSegments(code, map) {
     if (code.charCodeAt(at) === 10) lineStarts.push(at + 1);
   }
   const segments = [];
-  let source = 0;
-  map.mappings.split(";").forEach((line, index) => {
-    let column = 0;
-    for (const segment of line.split(",")) {
-      if (!segment) continue;
-      const fields = decodeSegment(segment);
-      column += fields[0];
-      if (fields.length < 4) continue;
-      source += fields[1];
-      segments.push({ at: lineStarts[index] + column, source });
-    }
-  });
+  for (const section of mapSections(map)) {
+    // Each section is a map of its own, so its source index starts again.
+    let source = 0;
+    section.map.mappings.split(";").forEach((line, index) => {
+      let column = index === 0 ? section.column : 0;
+      for (const segment of line.split(",")) {
+        if (!segment) continue;
+        const fields = decodeSegment(segment);
+        column += fields[0];
+        if (fields.length < 4) continue;
+        source += fields[1];
+        segments.push({
+          at: lineStarts[section.line + index] + column,
+          source: section.map.sources[source],
+        });
+      }
+    });
+  }
   return segments;
 }
 
@@ -224,10 +259,44 @@ function pushedArray(program, code) {
 
 function flatten(elements, into = []) {
   for (const element of elements) {
-    if (element?.type === "ArrayExpression") flatten(element.elements, into);
+    const list =
+      element?.type === "ArrayExpression" ? element : strictModuleList(element);
+    if (list) flatten(list.elements, into);
     else into.push(element);
   }
   return into;
+}
+
+/**
+ * The list of ids and factories a strict-mode wrapper returns, or null for any
+ * other node.
+ *
+ * Since Next.js 16.5 Turbopack writes the modules of strict code as a call of
+ * a function holding only the `"use strict"` directive and the return of their
+ * list, `(() => { "use strict"; return [id, factory, …]; })()`, where it wrote
+ * the list's elements before, so the directive covers those factories alone.
+ * Anything more in the function is not this form and stays an element, which
+ * `readChunk` refuses.
+ */
+function strictModuleList(node) {
+  if (node?.type !== "CallExpression" || node.arguments.length > 0) return null;
+  const statements = blockOf(node.callee).filter(
+    statement => !statement.directive
+  );
+  const [only] = statements;
+  const returned =
+    statements.length === 1 && only.type === "ReturnStatement"
+      ? only.argument
+      : null;
+  return returned?.type === "ArrayExpression" ? returned : null;
+}
+
+/** The statements of a function written with a block body, or none for anything else. */
+function blockOf(node) {
+  let callee = node;
+  while (callee.type === "ParenthesizedExpression") callee = callee.expression;
+  const block = FUNCTIONS.has(callee.type) ? callee.body : null;
+  return block?.type === "BlockStatement" ? block.body : [];
 }
 
 /**
@@ -289,7 +358,7 @@ function numberValue(node) {
  * bundler wrote (a factory's head, its import bindings), and read as code it
  * would place that module in a factory that holds none of it.
  */
-function sourcesWithin(node, segments, map) {
+function sourcesWithin(node, segments) {
   const counts = new Map();
   for (const { at, source } of segments) {
     if (at >= node.start && at < node.end) {
@@ -299,7 +368,7 @@ function sourcesWithin(node, segments, map) {
   return new Set(
     [...counts]
       .filter(([, count]) => count > 1)
-      .map(([source]) => projectPath(map.sources[source]))
+      .map(([source]) => projectPath(source))
   );
 }
 
@@ -311,12 +380,12 @@ function sourcesWithin(node, segments, map) {
  * exports with `e.s([name, …], <id>)`, and that call's code maps to the
  * module it exports from, so it names which id a module of the package became.
  */
-function exportedModules(factory, segments, map) {
+function exportedModules(factory, segments) {
   const modules = [];
   walk(factory, node => {
     const id = exportsId(node);
     if (id !== null) {
-      modules.push({ id, sources: sourcesWithin(node, segments, map) });
+      modules.push({ id, sources: sourcesWithin(node, segments) });
     }
   });
   return modules;
@@ -369,8 +438,8 @@ export function readChunk(name, code, map) {
       ids,
       // The factory's code as written, for what a first load spends on it.
       bytes: element.end - element.start,
-      sources: sourcesWithin(element, segments, map),
-      modules: exportedModules(element, segments, map),
+      sources: sourcesWithin(element, segments),
+      modules: exportedModules(element, segments),
       loader: loaderOf(element),
     });
     ids = [];
@@ -472,6 +541,8 @@ export function lexicalPackages(manifestDir = PACKAGE_ROOT) {
 export function developmentTexts(builds) {
   const texts = new Map();
   for (const { from, development } of builds) {
+    // Named `.mjs` for the parser only: each is an ES module whatever its
+    // own extension, and the name decides how it is parsed.
     walk(parseSource(development, `${from}.dev.mjs`).program, node => {
       const candidates =
         node.type === "TemplateLiteral"
@@ -495,23 +566,53 @@ export function developmentTexts(builds) {
 }
 
 /**
+ * Each pair of builds an `exports` map offers under the `development` and
+ * `production` conditions, as the paths it names, once per pair.
+ *
+ * Read from the map rather than from file names because the map is what a
+ * bundler resolves, so these are the two builds a build actually chooses
+ * between. File names are not a contract: Lexical published `*.dev.mjs` and
+ * `*.prod.mjs` until 0.51 made its packages ESM-only as `*.dev.js` and
+ * `*.prod.js`, and a check matching the old names then found no development
+ * build at all.
+ */
+export function conditionPairs(exportsField) {
+  const pairs = new Map();
+  const visit = value => {
+    if (value === null || typeof value !== "object") return;
+    const { development, production } = value;
+    if (typeof development === "string" && typeof production === "string") {
+      // Keyed by the development build: one subpath and its `.js` alias name
+      // the same pair, which is read once.
+      pairs.set(development, { development, production });
+    }
+    for (const nested of Object.values(value)) visit(nested);
+  };
+  visit(exportsField);
+  return [...pairs.values()];
+}
+
+/**
  * The development-only texts of every Lexical module the package's build
- * bundles: each `*.dev.mjs` beside its `*.prod.mjs` in each package's `dist`.
+ * bundles: each module's development build beside its production build, as
+ * each package's `exports` map pairs them ({@link conditionPairs}).
  */
 export function lexicalDevelopmentTexts(manifestDir = PACKAGE_ROOT) {
   const builds = [];
   for (const [from, dir] of lexicalPackages(manifestDir)) {
-    const dist = join(dir, "dist");
-    if (!existsSync(dist)) continue;
-    for (const file of readdirSync(dist).filter(name =>
-      name.endsWith(".dev.mjs")
+    const manifest = JSON.parse(
+      readFileSync(join(dir, "package.json"), "utf8")
+    );
+    for (const { development, production } of conditionPairs(
+      manifest.exports
     )) {
-      const production = join(dist, file.replace(/\.dev\.mjs$/, ".prod.mjs"));
-      if (!existsSync(production)) continue;
+      const developmentFile = join(dir, development);
+      const productionFile = join(dir, production);
+      if (!existsSync(developmentFile) || !existsSync(productionFile)) continue;
       builds.push({
         from,
-        development: readFileSync(join(dist, file), "utf8"),
-        production: readFileSync(production, "utf8"),
+        development: readFileSync(developmentFile, "utf8"),
+        production: readFileSync(productionFile, "utf8"),
       });
     }
   }

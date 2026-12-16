@@ -6,10 +6,10 @@
  *
  * @module components/features/settings/EmailTemplateForm/written/RunEditor
  */
-import { LexicalComposer } from "@lexical/react/LexicalComposer";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
+import { LexicalExtensionComposer } from "@lexical/react/LexicalExtensionComposer";
 import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
 import { OnChangePlugin } from "@lexical/react/LexicalOnChangePlugin";
 import { PlainTextPlugin } from "@lexical/react/LexicalPlainTextPlugin";
@@ -21,6 +21,7 @@ import {
   $setSelection,
   CLEAR_HISTORY_COMMAND,
   COMMAND_PRIORITY_LOW,
+  defineExtension,
   FOCUS_COMMAND,
   FORMAT_TEXT_COMMAND,
   type LexicalEditor,
@@ -208,16 +209,21 @@ export function RunEditor({
   readOnly = false,
   onFocusEditor,
 }: RunEditorProps): JSX.Element {
-  const initialConfig = {
-    namespace: "written-run",
-    nodes: [...RUN_NODES],
-    editable: !readOnly,
-    editorState: () => $setRuns(value),
-    theme: { text: { bold: "font-semibold", italic: "italic" } },
-    onError: (error: Error) => {
-      throw error;
-    },
-  };
+  // The editor's root extension, built once: the composer recreates the
+  // editor whenever this object changes, and the runs and editability as of
+  // mount are what it starts from, as `LexicalComposer` read its config once.
+  // SyncPlugin and EditablePlugin follow later values. No `onError`: the
+  // extension default rethrows, which is what this editor always did.
+  const [extension] = useState(() =>
+    defineExtension({
+      name: "@nextlyhq/admin/RunEditor",
+      namespace: "written-run",
+      nodes: [...RUN_NODES],
+      editable: !readOnly,
+      $initialEditorState: () => $setRuns(value),
+      theme: { text: { bold: "font-semibold", italic: "italic" } },
+    })
+  );
   const editable = (
     <ContentEditable
       aria-label={label}
@@ -235,7 +241,8 @@ export function RunEditor({
   ) : null;
   const TextPlugin = rich ? RichTextPlugin : PlainTextPlugin;
   return (
-    <LexicalComposer initialConfig={initialConfig}>
+    // `contentEditable={null}`: the surface is the one the text plugin renders.
+    <LexicalExtensionComposer extension={extension} contentEditable={null}>
       <div className="rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring">
         {rich && !readOnly ? <MarksToolbar label={label} /> : null}
         <div className="relative">
@@ -257,6 +264,6 @@ export function RunEditor({
           if (!sameRuns(runs, value)) onChange(runs);
         }}
       />
-    </LexicalComposer>
+    </LexicalExtensionComposer>
   );
 }

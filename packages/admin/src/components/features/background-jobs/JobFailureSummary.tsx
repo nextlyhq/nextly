@@ -80,6 +80,16 @@ export function jobsNeedingAttention(
   });
 }
 
+/**
+ * Where to retry or cancel the failures from: on the jobs screen itself the
+ * rows are right below, each with its own Retry and Cancel; elsewhere the
+ * notice's link leads there, and this says nothing.
+ */
+function fromItsRow(linkToMonitor: boolean, count: number): string | null {
+  if (linkToMonitor) return null;
+  return ` Retry or cancel ${count === 1 ? "it" : "each"} from its row.`;
+}
+
 /** The distinct task names among a set of failures, in first-seen order. */
 export function failedSlugs(failures: readonly JobListItem[]): string[] {
   return [...new Set(failures.map(job => job.slug))];
@@ -166,6 +176,7 @@ export const JobFailureSummary: React.FC<JobFailureSummaryProps> = ({
           {truncated
             ? "Counted among the most recent jobs loaded; older failures may exist."
             : `Among jobs from roughly the last ${DEFAULT_JOB_RETENTION_DAYS} days, the default retention.`}
+          {fromItsRow(linkToMonitor, count)}
         </span>
         {linkToMonitor && (
           <>

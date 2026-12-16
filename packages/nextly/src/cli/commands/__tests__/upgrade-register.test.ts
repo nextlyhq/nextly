@@ -5,7 +5,7 @@
 import { Command } from "commander";
 import { describe, it, expect } from "vitest";
 
-import { registerUpgradeCommand } from "../upgrade";
+import { registerUpgradeCommand } from "../upgrade.command";
 
 describe("registerUpgradeCommand", () => {
   it("registers the upgrade command, taking a release and still parsing the flags of the work it used to do", () => {

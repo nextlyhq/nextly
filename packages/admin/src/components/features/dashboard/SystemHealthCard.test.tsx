@@ -4,13 +4,17 @@
  * problem; the connection's danger and "Couldn't check"; the version that
  * could not be checked; Details, with the runtime, plugins and the report
  * "Copy diagnostics" copies; and the copy itself: copied, refused by the
- * clipboard (the report then shown selected in Details), and not built.
+ * clipboard (the report then shown selected in Details), and not built; and,
+ * off production, Search: what the site's home page tells search engines,
+ * asked of the site itself, with the warning that its pages can be indexed
+ * where the site's Proxy isn't installed.
  *
  * @module components/features/dashboard/SystemHealthCard.test
  */
 
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -96,6 +100,11 @@ const HEALTHY = {
   storage: { status: "ok", type: "vercel-blob" },
   email: { provider: "Resend" },
   jobs: { queued: 2, running: 0, failed: 0 },
+  scheduledWork: {
+    level: "none",
+    lastPassStartedAt: new Date(Date.now() - 3 * 60 * 1000).toISOString(),
+    missedReleases: 0,
+  },
   runtime: { node: "24.11.0", next: "16.0.1", react: "19.2.0" },
   plugins: [
     { name: "@nextlyhq/plugin-form-builder", version: "0.0.2-alpha.74" },
@@ -117,8 +126,149 @@ function draw(data: unknown) {
 const factNames = (card: HTMLElement) =>
   Array.from(card.querySelectorAll("dt")).map(dt => dt.textContent);
 
+/** The site's home page, answering every request with `headers`. */
+function homePageAnswering(headers: Record<string, string>) {
+  const ask = vi.fn(() =>
+    Promise.resolve(new Response(null, { status: 200, headers }))
+  );
+  vi.stubGlobal("fetch", ask);
+  return ask;
+}
+
+/** A staging site's answer: search engines asked to stay away, and no sitemap. */
+const STAGING = {
+  ...HEALTHY,
+  environment: { production: false },
+  search: { environment: "staging", indexing: "noindex-no-sitemap" },
+};
+
+describe("System health's Search line", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("on a staging site without the Proxy, warns that pages can be indexed, with how to add the Proxy", async () => {
+    const ask = homePageAnswering({});
+    const { status, fact } = draw(STAGING);
+
+    await waitFor(() =>
+      expect(fact("search")).toHaveTextContent("Pages can be indexed")
+    );
+    const search = fact("search");
+    expect(within(search).getByTestId("system-health-chip").textContent).toBe(
+      "Warning"
+    );
+    expect(within(search).getByTestId("system-health-detail").textContent).toBe(
+      "The site's Proxy isn't installed, so pages of this staging site don't tell search engines to stay away."
+    );
+    const add = within(search).getByRole("link", { name: "Add the Proxy" });
+    expect(add.getAttribute("href")).toBe(
+      "https://nextlyhq.com/docs/plugins/proxy#wire-the-proxy-once"
+    );
+    expect(add.getAttribute("target")).toBe("_blank");
+    expect(status.textContent).toBe("1 thing to check");
+    expect(status.getAttribute("data-tone")).toBe("warning");
+    // The site's own home page, asked as a browser would, once.
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledWith(
+      "/",
+      expect.objectContaining({ method: "HEAD", credentials: "same-origin" })
+    );
+  });
+
+  it("on a staging site whose Proxy sends noindex, says it is hidden from search engines", async () => {
+    homePageAnswering({ "x-robots-tag": "noindex" });
+    const { card, status, fact } = draw(STAGING);
+
+    await waitFor(() =>
+      expect(fact("search")).toHaveTextContent("Hidden from search engines")
+    );
+    expect(
+      within(fact("search")).getByTestId("system-health-chip").textContent
+    ).toBe("OK");
+    expect(status.textContent).toBe("Everything is working");
+    expect(factNames(card)).toContain("Search");
+  });
+
+  it("is not drawn on production, and the site is never asked", async () => {
+    const ask = homePageAnswering({});
+    const { card } = draw({
+      ...HEALTHY,
+      search: { environment: "production", indexing: "normal" },
+    });
+
+    expect(factNames(card)).not.toContain("Search");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(ask).not.toHaveBeenCalled();
+  });
+});
+
 describe("the System health card", () => {
-  it("says everything is working, then eight facts, for a healthy install", () => {
+  it.each([
+    ["local", "Local"],
+    ["staging", "Staging"],
+    ["production", "Live"],
+  ])(
+    "names the %s environment in the Environment fact, in its tag: %s",
+    (site, name) => {
+      const { fact } = draw({
+        ...HEALTHY,
+        environment: {
+          production: site === "production",
+          site,
+          label: "QA box",
+        },
+      });
+      const tag = within(fact("environment")).getByRole("img", {
+        name: `Environment: ${name}, labelled QA box`,
+      });
+      expect(tag).toHaveTextContent(`${name}QA box`);
+    }
+  );
+
+  it("draws HELD in the environment's tag beside the red Held chip while held", () => {
+    const { fact } = draw({
+      ...HEALTHY,
+      environment: { production: false, site: "staging" },
+      held: {
+        held: true,
+        reason: {
+          kind: "differs-from-stamp",
+          stamped: "production",
+          environment: "staging",
+        },
+      },
+    });
+    const tag = within(fact("environment")).getByRole("img", {
+      name: "Environment: Staging, held",
+    });
+    expect(tag).toHaveTextContent("StagingHELD");
+  });
+
+  it("shows a held site as a danger item: the Environment fact's red Held chip, why, and one problem", () => {
+    const { status, fact } = draw({
+      ...HEALTHY,
+      held: {
+        held: true,
+        reason: {
+          kind: "differs-from-stamp",
+          stamped: "production",
+          environment: "staging",
+        },
+      },
+    });
+    expect(status.textContent).toBe("1 problem needs attention");
+    expect(status.getAttribute("data-tone")).toBe("destructive");
+    const environment = fact("environment");
+    expect(environment).toHaveTextContent("Held");
+    expect(environment).toHaveTextContent(
+      "This database was stamped live. Email and webhooks wait."
+    );
+  });
+
+  it("says everything is working, then nine facts, for a healthy install", () => {
     const { card, status, fact } = draw(HEALTHY);
     expect(status.textContent).toBe("Everything is working");
     expect(status.getAttribute("data-tone")).toBe("success");
@@ -131,11 +281,13 @@ describe("the System health card", () => {
       "Storage",
       "Email",
       "Background jobs",
+      "Scheduled work",
     ]);
     expect(fact("version").textContent).toBe("0.0.2-alpha.74Latest");
     expect(fact("database").textContent).toBe("PostgreSQL 17.2 · 4 ms");
     expect(fact("connection").textContent).toBe("EncryptedOK");
     expect(fact("jobs").textContent).toBe("2 queued · 0 failed (24 h)");
+    expect(fact("scheduledWork").textContent).toBe("Last ran 3m agoOK");
     // Nothing to fix, so nothing to follow but Details.
     expect(within(card).queryAllByRole("link")).toHaveLength(0);
   });
@@ -247,6 +399,65 @@ describe("the System health card", () => {
     expect(fact("jobs").textContent).toContain("4 failed (24 h)");
   });
 
+  it("draws scheduled work that is late as a warning, and not running as a problem, at its level", () => {
+    const late = draw({
+      ...HEALTHY,
+      scheduledWork: {
+        level: "late",
+        lastPassStartedAt: null,
+        missedReleases: 0,
+      },
+    });
+    expect(late.status.textContent).toBe("1 thing to check");
+    expect(late.status.getAttribute("data-tone")).toBe("warning");
+    const lateWork = late.fact("scheduledWork");
+    expect(
+      within(lateWork).getByTestId("system-health-value").textContent
+    ).toBe("Never ran");
+    expect(
+      within(lateWork)
+        .getByTestId("system-health-chip")
+        .querySelector('[data-slot="badge-dot"]')?.className
+    ).toContain("bg-warning-solid");
+    expect(within(lateWork).getByTestId("system-health-chip").textContent).toBe(
+      "Late"
+    );
+    const guide = within(lateWork).getByRole("link", { name: "How to fix" });
+    expect(guide.getAttribute("href")).toBe(
+      "https://nextlyhq.com/docs/jobs#when-scheduled-work-stops"
+    );
+    expect(guide.getAttribute("target")).toBe("_blank");
+    cleanup();
+
+    const missed = draw({
+      ...HEALTHY,
+      scheduledWork: {
+        level: "not-running",
+        lastPassStartedAt: new Date(
+          Date.now() - 3 * 60 * 60 * 1000
+        ).toISOString(),
+        missedReleases: 1,
+      },
+    });
+    expect(missed.status.textContent).toBe("1 problem needs attention");
+    expect(missed.status.getAttribute("data-tone")).toBe("destructive");
+    const work = missed.fact("scheduledWork");
+    expect(within(work).getByTestId("system-health-value").textContent).toBe(
+      "Last ran 3h ago"
+    );
+    expect(within(work).getByTestId("system-health-chip").textContent).toBe(
+      "Not running"
+    );
+    expect(
+      within(work)
+        .getByTestId("system-health-chip")
+        .querySelector('[data-slot="badge-dot"]')?.className
+    ).toContain("bg-danger-solid");
+    expect(within(work).getByTestId("system-health-detail").textContent).toBe(
+      "1 scheduled release missed"
+    );
+  });
+
   it("opens Details with every fact, the runtime and each plugin", () => {
     draw(HEALTHY);
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
@@ -255,7 +466,7 @@ describe("the System health card", () => {
     expect(within(details).getByText("Everything is working")).toBeTruthy();
     expect(
       factNames(within(details).getByTestId("system-health-facts"))
-    ).toHaveLength(8);
+    ).toHaveLength(9);
     const runtime = within(details).getByTestId("system-health-runtime");
     expect(
       Array.from(runtime.querySelectorAll("dt,dd")).map(

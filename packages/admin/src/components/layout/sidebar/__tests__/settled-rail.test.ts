@@ -36,13 +36,18 @@ describe("railEntryDecided", () => {
     ).toBe(true);
   });
 
-  it("waits on both permissions and content for Plugins", () => {
+  it("waits on the permissions and the plugins for Plugins, not on the content", () => {
+    // Its panel lists the settings manager's links and the plugin settings
+    // pages a reader may open, never a plugin's collections.
     expect(
       railEntryDecided(entry("plugins"), { ...ANSWERED, permissions: true })
     ).toBe(false);
     expect(
-      railEntryDecided(entry("plugins"), { ...ANSWERED, content: true })
+      railEntryDecided(entry("plugins"), { ...ANSWERED, workspace: true })
     ).toBe(false);
+    expect(
+      railEntryDecided(entry("plugins"), { ...ANSWERED, content: true })
+    ).toBe(true);
     expect(railEntryDecided(entry("plugins"), ANSWERED)).toBe(true);
   });
 

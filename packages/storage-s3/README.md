@@ -1,6 +1,6 @@
 # @nextlyhq/storage-s3
 
-Amazon S3 (and S3-compatible: Cloudflare R2, MinIO, DigitalOcean Spaces) storage adapter for Nextly.
+Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers) storage adapter for Nextly.
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@nextlyhq/storage-s3"><img alt="npm" src="https://img.shields.io/npm/v/@nextlyhq/storage-s3?style=flat-square&label=npm&color=cb3837" /></a>
@@ -13,7 +13,7 @@ Amazon S3 (and S3-compatible: Cloudflare R2, MinIO, DigitalOcean Spaces) storage
 
 ## What it is
 
-Stores Nextly media uploads on Amazon S3 or an S3-compatible object store. Cloudflare R2, MinIO and DigitalOcean Spaces all work via the same adapter; you do not need separate packages.
+Stores Nextly media uploads on Amazon S3 or an S3-compatible object store. Cloudflare R2, DigitalOcean Spaces, Supabase Storage and self-hosted S3-compatible servers all work via the same adapter; you do not need separate packages.
 
 > **You do not need this for development.** Nextly's default storage is local disk under `./public/uploads/`. Install this when you are ready to move uploads to a cloud object store, typically for production deployments.
 
@@ -69,19 +69,22 @@ s3Storage({
 });
 ```
 
-## MinIO
+## Self-hosted S3-compatible servers
 
 ```ts
 s3Storage({
-  bucket: "my-bucket",
-  region: "us-east-1",
-  endpoint: "https://minio.example.com",
+  bucket: process.env.S3_BUCKET!,
+  region: process.env.S3_REGION!,
+  endpoint: process.env.S3_ENDPOINT!, // e.g. "https://s3.example.com"
   forcePathStyle: true,
-  accessKeyId: process.env.MINIO_ACCESS_KEY!,
-  secretAccessKey: process.env.MINIO_SECRET_KEY!,
+  publicUrl: process.env.S3_PUBLIC_URL, // e.g. "https://s3.example.com/my-bucket"
+  accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
+  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
   collections: { media: true },
 });
 ```
+
+Set `publicUrl` to the address files are served from: the bucket's path-style address (`{endpoint}/{bucket}`), the server's website endpoint, or a CDN in front of either. Without it, file URLs point at Amazon S3. For the bucket's own address to load in a browser, the bucket must allow anonymous reads (a bucket policy granting `s3:GetObject`); a server without bucket policies serves public files through its website endpoint instead.
 
 ## Per-collection configuration
 
@@ -111,11 +114,11 @@ With `clientUploads`, the browser asks for a pre-signed URL with the file's name
 
 ## Compatibility
 
-| Tool     | Version                                           |
-| -------- | ------------------------------------------------- |
-| Node.js  | 22.12+ or 24+                                     |
-| `nextly` | 0.0.x                                             |
-| Stores   | AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces |
+| Tool     | Version                                                                                                          |
+| -------- | ---------------------------------------------------------------------------------------------------------------- |
+| Node.js  | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0`                                                                           |
+| `nextly` | 0.0.x                                                                                                            |
+| Stores   | Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers) |
 
 ## Documentation
 
@@ -124,7 +127,6 @@ With `clientUploads`, the browser asks for a pre-signed URL with the file's name
 ## Related packages
 
 - [`@nextlyhq/storage-vercel-blob`](../storage-vercel-blob)
-- [`@nextlyhq/storage-uploadthing`](../storage-uploadthing)
 
 ## License
 

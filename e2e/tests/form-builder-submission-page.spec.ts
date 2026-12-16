@@ -6,8 +6,12 @@
 import { expect } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { deleteFormsAfterThisFile } from "./support/made-forms";
 import { ok } from "./support/releases-api";
 import { test } from "./support/test";
+
+// The forms this file makes go when it ends (`support/made-forms`).
+const made = deleteFormsAfterThisFile();
 
 const API = "/admin/api";
 
@@ -27,6 +31,7 @@ test("moves through the list it was opened from", async ({ page }) => {
       },
     })
   );
+  made.add(form.item.id);
   // Oldest first. The server stamps each when it arrives, to the second, so
   // they are sent a little over a second apart and the list reads Chen,
   // Bilal, Ana. (Rows sent within one second tie on the time and are ordered

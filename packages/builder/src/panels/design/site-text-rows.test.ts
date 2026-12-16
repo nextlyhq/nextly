@@ -3,12 +3,18 @@
  * designer writes ("28 / 1.2"), the type sizes a row can point at, and the
  * token set an edit of a row produces.
  */
-import { resolveSiteTokens, type SiteTokenSet } from "@nextlyhq/blocks-engine";
+import {
+  resolveSiteTokens,
+  type NamedClass,
+  type SiteTokenSet,
+} from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
 import {
   pairWords,
+  rowOwnFontStack,
   siteTextRowViews,
+  typeSizeFontStack,
   siteTextUseWords,
   siteTextWrites,
   typeSizeChoices,
@@ -41,7 +47,15 @@ describe("a row's pair", () => {
     expect(pairWords("2.25rem", "1.15")).toBe("36 / 1.15");
     expect(pairWords("18px", undefined)).toBe("18");
     expect(pairWords("clamp(1rem, 0.8rem + 1vw, 1.5rem)", "1.3")).toBe(
-      "Fluid 16–24 / 1.3"
+      "16 → 24 px / 1.3"
+    );
+  });
+
+  it("reads a fluid size where it comes to, not by a bound it never reaches", () => {
+    // Its smallest bound is 10px, but at no screen width does it come below
+    // 20px: the variables' own chip says "20 → 100 px", and so does the row.
+    expect(pairWords("clamp(10px, 20px + 1vw, 100px)", "1.2")).toBe(
+      "20 → 100 px / 1.2"
     );
   });
 });
@@ -62,7 +76,7 @@ describe("the rows", () => {
       "Captions",
     ]);
     const h2 = rows.find(row => row.role === "h2");
-    expect(h2?.pair).toBe("28 / 1.2");
+    expect(h2?.pair).toBe("H2 · 28 / 1.2");
     expect(h2?.typeSize?.name).toBe("H2");
     for (const role of ["body", "link", "button", "caption"]) {
       expect(rows.find(row => row.role === role)?.pair).toBe("Your site's own");
@@ -110,7 +124,7 @@ describe("an edit of a row", () => {
     const set = withTypeSize(SITE, "h2", "t-display");
     const back = withSiteTextRow(set, "h2", undefined);
     expect(back.siteText).toEqual({});
-    expect(siteTextRowViews(back, "light")[2]?.pair).toBe("28 / 1.2");
+    expect(siteTextRowViews(back, "light")[2]?.pair).toBe("H2 · 28 / 1.2");
   });
 });
 
@@ -155,7 +169,7 @@ describe("a removal a row refuses", () => {
   it("names the rows using any of the variables", () => {
     const set = withTypeSize(SITE, "h1", "t-display");
     expect(siteTextUseWords(set, ["t-display", "t-display-line"])).toBe(
-      "Site text: Heading 1"
+      "Default text: Heading 1"
     );
     expect(siteTextUseWords(set, ["color.primary"])).toBeUndefined();
   });
@@ -166,7 +180,66 @@ describe("a removal a row refuses", () => {
       siteText: { h2: { fontSize: "var(--site-font-size-display)" } },
     };
     expect(siteTextUseWords(set, ["font-size.display"])).toBe(
-      "Site text: Heading 2"
+      "Default text: Heading 2"
+    );
+  });
+});
+
+describe("a row pointing at a type size", () => {
+  it("says the line height the row writes, beside the type size's name", () => {
+    const tokens: SiteTokenSet = {
+      ...SITE,
+      siteText: { h1: { fontSize: { $token: "font-size.h1" }, lineHeight: 2 } },
+    };
+    const h1 = siteTextRowViews(tokens, "light").find(row => row.role === "h1");
+    expect(h1?.pair).toBe("H1 · 36 / 2");
+  });
+});
+
+describe("the font a row writes", () => {
+  it("is the followed text style's, not the row's own kept beside it", () => {
+    const display: NamedClass = {
+      id: "t-display-style",
+      slug: "display",
+      label: "Display",
+      orderIndex: 0,
+      role: "text",
+      styles: { base: { base: { fontFamily: "Georgia, serif" } } },
+    };
+    const tokens: SiteTokenSet = {
+      ...SITE,
+      siteText: {
+        h1: { fontFamily: "Inter, sans-serif", textStyle: "t-display-style" },
+      },
+    };
+    expect(rowOwnFontStack(tokens, "h1", "light", [display])).toBe(
+      "Georgia, serif"
+    );
+    // Without the style in the library, the row's own font.
+    expect(rowOwnFontStack(tokens, "h1", "light", [])).toBe(
+      "Inter, sans-serif"
+    );
+  });
+});
+
+describe("the font a type size previews in", () => {
+  it("is not a heading's kept font while that heading follows a text style", () => {
+    const heading = {
+      fontSize: { $token: "font-size.h1" },
+      fontFamily: "Georgia, serif",
+    };
+    const pointing: SiteTokenSet = { ...SITE, siteText: { h1: heading } };
+    expect(typeSizeFontStack(pointing, "font-size.h1", "light")).toBe(
+      "Georgia, serif"
+    );
+    // Following a style, the heading draws the style's font, not Georgia,
+    // so the type size no longer previews in the heading's kept font.
+    const following: SiteTokenSet = {
+      ...SITE,
+      siteText: { h1: { ...heading, textStyle: "t-display-style" } },
+    };
+    expect(typeSizeFontStack(following, "font-size.h1", "light")).not.toBe(
+      "Georgia, serif"
     );
   });
 });

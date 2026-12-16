@@ -94,7 +94,9 @@ export default {
   create(context) {
     const options = context.options[0] ?? {};
     const allow = new Set(options.allow ?? []);
-    const sourceCode = context.sourceCode ?? context.getSourceCode();
+    // Every host this runs in provides `context.sourceCode`: ESLint 9 and 10
+    // (the peer range) and oxlint. ESLint 10 has no `getSourceCode()`.
+    const sourceCode = context.sourceCode;
     /**
      * Local names the SDK's imports bind, each with the import specifier that
      * binds it: namespace imports with their entry point, and the SDK's

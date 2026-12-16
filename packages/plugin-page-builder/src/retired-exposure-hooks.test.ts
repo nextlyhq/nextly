@@ -11,6 +11,7 @@ import {
   DOCUMENT_FORMAT_VERSION,
   type RetiredExposures,
 } from "@nextlyhq/blocks-engine";
+import { DRY_RUN_CONTEXT } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
 import { registerRetiredExposures } from "./retired-exposure-hooks";
@@ -899,6 +900,40 @@ describe("a component dropping its own retired ids", () => {
     expect(retired).toEqual([
       { componentId: "hero", retired: { properties: ["title"], slots: [] } },
     ]);
+  });
+
+  it("drops it in a dry run too, recording and releasing nothing", async () => {
+    const { store, retired } = memoryStore();
+    const released: string[] = [];
+    const { run } = harness({
+      store,
+      history: [definition(["title", "body"]), definition(["body"])],
+      pins: {
+        hold: async () => true,
+        newestVersion: async () => 7,
+        release: async componentId => {
+          released.push(componentId);
+        },
+      },
+    });
+
+    const result = (await run("beforeUpdate", "*", {
+      collection: COMPONENTS,
+      operation: "update",
+      originalData: { id: "hero", content: definition(["body"]) },
+      data: { content: definition(["title", "body"]), status: "published" },
+      context: { [DRY_RUN_CONTEXT]: true },
+    })) as Row;
+
+    // The write it answers is the one the publish makes...
+    expect(
+      (result.content as { exposed: { id: string }[] }).exposed.map(
+        entry => entry.id
+      )
+    ).toEqual(["body"]);
+    // ...and what that publish records is left to it.
+    expect(retired).toEqual([]);
+    expect(released).toEqual([]);
   });
 
   it("keeps a component write going when its history cannot be read", async () => {

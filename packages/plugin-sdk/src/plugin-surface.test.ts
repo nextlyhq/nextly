@@ -164,6 +164,73 @@ describe("plugin-sdk public export surface", () => {
     `);
   });
 
+  it("publishes the document Save and Publish rules as experimental", () => {
+    // The rules a document's own Save and Publish read by, widened to the
+    // admin surface for a second document edited in place and held
+    // experimental until that settles. Pinned with the tag their block
+    // carries, as the snapshot above records names and kinds only.
+    const source = readFileSync(path.join(SRC, "admin.ts"), "utf8");
+    const declared = [
+      ...source.matchAll(
+        /\/\*\*((?:(?!\*\/)[\s\S])*)\*\/\s*export\s*\{([^}]*)\}/g
+      ),
+    ].find(([, , names]) => /\bsaveButtonView\b/.test(names ?? ""));
+    expect(declared).toBeDefined();
+    const [, doc = "", names = ""] = declared ?? [];
+    expect(doc).toContain("(@experimental)");
+    // Experimental is the statement: never one that leaves it unsaid.
+    expect(doc).not.toMatch(/not yet promised stable/i);
+    expect(
+      names
+        .split(",")
+        .map(name => name.trim().replace(/^type\s+/, ""))
+        .filter(Boolean)
+        .map(name => `${name} (experimental)`)
+    ).toMatchInlineSnapshot(`
+      [
+        "publishButtonView (experimental)",
+        "saveButtonView (experimental)",
+        "DocumentLifecycle (experimental)",
+        "PublishButtonInput (experimental)",
+        "PublishButtonView (experimental)",
+        "SaveButtonInput (experimental)",
+        "SaveButtonView (experimental)",
+      ]
+    `);
+  });
+
+  it("publishes a document view's Details body as experimental", () => {
+    // The form's own body beside a document view, its address and the
+    // view's unsaved value, widened to the admin surface for the page editor
+    // and held experimental until the second view settles. Pinned with the
+    // tag their block carries, as the snapshot above records names and kinds
+    // only.
+    const source = readFileSync(path.join(SRC, "admin.ts"), "utf8");
+    const declared = [
+      ...source.matchAll(
+        /\/\*\*((?:(?!\*\/)[\s\S])*)\*\/\s*export\s*\{([^}]*)\}/g
+      ),
+    ].find(([, , names]) => /\buseDocumentDetails\b/.test(names ?? ""));
+    expect(declared).toBeDefined();
+    const [, doc = "", names = ""] = declared ?? [];
+    expect(doc).toContain("(@experimental)");
+    expect(
+      names
+        .split(",")
+        .map(name => name.trim().replace(/^type\s+/, ""))
+        .filter(Boolean)
+        .map(name => `${name} (experimental)`)
+    ).toMatchInlineSnapshot(`
+      [
+        "DocumentDetailsBody (experimental)",
+        "useDocumentDetails (experimental)",
+        "useDocumentViewUnsaved (experimental)",
+        "DocumentDetails (experimental)",
+        "DocumentViewUnsaved (experimental)",
+      ]
+    `);
+  });
+
   it("publishes the starter page contract as experimental", () => {
     // New published surface, held experimental until the page builder's
     // starter pages settle. The snapshot above records names and kinds only,
@@ -186,6 +253,27 @@ describe("plugin-sdk public export surface", () => {
       StarterPageDefinition: true,
       defineStarterPage: true,
     });
+  });
+
+  it("publishes the operations seam as experimental", () => {
+    // Held experimental until Nextly's own plugins add their commands through
+    // it. The snapshot above records names and kinds only, so the tag on each
+    // declaration is pinned here: the doc block right before it must carry
+    // it, and no other doc block may come between.
+    const source = readFileSync(path.join(SRC, "index.ts"), "utf8");
+    const tagged = (declaration: RegExp) => {
+      const at = source.search(declaration);
+      expect(at).toBeGreaterThan(-1);
+      const before = source.slice(0, at);
+      const doc = before.slice(before.lastIndexOf("/**"));
+      return doc.includes("*/") && doc.includes("@experimental");
+    };
+    expect({
+      types: tagged(
+        /export type \{\s*Door,\s*OperationEffects,\s*PluginOperationDefinition as OperationDefinition,\s*RiskLevel,\s*\} from "nextly"/
+      ),
+      defineOperation: tagged(/export function defineOperation\b/),
+    }).toEqual({ types: true, defineOperation: true });
   });
 
   it("publishes no other way to add, change or remove a widget or a source", () => {

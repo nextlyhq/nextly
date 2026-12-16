@@ -26,7 +26,7 @@ import {
   ListMarkerNote,
   planClearMarker,
 } from "./list-marker-note";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 import type { BuilderOp } from "../../op-vocabulary";
 import { applyOp } from "../../ops";

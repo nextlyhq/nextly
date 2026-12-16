@@ -9,6 +9,8 @@
  * @module cli/commands/dev-build
  */
 
+import { resolve } from "node:path";
+
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import {
@@ -18,6 +20,7 @@ import {
 import { PermissionSeedService } from "../../domains/auth/services/permission-seed-service";
 import { CollectionRegistryService } from "../../domains/collections/services/collection-registry-service";
 import { dashboardPinsPresent } from "../../domains/dashboard/dashboard-pins";
+import type { FieldGroupNaming } from "../../domains/field-groups/services/field-group-storage-names";
 import { teardownEntityComponentData } from "../../domains/field-groups/services/teardown-entity-field-group-data";
 import { resolveFieldGroupRegistryName } from "../../domains/field-groups/storage/resolve-storage-names";
 import {
@@ -44,6 +47,9 @@ import {
 } from "../../domains/schema/busy-table/bounds";
 import { runStatementsInTries } from "../../domains/schema/busy-table/run-on-session";
 import type { Deletion } from "../../domains/schema/migrate/data-loss-consent";
+import { pluginEntitySources } from "../../domains/schema/migrate/plugin/plugin-collection-sources";
+import { splitSqlStatements } from "../../domains/schema/migrate/split-sql";
+import { keepsMigrationFiles } from "../../domains/schema/migrate-create/snapshot-io";
 import { refuseFieldGroupSwitches } from "../../domains/schema/pipeline/companion-shape-switches";
 import { registryRows } from "../../domains/schema/pipeline/recorded-fields";
 import { withSchemaChangeExcluded } from "../../domains/schema/services/schema-change-exclusion";
@@ -74,7 +80,7 @@ import {
 } from "../../services/singles/single-registry-service";
 import { UserExtSchemaService } from "../../services/users/user-ext-schema-service";
 import { UserFieldDefinitionService } from "../../services/users/user-field-definition-service";
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import type { LoadConfigResult } from "../utils/config-loader";
 import {
@@ -95,6 +101,7 @@ import {
   performSinglesAutoSync,
   performSinglesReconcile,
 } from "./dev-server";
+import { reportKeptPluginEntities } from "./kept-plugin-entities";
 
 // ============================================================================
 // Orphan Record Type
@@ -120,6 +127,20 @@ interface SyncStatementsRun {
   appliedBefore: readonly string[];
   /** What a report calls the statement at `index`, never its text; by default its position. */
   name?: (index: number) => string;
+}
+
+/**
+ * The CLI logger as the services a sync builds take one: their info and debug lines go to the
+ * CLI's debug channel, shown under `--verbose` alone, so a sync's output stays its own summary;
+ * warnings and errors are shown as the CLI shows its own.
+ */
+function quietServiceLogger(logger: CommandContext["logger"]): ServiceLogger {
+  return {
+    info: (msg: string) => logger.debug(msg),
+    warn: (msg: string) => logger.warn(msg),
+    error: (msg: string) => logger.error(msg),
+    debug: (msg: string) => logger.debug(msg),
+  };
 }
 
 /**
@@ -160,6 +181,22 @@ async function runSyncStatements(
   });
 }
 
+/** What the three syncs' kept lines are written with (`reportKeptPluginEntities`). */
+function keptReport(
+  config: LoadConfigResult["config"],
+  options: ResolvedDevOptions,
+  logger: CommandContext["logger"]
+): Parameters<typeof reportKeptPluginEntities>[3] {
+  return {
+    logger,
+    keepsMigrationFiles: async () =>
+      keepsMigrationFiles({
+        cwd: options.cwd,
+        migrationsDir: config.db.migrationsDir,
+      }),
+  };
+}
+
 // ============================================================================
 // Extension schema
 // ============================================================================
@@ -186,7 +223,13 @@ export async function publishExtensionSchema(
   const capabilities = (adapter as unknown as DrizzleAdapter).getCapabilities();
   // Each field group under its stored table, so a contribution to a group attaches to the table
   // it is in: `fg_<slug>` on a site whose field-group storage was migrated.
-  const fieldGroups = await storedFieldGroupsOf(adapter, configResult.config);
+  const fieldGroups = await storedFieldGroupsOf(
+    adapter,
+    configResult.config,
+    // Asked only where the database has no registry: a dry run over an empty one, which a real
+    // run would have set up by now (`ensureCoreTables`).
+    () => newDatabaseNamingOf(configResult.config, context.cwd)
+  );
   await compileAndPublishExtensionSchema({
     ...(fieldGroups === undefined
       ? {}
@@ -218,6 +261,35 @@ export async function publishExtensionSchema(
   });
 }
 
+/**
+ * Records each Single and field group the configuration declares as its declaration's, before the
+ * first push: the collections' push, where it is refused, ends the run before their own syncs.
+ * A collection is recorded by its own sync, ahead of that push.
+ */
+export async function claimDeclaredOwners(
+  configResult: LoadConfigResult,
+  adapter: CLIDatabaseAdapter,
+  context: CommandContext
+): Promise<void> {
+  const { logger } = context;
+  const { config } = configResult;
+  const live = adapter as unknown as DrizzleAdapter;
+  const serviceLogger = quietServiceLogger(logger);
+  const sources = pluginEntitySources(config.plugins ?? []);
+  await new SingleRegistryService(live, serviceLogger).claimDeclared(
+    config.singles.map(({ slug }) => ({
+      slug,
+      source: sources.singles.get(slug) ?? "code",
+    }))
+  );
+  await new FieldGroupRegistryService(live, serviceLogger).claimDeclared(
+    config.fieldGroups.map(({ slug }) => ({
+      slug,
+      source: sources.fieldGroups.get(slug) ?? "code",
+    }))
+  );
+}
+
 // ============================================================================
 // Collection Sync
 // ============================================================================
@@ -239,12 +311,7 @@ export async function syncCollections(
 
   // Create sync service with adapter cast to DrizzleAdapter
   // The CLIDatabaseAdapter is compatible with DrizzleAdapter interface
-  const serviceLogger: ServiceLogger = {
-    info: (msg: string) => logger.debug(msg),
-    warn: (msg: string) => logger.warn(msg),
-    error: (msg: string) => logger.error(msg),
-    debug: (msg: string) => logger.debug(msg),
-  };
+  const serviceLogger = quietServiceLogger(logger);
 
   const syncService = new CollectionSyncService(
     adapter as unknown as DrizzleAdapter,
@@ -254,7 +321,6 @@ export async function syncCollections(
   // Determine what to generate (opt-in: only generate when explicitly
   // requested). Drizzle `.ts` schema generation was removed (orphan output);
   // the `--schemas` flag now only drives Zod validation schema generation.
-  const generateTypes = options.types === true;
   const generateZodSchemas = options.schemas === true;
 
   // What each collection's registry row records before the sync below replaces it, for the apply
@@ -277,7 +343,10 @@ export async function syncCollections(
   try {
     result = await syncService.syncWithValidation(config, {
       generateZodSchemas,
-      generateTypes,
+      // The types file is written after the sync, by `writeConfiguredTypes`, rather than by the
+      // sync from its own collections: `generate:types` and `build` write it from every entity
+      // the site serves, and a sync writing a narrower one would drop the rest.
+      generateTypes: false,
       dialect: adapter.getCapabilities().dialect,
       cwd: options.cwd ?? process.cwd(),
       onRemoved: options.removeOrphaned ? "delete" : "warn",
@@ -290,8 +359,28 @@ export async function syncCollections(
     throw error;
   }
 
+  // From the rows read above: the sync writes only what the configuration declares.
+  await reportKeptPluginEntities(
+    "collection",
+    recordedCollections,
+    config.collections,
+    keptReport(config, options, logger)
+  );
+
   // Display sync results
   displaySyncResults(result, options, context);
+
+  // `--types`: the types file `generate:types` writes, once the sync has run. Loaded only then,
+  // so a sync that writes no types loads no generator.
+  if (options.types === true) {
+    const { writeConfiguredTypes } = await import("./generate-types");
+    const typesFile = await writeConfiguredTypes(
+      configResult,
+      options.cwd ?? process.cwd(),
+      logger
+    );
+    logger.success(`Generated types → ${typesFile}`);
+  }
 
   // Step 5: Auto-sync schema to database (development mode only)
   const autoSyncEnabled = options.autoSync !== false;
@@ -341,22 +430,21 @@ export async function syncSingles(
   logger.info("Syncing singles...");
 
   // Create service logger
-  const serviceLogger: ServiceLogger = {
-    info: (msg: string) => logger.debug(msg),
-    warn: (msg: string) => logger.warn(msg),
-    error: (msg: string) => logger.error(msg),
-    debug: (msg: string) => logger.debug(msg),
-  };
+  const serviceLogger = quietServiceLogger(logger);
 
   const singleRegistry = new SingleRegistryService(
     adapter as unknown as DrizzleAdapter,
     serviceLogger
   );
 
+  // Each Single's origin, by the rule a start and a reload give it.
+  const sources = pluginEntitySources(config.plugins ?? []).singles;
+
   // Transform SingleConfig[] to CodeFirstSingleConfig[]
   const codeFirstConfigs: CodeFirstSingleConfig[] = config.singles.map(
     single => ({
       slug: single.slug,
+      source: sources.get(single.slug) ?? "code",
       label: single.label?.singular ?? toTitleCase(single.slug),
       fields: single.fields,
       description: single.description,
@@ -407,15 +495,20 @@ export async function syncSingles(
     }
   }
 
+  await reportKeptPluginEntities(
+    "single",
+    await singleRegistry.getAllSingles(),
+    config.singles,
+    keptReport(config, options, logger)
+  );
+
   // Display sync results
   displaySinglesSyncResults(result, options, context);
 
   // Auto-sync: Create data tables for created/updated Singles and set status to 'applied'
   const autoSyncEnabled = options.autoSync !== false;
-  if (
-    autoSyncEnabled &&
-    (result.created.length > 0 || result.updated.length > 0)
-  ) {
+  // Also with nothing created or updated: it takes entities an earlier run recorded failed.
+  if (autoSyncEnabled) {
     await performSinglesAutoSync(
       config,
       adapter,
@@ -461,22 +554,21 @@ export async function syncComponents(
   logger.info("Syncing components...");
 
   // Create service logger
-  const serviceLogger: ServiceLogger = {
-    info: (msg: string) => logger.debug(msg),
-    warn: (msg: string) => logger.warn(msg),
-    error: (msg: string) => logger.error(msg),
-    debug: (msg: string) => logger.debug(msg),
-  };
+  const serviceLogger = quietServiceLogger(logger);
 
   const componentRegistry = new FieldGroupRegistryService(
     adapter as unknown as DrizzleAdapter,
     serviceLogger
   );
 
+  // Each field group's origin, by the rule a start and a reload give it.
+  const sources = pluginEntitySources(config.plugins ?? []).fieldGroups;
+
   // Transform FieldGroupConfig[] to CodeFirstComponentConfig[]
   const codeFirstConfigs: CodeFirstComponentConfig[] = config.fieldGroups.map(
     component => ({
       slug: component.slug,
+      source: sources.get(component.slug) ?? "code",
       label: component.label?.singular ?? toTitleCase(component.slug),
       fields: component.fields,
       description: component.description,
@@ -537,15 +629,20 @@ export async function syncComponents(
     }
   }
 
+  await reportKeptPluginEntities(
+    "component",
+    await componentRegistry.getAllComponents(),
+    config.fieldGroups,
+    keptReport(config, options, logger)
+  );
+
   // Display sync results
   displayComponentsSyncResults(result, options, context);
 
   // Auto-sync: Create data tables for created/updated Components and set status to 'applied'
   const autoSyncEnabled = options.autoSync !== false;
-  if (
-    autoSyncEnabled &&
-    (result.created.length > 0 || result.updated.length > 0)
-  ) {
+  // Also with nothing created or updated: it takes entities an earlier run recorded failed.
+  if (autoSyncEnabled) {
     await performComponentsAutoSync(
       config,
       adapter,
@@ -584,12 +681,7 @@ export async function syncUserFields(
   logger.info("Syncing user fields...");
 
   // Create service logger
-  const serviceLogger: ServiceLogger = {
-    info: (msg: string) => logger.debug(msg),
-    warn: (msg: string) => logger.warn(msg),
-    error: (msg: string) => logger.error(msg),
-    debug: (msg: string) => logger.debug(msg),
-  };
+  const serviceLogger = quietServiceLogger(logger);
 
   const drizzleAdapter = adapter as unknown as DrizzleAdapter;
   const dialect = drizzleAdapter.getCapabilities().dialect;
@@ -649,19 +741,10 @@ export async function syncUserFields(
 
   const migrationSQL = schemaService.generateMigrationSQL(mergedFields);
 
-  // Execute the migration SQL (same pattern as singles/components)
-  const statements = migrationSQL
-    .split("--> statement-breakpoint")
-    .map((s: string) => s.trim())
-    .filter((s: string) => s.length > 0)
-    .map((statement: string) =>
-      statement
-        .split("\n")
-        .filter((line: string) => !line.trim().startsWith("--"))
-        .join("\n")
-        .trim()
-    )
-    .filter((statement: string) => statement.length > 0);
+  // The statements, split as the migration runner splits SQL
+  // (`splitSqlStatements`): breakpoint markers and comment lines dropped, and
+  // never a split inside quoted text.
+  const statements = splitSqlStatements(migrationSQL, dialect);
 
   // Read before anything runs, so a bound outside its range is refused with nothing changed.
   const bounds = busyTableBounds({ env: process.env });
@@ -731,87 +814,93 @@ export async function performPermissionSeeding(
   try {
     const drizzleAdapter = adapter as unknown as DrizzleAdapter;
 
-    // Adapt the CLI logger to the ServiceLogger interface expected by the
-    // PermissionSeedService. Routing info/debug to the CLI's debug channel
-    // keeps the seeding output concise during dev startup.
-    const serviceLogger: ServiceLogger = {
-      info: (msg: string) => logger.debug(msg),
-      warn: (msg: string) => logger.warn(msg),
-      error: (msg: string) => logger.error(msg),
-      debug: (msg: string) => logger.debug(msg),
-    };
+    // Info and debug go to the CLI's debug channel, keeping the seeding
+    // output concise during dev startup.
+    const serviceLogger = quietServiceLogger(logger);
 
-    const permissionSeedService = new PermissionSeedService(
-      drizzleAdapter,
-      serviceLogger
+    // The seeding retires the stored permission answers and publishes the role
+    // version through the service container's adapter, and the services it
+    // builds log through the container's logger. A CLI process registers
+    // neither, so both are lent for the seeding: without them every write
+    // reported a failed retirement, and every service fell back to a console
+    // logger that prints its debug lines on standard output.
+    const { withCommandServicesLent } = await import(
+      "../utils/lend-command-services"
     );
-
-    // Seed system permissions (users, roles, permissions, media, settings, email-*)
-    const systemResult = await permissionSeedService.seedSystemPermissions();
-
-    // Seed collection permissions (4 CRUD each)
-    const collectionResult =
-      await permissionSeedService.seedAllCollectionPermissions();
-
-    // Seed single permissions (read/update each)
-    const singleResult = await permissionSeedService.seedAllSinglePermissions();
-
-    // Auto-assign newly created permissions to super_admin role
-    const allNewIds = [
-      ...systemResult.newPermissionIds,
-      ...collectionResult.newPermissionIds,
-      ...singleResult.newPermissionIds,
-    ];
-
-    if (allNewIds.length > 0) {
-      await permissionSeedService.assignNewPermissionsToSuperAdmin(allNewIds);
-    }
-
-    // Log summary
-    const totalCreated =
-      systemResult.created + collectionResult.created + singleResult.created;
-    const totalTotal =
-      systemResult.total + collectionResult.total + singleResult.total;
-
-    if (totalCreated > 0) {
-      const parts: string[] = [];
-      if (systemResult.created > 0) {
-        parts.push(`${systemResult.created} system`);
-      }
-      if (collectionResult.created > 0) {
-        parts.push(`${collectionResult.created} collection`);
-      }
-      if (singleResult.created > 0) {
-        parts.push(`${singleResult.created} single`);
-      }
-
-      logger.success(
-        `Permissions: ${parts.join(" + ")} permission(s) created (${totalTotal} total)`
+    await withCommandServicesLent(drizzleAdapter, serviceLogger, async () => {
+      const permissionSeedService = new PermissionSeedService(
+        drizzleAdapter,
+        serviceLogger
       );
 
+      // Seed system permissions (users, roles, permissions, media, settings, email-*)
+      const systemResult = await permissionSeedService.seedSystemPermissions();
+
+      // Seed collection permissions (4 CRUD each)
+      const collectionResult =
+        await permissionSeedService.seedAllCollectionPermissions();
+
+      // Seed single permissions (read/update each)
+      const singleResult =
+        await permissionSeedService.seedAllSinglePermissions();
+
+      // Auto-assign newly created permissions to super_admin role
+      const allNewIds = [
+        ...systemResult.newPermissionIds,
+        ...collectionResult.newPermissionIds,
+        ...singleResult.newPermissionIds,
+      ];
+
       if (allNewIds.length > 0) {
-        logger.debug(
-          `Assigned ${allNewIds.length} new permission(s) to super-admin`
-        );
+        await permissionSeedService.assignNewPermissionsToSuperAdmin(allNewIds);
       }
-    } else {
-      logger.success(`Permissions: all synced (${totalTotal} total)`);
-    }
 
-    // When remove-orphaned mode is enabled, also clean up stale permissions
-    // that no longer map to any existing code-first resource.
-    if (options.removeOrphaned) {
-      const cleanupResult =
-        await permissionSeedService.cleanupOrphanedPermissions();
+      // Log summary
+      const totalCreated =
+        systemResult.created + collectionResult.created + singleResult.created;
+      const totalTotal =
+        systemResult.total + collectionResult.total + singleResult.total;
 
-      if (cleanupResult.created > 0) {
+      if (totalCreated > 0) {
+        const parts: string[] = [];
+        if (systemResult.created > 0) {
+          parts.push(`${systemResult.created} system`);
+        }
+        if (collectionResult.created > 0) {
+          parts.push(`${collectionResult.created} collection`);
+        }
+        if (singleResult.created > 0) {
+          parts.push(`${singleResult.created} single`);
+        }
+
         logger.success(
-          `Permissions cleanup: removed ${cleanupResult.created} orphaned permission(s)`
+          `Permissions: ${parts.join(" + ")} permission(s) created (${totalTotal} total)`
         );
+
+        if (allNewIds.length > 0) {
+          logger.debug(
+            `Assigned ${allNewIds.length} new permission(s) to super-admin`
+          );
+        }
       } else {
-        logger.debug("Permissions cleanup: no orphaned permissions found");
+        logger.success(`Permissions: all synced (${totalTotal} total)`);
       }
-    }
+
+      // When remove-orphaned mode is enabled, also clean up stale permissions
+      // that no longer map to any existing code-first resource.
+      if (options.removeOrphaned) {
+        const cleanupResult =
+          await permissionSeedService.cleanupOrphanedPermissions();
+
+        if (cleanupResult.created > 0) {
+          logger.success(
+            `Permissions cleanup: removed ${cleanupResult.created} orphaned permission(s)`
+          );
+        } else {
+          logger.debug("Permissions cleanup: no orphaned permissions found");
+        }
+      }
+    });
   } catch (error) {
     // Handle fresh DB scenarios gracefully (tables may not exist yet). The
     // immediate message decides: a real seeding failure that merely wraps a
@@ -1223,15 +1312,28 @@ async function storedFieldGroupTableOf(
 /** Where each declared field group is stored, as the extension compile takes it. */
 async function storedFieldGroupsOf(
   adapter: unknown,
-  config: { fieldGroups?: readonly unknown[] }
+  config: { fieldGroups?: readonly unknown[] },
+  newDatabaseNaming?: () => Promise<FieldGroupNaming>
 ) {
   const { declaredFieldGroupStorage } = await import(
     "../../domains/field-groups/services/field-group-stored-tables"
   );
   return declaredFieldGroupStorage(
     adapter as Parameters<typeof declaredFieldGroupStorage>[0],
-    config.fieldGroups
+    config.fieldGroups,
+    newDatabaseNaming
   );
+}
+
+/** The names an empty database of the project starts its field groups on. */
+export async function newDatabaseNamingOf(
+  config: LoadConfigResult["config"],
+  cwd: string
+): Promise<FieldGroupNaming> {
+  const { emptyDatabaseFieldGroupNaming } = await import(
+    "../../domains/schema/migrate/new-database-naming"
+  );
+  return emptyDatabaseFieldGroupNaming(resolve(cwd, config.db.migrationsDir));
 }
 
 export async function ensureLocalizedCompanions(

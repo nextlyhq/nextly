@@ -42,7 +42,7 @@ vi.mock("@clack/prompts", () => ({
 }));
 
 // `../program` imports every command; the action needs only its context factory.
-vi.mock("../../program", () => {
+vi.mock("../../context", () => {
   const push = (m: unknown) => {
     lines.push(String(m));
   };
@@ -232,6 +232,7 @@ vi.mock("../../../services/collections/collection-sync-service", () => ({
 
 vi.mock("../../../services/singles/single-registry-service", () => ({
   SingleRegistryService: class {
+    async claimDeclared() {}
     async syncCodeFirstSingles() {
       return emptySync;
     }
@@ -243,6 +244,7 @@ vi.mock("../../../services/singles/single-registry-service", () => ({
 
 vi.mock("../../../services/field-groups/field-group-registry-service", () => ({
   FieldGroupRegistryService: class {
+    async claimDeclared() {}
     async syncCodeFirstComponents() {
       return emptySync;
     }
@@ -261,6 +263,17 @@ vi.mock("../../../services/users/user-field-definition-service", () => ({
 }));
 vi.mock("../../../services/users/user-ext-schema-service", () => ({
   UserExtSchemaService: class {},
+}));
+
+// The seeding lends its connection to the service container for its writes; with the database
+// and the permission service faked, there is nothing real to lend, so the lending runs the seeding
+// as it is.
+vi.mock("../../utils/lend-command-services", () => ({
+  withCommandServicesLent: <T>(
+    _adapter: unknown,
+    _logger: unknown,
+    run: () => Promise<T>
+  ): Promise<T> => run(),
 }));
 
 vi.mock("../../../domains/auth/services/permission-seed-service", () => {

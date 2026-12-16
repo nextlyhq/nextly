@@ -53,9 +53,12 @@ describe("a style field is a row", () => {
      * gets a checkbox row exactly backwards, so the sheet must not be
      * addressing the first child.
      */
-    expect(ruleBody(CHROME, ".nx-inspector__field > label")).toContain(
-      "grid-column: 1"
-    );
+    expect(
+      ruleBody(
+        CHROME,
+        ".nx-inspector__field > label,\n.nx-inspector__field > .nx-inspector__field-name"
+      )
+    ).toContain("grid-column: 1");
     expect(CHROME).not.toContain(".nx-inspector__field > :first-child");
   });
 
@@ -141,7 +144,7 @@ describe("the segmented control", () => {
   });
 });
 
-describe("the field stacks before a control runs out of room", () => {
+describe("a field's row at any width", () => {
   it("asks the container, not the viewport", () => {
     /*
      * The rail is resizable while the window stays wide, so a media query would
@@ -158,19 +161,18 @@ describe("the field stacks before a control runs out of room", () => {
     expect(fields).toContain("container-name: nx-inspector-fields");
   });
 
-  it("stacks at a width the supported minimum rail actually reaches", () => {
+  it("never stacks: the label column is fixed, and the control takes the rest", () => {
     /*
-     * The inspector's minimum is 280px and it carries 0.75rem of padding on
-     * each side, which leaves 16rem of container. A threshold below that never
-     * fires at the narrowest size the panel supports, so the row stays
-     * two-column exactly where it has least room to be.
-     *
-     * Asserted as the number rather than as "some threshold" because the
-     * arithmetic is the decision: 6.5rem of label and 0.5rem of gap leave under
-     * 11rem for a control below 18rem.
+     * A row that moved its label above its control below some width changed
+     * its type as the panel narrowed, and did so at the panel's default width
+     * once a classic scrollbar took its room. The label column keeps its
+     * width, and its words take a second line where they must.
      */
-    expect(CHROME).toContain(
+    expect(CHROME).not.toContain(
       "@container nx-inspector-fields (max-width: 18rem)"
+    );
+    expect(ruleBody(CHROME, ".nx-inspector__field")).toContain(
+      "var(--nx-field-label-column) minmax(0, 1fr)"
     );
   });
 });
@@ -271,13 +273,14 @@ describe("opacity's slider and field", () => {
     const row = ruleBody(CHROME, ".nx-style-inspector__opacity");
     expect(row).toContain("display: flex");
     expect(row).toContain("align-items: center");
-    // The number holds three digits and no more of the row.
+    // The number holds its range in full, "0 to 100", and no more of the
+    // row.
     expect(
       ruleBody(
         CHROME,
         ".nx-style-inspector__opacity > .nx-style-inspector__numeric"
       )
-    ).toContain("flex: 0 0 3.5rem");
+    ).toContain("flex: 0 0 4.25rem");
     expect(ruleBody(CHROME, ".nx-style-inspector__percent")).toContain(
       "color: var(--nx-builder-text-muted)"
     );
@@ -311,7 +314,8 @@ describe("text decoration's icons and style", () => {
   it("puts Style… beside the icons, and the popover's parts in rows", () => {
     const row = ruleBody(CHROME, ".nx-style-inspector__decoration");
     expect(row).toContain("display: flex");
-    expect(row).toContain("flex-wrap: wrap");
+    // Never under the icons: the label gives way to the two instead.
+    expect(row).toContain("flex-wrap: nowrap");
     // A control's height and a quiet edge, as the inspector's other buttons.
     const style = ruleBody(CHROME, ".nx-style-inspector__decoration-style");
     expect(style).toContain("block-size: var(--nx-builder-control-height)");

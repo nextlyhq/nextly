@@ -1,10 +1,10 @@
 ---
-title: Move saved sections, components and header & footer sets between sites
+title: Move saved sections and components between sites
 description: Export an item with everything it depends on as one file, and import it into another site after a preview.
 ---
 
-A saved section, a component or a header & footer set can be exported as one file and imported into
-another Nextly site. The file holds the item and everything it depends on, so it
+A saved section or a component, a header or a footer among them, can be exported as one file and
+imported into another Nextly site. The file holds the item and everything it depends on, so it
 looks the same on the site it goes to, apart from the site-wide choices that belong to
 that site, such as its blocks' own looks.
 
@@ -16,7 +16,7 @@ that site, such as its blocks' own looks.
 
 ## Export an item
 
-Open **Page Builder → Components**, **Saved sections** or **Header & footer**, open a row's actions
+Open **Page Builder → Components** or **Sections**, open a row's actions
 and choose **Export**. The browser saves a file named after the item, such as
 `hero.pattern.nextly.json`.
 
@@ -29,7 +29,7 @@ The file holds:
 - the images and other uploads it shows, with their bytes;
 - the list of block types it uses.
 
-It never holds a block's code, and it never says which header & footer set is the site's default:
+It never holds a block's code, and it never says which header or footer is the site's default:
 that belongs to the site. Nor does it hold the site's edits to a block's own look, such
 as a button's Primary: those change every block of that type on a site, so they stay
 with the site they were made on. An imported item draws with the target site's own
@@ -39,7 +39,7 @@ written incomplete.
 
 ## Import a file
 
-Above each of the three lists, choose **Import from file** and pick a file. Nothing is
+Above each list, choose **Import from file** and pick a file. Nothing is
 written until you have seen the preview and chosen **Import**. The preview shows:
 
 - **New on this site**: what the import adds.
@@ -49,10 +49,10 @@ written until you have seen the preview and chosen **Import**. The preview shows
   file's item is added under a new name (for example "Hero (2)") and the file points at
   it. You can instead use the existing item, and the file points at that. Nothing on
   the site is ever changed or overwritten.
-- **Breakpoints this site does not have**: a breakpoint matches only one with exactly
-  the same width. For each one with no match, choose **Add to this site** or **Drop its
-  styles and hide settings**. Adding is offered only to someone who may manage the
-  site's settings, and only while the site has room for another breakpoint.
+- **Screen sizes this site does not have**: a screen size (breakpoint) matches only one
+  with exactly the same width. For each one with no match, choose **Add to this site** or
+  **Drop its styles and hide settings**. Adding is offered only to someone who may manage
+  the site's settings, and only while the site has room for another screen size.
 
 The import cannot be confirmed when:
 
@@ -72,15 +72,24 @@ variables is left as written.
 When the site changes between the preview and the import (a breakpoint's width, say),
 the import is not applied: the preview is shown again for you to confirm.
 
-The import never makes a header & footer set the site's default.
+The import never makes a header or footer the site's default.
+
+### A file made from a header & footer set
+
+Earlier releases also exported header & footer sets, which named a header and a footer together.
+Sets are retired: a page chooses its header and its footer separately (see
+[Header & footer](/docs/page-builder/layouts#sites-that-used-header--footer-sets)). Importing such
+a file adds its header and footer as components, and no set; the preview names the header (or the
+footer, for a set with no header) as what the file was made from. Give a page one of them in its
+**Header** or **Footer** row.
 
 ## Through the API
 
 Both are plugin routes under `/admin/api/plugins/@nextlyhq/plugin-page-builder`, run as
 the caller with the same checks as the admin.
 
-- `POST /transfer/components/:id/export`, `/transfer/patterns/:id/export` and
-  `/transfer/layouts/:id/export` answer with the file.
+- `POST /transfer/components/:id/export` and `/transfer/patterns/:id/export` answer with
+  the file. `/transfer/layouts/:id/export` finds no set once a site's sets are carried over.
 - `POST /transfer/import` takes `{ file, choices, dryRun, expect }`:
   - with `dryRun: true` it answers with the preview and writes nothing;
   - `choices.conflicts` maps a clash's key (`component:<id>`, `class:<id>`,

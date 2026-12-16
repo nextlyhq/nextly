@@ -124,6 +124,17 @@
   border-color: var(--nx-input);
 }
 
+/* The command palette on a phone: inset 16px from each window edge. The
+   kit's dialog is full width there with a 16px margin on top of it, which
+   pushed its right edge 16px past the window. Unlayered, so it wins over the
+   kit's width and margin utilities; from 640px up their 512px box stands. */
+@media (width < 40rem) {
+  [data-slot="command-content"] {
+    width: calc(100% - 2rem);
+    margin: 0;
+  }
+}
+
 .nextly-admin {
   background-color: var(--nx-background);
   color: var(--nx-foreground);
@@ -347,31 +358,14 @@
   font-weight: 500;
 }
 
-/**
-    * Spacing & Layout Utilities
-    * 
-    * Consistent spacing scale and layout patterns
-    */
-
-/**
-    * Responsive & Layout Enhancements
-    * 
-    * Better responsive behavior and container queries
-    */
-
-/* Applies at all widths: `.border-input` is used app-wide, so it must not be
-   gated behind a breakpoint or narrow viewports fall back to the default border. */
-.border-input {
-  border-color: var(--nx-input);
-}
-
-.text-primary {
-  color: var(--nx-primary);
-}
-
-.ring-offset-background {
-  --tw-ring-offset-color: var(--nx-background);
-}
+/*
+ * No rule here reuses a Tailwind utility's name (`.border-input`,
+ * `.text-primary`). A rule outside the cascade layers beats every layered
+ * one, so it would outrank the utility's own state variants: an input's
+ * `aria-invalid:border-destructive` or `hover:border-primary` would lose to
+ * its resting `border-input`. The utilities already draw from the same
+ * tokens; `unlayered-utility-rules.test.tsx` holds the built sheet to this.
+ */
 
 /**
  * Lexical Editor Typeahead Styles
@@ -562,6 +556,54 @@
  */
 .hover-unified-table-row {
   @apply hover:bg-primary/5 hover:text-foreground transition-colors;
+}
+
+/*
+ * A list's row actions stay in view at the table's right edge: the table
+ * scrolls across under them, so every row's ⋯ is reachable without scrolling
+ * sideways first. The cell is painted as the surface under it, tinted as its
+ * row is (hovered, selected), so the cells passing under it never show
+ * through; an edge marks it while the table scrolls.
+ *
+ * `--nextly-admin-row-tint` is a local knob a row sets for its pinned cell,
+ * mixed from theme colours rather than being one, so it stays out of the
+ * `--nx-*` palette namespace, which only the theme's token file declares. Its
+ * name is the admin's own because the admin renders in the host app's
+ * document, where a generic name could inherit a value the host set.
+ */
+.nextly-admin [data-pinned="end"] {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background-color: var(--color-card);
+  background-image: linear-gradient(
+    var(--nextly-admin-row-tint, transparent),
+    var(--nextly-admin-row-tint, transparent)
+  );
+}
+
+.nextly-admin thead [data-pinned="end"] {
+  background-color: var(--nx-table-header-bg);
+}
+
+.nextly-admin [data-scrolls-across] [data-pinned="end"] {
+  box-shadow: inset 1px 0 0 var(--color-border);
+}
+
+.nextly-admin tr[data-state="selected"] {
+  --nextly-admin-row-tint: color-mix(
+    in oklab,
+    var(--color-muted) 50%,
+    transparent
+  );
+}
+
+.hover-unified-table-row:hover {
+  --nextly-admin-row-tint: color-mix(
+    in oklab,
+    var(--color-primary) 5%,
+    transparent
+  );
 }
 
 .hover-unified-table-row:hover * {

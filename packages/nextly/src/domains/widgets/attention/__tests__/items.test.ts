@@ -20,7 +20,7 @@ import {
   pluginDashboardSnapshots,
   type PluginDashboardSnapshot,
 } from "../../../../plugins/dashboard-declarations";
-import { definePlugin } from "../../../../plugins/plugin-context";
+import { definePlugin } from "../../../../plugins/define-plugin";
 import type { AttentionItem } from "../../declaration/dashboard";
 import {
   attentionItemFaults,

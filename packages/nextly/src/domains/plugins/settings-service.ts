@@ -117,7 +117,20 @@ export interface PluginSettingsStore {
     keys: readonly string[],
     computeRows: (
       current: PluginSettingRow[]
-    ) => Promise<PluginSettingRow[]> | PluginSettingRow[]
+    ) => Promise<PluginSettingRow[]> | PluginSettingRow[],
+    /**
+     * Work done inside the same transaction once the rows are written, handed
+     * the Drizzle handle the store wrote through: a record of the change that
+     * must commit with it or not at all.
+     */
+    afterWrite?: (tx: unknown) => Promise<void>,
+    /**
+     * Work done first in the transaction, before the owner row is claimed or
+     * any settings row read, on the same handle: the lock on the account
+     * making the change, which every change to what an account owns takes
+     * before the owned rows.
+     */
+    beforeClaim?: (tx: unknown) => Promise<void>
   ): Promise<void>;
 }
 
@@ -593,7 +606,21 @@ export class PluginSettingsService {
    */
   async set(
     patch: Record<string, unknown>,
-    opts?: { actorUserId?: string }
+    opts?: {
+      actorUserId?: string;
+      /**
+       * Run in the write's transaction once its rows are written, with the
+       * keys it changed (none when nothing moved), so a record of the change
+       * commits with it or not at all.
+       */
+      inTransaction?: (tx: unknown, changedKeys: string[]) => Promise<void>;
+      /**
+       * Run first in the write's transaction, before any settings row is
+       * claimed or read: the lock on the account making the change, taken
+       * before the rows, as every change to people and their access takes it.
+       */
+      firstInTransaction?: (tx: unknown) => Promise<void>;
+    }
   ): Promise<string[]> {
     // The merge happens INSIDE the store's transaction, against rows it has
     // locked. Reading first and writing afterwards let two callers patching
@@ -602,6 +629,7 @@ export class PluginSettingsService {
     // what the first had just changed. A rotated `clientSecret` undone by an
     // unrelated `clientId` edit is the shape that costs the most.
     let changedKeys: string[] = [];
+    const inTransaction = opts?.inTransaction;
     await this.deps.store.mutate(
       this.deps.owner,
       Object.keys(patch),
@@ -609,7 +637,11 @@ export class PluginSettingsService {
         const update = this.rowsForUpdate(stored, patch, opts);
         changedKeys = update.changedKeys;
         return update.rows;
-      }
+      },
+      inTransaction === undefined
+        ? undefined
+        : tx => inTransaction(tx, changedKeys),
+      opts?.firstInTransaction
     );
     return changedKeys;
   }

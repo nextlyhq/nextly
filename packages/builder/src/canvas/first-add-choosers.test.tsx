@@ -16,11 +16,18 @@ import {
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { FirstAdd } from "./first-add";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
+import { shownRectOf } from "./block-shown-rect";
 import { FirstAddChoosers } from "./first-add-choosers";
+
+// The real measure, unless a test answers it itself.
+vi.mock("./block-shown-rect", async importOriginal => {
+  const actual = await importOriginal<typeof import("./block-shown-rect")>();
+  return { ...actual, shownRectOf: vi.fn(actual.shownRectOf) };
+});
 
 afterEach(() => {
   cleanup();
@@ -143,5 +150,83 @@ describe("one picker per list", () => {
     // List B asks its own first question, not A's layout step.
     expect(screen.queryByText("Posts · choose a starting layout")).toBeNull();
     expect(question()).not.toBeNull();
+  });
+});
+
+/** The real measure, put back after a test answers it itself. */
+async function realMeasure(): Promise<void> {
+  const actual =
+    await vi.importActual<typeof import("./block-shown-rect")>(
+      "./block-shown-rect"
+    );
+  vi.mocked(shownRectOf).mockImplementation(actual.shownRectOf);
+}
+
+/** The list's block on the canvas, at `width`, `height` tall. */
+function measuredAt(
+  layer: HTMLElement,
+  width: number,
+  height: number
+): ReturnType<typeof shownRectOf> {
+  const element = layer.ownerDocument.querySelector('[data-nx-node="list"]');
+  return element === null
+    ? null
+    : { rect: { x: 0, y: 0, width, height }, element, scale: 1 };
+}
+
+describe("a block whose place never settles", () => {
+  afterEach(realMeasure);
+
+  // A page whose layout answers each measure with a different place (a
+  // scrollbar coming and going, a fraction of a pixel rounded another way
+  // each time) must not make the chooser measure again and again in one go:
+  // React stops that with "Maximum update depth exceeded", the admin's error
+  // boundary takes the editor down, and the author sees the page start over.
+  it("measures once for the step, however the place moves", async () => {
+    const reads = vi.mocked(shownRectOf);
+    reads.mockClear();
+    // A pixel more on every read: never the same place twice.
+    reads.mockImplementation(layer =>
+      measuredAt(layer, 600, 120 + reads.mock.calls.length)
+    );
+    expect(() =>
+      render(<Host editor={editorOf(documentWith({}))} />)
+    ).not.toThrow();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(question()).not.toBeNull();
+    // One measure: where the block is, and where it is once room is made
+    // for the chooser. None for the place that measure set.
+    expect(reads.mock.calls.length).toBe(2);
+  });
+
+  // The chooser wraps to its width, so the room it needs is read with its
+  // plate already at the block's width: read at any other width, the block
+  // would keep a room the chooser does not fill, since nothing measures
+  // again on the place alone.
+  it("makes room for the chooser as tall as it is at the block's width", async () => {
+    vi.mocked(shownRectOf).mockImplementation(layer =>
+      measuredAt(layer, 600, 80)
+    );
+    const heights = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        if (!this.classList.contains("nx-first-add__room")) return 0;
+        // Narrower than the block, the chooser wraps to three times as tall.
+        return this.parentElement?.style.width === "600px" ? 120 : 360;
+      });
+    try {
+      render(<Host editor={editorOf(documentWith({}))} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const block = document.querySelector<HTMLElement>(
+        '[data-nx-node="list"]'
+      );
+      expect(block?.style.getPropertyValue("min-block-size")).toBe("120px");
+    } finally {
+      heights.mockRestore();
+    }
   });
 });

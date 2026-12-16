@@ -9,6 +9,7 @@
  * @module components/ui/table/data-table/cell-registry
  */
 
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 
 import type {
@@ -235,7 +236,7 @@ const uploadRenderer: CellRenderer = ({ value }: CellContext) => {
   if (typeof url === "string") {
     return (
       <img
-        src={url}
+        src={adminMediaSrc(url)}
         alt={typeof name === "string" ? name : "media"}
         className="h-8 w-8 rounded-md border border-border object-cover"
       />

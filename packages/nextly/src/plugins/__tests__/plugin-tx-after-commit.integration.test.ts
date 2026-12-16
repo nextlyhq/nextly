@@ -28,7 +28,7 @@ import type { CacheRevalidator } from "../../revalidation/types";
 import type { CollectionsHandler } from "../../services/collections-handler";
 import type { CollectionEntryService } from "../../services/collections/collection-entry-service";
 import { pdfDocument } from "../../services/upload-validation/__tests__/format-fixtures";
-import type { CollectionService } from "../../services/collections/collection-service";
+import type { PluginCollectionService } from "../service-opts";
 import type { UserService } from "../../services/users/user-service";
 import { getMediaStorage } from "../../storage/storage";
 import {
@@ -61,7 +61,7 @@ afterEach(async () => {
 interface Captured {
   db: PluginContext["db"];
   users: PluginUserService;
-  collections: CollectionService;
+  collections: PluginCollectionService;
   media: PluginMediaService;
   settings: PluginSettingsApi;
 }
@@ -91,7 +91,7 @@ async function boot(
       captured = {
         db: ctx.db,
         users: ctx.services.users,
-        collections: ctx.services.collections as unknown as CollectionService,
+        collections: ctx.services.collections,
         media: ctx.services.media,
         settings: ctx.settings as PluginSettingsApi,
       };
@@ -172,9 +172,9 @@ async function boot(
 async function writeEverything(ctx: Captured, tag: string): Promise<void> {
   await ctx.users.create(
     { email: `${tag}@example.com`, name: tag, password: "Passw0rd!long" },
-    {}
+    { as: "system" }
   );
-  await ctx.collections.createEntry(SLUG, { title: tag }, {});
+  await ctx.collections.createEntry(SLUG, { title: tag }, { as: "system" });
   await ctx.media.upload(
     {
       buffer: PDF,
@@ -182,7 +182,7 @@ async function writeEverything(ctx: Captured, tag: string): Promise<void> {
       mimeType: "application/pdf",
       size: PDF.length,
     },
-    {}
+    { as: "system" }
   );
   // No settings write: one is refused inside a plugin's transaction
   // (`plugin-settings-in-transaction.integration.test.ts`). Its announcement
@@ -246,7 +246,7 @@ describe.each(MATRIX)(
       expect(seen.revalidated).toEqual([]);
       // The control: the writes really were undone, so silence is correct.
       expect(
-        await ctx.users.findByEmail("rolled-back@example.com", {})
+        await ctx.users.findByEmail("rolled-back@example.com", { as: "system" })
       ).toBeNull();
     });
 
@@ -273,13 +273,21 @@ describe.each(MATRIX)(
       const { ctx, seen } = await boot(dialect);
 
       await transactionOf(ctx.db)(async () => {
-        await ctx.collections.createEntry(SLUG, { title: "kept" }, {});
+        await ctx.collections.createEntry(
+          SLUG,
+          { title: "kept" },
+          { as: "system" }
+        );
         // A service's own transaction nests as a savepoint; this one fails
         // after the entry inside it was written, so the entry and its effects
         // go with it.
         await ctx.collections
           .withTransaction(async () => {
-            await ctx.collections.createEntry(SLUG, { title: "undone" }, {});
+            await ctx.collections.createEntry(
+              SLUG,
+              { title: "undone" },
+              { as: "system" }
+            );
             await adapterOf(current!).afterCommit(() => {
               seen.log.push("callback:undone");
             });
@@ -295,7 +303,7 @@ describe.each(MATRIX)(
             name: "s",
             password: "Passw0rd!long",
           },
-          {}
+          { as: "system" }
         );
       });
       await current!.events.settle();
@@ -311,7 +319,11 @@ describe.each(MATRIX)(
     it("announces as the service returns outside any transaction", async () => {
       const { ctx, seen } = await boot(dialect);
 
-      await ctx.collections.createEntry(SLUG, { title: "alone" }, {});
+      await ctx.collections.createEntry(
+        SLUG,
+        { title: "alone" },
+        { as: "system" }
+      );
       const afterCreate = [...seen.log];
       await ctx.settings.set({ port: 8443 });
 
@@ -330,7 +342,7 @@ describe.each(MATRIX)(
       const { ctx, seen } = await boot(dialect);
       const doomed = await ctx.users.create(
         { email: "doomed@example.com", name: "d", password: "Passw0rd!long" },
-        {}
+        { as: "system" }
       );
       await current!.events.settle();
       seen.log.length = 0;
@@ -338,7 +350,7 @@ describe.each(MATRIX)(
 
       await expect(
         transactionOf(ctx.db)(async () => {
-          await ctx.users.delete(doomed.id, {});
+          await ctx.users.delete(doomed.id, { as: "system" });
           await current!.nextly.updateSingle({
             slug: "site",
             data: { siteName: "rolled-back", _overwrite: true },
@@ -352,11 +364,11 @@ describe.each(MATRIX)(
       expect(seen.revalidated).toEqual([]);
       // The control: the account is still there, so silence is correct.
       expect(
-        await ctx.users.findByEmail("doomed@example.com", {})
+        await ctx.users.findByEmail("doomed@example.com", { as: "system" })
       ).not.toBeNull();
 
       await transactionOf(ctx.db)(async () => {
-        await ctx.users.delete(doomed.id, {});
+        await ctx.users.delete(doomed.id, { as: "system" });
         await current!.nextly.updateSingle({
           slug: "site",
           data: { siteName: "committed", _overwrite: true },
@@ -380,7 +392,7 @@ describe.each(MATRIX)(
               tx,
               SLUG,
               { title: "in-tx" },
-              {}
+              { as: "system" }
             )
           );
           throw new Error("later step failed");
@@ -395,7 +407,7 @@ describe.each(MATRIX)(
             tx,
             SLUG,
             { title: "in-tx" },
-            {}
+            { as: "system" }
           )
         )
       );
@@ -408,7 +420,7 @@ describe.each(MATRIX)(
       const created = (await ctx.collections.createEntry(
         SLUG,
         { title: "before" },
-        {}
+        { as: "system" }
       )) as unknown as { item: { id: string } };
       const id = created.item.id;
       await current!.events.settle();
@@ -419,9 +431,9 @@ describe.each(MATRIX)(
           SLUG,
           id,
           { title: "after", _overwrite: true },
-          {}
+          { as: "system" }
         );
-        await ctx.collections.deleteEntry(SLUG, id, {});
+        await ctx.collections.deleteEntry(SLUG, id, { as: "system" });
       };
 
       await expect(
@@ -435,9 +447,9 @@ describe.each(MATRIX)(
       expect(seen.log).toEqual([]);
       expect(seen.revalidated).toEqual([]);
       // The control: the entry is still there as it was, so silence is correct.
-      expect((await ctx.collections.findEntryById(SLUG, id, {})).title).toBe(
-        "before"
-      );
+      expect(
+        (await ctx.collections.findEntryById(SLUG, id, { as: "system" })).title
+      ).toBe("before");
 
       await transactionOf(ctx.db)(updateThenDelete);
       await current!.events.settle();
@@ -469,12 +481,20 @@ if (getConfiguredTestDialects().includes("mysql")) {
         const { ctx, seen } = await boot("mysql");
 
         const outcome = await transactionOf(ctx.db)(async () => {
-          await ctx.collections.createEntry(SLUG, { title: "kept" }, {});
+          await ctx.collections.createEntry(
+            SLUG,
+            { title: "kept" },
+            { as: "system" }
+          );
           // MySQL joins the service's transaction flat: no savepoint can undo
           // its part alone, so its failure fails the plugin's transaction.
           await ctx.collections
             .withTransaction(async () => {
-              await ctx.collections.createEntry(SLUG, { title: "undone" }, {});
+              await ctx.collections.createEntry(
+                SLUG,
+                { title: "undone" },
+                { as: "system" }
+              );
               throw new Error("the joined call failed");
             })
             .catch(() => undefined);

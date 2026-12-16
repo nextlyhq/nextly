@@ -1,0 +1,244 @@
+/**
+ * Move an entry to the trash, on the delete's own transaction: every row it
+ * stores is copied into one trash record before the delete removes them, so
+ * the delete goes on exactly as before and every read path, which reads the
+ * entry's tables, finds it gone without a filter it could forget.
+ *
+ * A database that has no trash table yet (`nextly migrate` creates it) keeps
+ * deletes permanent, as they were, and says so once.
+ *
+ * @module domains/trash/move-to-trash
+ */
+import { randomUUID } from "node:crypto";
+
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+
+import type { RequestActor } from "../../auth/request-actor";
+import { lockingReads } from "../../database/locking-reads";
+import { getService } from "../../di/service-access";
+import { TRASH_TABLE } from "../../schemas/trash";
+import {
+  entriesDeletedWith,
+  entryDeletesOthers,
+} from "../collections/services/entry-still-referenced";
+import type { FieldGroupRegistryService } from "../field-groups/services/field-group-registry-service";
+import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
+import { sanitizedChange } from "../webhooks/envelope";
+import {
+  sensitiveFieldPaths,
+  type SensitiveFieldSource,
+} from "../webhooks/sensitive-fields";
+
+import { captureEntry, type CapturedField } from "./capture-entry";
+import { fieldHasReadRule } from "./field-read-rule";
+import { trashActorColumns } from "./trash-actor";
+
+/** How long an item stays in the trash before it leaves for good. */
+const TRASH_KEEP_DAYS = 30;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The longest a list's label is kept, in characters. */
+const MAX_LABEL = 255;
+
+/** The fields a list's label is taken from, the first with a value. */
+export const TRASH_LABEL_FIELDS = ["title", "name", "slug"] as const;
+
+/** Whether a core table is in the database, asked on a transaction. */
+export interface TrashTableProbe {
+  tableExistsThrough(tx: TransactionContext, table: string): Promise<boolean>;
+  getCapabilities(): { dialect: SupportedDialect };
+}
+
+/** Where the once-only notice of a database without the trash goes. */
+export interface TrashLogger {
+  warn(message: string, context?: Record<string, unknown>): void;
+}
+
+/** What one entry's move to the trash needs to know. */
+export interface MoveEntryToTrashInput {
+  collection: string;
+  tableName: string;
+  entryId: string;
+  fields: readonly CapturedField[];
+  /**
+   * The schema with its field groups expanded, as the deleted event reads it:
+   * the document is kept without the values it strips (hidden and password
+   * fields, at any depth), so a restore's event can never carry them.
+   */
+  sensitiveFields: readonly SensitiveFieldSource[];
+  /** The entry in the shape a read gives it, as its deleted event carries it. */
+  document: Record<string, unknown>;
+  /** The collection's registry id, which a restore checks it still has. */
+  collectionId?: string;
+  /** Who deleted it, as the delete records it. */
+  actor: RequestActor;
+  /** The person's name, where a person deleted it. */
+  actorName?: string | null;
+  /** When it was deleted; now unless a test fixes the clock. */
+  now?: Date;
+}
+
+/** Whether the entry went to the trash, and its record's id when it did. */
+export type MoveEntryToTrashResult =
+  | { trashed: true; trashId: string }
+  | { trashed: false };
+
+let warnedNoTrash = false;
+
+/**
+ * What a list names the item by, and the field it came from: its title,
+ * else its name, else its slug, as text, cut to the column's length. A field
+ * with a read rule of its own is passed over: the list is shown to whoever
+ * may read the collection, and the rule cannot be judged for a row that is
+ * gone. The field is kept, so a list judges the label again under the
+ * field's rules as they are when it is read.
+ */
+function trashLabelOf(
+  collection: string,
+  document: Record<string, unknown>,
+  fields: readonly CapturedField[]
+): { label: string; field: string } | undefined {
+  for (const key of TRASH_LABEL_FIELDS) {
+    if (fieldHasReadRule(collection, key, fields)) continue;
+    const value = document[key];
+    if (typeof value === "string" && value.trim() !== "") {
+      return {
+        label: value.length > MAX_LABEL ? value.slice(0, MAX_LABEL) : value,
+        field: key,
+      };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Copy every row of `input.entryId` into a trash record on `tx`, before the
+ * delete removes them. Answers `trashed: false`, with nothing written, where
+ * the database has no trash table yet, and where the entry's row is not there.
+ * Throws a conflict, with nothing written, where the delete would also delete
+ * other entries linked to this one (`entryDeletesOthers`).
+ */
+export async function moveEntryToTrash(
+  tx: TransactionContext,
+  db: TrashTableProbe,
+  input: MoveEntryToTrashInput,
+  logger?: TrashLogger
+): Promise<MoveEntryToTrashResult> {
+  // A catalogue read on the delete's own connection: a statement against a
+  // missing table would abort the transaction on PostgreSQL.
+  if (!(await db.tableExistsThrough(tx, TRASH_TABLE))) {
+    if (!warnedNoTrash) {
+      warnedNoTrash = true;
+      logger?.warn(
+        "Deleted entries are removed for good: this database has no trash yet. Run `nextly migrate` to keep them in the trash for 30 days.",
+        { table: TRASH_TABLE }
+      );
+    }
+    return { trashed: false };
+  }
+  // A delete that would take other entries with it, through a relationship
+  // that deletes its entries with the one they point at, is refused before
+  // anything is copied: the trash keeps this entry alone, so the others could
+  // not come back with it. The delete's transaction has locked the entry's
+  // row, so an entry linked to it meanwhile waits and is counted.
+  const taken = await entriesDeletedWith(
+    tx.getDrizzle(),
+    db.getCapabilities().dialect,
+    input.tableName,
+    input.entryId
+  );
+  if (taken.length > 0) {
+    throw entryDeletesOthers(taken, {
+      collection: input.collection,
+      entryId: input.entryId,
+    });
+  }
+  // Every field group's table and definition, read on the delete's
+  // transaction as the delete's own walk reads the tables.
+  const registry: FieldGroupRegistryService = getService(
+    "fieldGroupRegistryService"
+  );
+  const fieldGroups = await registry.getAllDefinitionsOn(tx.getDrizzle());
+  // The rows as they stand now, which the delete removes: on MySQL a plain
+  // read answers from the transaction's first snapshot, and would keep an
+  // older copy than the one deleted if a save committed since.
+  const captured = await captureEntry(
+    lockingReads(tx, db.getCapabilities().dialect),
+    {
+      collection: input.collection,
+      tableName: input.tableName,
+      entryId: input.entryId,
+      fields: input.fields,
+      fieldGroupTables: fieldGroups.map(group => group.tableName),
+      fieldGroups,
+      tableExists: table => db.tableExistsThrough(tx, table),
+      dialect: db.getCapabilities().dialect,
+    }
+  );
+  if (captured === undefined) return { trashed: false };
+  const trashedAt = input.now ?? new Date();
+  const trashId = randomUUID();
+  // Hidden and password values left out, as every delivery leaves them out:
+  // the copy kept, and the label a list shows, are both taken from it.
+  const document = sanitizedChange({
+    data: input.document,
+    sensitiveFields: sensitiveFieldPaths(input.sensitiveFields),
+  }).data;
+  const labelled = trashLabelOf(input.collection, document, input.fields);
+  await tx.insert(TRASH_TABLE, {
+    id: trashId,
+    kind: "entry",
+    scopeSlug: input.collection,
+    collectionId: input.collectionId ?? null,
+    itemId: input.entryId,
+    label: labelled?.label ?? null,
+    stored: {
+      ...captured,
+      ...(input.collectionId === undefined
+        ? {}
+        : { collectionId: input.collectionId }),
+      ...(labelled === undefined ? {} : { labelField: labelled.field }),
+      document,
+    },
+    storageKey: null,
+    madePrivate: false,
+    ...trashActorColumns(input.actor, input.actorName ?? null),
+    // Set once the delete records its history event, below the copy.
+    deletedEventId: null,
+    trashedAt,
+    purgeAt: new Date(trashedAt.getTime() + TRASH_KEEP_DAYS * DAY_MS),
+  });
+  return { trashed: true, trashId };
+}
+
+/**
+ * Record on the trash record `trashId` the history event that recorded its
+ * entry's deletion, on the delete's own transaction: the life a restore goes
+ * on with, and whose history retention keeps while the entry is in the trash.
+ */
+export async function noteTrashedEntryDeletion(
+  tx: TransactionContext,
+  trashId: string,
+  deletedEventId: string
+): Promise<void> {
+  await tx.update(
+    TRASH_TABLE,
+    { deletedEventId },
+    { and: [{ column: "id", op: "=", value: trashId }] }
+  );
+}
+
+/**
+ * Takes back the trash copy a delete made, on the delete's own transaction,
+ * where the delete then removed nothing: the entry was not deleted, so it
+ * is not in the trash either.
+ */
+export async function withdrawTrashCopy(
+  tx: TransactionContext,
+  trashId: string
+): Promise<void> {
+  await tx.delete(TRASH_TABLE, {
+    and: [{ column: "id", op: "=", value: trashId }],
+  });
+}

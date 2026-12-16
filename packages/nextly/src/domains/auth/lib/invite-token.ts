@@ -13,7 +13,7 @@
 
 import { randomBytes, createHash } from "crypto";
 
-import { getBaseUrl } from "../../../shared/lib/get-base-url";
+import { getPublicOrigin } from "../../../shared/lib/get-base-url";
 import { wholeSecondExpiry } from "../services/token-account-binding";
 
 /**
@@ -64,14 +64,31 @@ export function generateInviteTokenValue(): InviteTokenValue {
 }
 
 /**
- * Build the copyable set-password link from a raw token. The base URL follows
- * the same resolution as outbound email links (`getBaseUrl`), so a configured
- * `NEXT_PUBLIC_APP_URL` produces an absolute link in every environment.
+ * The address an invite link will name, resolved as outbound email links are:
+ * `NEXT_PUBLIC_APP_URL`, else the request's known address, else, with no
+ * request, Vercel's production address. Null when the site has none: the
+ * invite is still made, and its link is the path alone, which the admin
+ * completes with the address it is open on. A request's unknown `Host` or
+ * forwarded host is never used, so a forger cannot shape the link.
+ */
+export function inviteLinkOrigin(): string | null {
+  return getPublicOrigin();
+}
+
+/**
+ * What the response for an invite with a path-only link says: no email went
+ * out, and the setting that gives the link an address.
+ */
+export const INVITE_ADDRESS_MISSING_NOTICE =
+  "No invite email was sent, and this link has no address: open it on the address your site is served on. Set NEXT_PUBLIC_APP_URL so invite links and emails carry your site's address.";
+
+/**
+ * Build the copyable set-password link from a raw token, on `origin` as
+ * {@link inviteLinkOrigin} gave it. With no origin, the path alone.
  */
 export function buildAcceptInviteLink(
   rawToken: string,
-  baseUrlOverride?: string | null
+  origin: string | null
 ): string {
-  const baseUrl = getBaseUrl(baseUrlOverride);
-  return `${baseUrl}${ACCEPT_INVITE_PATH}?token=${encodeURIComponent(rawToken)}`;
+  return `${origin ?? ""}${ACCEPT_INVITE_PATH}?token=${encodeURIComponent(rawToken)}`;
 }

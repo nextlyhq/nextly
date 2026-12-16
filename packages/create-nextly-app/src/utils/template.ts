@@ -7,15 +7,21 @@ import fs from "fs-extra";
 
 import { bundledSkillsVersionOrNull } from "../generators/agent-skills";
 import { buildNextConfigTemplate } from "../generators/next-config";
+import {
+  generateProjectReadme,
+  type ProjectReadmeInput,
+} from "../generators/readme";
 import { recordLaunchingPackageManager } from "../installers/package-manager-field";
 import { EXACT_VERSION } from "../lib/exact-version";
 import { nextlySource, type NextlySource } from "../lib/nextly-release";
 import { packageVersion } from "../lib/package-version";
 import { getAvailableTemplateNames } from "../lib/templates";
+import type { Host } from "../plan/values";
 // The one source of the Next.js and React versions a project declares.
 import { SUPPORTED_RANGES, scaffoldRange } from "../supported-versions";
 import type {
   DatabaseConfig,
+  DatabaseType,
   PackageManager,
   ProjectApproach,
   ProjectType,
@@ -23,6 +29,7 @@ import type {
 
 import { binaryRunner, scriptRunner } from "./package-manager-commands";
 import { PLUGIN_NODE_ENGINES } from "./plugin-node";
+import { findEnclosingWorkspace } from "./workspace";
 
 /**
  * Templates whose `nextly.config.ts` registers `formBuilderPlugin`. The
@@ -1004,11 +1011,9 @@ async function restoreShippedNames(
  *
  * Resolution order:
  * 1. Explicit localTemplatePath (--local-template flag, for development)
- * 2. Bundled templates in the package (fallback for blank template)
+ * 2. Bundled templates in the package
  *
- * For content templates (blog, etc.), the CLI downloads templates from
- * GitHub Codeload at runtime. This function is used for bundled/local
- * template resolution only.
+ * Every template a run can start from is bundled; nothing is downloaded.
  *
  * @param localTemplatePath - Optional explicit path (from --local-template flag)
  */
@@ -1179,13 +1184,44 @@ const PINNED_VERSIONS: Record<string, string> = {
   "@types/react-dom": "^19",
   "@tailwindcss/postcss": "^4",
   tailwindcss: "^4",
-  eslint: "^9",
+  // ESLint 10, as create-next-app writes: ESLint 9 is past end of life, and
+  // `eslint-config-next` supports 10 from 16.4.0, below the reviewed release.
+  // The plugin scaffold's `@eslint/js` reads the same range, since each
+  // `@eslint/js` major peers on the ESLint major of the same number.
+  eslint: "^10",
   // Compiles `nextly.config.ts` so the dev server and the CLI can read it.
   // An optional peer of `nextly` rather than a dependency, because nothing
   // that serves a request needs it: a production install omitting dev
   // dependencies never downloads it.
   esbuild: "^0.28.1",
+  // Dependencies
+  // Vercel's function helpers, for a project on Vercel with PostgreSQL or
+  // MySQL (see `hostingDependencies`). One major, inside the range the
+  // PostgreSQL and MySQL adapters accept as their optional peer; a test holds
+  // it there, so a widened or bumped range cannot leave the adapters' peer.
+  "@vercel/functions": "^4",
 };
+
+/**
+ * The packages a project needs for where it will run, as name and range: the
+ * one rule a fresh scaffold's package.json and the install into an existing
+ * app both read, so the two cannot disagree.
+ *
+ * On Vercel with PostgreSQL or MySQL that is `@vercel/functions`. The adapter
+ * hands its pool to `attachDatabasePool`, which keeps a function instance
+ * alive until its idle connections have closed rather than suspending it with
+ * them open; without the package the adapter only warns and relies on its
+ * short idle timeout. SQLite has no pool to attach, and another host, or one
+ * not chosen yet, needs nothing.
+ */
+export function hostingDependencies(
+  host: Host | undefined,
+  databaseType: DatabaseType
+): Record<string, string> {
+  if (host !== "vercel") return {};
+  if (databaseType !== "postgresql" && databaseType !== "mysql") return {};
+  return { "@vercel/functions": PINNED_VERSIONS["@vercel/functions"] };
+}
 
 /**
  * Dev dependencies a project needs so the dev server and the CLI can read
@@ -1312,7 +1348,13 @@ export async function generatePackageJson(
    * than what its templates ship — see {@link projectHasSearchIndexScript}. Omitting it means
    * "there is no project on disk to ask", and no search step is emitted.
    */
-  targetDir?: string
+  targetDir?: string,
+  /**
+   * Where the site will run, which adds what that host needs (see
+   * {@link hostingDependencies}). Left out, the host is not known and nothing
+   * is added.
+   */
+  host?: Host
 ): Promise<string> {
   // Plugins are a publishable library, not an app — different package.json.
   if (projectType === "plugin") {
@@ -1377,6 +1419,10 @@ export async function generatePackageJson(
   // version visible and correct from day one. Must match
   // scripts/drizzle-version.cjs.
   dependencies["drizzle-orm"] = "1.0.0-rc.4";
+
+  // What the host needs, from the rule the existing-app install reads too.
+  // Added under yalc as well: these come from the registry, not Nextly.
+  Object.assign(dependencies, hostingDependencies(host, database.type));
 
   // DB drivers are regular deps of their respective adapter packages and
   // will be installed as transitive deps. No need to list them here.
@@ -1447,9 +1493,17 @@ export async function generatePackageJson(
       // And `|| true` turned a failed index build into a successful one. The
       // search page then ships pointing at an index that was never written,
       // which fails in the browser rather than in CI.
+      //
+      // Every CLI step runs with `--mode production`. A deploy often builds
+      // with NODE_ENV unset, and without a mode the CLI picks its environment
+      // files from NODE_ENV, so it would read `.env.development` and migrate
+      // the development database while the `next build` after it reads
+      // `.env.production`. `nextly plugins add` copies the migrate step's
+      // mode onto each install step it adds.
       build: [
-        "nextly migrate",
-        ...pluginInstalls,
+        ...["nextly migrate", ...pluginInstalls].map(
+          step => `${step} --mode production`
+        ),
         "next build",
         ...(shipsSearchIndex ? ["node scripts/build-search-index.mjs"] : []),
       ].join(" && "),
@@ -1482,6 +1536,33 @@ export async function generatePackageJson(
   };
 
   return JSON.stringify(pkg, null, 2) + "\n";
+}
+
+/** What keeps a SQLite project's local database out of git: the file, and its journal and WAL files. */
+const SQLITE_IGNORES = ["*.db", "*.db-journal", "*.db-wal", "*.db-shm"];
+
+/**
+ * Adds the SQLite database's files to the project's `.gitignore`, those it
+ * does not list yet. The database holds this machine's content and is made
+ * at the first run or by the first `nextly plugins add`, so without these
+ * lines the first commit, and every commit after it, would carry it. A
+ * linked `.gitignore` is shared with whatever else links to it, so it is
+ * left alone, as the env file's line is.
+ */
+async function ignoreSqliteDatabase(targetDir: string): Promise<void> {
+  const file = path.join(targetDir, ".gitignore");
+  const stat = await fs.lstat(file).catch(() => undefined);
+  if (stat?.isSymbolicLink()) return;
+  const text = stat ? await fs.readFile(file, "utf-8") : "";
+  const listed = new Set(text.split(/\r?\n/).map(line => line.trim()));
+  const missing = SQLITE_IGNORES.filter(pattern => !listed.has(pattern));
+  if (missing.length === 0) return;
+  const separator = text === "" || text.endsWith("\n") ? "" : "\n";
+  await fs.writeFile(
+    file,
+    `${text}${separator}\n# SQLite: the local database, and the journal and WAL files beside it\n${missing.join("\n")}\n`,
+    "utf-8"
+  );
 }
 
 /**
@@ -1591,14 +1672,20 @@ async function generatePluginPackageJson(
     "@types/react": PINNED_VERSIONS["@types/react"],
     "@types/react-dom": PINNED_VERSIONS["@types/react-dom"],
     typescript: PINNED_VERSIONS.typescript,
+    // The floors Nextly's own packages build and test with, so a new plugin
+    // starts on releases this repository has run.
     tsdown: "^0.23.1",
-    vitest: "^5.0.5",
+    vitest: "^5.1.2",
     // Vitest's peer, declared because Yarn installs no peers: without it a
     // Yarn-scaffolded plugin installs, and then `yarn test` cannot load Vite.
-    vite: "^7.3.5",
+    // 7.3.8 is the first 7.x past GHSA-p4f5-76q4-ffq7, a remote code execution
+    // through the dev server, so the range admits no version before it.
+    vite: "^7.3.8",
     eslint: PINNED_VERSIONS.eslint,
     "@eslint/js": PINNED_VERSIONS.eslint,
-    "typescript-eslint": "^8.0.0",
+    // 8.56.0 is the first typescript-eslint whose peer range admits ESLint 10,
+    // so the range admits no release the scaffold's own ESLint cannot load.
+    "typescript-eslint": "^8.56.0",
     // The design-token rules the admin holds itself to. Shipped to the author
     // rather than documented at them: a rule that runs only in Nextly's own
     // repository governs the first-party plugins and nothing anyone else builds.
@@ -1626,8 +1713,9 @@ async function generatePluginPackageJson(
     // Only the built library ships. The dev/ playground is never published.
     files: ["dist"],
     keywords: ["nextly", "nextly-plugin"],
-    // The Node its build and test tools both run on, so a plugin never
-    // promises one its own `build` or `test` script refuses.
+    // The Node its build and test tools and the Nextly packages it installs
+    // all run on, so a plugin never promises one its own `build` or `test`
+    // script refuses or its install warns about.
     engines: { node: PLUGIN_NODE_ENGINES },
     scripts: {
       build: "tsdown",
@@ -1640,6 +1728,19 @@ async function generatePluginPackageJson(
     },
     peerDependencies,
     devDependencies,
+    // What the plugin needs, read by `nextly plugins add` before any of its
+    // code runs. It says what `src/plugin.ts` does: the same Nextly range
+    // (the `nextly` peer, which `{{nextlyRange}}` is resolved to as well),
+    // its `myPlugin()` factory and its one collection. The template's
+    // `declaration.test.ts` checks the two agree, so an author who changes
+    // one and not the other sees the suite fail.
+    nextly: {
+      format: 1,
+      core: peerDependencies.nextly,
+      databases: ["postgresql", "mysql", "sqlite"],
+      plugin: { export: "myPlugin", call: true },
+      collections: ["examples"],
+    },
     // Native build-script allowlist is NOT emitted here: pnpm 11 ignores the
     // package.json `pnpm` field. It lives in pnpm-workspace.yaml instead (written
     // by copyPluginTemplate via generatePnpmWorkspaceYaml).
@@ -1692,9 +1793,11 @@ export const NEXTLY_NATIVE_BUILD_DEPENDENCIES: Exclude<
  *     reads the `pnpm` field from package.json at all.
  *   - pnpm 10.6+ reads `onlyBuiltDependencies` (an array; deprecated in 11).
  *
- * Both keys are emitted so native deps compile on any pnpm 10.6+/11. npm and
- * yarn ignore the file entirely, and pnpm 9 runs build scripts by default, so
- * it is safe to ship in every scaffold regardless of package manager.
+ * Both keys are emitted so native deps compile on any pnpm 10.6+/11. pnpm 9
+ * runs build scripts by default. npm, Yarn and Bun never read the file; it is
+ * written for every project outside another workspace, so one installed with
+ * another manager and later run with pnpm still builds them (see
+ * writePnpmWorkspaceFile).
  *
  * `packages` is emitted for pnpm 9 specifically. Before pnpm repurposed this
  * file as the general settings home, its mere presence declared a workspace
@@ -1741,6 +1844,47 @@ export function generatePnpmWorkspaceYaml(): string {
     `allowBuilds:\n${allowBuilds}\n` +
     `onlyBuiltDependencies:\n${onlyBuilt}\n`
   );
+}
+
+/**
+ * Write the project's `pnpm-workspace.yaml`, whatever manager installs it,
+ * but never inside another workspace, where a file of its own would make the
+ * project a second, separate workspace (the installer says how to join that
+ * one). npm, Yarn and Bun never read the file; it is there for the day the
+ * project is run with pnpm, which reinstalls and, without this allowlist,
+ * refuses better-sqlite3's build and leaves the site with no SQLite binding.
+ * Says whether it was written, since the `.npmrc` only undoes a side effect
+ * of this file and is not wanted without it.
+ */
+async function writePnpmWorkspaceFile(targetDir: string): Promise<boolean> {
+  if (await findEnclosingWorkspace(targetDir)) return false;
+  await fs.writeFile(
+    path.join(targetDir, "pnpm-workspace.yaml"),
+    generatePnpmWorkspaceYaml(),
+    "utf-8"
+  );
+  return true;
+}
+
+/**
+ * Write a new app project's own README (see {@link generateProjectReadme}),
+ * unless the folder already has one: a scaffold over an existing folder keeps
+ * the person's file. Created with `wx`, so the check and the write are one
+ * step and nothing is replaced.
+ */
+async function writeProjectReadme(
+  targetDir: string,
+  input: ProjectReadmeInput
+): Promise<void> {
+  await fs
+    .writeFile(
+      path.join(targetDir, "README.md"),
+      generateProjectReadme(input),
+      { encoding: "utf-8", flag: "wx" }
+    )
+    .catch((error: unknown) => {
+      if ((error as { code?: string }).code !== "EEXIST") throw error;
+    });
 }
 
 /**
@@ -1865,7 +2009,7 @@ export interface CopyTemplateOptions {
   useYalc?: boolean;
   /** Schema approach for content templates (code-first, visual) */
   approach?: ProjectApproach;
-  /** Explicit paths to base and template directories (from download or --local-template) */
+  /** Explicit paths to base and template directories (from --local-template) */
   templateSource?: { basePath: string; templatePath: string };
   /**
    * The package manager the project will be installed with, which decides
@@ -1898,6 +2042,11 @@ export interface CopyTemplateOptions {
    * default path's: this CLI's own release, or yalc with `useYalc`.
    */
   nextlySource?: NextlySource;
+  /**
+   * Where the site will run, from `--host` or the guided questions; it decides
+   * the hosting packages the project's package.json declares. Left out, none.
+   */
+  host?: Host;
 }
 
 /**
@@ -2014,8 +2163,16 @@ export async function copyTemplate(
       if (keepTargetExample && _src === path.join(baseDir, ".env.example")) {
         return false;
       }
+      // The base template's README is for the template's maintainers; the
+      // project gets its own below, and a README the folder had stays.
+      if (_src === path.join(baseDir, "README.md")) return false;
       return !SKIP_FILES.has(basename);
     },
+  });
+  await writeProjectReadme(targetDir, {
+    projectName,
+    packageManager,
+    database,
   });
 
   const templateSrcDir = path.join(typeDir, "src");
@@ -2122,7 +2279,9 @@ export async function copyTemplate(
     source,
     projectType,
     [baseDir, typeDir],
-    targetDir
+    targetDir,
+    // The hosting packages, read by the same rule as the existing-app install.
+    options.host
   );
   await fs.writeFile(
     path.join(targetDir, "package.json"),
@@ -2139,12 +2298,10 @@ export async function copyTemplate(
   // Step 6b: Write pnpm-workspace.yaml carrying the native-dependency build
   // allowlist. pnpm 10+ blocks dependency build scripts by default and pnpm 11
   // ignores the package.json `pnpm` field, so this file is what lets
-  // better-sqlite3/sharp/esbuild compile. Harmless for npm/yarn/pnpm 9.
-  await fs.writeFile(
-    path.join(targetDir, "pnpm-workspace.yaml"),
-    generatePnpmWorkspaceYaml(),
-    "utf-8"
-  );
+  // better-sqlite3/sharp/esbuild compile. Written whatever manager installs
+  // the project, so a later switch to pnpm still builds them; never inside
+  // another workspace.
+  const wroteWorkspaceFile = await writePnpmWorkspaceFile(targetDir);
 
   // Step 6c: Give the project the real names for the files the template ships renamed — the
   // ignore file npm strips out of the tarball, and the agent guide kept inert in the source.
@@ -2165,14 +2322,15 @@ export async function copyTemplate(
 
   // Step 6d: Undo the side effect of the workspace file above for the pnpm versions that
   // read it as a workspace declaration. Only for pnpm, because npm warns about the setting
-  // on every command — see generateNpmrc.
-  await writeScaffoldNpmrc(targetDir, packageManager);
+  // on every command — see generateNpmrc — and only when that file was written.
+  if (wroteWorkspaceFile) await writeScaffoldNpmrc(targetDir, packageManager);
 
   // Step 7: Create SQLite data directory if needed
   // SQLite stores its database file at ./data/nextly.db and the parent
   // directory must exist before the adapter can create the file.
   if (database.type === "sqlite") {
     await fs.ensureDir(path.join(targetDir, "data"));
+    await ignoreSqliteDatabase(targetDir);
   }
 
   // Step 8: Write a database-specific next.config.ts so the scaffold only
@@ -2209,13 +2367,10 @@ async function copyPluginTemplate(opts: {
     );
   }
 
-  // Copy the whole template tree, minus skip-files and the manifest.
+  // Copy the whole template tree, minus skip-files.
   await fs.copy(typeDir, targetDir, {
     overwrite: true,
-    filter: src => {
-      const basename = path.basename(src);
-      return !SKIP_FILES.has(basename) && basename !== "template.json";
-    },
+    filter: src => !SKIP_FILES.has(path.basename(src)),
   });
 
   const packageJsonContent = await generatePluginPackageJson(
@@ -2243,11 +2398,8 @@ async function copyPluginTemplate(opts: {
   // pnpm 11 ignores the package.json `pnpm` field, and the embedded dev/
   // playground uses better-sqlite3 (native build) — so this file is what lets
   // `pnpm install` build it instead of aborting with ERR_PNPM_IGNORED_BUILDS.
-  await fs.writeFile(
-    path.join(targetDir, "pnpm-workspace.yaml"),
-    generatePnpmWorkspaceYaml(),
-    "utf-8"
-  );
+  // Whatever manager installs it, outside another workspace, as for an app.
+  const wroteWorkspaceFile = await writePnpmWorkspaceFile(targetDir);
 
   // The plugin scaffold is a git repository too, and npm strips its ignore file the same way. It
   // carries its own agent guide — a publishable library rather than an app, so the base guide
@@ -2264,8 +2416,9 @@ async function copyPluginTemplate(opts: {
   );
 
   // It installs like any other project too, so it meets the same workspace-root refusal the
-  // pnpm workspace file provokes on pnpm 9 — through the same writer as the app path.
-  await writeScaffoldNpmrc(targetDir, packageManager);
+  // pnpm workspace file provokes on pnpm 9 — through the same writer as the app path, and
+  // only when that file was written.
+  if (wroteWorkspaceFile) await writeScaffoldNpmrc(targetDir, packageManager);
 
   // Fill plugin placeholders across the copied tree (src/ + dev/), leaving alone whatever was
   // rendered while merging into a file the developer already had.

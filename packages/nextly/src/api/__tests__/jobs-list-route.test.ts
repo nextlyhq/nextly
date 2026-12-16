@@ -46,6 +46,8 @@ function job(
     nextAttemptAt: null,
     lockedUntil: null,
     lastError,
+    cancelRequestedAt: null,
+    personActions: null,
     createdAt: at,
     updatedAt: at,
   };
@@ -69,8 +71,19 @@ const repository = {
   },
 };
 
+/**
+ * The installed registry, as the route reads it to say which jobs are
+ * sweeps: `releases:drain` is one, every other slug here is not.
+ */
+const registry = {
+  get: (slug: string) =>
+    slug === "releases:drain" ? { slug, sweep: true } : undefined,
+};
+
 vi.mock("../../di", () => ({
-  container: { get: () => repository },
+  container: {
+    get: (name: string) => (name === "jobRegistry" ? registry : repository),
+  },
 }));
 
 vi.mock("../../init", () => ({ getCachedNextly: async () => ({}) }));

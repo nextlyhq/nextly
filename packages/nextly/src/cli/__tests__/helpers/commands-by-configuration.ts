@@ -35,6 +35,13 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
   ["db:sync", "--demote", "notes"],
   ["plugins", "install", "@acme/seo"],
   ["plugins", "uninstall", "@acme/seo"],
+  ["trash", "list"],
+  ["trash", "restore", "an-id"],
+  ["trash", "empty"],
+  ["jobs", "list"],
+  ["jobs", "get", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+  ["jobs", "cancel", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+  ["jobs", "resume", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
 ];
 
 /**
@@ -43,17 +50,25 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
  * on with the defaults where there is none.
  */
 export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
+  ["commands"],
+  ["info"],
   ["generate:manifest"],
   ["migrate:field-groups"],
   ["users:clear-plaintext-passwords"],
   ["users:create-admin", "--email", "a@example.com", "--name", "Ada"],
+  ["users", "create", "--role", "admin", "--email", "a@example.com"],
+  ["users", "create-admin", "--email", "a@example.com"],
   ["webhooks:prune"],
   ["setup-token"],
   ["permissions:cleanup"],
   ["media", "orphans"],
   ["media", "remove-sizes"],
+  ["media", "make-thumbnails"],
+  ["media", "move-uploads"],
   ["plugins", "list"],
   ["plugins", "info", "@acme/seo"],
+  ["plugins", "search"],
+  ["whoami"],
 ];
 
 /** The commands the check is not asked of, each with why. */
@@ -65,10 +80,22 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ["events abandon", "writes the event tables alone"],
   ["i18n:convert-zoned-dates", "reads what the database records alone"],
   ["upgrade", "runs other commands, each checked as itself"],
+  [
+    "codemods run",
+    "reads the project's source files, reading no configuration",
+  ],
   ["add", "edits the configuration, and loads it once edited"],
   ["plugins add", "edits the configuration, and loads it once edited"],
+  [
+    "sites add",
+    "the project's saved-sites file and the site's discovery document alone",
+  ],
+  ["sites list", "the project's saved-sites file alone"],
+  ["sites remove", "the project's saved-sites file alone"],
   ["telemetry status", "this machine's telemetry setting alone"],
   ["telemetry enable", "this machine's telemetry setting alone"],
   ["telemetry disable", "this machine's telemetry setting alone"],
   ["telemetry reset", "this machine's telemetry setting alone"],
+  ["login", "this machine's sign-in to a site alone"],
+  ["logout", "this machine's sign-in to a site alone"],
 ]);

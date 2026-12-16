@@ -6,8 +6,8 @@
  * under the dim.
  */
 
-/* The bar: a band of the component purple across the top of the canvas
-   column, its words first and Done at its end. */
+/* The bar: a band of the warning amber across the top of the canvas column,
+   its words first and Done at its end. */
 .nx-region-bar {
   display: flex;
   align-items: center;
@@ -16,6 +16,8 @@
   padding: 0.25rem 0.75rem;
   background: var(--nx-builder-region-bar);
   color: var(--nx-builder-region-bar-text);
+  /* The amber edge the warning bars share, under the bar's plate. */
+  border-bottom: 2px solid var(--nx-builder-warning);
   font-size: var(--nx-builder-font-size);
   line-height: var(--nx-builder-line-height);
 }
@@ -66,6 +68,49 @@
   }
 }
 
+/* A collection template's bar: the region bar's plate and edge, from its
+   tokens, as every bar for an edit that reaches many pages is, with its
+   words, then "Previewing" and the entry's chip right after them rather
+   than at the bar's far end. Only the words give way to a narrow canvas:
+   "Previewing" keeps the template's status and the entry's apart. */
+.nx-template-bar > .nx-region-bar__words {
+  flex: 0 1 auto;
+}
+
+.nx-template-bar__icon,
+.nx-template-bar__previewing {
+  flex: none;
+}
+
+.nx-template-bar__previewing {
+  font-weight: 500;
+}
+
+.nx-template-bar__dot {
+  opacity: 0.7;
+}
+
+/* The count says who it leaves out on hover or focus. */
+.nx-template-bar__count {
+  border-bottom: 1px dotted currentColor;
+  cursor: help;
+}
+
+.nx-template-bar__count:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--nx-builder-region-bar-text);
+  outline-offset: 2px;
+}
+
+/* The entry's chip on the amber: its own ground, edged in the amber, and
+   capped below half the bar, so a long title is cut before the words of
+   what is edited and how far it reaches are. */
+.nx-template-bar > .nx-preview-strip__chip {
+  flex: 0 1 auto;
+  max-width: min(20rem, 45%);
+  border-color: color-mix(in oklch, var(--nx-builder-warning) 45%, transparent);
+}
+
 /* Layers' heading while a region is edited in place, "Layers · Site header":
    the panel's one title, in the editor's section title. */
 .nx-layers-panel__heading {
@@ -90,4 +135,23 @@
   background: var(--nx-builder-region-dim);
   pointer-events: auto;
   cursor: default;
+}
+
+/* The edited region's ring: the warning amber on its edge, haloed so it reads
+   on whatever the region paints, over the region and passing the pointer
+   through, so its blocks are reached as before. Its amber is the one for the
+   page's ground (data-nx-page-scheme, judged as the region marks judge it),
+   not the admin theme's, so it holds 3:1 over a light header in a dark admin
+   as over a dark header in a light one. */
+.nx-region-scrim__ring {
+  --nx-region-ring: var(--nx-builder-warning-on-light);
+  position: absolute;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 2px var(--nx-region-ring),
+    inset 0 0 0 4px var(--nx-builder-halo);
+}
+
+.nx-region-scrim__ring[data-nx-page-scheme="dark"] {
+  --nx-region-ring: var(--nx-builder-warning-on-dark);
 }

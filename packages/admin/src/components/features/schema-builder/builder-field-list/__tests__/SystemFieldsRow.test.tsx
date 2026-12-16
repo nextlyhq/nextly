@@ -52,6 +52,23 @@ describe("SystemFieldsRow", () => {
     expect(screen.getByText(/^System fields$/)).toBeInTheDocument();
   });
 
+  it("draws Hide at least 24px tall, and each chip's type at the chip's own colour", () => {
+    render(
+      <SystemFieldsRow
+        systemFields={[titleField, slugField]}
+        onSetVisible={vi.fn()}
+      />
+    );
+    // jsdom lays nothing out, so this reads the classes that size and colour.
+    expect(screen.getByRole("button", { name: /^hide$/i }).className).toMatch(
+      /(^|\s)min-h-6(\s|$)/
+    );
+    const chip = document.querySelector('[data-row-id="system-title"]');
+    for (const part of chip?.querySelectorAll("span") ?? []) {
+      expect(part.className).not.toMatch(/opacity-/);
+    }
+  });
+
   it("renders a Hide button (PR G alert-style)", () => {
     render(
       <SystemFieldsRow

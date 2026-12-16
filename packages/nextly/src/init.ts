@@ -47,6 +47,7 @@ import {
 } from "./di/service-access";
 import { installLegacyFieldGroupsNamespaceGuard } from "./direct-api/legacy-field-groups-namespace";
 import { requireNextly as getDirectAPI } from "./direct-api/nextly";
+import type { RegistryReadAdapter } from "./domains/field-groups/services/field-group-stored-tables";
 import { recordBuildSchemaVersion } from "./domains/schema/build-schema-version";
 import { NextlyError } from "./errors/nextly-error";
 import {
@@ -263,12 +264,19 @@ function buildNextlyInstance(
     // stops at the class is absent from the documented `await getNextly()`
     // path, which is the one the REST handlers use.
     releases: directAPI.releases,
+    // The webhook endpoints, read only, forwarded for the same reason.
+    webhooks: directAPI.webhooks,
     // A subject's content events, forwarded for the same reason.
     contentEvents: directAPI.contentEvents,
+    // Deleted entries (@experimental), forwarded for the same reason.
+    trash: directAPI.trash,
     // A collection's private files, the checked download, for the same reason.
     files: directAPI.files,
     // A person's own notices, forwarded for the same reason.
     notices: directAPI.notices,
+    // AI: run, stream, embed, status and the usage hook, forwarded for the
+    // same reason.
+    ai: directAPI.ai,
 
     // A translated field and its source, forwarded for the same reason.
     translations: directAPI.translations,
@@ -519,7 +527,8 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
               single => !unchangedSinceLastStart("single", single.slug)
             )
           );
-          const changedFieldGroups = driftCheckFieldGroups(
+          const changedFieldGroups = await fieldGroupsForDriftCheck(
+            adapter,
             (config.fieldGroups ?? []).filter(
               group => !unchangedSinceLastStart("fieldGroup", group.slug)
             )
@@ -959,6 +968,16 @@ function beginStart(config: SanitizedNextlyConfig, host: RegisterHost): void {
     // failed start would be an unhandled rejection, which ends the process.
     // The start's own options are kept for a retry (`getCachedNextly`), so
     // the next read that needs the database starts Nextly again.
+    //
+    // A `NextlyError`'s `message` is its public one, which in production is
+    // generic; its log message says what happened and, for a failure with a
+    // remedy, what to run, on lines of its own. So it is the logged line
+    // itself, not a field the console would print with its line breaks
+    // escaped.
+    if (NextlyError.is(error) && error.logMessage) {
+      consoleLogger.error(`Nextly failed to start. ${error.logMessage}`);
+      return;
+    }
     consoleLogger.error("Nextly failed to start", {
       detail: error instanceof Error ? error.message : String(error),
     });
@@ -1035,4 +1054,21 @@ export async function shutdownNextly(): Promise<void> {
   if (globalForInit.__nextly_cachedInstance) {
     await globalForInit.__nextly_cachedInstance.shutdown();
   }
+}
+
+/**
+ * The field groups a start's drift check previews, each under the table its registry row names
+ * (`driftCheckFieldGroups`). Where the registry cannot be read, which table a group is in is not
+ * known, and its preview is left out rather than made of a guessed name.
+ */
+async function fieldGroupsForDriftCheck(
+  adapter: RegistryReadAdapter,
+  groups: Parameters<typeof driftCheckFieldGroups>[0]
+): Promise<ReturnType<typeof driftCheckFieldGroups>> {
+  if (groups.length === 0) return [];
+  const { readStoredFieldGroupTables } = await import(
+    "./domains/field-groups/services/field-group-stored-tables"
+  );
+  const stored = await readStoredFieldGroupTables(adapter);
+  return stored.usable ? driftCheckFieldGroups(groups, stored) : [];
 }

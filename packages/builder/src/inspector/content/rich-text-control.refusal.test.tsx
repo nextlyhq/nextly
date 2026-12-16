@@ -19,8 +19,8 @@ import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createOpenPassages } from "../../canvas/open-passages";
-import { TypingCancel } from "../../live-draft";
-import { typingRunNow } from "../../typing-run";
+import { TypingCancel } from "../../store/live-draft";
+import { typingRunNow } from "../../store/typing-run";
 
 import type { ContentServices } from "./content-services";
 import { PropRefusalContext, type PropRefusal } from "./prop-refusal";

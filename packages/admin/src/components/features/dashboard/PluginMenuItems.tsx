@@ -18,14 +18,13 @@ import {
   SidebarMenuSubItem,
 } from "@admin/components/layout/sidebar";
 import { Link } from "@admin/components/ui/link";
-import type { ActiveNavSection } from "@admin/constants/nav-sections";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import {
   menuItemsMatching,
   resolveVisibleMenuItems,
+  type PluginMenuPanel,
 } from "@admin/lib/plugins/menu";
-import { pluginDisplayName } from "@admin/lib/plugins/plugin-display-name";
 import { cn } from "@admin/lib/utils";
 import type { PluginMenuItemMeta } from "@admin/types/branding";
 
@@ -47,11 +46,11 @@ function iconFor(name?: string): React.ElementType {
 interface PluginMenuItemsProps {
   isActive: (href?: string) => boolean;
   /**
-   * Which sidebar group is rendering. Items are attributed to a group through
-   * the plugin deferral chain, so a plugin that placed itself elsewhere has
-   * its items listed there rather than under Plugins.
+   * Which panel is rendering. Each item is listed in the panel of its place
+   * and no other (`resolveVisibleMenuItems`), so one placed nowhere is drawn
+   * by none.
    */
-  section: ActiveNavSection;
+  section: PluginMenuPanel;
   /**
    * The panel's search, which these items obey as the panel's other entries
    * do; none filters nothing.
@@ -63,11 +62,6 @@ interface PluginMenuItemsProps {
    * an empty list.
    */
   asMenu?: boolean;
-  /**
-   * Which sections draw a panel: given, the Plugins panel also lists the
-   * items placed in a section that draws none, so each is reachable.
-   */
-  hasPanel?: (section: ActiveNavSection) => boolean;
 }
 
 /**
@@ -76,19 +70,13 @@ interface PluginMenuItemsProps {
  * panel's count of matches come from, so the two never disagree.
  */
 function useVisiblePluginMenuItems(
-  section: ActiveNavSection,
-  search = "",
-  hasPanel?: (section: ActiveNavSection) => boolean
+  section: PluginMenuPanel,
+  search = ""
 ): PluginMenuItemMeta[] {
   const branding = useBranding();
   const { hasPermission } = useCurrentUserPermissions();
   return menuItemsMatching(
-    resolveVisibleMenuItems(
-      branding?.plugins,
-      hasPermission,
-      section,
-      hasPanel
-    ),
+    resolveVisibleMenuItems(branding?.plugins, hasPermission, section),
     search
   );
 }
@@ -117,9 +105,8 @@ export function PluginMenuItems({
   section,
   search = "",
   asMenu = false,
-  hasPanel,
 }: PluginMenuItemsProps): React.JSX.Element | null {
-  const items = useVisiblePluginMenuItems(section, search, hasPanel);
+  const items = useVisiblePluginMenuItems(section, search);
 
   if (items.length === 0) return null;
 
@@ -168,48 +155,6 @@ export function MenuEntries({
           />
         )
       )}
-    </>
-  );
-}
-
-/**
- * The plugin menu items a panel lists, each plugin's under a heading of its
- * own name ("Page Builder"), apart from the panel's own entries: the Plugins
- * panel keeps managing plugins and going to a plugin's pages as two things,
- * however many plugins add pages.
- */
-export function PluginMenuGroups({
-  isActive,
-  section,
-  search = "",
-  hasPanel,
-}: Omit<PluginMenuItemsProps, "asMenu">): React.JSX.Element | null {
-  const branding = useBranding();
-  const { hasPermission } = useCurrentUserPermissions();
-  const groups = (branding?.plugins ?? []).flatMap(plugin => {
-    const items = menuItemsMatching(
-      resolveVisibleMenuItems([plugin], hasPermission, section, hasPanel),
-      search
-    );
-    return items.length === 0 ? [] : [{ plugin, items }];
-  });
-  if (groups.length === 0) return null;
-  return (
-    <>
-      {groups.map(({ plugin, items }) => (
-        <div key={plugin.name} className="space-y-1">
-          <p className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-sidebar-foreground">
-            {pluginDisplayName(plugin)}
-          </p>
-          <SidebarMenu>
-            <MenuEntries
-              items={items}
-              isActive={isActive}
-              searching={search !== ""}
-            />
-          </SidebarMenu>
-        </div>
-      ))}
     </>
   );
 }

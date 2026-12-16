@@ -3,6 +3,8 @@
  *
  * Generates Zod schemas from Nextly field configurations for client-side form validation.
  * This allows automatic validation of entry forms based on collection field definitions.
+ * The schemas are `zod/mini` ones, as every admin schema is, so no route ships
+ * zod's chained API, and their messages read as that API's did.
  *
  * Features:
  * - Converts all data field types to Zod schemas
@@ -52,10 +54,10 @@ import {
   isJSONField,
 } from "nextly/config";
 import { declaresOwnId } from "nextly/field-catalog";
-import { z } from "zod";
 
 import { fieldLabel } from "./field-label";
 import { RESTRICTED_REFERENCE } from "./form/stored-references";
+import { emailCheck, z } from "./forms/form-zod";
 
 // ============================================================
 // Types
@@ -80,6 +82,16 @@ export interface GenerateSchemaOptions {
    * @default "create"
    */
   mode?: "create" | "edit";
+
+  /**
+   * Whether the schema judges a draft's save: a collection with
+   * Draft/Published lets a draft keep its required fields empty, at any
+   * depth, and holds the entry to `required` when it is published, as the
+   * server does. Every other rule still judges the values the draft holds, and
+   * a required password is still asked for on create.
+   * @default false
+   */
+  draft?: boolean;
 }
 
 /**
@@ -162,8 +174,8 @@ function getValidation(
 export function generateClientSchema(
   fields: FieldConfig[],
   options: GenerateSchemaOptions = {}
-): z.ZodObject<Record<string, z.ZodTypeAny>> {
-  const shape: Record<string, z.ZodTypeAny> = {};
+): z.ZodMiniObject<Record<string, z.ZodMiniType>> {
+  const shape: Record<string, z.ZodMiniType> = {};
 
   // Flatten and process all fields, including those in layout containers
   const dataFields = extractDataFields(fields);
@@ -180,7 +192,7 @@ export function generateClientSchema(
 
       // Merge the field into the tab's object
       const currentTabShape = (
-        shape[tabName] as z.ZodObject<Record<string, z.ZodTypeAny>>
+        shape[tabName] as z.ZodMiniObject<Record<string, z.ZodMiniType>>
       ).shape;
       shape[tabName] = z.object({
         ...currentTabShape,
@@ -259,6 +271,18 @@ export async function validateFieldValue(
   return true;
 }
 
+/**
+ * What a form validates with when its fields' schema cannot be built: any
+ * object, each value let through for the server to judge. The entry editor
+ * and the Single editor both fall back to it.
+ */
+export function permissiveDocumentSchema(): z.ZodMiniRecord<
+  z.ZodMiniString<string>,
+  z.ZodMiniUnknown
+> {
+  return z.record(z.string(), z.unknown());
+}
+
 // ============================================================
 // Field Extraction (Handle Layout Fields)
 // ============================================================
@@ -320,8 +344,8 @@ function extractDataFields(fields: FieldConfig[]): ExtractedField[] {
 function fieldToZodSchema(
   field: DataFieldConfig,
   options: GenerateSchemaOptions = {}
-): z.ZodTypeAny {
-  let schema: z.ZodTypeAny;
+): z.ZodMiniType {
+  let schema: z.ZodMiniType;
 
   // Route to the appropriate converter based on field type
   if (isTextField(field)) {
@@ -375,6 +399,11 @@ function fieldToZodSchema(
   if (isPasswordField(field) && options.mode === "edit") {
     isRequired = false;
   }
+  // A draft's save leaves `required` to publishing (`GenerateSchemaOptions.draft`),
+  // except a password's, which publishing cannot read back, as on the server.
+  if (options.draft === true && !isPasswordField(field)) {
+    isRequired = false;
+  }
 
   if (!isRequired) {
     // An untouched optional scalar field arrives from the form as "" (empty
@@ -385,8 +414,10 @@ function fieldToZodSchema(
     // use [] as their empty value, which the base array schema already accepts,
     // so they must not also accept a stray "".
     const optionalBase =
-      schema instanceof z.ZodArray ? schema : z.union([z.literal(""), schema]);
-    schema = optionalBase.optional().nullable();
+      schema instanceof z.ZodMiniArray
+        ? schema
+        : z.union([z.literal(""), schema]);
+    schema = z.nullable(z.optional(optionalBase));
   } else {
     const message = requiredMessage(field);
     if (isRichTextField(field)) {
@@ -394,7 +425,9 @@ function fieldToZodSchema(
       // structural validation), so an empty editor is not a missing value
       // to the check below. Refine with `isRichTextEmpty` so the user gets a
       // real required error when the editor is empty.
-      schema = schema.refine(value => !isRichTextEmpty(value), { message });
+      schema = schema.check(
+        z.refine(value => !isRichTextEmpty(value), { message })
+      );
     }
     schema = requiredFirst(schema, message, emptyListIsMissing(field));
   }
@@ -455,26 +488,30 @@ function emptyListIsMissing(field: DataFieldConfig): boolean {
  * refuses a list the save would take.
  */
 function requiredFirst(
-  schema: z.ZodTypeAny,
+  schema: z.ZodMiniType,
   message: string,
   emptyListMissing = false
-): z.ZodTypeAny {
-  return z
-    .unknown()
-    .refine(
-      value =>
-        !isMissingValue(value) &&
-        !(emptyListMissing && Array.isArray(value) && value.length === 0),
-      { message, abort: true }
-    )
-    .pipe(schema);
+): z.ZodMiniType {
+  return z.pipe(
+    z
+      .unknown()
+      .check(
+        z.refine(
+          value =>
+            !isMissingValue(value) &&
+            !(emptyListMissing && Array.isArray(value) && value.length === 0),
+          { message, abort: true }
+        )
+      ),
+    schema
+  );
 }
 
 // ============================================================
 // String Field Converters
 // ============================================================
 
-function convertTextFieldToZod(field: TextFieldConfig): z.ZodTypeAny {
+function convertTextFieldToZod(field: TextFieldConfig): z.ZodMiniType {
   if (field.hasMany) {
     // Each item carries the same length and pattern rules a single value
     // would, worded per item; the row bounds then guard the list length.
@@ -483,7 +520,7 @@ function convertTextFieldToZod(field: TextFieldConfig): z.ZodTypeAny {
   return constrainedStringSchema(field, "");
 }
 
-function convertTextareaFieldToZod(field: TextareaFieldConfig): z.ZodTypeAny {
+function convertTextareaFieldToZod(field: TextareaFieldConfig): z.ZodMiniType {
   // Textarea enforces exactly the text single-value rule set.
   return constrainedStringSchema(field, "");
 }
@@ -508,12 +545,12 @@ function isFieldRequired(field: DataFieldConfig | ExtractedField): boolean {
  * surprising and breaks ergonomic forms.
  */
 function applyPattern(
-  schema: z.ZodString,
+  schema: z.ZodMiniString<string>,
   pattern: string,
   message: string | undefined,
   required: boolean,
   named: string
-): z.ZodTypeAny {
+): z.ZodMiniType {
   const re = compileRegexOrUndefined(pattern);
   if (!re) return schema;
   // With no message of the author's, the field is named as the server names
@@ -521,9 +558,9 @@ function applyPattern(
   // neither which field nor that a message could be written for it.
   const msg = message ?? `${named} does not match the required format.`;
   if (required) {
-    return schema.regex(re, msg);
+    return schema.check(z.regex(re, msg));
   }
-  return schema.refine(v => v === "" || re.test(v), { message: msg });
+  return schema.check(z.refine(v => v === "" || re.test(v), { message: msg }));
 }
 
 /**
@@ -594,19 +631,23 @@ function boundMessage(
  * field collects in the message. A bound of 0 means "unset".
  */
 function applyRowBounds(
-  itemSchema: z.ZodTypeAny,
+  itemSchema: z.ZodMiniType,
   field: DataFieldConfig | ExtractedField,
   noun: "items" | "relationships" | "files" = "items"
-): z.ZodTypeAny {
+): z.ZodMiniType {
   const minRows = getValidation(field, "minRows") as number | undefined;
   const maxRows = getValidation(field, "maxRows") as number | undefined;
 
   let listSchema = z.array(itemSchema);
   if (minRows) {
-    listSchema = listSchema.min(minRows, `Minimum ${minRows} ${noun} required`);
+    listSchema = listSchema.check(
+      z.minLength(minRows, `Minimum ${minRows} ${noun} required`)
+    );
   }
   if (maxRows) {
-    listSchema = listSchema.max(maxRows, `Maximum ${maxRows} ${noun} allowed`);
+    listSchema = listSchema.check(
+      z.maxLength(maxRows, `Maximum ${maxRows} ${noun} allowed`)
+    );
   }
   return listSchema;
 }
@@ -617,23 +658,27 @@ function applyRowBounds(
  * empty bound.
  */
 function applyStringLengthBounds(
-  schema: z.ZodString,
+  schema: z.ZodMiniString<string>,
   field: DataFieldConfig | ExtractedField,
   subject: string
-): z.ZodString {
+): z.ZodMiniString<string> {
   const minLength = getValidation(field, "minLength") as number | undefined;
   const maxLength = getValidation(field, "maxLength") as number | undefined;
 
   if (minLength) {
-    schema = schema.min(
-      minLength,
-      boundMessage(subject, "least", minLength, "characters")
+    schema = schema.check(
+      z.minLength(
+        minLength,
+        boundMessage(subject, "least", minLength, "characters")
+      )
     );
   }
   if (maxLength) {
-    schema = schema.max(
-      maxLength,
-      boundMessage(subject, "most", maxLength, "characters")
+    schema = schema.check(
+      z.maxLength(
+        maxLength,
+        boundMessage(subject, "most", maxLength, "characters")
+      )
     );
   }
   return schema;
@@ -650,7 +695,7 @@ function applyStringLengthBounds(
 function constrainedStringSchema(
   field: DataFieldConfig | ExtractedField,
   subject: string
-): z.ZodTypeAny {
+): z.ZodMiniType {
   const schema = applyStringLengthBounds(z.string(), field, subject);
   const pattern = getValidation(field, "pattern") as string | undefined;
   if (pattern) {
@@ -674,43 +719,41 @@ function constrainedStringSchema(
  * generated wording on both bounds.
  */
 function applyNumberBounds(
-  schema: z.ZodNumber,
+  schema: z.ZodMiniNumber<number>,
   field: DataFieldConfig | ExtractedField,
   subject: string
-): z.ZodNumber {
+): z.ZodMiniNumber<number> {
   const min = getValidation(field, "min") as number | undefined;
   const max = getValidation(field, "max") as number | undefined;
   const customMsg = getPatternMessage(field);
 
   if (min !== undefined) {
-    schema = schema.min(
-      min,
-      customMsg ?? boundMessage(subject, "least", min, "")
+    schema = schema.check(
+      z.gte(min, customMsg ?? boundMessage(subject, "least", min, ""))
     );
   }
   if (max !== undefined) {
-    schema = schema.max(
-      max,
-      customMsg ?? boundMessage(subject, "most", max, "")
+    schema = schema.check(
+      z.lte(max, customMsg ?? boundMessage(subject, "most", max, ""))
     );
   }
   return schema;
 }
 
-function convertEmailFieldToZod(field: EmailFieldConfig): z.ZodTypeAny {
+function convertEmailFieldToZod(field: EmailFieldConfig): z.ZodMiniType {
   // Email composes the built-in format check with the shared length bounds
   // ("Email must be at least N characters"). `validation.pattern` stays
   // unenforced here: applying it would newly reject addresses the product
   // accepts today, so email deliberately does not use
   // `constrainedStringSchema`.
   return applyStringLengthBounds(
-    z.string().email("Invalid email address"),
+    z.string().check(emailCheck("Invalid email address")),
     field,
     "Email"
   );
 }
 
-function convertPasswordFieldToZod(field: PasswordFieldConfig): z.ZodTypeAny {
+function convertPasswordFieldToZod(field: PasswordFieldConfig): z.ZodMiniType {
   // Blank means "keep the current password" on edit, and "no password" when
   // the field is optional. That empty-string tolerance is applied centrally in
   // `fieldToZodSchema` (the optional branch), together with the edit-mode rule
@@ -719,7 +762,7 @@ function convertPasswordFieldToZod(field: PasswordFieldConfig): z.ZodTypeAny {
   return constrainedStringSchema(field, "Password");
 }
 
-function convertCodeFieldToZod(field: CodeFieldConfig): z.ZodTypeAny {
+function convertCodeFieldToZod(field: CodeFieldConfig): z.ZodMiniType {
   return constrainedStringSchema(field, "");
 }
 
@@ -729,15 +772,17 @@ function convertCodeFieldToZod(field: CodeFieldConfig): z.ZodTypeAny {
  * not, because a stored id the set has dropped is kept and shown as missing
  * rather than blocking the save.
  */
-function convertIconFieldToZod(): z.ZodTypeAny {
+function convertIconFieldToZod(): z.ZodMiniType {
   // Empty passes here so a required field reports "required" (its own
   // check, added after this one) rather than a malformed id.
   return z
     .string()
-    .refine(value => value === "" || isIconIdShape(value), "Not an icon id");
+    .check(
+      z.refine(value => value === "" || isIconIdShape(value), "Not an icon id")
+    );
 }
 
-function convertRichTextFieldToZod(): z.ZodTypeAny {
+function convertRichTextFieldToZod(): z.ZodMiniType {
   // Rich text stores as Lexical state (JSON) or HTML string. We accept
   // any non-null payload here; the higher-level required gate (in
   // `fieldToZodSchema`) does the empty-state check via `isRichTextEmpty`
@@ -794,7 +839,7 @@ export function isRichTextEmpty(value: unknown): boolean {
 // Numeric Field Converters
 // ============================================================
 
-function convertNumberFieldToZod(field: NumberFieldConfig): z.ZodTypeAny {
+function convertNumberFieldToZod(field: NumberFieldConfig): z.ZodMiniType {
   if (field.hasMany) {
     // Per-item bounds are worded per value; the row bounds guard the list.
     const itemSchema = applyNumberBounds(z.number(), field, "Each value");
@@ -807,26 +852,34 @@ function convertNumberFieldToZod(field: NumberFieldConfig): z.ZodTypeAny {
 // Selection Field Converters
 // ============================================================
 
-function convertCheckboxFieldToZod(): z.ZodTypeAny {
+function convertCheckboxFieldToZod(): z.ZodMiniType {
   // Preprocess to handle string/number values from the database
-  // (e.g., "true"/"false" or 0/1) before validating as boolean.
-  return z.preprocess(val => {
-    if (typeof val === "string") {
-      return val === "true" || val === "1";
-    }
-    if (typeof val === "number") {
-      return val !== 0;
-    }
-    return val;
-  }, z.boolean());
+  // (e.g., "true"/"false" or 0/1) before validating as boolean. A transform
+  // piped into the check is what the chained API's `z.preprocess` builds.
+  return z.pipe(
+    z.transform((val: unknown) => {
+      if (typeof val === "string") {
+        return val === "true" || val === "1";
+      }
+      if (typeof val === "number") {
+        return val !== 0;
+      }
+      return val;
+    }),
+    z.boolean()
+  );
 }
 
-function convertDateFieldToZod(): z.ZodTypeAny {
-  // Accept ISO date strings or Date objects
-  return z.string().datetime({ offset: true }).or(z.date());
+function convertDateFieldToZod(): z.ZodMiniType {
+  // Accept ISO date strings or Date objects. The datetime format is a check
+  // on a string, as the chained API's `z.string().datetime()` makes it.
+  return z.union([
+    z.string().check(z.iso.datetime({ offset: true })),
+    z.date(),
+  ]);
 }
 
-function convertSelectFieldToZod(field: SelectFieldConfig): z.ZodTypeAny {
+function convertSelectFieldToZod(field: SelectFieldConfig): z.ZodMiniType {
   if (field.options && field.options.length > 0) {
     const values = field.options.map(o => o.value) as [string, ...string[]];
 
@@ -841,7 +894,7 @@ function convertSelectFieldToZod(field: SelectFieldConfig): z.ZodTypeAny {
   return field.hasMany ? z.array(z.string()) : z.string();
 }
 
-function convertRadioFieldToZod(field: RadioFieldConfig): z.ZodTypeAny {
+function convertRadioFieldToZod(field: RadioFieldConfig): z.ZodMiniType {
   if (field.options && field.options.length > 0) {
     const values = field.options.map(o => o.value) as [string, ...string[]];
     return z.enum(values);
@@ -857,11 +910,11 @@ function convertRadioFieldToZod(field: RadioFieldConfig): z.ZodTypeAny {
 
 function convertRelationshipFieldToZod(
   field: RelationshipFieldConfig
-): z.ZodTypeAny {
+): z.ZodMiniType {
   // Determine if this is a polymorphic relationship
   const isPolymorphic = Array.isArray(field.relationTo);
 
-  let singleSchema: z.ZodTypeAny;
+  let singleSchema: z.ZodMiniType;
 
   if (isPolymorphic) {
     // Polymorphic: { relationTo, value } or just string ID.
@@ -870,23 +923,24 @@ function convertRelationshipFieldToZod(
     // read at a populating depth — which the edit page asks for. The form
     // validates its own defaults on every submit, so rejecting the populated
     // shape here fails a save that only touched some other field.
-    singleSchema = z
-      .object({
+    singleSchema = z.union([
+      z.object({
         relationTo: z.string(),
-        value: z.string().or(z.object({ id: z.string() }).passthrough()),
+        value: z.union([z.string(), z.looseObject({ id: z.string() })]),
         // Kept through validation: a save resets the form to the values it
         // parsed, and a link the editor cannot see must stay marked there.
-        [RESTRICTED_REFERENCE]: z.literal(true).optional(),
-      })
-      .or(z.string()); // Allow ID string for backwards compatibility
+        [RESTRICTED_REFERENCE]: z.optional(z.literal(true)),
+      }),
+      z.string(), // Allow ID string for backwards compatibility
+    ]);
   } else {
     // Single collection: ID string or object with ID
-    singleSchema = z
-      .object({
+    singleSchema = z.union([
+      z.looseObject({
         id: z.string(),
-      })
-      .passthrough()
-      .or(z.string()); // Accept ID string or full object
+      }),
+      z.string(), // Accept ID string or full object
+    ]);
   }
 
   if (field.hasMany) {
@@ -896,30 +950,29 @@ function convertRelationshipFieldToZod(
   return singleSchema;
 }
 
-function convertUploadFieldToZod(field: UploadFieldConfig): z.ZodTypeAny {
+function convertUploadFieldToZod(field: UploadFieldConfig): z.ZodMiniType {
   // Upload is similar to relationship but with file metadata
-  const fileSchema = z
-    .object({
+  const fileSchema = z.union([
+    z.looseObject({
       id: z.string(),
-      url: z.string().optional(),
-      filename: z.string().optional(),
-      mimeType: z.string().optional(),
-      filesize: z.number().optional(),
-    })
-    .passthrough()
-    .or(z.string()); // Accept ID string or full object
+      url: z.optional(z.string()),
+      filename: z.optional(z.string()),
+      mimeType: z.optional(z.string()),
+      filesize: z.optional(z.number()),
+    }),
+    z.string(), // Accept ID string or full object
+  ]);
   // A field naming several collections stores `{ relationTo, value }`, which
   // is how a file the editor cannot see comes back for one. Without this the
   // form would refuse every save of a document holding one.
   const singleSchema = Array.isArray(field.relationTo)
-    ? fileSchema.or(
-        z
-          .object({
-            relationTo: z.string(),
-            value: z.string().or(z.object({ id: z.string() }).passthrough()),
-          })
-          .passthrough()
-      )
+    ? z.union([
+        fileSchema,
+        z.looseObject({
+          relationTo: z.string(),
+          value: z.union([z.string(), z.looseObject({ id: z.string() })]),
+        }),
+      ])
     : fileSchema;
 
   if (field.hasMany) {
@@ -936,11 +989,11 @@ function convertUploadFieldToZod(field: UploadFieldConfig): z.ZodTypeAny {
 function convertRepeaterFieldToZod(
   field: RepeaterFieldConfig,
   options: GenerateSchemaOptions
-): z.ZodTypeAny {
+): z.ZodMiniType {
   // Items are nested field groups; a repeater with no nested fields
   // validates each item as an empty group object.
   const rowFields = (field.fields ?? []) as FieldConfig[];
-  const rowSchema: z.ZodObject<Record<string, z.ZodTypeAny>> =
+  const rowSchema: z.ZodMiniObject<Record<string, z.ZodMiniType>> =
     rowFields.length > 0
       ? generateClientSchema(rowFields, options)
       : z.object({});
@@ -952,7 +1005,7 @@ function convertRepeaterFieldToZod(
   // judged by that field's rules, and the system gives it no id.
   const itemSchema = declaresOwnId(rowFields)
     ? rowSchema
-    : rowSchema.extend({ id: z.unknown().optional() });
+    : z.extend(rowSchema, { id: z.optional(z.unknown()) });
 
   return applyRowBounds(itemSchema, field);
 }
@@ -960,7 +1013,7 @@ function convertRepeaterFieldToZod(
 function convertGroupFieldToZod(
   field: GroupFieldConfig,
   options: GenerateSchemaOptions
-): z.ZodTypeAny {
+): z.ZodMiniType {
   // Generate schema for group fields
   if (field.fields && field.fields.length > 0) {
     return generateClientSchema(field.fields as FieldConfig[], options);
@@ -973,7 +1026,7 @@ function convertGroupFieldToZod(
 // Special Field Converters
 // ============================================================
 
-function convertJSONFieldToZod(): z.ZodTypeAny {
+function convertJSONFieldToZod(): z.ZodMiniType {
   // JSON field can contain any valid JSON value
   return z.unknown();
 }
@@ -989,6 +1042,6 @@ function convertJSONFieldToZod(): z.ZodTypeAny {
 export function getBaseFieldSchema(
   field: DataFieldConfig,
   options: GenerateSchemaOptions = {}
-): z.ZodTypeAny {
+): z.ZodMiniType {
   return fieldToZodSchema(field, options);
 }

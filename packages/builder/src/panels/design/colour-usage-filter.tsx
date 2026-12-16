@@ -5,7 +5,7 @@
  * as pills above the colour list, "All" by default.
  *
  * "Unused" lists only what the site's count has shown unused, and says
- * "Counting usage…" while the count is not whole rather than guess; "Used on
+ * "Still checking" while the count is not whole rather than guess; "Used on
  * this page" lists what the open page and its components use, as the host
  * reads them from the editor's document, so it follows unsaved edits.
  *
@@ -14,17 +14,13 @@
 import { tokenIdentity, type SiteTokenSet } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { keepsColour, type ColourFilter } from "./colour-usage";
-import type { VariableEntry, VariableGroup } from "./tokens-studio";
-import { usageState, type UsageState } from "./variable-usage";
-import type { VariableUsageHere } from "./variable-usage-view";
+import { USAGE_COUNT_WORDS, type UsageFilter } from "../../glossary/words";
 
-/** The choices, in the order they are offered. */
-const CHOICES: readonly { value: ColourFilter; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "unused", label: "Unused" },
-  { value: "page", label: "Used on this page" },
-];
+import type { VariableEntry, VariableGroup } from "./tokens-studio";
+import { UsageFilterPills } from "./usage-filter";
+import { keptByUsage } from "./usage-filter-rule";
+import { countedForGood, usageState, type UsageState } from "./variable-usage";
+import type { VariableUsageHere } from "./variable-usage-view";
 
 interface Listed {
   readonly group: VariableGroup;
@@ -54,7 +50,7 @@ export function useColourFilter<G extends Listed>({
   /** The built-in colours the site hides, left out whatever the filter. */
   hidden?: ReadonlySet<string>;
 }): { shown: readonly G[]; control: React.ReactNode } {
-  const [filter, setFilter] = React.useState<ColourFilter>("all");
+  const [filter, setFilter] = React.useState<UsageFilter>("all");
   const colours = shown.find(group => group.group === "colours");
   useCountsAfterChange(filter === "unused", usage, tokens);
   if (colours === undefined) return { shown, control: null };
@@ -63,14 +59,17 @@ export function useColourFilter<G extends Listed>({
   const keeps = (entry: VariableEntry): boolean =>
     entry.row.key === openKey ||
     (hidden?.has(entry.row.identity) !== true &&
-      keepsColour(
-        filter,
-        stateOf(entry),
-        usedOnPage?.has(entry.row.identity) === true
-      ));
-  const counting =
-    filter === "unused" &&
-    colours.entries.some(entry => stateOf(entry) === "counting");
+      keptByUsage(filter, {
+        unused: stateOf(entry) === "unused",
+        onPage: usedOnPage?.has(entry.row.identity) === true,
+      }));
+  // A floor nothing is counting further is said as such, never as counting:
+  // the note would otherwise stay up for good.
+  const floors = colours.entries.filter(entry => stateOf(entry) === "counting");
+  const forGood = (entry: VariableEntry): boolean =>
+    countedForGood(usage?.reachOf(entry.row.identity));
+  const counting = filter === "unused" && floors.some(entry => !forGood(entry));
+  const notListable = filter === "unused" && !counting && floors.some(forGood);
   return {
     shown: shown.map(group =>
       group === colours
@@ -82,6 +81,7 @@ export function useColourFilter<G extends Listed>({
         value={filter}
         onChange={setFilter}
         counting={counting}
+        notListable={notListable}
       />
     ),
   };
@@ -124,67 +124,32 @@ function useCountsAfterChange(
   }, [tokens, unused]);
 }
 
-/** The pills, a radio group the arrow keys move through, and its note. */
+/** The pills, and what is said under them. */
 function ColourUsageFilter({
   value,
   onChange,
   counting,
+  notListable,
 }: {
-  value: ColourFilter;
-  onChange: (value: ColourFilter) => void;
+  value: UsageFilter;
+  onChange: (value: UsageFilter) => void;
   counting: boolean;
+  /** Some colours' counts are floors nothing is counting further. */
+  notListable: boolean;
 }): React.JSX.Element {
-  const buttons = React.useRef(new Map<ColourFilter, HTMLButtonElement>());
-  const move = (by: -1 | 1): void => {
-    const at = CHOICES.findIndex(choice => choice.value === value);
-    const next = CHOICES[(at + by + CHOICES.length) % CHOICES.length];
-    if (next === undefined) return;
-    onChange(next.value);
-    buttons.current.get(next.value)?.focus();
-  };
   return (
     <div className="nx-usage-filter">
-      <div
-        className="nx-usage-filter__choices"
-        role="radiogroup"
-        aria-label="Show colours"
-        onKeyDown={event => {
-          const by = arrowStep(event.key);
-          if (by === undefined) return;
-          event.preventDefault();
-          move(by);
-        }}
-      >
-        {CHOICES.map(choice => (
-          <button
-            key={choice.value}
-            ref={button => {
-              if (button === null) buttons.current.delete(choice.value);
-              else buttons.current.set(choice.value, button);
-            }}
-            type="button"
-            role="radio"
-            className="nx-usage-filter__choice"
-            aria-checked={choice.value === value}
-            // One stop in the tab order, on the choice made.
-            tabIndex={choice.value === value ? 0 : -1}
-            onClick={() => onChange(choice.value)}
-          >
-            {choice.label}
-          </button>
-        ))}
-      </div>
+      <UsageFilterPills label="Show colors" value={value} onChange={onChange} />
       {counting ? (
         <p className="nx-usage-filter__note" role="status">
-          Counting usage…
+          {USAGE_COUNT_WORDS.stillChecking}
+        </p>
+      ) : null}
+      {notListable ? (
+        <p className="nx-usage-filter__note" role="status">
+          {USAGE_COUNT_WORDS.unusedNotListable}
         </p>
       ) : null}
     </div>
   );
-}
-
-/** Which way an arrow key moves through the choices, or none. */
-function arrowStep(key: string): -1 | 1 | undefined {
-  if (key === "ArrowRight" || key === "ArrowDown") return 1;
-  return key === "ArrowLeft" || key === "ArrowUp" ? -1 : undefined;
 }

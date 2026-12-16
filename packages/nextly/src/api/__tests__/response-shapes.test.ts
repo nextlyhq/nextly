@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  respondAccepted,
   respondAction,
   respondBulk,
   respondBulkUpload,
@@ -76,6 +77,17 @@ describe("respondAction", () => {
   it("works without a result payload", async () => {
     const res = respondAction("Logged out.");
     expect(await bodyOf(res)).toEqual({ message: "Logged out." });
+  });
+});
+
+describe("respondAccepted", () => {
+  it("answers 202 with the action body", async () => {
+    const res = respondAccepted("Waits for approval.", { approval: "a1" });
+    expect(res.status).toBe(202);
+    expect(await bodyOf(res)).toEqual({
+      message: "Waits for approval.",
+      approval: "a1",
+    });
   });
 });
 

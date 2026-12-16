@@ -27,6 +27,8 @@
  *   own still falls back; in development both fall back.
  */
 import type { Metadata } from "next";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -41,6 +43,7 @@ import {
 import { NextlyError } from "../../../errors/nextly-error";
 import { consoleLogger } from "../../../shared/types";
 import { metadataFromAnswer } from "../answer-metadata";
+import { jsonLdScriptProps } from "../structured-data";
 import type {
   PageMetadataAnswer,
   PageMetadataInput,
@@ -524,6 +527,51 @@ describe("pageStructuredDataFor", () => {
       await pageStructuredDataFor({ ...page, code: undefined, tags: [] })
     ).toBeUndefined();
     expect(cacheOutcomes).toEqual([{ refused: true }]);
+  });
+});
+
+describe("a page title holding a script's end tag, in the page's search data", () => {
+  // A title is text: an author may type anything, this included. The page's
+  // JSON-LD is the one place a title is written inside a script element,
+  // where `</script>` would end it and the rest would run as markup.
+  const title = "</script><script>alert(1)</script>";
+
+  it("stays text from the page's title to the script element drawn", async () => {
+    // A provider naming the page by its title, as an SEO plugin does.
+    provide({
+      resolve: input => ({
+        structuredData: [
+          {
+            "@type": "WebPage",
+            name:
+              input.source.kind === "entry"
+                ? String(input.source.entry.title)
+                : "",
+          },
+        ],
+      }),
+    });
+    const text = await pageStructuredDataFor({
+      ...page,
+      source: { ...page.source, entry: { id: "1", title } },
+      code: undefined,
+      tags: [],
+    });
+    const drawn = renderToStaticMarkup(
+      createElement("script", jsonLdScriptProps(text ?? ""))
+    );
+
+    // One element, ended once, by its own end tag: nothing in it opens or
+    // closes another.
+    expect(drawn.match(/<\/script/gi)).toHaveLength(1);
+    expect(drawn.match(/<script/gi)).toHaveLength(1);
+    expect(drawn.endsWith("</script>")).toBe(true);
+    // And the title reads back exactly as typed.
+    const body = drawn.replace(/^<script[^>]*>/, "").replace(/<\/script>$/, "");
+    const graph = (JSON.parse(body) as { "@graph": { name: string }[] })[
+      "@graph"
+    ];
+    expect(graph[0]?.name).toBe(title);
   });
 });
 
@@ -1176,6 +1224,59 @@ describe("the answer's other forms of the page", () => {
   });
 });
 
+describe("the answer's feeds", () => {
+  it("are placed as titled RSS links, one each, in their order, beside the page's other forms", () => {
+    expect(
+      metadataFromAnswer({
+        canonical: "/blog/hello",
+        formats: { "text/markdown": "/blog/hello.md" },
+        feeds: [
+          { url: "/feed.xml", title: "Acme" },
+          { url: "/blog/feed.xml", title: "Acme blog" },
+        ],
+      }).alternates
+    ).toEqual({
+      canonical: "/blog/hello",
+      types: {
+        "text/markdown": "/blog/hello.md",
+        "application/rss+xml": [
+          { url: "/feed.xml", title: "Acme" },
+          { url: "/blog/feed.xml", title: "Acme blog" },
+        ],
+      },
+    });
+    expect(metadataFromAnswer({ feeds: [] }).alternates).toBeUndefined();
+  });
+
+  it("reach the head through the provider's answer, replacing the route's own RSS link and keeping its others", async () => {
+    provide({
+      resolve: () => ({
+        canonical: "/blog/hello",
+        feeds: [{ url: "/blog/feed.xml", title: "Acme blog" }],
+      }),
+    });
+    const meta = await pageMetadataFor({
+      ...page,
+      code: {
+        alternates: {
+          types: {
+            "application/rss+xml": "/old-feed.xml",
+            "text/markdown": "/blog/hello.md",
+          },
+        },
+      },
+      tags: [],
+    });
+    expect(meta.alternates).toEqual({
+      canonical: "/blog/hello",
+      types: {
+        "application/rss+xml": [{ url: "/blog/feed.xml", title: "Acme blog" }],
+        "text/markdown": "/blog/hello.md",
+      },
+    });
+  });
+});
+
 describe("the answer's verification tags", () => {
   it("are placed as meta tags by name", () => {
     expect(
@@ -1248,5 +1349,89 @@ describe("the answer's verification tags", () => {
     });
     expect(metadata.verification).toBeUndefined();
     expect(cacheOutcomes).toEqual([{ refused: true }]);
+  });
+});
+
+describe("the answer's article details", () => {
+  const ARTICLE = {
+    publishedTime: "2026-11-26",
+    modifiedTime: "2026-11-27T09:30:00.000Z",
+    authors: ["https://example.com/about"],
+    tags: ["Community", "WordPress"],
+  };
+
+  it("places an article's dates, authors and one tag each in the card", () => {
+    const metadata = metadataFromAnswer({
+      title: "A post",
+      social: { type: "article", article: ARTICLE },
+    });
+    expect(metadata.openGraph).toMatchObject({
+      type: "article",
+      publishedTime: "2026-11-26",
+      modifiedTime: "2026-11-27T09:30:00.000Z",
+      authors: ["https://example.com/about"],
+      tags: ["Community", "WordPress"],
+    });
+  });
+
+  it("serves them where the route sets none", async () => {
+    provide({
+      resolve: () => ({
+        title: "A post",
+        social: { type: "article", article: ARTICLE },
+      }),
+    });
+    const metadata = await pageMetadataFor({ ...page, code: {}, tags: [] });
+    expect(metadata.openGraph).toMatchObject({
+      type: "article",
+      publishedTime: "2026-11-26",
+      modifiedTime: "2026-11-27T09:30:00.000Z",
+      authors: ["https://example.com/about"],
+      tags: ["Community", "WordPress"],
+    });
+  });
+
+  it("keeps each the route sets as the route set it, and never doubles one", async () => {
+    provide({
+      resolve: () => ({
+        title: "A post",
+        social: { type: "article", article: ARTICLE },
+      }),
+    });
+    const metadata = await pageMetadataFor({
+      ...page,
+      code: {
+        openGraph: {
+          type: "article",
+          publishedTime: "2026-01-01T08:00:00.000Z",
+          tags: ["Own tag"],
+        },
+      },
+      tags: [],
+    });
+    expect(metadata.openGraph).toMatchObject({
+      type: "article",
+      // The route's own, and not joined by the answer's.
+      publishedTime: "2026-01-01T08:00:00.000Z",
+      tags: ["Own tag"],
+      // What the route left unsaid comes from the answer.
+      modifiedTime: "2026-11-27T09:30:00.000Z",
+      authors: ["https://example.com/about"],
+    });
+  });
+
+  it("keeps the kind of card the route says the page is", async () => {
+    provide({
+      resolve: () => ({
+        title: "A post",
+        social: { type: "article", article: ARTICLE },
+      }),
+    });
+    const metadata = await pageMetadataFor({
+      ...page,
+      code: { openGraph: { type: "website" } },
+      tags: [],
+    });
+    expect(metadata.openGraph).toMatchObject({ type: "website" });
   });
 });

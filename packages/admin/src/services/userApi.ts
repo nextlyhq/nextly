@@ -57,8 +57,11 @@ export const updateUser = async (
  * (no password). `expiresAt` arrives as an ISO string over the wire.
  */
 export interface CreatedUserInvite {
+  /** A full link, or the path alone when the site has no address set. */
   link: string;
   expiresAt: string;
+  /** Present only with a path-only link: says so and names the setting. */
+  notice?: string;
 }
 
 /** What {@link createUser} projects for its callers. */

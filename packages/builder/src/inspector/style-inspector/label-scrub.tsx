@@ -33,14 +33,14 @@
  */
 import * as React from "react";
 
-import { useLiveGesture } from "../../live-gesture";
+import { useLiveGesture } from "../../shared/live-gesture";
 import {
   FIELD_SCRUB_START,
   fieldScrubMove,
   followScrub,
   scrubModifiersOf,
   type ScrubSession,
-} from "../../scrub-gesture";
+} from "../../shared/scrub-gesture";
 
 /**
  * A value a drag moves: one measurement as text, or a bare number. Never a

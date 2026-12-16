@@ -34,11 +34,10 @@ export function resolveItemHref(
   settingsHref?: string,
   // Whether this user can open /admin/plugins, which is `manage-settings`
   // guarded in pages/registry.ts. The plugins ICON is shown more widely than
-  // that: a user who can read a plugin-owned collection sees it in order to
-  // reach that collection through the sub-sidebar. Navigating them to the
-  // guarded page would bounce them to the dashboard and remove their only route
-  // to content they are allowed to see, so for them the icon stays a
-  // sub-sidebar opener.
+  // that: a role that may open only a plugin's own settings page sees it in
+  // order to reach that page through the sub-sidebar. Navigating them to the
+  // guarded page would bounce them to the dashboard and remove their only
+  // route to it, so for them the icon stays a sub-sidebar opener.
   canOpenPluginsPage = false
 ): string {
   // The Content overview. On a phone the item still opens its panel rather

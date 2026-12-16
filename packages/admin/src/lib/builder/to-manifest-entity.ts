@@ -176,6 +176,16 @@ export interface ManifestEntity {
   revalidate?: boolean;
   /** Whether writes are recorded to the webhook outbox. Defaults on; false opts out. */
   webhooks?: boolean;
+  /**
+   * The review workflow a collection or Single names, by slug; absent for none. Its stages stay
+   * in code; start-up judges the name.
+   */
+  workflow?: string;
+  /**
+   * Whether drafts are kept within the history `versions` turns on: a workflow turns them on,
+   * and they stay on once it is removed, until `versions` is turned off. Absent for none.
+   */
+  drafts?: boolean;
   fields: ManifestField[];
 }
 

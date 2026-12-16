@@ -69,6 +69,7 @@ import {
   text,
 } from "../../config";
 import { createAdapter } from "../../database/factory";
+import { container } from "../../di/container";
 import { PermissionService } from "../../domains/auth/services/permission-service";
 import { shutdownServices } from "../../di/register";
 import { getNextly, startSettled } from "../../init";
@@ -77,6 +78,8 @@ import {
   getConfiguredTestDialects,
   type TestDialect,
 } from "../../plugins/test-nextly";
+import { GRANTS_CONTENT_EXPIRY_JOB } from "../../domains/flush-content-change";
+import type { CacheRevalidator } from "../../revalidation/types";
 import { _resetEnvCache } from "../../shared/lib/env";
 import { sanitizeConfig } from "../../shared/types/config";
 
@@ -151,6 +154,23 @@ const WRITE = /^\s*(insert|update|delete|replace|create|alter|drop)\b/i;
  */
 const BOOKKEEPING =
   /\b(dynamic_collections|dynamic_singles|dynamic_components|permissions|roles|role_permissions|user_field_definitions)\b/i;
+
+/**
+ * A revalidator that flushes nothing anywhere, but is not the no-op one: a
+ * process holding one caches content, so it owes an expiry when grants
+ * change, and a write that may change them queues one ahead of it.
+ */
+class CachingRevalidator implements CacheRevalidator {
+  flush(): void {}
+}
+
+/** The statements of `calls` that write a grants content expiry to the job queue. */
+const expiryQueued = (calls: readonly RecordedStatement[]) =>
+  calls.filter(
+    call =>
+      /^\s*insert\b[\s\S]*\bnextly_jobs\b/i.test(call.text) &&
+      call.values.includes(GRANTS_CONTENT_EXPIRY_JOB)
+  );
 
 /** The statements of `calls` that write the bookkeeping. */
 const bookkeepingWrites = (calls: readonly RecordedStatement[]) =>
@@ -299,6 +319,22 @@ describe.each(getConfiguredTestDialects())(
       expect(bookkeepingWrites(many)).toEqual([]);
       expect(many.length).toBe(few.length);
     }, 600_000);
+
+    it("with nothing changed queues no content expiry, even where content is cached", async () => {
+      const adapterFor = await startedDatabase(5);
+      // Registered first, so the start keeps it rather than the no-op default.
+      container.registerSingleton<CacheRevalidator>(
+        "cacheRevalidator",
+        () => new CachingRevalidator()
+      );
+
+      const calls = await recordStart(adapterFor, entities(5));
+
+      // Nothing it changes owes an expiry, so none is queued to be withdrawn.
+      expect(expiryQueued(calls).map(call => call.text.slice(0, 80))).toEqual(
+        []
+      );
+    }, 300_000);
 
     it("with one entity changed sends statements for that entity only", async () => {
       const adapterFor = await startedDatabase(5);

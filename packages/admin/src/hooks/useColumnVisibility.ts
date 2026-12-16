@@ -4,19 +4,25 @@
  * Column Visibility Hook
  *
  * React hook for managing column visibility with localStorage persistence.
- * Designed to work with TanStack Table v8's column visibility system.
+ * Its state has the shape of TanStack Table's column visibility.
  *
  * @module hooks/useColumnVisibility
  * @since 1.0.0
  */
 
-import type { VisibilityState } from "@tanstack/react-table";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 
 import {
   recallPreference,
   rememberPreference,
 } from "@admin/lib/device-memory/device-memory";
+
+/**
+ * Which columns are shown, by column id: `false` hides one, and a column not
+ * named is shown. The shape TanStack Table calls `VisibilityState`, stated
+ * here so the hook needs no table library for one type.
+ */
+type VisibilityState = Record<string, boolean>;
 
 // ============================================================================
 // Constants

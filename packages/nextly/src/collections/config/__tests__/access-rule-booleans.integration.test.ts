@@ -128,7 +128,7 @@ describe.each(getConfiguredTestDialects())(
         id,
         data: { title: "t2", locked: "changed", _overwrite: true },
       } as never);
-      const stored = (await new Nextly().findByID({
+      const stored = (await new Nextly({ overrideAccess: true }).findByID({
         collection: NOTES,
         id,
       } as never)) as Record<string, unknown>;

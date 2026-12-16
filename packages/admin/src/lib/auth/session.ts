@@ -1,4 +1,5 @@
 import { BASE_URL } from "../api/fetcher";
+import { parseApiError } from "../api/parseApiError";
 import { authFetch } from "../api/refreshInterceptor";
 import { takeStartupResponse } from "../api/startup-request";
 
@@ -38,12 +39,19 @@ interface Session {
  * and said how long to wait. That wait travels with the error
  * (`retryAfterSeconds`), so the admin can say the server is busy and ask
  * again when told, rather than call it unreachable.
+ *
+ * A server that is up but could not start Nextly says so outside production:
+ * its error names the start failure (`data.startFailure`) and its message says
+ * what to do. That message travels with the error (`startFailure`), so the
+ * admin can show it rather than call the server unreachable.
  */
 export class SessionUnavailableError extends Error {
   constructor(
     readonly status: number | null,
     /** For a 429, the seconds to wait before asking again; otherwise null. */
-    readonly retryAfterSeconds: number | null = null
+    readonly retryAfterSeconds: number | null = null,
+    /** Why Nextly could not start, as the server said it; otherwise null. */
+    readonly startFailure: string | null = null
   ) {
     super(
       status === null
@@ -99,6 +107,23 @@ async function rateLimitWaitSeconds(response: Response): Promise<number> {
     (await retryAfterBodySeconds(response)) ??
     SERVER_BUSY_DEFAULT_WAIT_SECONDS;
   return Math.min(MAX_WAIT_SECONDS, Math.max(1, Math.ceil(seconds)));
+}
+
+/**
+ * The message of a start failure the server's error envelope names, or null.
+ * Only a server outside production names one (`StartFailurePublicData` in
+ * core), so a production answer is read as before.
+ */
+async function startFailureMessage(response: Response): Promise<string | null> {
+  // An answer from a proxy in front of the server need not be JSON: it reads
+  // as no body, which names no start failure.
+  const error = parseApiError(
+    await response.json().catch(() => null),
+    response.status
+  );
+  return typeof error.data?.startFailure === "string"
+    ? error.message || null
+    : null;
 }
 
 /** Only these answers mean the request reached the server and holds no session. */
@@ -170,7 +195,11 @@ export async function getSession(): Promise<Session | null> {
     }
     if (!isSignedOutStatus(response.status)) {
       // Not cached: the next ask goes back to the server, which may be up by then.
-      throw new SessionUnavailableError(response.status);
+      throw new SessionUnavailableError(
+        response.status,
+        null,
+        await startFailureMessage(response)
+      );
     }
     cachedSession = null;
     cacheTimestamp = Date.now();

@@ -16,6 +16,9 @@
 // with progress and the grouped settings row: the admin's own building blocks,
 // re-exported by `@nextlyhq/plugin-sdk/admin` for a plugin's pages.
 export { Breadcrumbs } from "../components/shared/breadcrumbs";
+// The admin's unsaved-changes question for a plugin's own page.
+export { LeaveGuard } from "../components/shared/leave-guard/LeaveGuard";
+export type { LeaveGuardProps } from "../components/shared/leave-guard/LeaveGuard";
 
 export type {
   BreadcrumbItem,

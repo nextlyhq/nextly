@@ -101,12 +101,34 @@ export interface CustomCssSource {
  * A plain value needs none of this: it cannot change after the module loaded,
  * so there is nothing for a write to invalidate.
  */
+/**
+ * What a {@link SiteStylesProvider}'s read is told about the render it is for.
+ *
+ * @experimental
+ */
+export interface SiteStylesReadContext {
+  /**
+   * Whether this render may draw the site's style as it is being edited
+   * rather than as published: a preview the route's draft gate grants for
+   * this page, from a link minted to show the drafts of what the page embeds
+   * (as the builder's Preview mints), or a route set to serve every draft
+   * (`draft: true`), where it is true for everyone that route answers. Never
+   * true for a visitor of a route whose drafts are reached only through a
+   * gate. Such a read is never cached, so nothing it answers reaches another
+   * visitor.
+   */
+  readonly drafts: boolean;
+}
+
 export interface SiteStylesProvider {
-  /** Called once per render. Returning `undefined` means what omitting means. */
-  read: () =>
-    | SiteStylesInput
-    | undefined
-    | Promise<SiteStylesInput | undefined>;
+  /**
+   * Called once per render. Returning `undefined` means what omitting means.
+   * Told whether the render may draw the site's unpublished style
+   * ({@link SiteStylesReadContext}); a provider that keeps none can ignore it.
+   */
+  read: (
+    context: SiteStylesReadContext
+  ) => SiteStylesInput | undefined | Promise<SiteStylesInput | undefined>;
   /**
    * The single slugs `read` consults, so a write to one busts this page. On a
    * public route the read is cached, tagged with these, and named by the route
@@ -140,6 +162,41 @@ export type PageSurroundings = (args: {
   | Promise<{ readonly before?: ReactNode; readonly after?: ReactNode }>;
 
 /**
+ * What a preview link minted to show the drafts of what its page embeds (its
+ * header and footer, and the components it places) grants the page's read:
+ * per embedded document, whether its latest saved draft may be drawn. The
+ * answer is the person who shared the link's, asked on every render.
+ *
+ * `previewDraftGate()` from `nextly/runtime` carries it on such a link, so a
+ * site using that gate opts in with nothing more.
+ *
+ * @experimental
+ */
+export interface EmbeddedDraftsGrant {
+  /** Whether the draft of `id` in `collection` may be drawn. */
+  allows: (collection: string, id: string) => Promise<boolean>;
+}
+
+/** The content route's own draft gate, as a function. */
+type DraftGate = Extract<
+  NonNullable<ContentRouteConfig<ReactElement>["draft"]>,
+  (...args: never[]) => unknown
+>;
+
+/** What the content route's draft gate may answer. */
+type DraftGrant = Awaited<ReturnType<DraftGate>>;
+
+/**
+ * What a blocks page's draft gate may answer: the content route's answer,
+ * where a grant naming an entry may also carry an {@link EmbeddedDraftsGrant}.
+ *
+ * @experimental The embedded-drafts grant.
+ */
+export type BlocksDraftGrant =
+  | DraftGrant
+  | (Extract<DraftGrant, object> & { embeddedDrafts?: EmbeddedDraftsGrant });
+
+/**
  * Config for {@link createBlocksPage}.
  *
  * Everything {@link ContentRouteConfig} accepts, minus `render` — supplying
@@ -147,6 +204,22 @@ export type PageSurroundings = (args: {
  */
 export interface BlocksPageConfig
   extends Omit<ContentRouteConfig<ReactElement>, "render"> {
+  /**
+   * The content route's draft gate (`ContentRouteConfig.draft`), whose grant
+   * for an entry may also carry an {@link EmbeddedDraftsGrant}. With one, a
+   * preview of that entry draws the drafts of what the page embeds where the
+   * grant allows each; without one, it draws them published, as any other
+   * request does. Asked again by the page's read on a draft-mode request
+   * only, so a public page stays static.
+   *
+   * A literal `true` serves every draft at every path, embedded ones
+   * included, as before.
+   */
+  draft?:
+    | boolean
+    | ((
+        context: Parameters<DraftGate>[0]
+      ) => BlocksDraftGrant | Promise<BlocksDraftGrant>);
   /**
    * The field holding the block document, e.g. `"content"`.
    *
@@ -350,6 +423,14 @@ export interface BlocksPageConfig
    * content: a page editor must not be able to grant them from a prop, and a
    * document moved behind this route helper must not silently lose what the
    * standalone renderer was given.
+   *
+   * `remotePatterns` defaults to the page builder's,
+   * `pageBuilder({ remotePatterns })`, read from the started site, so a site
+   * states its hosts once and the editor's canvas and this route enforce the
+   * same list; the rest of a policy given here is kept beside it. Stating
+   * `remotePatterns` here is needed only on a site without a page builder, or
+   * on a route serving another site's pages: a list here wins, and one that
+   * differs from the page builder's is warned about once.
    */
   hostPolicy?: BlockHostPolicy;
   /**
@@ -404,6 +485,13 @@ export interface BlocksPageConfig
    * shape. Passed to the renderer AND used when deriving metadata, so a site
    * that raised `maxNodes` for long pages does not have its metadata derived
    * from a tree truncated against the default.
+   *
+   * Defaults to the page builder's, `pageBuilder({ limits })`, read from the
+   * started site, so a site states its limits once and its pages are drawn
+   * under the ones the editor saves them under; else the engine's defaults.
+   * Stating them here is needed only on a site without a page builder, or on
+   * a route serving another site's pages: a value here wins, and one that
+   * differs from the page builder's is warned about once.
    */
   limits?: DocumentLimits;
   /**
@@ -461,7 +549,8 @@ export interface BlocksPageConfig
    * Metadata never reads the regions: a header's `<h1>` does not become the
    * page's title.
    *
-   * Not offered on a Single's route, which has no Layout of its own to name.
+   * A Single's route takes the same provider and draws the site's default
+   * around the Single: see {@link BlocksSinglePageConfig.layouts}.
    *
    * @experimental New public surface: its name and shape may change before it
    * is marked stable.
@@ -493,6 +582,16 @@ export interface DerivedPageSeo extends Omit<BlockSeoContribution, "image"> {
    * one; the page's title otherwise. Blocks offer none.
    */
   socialTitle?: string;
+  /**
+   * The title the document's own metadata states, its bindings filled (a
+   * collection template's "<entry title> | Blog"); absent where it states
+   * none. `title` is this where present, else what the blocks offer, such as
+   * a heading's text; a route that names a page by its own title rather than
+   * by a heading reads this to keep a title an author set on the document.
+   *
+   * @experimental Settles with collection templates.
+   */
+  documentTitle?: string;
   /**
    * The path the page renders at, for a canonical URL.
    *
@@ -527,12 +626,37 @@ export interface BlocksSinglePageConfig
     | "status"
     | "draft"
     | "buildMetadata"
-    // A Single is not a page drawn inside a Layout: it has no Layout field of
-    // its own to name one, and its route is not where the site's pages live.
+    // Re-declared below: a Single has no Layout of its own to name, so the
+    // same provider means "the site's default" there.
     | "layouts"
   > {
   /** Which Single to serve, by its slug. */
   slug: string;
+
+  /**
+   * Draw the Single inside the site's default header and footer: the header
+   * region, the Single, then the footer region. OFF unless given, and a route
+   * without it renders exactly what it did before.
+   *
+   * The same provider a page route takes, read through the same path:
+   *
+   * ```ts
+   * import { pageBuilderLayouts } from "@nextlyhq/plugin-page-builder";
+   *
+   * createSinglePage({ slug: "landing-page", field: "content", layouts: pageBuilderLayouts() });
+   * ```
+   *
+   * A Single has no picker: it always follows the site's default, and never
+   * reads a `layout` or `noHeaderFooter` field of its own, whatever its
+   * fields are called. With no usable default it is drawn with no regions,
+   * as a page that follows the default is. A change of default, or a publish
+   * of the default or a component its regions draw, refreshes the cached
+   * Single as it refreshes those pages.
+   *
+   * @experimental New public surface: its name and shape may change before it
+   * is marked stable.
+   */
+  layouts?: BlocksLayoutsProvider;
 
   /**
    * Whether this request may read the Single's pending working draft.
@@ -604,6 +728,14 @@ export interface ContentAddressHolder {
    * rather than its own address. Absent means its own address.
    */
   readonly kind?: "address" | "space";
+  /**
+   * Set where the holder is the site's homepage and the path is its own
+   * address: the route answers it with a permanent redirect to the home
+   * root of the request's language.
+   *
+   * @experimental Settles with the homepage.
+   */
+  readonly home?: boolean;
 }
 
 /**
@@ -691,6 +823,15 @@ export interface ContentPageConfig {
       id: string,
       locale: string | undefined
     ) => Promise<ContentTemplate | null>;
+    /**
+     * Further collections whose writes change what {@link readFor} answers,
+     * such as where an entry's pick of one of its collection's templates is
+     * kept: the entry's cached design is tagged with each, beside
+     * `collection`, so a write to any of them refreshes it.
+     *
+     * @experimental Settles with entries' own designs.
+     */
+    readonly readForCollections?: readonly string[];
   };
   /**
    * The addresses collections' entries hold in `locale` under the path
@@ -724,6 +865,28 @@ export interface ContentPageConfig {
     locale: string | undefined
   ) => Promise<string | null>;
   /**
+   * The paths many documents of `collection` are served at in `locale`, in
+   * one read, as `entryPath` answers each: what a menu's links to one
+   * collection are resolved by. Absent, a batch of links asks `entryPath`
+   * for each, one read apiece.
+   *
+   * A batch that names the `entryPath` it answers as (`batchOf`, as
+   * `pageBuilderContent()`'s does) is used only beside that one. A site
+   * that spreads such a config and passes its own `entryPath` gets each
+   * link asked of its own, as where no batch is given, so a menu's links go
+   * where the site's other links go. A batch that names none is the site's
+   * own, and answers as its `entryPath` does.
+   *
+   * @experimental
+   */
+  readonly entryPaths?: ((
+    collection: string,
+    ids: readonly string[],
+    locale: string | undefined
+  ) => Promise<ReadonlyMap<string, string | null>>) & {
+    readonly batchOf?: ContentPageConfig["entryPath"];
+  };
+  /**
    * How the route answers a path it has nothing for, in place of Next.js's
    * `notFound()`, for a page and an entry alike: a site passes its own to do
    * something for each miss, such as logging the address. The page and
@@ -734,4 +897,35 @@ export interface ContentPageConfig {
    * @experimental Its name and shape may change before 1.0.
    */
   readonly notFound?: () => never | Promise<never>;
+  /**
+   * What the site's home root (`/`, and `/<locale>` under a `[locale]`
+   * segment) shows while no page is the home page, or while the home page is
+   * unpublished: a welcome page, say, rather than "Page not found".
+   *
+   * The home page itself needs no option: it is whichever page holds the
+   * site's root in the address store (the page builder's "Set as home
+   * page"), drawn as the pages route draws a page, at the root.
+   *
+   * ```tsx
+   * createPublicContentPage({
+   *   ...pageBuilderContent(),
+   *   pages,
+   *   home: { fallback: () => <Welcome />, metadata: { title: "Welcome" } },
+   * });
+   * ```
+   *
+   * Asked only of a route at the site's root (no `pages.mountPath`).
+   *
+   * @experimental Settles with the home page.
+   */
+  readonly home?: {
+    /** What the home root draws while there is no home page to draw. */
+    readonly fallback?: () => ReactElement | Promise<ReactElement>;
+    /**
+     * Its head, where the fallback is drawn: the head itself, or a function
+     * answering it, such as a Single route's `generateMetadata` where the
+     * fallback is that Single's page.
+     */
+    readonly metadata?: Metadata | (() => Metadata | Promise<Metadata>);
+  };
 }

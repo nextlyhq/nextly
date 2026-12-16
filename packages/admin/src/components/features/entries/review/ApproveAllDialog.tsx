@@ -28,6 +28,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type JSX } from "react";
 
+import { useReturnFocusOnClose } from "@admin/components/features/releases/dialog-opener";
 import { VersionDiffView } from "@admin/components/features/versions/diff/VersionDiffView";
 import {
   AlertTriangle,
@@ -36,7 +37,11 @@ import {
   Loader2,
 } from "@admin/components/icons";
 import { toast } from "@admin/components/ui";
-import { useTakeStep } from "@admin/hooks/queries/useReviewState";
+import {
+  isReviewRereading,
+  useReviewState,
+  useTakeStep,
+} from "@admin/hooks/queries/useReviewState";
 import { versionKeys } from "@admin/hooks/queries/useVersions";
 import type { VersionScope } from "@admin/services/versionApi";
 import type { PartReview } from "@admin/types/workflows";
@@ -48,12 +53,15 @@ import {
   staleParts,
   type ApproveAll,
 } from "./approve-all";
+import { editorMainAction } from "./editor-focus";
 import {
   partPairWords,
   reviewDocumentOf,
   usePartName,
   usePartPair,
 } from "./part-changes";
+import { rereadingProps, rereadingWords } from "./rereading-busy";
+import { announceReview } from "./step-announcement";
 import { stepRefusalWords } from "./step-refusal";
 import { STEP_COMMENT_MAX_LENGTH } from "./StepCommentDialog";
 
@@ -77,6 +85,13 @@ export function ApproveAllDialog({
 }: ApproveAllDialogProps): JSX.Element {
   const document = reviewDocumentOf(scope);
   const mutation = useTakeStep(document);
+  // The versions listed are those of the review state on screen: while it is
+  // read again the approval waits, so it is of the versions then shown.
+  const rereading = isReviewRereading(useReviewState(document));
+  // Opened from state, so focus is handed back by hand when it closes: to
+  // "Approve all languages…", or, where the approval has redrawn the page
+  // without it, to the editor's main action.
+  const returnFocus = useReturnFocusOnClose(open, editorMainAction);
   const queryClient = useQueryClient();
   const nameOf = usePartName();
   // Inside a sentence the shared part reads in lower case.
@@ -95,11 +110,9 @@ export function ApproveAllDialog({
   const label = `Approve ${names}`;
 
   const approve = async (): Promise<void> => {
-    // Held as the header's steps are: nothing is sent meanwhile.
-    if (hold !== undefined) return;
-    // The server refuses an approval its definition asks a comment for
-    // without one: none is sent until there is something to say.
-    if (asksComment && trimmed === "") return;
+    if (approvalWaits({ hold, rereading, asksComment, comment: trimmed })) {
+      return;
+    }
     setRefusal(null);
     try {
       await mutation.mutateAsync({
@@ -113,6 +126,9 @@ export function ApproveAllDialog({
       const left = approval.out.map(part =>
         outWords(part, nameOf(part.part), approval.step.name)
       );
+      // Said to assistive technology as well as in the toast: the approval is
+      // the dialog's whole point, and the dialog closes on it.
+      announceReview(`Approved ${names}, each for the version you saw.`);
       toast.success(
         [`Approved ${names}, each for the version you saw.`, ...left]
           .map(sentence => (sentence.endsWith(".") ? sentence : `${sentence}.`))
@@ -122,6 +138,7 @@ export function ApproveAllDialog({
     } catch (reason) {
       const moved = staleParts(reason);
       if (moved === undefined) {
+        // Drawn in the dialog as an alert, which assistive technology reads.
         setRefusal(stepRefusalWords(reason, approval.step.label));
         return;
       }
@@ -145,7 +162,10 @@ export function ApproveAllDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent
+        className="max-h-[85vh] overflow-y-auto sm:max-w-3xl"
+        onCloseAutoFocus={returnFocus}
+      >
         <DialogHeader>
           <DialogTitle>Approve all languages</DialogTitle>
           <DialogDescription>
@@ -202,7 +222,8 @@ export function ApproveAllDialog({
         {refusal === null ? null : (
           <p
             role="alert"
-            className="flex items-start gap-2 text-sm text-destructive"
+            // The status text colour, which reads at AA in both schemes.
+            className="flex items-start gap-2 text-sm text-danger-text"
           >
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
             {refusal}
@@ -222,23 +243,52 @@ export function ApproveAllDialog({
           </Button>
           <Button
             type="button"
+            // Disabled for what holds it, by the one rule that holds it; busy,
+            // and still focusable, while the review is read again.
             disabled={
               mutation.isPending ||
-              hold !== undefined ||
-              (asksComment && trimmed === "")
+              approvalWaits({
+                hold,
+                rereading: false,
+                asksComment,
+                comment: trimmed,
+              })
             }
             title={hold}
+            {...rereadingProps(rereading)}
             onClick={() => void approve()}
           >
             {mutation.isPending ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : null}
-            {label}
+            <span className={rereadingWords(rereading)}>{label}</span>
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
+}
+
+/**
+ * Whether the approval waits rather than being sent: held as the header's
+ * steps are (a save or a past version), while the review state is read again
+ * (the versions listed may be about to change), or, for an approval whose
+ * definition asks a comment, until there is one, which the server would
+ * otherwise refuse.
+ */
+function approvalWaits({
+  hold,
+  rereading,
+  asksComment,
+  comment,
+}: {
+  hold: string | undefined;
+  rereading: boolean;
+  asksComment: boolean;
+  comment: string;
+}): boolean {
+  if (hold !== undefined || rereading) return true;
+  return asksComment && comment === "";
 }
 
 /** One part: its name and what its changes are against, opening to the comparison. */

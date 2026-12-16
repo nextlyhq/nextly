@@ -14,7 +14,8 @@ import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { inspectSelection } from "./inspector";
-import { contentEntries } from "./settings-entries";
+import { contentEntries, advancedEntries } from "./settings-entries";
+import { entryMatches } from "./settings-index";
 
 beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 afterEach(() => clearBlocks());
@@ -87,7 +88,7 @@ describe("a setting bound to data", () => {
   });
 });
 
-describe("Inside its parent's Width and Height under Only changed", () => {
+describe("Inside its parent's Width and Height under Set here", () => {
   it("are set by what each axis writes, a width in Size included", async () => {
     const { styleEntries } = await import("./settings-entries");
     const { inspectStyle } = await import("./style-inspector/style-inspector");
@@ -132,4 +133,96 @@ describe("Inside its parent's entries with lines running down", () => {
     expect(byId.get("child:height")?.css).toContain("flex-grow");
     expect(byId.get("child:width")?.css).not.toContain("flex-grow");
   });
+});
+
+describe("Inside its parent's Align, found where it is drawn", () => {
+  const widthUnder = async (parent: "flow" | "column" | "grid" | "row") => {
+    const { styleEntries } = await import("./settings-entries");
+    const { inspectStyle } = await import("./style-inspector/style-inspector");
+    const document = pageWith({ type: "core/image", props: {} } as never);
+    return styleEntries(
+      inspectStyle(document, "a")?.sections ?? [],
+      inspectSelection(document, "a"),
+      undefined,
+      parent
+    ).find(entry => entry.id === "child:width");
+  };
+
+  it("indexes Align's name and choices with Width, whose slot draws it", async () => {
+    for (const parent of ["flow", "column", "grid"] as const) {
+      const width = await widthUnder(parent);
+      expect(width?.options).toEqual(
+        expect.arrayContaining([
+          "Fill",
+          "Fit",
+          "Fixed",
+          "Align",
+          "Left",
+          "Center",
+          "Right",
+        ])
+      );
+    }
+    // Found by the CSS each place writes too: a Stack's flow places by margins.
+    expect((await widthUnder("flow"))?.css).toEqual(
+      expect.arrayContaining(["margin-inline-start", "margin-inline-end"])
+    );
+    expect((await widthUnder("grid"))?.css).toContain("justify-self");
+  });
+
+  it("offers no Align words under a Row, which places its blocks by Spread", async () => {
+    const width = await widthUnder("row");
+    expect(width?.options).toEqual(["Fill", "Fit", "Fixed"]);
+  });
+  it("offers a line's Width as the panel draws it: Fill and Fixed, no Fit", async () => {
+    const { styleEntries } = await import("./settings-entries");
+    const { inspectStyle } = await import("./style-inspector/style-inspector");
+    const document = pageWith({ type: "core/divider", props: {} } as never);
+    const width = (family?: "line") =>
+      styleEntries(
+        inspectStyle(document, "a")?.sections ?? [],
+        inspectSelection(document, "a"),
+        undefined,
+        "row",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        family
+      ).find(entry => entry.id === "child:width");
+    expect(width("line")?.options).toEqual(["Fill", "Fixed"]);
+    // Before the canvas has said it draws a line, every choice, as drawn.
+    expect(width()?.options).toEqual(["Fill", "Fit", "Fixed"]);
+  });
+});
+
+describe("a container's search snippets switch", () => {
+  const LABEL = "Leave this text out of Google's search snippets";
+
+  function entry() {
+    const document = pageWith({
+      type: "core/section",
+      props: {},
+      slots: { children: [] },
+    });
+    const inspection = inspectSelection(document, "a");
+    if (inspection === null) throw new Error("nothing inspected");
+    const found = advancedEntries(
+      inspection,
+      findNode(document.nodes, "a")
+    ).find(each => each.id === "neverQuote");
+    if (found === undefined) throw new Error("no switch indexed");
+    return found;
+  }
+
+  it("is indexed by what it says it does", () => {
+    expect(entry()).toMatchObject({ tab: "advanced", label: LABEL });
+  });
+
+  it.each(["search", "snippet", "nosnippet", "snippets", "search previews"])(
+    "is found by %j",
+    query => {
+      expect(entryMatches(entry(), query)).toBe(true);
+    }
+  );
 });

@@ -18,6 +18,7 @@ import {
   buildDesiredTableFromFields,
 } from "../../domains/schema/pipeline/diff/build-from-fields";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import { createLockingAdapter } from "../../domains/field-groups/migration/__tests__/helpers/locking-adapter";
 import {
@@ -25,6 +26,7 @@ import {
   MIGRATION_TARGET,
   type ManifestEntry,
 } from "../../domains/field-groups/migration/manifest";
+import { recordedAITasks } from "../../domains/ai/ai-task-list";
 import { MIGRATION_MARKER_VERSION } from "../../domains/field-groups/migration/state";
 import { TTYRequiredError } from "../../domains/schema/pipeline/prompt-dispatcher/errors";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
@@ -64,6 +66,11 @@ import {
   adminSiteDashboard,
   setAdminComponentPlugins,
 } from "../../domains/widgets/declaration/component-map-store";
+import {
+  collectAITasks,
+  forgetAITaskRegistry,
+  recordStartedAITasks,
+} from "../../plugins/ai-tasks/registry";
 import { setInitializedPlugins } from "../../plugins/initialized-plugins";
 import { createPluginContext } from "../../plugins/plugin-context";
 import {
@@ -71,6 +78,14 @@ import {
   getPrincipalKind,
   publishPrincipalKinds,
 } from "../../plugins/principals/registry";
+import {
+  publishedPluginAuditFilters,
+  publishPluginAuditFilters,
+} from "../../domains/audit/plugin-audit-filters";
+import {
+  publishedPluginAuditKinds,
+  publishPluginAuditKinds,
+} from "../../domains/audit/plugin-audit-kinds";
 import {
   clearPluginDependencies,
   currentDependencies,
@@ -2023,6 +2038,54 @@ describe("reloadNextlyConfig", () => {
     await reloadNextlyConfig({ resolver: buildResolver() });
 
     expect(pipelineApplySpy).not.toHaveBeenCalled();
+  });
+
+  describe("the plugins' audit kinds and Activity log filters", () => {
+    const filter = (name: string) => ({
+      parameter: `acme.${name}`,
+      plugin: "acme",
+      label: name,
+      column: "credentialId" as const,
+    });
+
+    beforeEach(() => {
+      publishPluginAuditKinds(new Map([["acme.kept", {}]]));
+      publishPluginAuditFilters([filter("kept")]);
+      // The real loader resolves the new config's plugins, which publishes
+      // their kinds and filters as it reads them; the mock does the same.
+      loadConfigSpy.mockImplementation(async () => {
+        publishPluginAuditKinds(new Map([["acme.refused", {}]]));
+        publishPluginAuditFilters([filter("refused")]);
+        return {
+          config: {
+            collections: [
+              {
+                slug: "posts",
+                tableName: "dc_posts",
+                fields: [{ name: "body", type: "text" }],
+              },
+            ],
+          },
+        };
+      });
+    });
+
+    afterEach(() => {
+      publishPluginAuditKinds(new Map());
+      publishPluginAuditFilters([]);
+    });
+
+    it("keeps the previous ones when the reload does not land", async () => {
+      const { reloadNextlyConfig } = await import("../reload-config");
+      await reloadNextlyConfig({
+        resolver: buildResolver({ withAdapter: false }),
+      });
+
+      expect([...publishedPluginAuditKinds().keys()]).toEqual(["acme.kept"]);
+      expect(publishedPluginAuditFilters().map(f => f.parameter)).toEqual([
+        "acme.kept",
+      ]);
+    });
   });
 
   describe("plugin-defined kinds of signed-in person", () => {
@@ -4127,6 +4190,59 @@ describe("reloadNextlyConfig", () => {
       expect(registry.getHookCount("afterRead", SLUG)).toBe(1);
     });
 
+    it("stops listing and running a turned-off plugin's AI tasks, and lists them again when it is on", async () => {
+      // Its AI tasks follow its hooks: kept, not listed or run, while the
+      // reloaded config has it off or deleted, and back once it is on again.
+      setInitializedPlugins(["task-plugin"]);
+      recordStartedAITasks(
+        collectAITasks([
+          {
+            name: "task-plugin",
+            version: "1.0.0",
+            nextly: "*",
+            contributes: {
+              aiTasks: [
+                {
+                  name: "alt-text",
+                  version: 1,
+                  title: "Alt text",
+                  description: "Describes an image.",
+                  input: z.object({}),
+                  output: z.object({ alt: z.string() }),
+                  role: "vision",
+                  instructions: "Describe it.",
+                  resultGoesTo: "caller",
+                },
+              ],
+            },
+          },
+        ]),
+        ["task-plugin"]
+      );
+      const listed = () =>
+        recordedAITasks().map(task => `${task.owner}/${task.name}`);
+      const { reloadNextlyConfig } = await import("../reload-config");
+      try {
+        for (const [plugins, expected] of [
+          [[{ name: "task-plugin", enabled: false }], []],
+          [[{ name: "task-plugin", enabled: true }], ["task-plugin/alt-text"]],
+          // Deleted from the config outright, not only switched off.
+          [[], []],
+        ] as const) {
+          loadConfigSpy.mockResolvedValue({
+            config: {
+              plugins: [...plugins],
+              collections: [settledCollection()],
+            },
+          });
+          await reloadNextlyConfig({ resolver: buildResolver() });
+          expect(listed()).toEqual(expected);
+        }
+      } finally {
+        forgetAITaskRegistry();
+      }
+    });
+
     it("has exactly the landing points its paths need", () => {
       // A count rather than a proof. The scan this replaces looked for a
       // resolution in the lines before each early return, and passed while the
@@ -4138,7 +4254,8 @@ describe("reloadNextlyConfig", () => {
         new URL("../reload-config.ts", import.meta.url),
         "utf8"
       );
-      const commits = source.match(/^\s*commitReload\(/gm) ?? [];
+      // Awaited at each landing: it brings review state into line with the workflows it lands.
+      const commits = source.match(/^\s*(?:await\s+)?commitReload\(/gm) ?? [];
       // A start's reload with every entity unchanged since the last start,
       // empty targets, the no-DDL branch, and after a successful apply. Two
       // branches deliberately publish nothing: the post-apply localization

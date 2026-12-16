@@ -30,7 +30,7 @@ import {
   gatedAsDrawn,
   gatedAsStored,
 } from "../conditions/condition-gate";
-import { isLocked } from "../locking";
+import { isLocked } from "../store/locking";
 
 import { isOutermostForAddress, nodeAddressOf } from "./canvas-addressing";
 import { CANVAS_REGION_CLASS, REGION_EDITED_ATTRIBUTE } from "./canvas-regions";

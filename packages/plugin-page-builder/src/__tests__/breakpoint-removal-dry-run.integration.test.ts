@@ -285,6 +285,8 @@ describe.each(getConfiguredTestDialects())(
         drafts: 0,
         styles: 2,
         hides: 1,
+        // No menu here shows its ☰ at Mobile.
+        menus: 0,
       });
       expect(places.components).toMatchObject({ documents: 1, styles: 2 });
       expect(places.patterns).toMatchObject({ documents: 1, styles: 2 });

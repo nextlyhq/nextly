@@ -22,11 +22,12 @@
  *   transaction. The run row's update takes its lock, so it is ordered
  *   against the delete's move from `done` to `deleting`: whichever commits
  *   second finds the other's phase, so the delete never passes a save that
- *   keeps a copy, and the copy is converted again from what was saved;
+ *   keeps a copy; Delete component reads a run sent back this way as its
+ *   check starting again (`component-delete/job.ts`);
  * - a run deleting the component (`deleting`), or the row it leaves for good
  *   once the component is gone (`deleted`), refuses the write: its final walk
  *   found no copy left, so a save holding one now was made from a stale copy
- *   (spec: refused, saying the component was turned into plain blocks). The
+ *   (refused, saying the component was deleted). The
  *   tombstone never expires, so a save held for any length of time is
  *   refused all the same.
  *
@@ -370,15 +371,15 @@ function refusal(path: string, message: string): NextlyError {
 
 function deletedMessage(componentId: string, phase: StoredPhase): string {
   const done = phase === "deleted" ? "has been" : "is being";
-  return `Component "${componentId}" ${done} turned into plain blocks and deleted, so content still holding it cannot be saved. Reload to get the converted content, then make your changes again.`;
+  return `Component "${componentId}" ${done} deleted, so content still holding it cannot be saved. Reload, then make your changes again.`;
 }
 
 function movedOnMessage(componentId: string): string {
-  return `Component "${componentId}" is being deleted, and its copies were being turned into plain blocks while this was saved, so it was not saved. Try again.`;
+  return `Component "${componentId}" was being deleted while this was saved, so it was not saved. Try again.`;
 }
 
 const ID_REUSED_MESSAGE =
   "A component with this id was deleted; choose a new id.";
 
 const DEFINITION_HELD_MESSAGE =
-  "This component is being deleted, so it can't be changed until the delete finishes. Its copies are being turned into plain blocks from it as it is now.";
+  "This component is being deleted, so it can't be changed until the delete finishes.";

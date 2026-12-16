@@ -131,6 +131,12 @@ export interface ServerConstructCapabilities {
   functionalIndexes?: boolean;
   /** The server's own version string, named in a refusal. */
   serverVersion?: string;
+  /**
+   * The collation the server compares text exactly by, as its adapter asked
+   * it at connect (MySQL only): a file naming another exact one is refused.
+   * Absent means unknown, and nothing is refused for it.
+   */
+  exactCollation?: { name: string; padsTrailingSpaces: boolean };
 }
 
 /**

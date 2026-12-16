@@ -37,6 +37,10 @@ function createTestAdapter(db: unknown) {
   return {
     getDrizzle: () => db,
     getCapabilities: () => ({ dialect: "sqlite" as const }),
+    // Creating, changing and revoking a key run in the adapter's transaction
+    // on SQLite. The bare database here has one connection and nothing else
+    // using it, so running the work is all its transaction needs to do.
+    transaction: <R>(work: () => Promise<R>) => work(),
   } as any;
 }
 

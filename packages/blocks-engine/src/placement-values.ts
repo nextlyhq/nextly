@@ -32,8 +32,15 @@ import {
 } from "./limits";
 import { isPlainRecord } from "./plain-record";
 import { readableDefinition, type ComponentLookup } from "./resolve-instances";
+import { boundedNodeIndex } from "./resolve-instances-exposures";
 import { isRichTextValue } from "./rich-text";
 import { boundedOwnKeys, ownEntry } from "./safe-record";
+import {
+  blockStyleIndex,
+  styleValueRefusal,
+  type BlockStyleIndex,
+} from "./style/component-style";
+import type { NamedClass } from "./style/named-class";
 import { isLinkableUrl } from "./url-policy";
 
 /** Why a placement's value was refused. */
@@ -41,7 +48,12 @@ export type PlacementValueProblem =
   | "unknown-field"
   | "wrong-type"
   /** More values than the envelope cap, which the resolver reads none of. */
-  | "too-many-values";
+  | "too-many-values"
+  /**
+   * A block style its block can't wear: one the site no longer has, or one
+   * bound to another block type. Judged only when the site's styles are given.
+   */
+  | "unknown-style";
 
 /** One value a write sets that its placement's component does not accept. */
 export interface PlacementValueIssue {
@@ -74,10 +86,20 @@ export function placementValueIssues(
   document: BlockDocument,
   definitions: ComponentLookup,
   stored: readonly unknown[] = [],
-  limits: DocumentLimits = DEFAULT_LIMITS
+  limits: DocumentLimits = DEFAULT_LIMITS,
+  /**
+   * The site's style library. Given, a style property's value is held to
+   * the block styles of its block's type, as the page draws it; without it,
+   * only to being a string.
+   *
+   * @experimental Settles with the component style property.
+   */
+  namedClasses?: readonly NamedClass[]
 ): readonly PlacementValueIssue[] {
   if (!isPlainRecord(document) || !Array.isArray(document.nodes)) return [];
   const before = storedPlacements(stored, limits);
+  const styles =
+    namedClasses === undefined ? undefined : blockStyleIndex(namedClasses);
   const issues: PlacementValueIssue[] = [];
   forEachPlacement(document.nodes, limits.maxNodes, node => {
     const props = node.props;
@@ -126,10 +148,165 @@ export function placementValueIssues(
           problem: "wrong-type",
           message: `${labelOf(property)} ${neededFor(property)}.`,
         });
+        continue;
+      }
+      const refusal = styleRefusal(property, value, definition, styles, limits);
+      if (refusal !== undefined) {
+        issues.push({
+          nodeId: node.id,
+          componentId,
+          exposureId: key,
+          problem: "unknown-style",
+          message: refusal,
+        });
       }
     }
   });
   return issues;
+}
+
+/**
+ * One style value a write newly sets in a component's variant that its block
+ * can't wear.
+ *
+ * @experimental Settles with the component style property.
+ */
+export interface VariantStyleIssue {
+  /** The variant's key. */
+  readonly variant: string;
+  /** The style property's id. */
+  readonly exposureId: string;
+  /** A sentence naming the property and what it needs. */
+  readonly message: string;
+}
+
+/**
+ * Every style value `document`, a component, newly sets in one of its
+ * variants that its block can't wear: a block style the site no longer has,
+ * or one bound to another block type. A value any stored form of the
+ * component already held under the same variant and property is kept, as a
+ * placement's is: deleting a style must not block the next unrelated save.
+ *
+ * @experimental Settles with the component style property.
+ */
+export function variantStyleIssues(
+  document: BlockDocument,
+  namedClasses: readonly NamedClass[],
+  stored: readonly unknown[] = [],
+  limits: DocumentLimits = DEFAULT_LIMITS
+): readonly VariantStyleIssue[] {
+  const definition = readableDefinition(document);
+  if (definition === undefined || !isPlainRecord(definition.variants)) {
+    return [];
+  }
+  const styleProperties = [...exposuresById(definition).values()].filter(
+    property => property.type === "style"
+  );
+  if (styleProperties.length === 0) return [];
+  const styles = blockStyleIndex(namedClasses);
+  const variants = definition.variants as Record<string, unknown>;
+  return (boundedOwnKeys(variants, MAX_ENVELOPE_ENTRIES) ?? []).flatMap(
+    variant =>
+      oneVariantStyleIssues(variant, ownEntry(variants, variant), {
+        properties: styleProperties,
+        definition,
+        styles,
+        stored,
+        limits,
+      })
+  );
+}
+
+/** One variant's style values its blocks can't wear, newly set. */
+function oneVariantStyleIssues(
+  variant: string,
+  entry: unknown,
+  judged: {
+    readonly properties: readonly ExposedProperty[];
+    readonly definition: ComponentDocument;
+    readonly styles: BlockStyleIndex;
+    readonly stored: readonly unknown[];
+    readonly limits: DocumentLimits;
+  }
+): VariantStyleIssue[] {
+  if (!isPlainRecord(entry) || !isPlainRecord(entry.overrides)) return [];
+  const overrides = entry.overrides;
+  const issues: VariantStyleIssue[] = [];
+  for (const property of judged.properties) {
+    if (!Object.hasOwn(overrides, property.id)) continue;
+    const value = ownEntry(overrides, property.id);
+    const refusal = styleRefusal(
+      property,
+      value,
+      judged.definition,
+      judged.styles,
+      judged.limits
+    );
+    if (refusal === undefined) continue;
+    if (storedVariantHolds(judged.stored, variant, property.id, value)) {
+      continue;
+    }
+    issues.push({ variant, exposureId: property.id, message: refusal });
+  }
+  return issues;
+}
+
+/** Whether a stored form of the component held this value in this variant. */
+function storedVariantHolds(
+  stored: readonly unknown[],
+  variant: string,
+  key: string,
+  value: unknown
+): boolean {
+  return stored.some(form => {
+    if (!isPlainRecord(form) || !isPlainRecord(form.variants)) return false;
+    const held = ownEntry(form.variants, variant);
+    if (!isPlainRecord(held) || !isPlainRecord(held.overrides)) return false;
+    return keptValue([held.overrides], key, value);
+  });
+}
+
+/** Each definition's nodes by id, built once per definition and cap. */
+const NODE_INDEXES = new WeakMap<
+  ComponentDocument,
+  { readonly maxNodes: number; readonly index: ReadonlyMap<string, BlockNode> }
+>();
+
+/**
+ * A definition's nodes by id, under the cap: built once and reused for every
+ * style value judged against it, so a component with many style properties
+ * and variants is walked once, not once per value.
+ */
+function nodesOf(
+  definition: ComponentDocument,
+  limits: DocumentLimits
+): ReadonlyMap<string, BlockNode> {
+  const known = NODE_INDEXES.get(definition);
+  if (known !== undefined && known.maxNodes === limits.maxNodes) {
+    return known.index;
+  }
+  const { index } = boundedNodeIndex(definition.nodes, limits.maxNodes);
+  NODE_INDEXES.set(definition, { maxNodes: limits.maxNodes, index });
+  return index;
+}
+
+/**
+ * Why a style property's value can't be worn by its block, or `undefined`
+ * for one it can, for any other property, or without the site's styles. A
+ * block the component no longer holds wears nothing, so it refuses nothing.
+ */
+function styleRefusal(
+  property: ExposedProperty,
+  value: unknown,
+  definition: ComponentDocument,
+  styles: BlockStyleIndex | undefined,
+  limits: DocumentLimits
+): string | undefined {
+  if (styles === undefined || property.type !== "style") return undefined;
+  if (isUnsetOverride(value)) return undefined;
+  const target = nodesOf(definition, limits).get(property.nodeId);
+  if (target === undefined || typeof target.type !== "string") return undefined;
+  return styleValueRefusal(styles.state(target.type, value), labelOf(property));
 }
 
 /**
@@ -141,7 +318,10 @@ export function placementValueIssues(
  * - image: a media id, as a non-empty string;
  * - link: an address the renderer would draw as a link;
  * - visibility: `true` or `false`;
- * - select: one of the field's choices, or any string when it declares none.
+ * - select: one of the field's choices, or any string when it declares none;
+ * - style: a block style's id, or `""` for the block's own look. Whether the
+ *   id names one of the block's styles is the site's question, which
+ *   `componentStyleIssues` asks against its styles.
  *
  * @experimental Settles when the placement inspector that uses it ships.
  */
@@ -161,6 +341,8 @@ export function exposedValueFits(
       return isLinkableUrl(value);
     case "visibility":
       return typeof value === "boolean";
+    case "style":
+      return typeof value === "string";
     case "select": {
       if (typeof value !== "string") return false;
       const choices = choicesOf(property.options);
@@ -191,6 +373,8 @@ export function neededFor(
       return "needs a link: a web address, a path, or a mailto: or tel: link";
     case "visibility":
       return "needs to be shown or hidden";
+    case "style":
+      return "needs one of its block's styles";
     case "select": {
       const choices = choicesOf(property.options);
       return choices.length === 0

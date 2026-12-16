@@ -39,6 +39,15 @@ const tree = (): BuilderField[] => [
 
 const row = (name: string) => screen.getByTestId(`field-row-${name}`);
 
+/** All the text a row's description names, from each element it points at. */
+function described(element: HTMLElement): string {
+  return (element.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .filter(Boolean)
+    .map(id => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
+}
+
 /** The names at the top level and in Details, as a probe last saw them. */
 function shape(fields: readonly BuilderField[]): string[] {
   return fields.map(field =>
@@ -155,11 +164,67 @@ describe("moving a field by key", () => {
 
   it("names the keys in a movable row's description", () => {
     setup(TODAY);
-    const describedBy = row("body").getAttribute("aria-describedby");
-    expect(describedBy).toBeTruthy();
-    expect(document.getElementById(describedBy ?? "")?.textContent).toMatch(
+    expect(described(row("body"))).toMatch(
       /Alt\+Up and Alt\+Down move the field; Alt\+Left moves it out of its\s+container, Alt\+Right into the container above it/
     );
+  });
+
+  it("names the keys that open its actions once, though the row moves too", () => {
+    setup(TODAY);
+    const description = described(row("body"));
+    expect(description.match(/Shift\+F10/g)).toHaveLength(1);
+  });
+
+  it("names the key that adds below it and the keys that open its actions", () => {
+    setup(TODAY);
+    const description = described(row("body"));
+    expect(description).toContain("/ adds a field below it.");
+    expect(description).toContain(
+      "Shift+F10 or the menu key opens its actions."
+    );
+  });
+
+  it.each([
+    ["Shift+F10", "{Shift>}{F10}{/Shift}"],
+    ["the menu key", "{ContextMenu}"],
+  ])(
+    "opens a row's actions with %s, named with the field's label",
+    async (_, keys) => {
+      const { user } = setup(TODAY);
+      row("body").focus();
+      await user.keyboard(keys);
+      expect(
+        await screen.findByRole("menu", { name: "Actions for Body" })
+      ).toBeInTheDocument();
+      // The "⋯" that opens it by pointer stays out of the tab order and away
+      // from assistive technology: a button inside a tree row is an
+      // interactive element nested in another, and the row's keys reach it.
+      // Hidden from assistive technology, so found by its attributes: it
+      // carries the name the open menu is labelled from.
+      const trigger = document.querySelector(
+        '[aria-haspopup="menu"][aria-label="Actions for Body"]'
+      );
+      expect(trigger?.closest('[aria-hidden="true"]')).not.toBeNull();
+      expect(trigger).toHaveAttribute("tabindex", "-1");
+    }
+  );
+
+  it("names the add and menu keys on a row that cannot move, without the move keys", () => {
+    // Read-only: the menu still opens, "/" adds nothing and nothing moves.
+    const probe = newProbe();
+    render(
+      <MoveHarness
+        initial={tree()}
+        context={{ ...TODAY, entityReadOnly: true }}
+        probe={probe}
+      />
+    );
+    const description = described(row("body"));
+    expect(description).toContain(
+      "Shift+F10 or the menu key opens its actions."
+    );
+    expect(description).not.toContain("/ adds a field below it.");
+    expect(description).not.toMatch(/Alt\+Up/);
   });
 
   it("says a registered block's row does not move, and moves nothing", async () => {

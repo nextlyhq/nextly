@@ -16,7 +16,7 @@ import type { JSX } from "react";
 import { packFieldsIntoRows } from "@admin/lib/forms/pack-fields-into-rows";
 import { cn } from "@admin/lib/utils";
 
-import { FieldRow } from "./FieldRow";
+import { ENTRY_FORM_CONTAINER, FieldRow } from "./FieldRow";
 
 // ============================================================================
 // Types
@@ -86,7 +86,9 @@ export function EntryFormContent({
   // live in packFieldsIntoRows; FieldRow is the flex container.
   const rows = packFieldsIntoRows(fields);
   const content = (
-    <div className={cn("space-y-6", className)}>
+    // The form's own container: its width, not the window's, decides whether
+    // every row stacks (`FieldRowGrid`).
+    <div className={cn(ENTRY_FORM_CONTAINER, "space-y-6", className)}>
       {rows.map((row, i) => (
         <FieldRow
           key={getRowKey(row, i)}

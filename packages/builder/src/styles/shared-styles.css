@@ -198,28 +198,6 @@
    these rules add only what is particular to fonts. Every colour is an
    `--nx-*` property, so light and dark need nothing more. */
 
-.nx-fonts__lead {
-  font-size: var(--text-sm);
-}
-
-/* A font variable row with nowhere to send the author: drawn, not pressed. */
-.nx-fonts__static-row {
-  cursor: default;
-}
-
-.nx-fonts__static-row:hover {
-  background: transparent;
-}
-
-.nx-fonts__attention {
-  margin: 0;
-  padding: 4px 0 6px 0.5rem;
-  border-inline-start: 2px solid var(--nx-warning);
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--nx-foreground);
-}
-
 .nx-fonts__privacy {
   padding-top: 0.25rem;
 }
@@ -278,26 +256,14 @@
   border-bottom: 0;
 }
 
-/* All · Used · Unused · Locked under the search: the Variables tab's
-   segmented control, its segments sharing the panel's width. */
+/* All, Unused and Used on this page under the search, the Colors tab's
+   pills, then Locked, a filter of its own, set apart from them. */
 .nx-shared-styles__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.625rem;
   padding: 0.5rem 0.75rem;
   border-bottom: 1px solid var(--nx-border);
-}
-
-.nx-shared-styles__filters .nx-vars__seg {
-  display: flex;
-}
-
-.nx-shared-styles__filter {
-  flex: 1 1 0;
-  text-align: center;
-}
-
-.nx-shared-styles__filter-count {
-  margin-inline-start: 0.25rem;
-  color: var(--nx-muted-foreground);
-  font-variant-numeric: tabular-nums;
 }
 
 .nx-shared-styles__names {
@@ -329,8 +295,8 @@
   overflow: hidden;
 }
 
-/* The note that counts are minimums, under the list's head, and the row
-   that counts them now. */
+/* The note that counts are minimums, under the list's head, and who counts
+   the pages. */
 .nx-shared-styles__counting {
   display: flex;
   flex-direction: column;
@@ -338,27 +304,7 @@
   padding-block: 0.25rem 0.5rem;
 }
 
-.nx-shared-styles__count-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.5rem;
-}
-
-/* The design system's small button, at the panel's scale: the panel's
-   other controls are 24px rows in its extra-small type. */
-.nx-shared-styles__count-row .nx-shared-styles__count-now {
-  height: 1.5rem;
-  padding-inline: 0.5rem;
-  font-size: var(--text-xs);
-}
-
-/* Empty until a count says something: takes no room in the row. */
-.nx-shared-styles__count-row [role="status"]:empty {
-  display: none;
-}
-
-/* A zero not counted yet is words, not a count: no box, the panel's own
+/* A zero that is not whole is words, not a count: no box, the panel's own
    type, and room for the whole phrase. */
 .nx-vars__chip.nx-shared-styles__count--uncounted {
   max-width: none;

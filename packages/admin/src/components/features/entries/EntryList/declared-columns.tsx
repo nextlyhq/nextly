@@ -18,7 +18,12 @@
  * @module components/features/entries/EntryList/declared-columns
  */
 import type { DeliveredAdminEntry } from "nextly/config";
-import type { KeyboardEvent, MouseEvent } from "react";
+import {
+  Fragment,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { IsolatedContribution } from "@admin/components/shared/target-slot/IsolatedContribution";
@@ -79,7 +84,14 @@ export function declaredColumns(
   context: DeclaredColumnCellProps["context"]
 ): NextlyColumn<Record<string, unknown>>[] {
   return delivered.flatMap((item): NextlyColumn<Record<string, unknown>>[] => {
-    if ("builtIn" in item || item.kind !== "column") return [];
+    // A cell drawn beside the title is the title column's (`declaredTitleMarks`).
+    if (
+      "builtIn" in item ||
+      item.kind !== "column" ||
+      item.beside === "title"
+    ) {
+      return [];
+    }
     const name = `declared:${item.id}`;
     if (item.field !== undefined) {
       // A field the row holds under its own name: one inside a group or
@@ -110,22 +122,61 @@ export function declaredColumns(
         name,
         header: item.label,
         sortable: false,
-        cell: ({ row }) => (
-          <span
-            className="contents"
-            onClick={keepControlClickInCell}
-            onKeyDown={keepKeyInCell}
-          >
-            <IsolatedContribution>
-              <PluginSlot<DeclaredColumnCellProps>
-                path={component}
-                props={{ context, row }}
-                fallback={<PlaceContributionFallback />}
-              />
-            </IsolatedContribution>
-          </span>
-        ),
+        cell: ({ row }) => declaredCell(component, context, row),
       },
     ];
   });
+}
+
+/**
+ * What the declared columns `delivered` places beside each row's title (a
+ * column with `beside: "title"`), drawn after the title in the list's title
+ * column, in the order delivered; undefined where none is, so the title
+ * column is drawn as it always was.
+ */
+export function declaredTitleMarks(
+  delivered: readonly DeliveredAdminEntry[],
+  context: DeclaredColumnCellProps["context"]
+): ((row: Record<string, unknown>) => ReactNode) | undefined {
+  const marks = delivered.flatMap(item =>
+    "builtIn" in item ||
+    item.kind !== "column" ||
+    item.beside !== "title" ||
+    item.component === undefined
+      ? []
+      : [{ id: item.id, component: item.component }]
+  );
+  if (marks.length === 0) return undefined;
+  return row =>
+    marks.map(mark => (
+      <Fragment key={mark.id}>
+        {declaredCell(mark.component, context, row)}
+      </Fragment>
+    ));
+}
+
+/**
+ * One declared cell: the plugin's component behind its own boundary, its
+ * clicks and keys kept from the row around it.
+ */
+function declaredCell(
+  component: string,
+  context: DeclaredColumnCellProps["context"],
+  row: Record<string, unknown>
+): ReactNode {
+  return (
+    <span
+      className="contents"
+      onClick={keepControlClickInCell}
+      onKeyDown={keepKeyInCell}
+    >
+      <IsolatedContribution>
+        <PluginSlot<DeclaredColumnCellProps>
+          path={component}
+          props={{ context, row }}
+          fallback={<PlaceContributionFallback />}
+        />
+      </IsolatedContribution>
+    </span>
+  );
 }

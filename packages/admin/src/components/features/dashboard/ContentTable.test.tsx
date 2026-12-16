@@ -35,6 +35,16 @@ vi.mock("@admin/hooks/queries/useSingles", async importOriginal => ({
           { name: "layout", type: "blocks" },
         ],
       },
+      {
+        // Its page layout last, after its other fields.
+        slug: "team",
+        fields: [
+          { name: "title", type: "text" },
+          { name: "intro", type: "textarea" },
+          { name: "email", type: "email" },
+          { name: "layout", type: "blocks" },
+        ],
+      },
     ],
   }),
 }));
@@ -266,6 +276,13 @@ describe("the Content table", () => {
     expect(
       within(row).getByRole("link", { name: "Edit Landing" })
     ).toHaveAttribute("href", builder);
+  });
+
+  it("opens a Single whose page layout is its last field in the builder too", () => {
+    draw([{ ...HOME, slug: "team", label: "Team" }]);
+    expect(
+      within(rowOf("Team")).getByRole("link", { name: "Team" })
+    ).toHaveAttribute("href", "/admin/singles/team/builder?field=layout");
   });
 
   it("names one draft in the singular, in the table and stacked", () => {

@@ -8,6 +8,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const read = vi.hoisted(() => vi.fn());
+/**
+ * The browser's Navigation API, which jsdom lacks: in place before the first
+ * read, as a browser offers it from the start.
+ */
+const navigation = vi.hoisted(() => {
+  const target = new EventTarget();
+  Object.defineProperty(globalThis, "navigation", {
+    configurable: true,
+    value: target,
+  });
+  return target;
+});
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({ readPluginRoute: read }));
 
 import {
@@ -140,5 +152,24 @@ describe("coming back to the editor", () => {
     // Read once more after coming back, then kept again.
     await readEditorForm(form, undefined, "u1");
     expect(read).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("moving to another admin screen and back", () => {
+  it("asks again for what was kept, since the form may have been edited there", async () => {
+    const form = { provider: "forms", ref: "7" };
+    read.mockResolvedValueOnce({
+      state: "published",
+      drawing: { ref: "7", fields: [] },
+    });
+    await readEditorForm(form, undefined, "u1");
+    // Still kept while the author stays on the editor.
+    await readEditorForm(form, undefined, "u1");
+    expect(read).toHaveBeenCalledTimes(1);
+    // To the form's own editor, say, and back, within the kept while.
+    navigation.dispatchEvent(new Event("navigate"));
+    read.mockResolvedValueOnce({ state: "closed" });
+    expect((await readEditorForm(form, undefined, "u1")).state).toBe("closed");
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

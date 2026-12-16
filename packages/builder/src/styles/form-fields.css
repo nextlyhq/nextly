@@ -4,14 +4,26 @@
  * One quiet row per field: its handle, its label and type, and Remove. The
  * open row holds the field's settings beneath its head. A row being dragged
  * is drawn faint, so the place it is going reads.
+ *
+ * The lists hold their one column to the panel's width (`minmax(0, 1fr)`)
+ * and each row may shrink below its content: a grid item's automatic minimum
+ * is its content's width, so one long unbroken label widened the column past
+ * the panel and its "…" never applied.
+ *
+ * In a row's head the label alone gives way: its button grows from nothing
+ * (`flex: 1 1 0`) and the handle and Remove never shrink. A flex item gives
+ * up room by its share of its basis, so a label's whole width as its basis
+ * made a long label's handle and Remove shrink a few pixels too.
  */
 .nx-form-fields {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.375rem;
 }
 
 .nx-form-fields__rows {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem;
   margin: 0;
   padding: 0;
@@ -19,6 +31,7 @@
 }
 
 .nx-form-fields__row {
+  min-width: 0;
   border: 1px solid var(--nx-builder-border);
   border-radius: var(--radius-sm);
   background: var(--nx-background);
@@ -40,6 +53,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   inline-size: 1.5rem;
   align-self: stretch;
   border: 0;
@@ -59,9 +73,13 @@
   block-size: 0.875rem;
 }
 
+.nx-form-fields__remove {
+  flex-shrink: 0;
+}
+
 .nx-form-fields__title {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   align-items: baseline;
   justify-content: space-between;
   gap: 0.5rem;
@@ -108,8 +126,16 @@
 
 .nx-form-fields__option {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.125rem;
+}
+
+/* An option's box with its count under it, taking the row beside Remove. */
+.nx-form-fields__option-text {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 0.125rem;
+  min-width: 0;
 }
 
 /* "+ Add field" and "+ Add option": quiet, in the editor's text colour.
@@ -120,6 +146,20 @@
   justify-self: start;
   color: var(--nx-builder-text);
   font-weight: 500;
+}
+
+/* "+ Add field", and at a form's most fields the reason it is off beside
+   it; the reason goes under the button where the panel is too narrow. */
+.nx-form-fields__add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 0.25rem;
+  column-gap: 0.5rem;
+}
+
+.nx-form-fields__add-row > .nx-inspector__note {
+  margin: 0;
 }
 
 .nx-form-fields__advanced > summary {

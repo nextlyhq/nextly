@@ -13,7 +13,14 @@
  * @packageDocumentation
  */
 
-import type { PluginContext } from "nextly";
+import type {
+  PluginContext,
+  AITaskDeclaration,
+  AITaskShape,
+  PluginAuditDeclaration,
+  PluginOperationDefinition,
+  StandardSchema,
+} from "nextly";
 
 /** @public The plugin entry point — wraps a definition for `defineConfig({ plugins })`. */
 export { definePlugin } from "nextly";
@@ -43,9 +50,12 @@ export { definePlugin } from "nextly";
  * and intended to become stable with it. `PageRobots` (with
  * `PageImagePreview`) is the answer's `robots`: whether the page is listed,
  * and Google's controls over how it is shown; experimental with the
+ * contract too. `PageArticle` is the answer's `social.article`: an
+ * article's dates, authors and tags for its card; experimental with the
  * contract too. Type-only, so importing it pulls no runtime into the plugin.
  */
 export type {
+  PageArticle,
   PageMetadataAnswer,
   PageMetadataImage,
   PageImagePreview,
@@ -85,6 +95,24 @@ export { defineWidget } from "nextly";
  * `sort`, `groupBy` and `fields`. `option` is the collections' own.
  */
 export { option, setting } from "nextly";
+/**
+ * @experimental `currentSiteOrigin()`: the site's own origin while a request is
+ * handled, for judging what the request writes, such as which URLs are the
+ * site's own: the configured address, else the request's address where it
+ * is known, else, with no request, Vercel's production address; `null` when
+ * none is. A forged `Host`, or a forwarded one the site doesn't trust, is
+ * never the site's own. Intended to be stable once the address rule is.
+ */
+export { currentSiteOrigin } from "nextly";
+/**
+ * @experimental `slugLettersOf(collection)`: which letters a collection's new
+ * addresses keep, `"any"` (every script's) or `"latin"` where its
+ * `db.slugLetters` says so, so a plugin making an address from a title makes
+ * it by the collection's own rule, as core does. Server-side: it reads the
+ * collections the site started with. Intended to be stable once addresses in
+ * every script are.
+ */
+export { slugLettersOf } from "nextly";
 /**
  * @experimental `SettingEditorProps`: what a setting's own editor is handed,
  * the component its `editor: { component }` names, drawn in the card's
@@ -266,6 +294,55 @@ export { resolvedCollectionView } from "nextly";
 export { PLUGIN_CATEGORIES, isPluginCategory, pluginAdminSlug } from "nextly";
 
 /**
+ * A plugin package's declaration: what the plugin needs, said in the `nextly`
+ * key of its package.json so it can be read before any of its code runs.
+ * `PluginPackageDeclaration` is its type and
+ * `pluginPackageDeclarationJsonSchema()` its JSON Schema.
+ * `checkPluginPackageDeclaration(manifest, plugin)` compares it with the
+ * plugin's own definition and returns each difference in plain words, so a
+ * plugin's suite reads its package.json, parses it, and asserts
+ * `checkPluginPackageDeclaration(manifest, myPlugin())` is empty: it cannot
+ * then be published with a declaration that disagrees with its code. The
+ * Plugin start's `src/declaration.test.ts` is a complete example. (No import
+ * lines here: the root entry's import guard reads them in comments too.)
+ *
+ * @experimental Intended to be stable once Nextly's own plugins are added
+ *   through the declaration in a release; until then the format may change,
+ *   and a change is a new format number.
+ */
+export {
+  PLUGIN_DATABASE_KINDS,
+  PLUGIN_PACKAGE_DECLARATION_FORMAT,
+  checkPluginPackageDeclaration,
+  pluginPackageDeclarationJsonSchema,
+  readPluginPackageDeclaration,
+  type CheckPluginPackageDeclarationOptions,
+  type PluginContentTarget,
+  type PluginDatabaseKind,
+  type PluginPackageDeclaration,
+  type PluginPackageDeclarationReading,
+  type PluginPackageInstallOption,
+  type PluginPackageRegistration,
+} from "nextly";
+
+/**
+ * Where a plugin's setup lives, and how the running plugin reports how far
+ * along it is: `admin.setup` names its setup page and one of its own `GET`
+ * routes, and that route answers `pluginSetupProgress(steps)`, `{ done,
+ * total }`. The Plugins screen reads the route with its own permission and
+ * points to the setup page while setup is unfinished.
+ *
+ * @experimental New with plugin installs; intended to be stable once the
+ *   Plugins screen draws it in a release.
+ */
+export {
+  pluginSetupProgress,
+  type PluginAdminSetup,
+  type PluginSetupProgress,
+  type PluginSetupStep,
+} from "./setup-progress";
+
+/**
  * Which `locale` values are instructions rather than languages.
  * @experimental `isLocaleSelector` — a route that forwards `?locale=` into
  *   `ctx.services` has to tell a visitor's language from the wildcards the
@@ -291,6 +368,21 @@ export { isLocaleSelector } from "nextly";
  *   graduate per D55 once that ships in a release.
  */
 export { previewUrlFromTemplate, readableTitleText } from "nextly/config";
+
+/**
+ * Whether a Single's own name is its author's.
+ * @experimental `ownIdentityFieldNames` answers which of `title` and `slug`
+ *   a Single's author declared as fields of their own, read from its
+ *   definition as `ctx.config.singles` holds it. The others are Nextly's,
+ *   kept beside every Single and filled from its label, so a plugin naming
+ *   the Single's page (the SEO plugin's `{Title}`, its llms.txt titles) does
+ *   not name it "Blog Page" where the page has a name of its own. A Single
+ *   made in the Schema Builder has no definition there, and its identity is
+ *   always Nextly's. The same rule the admin's editor and the save path
+ *   read. Intended to be stable; `plugin-seo` exercises it, and it graduates
+ *   per D55 once that ships in a release.
+ */
+export { ownIdentityFieldNames } from "nextly/config";
 
 /**
  * @experimental A field's key as the admin's screens word it, where the
@@ -327,6 +419,8 @@ export { PENDING_CHANGE_KEY } from "nextly/reserved-filter-keys";
  *   a warning, or not run, with a warning saying why) — are also
  *   `@experimental`, as are `PluginFieldCodegen` / `PluginFieldCodegenImport`:
  *   the codegen callbacks are new and unexercised by a first-party plugin.
+ *   `PermissionHolding` (a permission's `grantOnCreationToHoldersOf`) is
+ *   `@experimental` too.
  */
 export type {
   PluginDefinition,
@@ -336,6 +430,7 @@ export type {
   PluginContext,
   PluginHookRegistry,
   PluginPermission,
+  PermissionHolding,
   PluginRole,
   PluginEmailProvider,
   PluginEmailTemplate,
@@ -390,6 +485,66 @@ export type {
   PluginCapabilities,
   PluginAuditDeclaration,
   PluginHookPointDeclaration,
+} from "nextly";
+
+/**
+ * @experimental One kind a plugin writes, as `contributes.audit.kinds` lists
+ * it: `{ kind, metadataKeys?, type, label }`, where `type` is the Type the
+ * kind's rows are filed under in the activity log and `label` says what the
+ * kind is in plain words; or, the older way, `{ kind, metadataKeys? }`, filed
+ * under "Data and system" by its raw name. A `type` and a `label` come
+ * together or not at all, and once one kind gives them every kind of the
+ * plugin must, or the app refuses to start. Read off `PluginAuditDeclaration`
+ * itself, so it cannot drift from what core accepts. Additive and
+ * experimental with the rest of `contributes.audit`.
+ */
+export type PluginAuditKindDeclaration =
+  PluginAuditDeclaration["kinds"][number];
+
+/**
+ * @experimental The Types a plugin's kind may be filed under: `content`,
+ * `settings`, `people` (people and access), `security` (sign-ins and
+ * security), `agents` (agents and AI access) and `data` (data and system).
+ */
+export type PluginAuditKindType = NonNullable<
+  PluginAuditKindDeclaration["type"]
+>;
+
+/**
+ * @experimental One filter a plugin adds to the Activity log's agent filter,
+ * as `contributes.audit.filters` lists it: `{ name, label, column, choices? }`.
+ * It matches one of the columns that record who stood behind a row by
+ * equality, and the log's read takes it as `<plugin>.<name>`. Read off
+ * `PluginAuditDeclaration` itself, so it cannot drift from what core accepts.
+ * Additive and experimental with the rest of `contributes.audit`.
+ */
+export type PluginAuditFilterDeclaration = NonNullable<
+  PluginAuditDeclaration["filters"]
+>[number];
+
+/**
+ * @experimental The columns a plugin's Activity log filter may match:
+ * `agentName`, `credentialId`, `door` and `agentSessionId`.
+ */
+export type PluginAuditFilterColumn = PluginAuditFilterDeclaration["column"];
+
+/**
+ * Private files in a plugin's own collections.
+ * @experimental `CollectionFilesConfig`, the `files` option a plugin's
+ *   collection may declare as an app's may (`visibility: "private"`,
+ *   `accept`, `maxSize`, ...); `PluginFilesApi` (`ctx.files`), present when
+ *   the plugin declares such a collection, with `StoreFileInput`,
+ *   `StoredFileInfo`, `StoredFileContent` and `PrivateFileStorageInfo`
+ *   (what `ctx.files.storageOf` answers). Held experimental until the
+ *   private files feature is complete (see STABILITY.md).
+ */
+export type {
+  CollectionFilesConfig,
+  PluginFilesApi,
+  StoreFileInput,
+  StoredFileInfo,
+  StoredFileContent,
+  PrivateFileStorageInfo,
 } from "nextly";
 
 /**
@@ -491,6 +646,19 @@ export type {
 } from "nextly";
 
 /**
+ * Sealing a plugin's own secret values under the site's secret.
+ * @experimental `PluginSealedValues` (`ctx.security.sealed`), with
+ *   `OpenedSealedValue`, what `open` answers (the value as a `Secret`), and
+ *   `SealedValueUnreadableReason`. Experimental until a first-party plugin
+ *   has shipped with it.
+ */
+export type {
+  OpenedSealedValue,
+  PluginSealedValues,
+  SealedValueUnreadableReason,
+} from "nextly";
+
+/**
  * The database handles a plugin receives: `ctx.db` is a `PluginDatabase`
  * with a `raw` member that is a `PluginRawDatabase`.
  * @experimental `PluginDatabase` — typed, owner-checked access to the tables
@@ -546,6 +714,21 @@ export type { FieldConfig, CollectionConfig } from "nextly";
  * @experimental
  */
 export { addressableFields } from "nextly";
+
+/**
+ * Which field-group slugs a field definition names, and whether a field's type
+ * token is one that holds field groups.
+ *
+ * Storage has named a field's field groups under several keys over time
+ * (`component` / `components`, the migrated `fieldGroup` / `fieldGroups`, and
+ * the retired `componentSlug`), and a field type that holds them under more
+ * than one token. A plugin judging a field group's fields asks these rather
+ * than reading the keys itself, so a definition stored under any spelling is
+ * read as core reads it.
+ *
+ * @experimental
+ */
+export { extractFieldGroupReferences, isFieldGroupFieldType } from "nextly";
 
 /**
  * The dates every entry of a collection or Single holds by itself, by the names
@@ -623,13 +806,51 @@ export type { ExtensionSwitch } from "nextly";
  * one entry's public address, from the address its type declares in code
  * (`publicAddress`) or, for a type made in the Schema Builder, from the
  * `publicAddress.template` seam a plugin answers; a type with neither has no
- * address, never a guessed one. `typesWithoutAddress` lists the site's types
- * that have none yet.
+ * address, never a guessed one. `publicAddressesOf` answers many entries of
+ * one type at once, reading what they share once, for a reader such as a
+ * sitemap. `typesWithoutAddress` lists the site's types that have none yet.
+ *
+ * Intended to become stable: experimental until the SEO plugin ships on it,
+ * then changed only with a major version.
  *
  * @experimental
  */
-export { publicAddressOf, typesWithoutAddress } from "nextly";
+export {
+  publicAddressOf,
+  publicAddressesOf,
+  typesWithoutAddress,
+} from "nextly";
 export type { PublicAddress, PublicAddressType } from "nextly";
+
+/**
+ * Why a `publicAddress` cannot be the address of a type of `kind` with
+ * `fields`, as one sentence naming the fix, or null where it can (or where
+ * it is undefined): the rule a start judges every declaration by. A plugin
+ * that derives its collection's address from its host's options asks first,
+ * and leaves out an address the start would refuse rather than fail the
+ * start.
+ *
+ * Intended to become stable: experimental until the Page Builder ships on
+ * it, then changed only with a major version.
+ *
+ * @experimental
+ */
+export { publicAddressProblem } from "nextly";
+export type { PublicAddressKind } from "nextly";
+
+/**
+ * Run work with the entry each home root serves (`ctx.publicAddresses.siteRoot`)
+ * read once per collection and language, as last committed, however many
+ * entries' addresses it asks: for a reader of many entries outside a
+ * transaction, such as a sitemap. A read on a transaction is never answered
+ * from it.
+ *
+ * Intended to become stable: experimental until the SEO plugin's sitemap
+ * ships on it, then changed only with a major version.
+ *
+ * @experimental
+ */
+export { withSiteRootsRead } from "nextly";
 
 /**
  * The paths every robots.txt of a Nextly site keeps crawlers out of: the
@@ -671,7 +892,9 @@ export type { KeptAddress } from "nextly";
  * with a `PublicAddressParticipant`: core asks every participant, inside each
  * save, whether another page holds an address the saved document now holds,
  * refuses the save where one does, and otherwise tells every participant what
- * the document holds. Core keeps no record of its own.
+ * the document holds. Core keeps no record of its own. A plugin whose
+ * collection holds the site's pages chooses which of them is served at the
+ * site's home root with `ctx.publicAddresses.siteRoot` (`SiteRootProvider`).
  *
  * Intended to become stable: experimental until the SEO plugin and Page
  * Builder both ship on it, then changed only with a major version.
@@ -686,7 +909,9 @@ export type {
   ParticipantTransaction,
   PluginPublicAddresses,
   PublicAddressParticipant,
+  RecheckedDocument,
   RefusedAddressUpdate,
+  SiteRootProvider,
 } from "nextly";
 
 /**
@@ -798,6 +1023,17 @@ export type {
 } from "nextly";
 
 /**
+ * @experimental A dry run of `ctx.services.collections.updateEntry`
+ * (`ServiceOpts.dryRun`): the update made in full and rolled back.
+ * `PluginUpdateDryRun` is what the option takes, `PluginUpdateResult` what
+ * the update resolves to, and `DRY_RUN_CONTEXT` the hook context key a dry
+ * run's hooks are handed, `true`, so a hook whose effect a rollback cannot
+ * undo leaves it to the update that commits. See STABILITY.md.
+ */
+export type { PluginUpdateDryRun, PluginUpdateResult } from "nextly";
+export { DRY_RUN_CONTEXT } from "nextly";
+
+/**
  * A document's history for a plugin: `ctx.services.versions` (`PluginVersionsService`: reading
  * versions and content events, naming, restoring, discarding a working draft and recording a
  * recovery point) and its version pins, `ctx.services.versions.pins` (`PluginVersionPins`,
@@ -834,6 +1070,54 @@ export type {
   SubjectEventsQuery,
   ContentEventRecord,
 } from "nextly";
+
+/**
+ * @experimental The site a plugin runs in, to read and never to set:
+ * `ctx.site` (`PluginSiteView`), whose `read()` answers the site's environment
+ * and whether it is held (`PluginSiteReading`), the environment being one of
+ * `local`, `staging` and `production` (`SiteEnvironment`), and whose
+ * `productionAddresses` are the origins the deploy names in
+ * `NEXTLY_PRODUCTION_ADDRESSES`, read with no database. A plugin holds its
+ * own outgoing side effects outside `production` and while the site is held. Read
+ * off the context's own type, so these cannot drift from what core hands a
+ * plugin. Experimental until held mode and adopting a copy are finished: the
+ * reading may gain fields.
+ */
+export type PluginSiteView = PluginContext["site"];
+/** @experimental What `ctx.site.read()` answers. */
+export type PluginSiteReading = Awaited<ReturnType<PluginSiteView["read"]>>;
+/** @experimental One of the three environments a site can be in. */
+export type SiteEnvironment = PluginSiteReading["environment"];
+/**
+ * @experimental A plugin's bulk and scheduled sends (`ctx.site.bulkSends`): a
+ * newsletter or a campaign is declared before it is sent
+ * (`PluginBulkSendDeclaration`), and is answered to send it now, or that it
+ * is held (`PluginBulkSendDecision`): outside production and while the site
+ * is held, it waits in Settings › Environments until a person releases it
+ * (the kind's `release`, declared with `handle`, sends it through core's
+ * email, which follows the site's email rule) or discards it. Intended to
+ * become stable with the environments; experimental until then.
+ */
+export type PluginBulkSends = PluginSiteView["bulkSends"];
+/** @experimental A bulk or scheduled send, as `ctx.site.bulkSends.declare` takes it. */
+export type PluginBulkSendDeclaration = Parameters<
+  PluginBulkSends["declare"]
+>[0];
+/** @experimental What `ctx.site.bulkSends.declare` answers: send it now, or it is held. */
+export type PluginBulkSendDecision = Awaited<
+  ReturnType<PluginBulkSends["declare"]>
+>;
+/** @experimental What releasing and discarding one held send of a kind does, and what it is called. */
+export type PluginBulkSendHandlers = Parameters<PluginBulkSends["handle"]>[1];
+/** @experimental A held send, as a kind's `release` and `discard` are handed it. */
+export type PluginHeldSend = Parameters<PluginBulkSendHandlers["release"]>[0];
+/**
+ * @experimental A kind of outgoing side effect a plugin holds itself while the
+ * site is held (`ctx.site.declareHeld`): what it is called and how many wait,
+ * so the held banner and Settings › Environments count it. What the plugin
+ * holds stays in its own package. Experimental with the environments.
+ */
+export type PluginHeldKind = Parameters<PluginSiteView["declareHeld"]>[1];
 
 /**
  * @experimental Review state for the person or API key a plugin acts for:
@@ -980,6 +1264,15 @@ export { pluginCacheTag } from "nextly";
  * it shows. Intended to be stable with the page-metadata contract.
  */
 export { nextlyTags } from "nextly";
+
+/**
+ * @experimental One entry's own cache tag, `nextly:{collection}:id:{id}`,
+ * without its collection's: what a write to that entry expires. For a plugin
+ * naming the tag of one record a cached read is built from, such as a form a
+ * page draws, so the record's write refreshes only what read it. Intended to
+ * be stable with the form provider contract.
+ */
+export { entryIdTag } from "nextly";
 
 /**
  * @experimental How the content routes read a later page of a paginated list
@@ -1381,6 +1674,28 @@ export type {
  * ```
  */
 export { recordAdvisoryNotice, type AdvisoryNotice } from "nextly";
+/**
+ * @experimental `defineNoticeKind(kind)` — declare one of the plugin's own
+ * Inbox kinds, and list it in `contributes.notices`. A kind says what it is
+ * for (`intent`, a `NoticeIntent`: `activity`, listed in a person's For you,
+ * or `operational`, an alert listed in Alerts until it is fixed), the
+ * permission a person must hold to receive it (`audience`), its default
+ * channels (`channels`: in the app, email, and its `NoticeEmailTiming`,
+ * `ifUnread`, the one a plugin's kind may use), its words (`label` and
+ * `render`), and for an alert, how it is found fixed (`resolve`). Its key
+ * starts with the plugin's admin slug and a dot. There is no `promotional`
+ * intent and a plugin's kind is never critical; startup refuses either, a key
+ * outside the plugin's namespace or in core's, a key declared twice, an
+ * audience the site doesn't have, and more than 10 kinds. `NoticeKind` is the
+ * declaration's type. The plugin records and fixes its own items through
+ * `ctx.notices`.
+ */
+export {
+  definePluginNoticeKind as defineNoticeKind,
+  type NoticeEmailTiming,
+  type NoticeIntent,
+  type PluginNoticeKindDeclaration as NoticeKind,
+} from "nextly";
 
 /**
  * Event bus (D8/D51) — `ctx.events` surface + types. A plugin's `ctx.events`
@@ -1429,10 +1744,12 @@ export {
 /**
  * Resized copies of stored images, for a plugin showing an image at a known
  * width: `ctx.services.media.copyOf(source, width)` answers a copy's address
- * (`MediaCopy`), or `null` when the image is to be used as it is. Copies come
- * only at `MEDIA_COPY_WIDTHS`, and any other width is served the nearest
- * (`nearestMediaCopyWidth`), so a plugin can build `srcset` from the same
- * list the server keeps.
+ * (`MediaCopy`), or `null` when the image is to be used as it is. It is a
+ * media read, checked as the call's options name it: called naming nobody on a
+ * site whose Public role may not read media, it is refused, so a plugin acting
+ * as itself passes `{ as: "system" }`. Copies come only at `MEDIA_COPY_WIDTHS`,
+ * and any other width is served the nearest (`nearestMediaCopyWidth`), so a
+ * plugin can build `srcset` from the same list the server keeps.
  * @experimental until a first-party plugin serves them on a deployed site.
  */
 export {
@@ -1512,6 +1829,32 @@ export type {
  *   is solid but unexercised (see STABILITY.md).
  */
 export { Secret, secret, isSecret } from "./secret";
+
+/**
+ * How a plugin's own data goes into an archive (an export, a backup) and
+ * comes back out of one (an import, a restore): the types
+ * `contributes.archive` is written in, read off `PluginContributions` so they
+ * cannot drift from what core accepts.
+ * @experimental Every name here, until the archive, backup and restore built
+ *   on the declaration have shipped; its shape may still change.
+ */
+export type {
+  PluginArchiveBatch,
+  PluginArchiveDeclaration,
+  PluginArchiveEntity,
+  PluginArchiveFieldReference,
+  PluginArchiveIds,
+  PluginArchiveImported,
+  PluginArchiveLabel,
+  PluginArchivePage,
+  PluginArchiveRowLabel,
+  PluginArchiveRowLabels,
+  PluginArchiveRows,
+  PluginArchiveTable,
+  PluginDataImported,
+  PluginFieldReference,
+  PluginReferenceShape,
+} from "./archive";
 
 /**
  * Build a contributable email provider.
@@ -1656,3 +1999,70 @@ export { TrustedHtml } from "nextly";
  *   marked a value.
  */
 export type { EmailTemplateData } from "nextly";
+
+/**
+ * @experimental AI tasks.
+ *
+ * A plugin declares what an AI task needs (its input and output shapes, a
+ * model role, fixed instructions, the fields it reads and where its result
+ * goes) and lists it in `contributes.aiTasks`. The AI package's run pipeline
+ * calls the model, checks the answer and writes the result; the task's
+ * `toResult` gets only the checked output and reads of content as the person
+ * the run acts as, never a write, a provider, a key or a network client. Held experimental until the first AI feature
+ * has shipped and been used.
+ */
+export type {
+  AITaskAbilities,
+  AITaskContentReader,
+  AITaskContext,
+  AITaskCostHint,
+  AITaskDeclaration,
+  AITaskPerson,
+  AITaskResultTarget,
+  AITaskShape,
+} from "nextly";
+
+/**
+ * @experimental Declare an AI task for `contributes.aiTasks`. Returns the
+ *   task as given; it exists so the task's `toResult` is typed by its own
+ *   output shape.
+ */
+export function defineAITask<
+  Input extends AITaskShape,
+  Output extends AITaskShape,
+>(task: AITaskDeclaration<Input, Output>): AITaskDeclaration<Input, Output> {
+  return task;
+}
+
+/**
+ * @experimental Operations: what a plugin adds to Nextly's one operation list,
+ * each becoming a `nextly <noun> <verb>` command and an agent tool. A plugin
+ * declares each with `defineOperation` and lists it in
+ * `contributes.operations`: its ID, command words, input and output schemas,
+ * risk level (`RiskLevel`), effects (`OperationEffects`), the doors it runs on
+ * (`Door`), the permission it needs, and at least one example. Its `plan` and
+ * `run` stay in the plugin, and the run path calls them as the person the run
+ * acts as, after the same checks as a core operation's. Held experimental
+ * until Nextly's own plugins add their commands through it.
+ */
+export type {
+  Door,
+  OperationEffects,
+  PluginOperationDefinition as OperationDefinition,
+  RiskLevel,
+} from "nextly";
+
+/**
+ * @experimental Declare an operation for `contributes.operations`. Returns
+ *   the declaration as given; it exists so the examples, the raise rules and
+ *   `plan` and `run` are typed by the operation's own input and output
+ *   schemas.
+ */
+export function defineOperation<
+  In extends StandardSchema,
+  Out extends StandardSchema,
+>(
+  definition: PluginOperationDefinition<In, Out>
+): PluginOperationDefinition<In, Out> {
+  return definition;
+}

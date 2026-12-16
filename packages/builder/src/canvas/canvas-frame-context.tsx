@@ -36,7 +36,7 @@ import * as React from "react";
 
 import type { Point } from "../geometry";
 
-import type { FrameSize } from "./canvas-width";
+import { DESKTOP_PREVIEW_WIDTH, type FrameSize } from "./canvas-width";
 import { framePointInHost, hostPointInFrame } from "./geometry-dom";
 
 /**
@@ -313,6 +313,18 @@ export function useCanvasFrame(): CanvasFrame {
     []
   );
   return framed ?? own;
+}
+
+/**
+ * The width the canvas lays its page out at now, in its own CSS pixels: what
+ * a `vw` in a fluid size is measured against. The desktop preview's width
+ * while there is no frame to measure, as in a test or a harness.
+ *
+ * @experimental
+ */
+export function useCanvasWidth(): number {
+  const width = useCanvasFrame().viewport?.width;
+  return width === undefined || width <= 0 ? DESKTOP_PREVIEW_WIDTH : width;
 }
 
 /**

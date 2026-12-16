@@ -1,11 +1,12 @@
 /**
  * A read that starts at an offset reports its paging from where it started, so
  * a list showing items 7 to 12 of 20 is told there are rows before and after
- * it. A read by page keeps today's answer.
+ * it. A read by page keeps today's answer. The rows a read's query returned
+ * are told apart from what its hooks hand back.
  */
 import { describe, expect, it } from "vitest";
 
-import { buildPaginatedResponse } from "../pagination";
+import { buildPaginatedResponse, rowsReadOf } from "../pagination";
 
 const rows = (n: number) => Array.from({ length: n }, (_, i) => i);
 
@@ -64,5 +65,22 @@ describe("buildPaginatedResponse with an offset", () => {
       prevPage: 1,
       nextPage: 3,
     });
+  });
+});
+
+describe("the rows a read's query returned", () => {
+  it("counts them and names the last one as it was read, in either spelling of its time", () => {
+    // A row as a read gives it (camelCase, a Date on PostgreSQL), and one as
+    // the query returned it (snake_case, its stored text on SQLite).
+    expect(
+      rowsReadOf([
+        { id: "a", updatedAt: new Date(1767225600_000) },
+        { id: 7, updated_at: "1767225590" },
+      ])
+    ).toEqual({ count: 2, last: { id: 7, updatedAt: "1767225590" } });
+  });
+
+  it("names no last row where the query returned none", () => {
+    expect(rowsReadOf([])).toEqual({ count: 0 });
   });
 });

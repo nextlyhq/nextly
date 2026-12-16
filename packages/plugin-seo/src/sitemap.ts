@@ -27,7 +27,12 @@
 // It keeps this module framework-agnostic either way: the routing entry reaches
 // `next/navigation` and `next/cache` through a lazy `createRequire` precisely so
 // importing it never loads `next`, so the package's zero-`next` guarantee holds.
-import { slugToStaticParam } from "@nextlyhq/plugin-sdk/routing";
+// `addressSegments` is the one spelling of an address in a URL, so a `<loc>`
+// names a page exactly as its links and canonical tag do.
+import {
+  addressSegments,
+  slugToStaticParam,
+} from "@nextlyhq/plugin-sdk/routing";
 
 import { productionAddressesOf, typedCanonical } from "./canonical";
 import type { CollectionReads } from "./collection-reads";
@@ -66,8 +71,11 @@ export interface SitemapOptions {
   /** Collections whose published entries appear in the sitemap. */
   collections: string[];
   /**
-   * The production addresses the SEO settings hold, read as the page's head
-   * reads them: `NEXTLY_PRODUCTION_ADDRESSES` still wins where it is set.
+   * The site's production addresses, which a typed canonical may name: a
+   * plugin passes its rules' (core's for the deploy, else the SEO
+   * settings'), and a site's own route the list it serves, such as its
+   * `NEXTLY_PRODUCTION_ADDRESSES` split at the commas. Only what is passed
+   * is read: this reads no variable itself.
    */
   productionAddresses?: readonly string[];
   /**
@@ -311,10 +319,11 @@ export function defaultUrlForEntry(
     return null;
   }
 
-  // Only the ROUTE-DERIVED segments are encoded. The prefix is a caller-supplied
-  // pathname that may already carry escapes, and encoding it again would turn
-  // `/docs%20archive` into `/docs%2520archive` — a different mount.
-  return `${base}/${param.slug.map(encodeURIComponent).join("/")}`;
+  // Only the ROUTE-DERIVED segments are encoded, by core's one address
+  // serialiser. The prefix is a caller-supplied pathname that may already
+  // carry escapes, and encoding it again would turn `/docs%20archive` into
+  // `/docs%2520archive` — a different mount.
+  return `${base}/${addressSegments(param.slug)}`;
 }
 
 /** XML-escape a text value for safe inclusion in an element body. */

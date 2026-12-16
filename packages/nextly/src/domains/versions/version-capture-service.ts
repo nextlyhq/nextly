@@ -12,6 +12,11 @@
 
 import { NextlyError } from "../../errors";
 import {
+  nextSavepointName,
+  takesSavepoints,
+  underSavepoint,
+} from "../../shared/lib/under-savepoint";
+import {
   isWriteIntegrityFailure,
   markWriteIntegrityFailure,
 } from "../../shared/write-integrity";
@@ -36,6 +41,8 @@ export interface CaptureInput {
   status: RecordedVersionStatus;
   snapshot: unknown;
   createdBy?: string | null;
+  /** The run that recorded the version; see `InsertVersionInput.importRunId`. */
+  importRunId?: string | null;
   label?: string | null;
   locale?: string | null;
   sourceVersionNo?: number | null;
@@ -177,8 +184,6 @@ async function recordRetentionRemoval(
 /** How many numbers one capture tries before giving the race up. */
 const INSERT_ATTEMPTS = 3;
 
-let savepointSequence = 0;
-
 /**
  * Insert the version under the next free number, retrying the insert alone
  * when a concurrent transaction took that number first.
@@ -220,6 +225,7 @@ async function insertWithRetry(
           fieldSources: input.fieldSources ?? null,
           changedParts: input.changedParts ?? null,
           createdBy: input.createdBy ?? null,
+          importRunId: input.importRunId ?? null,
         })
       );
       return { versionNo, retried: attempt > 1 };
@@ -237,52 +243,10 @@ async function insertWithRetry(
   }
 }
 
-/** A handle whose transaction takes savepoints. */
-type SavepointDb = VersionsDbApi &
-  Required<
-    Pick<
-      VersionsDbApi,
-      "savepoint" | "rollbackToSavepoint" | "releaseSavepoint"
-    >
-  >;
-
-/**
- * Whether `db` takes savepoints, so {@link underSavepoint} can undo its work alone. Where it
- * does not, nothing but the whole transaction undoes a part of it.
- */
-export function takesSavepoints(db: VersionsDbApi): db is SavepointDb {
-  return !(!db.savepoint || !db.rollbackToSavepoint || !db.releaseSavepoint);
-}
-
-/**
- * Run `work` inside a savepoint where the transaction has them, so a failure
- * rolls back only `work` and the transaction carries on; without them, run it
- * plainly.
- */
-export async function underSavepoint<T>(
-  db: VersionsDbApi,
-  work: () => Promise<T>
-): Promise<T> {
-  if (!takesSavepoints(db)) return work();
-  savepointSequence += 1;
-  const name = `nextly_version_insert_${savepointSequence}`;
-  await db.savepoint(name);
-  try {
-    const result = await work();
-    await db.releaseSavepoint(name);
-    return result;
-  } catch (err) {
-    try {
-      await db.rollbackToSavepoint(name);
-      await db.releaseSavepoint(name);
-    } catch {
-      // The savepoint is gone with the transaction it was in (MySQL rolls the whole transaction
-      // back on a deadlock), so nothing of it can be kept: the failure aborts the transaction.
-      throw markWriteIntegrityFailure(err);
-    }
-    throw err;
-  }
-}
+// Moved to a module of their own, so a write outside the versions domain
+// undoes itself alone the same way; exported from here for this module's
+// existing importers.
+export { takesSavepoints, underSavepoint };
 
 /**
  * Run `work` as a question only, inside a savepoint that is rolled back once it answers, where the
@@ -296,8 +260,7 @@ export async function undoneAfter<T>(
   work: () => Promise<T>
 ): Promise<T> {
   if (!takesSavepoints(db)) return work();
-  savepointSequence += 1;
-  const name = `nextly_question_${savepointSequence}`;
+  const name = nextSavepointName("nextly_question");
   await db.savepoint(name);
   let answer: { value: T } | { error: unknown };
   try {

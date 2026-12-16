@@ -1,6 +1,16 @@
 /**
- * The groups a collection is listed under: its own `admin.sidebarGroup`,
- * shown as a sub-heading inside Collections.
+ * The groups a collection is listed under: its Content menu group, shown as a
+ * sub-heading inside Collections.
+ *
+ * The group is the one the server answers as `admin.group`: the
+ * collection's own `group`, or its deprecated `sidebarGroup` already named
+ * through the site's custom groups. So the admin reads one setting.
+ *
+ * A group is keyed by its name with surrounding spaces dropped and case
+ * ignored, so "blog" and "Blog" are one heading: a site whose older saves
+ * stored a lowercased name keeps one group as it adds new ones. It is shown
+ * by one spelling: the first in list order that has a capital letter, else
+ * the first.
  *
  * Each group comes first, in the order its first collection appears, then
  * the collections that name no group. The list handed in is already in the sidebar's
@@ -9,41 +19,43 @@
  *
  * @module lib/content-groups
  */
-import type { AdminBranding } from "@admin/types/branding";
 import type { ApiCollection } from "@admin/types/entities";
 
-/** The sections the sidebar draws itself: naming one is naming no group. */
-const BUILT_IN_SECTIONS: ReadonlySet<string> = new Set([
-  "collections",
-  "singles",
-]);
+/** The Content menu group's name as the collection writes it, trimmed, or null for none. */
+function writtenGroupName(collection: ApiCollection): string | null {
+  const group = collection.admin?.group;
+  const name = typeof group === "string" ? group.trim() : "";
+  return name === "" ? null : name;
+}
+
+/** A group name's key: case ignored, so every spelling of one name is one group. */
+function groupKey(name: string): string {
+  return name.toLowerCase();
+}
 
 /**
- * The group a collection names as its sub-heading, or null when it names
- * none of its own (no `sidebarGroup`, or one of the built-in sections).
+ * The key of the Content menu group a collection is listed under, or null
+ * when it names none: its name, trimmed, with case ignored, so every
+ * spelling of one name places a collection in the same group.
  */
 export function collectionSidebarGroup(
   collection: ApiCollection
 ): string | null {
-  const group = collection.admin?.sidebarGroup;
-  return group && !BUILT_IN_SECTIONS.has(group) ? group : null;
+  const written = writtenGroupName(collection);
+  return written === null ? null : groupKey(written);
 }
 
-/**
- * A group's name as shown: the name the site gave it in its custom groups,
- * else its slug with a capital first letter.
- */
-function sidebarGroupName(
-  slug: string,
-  customGroups: AdminBranding["customGroups"]
-): string {
-  const named = customGroups?.find(group => group.slug === slug)?.name;
-  return named ?? slug.charAt(0).toUpperCase() + slug.slice(1);
+/** Whether a spelling has a capital letter, so it is shown over an all-lowercase one. */
+function hasCapital(name: string): boolean {
+  return name !== groupKey(name);
 }
 
 /** One run of collections under a sub-heading, or under none. */
 interface CollectionGroup {
-  /** The group's slug, or null for the collections that name no group. */
+  /**
+   * The group's key (`collectionSidebarGroup`), which its fold is remembered
+   * by, or null for the collections that name no group.
+   */
   slug: string | null;
   /** The sub-heading's text; empty for the collections that name no group. */
   name: string;
@@ -56,21 +68,25 @@ interface CollectionGroup {
  * A run with no collections is left out.
  */
 export function groupCollections(
-  collections: readonly ApiCollection[],
-  customGroups: AdminBranding["customGroups"]
+  collections: readonly ApiCollection[]
 ): CollectionGroup[] {
   const ungrouped: CollectionGroup = { slug: null, name: "", items: [] };
   const groups = new Map<string, CollectionGroup>();
   for (const collection of collections) {
-    const slug = collectionSidebarGroup(collection);
-    if (slug === null) {
+    const written = writtenGroupName(collection);
+    if (written === null) {
       ungrouped.items.push(collection);
       continue;
     }
+    const slug = groupKey(written);
     let group = groups.get(slug);
     if (group === undefined) {
-      group = { slug, name: sidebarGroupName(slug, customGroups), items: [] };
+      group = { slug, name: written, items: [] };
       groups.set(slug, group);
+    } else if (!hasCapital(group.name) && hasCapital(written)) {
+      // One shown spelling: the first with a capital letter wins over an
+      // all-lowercase one met earlier.
+      group.name = written;
     }
     group.items.push(collection);
   }

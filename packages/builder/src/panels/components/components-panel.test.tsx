@@ -13,7 +13,14 @@
  * @module components-panel.test
  */
 import { ShortcutProvider } from "@nextlyhq/ui";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -28,11 +35,16 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { ComponentsPanel } from "./components-panel";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { EditorRail } from "../../shell/editor-rail";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InsertPanel } from "../add/insert-panel";
 import { EMPTY_SELECTION } from "../../canvas/selection";
+import type {
+  ToolbarAction,
+  ToolbarActionId,
+} from "../../canvas/toolbar-actions";
+import type { SharedBlockVerbs } from "../../shell/keyboard-actions-options";
 import type { LeftPanel } from "../../shell-state";
 
 beforeAll(() => {
@@ -134,6 +146,22 @@ function editorSpy(
   };
 }
 
+/**
+ * The shared block verbs, offering each named one as enabled or not, with
+ * `run` observed: what the toolbar and Layers' menu are handed.
+ */
+function verbsOffering(
+  offered: readonly (readonly [ToolbarActionId, boolean])[],
+  run: (id: ToolbarActionId) => void
+): SharedBlockVerbs {
+  const actions: ToolbarAction[] = offered.map(([id, enabled]) => ({
+    id,
+    label: id === "turn-into-component" ? "Turn into component…" : id,
+    enabled,
+  }));
+  return { actions, withLocks: () => actions, run };
+}
+
 const PROMO = component("promo", "Promo card", "acme/text", "A card.");
 const BAND = component("band", "CTA band");
 
@@ -192,7 +220,7 @@ describe("the Components panel's list", () => {
     renderPanel({ editor: editorSpy(documentOf()) });
 
     expect(rowNames()).toEqual(["Promo card", "CTA band"]);
-    expect(described(placeButton("Promo card"))).toBe("A card.");
+    expect(described(placeButton("Promo card"))).toBe("A card. | Linked");
   });
 
   it("names each row by the name it draws, with what else it draws said after", () => {
@@ -203,7 +231,51 @@ describe("the Components panel's list", () => {
     // the row is named by the name it draws, and the rest describes it.
     expect(promo.getAttribute("aria-label")).toBeNull();
     expect(labelNotInName(promo)).toBeNull();
-    expect(described(promo)).toBe("A card.");
+    expect(described(promo)).toBe("A card. | Linked");
+  });
+
+  it("says the family once under its heading, and Linked on every row", () => {
+    registerText();
+    const used = {
+      ...PROMO,
+      usedOn: 1,
+      document: {
+        ...PROMO.document,
+        exposed: [
+          {
+            id: "f1",
+            label: "Title",
+            nodeId: "promo-root",
+            type: "text",
+            propPath: "text",
+          },
+        ],
+      } as unknown as ComponentDocument,
+    };
+    renderPanel({
+      editor: editorSpy(documentOf()),
+      components: [used, BAND],
+      componentDefinitions: lookupFor(used, BAND),
+    });
+
+    const heading = screen.getByRole("heading", { name: "Components" });
+    expect(heading.querySelector(".nx-reuse-mark")?.textContent).toBe("Linked");
+    // One short line under it, and the rest behind its ⓘ.
+    expect(screen.getByText("Change one, every page follows.")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "About Components" })
+    ).toBeTruthy();
+    const rows = [...document.querySelectorAll("[data-component-row-place]")];
+    expect(
+      rows.map(row => row.querySelector(".nx-reuse-mark")?.textContent)
+    ).toEqual(["Linked", "Linked"]);
+    // The mark describes the row; its name stays the component's.
+    expect(rowNames()).toEqual(["Promo card", "CTA band"]);
+    // Where the library counted its pages, and its properties, said after.
+    expect(described(placeButton("Promo card"))).toBe(
+      "A card. | Used on 1 page · 1 property | Linked"
+    );
+    expect(described(placeButton("CTA band"))).toBe("Linked");
   });
 
   it("narrows the list by the search, and says when nothing matches", () => {
@@ -228,9 +300,56 @@ describe("the Components panel's list", () => {
       mayCreate: true,
     });
 
-    expect(screen.getByText("This site has no components yet.")).toBeTruthy();
-    expect(screen.getByText(/choose Turn into component/)).toBeTruthy();
+    expect(screen.getByText("No components yet.")).toBeTruthy();
+    expect(
+      screen.getByText("Select a block, then ⋯ › Turn into component.")
+    ).toBeTruthy();
     expect(rowNames()).toEqual([]);
+  });
+
+  it("turns the selection into a component from the empty panel, while the selection may be", () => {
+    registerText();
+    const run = vi.fn();
+    const openLayers = vi.fn();
+    renderPanel({
+      editor: editorSpy(documentOf([node("a", "acme/text")]), "a"),
+      components: [],
+      componentDefinitions: new Map(),
+      mayCreate: true,
+      firstStep: {
+        verbs: verbsOffering([["turn-into-component", true]], run),
+        openLayers,
+      },
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Turn into component…" })
+    );
+    expect(run).toHaveBeenCalledWith("turn-into-component");
+    expect(openLayers).not.toHaveBeenCalled();
+  });
+
+  it("opens Layers from the empty panel while no block that may be one is selected", () => {
+    registerText();
+    const run = vi.fn();
+    const openLayers = vi.fn();
+    renderPanel({
+      editor: editorSpy(documentOf([node("a", "acme/text")])),
+      components: [],
+      componentDefinitions: new Map(),
+      mayCreate: true,
+      firstStep: {
+        verbs: verbsOffering([["turn-into-component", false]], run),
+        openLayers,
+      },
+    });
+
+    expect(
+      screen.queryByRole("button", { name: "Turn into component…" })
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open Layers" }));
+    expect(openLayers).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("does not tell an author who may not make one how to", () => {
@@ -239,10 +358,12 @@ describe("the Components panel's list", () => {
       editor: editorSpy(documentOf()),
       components: [],
       componentDefinitions: new Map(),
+      firstStep: { openLayers: vi.fn() },
     });
 
-    expect(screen.getByText("This site has no components yet.")).toBeTruthy();
+    expect(screen.getByText("No components yet.")).toBeTruthy();
     expect(screen.queryByText(/Turn into component/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Layers" })).toBeNull();
   });
 
   it("says none can go inside the component being edited, not that the site has none", () => {
@@ -257,7 +378,7 @@ describe("the Components panel's list", () => {
     expect(
       screen.getByText("No other component can be placed inside this one.")
     ).toBeTruthy();
-    expect(screen.queryByText("This site has no components yet.")).toBeNull();
+    expect(screen.queryByText("No components yet.")).toBeNull();
   });
 
   it("draws placeholders while the read is on its way, and claims nothing", () => {
@@ -273,7 +394,7 @@ describe("the Components panel's list", () => {
     expect(
       container.querySelectorAll(".nx-components-panel__placeholder")
     ).toHaveLength(3);
-    expect(screen.queryByText("This site has no components yet.")).toBeNull();
+    expect(screen.queryByText("No components yet.")).toBeNull();
   });
 
   it("says a read that failed could not be loaded, with the retry, and not that there are none", () => {
@@ -289,7 +410,38 @@ describe("the Components panel's list", () => {
     expect(
       screen.getByText(/The site’s components could not be loaded/)
     ).toBeTruthy();
-    expect(screen.queryByText("This site has no components yet.")).toBeNull();
+    expect(screen.queryByText("No components yet.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the component read's notices, which Add no longer gives", () => {
+  it("says a cut read left some out, and what a left-out one looks like on the page", () => {
+    // An instance of a component the read left out draws as could-not-be-
+    // loaded, which without this reads as a component somebody deleted.
+    registerText();
+    renderPanel({
+      editor: editorSpy(documentOf()),
+      library: { components: "cut" },
+    });
+    const notice = screen.getByText(/some components are not offered/);
+    expect(notice.textContent).toContain("could not be loaded");
+  });
+
+  it("says a read that could not be refreshed may be out of date, with the retry", () => {
+    registerText();
+    const retry = vi.fn();
+    renderPanel({
+      editor: editorSpy(documentOf()),
+      library: { components: "stale", retry },
+    });
+    const notice = screen.getByText(
+      /components could not be reloaded, so those offered may be out of date/
+    );
+    expect(notice.textContent).toContain("draws as it was");
+    // Its rows stay: they are the last answer the host holds.
+    expect(rowNames()).toEqual(["Promo card", "CTA band"]);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledTimes(1);
   });
@@ -335,10 +487,11 @@ describe("placing a component from the panel", () => {
     expect(editor.apply.mock.calls[0][0].at).toEqual({ index: 0 });
   });
 
-  it("places exactly as Add's tile for the same component does", () => {
-    // The one placement path: the same op, at the same place, from either
-    // panel. A second path that computed its own place would pass the cases
-    // above and disagree here once the two rules drifted.
+  it("places where Add places a block at the same selection", () => {
+    // The one placement path: the same place, from either panel. A second
+    // path that computed its own place would pass the cases above and
+    // disagree here once the two rules drifted. Add lists no component, so
+    // its Text tile stands in: both go after the selected heading.
     registerText();
     const doc = documentOf([node("h", "acme/heading"), node("t", "acme/text")]);
     const fromPanel = editorSpy(doc, "h");
@@ -347,27 +500,12 @@ describe("placing a component from the panel", () => {
     cleanup();
 
     const fromAdd = editorSpy(doc, "h");
-    render(
-      <InsertPanel
-        editor={fromAdd}
-        components={[PROMO, BAND]}
-        componentDefinitions={lookupFor(PROMO, BAND)}
-      />
-    );
-    fireEvent.click(screen.getByRole("option", { name: "Promo card" }));
+    render(<InsertPanel editor={fromAdd} />);
+    fireEvent.click(screen.getByRole("option", { name: "Text" }));
 
     const opOf = (editor: typeof fromAdd) => {
-      const op = editor.apply.mock.calls[0][0] as {
-        kind: string;
-        node: BlockNode;
-        at: unknown;
-      };
-      return {
-        kind: op.kind,
-        type: op.node.type,
-        props: op.node.props,
-        at: op.at,
-      };
+      const op = editor.apply.mock.calls[0][0] as { kind: string; at: unknown };
+      return { kind: op.kind, at: op.at };
     };
     expect(opOf(fromPanel)).toEqual(opOf(fromAdd));
   });
@@ -390,6 +528,52 @@ describe("placing a component from the panel", () => {
   });
 });
 
+describe("a component whose root is another component", () => {
+  it("is judged by what the canvas's lookup draws for that root", () => {
+    // Its root is an instance of PROMO: placeable once the lookup the canvas
+    // resolves against holds PROMO, and nothing to place without it.
+    registerText();
+    const wrapper = {
+      id: "wrapper",
+      title: "Wrapped promo",
+      document: {
+        formatVersion: 1,
+        kind: "component",
+        nodes: [
+          {
+            id: "w1",
+            type: COMPONENT_INSTANCE_TYPE,
+            version: 1,
+            props: { componentId: "promo" },
+          },
+        ],
+      } as unknown as ComponentDocument,
+    };
+    const editor = editorSpy(documentOf());
+    const { unmount } = renderPanel({
+      editor,
+      components: [wrapper],
+      componentDefinitions: lookupFor(wrapper),
+    });
+    expect(described(placeButton("Wrapped promo"))).toContain(
+      "Nothing in it can be placed yet."
+    );
+    unmount();
+
+    renderPanel({
+      editor,
+      components: [wrapper],
+      componentDefinitions: lookupFor(PROMO, wrapper),
+    });
+    expect(described(placeButton("Wrapped promo"))).not.toContain(
+      "Nothing in it can be placed yet."
+    );
+    fireEvent.click(placeButton("Wrapped promo"));
+    const op = editor.apply.mock.calls[0]?.[0] as { node: BlockNode };
+    expect(op.node.props).toEqual({ componentId: "wrapper" });
+  });
+});
+
 describe("a component with nothing in it to place", () => {
   /** A published row saved without content, as the route may hand one. */
   const EMPTY = { id: "empty", title: "Empty card", document: null };
@@ -405,13 +589,13 @@ describe("a component with nothing in it to place", () => {
 
     const row = placeButton("Empty card");
     expect(row.closest("li")?.getAttribute("data-refused")).toBe("true");
-    expect(described(row)).toBe("Nothing in it can be placed yet.");
-    expect(screen.queryByText("This site has no components yet.")).toBeNull();
+    expect(described(row)).toBe("Nothing in it can be placed yet. | Linked");
+    expect(screen.queryByText("No components yet.")).toBeNull();
     fireEvent.click(row);
     expect(editor.apply).not.toHaveBeenCalled();
   });
 
-  it("can still be opened, to be filled", () => {
+  it("can still be opened, to be filled", async () => {
     registerText();
     const onEditComponent = vi.fn();
     renderPanel({
@@ -421,7 +605,11 @@ describe("a component with nothing in it to place", () => {
       onEditComponent,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit Empty card" }));
+    fireEvent.click(
+      within(await openMenu("Empty card")).getByRole("menuitem", {
+        name: "Edit",
+      })
+    );
     expect(onEditComponent).toHaveBeenCalledWith("empty");
     expect(rowNames()).toEqual(["Empty card", "Promo card"]);
   });
@@ -490,50 +678,142 @@ describe("dragging a component onto the canvas", () => {
     expect(made.props).toEqual({ componentId: "promo" });
     expect(editor.apply).not.toHaveBeenCalled();
   });
-
-  it("is offered from Add's tile for a component too, the same way", () => {
-    registerText();
-    const beginInsertDrag = vi.fn();
-    render(
-      <InsertPanel
-        editor={editorSpy(documentOf())}
-        components={[PROMO]}
-        componentDefinitions={lookupFor(PROMO)}
-        beginInsertDrag={beginInsertDrag}
-      />
-    );
-
-    fireEvent.pointerDown(screen.getByRole("option", { name: "Promo card" }), {
-      button: 0,
-      pointerId: 1,
-    });
-
-    expect(beginInsertDrag).toHaveBeenCalledTimes(1);
-    const entry = beginInsertDrag.mock.calls[0][1];
-    expect(entry.blockName).toBe(COMPONENT_INSTANCE_TYPE);
-    expect(entry.makeNode().props).toEqual({ componentId: "promo" });
-  });
 });
 
-describe("Edit, on each row", () => {
-  it("is offered where the host opens a component, and opens the row's", () => {
+/** Open a row's ⋯ menu, as a keyboard does, and answer the menu. */
+async function openMenu(title: string): Promise<HTMLElement> {
+  fireEvent.keyDown(
+    screen.getByRole("button", { name: `More actions for ${title}` }),
+    { key: "Enter" }
+  );
+  return screen.findByRole("menu");
+}
+
+/** Choose an item from a row's ⋯ menu, and wait for the menu to close. */
+async function choose(title: string, item: string | RegExp): Promise<void> {
+  const menu = await openMenu(title);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: item }));
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+}
+
+/** The words of each item in the open menu, in order. */
+function itemsOf(menu: HTMLElement): string[] {
+  return within(menu)
+    .getAllByRole("menuitem")
+    .map(item => item.textContent ?? "");
+}
+
+describe("the ⋯ menu on each row", () => {
+  const actions = () => ({
+    onRename: vi.fn(),
+    onDuplicate: vi.fn(),
+    onWhereUsed: vi.fn(),
+    onDelete: vi.fn(),
+  });
+
+  it("holds Edit, Rename, Duplicate, Where it's used and Delete, each calling the host for its row", async () => {
     registerText();
     const onEditComponent = vi.fn();
+    const componentActions = actions();
     const editor = editorSpy(documentOf());
-    renderPanel({ editor, onEditComponent });
+    renderPanel({ editor, onEditComponent, componentActions });
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit Promo card" }));
+    const menu = await openMenu("Promo card");
 
+    expect(itemsOf(menu)).toEqual([
+      "Edit",
+      "Rename",
+      "Duplicate",
+      "Where it's used",
+      "Delete",
+    ]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename" }));
+    expect(componentActions.onRename).toHaveBeenCalledWith("promo");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await choose("Promo card", "Edit");
     expect(onEditComponent).toHaveBeenCalledWith("promo");
-    // Opening is not placing.
+    await choose("CTA band", "Duplicate");
+    expect(componentActions.onDuplicate).toHaveBeenCalledWith("band");
+    // Opening a menu and choosing from it is not placing.
     expect(editor.apply).not.toHaveBeenCalled();
   });
 
-  it("is not offered at all to an author the host offers no edit to", () => {
+  it("says on how many pages a used component is used, and its Delete opens that list and deletes nothing", async () => {
     registerText();
-    renderPanel({ editor: editorSpy(documentOf()) });
+    const componentActions = {
+      ...actions(),
+      pagesUsing: (id: string) =>
+        id === "promo" ? { count: 2, complete: true } : undefined,
+    };
+    renderPanel({ editor: editorSpy(documentOf()), componentActions });
 
-    expect(screen.queryByRole("button", { name: /^Edit / })).toBeNull();
+    const menu = await openMenu("Promo card");
+
+    expect(itemsOf(menu)).toEqual([
+      "Rename",
+      "Duplicate",
+      "Where it's used (2 pages)",
+      "Delete · used on 2 pages",
+    ]);
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: /^Delete · used on 2 pages/ })
+    );
+    expect(componentActions.onWhereUsed).toHaveBeenCalledWith("promo");
+    expect(componentActions.onDelete).not.toHaveBeenCalled();
+    // The row says it too, as the component lists do.
+    expect(described(placeButton("Promo card"))).toContain("Used on 2 pages");
+  });
+
+  it("deletes a component known to be unused", async () => {
+    registerText();
+    const componentActions = {
+      ...actions(),
+      pagesUsing: () => ({ count: 0, complete: true }),
+    };
+    renderPanel({ editor: editorSpy(documentOf()), componentActions });
+
+    const menu = await openMenu("CTA band");
+    // Where it's used says there is nothing to show, as the list's column does.
+    expect(itemsOf(menu)).toEqual([
+      "Rename",
+      "Duplicate",
+      "Not used",
+      "Delete",
+    ]);
+    // And so does the row, rather than "Used on 0 pages".
+    expect(described(placeButton("CTA band"))).toContain("Not used");
+    expect(described(placeButton("CTA band"))).not.toContain("Used on 0");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Delete" }));
+
+    expect(componentActions.onDelete).toHaveBeenCalledWith("band");
+    expect(componentActions.onWhereUsed).not.toHaveBeenCalled();
+  });
+
+  it("says at least how many where the count is a floor", async () => {
+    registerText();
+    const componentActions = {
+      ...actions(),
+      pagesUsing: () => ({ count: 500, complete: false }),
+    };
+    renderPanel({ editor: editorSpy(documentOf()), componentActions });
+
+    const menu = await openMenu("Promo card");
+
+    expect(itemsOf(menu)).toContain("Delete · used on at least 500 pages");
+    expect(itemsOf(menu)).toContain("Where it's used (at least 500 pages)");
+  });
+
+  it("offers only what the host gives, and no menu where it gives nothing", async () => {
+    registerText();
+    const onEditComponent = vi.fn();
+    renderPanel({ editor: editorSpy(documentOf()), onEditComponent });
+
+    expect(itemsOf(await openMenu("Promo card"))).toEqual(["Edit"]);
+    cleanup();
+    renderPanel({ editor: editorSpy(documentOf()) });
+    expect(
+      screen.queryByRole("button", { name: /^More actions for / })
+    ).toBeNull();
     // Placing is still offered.
     expect(placeButton("Promo card")).toBeTruthy();
   });
@@ -564,5 +844,118 @@ describe("the rail's Components item", () => {
   it("is not on the rail when the host does not", () => {
     railWith(["add", "layers", "design"]);
     expect(screen.queryByRole("button", { name: "Components" })).toBeNull();
+  });
+});
+
+describe("the Components panel's tabs", () => {
+  /** One component made for `area`, of one Text block. */
+  function madeFor(id: string, title: string, area?: "header" | "footer") {
+    return { ...component(id, title), ...(area === undefined ? {} : { area }) };
+  }
+  const SITE_HEADER = madeFor("site-header", "Site header", "header");
+  const SLIM_HEADER = madeFor("slim-header", "Slim header", "header");
+  const SITE_FOOTER = madeFor("site-footer", "Site footer", "footer");
+  const SITE = [SITE_HEADER, PROMO, SLIM_HEADER, SITE_FOOTER, BAND];
+
+  function renderSite(
+    props: Partial<React.ComponentProps<typeof ComponentsPanel>> = {}
+  ) {
+    renderPanel({
+      editor: editorSpy(documentOf()),
+      components: SITE,
+      componentDefinitions: lookupFor(...SITE),
+      ...props,
+    });
+  }
+
+  /** Switch tabs, as a pointer does: the tab primitive acts on mouse down. */
+  function openTab(name: RegExp): void {
+    fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
+  }
+
+  it("has the tabs All, Headers, Footers and Other, each with its count", () => {
+    registerText();
+    renderSite();
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map(tab => tab.getAttribute("aria-label"))).toEqual([
+      "All, 5",
+      "Headers, 2",
+      "Footers, 1",
+      "Other, 2",
+    ]);
+    expect(
+      tabs.map(tab => tab.textContent?.replace(/\s+/g, " ").trim())
+    ).toEqual(["All 5", "Headers 2", "Footers 1", "Other 2"]);
+    expect(screen.getByRole("tablist").getAttribute("aria-label")).toBe(
+      "Components by use"
+    );
+    // All is open first, listing every component in the library's order.
+    expect(
+      screen.getByRole("tab", { name: /^All/ }).getAttribute("aria-selected")
+    ).toBe("true");
+    expect(rowNames()).toEqual([
+      "Site header",
+      "Promo card",
+      "Slim header",
+      "Site footer",
+      "CTA band",
+    ]);
+  });
+
+  it("lists in each tab the components made for that part, by their Use as", () => {
+    registerText();
+    renderSite();
+
+    openTab(/^Headers/);
+    expect(rowNames()).toEqual(["Site header", "Slim header"]);
+    openTab(/^Footers/);
+    expect(rowNames()).toEqual(["Site footer"]);
+    // Other is every component made for no part: All is the three's sum.
+    openTab(/^Other/);
+    expect(rowNames()).toEqual(["Promo card", "CTA band"]);
+  });
+
+  it("searches within the open tab, and keeps each tab's count its own total", () => {
+    registerText();
+    renderSite();
+    openTab(/^Headers/);
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "Search components" }),
+      { target: { value: "slim" } }
+    );
+    expect(rowNames()).toEqual(["Slim header"]);
+    expect(
+      screen.getAllByRole("tab").map(tab => tab.getAttribute("aria-label"))
+    ).toEqual(["All, 5", "Headers, 2", "Footers, 1", "Other, 2"]);
+  });
+
+  it("says a tab holds none, rather than that a search matched nothing", () => {
+    registerText();
+    renderSite({
+      components: [PROMO],
+      componentDefinitions: lookupFor(PROMO),
+    });
+    openTab(/^Footers/);
+    expect(rowNames()).toEqual([]);
+    expect(screen.getByText("No footers yet.")).toBeTruthy();
+  });
+
+  it("counts nothing while the read is on its way", () => {
+    registerText();
+    renderSite({ components: [], loading: true });
+    expect(
+      screen.getAllByRole("tab").map(tab => tab.getAttribute("aria-label"))
+    ).toEqual(["All", "Headers", "Footers", "Other"]);
+  });
+
+  it("opens on the search Add's link hands it, with the search focused, and says so once", () => {
+    registerText();
+    const taken = vi.fn();
+    renderSite({ initialQuery: "header", onInitialQueryTaken: taken });
+    const search = screen.getByRole("searchbox", { name: "Search components" });
+    expect((search as HTMLInputElement).value).toBe("header");
+    expect(document.activeElement).toBe(search);
+    expect(rowNames()).toEqual(["Site header", "Slim header"]);
+    expect(taken).toHaveBeenCalledTimes(1);
   });
 });

@@ -195,6 +195,19 @@ export function respondAction(
 }
 
 /**
+ * An action accepted but not yet acted on (HTTP 202, RFC 9110 §15.3.3): the
+ * same `{ message, ...result }` body as {@link respondAction}, for work that
+ * waits on something else, such as a person's approval. Its one status lives
+ * here so no route chooses it for itself.
+ */
+export function respondAccepted(
+  message: string,
+  result: Record<string, unknown> = {}
+): Response {
+  return respondAction(message, result, { status: 202 });
+}
+
+/**
  * Bare non-CRUD-read response. Body is the result object.
  * Used by /me/permissions, /admin-meta, /dashboard/stats, /health, etc.
  *

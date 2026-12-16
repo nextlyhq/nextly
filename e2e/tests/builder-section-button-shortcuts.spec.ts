@@ -1,12 +1,12 @@
 /**
- * A Section's overlay and Height, and a Button's Size, in the real editor and
+ * A Section's overlay and Full screen, and a Button's Size, in the real editor and
  * on the published page.
  *
  * - On the PUBLISHED page a Section's overlay is laid over its image, and a
  *   Section nested inside it, with an image and no overlay of its own, paints
  *   no overlay at all: the overlay does not inherit.
- * - Height's Full screen stores `min-height: 100svh`, and the canvas draws the
- *   Section at least as tall as its frame.
+ * - Min height's Full screen stores `min-height: 100svh`, and the canvas draws
+ *   the Section at least as tall as its frame.
  * - Size's Small stores the button's own padding tokens scaled, and the canvas
  *   draws the button with less padding than Medium; Full width spans its
  *   container with the label centred.
@@ -168,7 +168,7 @@ test.describe("a Section's overlay and Height, a Button's Size", () => {
       "draft"
     );
     await openStyle(page, id, OUTER, "Size");
-    await page.getByRole("radio", { name: "Full screen" }).click();
+    await page.getByRole("button", { name: "Full screen" }).click();
     const drawn = canvasFrame(page).locator(`[data-nx-node="${OUTER}"]`);
     await expect
       .poll(async () =>

@@ -11,12 +11,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  expect,
-  type Locator,
-  type Page,
-  type Request,
-} from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 
 import {
   block,
@@ -25,6 +20,8 @@ import {
   pressSave,
 } from "./canvas/editor-driver";
 import { expectNoAxeViolations } from "./support/axe";
+import { publishDesignChanges } from "./support/design-changes";
+import { fontDetails, fontRow, manageFonts } from "./support/fonts-settings";
 import { signInAsLimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
@@ -91,32 +88,6 @@ async function restoreFonts(page: Page, fonts: unknown): Promise<void> {
 }
 
 /**
- * Open the Fonts screen over the Design panel, from Type's "Manage fonts…",
- * whether or not the panel was left open, and hand back the screen.
- */
-async function openFonts(page: Page): Promise<Locator> {
-  const panel = page.getByRole("region", { name: "Design panel" });
-  await page.getByRole("navigation", { name: "Editor panels" }).waitFor();
-  const restored = await panel
-    .waitFor({ timeout: 3_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!restored) {
-    await page
-      .getByRole("navigation", { name: "Editor panels" })
-      .getByRole("button", { name: "Design", exact: true })
-      .click();
-  }
-  await panel.getByRole("tab", { name: "Type" }).click();
-  await panel.getByRole("button", { name: "Manage fonts…" }).click();
-  const fonts = panel.getByRole("region", { name: "Fonts" });
-  await expect(
-    fonts.getByRole("heading", { name: "On this site" })
-  ).toBeVisible();
-  return fonts;
-}
-
-/**
  * The family the canvas heading is drawn in, as the browser computed it. The
  * heading block's own element is the heading.
  */
@@ -135,11 +106,11 @@ test("a Google font added in Design is previewed, picked in the inspector, and l
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openEditorWith(page, NODES, HEADING);
-    const panel = await openFonts(page);
-    await expectNoAxeViolations(page, { include: ".nx-pb-design" });
+    const panel = await manageFonts(page);
+    await expectNoAxeViolations(page, { include: "[data-fonts-screen]" });
 
-    // By keyboard alone: the "+" opens its menu, Enter takes the first item.
-    await panel.getByRole("button", { name: "Add a font" }).press("Enter");
+    // By keyboard alone: "Add font" opens its menu, Enter takes the first item.
+    await panel.getByRole("button", { name: "Add font" }).press("Enter");
     const fromGoogle = page.getByRole("menuitem", {
       name: "From Google Fonts",
     });
@@ -207,9 +178,9 @@ test("a Google font added in Design is previewed, picked in the inspector, and l
     await panel
       .getByRole("button", { name: "Back to this site’s fonts" })
       .press("Enter");
-    await expect(
-      panel.getByRole("button", { name: /^Fixture Sans, 1 style/ })
-    ).toBeVisible();
+    await expect(fontRow(panel, "Fixture Sans")).toContainText("100–900");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
 
     // The inspector offers only what the site can draw: no box to type into.
     await clickBlock(page, HEADING);
@@ -226,16 +197,22 @@ test("a Google font added in Design is previewed, picked in the inspector, and l
     await font.click();
     const list = page.getByRole("listbox");
     await expect(
-      list.getByRole("option", { name: "Fixture Sans" })
+      list.getByRole("option", { name: "Fixture Sans", exact: true })
     ).toBeVisible();
-    await expect(list.getByRole("option", { name: "System UI" })).toBeVisible();
+    await expect(
+      list.getByRole("option", { name: "System UI", exact: true })
+    ).toBeVisible();
     await expect(page.getByRole("dialog").getByRole("textbox")).toHaveCount(0);
     await expectNoAxeViolations(page, {
       include: '[data-slot="popover-content"]',
     });
-    await list.getByRole("option", { name: "Fixture Sans" }).click();
+    await list
+      .getByRole("option", { name: "Fixture Sans", exact: true })
+      .click();
     await expect.poll(() => canvasFamily(page)).toMatch(/^"?Fixture Sans"?,/);
 
+    // The added font waits for Publish, as every Design change does.
+    await publishDesignChanges(page.request);
     await pressSave(page);
     await expect(page.locator('[data-topbar="end"]')).not.toContainText(
       /Saving/
@@ -290,8 +267,8 @@ test("a font file can still be uploaded", async ({ page }) => {
   const before = await storedFonts(page);
   try {
     await openEditorWith(page, NODES, HEADING);
-    const panel = await openFonts(page);
-    await panel.getByRole("button", { name: "Add a font" }).press("Enter");
+    const panel = await manageFonts(page);
+    await panel.getByRole("button", { name: "Add font" }).press("Enter");
     await page.getByRole("menuitem", { name: "Upload a font file" }).click();
     const editor = page.getByRole("dialog", { name: "Upload a font file" });
 
@@ -314,12 +291,12 @@ test("a font file can still be uploaded", async ({ page }) => {
     });
     await page.keyboard.press("Escape");
 
-    const uploaded = panel.getByRole("button", { name: /^Fixture Upload,/ });
-    await expect(uploaded).toBeVisible({ timeout: 30_000 });
-    await uploaded.click();
-    await expect(
-      page.getByRole("dialog", { name: "Fixture Upload" }).getByText("Uploaded")
-    ).toBeVisible();
+    await expect(fontRow(panel, "Fixture Upload")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(await fontDetails(panel, "Fixture Upload")).toContainText(
+      "Uploaded"
+    );
   } finally {
     await restoreFonts(page, before);
   }

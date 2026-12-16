@@ -34,6 +34,28 @@ const { grants } = vi.hoisted(() => ({
 vi.mock("@admin/hooks/useCan", () => ({
   useCan: (slug: string) => !grants.missing.includes(slug),
 }));
+// The capabilities as the product derives them from the grants this test
+// gives, so creating or publishing releases reads them, as it does.
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const real =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...real,
+    useCurrentUserPermissions: () => ({
+      capabilities: real.buildCapabilities(
+        [
+          "read-content-releases",
+          "create-content-releases",
+          "publish-content-releases",
+        ].filter(slug => !grants.missing.includes(slug)),
+        false,
+        undefined
+      ),
+    }),
+  };
+});
 
 const DOCUMENT = {
   scopeKind: "collection" as const,
@@ -176,5 +198,17 @@ describe("the Publishing section around a schedule", () => {
     expect(within(section).getByText(/^Goes live /)).toBeTruthy();
     // The dialog closed.
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("a role that may create releases, with no read grant", () => {
+  it("sees the releases holding the document, as reading is implied", async () => {
+    grants.missing = ["read-content-releases", "publish-content-releases"];
+    scheduled = true;
+    render(<PublishingSection document={DOCUMENT} />);
+    const section = await screen.findByRole("region", { name: "Publishing" });
+    expect(
+      within(section).getByRole("link", { name: "Spring launch" })
+    ).toBeTruthy();
   });
 });

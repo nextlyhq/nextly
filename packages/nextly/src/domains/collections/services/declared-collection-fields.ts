@@ -25,17 +25,52 @@ const declaredFields = processGlobal(
 );
 
 /**
- * Replace the declared fields with those `collections` declare. A replacement
+ * The collections whose configuration declares a unique index (`indexes`)
+ * naming `title`, alone or with other fields. Read by a create deciding
+ * whether an empty title may be stored as `""`: in such an index two untitled
+ * entries would collide.
+ */
+const uniqueTitleIndexes = processGlobal(
+  "declaredUniqueTitleIndexes",
+  () => new Set<string>()
+);
+
+/** A declared index, as far as whether it holds a unique title is read. */
+interface DeclaredIndexShape {
+  readonly fields?: readonly unknown[];
+  readonly unique?: unknown;
+}
+
+/**
+ * Replace the declared fields with those `collections` declare, and the
+ * collections whose declared unique indexes name `title`. A replacement
  * rather than a merge: a collection the configuration no longer declares has
  * none.
  */
 export function publishDeclaredCollectionFields(
-  collections: ReadonlyArray<{ slug: string; fields?: readonly unknown[] }>
+  collections: ReadonlyArray<{
+    slug: string;
+    fields?: readonly unknown[];
+    indexes?: readonly DeclaredIndexShape[];
+  }>
 ): void {
   declaredFields.clear();
-  for (const { slug, fields } of collections) {
+  uniqueTitleIndexes.clear();
+  for (const { slug, fields, indexes } of collections) {
     declaredFields.set(slug, fields ?? []);
+    const holdsUniqueTitle = (indexes ?? []).some(
+      index => index.unique === true && index.fields?.includes("title") === true
+    );
+    if (holdsUniqueTitle) uniqueTitleIndexes.add(slug);
   }
+}
+
+/**
+ * Whether the running configuration declares a unique index on a
+ * collection that names `title`; see {@link publishDeclaredCollectionFields}.
+ */
+export function declaresUniqueTitleIndex(slug: string): boolean {
+  return uniqueTitleIndexes.has(slug);
 }
 
 /**

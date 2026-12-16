@@ -213,7 +213,7 @@ export function envelopeRules(
         compiled.declarations,
         selector,
         stateSelectors[state],
-        weightlessAnchor === undefined ? routing : undefined
+        routing
       )) {
         rules.push({
           ...(context.atRule === undefined ? {} : { atRule: context.atRule }),
@@ -223,22 +223,37 @@ export function envelopeRules(
           // itself would outrank a host rule of the same shape. The anchor is
           // the only part that weighs.
           selector:
-            rule.selector ??
-            (weightlessAnchor === undefined
-              ? `${selector}${stateSelectors[state]}${rule.descendant}`
-              : `${weightlessAnchor} :where(${selector}${stateSelectors[state]}${rule.descendant})`),
+            rule.selector !== undefined
+              ? weightlessAnchor === undefined
+                ? rule.selector
+                : `${weightlessAnchor} :where(${rule.selector})`
+              : weightlessAnchor === undefined
+                ? `${selector}${stateSelectors[state]}${rule.descendant}`
+                : `${weightlessAnchor} :where(${selector}${stateSelectors[state]}${rule.descendant})`,
           declarations: withContainInset(
             rule.declarations,
             rule.descendant === ""
           ),
         });
         // The flag for the block's children; not traced, as no one set it.
-        const flags = childFlagRule(
-          rule,
-          `${selector}${stateSelectors[state]} > *`,
-          weightlessAnchor,
-          context.atRule
-        );
+        // A routed rule flags the children of each box it lays out: the
+        // root's while it is no wrapper, the part's inside one.
+        const flags =
+          rule.selector === undefined
+            ? childFlagRule(
+                rule,
+                `${selector}${stateSelectors[state]} > *`,
+                weightlessAnchor,
+                context.atRule
+              )
+            : rule.boxes === undefined
+              ? undefined
+              : childFlagRule(
+                  { descendant: "", declarations: rule.declarations },
+                  rule.boxes.map(box => `${box} > *`).join(", "),
+                  weightlessAnchor,
+                  context.atRule
+                );
         if (flags !== undefined) rules.push(flags);
         // The links inside a container its rule colours; not traced either.
         const links = containerLinkRule(
@@ -289,6 +304,7 @@ function anchoredGroups(
   declarations: Declaration[];
   selector?: string;
   traced?: false;
+  boxes?: readonly string[];
 }[] {
   const groups = groupByDescendant(declarations);
   if (routing === undefined || routing.size === 0) return groups;
@@ -302,11 +318,12 @@ function anchoredGroups(
     );
     return [
       ...(kept.length === 0 ? [] : [{ descendant: "", declarations: kept }]),
-      ...routed.map((rule, index) => ({
+      ...routed.map(rule => ({
         descendant: "",
         declarations: rule.declarations,
         selector: rule.selector,
-        ...(index % 2 === 1 ? { traced: false as const } : {}),
+        ...(rule.traced === false ? { traced: false as const } : {}),
+        ...(rule.boxes === undefined ? {} : { boxes: rule.boxes }),
       })),
     ];
   });

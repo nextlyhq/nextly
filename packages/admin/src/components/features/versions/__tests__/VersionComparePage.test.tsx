@@ -13,14 +13,39 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import { render, screen, within } from "@admin/__tests__/utils";
 
-const { useVersionsMock, canMock, navigateMock, diffMountMock } = vi.hoisted(
-  () => ({
+const { useVersionsMock, canMock, navigateMock, diffMountMock, baselineMock } =
+  vi.hoisted(() => ({
     useVersionsMock: vi.fn(),
     canMock: vi.fn(),
     navigateMock: vi.fn(),
     diffMountMock: vi.fn(),
-  })
-);
+    baselineMock: vi.fn(),
+  }));
+
+/**
+ * The server's answer for a baseline with nothing to compare with: what these
+ * tests' documents say of every baseline, unless a test says otherwise. The
+ * page's own opening ask (what is live against the newest) is refused too, so
+ * it opens on the newest change.
+ */
+const NOTHING_TO_COMPARE = {
+  data: undefined,
+  error: Object.assign(new Error("Validation failed."), {
+    status: 400,
+    code: "VALIDATION_ERROR",
+    data: {
+      errors: [
+        {
+          path: "baseline",
+          code: "NO_BASELINE",
+          message: "Nothing is published in this language now.",
+        },
+      ],
+    },
+  }),
+  isLoading: false,
+  isError: true,
+};
 
 // Stubbed so these tests stay about the page. The real view fetches a diff of
 // its own; what matters here is whether it is asked to START OVER.
@@ -50,12 +75,9 @@ vi.mock("@admin/hooks/queries/useVersions", () => ({
   useVersionDiff: () => ({ data: undefined, isLoading: false, isError: false }),
   // Read only for a version a refused baseline names; none is refused here.
   useVersion: () => ({ data: undefined }),
-  // No baseline is named in these tests: the server is never asked.
-  useBaselineDiff: () => ({
-    data: undefined,
-    isLoading: false,
-    isError: false,
-  }),
+  // Asked for the page's opening pair and for the baselines its choices
+  // offer; refused unless a test says otherwise.
+  useBaselineDiff: (...a: unknown[]) => baselineMock(...a),
   scopeKey: (s: { kind: string; slug: string; entryId?: string }) => [
     s.kind,
     s.slug,
@@ -88,8 +110,19 @@ vi.mock("@admin/lib/navigation", () => ({
   navigateTo: (...a: unknown[]) => navigateMock(...a),
 }));
 
+import { versionTime } from "../history-story-text";
 import { VersionComparePage } from "../VersionComparePage";
 import { versionsHref } from "../versions-href";
+
+import {
+  choose,
+  offersVersion,
+  openPicker,
+  pickedValue,
+  picker,
+  pickerOptions,
+  versionOption,
+} from "./version-picker";
 
 const row = (versionNo: number, locale: string | null = null) => ({
   id: `v${versionNo}`,
@@ -128,6 +161,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   canMock.mockReturnValue(true);
   useVersionsMock.mockReturnValue(listing([row(9), row(8)]));
+  baselineMock.mockReturnValue(NOTHING_TO_COMPARE);
 });
 
 describe("VersionComparePage — landmarks", () => {
@@ -192,6 +226,35 @@ describe("VersionComparePage — the way back", () => {
       "href",
       "/admin/collections/posts"
     );
+  });
+
+  /**
+   * A stand-in name replaced by the real one changes width and moves every
+   * crumb after it, so until the names are final the row is held blank. The
+   * control is the test above: with them final, the same props draw the
+   * trail whole.
+   */
+  it("holds the trail's row blank until its names are final", () => {
+    canMock.mockReturnValue(true);
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        documentTitle="posts · e1"
+        listCrumb={{ label: "posts", href: "/admin/collections/posts" }}
+        trailKnown={false}
+      />
+    );
+
+    expect(screen.queryByText("posts · e1")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("navigation", { name: /breadcrumb/i })
+    ).not.toBeInTheDocument();
+    // The row is still there, as tall as the trail and hidden from both
+    // sight and assistive technology, so the heading under it stays put.
+    const held = document.querySelector('[aria-hidden="true"].invisible');
+    expect(held?.querySelector("nav ol li")).not.toBeNull();
   });
 
   it("asks about the permission the edit route actually guards", () => {
@@ -368,14 +431,8 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "9"
-    );
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Compare" }),
-      "8"
-    );
+    await choose("with", 9);
+    await choose("Compare", 8);
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
@@ -395,10 +452,7 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Compare" }),
-      "7"
-    );
+    await choose("Compare", 7);
     expect(navigateMock).toHaveBeenCalledWith(
       versionsHref(collection("e1"), { from: 7, to: 9 })
     );
@@ -415,10 +469,7 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "9"
-    );
+    await choose("with", 9);
     expect(navigateMock).toHaveBeenCalledWith(
       versionsHref(collection("e1"), { from: 7, to: 9 })
     );
@@ -436,12 +487,9 @@ describe("VersionComparePage — choosing the two versions", () => {
         readOnlyHref="/admin/collections/posts"
       />
     );
-    expect(screen.getByRole("combobox", { name: "Compare" })).toHaveValue("9");
+    expect(pickedValue("Compare")).toBe("9");
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "8"
-    );
+    await choose("with", 8);
     expect(navigateMock).toHaveBeenCalledWith(
       versionsHref(collection("e1"), { from: 9, to: 8 })
     );
@@ -458,10 +506,7 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "9"
-    );
+    await choose("with", 9);
     expect(navigateMock).toHaveBeenCalledWith(
       versionsHref(collection("e1"), { from: "previous", to: 9 })
     );
@@ -507,7 +552,7 @@ describe("VersionComparePage — choosing the two versions", () => {
     );
   });
 
-  it("does not offer the version on the other side as the older one", () => {
+  it("does not offer the version on the other side as the older one", async () => {
     render(
       <VersionComparePage
         scope={collection("e1")}
@@ -518,12 +563,10 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    const older = within(screen.getByRole("combobox", { name: "Compare" }));
+    const older = await pickerOptions("Compare");
     // A version compared with itself says nothing.
-    expect(older.queryByRole("option", { name: /^Version 9/ })).toBeNull();
-    expect(
-      older.getByRole("option", { name: /^Version 7/ })
-    ).toBeInTheDocument();
+    expect(offersVersion(older, 9)).toBe(false);
+    expect(offersVersion(older, 7)).toBe(true);
   });
 
   it("drops the address's language when the version chosen holds none", async () => {
@@ -541,10 +584,7 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "9"
-    );
+    await choose("with", 9);
     // The choice navigates, to the version before 9 in its own (no)
     // language, and the address's earlier language goes with it.
     expect(navigateMock).toHaveBeenCalledTimes(1);
@@ -554,11 +594,22 @@ describe("VersionComparePage — choosing the two versions", () => {
     expect(String(navigateMock.mock.calls[0]?.[0])).not.toContain("locale=");
   });
 
-  it("offers no numbered older version until the newer one's language is known", () => {
+  it("offers no numbered older version until the newer one's language is known", async () => {
     // The newer version lies beyond the loaded page and no comparison has
     // been drawn yet: a number offered now could pair two languages.
     useVersionsMock.mockReturnValue(
       listing([row(9, "fr"), row(8, "de")], { hasNextPage: true })
+    );
+    // The server has what is published to compare version 20 with.
+    baselineMock.mockImplementation(
+      (ask: { baseline: string | null; to?: number }) =>
+        ask.baseline === "published" && ask.to === 20
+          ? {
+              data: { from: 18, to: 20, fields: [] },
+              isLoading: false,
+              isError: false,
+            }
+          : NOTHING_TO_COMPARE
     );
     render(
       <VersionComparePage
@@ -570,16 +621,14 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    const older = within(screen.getByRole("combobox", { name: "Compare" }));
-    expect(older.queryByRole("option", { name: /^Version 9/ })).toBeNull();
-    expect(older.queryByRole("option", { name: /^Version 8/ })).toBeNull();
-    // The baselines stay, since the server pairs them itself.
-    expect(
-      older.getByRole("option", { name: "Currently published" })
-    ).toBeInTheDocument();
+    const older = await pickerOptions("Compare");
+    expect(offersVersion(older, 9)).toBe(false);
+    expect(offersVersion(older, 8)).toBe(false);
+    // The baselines the server answers for stay, since it pairs them itself.
+    expect(older).toContain("Currently published");
   });
 
-  it("offers older versions only in the newer one's language", () => {
+  it("offers older versions only in the newer one's language", async () => {
     useVersionsMock.mockReturnValue(
       listing([row(9, "fr"), row(8, "de"), row(7, "fr")])
     );
@@ -593,12 +642,10 @@ describe("VersionComparePage — choosing the two versions", () => {
       />
     );
 
-    const older = within(screen.getByRole("combobox", { name: "Compare" }));
-    expect(
-      older.getByRole("option", { name: /^Version 7/ })
-    ).toBeInTheDocument();
+    const older = await pickerOptions("Compare");
+    expect(offersVersion(older, 7)).toBe(true);
     // A pair across two languages is one the server refuses.
-    expect(older.queryByRole("option", { name: /^Version 8/ })).toBeNull();
+    expect(offersVersion(older, 8)).toBe(false);
   });
 });
 
@@ -614,7 +661,7 @@ describe("VersionComparePage — a failed next page", () => {
    * history failing would discard every version the reader already had for a
    * failure that lost nothing.
    */
-  it("keeps the versions it already has when another page fails to load", () => {
+  it("keeps the versions it already has when another page fails to load", async () => {
     useVersionsMock.mockReturnValue(
       listing([row(9), row(8)], {
         isError: true,
@@ -631,13 +678,9 @@ describe("VersionComparePage — a failed next page", () => {
       />
     );
 
-    const newer = within(screen.getByRole("combobox", { name: "with" }));
-    expect(
-      newer.getByRole("option", { name: /^Version 9/ })
-    ).toBeInTheDocument();
-    expect(
-      newer.getByRole("option", { name: /^Version 8/ })
-    ).toBeInTheDocument();
+    const newer = await pickerOptions("with");
+    expect(offersVersion(newer, 9)).toBe(true);
+    expect(offersVersion(newer, 8)).toBe(true);
     expect(screen.getByRole("alert")).toHaveTextContent(
       /Older versions could not be loaded/
     );
@@ -648,7 +691,7 @@ describe("VersionComparePage — a failed next page", () => {
    * must still be said as one — otherwise the assertion above would be
    * satisfied by a page that ignores errors entirely.
    */
-  it("still reports a failure that left nothing on screen", () => {
+  it("still reports a failure that left nothing on screen", async () => {
     useVersionsMock.mockReturnValue(listing([], { isError: true }));
 
     render(
@@ -659,9 +702,11 @@ describe("VersionComparePage — a failed next page", () => {
       />
     );
 
-    expect(
-      screen.queryByRole("option", { name: /^Version/ })
-    ).not.toBeInTheDocument();
+    // No version is offered: "with" has none to open, and "Compare", opened,
+    // lists none.
+    expect(picker("with")).toBeDisabled();
+    const older = await openPicker("Compare");
+    expect(older.queryAllByRole("option", { name: /· v\d+$/ })).toHaveLength(0);
     expect(
       screen.getByText("This document's history could not be loaded.")
     ).toBeInTheDocument();
@@ -727,10 +772,7 @@ describe("VersionComparePage — choosing a version keeps its language", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "8"
-    );
+    await choose("with", 8);
     expect(navigateMock).toHaveBeenCalledTimes(1);
     expect(navigateMock.mock.calls[0]?.[0]).toContain("locale=fr");
   });
@@ -752,10 +794,7 @@ describe("VersionComparePage — choosing a version keeps its language", () => {
       />
     );
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "with" }),
-      "8"
-    );
+    await choose("with", 8);
     expect(navigateMock).toHaveBeenCalledTimes(1);
     expect(navigateMock.mock.calls[0]?.[0]).not.toContain("locale");
   });
@@ -831,5 +870,181 @@ describe("VersionComparePage — whether it offers Languages", () => {
     );
 
     expect(screen.queryByRole("combobox", { name: "Languages" })).toBeNull();
+  });
+});
+
+describe("VersionComparePage — its two version choices", () => {
+  /** A version with a name of its own. */
+  const named = (versionNo: number, label: string) =>
+    ({ ...row(versionNo), label }) as unknown as ReturnType<typeof row>;
+  /** Twelve versions, the fifth named, so the choices are searchable. */
+  const twelve = () =>
+    Array.from({ length: 12 }, (_, i) => {
+      const versionNo = 12 - i;
+      return versionNo === 5 ? named(5, "Launch copy") : row(versionNo);
+    });
+
+  it("lists each version leading with its time and author, its name, and its number last", async () => {
+    useVersionsMock.mockReturnValue(
+      listing([row(9), named(8, "Launch copy"), row(7)])
+    );
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        from={8}
+        to={9}
+      />
+    );
+
+    const when = versionTime(row(9).createdAt);
+    const newer = await pickerOptions("with");
+    expect(newer).toEqual([
+      `${when} · Ada Lovelace · v9`,
+      `${when} · Ada Lovelace · “Launch copy” · v8`,
+      `${when} · Ada Lovelace · v7`,
+    ]);
+    // The control shows the choice as the list reads it.
+    expect(picker("with")).toHaveTextContent(`${when} · Ada Lovelace · v9`);
+    // The admin's select, with no search box while ten or fewer are listed.
+    await openPicker("with");
+    expect(
+      screen.queryByRole("combobox", { name: "Search versions" })
+    ).toBeNull();
+  });
+
+  it("can be searched past ten versions", async () => {
+    useVersionsMock.mockReturnValue(listing(twelve()));
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        from={11}
+        to={12}
+      />
+    );
+
+    const list = await openPicker("with");
+    expect(list.getAllByRole("option")).toHaveLength(12);
+    await userEvent.type(
+      screen.getByRole("combobox", { name: "Search versions" }),
+      "Launch"
+    );
+
+    expect(list.getAllByRole("option")).toHaveLength(1);
+    await userEvent.click(
+      list.getByRole("option", { name: /“Launch copy” · v5$/ })
+    );
+    // The older side stays, as it pairs with the version chosen.
+    expect(navigateMock).toHaveBeenCalledWith(
+      versionsHref(collection("e1"), { from: 11, to: 5 })
+    );
+  });
+
+  it("is worked by keyboard alone, both choices", async () => {
+    useVersionsMock.mockReturnValue(listing([row(9), row(8), row(7)]));
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        from={8}
+        to={9}
+      />
+    );
+
+    // "with": opened with Enter, the next version reached with an arrow and
+    // chosen with Enter; focus comes back to the control.
+    picker("with").focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("listbox");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(
+      screen.getByRole("option", { name: versionOption(8) })
+    ).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(navigateMock).toHaveBeenLastCalledWith(
+      versionsHref(collection("e1"), { from: "previous", to: 8 })
+    );
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(picker("with")).toHaveFocus();
+
+    // "Compare": the same, from 8 to the version before it.
+    picker("Compare").focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("listbox");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(
+      screen.getByRole("option", { name: versionOption(7) })
+    ).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(navigateMock).toHaveBeenLastCalledWith(
+      versionsHref(collection("e1"), { from: 7, to: 9 })
+    );
+    expect(picker("Compare")).toHaveFocus();
+
+    // Escape closes either without choosing.
+    navigateMock.mockClear();
+    picker("Compare").focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("listbox");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("is worked by keyboard alone past ten versions, typing to find one", async () => {
+    useVersionsMock.mockReturnValue(listing(twelve()));
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        from={11}
+        to={12}
+      />
+    );
+
+    for (const name of ["with", "Compare"] as const) {
+      navigateMock.mockClear();
+      picker(name).focus();
+      await userEvent.keyboard("{Enter}");
+      const search = await screen.findByRole("combobox", {
+        name: "Search versions",
+      });
+      // Focus goes to the search box, where typing finds the version.
+      expect(search).toHaveFocus();
+      await userEvent.keyboard("Launch");
+      await userEvent.keyboard("{Enter}");
+      expect(navigateMock).toHaveBeenCalledTimes(1);
+      expect(String(navigateMock.mock.calls[0]?.[0])).toMatch(
+        name === "with" ? /to=5/ : /from=5/
+      );
+      expect(screen.queryByRole("listbox")).toBeNull();
+    }
+  });
+
+  it("opens past ten versions with the arrows too, as the shorter list does", async () => {
+    useVersionsMock.mockReturnValue(listing(twelve()));
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        from={11}
+        to={12}
+      />
+    );
+
+    for (const key of ["{ArrowDown}", "{ArrowUp}"]) {
+      picker("with").focus();
+      await userEvent.keyboard(key);
+      expect(await screen.findByRole("listbox")).toBeInTheDocument();
+      expect(picker("with")).toHaveAttribute("aria-expanded", "true");
+      await userEvent.keyboard("{Escape}");
+      expect(screen.queryByRole("listbox")).toBeNull();
+    }
   });
 });

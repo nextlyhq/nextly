@@ -59,10 +59,13 @@ import {
   Circle,
   Crop,
   Columns3,
+  Eye,
   EyeOff,
   Grid2x2,
   Minus,
   MoreHorizontal,
+  PanelRight,
+  PanelRightDashed,
   Play,
   Plus,
   RectangleHorizontal,
@@ -72,13 +75,15 @@ import {
   Strikethrough,
   Underline,
   WrapText,
+  X,
   createLucideIcon,
   type LucideIcon,
 } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../chrome-tooltip";
-import { useFieldDescription } from "../css-hint";
+import { TEXT_STYLE_CASES } from "../../panels/design/text-style-parts";
+import { CssHint, OptionWrites, useFieldDescription } from "../css-hint";
+import { arrowTo } from "../segment-choices";
 
 import { InheritedValue } from "./inherited-value";
 import type { AlignmentGroup, AlignmentOption } from "./style-alignment-icons";
@@ -95,6 +100,45 @@ import {
 const Overline = createLucideIcon("overline", [
   ["path", { d: "M5 3h14", key: "line" }],
   ["circle", { cx: "12", cy: "14", r: "6", key: "letter" }],
+]);
+
+/**
+ * A border's line styles, each drawn as the line it makes across the icon:
+ * lucide draws no dashed, dotted or double line.
+ */
+const LineSolid = createLucideIcon("line-solid", [
+  ["path", { d: "M3 12h18", key: "line" }],
+]);
+const LineDashed = createLucideIcon("line-dashed", [
+  ["path", { d: "M3 12h4", key: "dash-1" }],
+  ["path", { d: "M10 12h4", key: "dash-2" }],
+  ["path", { d: "M17 12h4", key: "dash-3" }],
+]);
+const LineDotted = createLucideIcon("line-dotted", [
+  ["path", { d: "M4 12h.01", key: "dot-1" }],
+  ["path", { d: "M8 12h.01", key: "dot-2" }],
+  ["path", { d: "M12 12h.01", key: "dot-3" }],
+  ["path", { d: "M16 12h.01", key: "dot-4" }],
+  ["path", { d: "M20 12h.01", key: "dot-5" }],
+]);
+const LineDouble = createLucideIcon("line-double", [
+  ["path", { d: "M3 9h18", key: "line-1" }],
+  ["path", { d: "M3 15h18", key: "line-2" }],
+]);
+
+/**
+ * A size you set: a span between two stops, as a design tool draws a fixed
+ * width or height, across for a width and down for a height.
+ */
+export const FixedAcross: LucideIcon = createLucideIcon("fixed-across", [
+  ["path", { d: "M4 6v12", key: "start" }],
+  ["path", { d: "M20 6v12", key: "end" }],
+  ["path", { d: "M4 12h16", key: "span" }],
+]);
+export const FixedDown: LucideIcon = createLucideIcon("fixed-down", [
+  ["path", { d: "M6 4h12", key: "start" }],
+  ["path", { d: "M6 20h12", key: "end" }],
+  ["path", { d: "M12 4v16", key: "span" }],
 ]);
 
 /** The icons the mapping names, by their lucide export name. */
@@ -134,9 +178,16 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   ChevronDown,
   Columns3,
   Crop,
+  Eye,
   EyeOff,
   Grid2x2,
+  LineDashed,
+  LineDotted,
+  LineDouble,
+  LineSolid,
   Minus,
+  PanelRight,
+  PanelRightDashed,
   Play,
   Plus,
   RectangleHorizontal,
@@ -147,7 +198,39 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   Underline,
   Overline,
   WrapText,
+  X,
 };
+
+/**
+ * Letter case drawn as the letters each choice makes ("Aa", "AA", "aa",
+ * "Aa Bb") and named as a text style's editor names them, so the block's
+ * Text group and a text style read the same.
+ */
+const LETTERED: Readonly<
+  Record<string, ReadonlyMap<string, readonly [drawn: string, name: string]>>
+> = {
+  "text-transform": new Map(
+    TEXT_STYLE_CASES.map(([stored, drawn, name]) => [stored, [drawn, name]])
+  ),
+};
+
+/** A group's options, renamed where they are drawn as letters. */
+function namedOptions(group: AlignmentGroup): readonly AlignmentOption[] {
+  const letters = LETTERED[group.cssProperty];
+  if (letters === undefined) return group.options;
+  return group.options.map(option => {
+    const name = letters.get(option.value)?.[1];
+    return name === undefined ? option : { ...option, label: name };
+  });
+}
+
+/** The letters an option is drawn as, where its group draws letters. */
+function lettersOf(
+  group: AlignmentGroup,
+  option: AlignmentOption
+): string | undefined {
+  return LETTERED[group.cssProperty]?.get(option.value)?.[0];
+}
 
 /** How far each key moves the choice. */
 const STEPS: Readonly<Record<string, number>> = {
@@ -197,7 +280,7 @@ export function IconChoiceField({
   // without claiming this block chose it.
   const inherited = React.useContext(InheritedValue);
   const shownInherited = stored === undefined ? inherited : undefined;
-  const { options } = group;
+  const options = namedOptions(group);
   // Matched as CSS reads a keyword, so an imported `FLEX` chooses Flex.
   const iconFor = (value: string | undefined) =>
     value === undefined
@@ -241,6 +324,8 @@ export function IconChoiceField({
     inherited: shownInherited,
     iconFor,
   });
+  // What each icon writes, from the field it is drawn in, under its name.
+  const optionWrites = React.useContext(OptionWrites);
   const { help, helpId, describedByAll } = useAppliedHelp(
     group,
     current ?? shownInherited,
@@ -263,10 +348,16 @@ export function IconChoiceField({
               // The group's one tab stop: the chosen icon, else the first.
               const stop = index === Math.max(chosen, 0);
               const Icon = ICONS[option.icon] ?? Circle;
+              const letters = lettersOf(group, option);
               return (
-                // Below the icons, over the next row: above, it covered the
-                // value of the row before.
-                <ChromeTooltip key={option.value} content={option.label}>
+                // Its name, then what it writes. The icon's own: the field's,
+                // which says what the stored value writes, stays closed while
+                // the author is on an icon, so one tooltip shows at a time.
+                <CssHint
+                  key={option.value}
+                  summary={option.label}
+                  writes={optionWrites?.(option.value)}
+                >
                   <button
                     ref={button => {
                       buttons.current[index] = button;
@@ -282,20 +373,32 @@ export function IconChoiceField({
                     aria-invalid={invalid}
                     tabIndex={stop ? 0 : -1}
                     data-icon={option.icon}
-                    className="nx-icon-choice__option"
+                    className={
+                      letters === undefined
+                        ? "nx-icon-choice__option"
+                        : "nx-icon-choice__option nx-icon-choice__option--letters"
+                    }
                     onClick={() => onCommit(checked ? null : option.value)}
                     onKeyDown={event => onKeyDown(event, index)}
+                    onPointerMove={keepFromField}
                   >
-                    <Icon
-                      size={16}
-                      aria-hidden="true"
-                      style={iconStyle(option)}
-                      {...(iconClass(option) === undefined
-                        ? {}
-                        : { className: iconClass(option) })}
-                    />
+                    {letters === undefined ? (
+                      <Icon
+                        size={16}
+                        aria-hidden="true"
+                        style={iconStyle(option)}
+                        {...(iconClass(option) === undefined
+                          ? {}
+                          : { className: iconClass(option) })}
+                      />
+                    ) : (
+                      // Named by its words; the letters show what it does.
+                      <span aria-hidden="true" data-case={option.value}>
+                        {letters}
+                      </span>
+                    )}
                   </button>
-                </ChromeTooltip>
+                </CssHint>
               );
             })}
           </div>
@@ -317,6 +420,96 @@ export function IconChoiceField({
         )}
       </div>
     </TooltipProvider>
+  );
+}
+
+/**
+ * Keeps a pointer move on an icon from the field around it, whose own tooltip
+ * would otherwise open beside the icon's. Keyboard focus needs no stop: the
+ * icon's tooltip takes the keyboard's arrival first, so the field's stays
+ * closed, and the field still hears the focus it shows its source line on.
+ */
+function keepFromField(event: React.PointerEvent): void {
+  event.stopPropagation();
+}
+
+/** One icon choice: its value, its name in words, and its lucide icon. */
+export interface IconChoice<T extends string> {
+  readonly value: T;
+  readonly label: string;
+  readonly icon: string;
+}
+
+/**
+ * A plain choice drawn as icons, one always chosen (Spread's Packed, Spread
+ * out, Space around, Even): a radio group in the icon strip's look, each icon
+ * named for assistive technology, and on hover and keyboard focus by its name
+ * over the CSS it writes. The arrow keys move and choose, as a radio group's
+ * do. A choice is never cleared by pressing it again: the row has no unset.
+ */
+export function IconChoices<T extends string>({
+  options,
+  on,
+  labelledBy,
+  writes,
+  onChoose,
+}: {
+  options: readonly IconChoice<T>[];
+  /** The chosen one, or none while what is stored is no choice's value. */
+  on: T | undefined;
+  labelledBy: string;
+  /** What each choice writes, shown under its name. */
+  writes: Readonly<Record<T, string>>;
+  onChoose: (value: T) => void;
+}): React.JSX.Element {
+  const allowed = options.map(() => true);
+  const stop = on ?? options[0]?.value;
+  const buttons = React.useRef<(HTMLButtonElement | null)[]>([]);
+  return (
+    <div className="nx-icon-choice">
+      <div className="nx-icon-choice__strip">
+        <div
+          role="radiogroup"
+          aria-labelledby={labelledBy}
+          className="nx-icon-choice__group"
+        >
+          {options.map((option, index) => {
+            const Icon = ICONS[option.icon] ?? Circle;
+            return (
+              <CssHint
+                key={option.value}
+                summary={option.label}
+                writes={writes[option.value]}
+              >
+                <button
+                  ref={button => {
+                    buttons.current[index] = button;
+                  }}
+                  type="button"
+                  role="radio"
+                  aria-checked={on === option.value}
+                  aria-label={option.label}
+                  tabIndex={stop === option.value ? 0 : -1}
+                  data-icon={option.icon}
+                  className="nx-icon-choice__option"
+                  onClick={() => onChoose(option.value)}
+                  onKeyDown={event =>
+                    arrowTo(event, index, allowed, next => {
+                      const target = options[next];
+                      if (target === undefined) return;
+                      onChoose(target.value);
+                      buttons.current[next]?.focus();
+                    })
+                  }
+                >
+                  <Icon size={16} aria-hidden="true" />
+                </button>
+              </CssHint>
+            );
+          })}
+        </div>
+      </div>
+    </div>
   );
 }
 

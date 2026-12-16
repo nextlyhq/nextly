@@ -25,10 +25,31 @@
  * The caller draws the page (`draw`), since this entry renders with React
  * alone and a server renderer is the caller's to bring.
  *
- * Its known limit: the site's time zone. A list's days are compared in the
- * zone the page's bindings read, else in UTC, since the editor reads no site
- * settings of its own; the read the route makes for it is counted all the
- * same.
+ * Its known limits, each because the editor reads as the person editing,
+ * not as a visitor:
+ * - the site's time zone. A list's days are compared in the zone the page's
+ *   bindings read, else in UTC, since the editor reads no site settings of
+ *   its own; the read the route makes for it is counted all the same;
+ * - drafts. A list's or a menu's entries are read through the editor's data
+ *   provider, which shows the person editing drafts a visitor's read leaves
+ *   out, so their links are counted;
+ * - a title field kept from visitors. Where a visitor may not read the field
+ *   a collection names its entries with, the published menu reads that batch
+ *   again for the ids alone: one more read per batch, which the editor, who
+ *   can read the field, cannot see.
+ *
+ * And two where it prices links by a model of the route rather than its
+ * outcome:
+ * - a slug batch the route cannot use. On the pages route, a batch of links'
+ *   paths whose rows cannot be matched to the ids asked (an `afterRead` hook
+ *   that rewrites ids), or whose ownership check fails, answers as unusable,
+ *   and the published page then finds each of those links on its own, with
+ *   its own ownership checks. The count charges the batch as settled;
+ * - a site's own `entryPath`. The count is told how the route resolves links
+ *   (`links`), and the page builder's editor says the address store's batch.
+ *   A site that spreads `pageBuilderContent()` and passes its own `entryPath`
+ *   has each link read on its own, which the editor, holding none of the
+ *   site's route code, cannot see.
  *
  * @module page-read-count
  * @experimental Settles with the editor's read meter.
@@ -44,7 +65,12 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { createElement, Fragment, type ReactElement } from "react";
 
-import { judgedStep, relatedThrough } from "./blocks/list-batch";
+import {
+  AHEAD_BATCH_SIZE,
+  judgedStep,
+  relatedThrough,
+} from "./blocks/list-batch";
+import { idsByCollection, matchedRows } from "./blocks/menu-links";
 import { definitionsFor, type ComponentSource } from "./component-source";
 import {
   componentBatches,
@@ -53,6 +79,7 @@ import {
   DEFAULT_MAX_QUERIES,
   emptyDataProvider,
   READ_KINDS,
+  type BlocksDataProvider,
   type ListBatchReads,
   type PageBindings,
   type PageContext,
@@ -61,6 +88,14 @@ import {
   type ReadClaim,
   type ResolvedMedia,
 } from "./context";
+import {
+  claimEach,
+  MANY_PATHS_BATCH_READS,
+  OWN_RESOLVER_LINK_READS,
+  SLUG_LINK_READS,
+  slugLinkReads,
+  VISITOR_BATCH_READS,
+} from "./link-reads";
 import {
   drawWithRegions,
   readPageStages,
@@ -145,25 +180,26 @@ export interface PageReadCountArgs {
    * library, read in batches.
    */
   readonly media?: RouteMedia;
+  /**
+   * How the route finds a link's address. Absent, it is the pages route's
+   * way, by the entry's slug, with `collections` the ones that route
+   * searches, in order, where they are known. `ownResolver` is a route with
+   * a resolver of the site's own, such as the content route's address
+   * store, which reads each link on its own; `resolvesMany` says that
+   * resolver also answers a batch of entries at once, as the store's
+   * `entryPaths` does.
+   *
+   * @experimental Settles with the editor's read meter.
+   */
+  readonly links?: {
+    readonly collections?: readonly string[];
+    readonly ownResolver?: boolean;
+    readonly resolvesMany?: boolean;
+  };
 }
-
-/** What one link to an entry costs a published page: its row, two checks. */
-const LINK_READS = 3;
 
 /** How many ids one batched read takes, as the published page batches them. */
-const BATCH_SIZE = 100;
-
-/** Claim `count` reads, stopping at the first refused. */
-function claimEach(
-  budget: QueryBudget,
-  count: number,
-  claim: ReadClaim
-): boolean {
-  for (let read = 0; read < count; read += 1) {
-    if (!budget.take(claim)) return false;
-  }
-  return true;
-}
+const BATCH_SIZE = AHEAD_BATCH_SIZE;
 
 /**
  * Each image once, as the published page reads it; a list's images ahead in
@@ -213,30 +249,70 @@ function countedMedia(
   };
 }
 
-/**
- * Links and a list's batches, counted as the published page counts them:
- * one entry's link once, at {@link LINK_READS}; a list's links into one
- * collection at {@link LINK_READS} per batch, and then not again per entry.
- */
-function countedLinks(budget: QueryBudget): {
+/** A link reference: the entry a link points to. */
+type LinkRef = { readonly collection: string; readonly id: string };
+
+/** The link reads a count makes, by the route's own steps. */
+interface CountedLinks {
   resolve: PageContext["resolveEntryPath"];
   /** `false` where it stopped short, as the route's own step answers. */
-  ahead: (
-    refs: readonly { readonly collection: string; readonly id: string }[],
-    claim: ReadClaim
-  ) => Promise<boolean>;
-} {
+  ahead: (refs: readonly LinkRef[], claim: ReadClaim) => Promise<boolean>;
+  /**
+   * Many links with titles, as a Menu asks: one visitor read per batch of
+   * a collection's entries, then their addresses, as the route reads them.
+   */
+  links: NonNullable<PageContext["resolveEntryLinks"]>;
+}
+
+/** The link reads of the route `links` describes. */
+function countedLinks(
+  budget: QueryBudget,
+  links: PageReadCountArgs["links"],
+  data: BlocksDataProvider | undefined
+): CountedLinks {
+  const visible = (refs: readonly LinkRef[], claim: ReadClaim | undefined) =>
+    visibleLinkIds(budget, data, refs, claim);
+  return links?.ownResolver === true
+    ? ownResolverLinks(budget, links.resolvesMany === true, visible)
+    : slugLinks(budget, links?.collections, visible);
+}
+
+/** The ids of a menu's links whose entries are there to draw, by collection. */
+type VisibleLinks = (
+  refs: readonly LinkRef[],
+  claim: ReadClaim | undefined
+) => Promise<Map<string, Set<string>>>;
+
+/**
+ * Links and a list's batches, counted as the pages route claims them:
+ * one entry's link once, at what settling it costs ({@link slugLinkReads});
+ * a list's links into one collection at that per batch, and then not again
+ * per entry. Where the route's `collections` are known, a link into one it
+ * does not search costs nothing, as the route reads nothing for it.
+ */
+function slugLinks(
+  budget: QueryBudget,
+  collections: readonly string[] | undefined,
+  visibleIds: VisibleLinks
+): CountedLinks {
   const known = new Set<string>();
   const key = (collection: string, id: string) => `${collection}\u0000${id}`;
-  return {
+  const served = (collection: string) =>
+    collections === undefined || collections.includes(collection);
+  const cost = (collection: string) =>
+    collections === undefined
+      ? SLUG_LINK_READS
+      : slugLinkReads(collections, collection);
+  const counted: Pick<CountedLinks, "resolve" | "ahead"> = {
     // Settled only once every read it needed was granted: a link refused
     // is asked again by the next block that draws it, and named as unread,
     // as the published page's resolver leaves it.
     resolve: (collection, id, claim) => {
       const ref = key(collection, id);
       if (
+        served(collection) &&
         !known.has(ref) &&
-        claimEach(budget, LINK_READS, { ...claim, kind: "link" })
+        claimEach(budget, cost(collection), { ...claim, kind: "link" })
       ) {
         known.add(ref);
       }
@@ -244,7 +320,9 @@ function countedLinks(budget: QueryBudget): {
       return Promise.resolve(null);
     },
     ahead: (refs, claim) => {
-      for (const ids of unsettled(refs, known, key).values()) {
+      const asked = refs.filter(({ collection }) => served(collection));
+      for (const [collection, ids] of unsettled(asked, known, key)) {
+        const reads = cost(collection);
         for (let at = 0; at < ids.length; at += BATCH_SIZE) {
           const batch = ids.slice(at, at + BATCH_SIZE);
           // Asked only where the allowance also covers each link's own
@@ -252,9 +330,8 @@ function countedLinks(budget: QueryBudget): {
           // Stopped short either way, so the reads ahead stop, as the
           // route's own step does; with nothing left to settle, they go on.
           if (
-            (budget.remaining?.() ?? Infinity) <
-              LINK_READS * (batch.length + 1) ||
-            !claimEach(budget, LINK_READS, { ...claim, kind: "link" })
+            (budget.remaining?.() ?? Infinity) < reads * (batch.length + 1) ||
+            !claimEach(budget, reads, { ...claim, kind: "link" })
           ) {
             return Promise.resolve(false);
           }
@@ -264,6 +341,166 @@ function countedLinks(budget: QueryBudget): {
       return Promise.resolve(true);
     },
   };
+  return {
+    ...counted,
+    links: async (refs, claim) => {
+      // Only the links into a collection the route searches are read.
+      const visible = await visibleIds(
+        refs.filter(({ collection }) => served(collection)),
+        claim
+      );
+      await counted.ahead(refsIn(refs, visible), claim ?? {});
+      // Then each link as the route answers it after its batch: one the
+      // batch settled costs nothing more, and one a declined batch left
+      // unsettled reads on its own, so a menu near the page's limit is
+      // counted as the published page reads it.
+      for (const [collection, ids] of visible) {
+        for (const id of ids) await counted.resolve(collection, id, claim);
+      }
+      // The editor draws no address for a link to an entry.
+      return refs.map(() => null);
+    },
+  };
+}
+
+/**
+ * Links counted as a route with a resolver of the site's own claims them
+ * (the content route's address store): each link its own read every time
+ * it is drawn, nothing read ahead, and a menu's addresses one read per
+ * batch where the resolver answers many entries at once.
+ */
+function ownResolverLinks(
+  budget: QueryBudget,
+  resolvesMany: boolean,
+  visibleIds: VisibleLinks
+): CountedLinks {
+  const resolve: PageContext["resolveEntryPath"] = (
+    _collection,
+    _id,
+    claim
+  ) => {
+    claimEach(budget, OWN_RESOLVER_LINK_READS, { ...claim, kind: "link" });
+    // The editor draws no address for a link to an entry.
+    return Promise.resolve(null);
+  };
+  return {
+    resolve,
+    // Nothing is read ahead, so the reads ahead stop here, as the route's
+    // own step answers: each link reads as it is drawn.
+    ahead: () => Promise.resolve(false),
+    links: async (refs, claim) => {
+      const visible = await visibleIds(refs, claim);
+      if (resolvesMany) {
+        claimBatches(budget, visible, MANY_PATHS_BATCH_READS, claim);
+      } else {
+        for (const { collection, id } of refsIn(refs, visible)) {
+          await resolve(collection, id, claim);
+        }
+      }
+      return refs.map(() => null);
+    },
+  };
+}
+
+/**
+ * The ids of `refs` whose entries the page's reads found, read in the
+ * route's order: each batch of a collection's ids claimed as the route
+ * claims its visitor read, then read for real through the page's data
+ * provider, as a list's entries are, so a link to a deleted entry, or one
+ * the provider does not show, has no address read after it. Rows that
+ * cannot be matched to the ids asked ({@link matchedRows}, the route's own
+ * rule) are read again id by id, each claimed, as the route reads them. No
+ * read is made after the first refused, as the route's read stops.
+ */
+async function visibleLinkIds(
+  budget: QueryBudget,
+  data: BlocksDataProvider | undefined,
+  refs: readonly LinkRef[],
+  claim: ReadClaim | undefined
+): Promise<Map<string, Set<string>>> {
+  const take = () =>
+    claimEach(budget, VISITOR_BATCH_READS, { ...claim, kind: "link" });
+  const found = new Map<string, Set<string>>();
+  for (const [collection, ids] of idsByCollection(refs)) {
+    const all = [...ids];
+    for (let at = 0; at < all.length; at += BATCH_SIZE) {
+      const batch = all.slice(at, at + BATCH_SIZE);
+      const seen = await visibleIn(data, collection, batch, take);
+      if (seen === "spent") return found;
+      for (const id of seen) {
+        found.set(collection, (found.get(collection) ?? new Set()).add(id));
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Which of `batch` the provider finds in `collection`, after one claimed
+ * read; every id where there is no provider or its read fails, so the
+ * count errs high; `spent` once a read is refused.
+ */
+async function visibleIn(
+  data: BlocksDataProvider | undefined,
+  collection: string,
+  batch: readonly string[],
+  take: () => boolean
+): Promise<"spent" | readonly string[]> {
+  if (!take()) return "spent";
+  if (data === undefined) return batch;
+  const page = await data
+    .find({
+      collection,
+      filters: [{ field: "id", op: "in", value: [...batch] }],
+      limit: batch.length,
+      select: ["id"],
+    })
+    .catch(() => undefined);
+  if (page === undefined) return batch;
+  const matched = matchedRows(page.items, page.total, batch);
+  if (matched !== undefined) return [...matched.keys()];
+  const seen: string[] = [];
+  for (const id of batch) {
+    const one = await visibleIn(data, collection, [id], take);
+    if (one === "spent") return "spent";
+    seen.push(...one);
+  }
+  return seen;
+}
+
+/**
+ * Claim `reads` for each batch of each collection's ids, stopping at the
+ * first refused, and answer the ids of the batches granted.
+ */
+function claimBatches(
+  budget: QueryBudget,
+  byCollection: ReadonlyMap<string, ReadonlySet<string>>,
+  reads: number,
+  claim: ReadClaim | undefined
+): Map<string, Set<string>> {
+  const granted = new Map<string, Set<string>>();
+  for (const [collection, ids] of byCollection) {
+    const all = [...ids];
+    for (let at = 0; at < all.length; at += BATCH_SIZE) {
+      if (!claimEach(budget, reads, { ...claim, kind: "link" })) {
+        return granted;
+      }
+      const batch = all.slice(at, at + BATCH_SIZE);
+      granted.set(
+        collection,
+        new Set([...(granted.get(collection) ?? []), ...batch])
+      );
+    }
+  }
+  return granted;
+}
+
+/** The references of `refs` whose ids `ids` holds, in the order asked. */
+function refsIn(
+  refs: readonly LinkRef[],
+  ids: ReadonlyMap<string, ReadonlySet<string>>
+): LinkRef[] {
+  return refs.filter(({ collection, id }) => ids.get(collection)?.has(id));
 }
 
 /** The links not yet settled, by collection, each by its kept key. */
@@ -438,7 +675,7 @@ export async function countPageReads(
     listPage: _listPage,
     ...base
   } = drawnContext ?? createStandaloneContext();
-  const links = countedLinks(budget);
+  const links = countedLinks(budget, args.links, base.data);
   const media = countedMedia(
     base,
     budget,
@@ -449,6 +686,7 @@ export async function countPageReads(
     queries: budget,
     resolveMedia: media.resolve,
     resolveEntryPath: links.resolve,
+    resolveEntryLinks: links.links,
   };
   // The route's own relation read, through the editor's data provider, so
   // the rows come back and what a list draws through them (a link or an

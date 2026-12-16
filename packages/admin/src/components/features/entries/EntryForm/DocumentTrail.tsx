@@ -2,7 +2,8 @@
 
 /**
  * The trail an open document puts in the admin's top bar: Content, then its
- * collection's list or Singles, then the document.
+ * collection's list or Singles, then the document. A collection a plugin
+ * lists in its own menu entry starts at that entry instead, as its list does.
  *
  * Built here, by the editor, rather than by the top bar from the route: the
  * editor is what knows the collection's labels and the title as it is typed,
@@ -19,6 +20,14 @@ import {
   type HeaderTrailValue,
 } from "@admin/components/layout/header/HeaderTrail";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
+import { useCollectionTrailRoot } from "@admin/hooks/useCollectionTrailRoot";
+import { labelInSentence } from "@admin/lib/collection-label";
+import {
+  trailStartSteps,
+  type TrailRoot,
+} from "@admin/lib/navigation/collection-trail-root";
+
+import { UNTITLED } from "../entry-title";
 
 /** What a document's trail is built from. */
 type DocumentTrailInput =
@@ -47,7 +56,10 @@ type DocumentTrailInput =
  * document yet; one with no readable title is "Untitled", as its title field
  * says.
  */
-function documentTrail(input: DocumentTrailInput): HeaderTrailValue {
+function documentTrail(
+  input: DocumentTrailInput,
+  root: TrailRoot | undefined
+): HeaderTrailValue {
   const title = readableTitleText(input.title);
   if (input.kind === "single") {
     return {
@@ -55,12 +67,15 @@ function documentTrail(input: DocumentTrailInput): HeaderTrailValue {
         { label: "Content", href: ROUTES.CONTENT },
         { label: "Singles", href: ROUTES.SINGLES },
       ],
-      current: title ?? (input.label || "Untitled"),
+      current: title ?? (input.label || UNTITLED),
     };
   }
   return {
     steps: [
-      { label: "Content", href: ROUTES.CONTENT },
+      ...trailStartSteps(root, input.pluralLabel, {
+        label: "Content",
+        href: ROUTES.CONTENT,
+      }),
       {
         label: input.pluralLabel,
         href: buildRoute(ROUTES.COLLECTION_ENTRIES, {
@@ -70,14 +85,19 @@ function documentTrail(input: DocumentTrailInput): HeaderTrailValue {
     ],
     current:
       input.mode === "create"
-        ? `New ${input.singularLabel}`
-        : (title ?? "Untitled"),
+        ? `New ${labelInSentence(input.singularLabel)}`
+        : (title ?? UNTITLED),
   };
 }
 
 type WithoutTitle<T> = T extends unknown ? Omit<T, "title"> : never;
 
 export type DocumentTrailProps = WithoutTitle<DocumentTrailInput> & {
+  /**
+   * Whether the editor is laid out for a phone by its own width (its panel a
+   * sheet, `document-panel-mode`): the trail is then the way back alone.
+   */
+  compact?: boolean;
   /** The form holding the title, which the trail follows as it is typed. */
   control: Control<Record<string, unknown>>;
   titleName: string;
@@ -90,9 +110,13 @@ export type DocumentTrailProps = WithoutTitle<DocumentTrailInput> & {
 export function DocumentTrail({
   control,
   titleName,
+  compact = false,
   ...input
 }: DocumentTrailProps): null {
   const title: unknown = useWatch({ control, name: titleName });
-  useHeaderTrail(documentTrail({ ...input, title }));
+  const root = useCollectionTrailRoot(
+    input.kind === "entry" ? input.collectionSlug : undefined
+  );
+  useHeaderTrail({ ...documentTrail({ ...input, title }, root), compact });
   return null;
 }

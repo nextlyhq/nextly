@@ -26,7 +26,6 @@ import type { FieldConfig } from "nextly/config";
 import type React from "react";
 import { useEffect, useMemo, useCallback, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
 
 import { copiedValuesFor } from "@admin/components/features/entries/copied-values";
 import { CopyFromLanguageScope } from "@admin/components/features/entries/CopyFromLanguageScope";
@@ -41,6 +40,10 @@ import {
   useDocumentPlace,
 } from "@admin/components/features/entries/EntryForm/document-place";
 import { DocumentFormSource } from "@admin/components/features/entries/EntryForm/document-values";
+import {
+  liveFieldsIn,
+  withoutViewField,
+} from "@admin/components/features/entries/EntryForm/document-view-mount";
 import type { ContributedAction } from "@admin/components/features/entries/EntryForm/DocumentActionBar";
 import {
   DocumentActionsHost,
@@ -61,11 +64,13 @@ import { DocumentTrail } from "@admin/components/features/entries/EntryForm/Docu
 import {
   DocumentViewBody,
   type DocumentViewMount,
+  type ViewFieldInDetails,
 } from "@admin/components/features/entries/EntryForm/DocumentViewBody";
 import {
   editedLanguageUntranslated,
   effectiveEntryStatus,
 } from "@admin/components/features/entries/EntryForm/entry-address";
+import { useSingleViewHistory } from "@admin/components/features/entries/EntryForm/entry-view-history";
 import { EntryFormContent } from "@admin/components/features/entries/EntryForm/EntryFormContent";
 import {
   EntryFormContextProvider,
@@ -75,7 +80,10 @@ import { EntryFormPlace } from "@admin/components/features/entries/EntryForm/Ent
 import { EntryFormSidebar } from "@admin/components/features/entries/EntryForm/EntryFormSidebar";
 import { EntryMetaStrip } from "@admin/components/features/entries/EntryForm/EntryMetaStrip";
 import { FormErrorSummary } from "@admin/components/features/entries/EntryForm/FormErrorSummary";
-import { PanelSectionsAboveForm } from "@admin/components/features/entries/EntryForm/panels";
+import {
+  PanelBesideDetails,
+  PanelSectionsAboveForm,
+} from "@admin/components/features/entries/EntryForm/panels";
 import { readerStatusWrite } from "@admin/components/features/entries/EntryForm/reader-status-write";
 import type { RecoveryPointState } from "@admin/components/features/entries/EntryForm/SaveStateIndicator";
 import { submitDocument } from "@admin/components/features/entries/EntryForm/submit-document";
@@ -116,11 +124,12 @@ import {
 } from "@admin/components/features/entries/EntryForm/useVersionConflict";
 import { VersionConflictDialog } from "@admin/components/features/entries/EntryForm/VersionConflictDialog";
 import { EntryLocaleProvider } from "@admin/components/features/entries/EntryLocaleContext";
-import { DocumentLanguagePanel } from "@admin/components/features/entries/LanguagePanel";
+import { FieldRenderer } from "@admin/components/features/entries/fields/FieldRenderer";
 import { PreviewPanes } from "@admin/components/features/entries/PreviewMode/PreviewPanes";
 import { smartPublishHandler } from "@admin/components/features/entries/publish-parts/smart-publish-handler";
 import type { SmartPublish } from "@admin/components/features/entries/publish-parts/useSmartPublish";
 import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
+import { RemovedStageNote } from "@admin/components/features/entries/review/RemovedStageNote";
 import { storedStampOf } from "@admin/components/features/entries/review/review-words";
 import { ReviewChanges } from "@admin/components/features/entries/review/ReviewChanges";
 import { ReviewStatusLine } from "@admin/components/features/entries/review/ReviewStatusLine";
@@ -130,10 +139,16 @@ import { TranslationPanes } from "@admin/components/features/entries/Translation
 import { useTranslationSource } from "@admin/components/features/entries/TranslationMode/useTranslationSource";
 import { useEntryLocaleContext } from "@admin/components/features/entries/useEntryLocaleContext";
 import {
+  DocumentLanguagesButton,
+  type DocumentLanguagesButtonProps,
+} from "@admin/components/features/languages-menu/DocumentLanguagesButton";
+import { DocumentLanguagesScope } from "@admin/components/features/languages-menu/DocumentLanguagesScope";
+import {
   autosaveEnabledFor,
   autosaveIntervalFrom,
 } from "@admin/components/features/versions/autosave-interval";
 import { DocumentHistoryContext } from "@admin/components/features/versions/document-history-context";
+import { useDocumentViewHistory } from "@admin/components/features/versions/document-view-history";
 import {
   historyEnabledFrom,
   historyRetentionFrom,
@@ -149,10 +164,12 @@ import {
   useViewedVersion,
   writeActionsHeld,
   ViewedVersionBody,
+  type ComparedVersionRead,
   versionAwareToolbarSlots,
 } from "@admin/components/features/versions/viewed-version-host";
 import { CONTENT_MEASURE_LENGTH } from "@admin/components/layout/content-measure";
 import { useEditorRevealHold } from "@admin/components/shared/loading-frame/delayed-reveal";
+import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useDiscardSingleWorkingDraft } from "@admin/hooks/queries/useDiscardSingleWorkingDraft";
 import type { DocumentLatest } from "@admin/hooks/queries/useStoredReferences";
 import { useAutosaveRecovery } from "@admin/hooks/useAutosaveRecovery";
@@ -172,7 +189,10 @@ import {
   type ShownCopy,
   type ShownCopyHandle,
 } from "@admin/lib/document-version";
-import { generateClientSchema } from "@admin/lib/field-validation";
+import {
+  generateClientSchema,
+  permissiveDocumentSchema,
+} from "@admin/lib/field-validation";
 import { getDefaultValues } from "@admin/lib/form/default-values";
 import {
   holdsPlaceholders,
@@ -180,12 +200,20 @@ import {
 } from "@admin/lib/form/stored-references";
 import type { SidebarSectionProps } from "@admin/lib/plugins/component-registry";
 import type { PanelOrderEntry } from "@admin/lib/plugins/document-surfaces";
+import { FieldTypeCompanions } from "@admin/lib/plugins/field-type-companions";
 import { cn } from "@admin/lib/utils";
 import { singleApi } from "@admin/services/singleApi";
-import type { SingleAdminOptions } from "@admin/types/entities";
+import type {
+  SingleAdminOptions,
+  SinglePreviewLinkLanguage,
+} from "@admin/types/entities";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
 
-import { relaxIdentityRequired } from "./identity-fields";
+import {
+  fixedIdentityNames,
+  ownTitleInHeading,
+  relaxIdentityRequired,
+} from "./identity-fields";
 import { useSinglePanel, type SinglePanelProps } from "./useSinglePanel";
 import { useSinglePreviewLink } from "./useSinglePreviewLink";
 import { useSinglePreviewPane } from "./useSinglePreviewPane";
@@ -223,6 +251,14 @@ export interface SingleSchema extends RemovedFromCodeMark {
    */
   localized?: boolean;
   /**
+   * Whether a preview link of this Single names a language, and which one
+   * where the editor names none, as the server's mint decides it. Absent from
+   * an older server, where the `localized` flag decides as it did.
+   *
+   * @experimental
+   */
+  previewLinkLanguage?: SinglePreviewLinkLanguage;
+  /**
    * Whether a status-less save to this published Single is HELD as a pending
    * change rather than written live (the draft/published split). Derived
    * server-side from the same eligibility rule the write uses, so the editor
@@ -234,6 +270,13 @@ export interface SingleSchema extends RemovedFromCodeMark {
    * `null` (or absent from an older server) where none is attached.
    */
   workflow?: { slug: string; label: string } | null;
+  /**
+   * Which of `title` and `slug` the Single's author declared as fields of
+   * their own, from the schema read. Those are content: drawn editable and
+   * saved as stored or typed. The others are Nextly's, fixed by the Single's
+   * config (`fixedIdentityNames`). Absent (an older server) fixes both.
+   */
+  ownIdentityFields?: readonly string[];
 }
 
 /**
@@ -362,6 +405,11 @@ export interface SingleFormProps {
    * click, or the choice of what goes live. Absent, Publish is one click.
    */
   smartPublish?: SmartPublish;
+  /**
+   * Opens the choice of which other languages to publish, from the Languages
+   * menu. Absent where there is none or the person may not publish.
+   */
+  onPublishOthers?: (() => void) | undefined;
 }
 
 // ============================================================================
@@ -377,19 +425,84 @@ export interface SingleFormProps {
 // ============================================================================
 
 /**
- * The form's values for a stored document: its fields, with the Single's
- * identity (title and slug) pinned to its config, so the read-only display and
- * the submitted payload always reflect the definition rather than any stale
- * stored value. One derivation for the first render and for every save after.
+ * The form's values for a stored document: its fields, with the identity its
+ * config fixes (`fixedIdentityNames`) pinned to the Single's label and slug, so
+ * the read-only display and the submitted payload always reflect the
+ * definition rather than any stale stored value. A `title` or `slug` the
+ * author declared as their own field keeps its stored value: pinning it would
+ * replace their content with the label on every save. One derivation for the
+ * first render and for every save after.
  */
 function singleFormDefaults(
   schema: SingleSchema,
   document: SingleDocumentData
 ): Record<string, unknown> {
   const values = getDefaultValues(schema.fields, document);
-  values.title = schema.label;
-  values.slug = schema.slug;
+  const fixed = fixedIdentityNames(schema);
+  if (fixed.has("title")) values.title = schema.label;
+  if (fixed.has("slug")) values.slug = schema.slug;
   return values;
+}
+
+/**
+ * The Single's title and slug, at the head of its document.
+ *
+ * Nextly's own (`fixed`, from `fixedIdentityNames`) are the Single's config:
+ * the title is drawn read-only in the heading and the slug is not drawn, as it
+ * is not part of the Single's address on most sites. An author's own field of
+ * either name is content. A plain text title the author declared is drawn
+ * editable in the heading (`ownTitleInHeading`); any other, and an own slug,
+ * is drawn through the field's own control, since the body never draws a field
+ * named title or slug, so its type, its `admin` gates (hidden, a condition,
+ * read-only, disabled) and its validation are the field renderer's, as for any
+ * other field. Both are held with the document: by a colleague's claim or a
+ * reader's access, and while a past version is on screen, where an edit would
+ * reach the live form.
+ */
+function SingleIdentityFields({
+  titleField,
+  slugField,
+  fixed,
+  documentLocked,
+  viewingPastVersion,
+  isSubmitting,
+}: {
+  titleField: FieldConfig | undefined;
+  slugField: FieldConfig | undefined;
+  fixed: ReadonlySet<string>;
+  documentLocked: boolean;
+  viewingPastVersion: boolean;
+  isSubmitting: boolean;
+}): React.JSX.Element {
+  const ownFieldControl = (field: FieldConfig) => (
+    <div className={cn("pt-4", DOCUMENT_COLUMN_INSET)}>
+      <FieldRenderer
+        field={field}
+        readOnly={documentLocked || viewingPastVersion}
+        disabled={isSubmitting}
+      />
+    </div>
+  );
+  return (
+    <>
+      {titleField === undefined ||
+      fixed.has("title") ||
+      ownTitleInHeading(titleField) ? (
+        <DocumentTitleBlock
+          mode="edit"
+          titleField={titleField}
+          lockIdentity={fixed.has("title")}
+          documentLocked={documentLocked}
+          // A save or a discard alone: the title's own `disabled` follows it,
+          // and a recovery holds the title read-only through the lock instead.
+          isSubmitting={isSubmitting}
+        />
+      ) : (
+        ownFieldControl(titleField)
+      )}
+      {slugField && !fixed.has("slug") ? ownFieldControl(slugField) : null}
+    </>
+  );
 }
 
 /**
@@ -453,7 +566,7 @@ function useSingleWriteGate(
 /**
  * The Single's holds with a refused publish's recovery on top: until its
  * reloaded document is on screen it holds the actions and the autosave
- * (`busy`), the language panels' copies into the form and a version's own
+ * (`busy`), the copies from another language into the form and a version's own
  * writes, as the lock holds the fields.
  */
 function recoveryHolds(
@@ -462,21 +575,16 @@ function recoveryHolds(
     writePending: boolean;
     editsHeld: boolean;
     versionWritesHeld: boolean;
-    writesHeld: boolean;
   }
 ): {
   busy: boolean;
   contentHeld: boolean;
   versionWritesHeld: boolean;
-  navigationHeld: boolean;
 } {
   return {
     busy: own.writePending || recovering,
     contentHeld: own.editsHeld || recovering,
     versionWritesHeld: own.versionWritesHeld || recovering,
-    // Moving to another language as well, so the recovery's Save and take
-    // stay on the one they are for.
-    navigationHeld: own.writesHeld || recovering,
   };
 }
 
@@ -486,61 +594,21 @@ function singleResetKey(document: SingleDocumentData, locale: unknown): string {
 }
 
 /**
- * The inline language panel, shown where the docked panel is not.
- *
- * The exact complement of the docked column that otherwise carries the
- * language workflow: shown once the author folds it, and at every width the
- * panel floats or is a sheet at, where it opens only when asked for. Without
- * it a single loses its language workflow whenever the column is away.
+ * What a past version's tabs read, while one is on screen: its values, as
+ * the version's own form holds them, and the comparison the editor's host
+ * resolved for it. Nothing while the live document shows.
  */
-/**
- * Whether the Single's shared fields hold unpublished changes, as its editor
- * read says (`_sharedChangesPending`).
- */
-function sharedChangesPendingOf(document: unknown): boolean {
-  return (
-    typeof document === "object" &&
-    document !== null &&
-    (document as { _sharedChangesPending?: unknown })._sharedChangesPending ===
-      true
-  );
-}
-
-function SingleFormLanguagePanel({
-  actionsDisabled,
-  navigationDisabled,
-  enabled,
-  locale,
-  onLocaleChange,
-  panelDocked,
-  sharedChangesPending,
-  translations,
-}: {
-  actionsDisabled: boolean;
-  navigationDisabled: boolean;
-  enabled: boolean;
-  locale?: string;
-  onLocaleChange?: (locale: string, options?: { seedFrom?: string }) => void;
-  /** Whether the docked panel, which carries the language panel, is on screen. */
-  panelDocked: boolean;
-  /** The Single's shared fields hold unpublished changes (`_sharedChangesPending`). */
-  sharedChangesPending: boolean;
-  translations?: Record<string, { translated: boolean; status?: string }>;
-}) {
-  if (!enabled) return null;
-  return (
-    // In line with the title and the fields, not indented past them.
-    <div className={cn("pt-4", DOCUMENT_COLUMN_INSET, panelDocked && "hidden")}>
-      <DocumentLanguagePanel
-        translations={translations}
-        locale={locale}
-        onLocaleChange={onLocaleChange}
-        actionsDisabled={actionsDisabled}
-        navigationDisabled={navigationDisabled}
-        sharedChangesPending={sharedChangesPending}
-      />
-    </div>
-  );
+function pastVersionTabInputs(
+  historicalValues: Record<string, unknown> | null,
+  compared: ComparedVersionRead | null
+): {
+  versionValues?: Readonly<Record<string, unknown>>;
+  versionChanges?: ComparedVersionRead["changes"];
+} {
+  return {
+    ...(historicalValues === null ? {} : { versionValues: historicalValues }),
+    ...(compared === null ? {} : { versionChanges: compared.changes }),
+  };
 }
 
 /**
@@ -549,7 +617,9 @@ function SingleFormLanguagePanel({
  * what the single renders on the live side of it.
  */
 function SingleFormFieldsPanel({
+  compared,
   document,
+  hasStatus,
   historicalFields,
   historicalValues,
   isSubmitting,
@@ -559,8 +629,12 @@ function SingleFormFieldsPanel({
   versionActionsHeld,
   versionBannerSlot,
 }: {
+  /** The comparison of the version on screen, resolved by the editor's host. */
+  compared: ComparedVersionRead | null;
   /** The document as loaded, which the form's place hands its blocks. */
   document: SingleDocumentData;
+  /** Whether the single has the Draft/Published lifecycle. */
+  hasStatus: boolean;
   historicalFields: FieldConfig[] | null;
   historicalValues: Record<string, unknown> | null;
   isSubmitting: boolean;
@@ -574,10 +648,12 @@ function SingleFormFieldsPanel({
 }) {
   return (
     <ViewedVersionBody
+      compared={compared ?? undefined}
       fields={historicalFields ?? mainFields}
       values={historicalValues ?? undefined}
       actionsDisabled={versionActionsHeld}
       bannerSlot={versionBannerSlot}
+      lifecycle={hasStatus}
     >
       <EntryFormPlace
         kind="single"
@@ -601,28 +677,23 @@ function SingleFormFieldsPanel({
 }
 
 /**
- * The document panel, framed as the entry editor frames it (docked, floating
- * or a sheet), with the same sections. Its document actions act on the LIVE
- * document, so they are withheld while a past version is on screen — the
- * same withholding the bar's save affordances observe.
+ * What the document panel says about a Single, with the sections the entry
+ * editor's has: in the panel beside the form's fields, and beside them in a
+ * document view's Details. Its document actions act on the LIVE document, so
+ * they are withheld while a past version is on screen — the same withholding
+ * the bar's save affordances observe.
  */
-function SingleFormRail({
-  actionsDisabled,
-  navigationDisabled,
+function SinglePanel({
   entry,
   hasStatus,
   documentStatus,
   singleSlug,
   locale,
   reviewHold,
-  onLocaleChange,
-  panel,
   panelOrder,
   placedSectionProps,
   about,
 }: {
-  actionsDisabled: boolean;
-  navigationDisabled: boolean;
   entry: React.ComponentProps<typeof EntryFormSidebar>["entry"];
   hasStatus: boolean;
   documentStatus: React.ComponentProps<
@@ -633,8 +704,6 @@ function SingleFormRail({
   locale?: string;
   /** Why the Review section's steps wait, as the header's do (`stepsHold`). */
   reviewHold: string | undefined;
-  onLocaleChange?: (locale: string, options?: { seedFrom?: string }) => void;
-  panel: Pick<ReturnType<typeof useDocumentPanel>, "mode" | "shown" | "hide">;
   /** The panel's sections in the order the server placed them. */
   panelOrder: PanelOrderEntry[] | undefined;
   /** What each section plugins declared at the Single's page is handed. */
@@ -644,35 +713,51 @@ function SingleFormRail({
 }) {
   const documentId = entry?.id === undefined ? "" : String(entry.id);
   return (
-    <DocumentSidePanel
-      mode={panel.mode}
-      shown={panel.shown}
-      onClose={panel.hide}
-    >
-      <EntryFormSidebar
-        mode="edit"
-        {...about}
-        {...(panelOrder === undefined ? {} : { panelOrder })}
-        {...(placedSectionProps === undefined ? {} : { placedSectionProps })}
-        entry={entry}
-        hasStatus={hasStatus}
-        {...(documentStatus === undefined ? {} : { documentStatus })}
-        {...(documentId === ""
-          ? {}
-          : {
-              releaseDocument: {
-                scopeKind: "single" as const,
-                scopeSlug: singleSlug,
-                entryId: documentId,
-              },
-            })}
-        actionsDisabled={actionsDisabled}
-        navigationDisabled={navigationDisabled}
-        {...(locale === undefined ? {} : { locale })}
-        reviewHold={reviewHold}
-        {...(onLocaleChange === undefined ? {} : { onLocaleChange })}
-      />
-    </DocumentSidePanel>
+    <EntryFormSidebar
+      mode="edit"
+      {...about}
+      {...(panelOrder === undefined ? {} : { panelOrder })}
+      {...(placedSectionProps === undefined ? {} : { placedSectionProps })}
+      entry={entry}
+      hasStatus={hasStatus}
+      {...(documentStatus === undefined ? {} : { documentStatus })}
+      {...(documentId === ""
+        ? {}
+        : {
+            releaseDocument: {
+              scopeKind: "single" as const,
+              scopeSlug: singleSlug,
+              entryId: documentId,
+            },
+          })}
+      {...(locale === undefined ? {} : { locale })}
+      reviewHold={reviewHold}
+    />
+  );
+}
+
+/**
+ * The Single's panel as a document view's Details draws it: its History link
+ * opens the view's own History list, since the form's, beside the form's
+ * fields, has nowhere to open in a view. Without a History in the view, the
+ * panel offers no link.
+ */
+function SinglePanelInDetails({
+  about,
+  draw,
+}: {
+  about: SinglePanelProps;
+  draw: (about: SinglePanelProps) => React.ReactNode;
+}): React.ReactNode {
+  const history = useDocumentViewHistory();
+  const { onOpenHistory: _opensOnTheForm, ...single } = about.single;
+  return draw(
+    history?.offered === true
+      ? {
+          ...about,
+          single: { ...single, onOpenHistory: () => history.setOpen(true) },
+        }
+      : { ...about, single }
   );
 }
 
@@ -741,22 +826,26 @@ export function SingleForm({
   revealWaiting = false,
   shownCopy,
   smartPublish,
+  onPublishOthers,
 }: SingleFormProps): React.JSX.Element {
-  // Generate Zod schema from field configurations. Singles render title/slug
-  // read-only from config, so relax their required rule — submitting must not
-  // error when they aren't user-entered.
+  // Generate Zod schema from field configurations. Singles render the
+  // title/slug their config fixes read-only, so relax those fields' required
+  // rule — submitting must not error when they aren't user-entered. An
+  // author's own title or slug keeps its rule, as any of their fields does.
+  const fixedIdentity = useMemo(() => fixedIdentityNames(schema), [schema]);
   const zodSchema = useMemo(() => {
     try {
       // Singles are always an update of the one existing document, so the
       // schema runs in edit mode (blank password = keep current).
-      return generateClientSchema(relaxIdentityRequired(schema.fields), {
-        mode: "edit",
-      });
+      return generateClientSchema(
+        relaxIdentityRequired(schema.fields, fixedIdentity),
+        { mode: "edit" }
+      );
     } catch (error) {
       console.error("Failed to generate schema:", error);
-      return z.record(z.string(), z.unknown());
+      return permissiveDocumentSchema();
     }
-  }, [schema.fields]);
+  }, [schema.fields, fixedIdentity]);
 
   // Password fields submit "" to mean "keep the stored hash", so they are
   // exempt from the blank-to-null normalization applied on submit.
@@ -1086,6 +1175,18 @@ export function SingleForm({
     ...(editingLanguage ? { language: editingLanguage } : {}),
     ...(editingLocale ? { locale: editingLocale } : {}),
   });
+  // The Single's history as a document view places it, with its restore: the
+  // same History a collection entry's view offers, read at the Single's own
+  // address.
+  const viewHistory = useSingleViewHistory({
+    single: schema,
+    fields: schema.fields,
+    documentId: document.id ? String(document.id) : "",
+    editingLocale: editingLocale ?? null,
+    mayEdit,
+    writesRefused: removedFromCode,
+    document,
+  });
   // The version's values are read over every declared field, the withheld
   // ones too: a drawn field's condition may name one of them.
   const viewedVersionHost = useViewedVersion(
@@ -1100,9 +1201,10 @@ export function SingleForm({
     documentHistory,
     historicalFields,
     historicalValues,
+    compared,
   } = viewedVersionHost;
   // One answer for every surface offering a write — the header reads the same
-  // through the document-actions model, and the rail, the language panel and
+  // through the document-actions model, and the rail, the Languages menu and
   // the submission handlers below take it from here. Derived from the HOST's
   // state, not the context: this body renders ABOVE the provider this
   // component creates, so a context read here would report no version on
@@ -1134,16 +1236,14 @@ export function SingleForm({
   // A save or a discard in flight.
   const writePending = isSubmitting || discardMutation.isPending;
   // Each of the Single's holds, and a refused publish's recovery on top.
-  const { busy, contentHeld, versionWritesHeld, navigationHeld } =
-    recoveryHolds(recovering, {
-      writePending,
-      editsHeld,
-      // A colleague's claim or a reader's page, without the version on
-      // screen: what holds the actions a version's own surfaces offer,
-      // Restore among them.
-      versionWritesHeld: lock.actionsDisabled || updatesHeld,
-      writesHeld,
-    });
+  const { busy, contentHeld, versionWritesHeld } = recoveryHolds(recovering, {
+    writePending,
+    editsHeld,
+    // A colleague's claim or a reader's page, without the version on
+    // screen: what holds the actions a version's own surfaces offer,
+    // Restore among them.
+    versionWritesHeld: lock.actionsDisabled || updatesHeld,
+  });
   // Every switch to another language goes through here, held with the rest,
   // and while a told change waits for an answer about this language's edits.
   const switchLocale = heldLocaleChange(
@@ -1475,8 +1575,9 @@ export function SingleForm({
   const slugFieldName =
     slugField && "name" in slugField ? (slugField.name as string) : "slug";
   // Singles never auto-generate the slug — it's fixed by the single's config
-  // and rendered read-only. Keep the hook mounted (stable hook order) but
-  // disabled so it never writes to the slug field.
+  // and rendered read-only, and an author's own slug is edited by hand under
+  // the title. Keep the hook mounted (stable hook order) but disabled so it
+  // never writes to the slug field.
   useAutoSlug({
     form,
     titleFieldName,
@@ -1486,11 +1587,7 @@ export function SingleForm({
 
   // i18n: per-locale writing direction (RTL) + the app default locale, for the content-locale
   // context passed to field components and the language pills. Inert for non-localized singles.
-  const {
-    getLocale,
-    defaultLocale,
-    enabled: localizationEnabled,
-  } = useLocalization();
+  const { getLocale, defaultLocale } = useLocalization();
   // The status of the language being edited, read as the entry editor reads
   // it, not the main row's: an untranslated language of a published Single
   // is not published. The status the bar's pill shows and the context
@@ -1509,23 +1606,19 @@ export function SingleForm({
   // the only place that can.
   const previewLink = useSinglePreviewLink({
     slug: schema.slug,
+    linkLanguage: schema.previewLinkLanguage,
     localized: schema.localized === true,
     hasStatus,
     locale,
     defaultLocale,
   });
 
-  // The per-locale translation-status map, read once and shared by the header
-  // adapter and the language panel: two reads of the same document key would
-  // agree today and drift the moment one of them learns a new shape.
+  // The per-locale translation-status map, which the header's history reads.
   const singleTranslations = (
     document as {
       _translations?: Record<string, { translated: boolean; status?: string }>;
     }
   )._translations;
-
-  // Read once: the rail's language panel and the inline one say it alike.
-  const sharedChangesPending = sharedChangesPendingOf(document);
 
   // Adapt the SingleDocumentData shape into what the document bar and the
   // rail panels expect (entry.id / entry.status / entry.created_at /
@@ -1547,12 +1640,9 @@ export function SingleForm({
     // the per-language pills (DocumentPanel reads `entry._translations`). Absent for non-localized
     // singles / when translation-status wasn't requested → pills render nothing.
     _translations: singleTranslations,
-    // Forwarded for the rail's language panel, which says while the Single's
-    // shared fields hold unpublished changes, docked as inline.
-    _sharedChangesPending: sharedChangesPending,
   } as unknown as Parameters<typeof DocumentBar>[0]["entry"];
 
-  // i18n: content-locale context for field components + the rail's language panel.
+  // i18n: content-locale context for field components.
   //
   // `collectionSlug`/`entryId` stay absent because a single genuinely has
   // neither. They used to double as the gate for copy-from-language, which made
@@ -1605,6 +1695,9 @@ export function SingleForm({
   // A removed Single keeps it: the preview follows access alone, as
   // previewing writes nothing.
   const previewOnScreen = previewPane.open && !documentView && !previewHeld;
+  // The document a shared link names, withheld from a reader as the header
+  // withholds it: one answer for the header and a document view alike.
+  const sharedDocument = previewHeld ? undefined : previewLink.shareDocument;
 
   // The document panel, as the entry editor decides it (`useDocumentPanel`):
   // the collapse choice shared with it, history taking its place, and the
@@ -1828,6 +1921,177 @@ export function SingleForm({
 
   if (holdReveal) return <>{revealOutline}</>;
 
+  // The Languages button's props, given to the header's button and, under a
+  // document view that draws its own bar, to that bar's. None for a Single
+  // that is not translated.
+  const languagesButton: DocumentLanguagesButtonProps | undefined =
+    schema.localized === true
+      ? {
+          document,
+          reviewed: {
+            scopeKind: "single",
+            scopeSlug: schema.slug,
+            entryId: String(document.id),
+          },
+          hasStatus,
+          editorPath: buildRoute(ROUTES.SINGLE_EDIT, { slug: schema.slug }),
+          locale,
+          // Translating only once the source is read and beside the fields:
+          // while it loads, or after its read fails, the language's row still
+          // offers Translate.
+          translating: translationMode.active,
+          hold: {
+            viewingPastVersion: viewingVersion !== null,
+            recovering,
+            changeAwaiting: lock.changeAwaitingAnswer,
+            documentHeld: lock.actionsDisabled && !readOnlyForReader,
+          },
+          canEdit: !lock.readOnly,
+          onPublishOthers:
+            busy || lock.actionsDisabled ? undefined : onPublishOthers,
+          panelMode: panel.mode,
+        }
+      : undefined;
+
+  // What the document panel says: in the panel beside the fields here, and
+  // beside them in a document view's Details.
+  const documentPanel = (about: SinglePanelProps): React.JSX.Element => (
+    <SinglePanel
+      entry={entryLike}
+      hasStatus={hasStatus}
+      documentStatus={editedStatus}
+      singleSlug={schema.slug}
+      panelOrder={panelOrder}
+      placedSectionProps={placedSectionProps}
+      about={about}
+      {...(locale === undefined ? {} : { locale })}
+      // The Review section's steps wait for
+      // what holds the header's.
+      reviewHold={review.stepsHold}
+    />
+  );
+
+  // The field column; a document view's copy leaves out the view's field
+  // unless the view has it drawn, and always has the panel beside it.
+  const fieldColumn = (inDetails?: ViewFieldInDetails): React.JSX.Element => {
+    const columnFields = liveFieldsIn(contentFields, inDetails);
+    // The measure lives on the FIELD column, as the entry editor's does: the
+    // panel is a fixed-width sibling, and the page, an Editor page, has no
+    // cap of its own.
+    return (
+      <div
+        className="flex-1 min-w-0 flex flex-col mx-auto w-full"
+        style={{ maxWidth: CONTENT_MEASURE_LENGTH }}
+      >
+        <DocumentPlaceTabs
+          place={documentPlace}
+          // A plugin's tab writes through the same
+          // form, so the bar's Save stores it, and
+          // is told what holds the Single as the
+          // entry editor tells its tabs.
+          form={form}
+          documentLock={pluginDocumentLock({
+            contentHeld,
+            writesHeld,
+            recovering,
+            removedFromCode,
+          })}
+          fieldNames={fieldNames}
+          // A past version's tabs find its fields
+          // among the same declarations the live
+          // form's source holds.
+          documentFields={allFields}
+          localized={schema.localized === true}
+          viewingPastVersion={viewingVersion !== null}
+          // A tab shown on a past version reads the
+          // version's values, not the live form's,
+          // and counts against its comparison.
+          {...pastVersionTabInputs(historicalValues, compared)}
+        >
+          <SingleIdentityFields
+            titleField={titleField}
+            slugField={slugField}
+            fixed={fixedIdentity}
+            documentLocked={lock.readOnly}
+            viewingPastVersion={viewingVersion !== null}
+            isSubmitting={writePending}
+          />
+          <ReviewStatusLine
+            status={editedStatus.status}
+            hasWorkingDraft={editedStatus.hasWorkingDraft}
+            part={review.part}
+            parts={review.parts}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          <StepRefusalNote
+            refusal={review.refusal}
+            onDismiss={review.clearRefusal}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          {/* A part left in a stage the workflow
+          no longer has: said above the form, with
+          its leading step. */}
+          <RemovedStageNote
+            part={review.part}
+            status={editedStatus.status}
+            singular={schema.label}
+            workflowSlug={review.workflow?.slug ?? null}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          <ReviewChanges
+            scope={{
+              kind: "single",
+              slug: schema.slug,
+              documentId: String(document.id),
+            }}
+            parts={review.onScreen}
+            allParts={review.parts}
+            hold={review.hold}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          <EntryMetaStrip
+            panelCarriesId={panel.docked || inDetails !== undefined}
+            documentId={document.id}
+          />
+          {/* A plugin's section that asks to be met
+          first, above the fields on a phone rather
+          than in the sheet. */}
+          <PanelSectionsAboveForm
+            sections={sectionsAboveForm}
+            className={DOCUMENT_COLUMN_INSET}
+            {...(placedSectionProps === undefined
+              ? {}
+              : { placedSectionProps })}
+          />
+
+          {/* Reading a past version replaces the document rather
+    than opening beside it — see the fields panel. */}
+          <SingleFormFieldsPanel
+            compared={compared}
+            document={document}
+            singleSlug={schema.slug}
+            hasStatus={hasStatus}
+            historicalFields={withoutViewField(
+              shownHistoricalFields,
+              inDetails?.omitted
+            )}
+            historicalValues={historicalValues}
+            isSubmitting={isSubmitting}
+            mainFields={columnFields}
+            readOnly={lock.readOnly}
+            // A submit in flight withholds restore too: a
+            // restore racing the ordinary save would let
+            // completion order decide which contents
+            // survive.
+            // A reader's page holds restoring as well.
+            versionActionsHeld={versionWritesHeld || busy}
+            versionBannerSlot={versionBannerSlot}
+          />
+        </DocumentPlaceTabs>
+      </div>
+    );
+  };
+
   return (
     // A single is only ever edited standalone, so unlike the entry editor there
     // is no embedded case to exclude.
@@ -1844,6 +2108,9 @@ export function SingleForm({
         {/* The Single's place in the admin's top bar: Content, Singles, then
             this Single. */}
         <DocumentTrail
+          // On a phone layout, by the editor's own width, the way back
+          // folds to its chevron with the editor's other phone folds.
+          compact={panel.mode === "sheet"}
           kind="single"
           label={schema.label}
           control={form.control}
@@ -1870,6 +2137,8 @@ export function SingleForm({
           fields={allFields}
           // So a field recording its own state stays quiet where this does.
           keepsRecoveryPoints={keepsRecoveryPoints}
+          // The share link's document, for a view's own share.
+          share={sharedDocument}
         >
           <EntryLocaleProvider value={localeCtx}>
             {/* Above the header — which mounts the history panel — and above
@@ -1907,7 +2176,12 @@ export function SingleForm({
                       it, as in the entry editor. */}
                   {/* The Single's live values for every component a plugin
                       draws here, the form body and a document view alike. */}
-                  <DocumentFormSource form={form} contentHeld={contentHeld}>
+                  <DocumentFormSource
+                    form={form}
+                    contentHeld={contentHeld}
+                    fields={allFields}
+                    localized={schema.localized === true}
+                  >
                     <DocumentActionsHost
                       input={documentActionsInput}
                       recovery={recoveryPoint}
@@ -1923,21 +2197,49 @@ export function SingleForm({
                         hasUnsavedWork={hasUnsavedWork}
                         isSubmitting={busy}
                       />
+                      {/* What a plugin does for every field of one of its
+                      types at once, drawn or not: mounted once here. */}
+                      <FieldTypeCompanions
+                        fields={allFields}
+                        control={form.control}
+                      />
                       {documentView ? (
-                        <DocumentViewBody
-                          view={documentView}
-                          target={{ singleSlug: schema.slug }}
-                          form={form}
-                          lock={lock}
-                          recovery={recovery}
-                          viewingVersion={viewingVersion}
-                          recovering={recovering}
-                          fields={allFields}
-                          // A document view has no header, so the banner goes
-                          // in among its own: an author working in the view
-                          // still sees the document is in a scheduled release.
-                          banner={documentBanner}
-                        />
+                        // The header's Languages button, for the view's own
+                        // bar to place.
+                        <DocumentLanguagesScope button={languagesButton}>
+                          <DocumentViewBody
+                            // With the form's own body and the Single's side
+                            // panel beside it, for the view to show, and the
+                            // Single's history for the view's own bar.
+                            view={{
+                              ...documentView,
+                              details: field => (
+                                <PanelBesideDetails
+                                  panel={
+                                    <SinglePanelInDetails
+                                      about={singlePanel}
+                                      draw={documentPanel}
+                                    />
+                                  }
+                                >
+                                  {fieldColumn(field)}
+                                </PanelBesideDetails>
+                              ),
+                              history: viewHistory,
+                            }}
+                            target={{ singleSlug: schema.slug }}
+                            form={form}
+                            lock={lock}
+                            recovery={recovery}
+                            viewingVersion={viewingVersion}
+                            recovering={recovering}
+                            fields={allFields}
+                            // A document view has no header, so the banner goes
+                            // in among its own: an author working in the view
+                            // still sees the document is in a scheduled release.
+                            banner={documentBanner}
+                          />
+                        </DocumentLanguagesScope>
                       ) : (
                         <div className={cn("space-y-0", className)}>
                           {/* Its native submit — Enter in a field, or a
@@ -1997,13 +2299,9 @@ export function SingleForm({
                                     }
                                     // Withheld from a reader, so the share
                                     // popover cannot stay mounted for them.
-                                    {...(previewLink.shareDocument ===
-                                      undefined || previewHeld
+                                    {...(sharedDocument === undefined
                                       ? {}
-                                      : {
-                                          shareDocument:
-                                            previewLink.shareDocument,
-                                        })}
+                                      : { shareDocument: sharedDocument })}
                                     /* The pane is offered on exactly the terms the
                            shareable link is: a Single with a draft lifecycle
                            and a resolvable language. Withheld in translation
@@ -2015,6 +2313,17 @@ export function SingleForm({
                                     // credential the server grants only to a
                                     // user who may change the Single.
                                     {...(previewHeld ? {} : previewPane.toggle)}
+                                    // None for a Single that is not
+                                    // translated: History keeps its word
+                                    // longer where none is handed over.
+                                    languagesControl={
+                                      languagesButton ===
+                                      undefined ? undefined : (
+                                        <DocumentLanguagesButton
+                                          {...languagesButton}
+                                        />
+                                      )
+                                    }
                                     toolbarSlot={versionAwareToolbarSlots(
                                       viewedVersionHost,
                                       // A reader's page holds the slot's writes too.
@@ -2050,151 +2359,17 @@ export function SingleForm({
                                 }
                               >
                                 {/* Main column */}
-                                {/* The measure lives on the FIELD column, as
-                                    the entry editor's does: the panel is a
-                                    fixed-width sibling, and the page, an
-                                    Editor page, has no cap of its own. */}
-                                <div
-                                  className="flex-1 min-w-0 flex flex-col mx-auto w-full"
-                                  style={{ maxWidth: CONTENT_MEASURE_LENGTH }}
-                                >
-                                  <DocumentPlaceTabs
-                                    place={documentPlace}
-                                    // A plugin's tab writes through the same
-                                    // form, so the bar's Save stores it, and
-                                    // is told what holds the Single as the
-                                    // entry editor tells its tabs.
-                                    form={form}
-                                    documentLock={pluginDocumentLock({
-                                      contentHeld,
-                                      writesHeld,
-                                      recovering,
-                                      removedFromCode,
-                                    })}
-                                    fieldNames={fieldNames}
-                                    viewingPastVersion={viewingVersion !== null}
-                                  >
-                                    {/* The title, fixed by the Single's config and
-                                  so read-only. No slug line: a Single's slug
-                                  is fixed by its config too, and is not part
-                                  of its address on most sites. */}
-                                    <DocumentTitleBlock
-                                      mode="edit"
-                                      titleField={titleField}
-                                      lockIdentity
-                                      documentLocked={lock.readOnly}
-                                      // A save or a discard alone: the title's own
-                                      // `disabled` follows it, and a recovery
-                                      // holds the title read-only through the lock
-                                      // instead.
-                                      isSubmitting={writePending}
-                                    />
-                                    <ReviewStatusLine
-                                      status={editedStatus.status}
-                                      hasWorkingDraft={
-                                        editedStatus.hasWorkingDraft
-                                      }
-                                      part={review.part}
-                                      parts={review.parts}
-                                      className={DOCUMENT_COLUMN_INSET}
-                                    />
-                                    <StepRefusalNote
-                                      refusal={review.refusal}
-                                      onDismiss={review.clearRefusal}
-                                      className={DOCUMENT_COLUMN_INSET}
-                                    />
-                                    <ReviewChanges
-                                      scope={{
-                                        kind: "single",
-                                        slug: schema.slug,
-                                        documentId: String(document.id),
-                                      }}
-                                      parts={review.onScreen}
-                                      allParts={review.parts}
-                                      hold={review.hold}
-                                      className={DOCUMENT_COLUMN_INSET}
-                                    />
-                                    <EntryMetaStrip
-                                      panelCarriesId={panel.docked}
-                                      documentId={document.id}
-                                    />
-                                    {/* A plugin's section that asks to be met
-                                    first, above the fields on a phone rather
-                                    than in the sheet. */}
-                                    <PanelSectionsAboveForm
-                                      sections={sectionsAboveForm}
-                                      className={DOCUMENT_COLUMN_INSET}
-                                      {...(placedSectionProps === undefined
-                                        ? {}
-                                        : { placedSectionProps })}
-                                    />
-
-                                    {/* The language panel, inline: the exact complement
-                              of the rail, shown where the rail is not. */}
-                                    <SingleFormLanguagePanel
-                                      actionsDisabled={contentHeld}
-                                      // A reader may still open the other languages.
-                                      navigationDisabled={navigationHeld}
-                                      enabled={localizationEnabled}
-                                      panelDocked={panel.docked}
-                                      sharedChangesPending={
-                                        sharedChangesPending
-                                      }
-                                      {...(singleTranslations === undefined
-                                        ? {}
-                                        : { translations: singleTranslations })}
-                                      {...(locale === undefined
-                                        ? {}
-                                        : { locale })}
-                                      {...(switchLocale === undefined
-                                        ? {}
-                                        : { onLocaleChange: switchLocale })}
-                                    />
-
-                                    {/* Reading a past version replaces the document rather
-                              than opening beside it — see the fields panel. */}
-                                    <SingleFormFieldsPanel
-                                      document={document}
-                                      singleSlug={schema.slug}
-                                      historicalFields={shownHistoricalFields}
-                                      historicalValues={historicalValues}
-                                      isSubmitting={isSubmitting}
-                                      mainFields={contentFields}
-                                      readOnly={lock.readOnly}
-                                      // A submit in flight withholds restore too: a
-                                      // restore racing the ordinary save would let
-                                      // completion order decide which contents
-                                      // survive.
-                                      // A reader's page holds restoring as well.
-                                      versionActionsHeld={
-                                        versionWritesHeld || busy
-                                      }
-                                      versionBannerSlot={versionBannerSlot}
-                                    />
-                                  </DocumentPlaceTabs>
-                                </div>
+                                {fieldColumn()}
 
                                 {/* The document panel, framed for the editor's
                                 width, as the entry editor's is. */}
-                                <SingleFormRail
-                                  actionsDisabled={contentHeld}
-                                  navigationDisabled={navigationHeld}
-                                  entry={entryLike}
-                                  hasStatus={hasStatus}
-                                  documentStatus={editedStatus}
-                                  singleSlug={schema.slug}
-                                  panel={panel}
-                                  panelOrder={panelOrder}
-                                  placedSectionProps={placedSectionProps}
-                                  about={singlePanel}
-                                  {...(locale === undefined ? {} : { locale })}
-                                  // The Review section's steps wait for
-                                  // what holds the header's.
-                                  reviewHold={review.stepsHold}
-                                  {...(switchLocale === undefined
-                                    ? {}
-                                    : { onLocaleChange: switchLocale })}
-                                />
+                                <DocumentSidePanel
+                                  mode={panel.mode}
+                                  shown={panel.shown}
+                                  onClose={panel.hide}
+                                >
+                                  {documentPanel(singlePanel)}
+                                </DocumentSidePanel>
                               </DocumentEditorLayout>
                             </CopyFromLanguageScope>
                           </SaveActionFormProvider>

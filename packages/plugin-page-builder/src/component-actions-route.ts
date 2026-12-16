@@ -11,6 +11,11 @@
  *   from in the plugin's own bookkeeping, and, given a placement, points that
  *   one placement at the copy. Exposed ids are kept, so its own values carry
  *   over; other placements are untouched.
+ * - `POST /components/:id/rename` changes a component's title, on its live
+ *   copy and every pending draft alike, through core's field rewrite made as
+ *   the caller: nothing is published and no draft is made, so a pending edit
+ *   of the component stays pending, and pages, which draw it by id, change
+ *   nothing.
  * - `POST /patterns/:id/from-selection` replaces a pattern's content with a
  *   selection, published, so the insert panel serves it. Pages that inserted
  *   the pattern earlier keep their copies.
@@ -37,6 +42,7 @@ import {
   type BuilderOp,
   type ComponentDocument,
   type DocumentLimits,
+  type NamedClass,
 } from "@nextlyhq/blocks-engine";
 import {
   NextlyError,
@@ -52,9 +58,12 @@ import { PATTERNS_SLUG } from "./collections/patterns";
 import {
   DETACH_ROUTE_PATH,
   DUPLICATE_ROUTE_PATH,
+  MAX_COMPONENT_TITLE,
+  RENAME_ROUTE_PATH,
   UPDATE_PATTERN_ROUTE_PATH,
   type DetachResult,
   type DuplicateResult,
+  type RenameResult,
   type UpdatePatternResult,
 } from "./component-actions-contract";
 import { MOST_COMPOSED_NODES } from "./component-cycle-guard";
@@ -84,7 +93,7 @@ import {
 } from "./composition-route-kit";
 import { documentVersionOf, withVersionFrom } from "./document-version";
 import { DRY_RUN_COMPONENT_ID } from "./library-contract";
-import { readingAsUser } from "./library-route";
+import { asServiceCaller, readingAsUser } from "./library-route";
 import type { OriginStore } from "./origin-store";
 import { carryingTemplateTarget } from "./templates/template-target";
 
@@ -123,6 +132,10 @@ const DuplicateBody = z.strictObject({
   placement: PlacementBody.optional(),
 });
 
+const RenameBody = z.strictObject({
+  title: z.string().trim().min(1).max(MAX_COMPONENT_TITLE),
+});
+
 const UpdatePatternBody = z.strictObject({
   dryRun: z.boolean().optional(),
   document: z.unknown(),
@@ -153,6 +166,14 @@ export interface ComponentActionReads {
   ): Promise<ReadComponent>;
   /** A pattern's row as the caller may read it, or `null`. */
   pattern(id: string, ctx: CompositionRouteContext): Promise<unknown>;
+  /**
+   * The version a component is stored at and its title, as the caller may
+   * read it, or `null`: what a rename is applied from.
+   */
+  current?(
+    id: string,
+    ctx: CompositionRouteContext
+  ): Promise<{ readonly version: string; readonly title: string } | null>;
 }
 
 /** One component read: its title and definition, or nothing. */
@@ -168,6 +189,13 @@ export interface ComponentActionsSetup extends CompositionRouteSetup {
   readonly origins?: () => OriginStore | undefined;
   /** The site's block registry, whose nesting rules the plans follow. */
   readonly blocks: BlockRegistryReader;
+  /**
+   * The site's styles, so a detached copy keeps the block style it wore.
+   * Absent, it takes the component's own.
+   *
+   * @experimental Settles with the component style property.
+   */
+  readonly siteClasses?: () => Promise<readonly NamedClass[] | undefined>;
 }
 
 /** A stored page's address, with its field defaulted. */
@@ -211,7 +239,8 @@ export async function detachPlacement(
     at.instanceId,
     shown.definitions,
     setup.blocks.nestingSource(),
-    limits
+    limits,
+    await setup.siteClasses?.()
   );
   if (plan.problem !== undefined) throw planRefusal(plan, "detach");
 
@@ -395,6 +424,63 @@ export async function duplicateComponent(
   );
 }
 
+// ---------------------------------------------------------------------------
+// Rename
+// ---------------------------------------------------------------------------
+
+/**
+ * What a component's history says of a rename: from what, to what. Core's
+ * history event names who made it and the field.
+ */
+function renamedReason(from: string, to: string): string {
+  return `Renamed from "${from}" to "${to}".`;
+}
+
+/** Rename a component, as the module docblock describes. */
+export async function renameComponent(
+  req: Request,
+  ctx: CompositionRouteContext & {
+    readonly services: {
+      readonly collections: Pick<
+        PluginRouteContext["services"]["collections"],
+        "rewriteField"
+      >;
+    };
+  },
+  setup: ComponentActionsSetup
+): Promise<Response> {
+  requirePluginStore(ctx, setup);
+  const store = storeOf(ctx, setup);
+  const by = await actingCaller(ctx);
+  const body = await readBodyWith(req, RenameBody, "rename");
+  const id = ctx.params?.id ?? "";
+  const reads = setup.reads ?? directReads(setup, ctx);
+  // Read as the caller first: a component they may not read answers as
+  // missing, and the rewrite is applied only from the version read.
+  const current = (await reads.current?.(id, ctx)) ?? null;
+  if (current === null) {
+    throw NextlyError.notFound({
+      logContext: { reason: "rename-component-missing" },
+    });
+  }
+  // As the caller: core's update gate and the field's own rule judge it.
+  await ctx.services.collections.rewriteField(
+    {
+      collection: store.collection,
+      id,
+      field: "title",
+      expectedVersion: current.version,
+      set: { value: body.title },
+      reason: renamedReason(current.title, body.title),
+    },
+    asServiceCaller(ctx)
+  );
+  return respondMutation<RenameResult>("The component was renamed.", {
+    component: { id, title: body.title },
+    by,
+  });
+}
+
 /**
  * Record where the copy came from. Logged, never raised: the copy has been
  * made, and failing here would report it as not made and invite a retry
@@ -530,7 +616,7 @@ export async function updatePatternFromSelection(
     asCaller(ctx)
   );
   return respondMutation<UpdatePatternResult>(
-    "The saved section was updated.",
+    "The section was updated.",
     result(false)
   );
 }
@@ -702,6 +788,21 @@ function directReads(
           })
         )
       ),
+    current: async (id, caller) => {
+      const row = await readOrNull(async () =>
+        requireNextly().findByID({
+          collection: store.collection,
+          id,
+          ...(await readingAsUser(caller)),
+          status: "all",
+          depth: 0,
+        })
+      );
+      const version = documentVersionOf(row);
+      if (version === undefined) return null;
+      const title = (row as { title?: unknown }).title;
+      return { version, title: typeof title === "string" ? title : "" };
+    },
     pattern: (id, caller) =>
       readOrNull(async () =>
         requireNextly().findByID({
@@ -741,6 +842,15 @@ export function componentActionRoutes(setup: ComponentActionsSetup): {
           ? collection(COMPONENTS_SLUG, "create")
           : `create-${setup.store.collection}`,
       handler: (req, ctx) => duplicateComponent(req, ctx, setup),
+    },
+    {
+      method: "POST",
+      path: RENAME_ROUTE_PATH,
+      requiredPermission: ({ collection }) =>
+        setup.store?.collection === undefined
+          ? collection(COMPONENTS_SLUG, "update")
+          : `update-${setup.store.collection}`,
+      handler: (req, ctx) => renameComponent(req, ctx, setup),
     },
     {
       method: "POST",

@@ -13,6 +13,7 @@ import { NextlyError, NO_SUCH_FORM } from "nextly";
 import type { PluginContext } from "nextly";
 
 import { asFormDocument, asSubmissionDocument } from "../document-shapes";
+import { SUBMITTED_BY_CONTEXT } from "../notices/submission-inbox";
 import type {
   FormDocument,
   SubmissionDocument,
@@ -40,6 +41,40 @@ import { checkSpam, type SpamCheckResult } from "./spam-detection";
 // ============================================================
 // Types
 // ============================================================
+
+/**
+ * How the submission is created: as `access` says, with the request it
+ * arrived on when there is one, and the signed-in sender named to the
+ * submissions hooks when a public door read one.
+ */
+function createOptions(
+  access: SubmissionAccess,
+  request: Request | undefined,
+  submittedBy: string | undefined
+): SubmissionAccess & {
+  request?: Request;
+  context?: Record<string, string>;
+} {
+  return {
+    ...access,
+    ...(request ? { request } : {}),
+    ...(submittedBy
+      ? { context: { [SUBMITTED_BY_CONTEXT]: submittedBy } }
+      : {}),
+  };
+}
+
+/**
+ * Who is signed in sending a submission, asked only for one stored as a real
+ * submission: one flagged as spam tells no one, so its session is not read.
+ */
+async function senderOf(
+  submitter: SubmitFormOptions["submitter"],
+  isContentSpam: boolean
+): Promise<string | undefined> {
+  if (isContentSpam || submitter === undefined) return undefined;
+  return submitter();
+}
 
 /**
  * Options for submitting a form.
@@ -86,6 +121,17 @@ export interface SubmitFormOptions {
    * Defaults to `system`, so every existing caller behaves as before.
    */
   access?: SubmissionAccess;
+
+  /**
+   * Who is signed in sending this submission, as a public door reads it from
+   * the request's session on the server (`signedInSubmitter`); never a value
+   * the sender supplied. Asked only once the submission has passed the spam
+   * and rate-limit checks, so a refused or flagged one reads no session. The
+   * write is still made as `access` says: the answer only names them to the
+   * submissions hooks, so the Inbox does not tell them of their own
+   * submission.
+   */
+  submitter?: () => Promise<string | undefined>;
 
   /**
    * The language the visitor submitted in.
@@ -631,8 +677,8 @@ export async function submitForm(
           // Counted already on the way here; the seam does not count it again.
           ...(rateCounted ? { rateCounted } : {}),
         }),
-        // Public form submission — create as system. No ambient user; an
-        // empty context already resolves to system, but be explicit.
+        // Made as `access` says, with no user: a signed-in sender reached
+        // through a public door is named to the hooks in `context` instead.
         //
         // The request travels with it so the seam judges this submission on the
         // same facts as one arriving through a Nextly route. Omitted by a caller
@@ -644,7 +690,11 @@ export async function submitForm(
         // host that closed public submissions configured that on the
         // collection, and a write elevated past it reports a 201 for a
         // submission they had refused.
-        { ...access, ...(request ? { request } : {}) }
+        createOptions(
+          access,
+          request,
+          await senderOf(options.submitter, isContentSpam)
+        )
       );
     } catch (error) {
       // The form's closing is held again where the submission is stored, the

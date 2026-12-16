@@ -1,11 +1,11 @@
 /**
  * What a job's row MEANS to a person watching the queue.
  *
- * The stored vocabulary is `pending | running | done | failed`, and it does not
- * answer the question an operator actually asks. A job that failed an attempt
- * and will try again is written back as `pending` with a later
- * `nextAttemptAt` — indistinguishable, by state alone, from one that has never
- * run. Those two need different reactions: the first is the system healing
+ * The stored vocabulary is `pending | running | done | failed | cancelled`,
+ * and it does not answer the question an operator actually asks. A job that
+ * failed an attempt and will try again is written back as `pending` with a
+ * later `nextAttemptAt` — indistinguishable, by state alone, from one that has
+ * never run. Those two need different reactions: the first is the system healing
  * itself and wants no-one, the second is simply waiting.
  *
  * The dangerous pair is the other one. `failed` is TERMINAL — the attempts are
@@ -46,6 +46,8 @@ export const JOB_DISPLAY_STATUSES = [
   "succeeded",
   /** Attempts are spent. This will not happen without a person. */
   "failed",
+  /** A person cancelled it. It will not run, and needs nobody. */
+  "cancelled",
 ] as const;
 
 /** What a job row is doing, in the terms an operator reasons about. */
@@ -86,6 +88,9 @@ const STATUS_FACTS: Record<JobDisplayStatus, JobStatusFacts> = {
   running: { needsAttention: false, storedStates: [...JOB_STATES] },
   succeeded: { needsAttention: false, storedStates: ["done"] },
   failed: { needsAttention: true, storedStates: ["failed"] },
+  // A person decided it: nothing is left for anyone to do, so it is not a
+  // failure, though it may keep the error it stopped on.
+  cancelled: { needsAttention: false, storedStates: ["cancelled"] },
 };
 
 /** The columns the derivation reads, and nothing more. */
@@ -143,6 +148,7 @@ export function jobDisplayStatus(
   if (row.state === "running") return "running";
   if (row.state === "done") return "succeeded";
   if (row.state === "failed") return "failed";
+  if (row.state === "cancelled") return "cancelled";
   return row.attemptCount > 0 ? "retrying" : "waiting";
 }
 

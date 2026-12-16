@@ -1,10 +1,9 @@
 /**
  * The route that serves local uploads, as a project receives it.
  *
- * Nextly's default storage writes to `public/uploads` and hands out
- * `/uploads/...` URLs. `next start` serves only what `public/` held when it
- * started, so a project without a route at `/uploads` answers 404 for every
- * file uploaded since, until the next restart. Every app template is copied
+ * Nextly's default storage writes to `.nextly/uploads`, outside `public/`,
+ * and hands out `/uploads/...` URLs, so a project without a route at
+ * `/uploads` answers 404 for every upload. Every app template is copied
  * from `base`, so the route lives there; an existing app gets it from the
  * same template file.
  */
@@ -52,7 +51,7 @@ function project(): ProjectInfo {
     isAppRouter: true,
     hasTypescript: true,
     packageManager: "npm",
-    nextVersion: "16.4.2",
+    nextVersion: "16.5.1",
     srcDir: true,
     appDir: "src/app",
   };

@@ -86,7 +86,9 @@ const ENTRIES = {
     } catch (error) { exitWithError({ error: line => console.error(line) }, error); }`,
   add: `
     import { runInstall } from "./commands/plugins-add/run-install";
-    process.exit(await runInstall("npm", ["install", "@x/plugin"], process.argv[2]));`,
+    // A stopped install ends as the add does: 130, as a shell reports a stop.
+    const run = await runInstall("npm", ["install", "@x/plugin"], process.argv[2]);
+    process.exit(run.stopped ? 130 : run.code);`,
 } as const;
 
 let bundles: string;

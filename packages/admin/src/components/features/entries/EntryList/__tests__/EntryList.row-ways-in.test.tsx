@@ -24,7 +24,7 @@ const OPENS_IN_BUILDER = {
   fields: [title, excerpt, sections],
   admin: { useAsTitle: "title", opensIn: "builder" },
 };
-/** Notes whose entries open as a form: the excerpt is the main field. */
+/** Notes whose entries open as a form: no view here asks to open first. */
 const OPENS_AS_FORM = {
   ...OPENS_IN_BUILDER,
   admin: { useAsTitle: "title" },
@@ -55,6 +55,9 @@ vi.mock("@admin/hooks/queries", () => ({
   useBulkUpdateEntries: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("@admin/hooks/queries/useCollections", () => ({
+  // The sidebar's collections read, which the list's trail follows.
+  useCollections: () => ({ data: undefined }),
+  NAV_COLLECTIONS_PARAMS: {},
   useEveryNavCollection: () => ({ data: undefined }),
   useCollection: () => ({ data: collection, isLoading: false }),
 }));
@@ -116,7 +119,7 @@ const table = () =>
 /** Open the row's menu and wait for its first item. */
 async function openRowMenu(user: ReturnType<typeof userEvent.setup>) {
   renderWithProviders(<EntryList collectionSlug="notes" />);
-  await user.click(table().getByRole("button", { name: "Row actions" }));
+  await user.click(table().getByRole("button", { name: /^Actions for / }));
   await screen.findByRole("menuitem", { name: "Edit" });
 }
 

@@ -1,0 +1,351 @@
+---
+title: pageBuilder() options
+description: Every option you can pass to pageBuilder(), with its default and what it controls, which ones your page routes read for you, and which ones the admin can change.
+---
+
+You configure the Page Builder once, in `nextly.config.ts`, by passing options to
+`pageBuilder()`. Every option is optional: `pageBuilder()` with nothing passed gives you a
+working page builder. This page lists every option, its default and what it controls.
+
+```ts
+// nextly.config.ts
+import { pageBuilder } from "@nextlyhq/plugin-page-builder";
+import { defineConfig } from "nextly";
+
+export default defineConfig({
+  plugins: [
+    pageBuilder({
+      // Images, video and embeds may load from this host only.
+      remotePatterns: [{ protocol: "https", hostname: "images.example.com" }],
+      // Deeper pages than the default twelve levels.
+      limits: { maxDepth: 16, maxNodes: 5000, maxBytes: 2 * 1024 * 1024 },
+      // The site's screen sizes, as the editor and every page use them.
+      siteStyle: {
+        breakpoints: {
+          viewport: [
+            { id: "tablet", label: "Tablet", maxWidth: 1024 },
+            { id: "mobile", label: "Mobile", maxWidth: 640 },
+          ],
+          container: [],
+        },
+      },
+    }),
+  ],
+});
+```
+
+## Options your page routes read for you
+
+A few options also decide how your published pages are drawn. You write them once, in
+`pageBuilder()`, and your page route reads them from the page builder while it draws each
+page, so the editor's canvas and the published page always use the same values:
+
+| Option | What the route does with it |
+| --- | --- |
+| `remotePatterns` | Loads images, video and embeds only from these hosts. |
+| `limits` | Draws each page within these limits. |
+| `maxQueries` | Lets one page make at most this many reads. |
+| `siteStyle` | `loadSiteStyle()` starts from it: the screen sizes, tokens and every setting you lock. |
+
+Any route made with `createBlocksPage`, `createPublicBlocksPage`, `createSinglePage` or
+`createContentPage` from `@nextlyhq/blocks-react/next` reads them. A route that serves your
+page builder's pages then needs none of them:
+
+```tsx
+// src/app/(frontend)/[...slug]/page.tsx
+import { createBlocksPage } from "@nextlyhq/blocks-react/next";
+import { loadSiteStyle, SITE_STYLE_SLUG } from "@nextlyhq/plugin-page-builder";
+import { getNextly } from "nextly";
+import type {
+  NextlyContentReader,
+  NextlySingleReader,
+  PublicSiteSettingsSource,
+} from "nextly/runtime";
+
+import nextlyConfig from "../../../../nextly.config";
+
+type NextlyInstance = Awaited<ReturnType<typeof getNextly>>;
+
+const instance = () => getNextly({ config: nextlyConfig });
+
+const reader: NextlyContentReader &
+  NextlySingleReader &
+  PublicSiteSettingsSource & {
+    media: Pick<NextlyInstance["media"], "findByID">;
+  } = {
+  find: async args => (await instance()).find(args),
+  findByID: async args => (await instance()).findByID(args),
+  findSingle: async args => (await instance()).findSingle(args),
+  publicSiteSettings: async () => (await instance()).publicSiteSettings(),
+  media: {
+    findByID: async args => (await instance()).media.findByID(args),
+  },
+};
+
+const { ContentPage, generateMetadata } = createBlocksPage({
+  collections: ["pages"],
+  field: "content",
+  nextly: reader,
+  // Your site style as the admin saved it, over pageBuilder({ siteStyle }).
+  siteStyles: {
+    // `drafts` is true in a preview opened from the editor, and on a route
+    // set to serve every draft (`draft: true`); there it shows the design
+    // changes still waiting to be published. Visitors of a public route
+    // never get them.
+    read: ({ drafts }) => loadSiteStyle({ nextly: reader, draft: drafts }),
+    singles: [SITE_STYLE_SLUG],
+  },
+});
+
+export { generateMetadata };
+export default ContentPage;
+```
+
+Routes written for earlier versions keep working. A route that still passes its own
+`limits`, `hostPolicy.remotePatterns` or `maxQueries` uses its own value, and
+`loadSiteStyle({ defaults })` uses the `defaults` you hand it. You can remove them: the
+route reads the same values from `pageBuilder()`. If a route's own `limits` or
+`hostPolicy.remotePatterns` differ from the ones you gave `pageBuilder()`, the server logs a
+warning once, since the editor and that route would then disagree about what a page shows.
+A `styleContext.breakpoints` on the route is only used when the site style states no screen
+sizes, so once `siteStyle` states them and the route's `siteStyles` reads `loadSiteStyle()`,
+you can remove it too.
+
+Two cases still need the values on the route:
+
+- **Content Security Policy.** A policy you send from `next.config.ts` or your proxy is
+  built before any page is drawn, so list your hosts there yourself. Export the list from
+  one module and import it in both places.
+- **Several sites in one process.** A route reads `remotePatterns`, `limits` and
+  `maxQueries` from the page builder of the instance you hand it as `nextly`, and otherwise
+  from the instance your process registered. `loadSiteStyle` reads `siteStyle` only when you
+  name no `blocks`: a route that names its site's blocks (`blocks: blocksOf(builder)`) hands
+  that site's `siteStyle` to `loadSiteStyle({ defaults })`. Values on the route take
+  precedence.
+
+## Settings your code and the admin share
+
+Some of these options set something people can also change in the admin. For the four
+settings below, the value in your code is the starting value, the admin shows when it has
+been changed, and you can lock it in code. See
+[Settings shared by code and the admin](/docs/page-builder/code-and-admin-settings) for how
+each value is chosen and how to lock one.
+
+| In code | In the admin | Can be locked |
+| --- | --- | --- |
+| `siteStyle.breakpoints` | Settings › Screen sizes | Yes |
+| `siteStyle.tokens.prefix` | Settings › Code › For developers | Yes |
+| `siteStyle.tokens.fluidRange` | Design › Text | Yes |
+| `siteStyle.tokens.darkMode` | Not on screen (the API only) | Yes |
+| `siteStyle` colors, fonts, text styles and shared styles | The Design panel adds to your lists and changes items one at a time | No |
+
+Other options decide what the admin offers, rather than a value both can set:
+
+| Option | What the admin offers |
+| --- | --- |
+| `siteHomePage` | `"pages"`: people choose which page is the home page. `"code"`: no home page choice. |
+| `siteHeaderFooter` | `"page-builder"`: people choose the site's header and footer. `"code"`: no header and footer pickers. |
+| `templates.addresses` | The address of a collection defined in code. A collection made in the admin sets its address on its template instead. |
+| `fonts` | Whether Settings › Fonts offers catalogue fonts, and where it downloads them from. Uploading a font file always works. |
+| `siteCode` | The policy the site code people write in Settings is checked against before it is saved. |
+| `pagePreviewBreakpoints` | The preview's screen sizes. By default, the site's screen sizes as saved in the admin. |
+
+## Every option
+
+| Option | Default | What it controls |
+| --- | --- | --- |
+| `enabled` | `true` | Whether the page builder runs at all. |
+| `limits` | 12 levels, 5,000 blocks, 2 MiB | How large a page may be. |
+| `maxQueries` | `500` | How many reads one page may make. |
+| `formSendsPerMinute` | `10` | How many forms one visitor may send a minute. |
+| `namedQueries` | None | Custom sources for collection lists. |
+| `starterPages` | None | Your own ready-made pages. |
+| `builtInStarterPages` | `false` | Whether the page builder's own five starter pages are offered. |
+| `componentReadiness` | The page builder's Components collection | Where component definitions live. |
+| `checklist` | `true` | Whether the editor shows its getting-started checklist. |
+| `remotePatterns` | None: any `http` or `https` host | Which remote hosts pages may load media from. |
+| `siteStyle` | None: the built-in look and screen sizes | Your site's tokens, fonts, styles and screen sizes. |
+| `pagePreviewPath` | None: no preview links | Where your app serves pages, for preview links. |
+| `canvasPath` | None: a blank canvas | Where your app serves the editor's canvas route. |
+| `siteHeaderFooter` | `"page-builder"` | Who draws the site's header and footer. |
+| `siteHomePage` | `"pages"` | Who decides what the site serves at `/`. |
+| `pagePreviewBreakpoints` | The site's screen sizes | The preview's screen sizes. |
+| `fonts` | The catalogue is on | Catalogue fonts in Settings › Fonts. |
+| `siteCode` | None | The Content Security Policy site code is checked against. |
+| `templates` | None | Where collections defined in code serve their entries. |
+
+### `enabled`
+
+**Default:** `true`
+
+`false` turns off what the page builder does (its startup work, hooks, routes and admin
+screens) while still applying its collections and their tables, so your pages' data stays
+where it is.
+
+### `limits`
+
+**Default:** the engine's limits: 12 levels deep, 5,000 blocks and 2 MiB per page.
+
+How large one page may be: `maxDepth` (how many levels blocks may nest), `maxNodes` (how
+many blocks) and `maxBytes` (how large the stored page). The editor refuses to save a page
+past them, the published route draws within them, and the class usage count reads pages
+within them. Pass all three. Your page routes read this option from the page builder.
+
+### `maxQueries`
+
+**Default:** `500`
+
+How many reads (a list's entries, an image, a link to an entry, a related entry) one
+render of a page may make. Past it, the blocks that need more show empty. The editor's
+"Content this page loads" meter counts against it, and a page route with no `maxQueries`
+of its own uses it. A whole number from 0 to 100,000, or `Infinity` for no limit.
+Experimental.
+
+### `formSendsPerMinute`
+
+**Default:** `10`
+
+How many forms one visitor address may send a minute through the page builder's form
+receiver. Past it, a send is turned away and the visitor is asked to try again. A whole
+number from 1 to 10,000. Experimental.
+
+### `namedQueries`
+
+**Default:** none
+
+Your site's named queries, made with `defineNamedQuery` from
+`@nextlyhq/plugin-sdk/blocks`: custom sources a collection list can show. See
+[Named queries](/docs/page-builder/named-queries). Experimental.
+
+### `starterPages`
+
+**Default:** none
+
+Your site's starter pages, made with `defineStarterPage` from
+`@nextlyhq/plugin-sdk/blocks`, offered on an empty page. A starter page that names a block
+the site doesn't have stops the start with a message naming it. See
+[Starter pages](/docs/page-builder/starter-pages). Experimental.
+
+### `builtInStarterPages`
+
+**Default:** `false`
+
+`true` also offers the page builder's own five starter pages, such as Landing, About and
+Pricing, before yours. Experimental.
+
+### `componentReadiness`
+
+**Default:** the page builder's own Components collection.
+
+Where your component definitions live: what publishing a page checks when it warns that
+some components are not live, and what the editor reads to draw them. Set `collection` and
+`field` when your page route reads components from a collection of your own
+(`componentCollection` on the route), and `renderedCollections` to name the collections a
+route serves. `false` turns the warning off, for a route that reads components through
+`resolveComponents` rather than from a collection.
+
+### `checklist`
+
+**Default:** `true`
+
+Whether the editor shows its getting-started checklist. Set it to `false` if your site
+teaches its authors the editor some other way.
+
+### `remotePatterns`
+
+**Default:** none, so media may load from any `http` or `https` host.
+
+The remote hosts pages may load images, video and embeds from, in the same shape as
+`images.remotePatterns` in `next.config`: `protocol`, `hostname`, and optionally `port`,
+`pathname` and `search`. The editor's canvas and your page routes both enforce it, and the
+routes read it from the page builder. An empty list `[]` allows no remote host at all,
+which is different from leaving the option out. Each entry is an object: a `URL` entry,
+which `next.config` also accepts, is not. Author-written custom CSS never loads from a
+remote host, whatever this says.
+
+### `siteStyle`
+
+**Default:** none: the built-in look, and the built-in Tablet (1024px) and Mobile (640px)
+screen sizes.
+
+Your site's design in code: `tokens` (colors, sizes, the CSS variable prefix, the fluid
+text range, dark mode), `fonts`, `classes` (shared styles and text styles) and
+`breakpoints` (screen sizes). The admin's changes layer over it, and `breakpoints`,
+`tokens.prefix`, `tokens.fluidRange` and `tokens.darkMode` can be locked by writing
+`{ value, locked: true }`. `loadSiteStyle()` reads it from the page builder, so your page
+routes start from it too. It is sent to the editor in the browser, so put nothing secret
+in it. See [Settings shared by code and the admin](/docs/page-builder/code-and-admin-settings).
+
+### `pagePreviewPath`
+
+**Default:** none, so pages have no shareable preview links.
+
+Where your app serves its pages, with `{field}` placeholders: `"/{slug}"` for pages at the
+site root, `"/blocks/{slug}"` for pages under a prefix. Setting it turns on shareable
+preview links. There is no default because the page builder can't know where your page
+route is mounted.
+
+### `canvasPath`
+
+**Default:** none, so the canvas draws on a blank page of its own.
+
+The path of a route in your app whose page is `PageBuilderCanvas` from
+`@nextlyhq/plugin-page-builder/canvas`, inside your site's layout. Setting it draws the
+editor's canvas inside your layout, with your global styles, fonts, header and footer. A
+path on your own site, such as `"/page-builder-canvas"`; write `{locale}` where the
+language goes if your pages sit under their language.
+
+### `siteHeaderFooter`
+
+**Default:** `"page-builder"`
+
+Who draws the site's header and footer. `"page-builder"`: the header and footer people
+build in the page builder, drawn around each page by a page route given
+`layouts: pageBuilderLayouts()`. `"code"`: your own layout draws them, and the admin doesn't
+offer its header and footer pickers. See [Header & footer](/docs/page-builder/layouts).
+
+### `siteHomePage`
+
+**Default:** `"pages"`
+
+Who decides what the site serves at `/`. `"pages"`: people choose one of the site's pages
+as its home page, served by your content route. `"code"`: a route of your own serves `/`,
+and the admin doesn't offer the home page choice. See
+[Home page](/docs/page-builder/home-page). Experimental.
+
+### `pagePreviewBreakpoints`
+
+**Default:** the site's own screen sizes, read when each preview link is made.
+
+The screen sizes the page preview offers: a list, a function that returns one, or `false`
+to offer none (the preview then offers Responsive and a custom width). Only used with
+`pagePreviewPath`.
+
+### `fonts`
+
+**Default:** the catalogue is on, read from `https://api.fontsource.org` and downloaded
+from `https://cdn.jsdelivr.net`, at most 24 files, 2 MiB a file and 10 MiB for one font.
+
+Catalogue fonts in Settings › Fonts. Adding one makes your server download its files into
+your media, so published pages load fonts from your site only. `catalogue: false` turns
+the catalogue off (uploading a font file still works), `catalogue: { api, files }` names
+other hosts, and `limits` lowers the caps on one add.
+
+### `siteCode`
+
+**Default:** none, so site code is not checked against a policy.
+
+Your site's Content Security Policy, for checking the code people add to every published
+page in Settings: `csp` (the header value, or a function that returns it),
+`reportOnly` (whether the policy only reports) and `siteNonce` (whether your site passes
+its nonce to `<SiteCode>`). See [Site code](/docs/page-builder/site-code). Experimental.
+
+### `templates`
+
+**Default:** none
+
+`addresses`: where each collection defined in code serves its entries, drawn with the
+collection's published template. `{ posts: "/blog" }` serves the post `hello` at
+`/blog/hello` from your content route. An address must start with `/`, may not be `/`
+itself or under a path Nextly keeps (`/admin`, `/api`), and two collections may not share
+one; any other value stops the start. Experimental.

@@ -347,7 +347,7 @@ function sourceRowFor(
  * text. A row with no such id, or whose id an earlier row already holds, has none: storage keeps
  * its text shared, so nothing is copied into it.
  */
-function rowKeys(rows: readonly unknown[]): (string | undefined)[] {
+export function rowKeys(rows: readonly unknown[]): (string | undefined)[] {
   const taken = new Set<string>();
   return rows.map(row => {
     const id = isRecord(row) ? row.id : undefined;

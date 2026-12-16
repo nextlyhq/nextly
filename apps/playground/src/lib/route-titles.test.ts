@@ -64,7 +64,10 @@ const context = { collection: "pages", slug: "pricing" } as RenderContext;
 const LOAD_TIMEOUT = 60_000;
 
 /** The three routes' metadata, loaded as a site with or without the SEO plugin. */
-async function routes(seoPlugin: boolean) {
+async function routes(
+  seoPlugin: boolean,
+  stated: { documentTitle?: string } = {}
+) {
   vi.resetModules();
   vi.stubEnv("NEXTLY_PLAYGROUND_PLUGINS", seoPlugin ? "seo" : "");
   const [{ pagesRoute }, { blockPagesRoute }, { singleMetadata }] =
@@ -73,7 +76,7 @@ async function routes(seoPlugin: boolean) {
       import("./block-pages-route"),
       import("./site-content"),
     ]);
-  const derived = { ...derivedOf(content), title: OFFERED };
+  const derived = { ...derivedOf(content), title: OFFERED, ...stated };
   return {
     pages: await pagesRoute.metadata?.(entry, context, derived),
     blockPages: await blockPagesRoute.metadata?.(entry, context, derived),
@@ -98,6 +101,20 @@ describe("the browser tab's title", () => {
       expect(pages?.title).toBe(PAGE_TITLE);
       expect(blockPages?.title).toBe(PAGE_TITLE);
       expect(single.title).toBe(PAGE_TITLE);
+    },
+    LOAD_TIMEOUT
+  );
+
+  it(
+    "is the title the document's own SEO states, where it states one",
+    async () => {
+      // A collection template's "<entry title> | Blog": set by an author on
+      // the document, so it is kept where a heading is not.
+      const stated = { documentTitle: "Pricing | Plans" };
+      const { pages, blockPages, single } = await routes(false, stated);
+      expect(pages?.title).toBe(stated.documentTitle);
+      expect(blockPages?.title).toBe(stated.documentTitle);
+      expect(single.title).toBe(stated.documentTitle);
     },
     LOAD_TIMEOUT
   );

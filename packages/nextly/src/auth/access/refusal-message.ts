@@ -47,6 +47,8 @@ const SYSTEM_NAMES: Readonly<Record<SystemResource, string>> = {
   webhooks: "webhooks",
   "content-releases": "content releases",
   "background-jobs": "background jobs",
+  "activity-log": "the activity log",
+  "ai-access": "AI access",
 };
 
 const NOTHING_NAMED = "You can't do that.";

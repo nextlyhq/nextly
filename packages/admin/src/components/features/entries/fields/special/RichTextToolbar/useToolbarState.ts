@@ -11,6 +11,11 @@
  */
 
 import { $createCodeNode, $isCodeNode } from "@lexical/code-core";
+// From `@lexical/extension`, where the rule's node and command now live; the
+// `@lexical/react/LexicalHorizontalRuleNode` module only re-exports it beside
+// the React node Lexical deprecated.
+import { INSERT_HORIZONTAL_RULE_COMMAND } from "@lexical/extension";
+import { HistoryExtension } from "@lexical/history";
 import { $isLinkNode } from "@lexical/link";
 import {
   INSERT_CHECK_LIST_COMMAND,
@@ -20,7 +25,7 @@ import {
   $isListNode,
   ListNode,
 } from "@lexical/list";
-import { INSERT_HORIZONTAL_RULE_COMMAND } from "@lexical/react/LexicalHorizontalRuleNode";
+import { useExtensionSignalValue } from "@lexical/react/useExtensionSignalValue";
 import {
   $createHeadingNode,
   $createQuoteNode,
@@ -32,11 +37,7 @@ import {
   $patchStyleText,
   $setBlocksType,
 } from "@lexical/selection";
-import {
-  $findMatchingParent,
-  $getNearestNodeOfType,
-  mergeRegister,
-} from "@lexical/utils";
+import { $findMatchingParent, $getNearestNodeOfType } from "@lexical/utils";
 import {
   $createParagraphNode,
   $getSelection,
@@ -44,9 +45,6 @@ import {
   $isElementNode,
   FORMAT_TEXT_COMMAND,
   FORMAT_ELEMENT_COMMAND,
-  CAN_UNDO_COMMAND,
-  CAN_REDO_COMMAND,
-  COMMAND_PRIORITY_CRITICAL,
   type LexicalEditor,
   type TextFormatType,
   type ElementFormatType,
@@ -54,6 +52,7 @@ import {
 import type { RefObject } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { offersRichTextFeature } from "../rich-text-features";
 import { OPEN_BUTTON_GROUP_DIALOG_COMMAND } from "../RichTextButtonGroupPlugin";
 import { OPEN_BUTTON_LINK_DIALOG_COMMAND } from "../RichTextButtonLinkPlugin";
 import { INSERT_COLLAPSIBLE_COMMAND } from "../RichTextCollapsiblePlugin";
@@ -146,16 +145,20 @@ export function useToolbarState(
   const fontColorRef = useRef<HTMLInputElement>(null);
   const bgColorRef = useRef<HTMLInputElement>(null);
 
-  // History state
-  const [canUndo, setCanUndo] = useState(false);
-  const [canRedo, setCanRedo] = useState(false);
+  // History state, read from the editor's `HistoryExtension` rather than
+  // collected from `CAN_UNDO_COMMAND` / `CAN_REDO_COMMAND`, which Lexical
+  // deprecated for these signals: a command only reports a change, so a
+  // toolbar mounted after the stack changed showed the wrong answer until the
+  // next one, while a signal always holds the current value. The editor must
+  // be built with `HistoryExtension` (the field editor's root extension
+  // declares it); outside such an editor this throws rather than guessing.
+  const canUndo = useExtensionSignalValue(HistoryExtension, "canUndo");
+  const canRedo = useExtensionSignalValue(HistoryExtension, "canRedo");
 
-  // Check if a feature is enabled
+  // Check if a feature is enabled, by the reading the editor's own plugins
+  // share, so the two never disagree about whether a field offers links.
   const hasFeature = useCallback(
-    (feature: string): boolean => {
-      if (features.length === 0) return true;
-      return features.includes(feature);
-    },
+    (feature: string): boolean => offersRichTextFeature(features, feature),
     [features]
   );
 
@@ -243,31 +246,14 @@ export function useToolbarState(
     }
   }, [editor]);
 
-  // Register update listener
+  // Register update listener. Undo and redo availability come from the
+  // history signals above, so this only follows the selection.
   useEffect(() => {
-    return mergeRegister(
-      editor.registerUpdateListener(({ editorState }) => {
-        editorState.read(() => {
-          updateToolbar();
-        });
-      }),
-      editor.registerCommand(
-        CAN_UNDO_COMMAND,
-        payload => {
-          setCanUndo(payload);
-          return false;
-        },
-        COMMAND_PRIORITY_CRITICAL
-      ),
-      editor.registerCommand(
-        CAN_REDO_COMMAND,
-        payload => {
-          setCanRedo(payload);
-          return false;
-        },
-        COMMAND_PRIORITY_CRITICAL
-      )
-    );
+    return editor.registerUpdateListener(({ editorState }) => {
+      editorState.read(() => {
+        updateToolbar();
+      });
+    });
   }, [editor, updateToolbar]);
 
   // ============================================================

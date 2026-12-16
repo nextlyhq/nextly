@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -28,6 +27,7 @@
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
 ---
+
 An Image's "Load right away" is in Advanced › HTML, beside its link relationship, with
 the hint "For images near the top of the page". An Image gains Style › Text and
 colour, which style its caption; a size set there is the caption's own, not scaled by

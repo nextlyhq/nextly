@@ -30,3 +30,15 @@ export interface CollectionNaming {
 export function collectionSingularLabel(collection: CollectionNaming): string {
   return collection.labels?.singular || collection.label || collection.name;
 }
+
+/**
+ * A singular label inside a sentence: lowered where it is an ordinary word
+ * ("Page" → "page"), kept where it reads as a name or an acronym ("FAQ",
+ * "iPhone guide"), so "New page" and "This page is …" read as prose.
+ */
+export function labelInSentence(label: string): string {
+  // An ordinary word: one capital letter, then anything but another capital.
+  return /^\p{Lu}(?!\p{Lu})/u.test(label)
+    ? label.charAt(0).toLowerCase() + label.slice(1)
+    : label;
+}

@@ -39,8 +39,9 @@ export default defineCollection({
     date({ name: "publishedAt" }),
   ],
   // Built-in Draft/Published lifecycle (replaces the user-defined
-  // `select({ name: "status" })` pattern). See the dedicated guide:
-  // /docs/guides/draft-published-status.
+  // `select({ name: "status" })` pattern). A draft may be saved with a
+  // required field still empty; publishing refuses it. See the dedicated
+  // guide: /docs/guides/draft-published-status.
   status: true,
   timestamps: true,
   admin: {
@@ -150,6 +151,64 @@ export const Categories = defineCollection({
 
 > **Don't mix conventions.** If you declare a field named `name` for the user-facing label and don't declare `title`, the auto-injected `title` column still exists alongside `name` - you'll have a redundant database column you have to populate via API on every create. Pick `title` (matches the auto-inject and is what most callers expect) or be intentional about why you're using `name`.
 
+## Entry addresses
+
+An entry's `slug` is its address on your site. When an entry is created without one, Nextly makes it from the title, keeping the title's own letters in any script:
+
+| Title | Address |
+|---|---|
+| `Why <h1> matters` | `why-h1-matters` |
+| `Café & menu` | `café-menu` |
+| `ہمارے بارے میں` | `ہمارے-بارے-میں` |
+| `关于我们` | `关于我们` |
+| `🚀🎉` | the collection's fallback (below) |
+
+The rule, the same in the admin's form, the Page Builder, the auto-slug hook and the server:
+
+- The title is put in Unicode's composed form (NFC) and lowercased where its script has case, so an accent typed as a separate mark gives the same address as one typed as a single character.
+- Letters, numbers and combining marks of every script are kept; characters nobody can see (direction marks, fillers, variation selectors) are dropped. A zero-width joiner or non-joiner is kept only where Unicode's identifier rules give it a meaning, such as a non-joiner in Persian or Urdu; anything else becomes one hyphen between words.
+- An address is at most 200 characters (as people see them) and 512 bytes per part, cut at a whole character, with any `-2` suffix inside that limit.
+- An address someone types keeps `_` and `-`, makes a run of spaces one hyphen, and drops other punctuation.
+- A taken address gets a number: `about`, `about-2`, `about-3`.
+
+Links, canonical tags, the sitemap and redirects all write an address the same way: each part percent-encoded as UTF-8, `/%DB%81%D9%85%D8%A7%D8%B1%DB%92-%D8%A8%D8%A7%D8%B1%DB%92-%D9%85%DB%8C%DA%BA`, which a browser's address bar shows as `/ہمارے-بارے-میں`.
+
+### Saved addresses never change by themselves
+
+Only new addresses follow the rule. A saved address changes only when someone edits it: renaming the title leaves the address alone (the admin's form stops following the title once the entry is first saved), a save of something else keeps it exactly as stored, and upgrading Nextly rewrites none. The pre-built `auto-slug` hook makes a slug only where an entry has none (on create, or when an update clears it); with `overwriteExisting: true`, the one exception you can opt into, it remakes the slug on every save, so leave it off for an address people link to.
+
+### How addresses are compared
+
+Two addresses are the same only when they are identical. `café` and `cafe`, `about` and `About`, or `tail` and `tail ` (with a trailing space) are two addresses on PostgreSQL, SQLite and MySQL alike, so a `slug` declared `unique` holds both, each opening its own entry. On MySQL the `slug` column compares character for character, trailing spaces included, by the server's exact collation: `utf8mb4_0900_bin` on MySQL 8.0.17 and later (Aurora MySQL 3, PlanetScale and Vitess on 8.0, and TiDB 7.4 and later too), and `utf8mb4_nopad_bin` on MariaDB. Nextly asks the server which it has when it connects. New tables are created that way. On an existing database the column's collation changes, its values untouched, either at the next schema apply (a development start or `nextly db:sync`) or, where you deploy with migration files, through the next `nextly migrate:create`, which writes the change into a migration that `nextly migrate` then applies. A column an earlier release moved to `utf8mb4_bin` moves on once more the same way. A migration file names the collation of the server `nextly migrate:create` reached, and MySQL's `utf8mb4_0900_bin` where it reached none. Before it runs anything, `nextly migrate` checks each pending file against the server it connects to. A file naming an exact collation that isn't that server's own (MySQL's name on MariaDB, or on MySQL 8.0.0 to 8.0.16) is refused, naming the one to use, and nothing is changed. Replace the name in the file and run it again. Where the server's own is `utf8mb4_bin` (MySQL 8.0.0 to 8.0.16, TiDB before 7.4), two stored addresses that differ only by trailing spaces make the server refuse the statement with `Duplicate entry`; edit one address first.
+
+A server whose only exact collation is `utf8mb4_bin` (MySQL 8.0.0 to 8.0.16, TiDB before 7.4) ignores trailing spaces when it compares, so there `tail` and `tail ` would be one address. Before changing the column, the schema apply looks for stored addresses that would collide that way. If it finds any, it changes nothing and names the table and the addresses: edit one address of each pair (Nextly never cuts or rewrites one for you), then apply again. Upgrading the server to MySQL 8.0.17 or later avoids it altogether.
+
+A translated `slug` (one declared `localized`) lives in the collection's translations table. On MySQL a translations table created from this release on compares it exactly too; one created earlier keeps its collation for now.
+
+A request for an address that no entry holds as written is looked up once more as the rule spells it, so `/About` reaches an entry at `/about`, and an address typed with a separate accent mark reaches the composed one.
+
+### `db.slugLetters` and `db.slugFallback`
+
+| | |
+|---|---|
+| **Type** | `"any" \| "latin"`, and `string` |
+| **Default** | `"any"`, and none |
+
+```ts
+defineCollection({
+  slug: "products",
+  fields: [text({ name: "title" })],
+  db: {
+    // Keep only a to z and 0 to 9 in new addresses, accents dropped.
+    slugLetters: "latin",
+    // The address an entry with nothing to make one from gets: product, product-2, ...
+    slugFallback: "product",
+  },
+});
+```
+
+`slugLetters: "latin"` keeps the rule addresses had before: `Café & menu` becomes `cafe-menu`, and a title with no Latin letter gets the fallback. `slugFallback` must itself be an address by the collection's rule (`"page"`, `"post"`, `"صفحہ"`); without it, an entry with nothing to make an address from gets a unique `entry-<time>-<random>` address. A draft saved with no title at all gets none until its first title makes one (see [A draft's address waits for its title](/docs/guides/draft-published-status#a-drafts-address-waits-for-its-title)). The Page Builder's pages use `page`. Both options change only new addresses.
+
 ## Collection options
 
 Only `slug` and `fields` are required.
@@ -167,8 +226,7 @@ Unique identifier used as the database table name (with a `dc_` prefix, unless `
 
 A collection's, Single's or field group's slug is its address, and one rule judges a new address
 the same way wherever it is set: in `nextly.config.ts`, in the Visual Schema Builder, through the
-REST schema endpoints, through `nextly.fieldGroups.create()`, and by `nextly migrate:check` and
-`nextly migrate:create`. An address:
+REST schema endpoints, and by `nextly migrate:check` and `nextly migrate:create`. An address:
 
 - starts with a lowercase letter and holds only lowercase letters, numbers, hyphens and
   underscores (`team-updates` and `team_updates` are both valid);
@@ -375,19 +433,34 @@ Configure how the collection appears in the admin panel via the `admin` property
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `group` | `string` | None | Sidebar group name; collections sharing a group appear together. |
+| `group` | `string` | None | The Content menu group: the heading the collection is listed under in the admin's Content panel, written as shown (`group: "Blog"`). Collections naming the same group are listed together. See [Content menu groups](#content-menu-groups). |
 | `icon` | `string` | None | Lucide icon name (e.g. `"FileText"`, `"Users"`). |
 | `hidden` | `boolean` | `false` | Hide from sidebar navigation (still reachable via direct URL and API). |
 | `order` | `number` | `100` | Sort order within sidebar group (lower = higher). |
-| `sidebarGroup` | `string` | None | Custom sidebar group slug; moves the entry from its default section to a custom group. |
+| `sidebarGroup` | `string` | None | **Deprecated:** use `group`. A custom group's slug, still read as the Content menu group when `group` is not set. |
 | `isPlugin` | `boolean` | `false` | Render under the "Plugins" sidebar section instead of "Collections". |
 | `useAsTitle` | `string` | Document ID | Field name used as the entry title in lists and breadcrumbs. |
 | `opensIn` | `string` | By its main field | Experimental. Where the admin opens this collection's entries: `"form"`, or the path of a document view the collection has. See [Where an entry opens](/docs/plugins/admin-ui#where-an-entry-opens). |
+| `mainField` | `string` | Its only such field | Experimental. The field its entries open on where it has several fields a document view opens first for, such as two Page Builder fields. Startup is refused when there are several and none is named. See [Where an entry opens](/docs/plugins/admin-ui#where-an-entry-opens). |
 | `pagination.defaultLimit` | `number` | `10` | Default entries per page. |
 | `pagination.limits` | `number[]` | `[10, 25, 50, 100]` | Available page-size options. |
 | `description` | `string` | None | Help text below the collection title. |
 | `preview` | `CollectionPreviewConfig` | None | Adds a "Preview" button to the entry form. See below. |
 | `components` | `CollectionAdminComponents` | None | Override default views and inject custom React components. See below. |
+
+### Content menu groups
+
+`admin.group` is the one setting that places a collection in the Content panel. Write the group's name as people should see it:
+
+```typescript
+admin: {
+  group: "Blog",
+},
+```
+
+Collections that name the same group are listed together under it, inside Collections. Names are matched with case ignored, so `"blog"` and `"Blog"` are one group, shown by the first spelling with a capital letter. A collection with no group is listed under Collections directly. A plugin's collection uses `group` for the headings inside the plugin's own panel. A Single takes the same setting; the panel still lists Singles together under Singles.
+
+`admin.sidebarGroup` is deprecated. It still works: when `group` is not set, the slug is read as the group and shown by the name your site's custom groups give it. A development start notes, once, each collection and Single in your code that still sets it. Where both are set and name different groups, `group` wins, and the start names the item. Replace `sidebarGroup: "blog"` with `group: "Blog"` (the name you want shown) to clear the note.
 
 ### Preview URLs
 
@@ -543,6 +616,53 @@ runs before the transaction commits. An
 effect made there still happens if the transaction then rolls back, so make it
 once `withTransaction` has resolved. The delete's `collection.<slug>.deleted`
 event waits for the transaction to commit, and is never sent if it rolls back.
+
+### An update's dry run and outside effects
+
+An update can be made as a dry run: the update is made in full, and then
+rolled back. A plugin asks for one with `dryRun` on
+[`collections.updateEntry`](/docs/plugins/services#trying-an-update-first).
+Its answer is the entry the update would store, as the real update stores it:
+a publish puts the pending working draft's values in it, and a save in a
+language answers in that language. Nothing is stored.
+
+What runs before the update commits runs in a dry run too:
+`beforeOperation`, `beforeValidate`, `beforeChange` and the plugins'
+in-transaction handlers. Everything that follows a commit is skipped: the
+collection's `afterChange` and the fields' own `afterChange` hooks, the
+collection's events, webhooks and cache revalidation. The answer is the entry
+as stored, before any field `afterChange` hook would have run.
+
+Each hook that runs is handed `context[DRY_RUN_CONTEXT]` set to `true`
+(`"nextly.dryRun"`, exported by `nextly` and `@nextlyhq/plugin-sdk`). A
+database write a hook makes through the write's own transaction rolls back
+with it. An effect outside that transaction does not: an email, a webhook call,
+a write to another service, or a write on another database connection. A hook
+that makes one checks the marker and leaves the effect to the update that
+commits:
+
+```typescript
+import { DRY_RUN_CONTEXT, defineCollection, text } from "nextly";
+
+declare function notifyEditors(data: Record<string, unknown>): Promise<void>;
+
+export const Posts = defineCollection({
+  slug: "posts",
+  fields: [text({ name: "title" })],
+  hooks: {
+    beforeChange: [
+      async ({ data, context }) => {
+        if (context?.[DRY_RUN_CONTEXT] !== true) await notifyEditors(data);
+        return data;
+      },
+    ],
+  },
+});
+```
+
+A field's own hooks are not handed the hook context, so a field's
+`beforeValidate` or `beforeChange` cannot tell a dry run from an update. Keep
+them to working out the value they return.
 
 ### Publishing or unpublishing every language
 

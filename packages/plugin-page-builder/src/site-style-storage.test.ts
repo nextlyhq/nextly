@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { pageBuilder } from "./plugin";
 import {
   loadSiteStyle,
+  loadSiteStyleVersioned,
   readStoredSiteStyle,
   siteStyleSingle,
 } from "./site-style-storage";
@@ -74,11 +75,21 @@ describe("the Site Style single's access", () => {
     expect(declaredRules(control)).toEqual(["read"]);
   });
 
-  it("declares no code-defined rule, so a permission decides every operation", () => {
-    // Not "declares no READ rule": a rule under any operation returns ahead of
-    // the permission lookup, so naming one operation would guard one member of
-    // the family and let the next one through.
-    expect(declaredRules(siteStyleSingle())).toEqual([]);
+  it("declares a rule for update alone, so a permission decides every read", () => {
+    // Update asks the role's "Edit the design system" switch on top of its
+    // permission; every read is the permission's alone.
+    expect(declaredRules(siteStyleSingle())).toEqual(["update"]);
+  });
+
+  it("admits an update only for a holder of the design switch", () => {
+    const update = siteStyleSingle().access?.update;
+    if (typeof update !== "function") throw new Error("no update rule");
+    const asked = (permissions: string[]) =>
+      update({ permissions } as unknown as Parameters<typeof update>[0]);
+    expect(asked(["update-site-style"])).toBe(false);
+    expect(
+      asked(["update-site-style", "edit-page-builder-design-system"])
+    ).toBe(true);
   });
 
   it("keeps versions, which is what widens the read action past the document", () => {
@@ -90,6 +101,32 @@ describe("the Site Style single's access", () => {
     // published document, and only the published document is emitted into a
     // public page.
     expect(siteStyleSingle().versions).toBe(true);
+  });
+});
+
+describe("the Site Style single in the admin's lists", () => {
+  /** The Single as the plugin registers it, found by its slug. */
+  function registered() {
+    const single = pageBuilder().contributes?.singles?.find(
+      s => s.slug === "site-style"
+    );
+    if (single === undefined)
+      throw new Error("no site-style single registered");
+    return single;
+  }
+
+  it("is hidden, so the Content menu and table do not offer its raw form", () => {
+    // Its settings are edited in the builder's Design panel and Settings;
+    // the Single's own form shows them as JSON text.
+    expect(registered().admin?.hidden).toBe(true);
+  });
+
+  it("keeps its slug and its permission-only access, so its route and API still answer", () => {
+    // Hidden only takes it out of navigation: the slug the routes and the
+    // permissions are named by is unchanged, and no rule but update's is added.
+    const single = registered();
+    expect(single.slug).toBe("site-style");
+    expect(declaredRules(single)).toEqual(["update"]);
   });
 });
 
@@ -180,13 +217,17 @@ describe("reading the stored Site Style document", () => {
     };
   }
 
-  it("leaves the published render's read to the reader's own access posture", async () => {
-    // `loadSiteStyle` is published: a host handing it a reader that enforces
-    // access must keep that enforcement, so it names the Single and nothing
-    // more.
+  it("reads the published render's style as the server, whatever reader it is handed", async () => {
+    // Every published page compiles these sections into public CSS, so a
+    // signed-out visitor's page is drawn with them: both loaders ask for the
+    // server's trust in so many words, for the Single and nothing more.
     const { asked, nextly } = recordingReader();
     await loadSiteStyle({ nextly });
-    expect(asked).toEqual([{ slug: "site-style" }]);
+    await loadSiteStyleVersioned({ nextly });
+    expect(asked).toEqual([
+      { slug: "site-style", overrideAccess: true },
+      { slug: "site-style", overrideAccess: true },
+    ]);
   });
 
   it("reads past the Single's permission only when the caller says so", async () => {

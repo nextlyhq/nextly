@@ -25,7 +25,6 @@ import type { RBACAccessControlService } from "../../domains/auth/services/rbac-
 import type { RolePermissionService } from "../../domains/auth/services/role-permission-service";
 import type { RoleService } from "../../domains/auth/services/role-service";
 import type { EmailDeliveryActivity } from "../../domains/email/delivery-activity";
-import type { FieldGroupMetadataService } from "../../domains/field-groups/services/field-group-metadata-service";
 import type { CollectionsHandler } from "../../services/collections-handler";
 import type { EmailProviderService } from "../../services/email/email-provider-service";
 import type { EmailService } from "../../services/email/email-service";
@@ -72,7 +71,6 @@ export interface NextlyContext {
   /** @internal */ readonly userService: UserService;
   /** @internal */ readonly mediaService: MediaService;
   /** @internal */ readonly fieldGroupRegistryService: FieldGroupRegistryService;
-  /** @internal */ readonly fieldGroupMetadataService: FieldGroupMetadataService;
   /** @internal */ readonly emailProviderService: EmailProviderService;
   /** @internal */ readonly emailTemplateService: EmailTemplateService;
   /** @internal */ readonly userFieldDefinitionService: UserFieldDefinitionService;

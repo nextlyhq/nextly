@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import {
   colourGroups,
   colourOrder,
+  inUngroupedColours,
   moveColour,
   moveColourToGroup,
   placeColour,
@@ -103,14 +104,49 @@ describe("the colours' groups and order", () => {
     ]);
   });
 
-  it("calls the group of a colour with none before it Colours", () => {
+  it("calls the group of a colour with none before it Colors", () => {
     expect(shape({ tokens: [colour("color.a"), colour("color.b")] })).toEqual([
-      "Colours: color.a color.b",
+      "Colors: color.a color.b",
     ]);
   });
 });
 
 describe("moving a colour", () => {
+  it("moves nothing rather than write an order past what the site can store", () => {
+    const radii = Array.from({ length: 999 }, (_, at) => `radius.r${at}`);
+    const full: SiteTokenSet = {
+      tokens: [
+        ...SET.tokens,
+        ...radii.map(name => ({
+          name,
+          kind: "dimension" as const,
+          values: { light: "4px" },
+        })),
+      ],
+      order: radii,
+    };
+    // The colours' own order plus the radii's would be over a thousand.
+    expect(moveColour(full, "color.border", -1)).toBe(full);
+  });
+
+  it("keeps the order of every other kind that the order holds", () => {
+    const mixed: SiteTokenSet = {
+      ...SET,
+      order: ["space.lg", "radius.md", "space.4"],
+    };
+    const moved = moveColour(mixed, "color.border", -1);
+    expect(shape(moved)).toEqual([
+      "Brand: color.primary color.accent",
+      "Text and surfaces: color.text color.border color.muted",
+    ]);
+    // Their places among themselves are kept; colours are written first.
+    expect(moved.order?.filter(id => !id.startsWith("color."))).toEqual([
+      "space.lg",
+      "radius.md",
+      "space.4",
+    ]);
+  });
+
   it("moves up and down within its group", () => {
     expect(shape(moveColour(SET, "color.border", -1))).toEqual([
       "Brand: color.primary color.accent",
@@ -216,6 +252,106 @@ describe("renaming and removing a group", () => {
   });
 });
 
+describe("filing a colour with no group", () => {
+  /** The set with a colour of no group added at its end, as an add makes it. */
+  const added = (set: SiteTokenSet): SiteTokenSet => ({
+    ...set,
+    tokens: [...set.tokens, colour("color.new")],
+  });
+
+  it("lists it last in the colours no group names, not in the group above it", () => {
+    const leading: SiteTokenSet = {
+      tokens: [colour("color.plain"), colour("color.other"), ...SET.tokens],
+    };
+    const set = added(leading);
+    // The control: left where the add put it, it joins the last group.
+    expect(shape(set).at(-1)).toBe(
+      "Text and surfaces: color.text color.muted color.border color.new"
+    );
+    expect(shape(inUngroupedColours(set, "color.new"))).toEqual([
+      "Colors: color.plain color.other color.new",
+      "Brand: color.primary color.accent",
+      "Text and surfaces: color.text color.muted color.border",
+    ]);
+  });
+
+  it("starts a Colors list, first, where every colour has a group", () => {
+    expect(shape(inUngroupedColours(added(SET), "color.new"))).toEqual([
+      "Colors: color.new",
+      "Brand: color.primary color.accent",
+      "Text and surfaces: color.text color.muted color.border",
+    ]);
+  });
+
+  it("lists it last in Colors after a move has written every colour's group", () => {
+    const leading: SiteTokenSet = {
+      tokens: [colour("color.plain"), colour("color.other"), ...SET.tokens],
+    };
+    // A move lays the set out: every colour, the Colors ones included, then
+    // carries its group by name, so none leads with no group of its own.
+    const moved = moveColourToGroup(leading, "color.muted", "Brand");
+    expect(
+      moved.tokens.find(token => token.name === "color.plain")?.group
+    ).toBe("Colors");
+    const set = added(moved);
+    const after = inUngroupedColours(set, "color.new");
+    expect(shape(after)).toEqual([
+      "Colors: color.plain color.other color.new",
+      "Brand: color.primary color.accent color.muted",
+      "Text and surfaces: color.text color.border",
+    ]);
+    expect(after.tokens).toEqual(set.tokens);
+  });
+
+  it("lists it last in a Colors group that isn't first, leaving the groups' order", () => {
+    const set = added({
+      tokens: [
+        colour("color.primary", "Brand"),
+        colour("color.plain", "Colors"),
+        colour("color.text", "Text and surfaces"),
+      ],
+    });
+    expect(shape(inUngroupedColours(set, "color.new"))).toEqual([
+      "Brand: color.primary",
+      "Colors: color.plain color.new",
+      "Text and surfaces: color.text",
+    ]);
+  });
+
+  it("lists it after a colour a Colors group's own add filed there", () => {
+    // The group's own add wrote "Colors" on its colour, listed at the end.
+    const set = added({
+      tokens: [
+        colour("color.plain"),
+        colour("color.primary", "Brand"),
+        colour("color.filed", "Colors"),
+      ],
+    });
+    expect(shape(set)).toEqual([
+      "Colors: color.plain color.filed color.new",
+      "Brand: color.primary",
+    ]);
+    const after = inUngroupedColours(set, "color.new");
+    expect(after.order).toEqual([
+      "color.plain",
+      "color.primary",
+      "color.filed",
+      "color.new",
+    ]);
+    expect(shape(after)).toEqual([
+      "Colors: color.plain color.filed color.new",
+      "Brand: color.primary",
+    ]);
+  });
+
+  it("writes no group on it or on any other colour, and keeps other kinds' order", () => {
+    const set = { ...added(SET), order: ["space.4"] };
+    const after = inUngroupedColours(set, "color.new");
+    expect(after.tokens).toEqual(set.tokens);
+    expect(after.order).toContain("space.4");
+  });
+});
+
 describe("display only", () => {
   it("writes the same site CSS, byte for byte, before and after every move", () => {
     const before = emitTokenBlocks(SET, ":root").css;
@@ -224,6 +360,7 @@ describe("display only", () => {
       moveColourToGroup(SET, "color.primary", "Text and surfaces"),
       renameColourGroup(SET, "Brand", "Accents"),
       removeColourGroup(SET, "Brand"),
+      inUngroupedColours(SET, "color.muted"),
     ]) {
       expect(emitTokenBlocks(after, ":root").css).toBe(before);
       expect(after.tokens.map(token => token.name)).toEqual(

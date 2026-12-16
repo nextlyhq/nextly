@@ -55,6 +55,7 @@ import { serviceContainerFor } from "../../../services/service-container-for";
 import type { Logger } from "../../../services/shared";
 import type { UserConfig, UserFieldConfig } from "../../../users/config/types";
 
+import { isPasswordSet } from "./password-presence";
 import {
   readTeamPeople,
   type TeamPeopleOptions,
@@ -143,6 +144,15 @@ export interface ListUsersResponse {
  * surface via thrown NextlyError(NOT_FOUND) rather than a null `data`.
  */
 export type GetUserResponse = MinimalUser;
+
+/**
+ * One read of a user: the user, and whether the account has a password (false
+ * unless the read was asked to look).
+ */
+interface UserRead {
+  user: MinimalUser;
+  hasPassword: boolean;
+}
 
 export class UserQueryService extends BaseService {
   private readonly userConfig?: UserConfig;
@@ -732,6 +742,29 @@ export class UserQueryService extends BaseService {
    * @throws NextlyError on database errors (mapped via fromDatabaseError).
    */
   async getUserById(userId: number | string): Promise<GetUserResponse> {
+    return (await this.readUserById(userId, false)).user;
+  }
+
+  /**
+   * The signed-in person's own user, as `getUserById` reads it, and whether
+   * the account has a password. Both come from the same single read of the
+   * user: the hash's column is selected only to answer that, and only the
+   * yes or no leaves this method, never the hash.
+   *
+   * @throws NextlyError(NOT_FOUND) when the user does not exist.
+   */
+  async getOwnUserById(
+    userId: number | string
+  ): Promise<GetUserResponse & { hasPassword: boolean }> {
+    const { user, hasPassword } = await this.readUserById(userId, true);
+    return { ...user, hasPassword };
+  }
+
+  /** `getUserById`'s read, with the password's presence when asked for. */
+  private async readUserById(
+    userId: number | string,
+    readPassword: boolean
+  ): Promise<UserRead> {
     // Validate input using Zod schema. §13.8: per-error messages may name the
     // field but never the value; the bad value goes to logContext.
     const validation = GetUserByIdSchema.safeParse({ userId });
@@ -748,14 +781,14 @@ export class UserQueryService extends BaseService {
 
     const extTable = this.getUserExtTable();
     try {
-      return await this._getUserByIdInternal(userId, extTable);
+      return await this._getUserByIdInternal(userId, extTable, readPassword);
     } catch (err) {
       // If the query failed and user_ext was involved, retry without it.
       // NOTE: We do NOT set userExtDisabled=true here; that would permanently
       // suppress ext queries for transient failures or race conditions at startup.
       if (extTable) {
         try {
-          return await this._getUserByIdInternal(userId, null);
+          return await this._getUserByIdInternal(userId, null, readPassword);
         } catch (retryErr) {
           // Re-throw NextlyError unchanged (e.g. NOT_FOUND from the not-found
           // branch); only wrap raw DB errors via fromDatabaseError. Normalise
@@ -774,8 +807,9 @@ export class UserQueryService extends BaseService {
 
   private async _getUserByIdInternal(
     userId: number | string,
-    userExtTable: DrizzleRuntimeTable | null
-  ): Promise<GetUserResponse> {
+    userExtTable: DrizzleRuntimeTable | null,
+    readPassword: boolean
+  ): Promise<UserRead> {
     const { users } = this.tables;
 
     // Build select columns — custom fields are intentionally excluded here;
@@ -792,6 +826,8 @@ export class UserQueryService extends BaseService {
       createdAt: users.createdAt,
       updatedAt: users.updatedAt,
     };
+    // Only to say whether there is one: the hash is not copied into the user.
+    if (readPassword) selectColumns.passwordHash = users.passwordHash;
 
     // Required by Drizzle ORM — runtime-generated tables need untyped db access.
     // Await of DrizzleChain resolves to Record<string, unknown>[] already.
@@ -848,7 +884,10 @@ export class UserQueryService extends BaseService {
       );
     }
 
-    return userData as MinimalUser;
+    return {
+      user: userData as MinimalUser,
+      hasPassword: isPasswordSet(row.passwordHash),
+    };
   }
 
   /**

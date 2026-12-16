@@ -1,0 +1,348 @@
+/**
+ * Reading a plugin from the package registry before anything is installed:
+ * which address is asked, how each answer is read, and which version would be
+ * installed. The registry is a stand-in fetch; nothing reaches the network.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { FIXTURE_REGISTRY } from "../__tests__/fixtures/plugins/registry";
+
+import {
+  NPM_REGISTRY,
+  newestInRange,
+  pluginRegistry,
+  publisherOf,
+  registryPackageOf,
+  versionToInstall,
+  type RegistryFetch,
+} from "./registry-read";
+
+/** A fetch that answers `status` with `body`, recording each address asked and its headers. */
+function answering(status: number, body: unknown = {}) {
+  const asked: string[] = [];
+  const headers: Record<string, string>[] = [];
+  const fetch: RegistryFetch = async (url, init) => {
+    asked.push(url);
+    headers.push(init.headers);
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    };
+  };
+  return { asked, headers, fetch };
+}
+
+/** Folders with no .npmrc, so a test reads none of this machine's. */
+const NO_NPMRC = {
+  cwd: join(tmpdir(), "nextly-no-npmrc"),
+  home: join(tmpdir(), "nextly-no-npmrc"),
+};
+
+const folders: string[] = [];
+afterEach(() => {
+  for (const dir of folders.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+/** A folder holding `.npmrc` with `text`. */
+function withNpmrc(text: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "nextly-npmrc-"));
+  folders.push(dir);
+  writeFileSync(join(dir, ".npmrc"), text);
+  return dir;
+}
+
+describe("pluginRegistry", () => {
+  it("asks npm's registry for a scoped package by its escaped name, unless the environment names another", async () => {
+    const npm = answering(200, FIXTURE_REGISTRY["@acme/p"]);
+    await pluginRegistry({ env: {}, ...NO_NPMRC, fetch: npm.fetch }).read(
+      "@acme/p"
+    );
+    expect(npm.asked).toEqual([`${NPM_REGISTRY}@acme%2fp`]);
+
+    const own = answering(200, FIXTURE_REGISTRY["@acme/p"]);
+    await pluginRegistry({
+      env: { npm_config_registry: "http://127.0.0.1:4873" },
+      ...NO_NPMRC,
+      fetch: own.fetch,
+    }).read("@acme/p");
+    expect(own.asked).toEqual(["http://127.0.0.1:4873/@acme%2fp"]);
+  });
+
+  it("follows the project's .npmrc: a scope's own registry with its token, and the default for the rest", async () => {
+    const project = withNpmrc(
+      [
+        "@acme:registry=https://npm.acme.example/",
+        "//npm.acme.example/:_authToken=${ACME_TOKEN}",
+        "# a comment",
+      ].join("\n")
+    );
+    const home = withNpmrc("registry=https://mirror.example/\n");
+    const npm = answering(200, FIXTURE_REGISTRY["@acme/p"]);
+    const registry = pluginRegistry({
+      env: { ACME_TOKEN: "s3cret" },
+      cwd: project,
+      home,
+      fetch: npm.fetch,
+    });
+    await registry.read("@acme/p");
+    await registry.read("nextly-plugin-seo");
+    expect(npm.asked).toEqual([
+      "https://npm.acme.example/@acme%2fp",
+      "https://mirror.example/nextly-plugin-seo",
+    ]);
+    // The token goes to its own registry, and to no other.
+    // Compared, never printed: a failure shows true or false, not the value.
+    expect(npm.headers[0]?.authorization === "Bearer s3cret").toBe(true);
+    expect(npm.headers[1]?.authorization === undefined).toBe(true);
+    expect(registry.addressOf("@acme/p")).toBe("https://npm.acme.example/");
+  });
+
+  it.each(["NPM_CONFIG_USERCONFIG", "npm_config_userconfig"])(
+    "reads the person's settings from the file %s names, in place of ~/.npmrc",
+    async name => {
+      const elsewhere = withNpmrc("registry=https://user-config.example/\n");
+      const home = withNpmrc("registry=https://home.example/\n");
+      const registry = pluginRegistry({
+        env: { [name]: join(elsewhere, ".npmrc") },
+        cwd: join(tmpdir(), "nextly-no-npmrc"),
+        home,
+        fetch: answering(404).fetch,
+      });
+      expect(registry.addressOf("x")).toBe("https://user-config.example/");
+    }
+  );
+
+  describe("a registry's Basic credentials", () => {
+    /** Base64 of `text`, as npm stores credentials. */
+    const base64 = (text: string) => Buffer.from(text).toString("base64");
+    // Made up for the test: nothing real is ever written here or printed.
+    const PAIR = base64("fixture-user:fixture-pass");
+
+    /** The authorization header each request carried, for `.npmrc` lines `rc`. */
+    async function sent(rc: string[]): Promise<(string | undefined)[]> {
+      const project = withNpmrc(rc.join("\n"));
+      const npm = answering(404);
+      const registry = pluginRegistry({
+        env: {},
+        cwd: project,
+        home: join(tmpdir(), "nextly-no-npmrc"),
+        fetch: npm.fetch,
+      });
+      await registry.read("@acme/p");
+      await registry.read("nextly-plugin-seo");
+      return npm.headers.map(each => each.authorization);
+    }
+
+    it("sends _auth as Basic to its own registry, and to no other", async () => {
+      const headers = await sent([
+        "@acme:registry=https://npm.acme.example/",
+        `//npm.acme.example/:_auth=${PAIR}`,
+      ]);
+      // Compared, never printed: a failure shows true or false, not the value.
+      expect(headers[0] === `Basic ${PAIR}`).toBe(true);
+      expect(headers[1] === undefined).toBe(true);
+    });
+
+    it("sends username and _password as Basic, the password read from base64", async () => {
+      const headers = await sent([
+        "@acme:registry=https://npm.acme.example/",
+        "//npm.acme.example/:username=fixture-user",
+        `//npm.acme.example/:_password=${base64("fixture-pass")}`,
+      ]);
+      expect(headers[0] === `Basic ${PAIR}`).toBe(true);
+      expect(headers[1] === undefined).toBe(true);
+    });
+  });
+
+  it("matches a credential's path in its own case: a token for /Private/ is not sent to /private/", async () => {
+    const project = withNpmrc(
+      [
+        "@acme:registry=https://REGISTRY.example/Private/",
+        "@other:registry=https://registry.example/private/",
+        "//registry.example/Private/:_authToken=fixture-token",
+      ].join("\n")
+    );
+    const npm = answering(404);
+    const registry = pluginRegistry({
+      env: {},
+      cwd: project,
+      home: join(tmpdir(), "nextly-no-npmrc"),
+      fetch: npm.fetch,
+    });
+    await registry.read("@acme/p");
+    await registry.read("@other/p");
+    // Compared, never printed: a failure shows true or false, not the value.
+    expect(npm.headers[0]?.authorization === "Bearer fixture-token").toBe(true);
+    expect(npm.headers[1]?.authorization === undefined).toBe(true);
+  });
+
+  describe("a package inside a workspace", () => {
+    /** A repository with a pnpm workspace at its root, `rootRc` its .npmrc, and a package in it. */
+    function workspace(rootRc: string, packageRc?: string): string {
+      const root = mkdtempSync(join(tmpdir(), "nextly-workspace-"));
+      folders.push(root);
+      mkdirSync(join(root, ".git"));
+      writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+      writeFileSync(join(root, ".npmrc"), rootRc);
+      const site = join(root, "apps", "site");
+      mkdirSync(site, { recursive: true });
+      writeFileSync(join(site, "package.json"), '{ "name": "site" }\n');
+      if (packageRc !== undefined)
+        writeFileSync(join(site, ".npmrc"), packageRc);
+      return site;
+    }
+
+    it("reads the workspace root's .npmrc: its registry and its scoped token", async () => {
+      const site = workspace(
+        [
+          "registry=https://workspace.example/",
+          "@acme:registry=https://npm.acme.example/",
+          "//npm.acme.example/:_authToken=fixture-token",
+        ].join("\n")
+      );
+      const npm = answering(404);
+      const registry = pluginRegistry({
+        env: {},
+        cwd: site,
+        home: join(tmpdir(), "nextly-no-npmrc"),
+        fetch: npm.fetch,
+      });
+      expect(registry.addressOf("x")).toBe("https://workspace.example/");
+      await registry.read("@acme/p");
+      expect(npm.asked).toEqual(["https://npm.acme.example/@acme%2fp"]);
+      // Compared, never printed: a failure shows true or false, not the value.
+      expect(npm.headers[0]?.authorization === "Bearer fixture-token").toBe(
+        true
+      );
+    });
+
+    it("puts the package's own .npmrc over the workspace root's", () => {
+      const site = workspace(
+        "registry=https://workspace.example/\n",
+        "registry=https://package.example/\n"
+      );
+      const registry = pluginRegistry({
+        env: {},
+        cwd: site,
+        home: join(tmpdir(), "nextly-no-npmrc"),
+        fetch: answering(404).fetch,
+      });
+      expect(registry.addressOf("x")).toBe("https://package.example/");
+    });
+  });
+
+  it("puts the environment over the project's .npmrc, and the project's over the person's", async () => {
+    const project = withNpmrc("registry=https://project.example/\n");
+    const home = withNpmrc("registry=https://home.example/\n");
+    const fetch = answering(404).fetch;
+    expect(
+      pluginRegistry({ env: {}, cwd: project, home, fetch }).addressOf("x")
+    ).toBe("https://project.example/");
+    expect(
+      pluginRegistry({
+        env: { npm_config_registry: "https://env.example" },
+        cwd: project,
+        home,
+        fetch,
+      }).addressOf("x")
+    ).toBe("https://env.example/");
+  });
+
+  it("reads a 404 as no such package, and any other failure as unreachable", async () => {
+    const read = (fetch: RegistryFetch) =>
+      pluginRegistry({ env: {}, ...NO_NPMRC, fetch }).read("@acme/p");
+    expect(await read(answering(404).fetch)).toEqual({ kind: "missing" });
+    expect(await read(answering(503).fetch)).toEqual({
+      kind: "unreachable",
+      reason: "it answered with status 503",
+    });
+    expect(
+      await read(async () => {
+        throw new TypeError("fetch failed");
+      })
+    ).toEqual({ kind: "unreachable", reason: "fetch failed" });
+  });
+
+  it("reads downloads from npm's registry only", async () => {
+    const npm = answering(200, { downloads: 42 });
+    expect(
+      await pluginRegistry({
+        env: {},
+        ...NO_NPMRC,
+        fetch: npm.fetch,
+      }).weeklyDownloads("nextly-plugin-seo")
+    ).toBe(42);
+    const own = answering(200, { downloads: 42 });
+    expect(
+      await pluginRegistry({
+        env: { npm_config_registry: "http://127.0.0.1:4873/" },
+        ...NO_NPMRC,
+        fetch: own.fetch,
+      }).weeklyDownloads("nextly-plugin-seo")
+    ).toBeUndefined();
+    expect(own.asked).toEqual([]);
+  });
+});
+
+describe("versionToInstall", () => {
+  const two = registryPackageOf(FIXTURE_REGISTRY["@acme/two-versions"]);
+
+  it("takes the latest tag when nothing is asked for", () => {
+    expect(versionToInstall(two, undefined, undefined)).toBe("2.0.0");
+  });
+
+  it("takes the version, tag or newest in the range asked for", () => {
+    expect(versionToInstall(two, "1.0.0", undefined)).toBe("1.0.0");
+    expect(versionToInstall(two, "latest", undefined)).toBe("2.0.0");
+    expect(versionToInstall(two, "^1", undefined)).toBe("1.0.0");
+  });
+
+  it("takes the pinned version when nothing is asked for, and nothing when it is not published", () => {
+    expect(versionToInstall(two, undefined, "1.0.0")).toBe("1.0.0");
+    expect(versionToInstall(two, undefined, "3.0.0")).toBeUndefined();
+    expect(versionToInstall(two, "4.0.0", undefined)).toBeUndefined();
+  });
+});
+
+describe("prereleases", () => {
+  const beta = registryPackageOf({
+    name: "@acme/beta",
+    "dist-tags": { latest: "1.0.0", beta: "1.1.0-beta.1" },
+    versions: {
+      "1.0.0": { name: "@acme/beta", version: "1.0.0" },
+      "1.1.0-beta.1": { name: "@acme/beta", version: "1.1.0-beta.1" },
+    },
+  });
+
+  it("are left out of a range that names none, as npm leaves them out", () => {
+    expect(versionToInstall(beta, "^1.0.0", undefined)).toBe("1.0.0");
+    expect(newestInRange(beta, "^1.0.0")).toBe("1.0.0");
+  });
+
+  it("are taken when asked for exactly, by tag, or by a range that names one", () => {
+    expect(versionToInstall(beta, "1.1.0-beta.1", undefined)).toBe(
+      "1.1.0-beta.1"
+    );
+    expect(versionToInstall(beta, "beta", undefined)).toBe("1.1.0-beta.1");
+    expect(versionToInstall(beta, "^1.1.0-beta.0", undefined)).toBe(
+      "1.1.0-beta.1"
+    );
+  });
+});
+
+describe("what else the registry says of a package", () => {
+  it("names the newest version in a range, the publisher and the first publish", () => {
+    const two = registryPackageOf(FIXTURE_REGISTRY["@acme/two-versions"]);
+    expect(newestInRange(two, ">=1.0.0")).toBe("2.0.0");
+    expect(newestInRange(two, ">=5.0.0")).toBeUndefined();
+    const lookAlike = registryPackageOf(FIXTURE_REGISTRY["nextly-plugin-seo"]);
+    expect(publisherOf(lookAlike, "1.0.0")).toBe("someone-else");
+    expect(lookAlike.created).toBe("2026-11-02T08:00:00.000Z");
+  });
+});

@@ -1,11 +1,11 @@
 # Nextly Monorepo: Agent Guide
 
-Nextly is an open-source, Next.js-native content platform: a CMS and a Visual
-Page Builder. Users define
-content schema in TypeScript (code-first) or visually (the Schema Builder), and
-it runs inside their own Next.js app with their own database (Postgres, MySQL,
-or SQLite via Drizzle ORM). This repository is the pnpm + Turborepo monorepo
-for all published packages. Status: alpha, all packages version in lockstep.
+Nextly is an open-source Next.js CMS with a visual page builder. It runs inside
+your Next.js app, keeps content in your own database, and is MIT licensed and
+in alpha. Users define content schema in TypeScript (code-first) or visually
+(the Schema Builder), and the database is Postgres, MySQL, or SQLite via
+Drizzle ORM. This repository is the pnpm + Turborepo monorepo for all
+published packages; all packages version in lockstep.
 
 Codex reads this file, and Claude Code reads `CLAUDE.md`, a copy of it that
 `pnpm instructions:sync` writes beside every `AGENTS.md` and
@@ -69,7 +69,7 @@ Claude Code loads by path, `.claude/rules/integration-tests.md` for
 - `packages/plugin-sdk` - the ONLY stable import surface for plugin authors.
 - `packages/plugin-*` - first-party plugins. `plugin-commerce` is
   private: not on npm yet.
-- `packages/storage-{s3,vercel-blob,uploadthing}` - media storage adapters.
+- `packages/storage-{s3,vercel-blob}` - media storage adapters.
 - `packages/create-nextly-app` - scaffolding CLI. Templates live in
   `/templates` (`base`, `blank`, `blog`, `plugin`).
 - `packages/ui` - shared React components and the design-token theme.
@@ -94,13 +94,13 @@ Before editing a package, read its README.md and check for a nested AGENTS.md.
 
 ## Setup and dev loop
 
-- Requirements: Node `^22.12.0 || >=24.0.0`, pnpm 12.5.1
+- Requirements: Node `^22.22.2 || ^24.15.0 || >=26.0.0`, pnpm 12.29.0
   (`packageManager` is pinned in `package.json`; Corepack enforces the exact
   version). The ranges are disjoint deliberately, mirroring what the test
-  environment supports: the whole 23.x line is excluded, not merely untested,
-  and Node 20 is not supported.
+  environment supports: the 23.x and 25.x lines are excluded, not merely
+  untested, and Node 20 is not supported.
 - Two different facts, deliberately not one: `engines.node` above is the
-  CONTRACT the published packages make, and `.nvmrc` (24.22.1) is the version
+  CONTRACT the published packages make, and `.nvmrc` (24.24.0) is the version
   contributors, CI and the release job actually run. Every workflow reads
   `.nvmrc`, so the toolchain moves by editing that file; narrowing `engines`
   drops a Node line for users and is a separate decision. `package-smoke`
@@ -177,10 +177,10 @@ budget, the overrides and each operating system's caveats: the
   config-conventional only, so it accepts any scope).
   Allowed PR scopes are package-based (`nextly`, `admin`, `admin-css`, `ui`,
   `adapter-postgres`, `adapter-mysql`, `adapter-sqlite`, `adapter-drizzle`,
-  `storage-s3`, `storage-vercel-blob`, `storage-uploadthing`,
+  `storage-s3`, `storage-vercel-blob`,
   `plugin-accounts`, `plugin-commerce`, `plugin-form-builder`, `plugin-mcp`, `plugin-page-builder`,
   `plugin-seo`,
-  `plugin-sdk`,
+  `plugin-sdk`, `mcp`, `plugin-ai`,
   `blocks-engine`, `blocks-react`, `builder`,
   `create-nextly-app`, `eslint-config`, `eslint-plugin`, `module-specifiers`,
   `prettier-config`, `tsconfig`,

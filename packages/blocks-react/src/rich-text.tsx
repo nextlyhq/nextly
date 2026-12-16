@@ -1,5 +1,6 @@
 import {
   codeTokenClass,
+  isFollowedLink,
   isRichTextNode,
   isRichTextValue,
   type RichTextNode,
@@ -425,7 +426,12 @@ function LinkView({
   // wrapper the parser was going to take apart anyway — and taking it apart is
   // not a tidy failure: it leaves a second, empty anchor in the middle of the
   // row, which is focusable and announced with no name.
-  if (href === undefined || holdsInteractive(node.children))
+  // An address the author unlinked in the editor is its words alone too.
+  if (
+    href === undefined ||
+    !isFollowedLink(node) ||
+    holdsInteractive(node.children)
+  )
     return <>{children(draw.parts(node).inside, draw)}</>;
 
   // Only `_blank` is honoured. It is the one target the editor writes, and it
@@ -576,7 +582,21 @@ function RichTextNodeView({
     // {@link PhrasingOnly} instead of by this table.
     const Element =
       declared === "p" && holdsBlockContent(node.children) ? "div" : declared;
-    return <Element>{children(draw.parts(node).inside, draw)}</Element>;
+    // An item that only holds a nested list is where the editor keeps that
+    // list, not an item of its own: its marker would sit beside the nested
+    // list's first one. The editor draws it with none, and so does the page.
+    const holdsOnlyAList =
+      node.type === "listitem" &&
+      kidsOf(node).length > 0 &&
+      // Guarded as every child is: stored JSON can hold a null here.
+      kidsOf(node).every(kid => isRichTextNode(kid) && kid.type === "list");
+    return (
+      <Element
+        {...(holdsOnlyAList ? { style: { listStyleType: "none" } } : {})}
+      >
+        {children(draw.parts(node).inside, draw)}
+      </Element>
+    );
   }
 
   if (Object.hasOwn(NODE_VIEWS, node.type)) {

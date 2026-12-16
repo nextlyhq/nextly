@@ -52,6 +52,11 @@ import {
   FirstQuestionWatch,
   landingPush,
 } from "../../domains/schema/builder-save/landing-push";
+import {
+  type PushAnswers,
+  refusePerLanguageDeletes,
+  settleKeptPerLanguage,
+} from "../../domains/schema/builder-save/per-language-answers";
 import { pushCarriesValues } from "../../domains/schema/builder-save/push-carries-values";
 import {
   renamedFieldsOf,
@@ -82,6 +87,7 @@ import {
 } from "../../schemas/dynamic-field-groups/types";
 import type { FieldGroupRegistryService } from "../../services/field-groups/field-group-registry-service";
 import { assertAddressAllowed } from "../../shared/address-rule";
+import { appDatabaseUrl } from "../../shared/lib/database-url";
 import type { Logger } from "../../shared/types";
 import {
   registryInFileTransaction,
@@ -104,6 +110,11 @@ import {
   reconcileBuilderCompanion,
   type BuilderCompanionReconcile,
 } from "../helpers/builder-schema-push";
+import {
+  confirmedDeletionsAnswer,
+  readConfirmedDeletions,
+  withCountedDrops,
+} from "../helpers/confirmed-deletions";
 import { refuseChangeDefinedInCode } from "../helpers/defined-in-code";
 import { buildFullDesiredSchema } from "../helpers/desired-schema";
 import {
@@ -321,11 +332,7 @@ export const COMPONENTS_METHODS: Record<
       // The site's own field groups or the plugins', as conditions on the
       // same query. Field groups carry no per-reader allowlist, so the
       // plugins' list is the plugins' slugs.
-      const slugLists = await slugListsForOwner(
-        owner,
-        "fieldGroups",
-        undefined
-      );
+      const slugLists = slugListsForOwner(owner, "fieldGroups", undefined);
       const result = await svc.registry.listComponents({
         source: p.source as "code" | "ui" | undefined,
         // 🔴 Filtered by the DATABASE, not by the caller narrowing a page it was already sent.
@@ -396,12 +403,11 @@ export const COMPONENTS_METHODS: Record<
       // The table is named by the service, under the naming the site's storage is on, so the
       // created table and the registry row agree.
 
-      // The table-name conflict is refused inside the service, alongside the DDL it guards, so all
-      // three create transports get it rather than this one alone.
+      // The table-name conflict is refused inside the service, alongside the DDL it guards, so the
+      // REST route gets it as well as this one.
 
-      // One service owns the table change and the registry write. This handler used to hold the
-      // DDL itself, which is why the other two create transports could not perform the schema
-      // half and shipped a registry row describing a table that was never made.
+      // One service owns the table change and the registry write, so the REST route's create
+      // performs both halves too.
       const metadata = getFieldGroupMetadataServiceFromDI();
       if (!metadata) {
         throw NextlyError.internal({
@@ -544,6 +550,8 @@ export const COMPONENTS_METHODS: Record<
           perLanguage: storesPerLanguage(component),
           fileRetypes: false,
         },
+        // Named as its save names it, for the refusals of a container's rules the answer repeats.
+        entity: { kind: "fieldGroup", slug },
       });
     },
   },
@@ -706,6 +714,9 @@ export const COMPONENTS_METHODS: Record<
 
       if (!confirmed) throw new Error("Schema changes must be confirmed");
       if (!fields) throw new Error("fields is required in request body");
+      // The counts of removed fields' values the review showed and the person confirmed, compared
+      // by the save just before it deletes them; refused here where malformed.
+      const confirmedDeletions = readConfirmedDeletions(body);
       // Same rules as the ui-schema.json mirror (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
@@ -800,9 +811,13 @@ export const COMPONENTS_METHODS: Record<
           assertSchemaVersionMatch(schemaVersion, currentVersion, slug);
           const tableName = component.tableName;
 
-          const legacyBundle = resolutions
-            ? { tableName, byFieldName: resolutions }
-            : undefined;
+          // A removed field whose count the person confirmed is its drop confirmed, as on a
+          // collection's save, unless the field answers itself.
+          const legacyBundle = withCountedDrops(
+            tableName,
+            resolutions ? { tableName, byFieldName: resolutions } : undefined,
+            confirmedDeletions
+          );
 
           const adapter = getAdapterFromDI();
           if (!adapter) throw new Error("Database adapter not initialized");
@@ -928,7 +943,7 @@ export const COMPONENTS_METHODS: Record<
           const db = adapter.getDrizzle();
           const databaseName =
             dialect === "mysql"
-              ? extractDatabaseNameFromUrl(process.env.DATABASE_URL)
+              ? extractDatabaseNameFromUrl(appDatabaseUrl(process.env)?.url)
               : undefined;
 
           // A Required or Unique field leaving translation is pushed without its setting first,
@@ -1068,10 +1083,42 @@ export const COMPONENTS_METHODS: Record<
             "component",
             companion
           );
+          // The push, then the answers for fields kept per language, which the push's questions, asked
+          // of the main table's columns, never reach: settled once the translations table is in
+          // step, as a Single's push settles its own. A field group's push states no row fills.
+          // A delete of too many rows among those answers is refused before the push, so nothing of
+          // the save is applied.
+          const answers: PushAnswers = {
+            tableName,
+            localized: isLocalized,
+            oldFields: component.fields,
+            newFields: fields as unknown as FieldDefinition[],
+            eventResolutions,
+            legacy: legacyBundle,
+            fills: undefined,
+            rowFills: undefined,
+            renameResolutions,
+          };
+          const pushThenSettle = async () => {
+            await refusePerLanguageDeletes(
+              { db: adapter.getDrizzle(), dialect },
+              answers
+            );
+            const pushed = await pushAndReconcileCompanion(
+              push,
+              desired,
+              "component",
+              companion
+            );
+            await settleKeptPerLanguage(
+              { db: adapter.getDrizzle(), dialect, entity: "field group" },
+              answers
+            );
+            return pushed;
+          };
           const { registryWritten } = await writeBuilderSchemaChange(
             builderSave,
-            () =>
-              pushAndReconcileCompanion(push, desired, "component", companion),
+            pushThenSettle,
             {
               kind: "fieldGroup",
               slug,
@@ -1088,6 +1135,7 @@ export const COMPONENTS_METHODS: Record<
                 ...(acknowledgedConversions === undefined
                   ? {}
                   : { acknowledgedConversions }),
+                ...confirmedDeletionsAnswer(confirmedDeletions),
               },
               // What the push moves beside the table, as a collection's save writes it: a renamed
               // nested field group's rows moved to its new name, and any junction tables.

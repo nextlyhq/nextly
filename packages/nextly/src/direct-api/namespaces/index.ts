@@ -59,6 +59,11 @@ export {
   type ContentEventsNamespace,
 } from "./content-events";
 export {
+  createTrashNamespace,
+  type TrashNamespace,
+  type TrashRestoreArgs,
+} from "./trash";
+export {
   createWorkflowsNamespace,
   type WorkflowAssignmentInput,
   type WorkflowCallArgs,
@@ -71,3 +76,5 @@ export {
   type ReleaseCallerArgs,
   type ReleasesNamespace,
 } from "./releases";
+export { createAINamespace, type AINamespace } from "./ai";
+export { createWebhooksNamespace, type WebhooksNamespace } from "./webhooks";

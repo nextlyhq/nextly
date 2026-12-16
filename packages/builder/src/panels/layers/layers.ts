@@ -41,18 +41,27 @@
 
 import {
   allBlocks,
+  asOneLine,
   COLLECTION_LIST_TYPE,
   hiddenOnDevice,
+  instanceExposure,
   isComponentInstance,
+  isPlainRecord,
+  oneParagraphLines,
+  settingBindingKey,
   type AnyBlockDefinition,
   type BlockDocument,
   type BlockNode,
   type BreakpointSet,
+  type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
+import { menuLinksOf, pageOutline } from "@nextlyhq/blocks-react";
 
-import { gatedAsStored } from "../../conditions/condition-gate";
+import { gatedAsDrawn, gatedAsStored } from "../../conditions/condition-gate";
+import { menuLinkCount } from "../../glossary/words";
 import { holdsCustomCss } from "../../inspector/custom-css";
-import { storedComponentId } from "../../placement-props";
+import { graphemesOf } from "../../shared/graphemes";
+import { storedComponentId } from "../../shared/placement-props";
 import { blockLabel, type SavedComponent } from "../add/inserter";
 
 /**
@@ -61,8 +70,15 @@ import { blockLabel, type SavedComponent } from "../add/inserter";
  * A placement is one node of the engine's instance type, so its type says only
  * that it IS a placement; the document holds no title. The library is the one
  * holder of a component's title, and the host that read it hands this in.
+ *
+ * Handed the placement too, a lookup that holds the component's document
+ * names a copy nobody renamed by its own first text as well ("Category chip
+ * · Excavators"), so eight copies of one component do not read alike.
  */
-export type ComponentTitleOf = (componentId: string) => string | undefined;
+export type ComponentTitleOf = (
+  componentId: string,
+  placement?: BlockNode
+) => string | undefined;
 
 /** What a placement reads as when nothing names its component. */
 export const UNNAMED_COMPONENT = "Component";
@@ -74,12 +90,251 @@ export const UNNAMED_COMPONENT = "Component";
  * placement on the page, on every render.
  */
 export function componentTitles(
-  components: readonly Pick<SavedComponent, "id" | "title">[]
+  components: readonly (Pick<SavedComponent, "id" | "title"> &
+    Partial<Pick<SavedComponent, "document">>)[]
 ): ComponentTitleOf {
-  const titles = new Map(
-    components.map(component => [component.id, component.title] as const)
+  const byId = new Map(
+    components.map(component => [component.id, component] as const)
   );
-  return componentId => titles.get(componentId);
+  const copyText: CopyTextOf = (componentId, placement) => {
+    const component = byId.get(componentId);
+    if (component === undefined || component.title.trim() === "") {
+      return undefined;
+    }
+    return firstTextOf(component.document, placement);
+  };
+  const lookup: ComponentTitleOf = (componentId, placement) => {
+    const component = byId.get(componentId);
+    if (component === undefined) return undefined;
+    const text =
+      placement === undefined ? undefined : copyText(componentId, placement);
+    return text === undefined
+      ? component.title
+      : `${component.title.trim()} · ${text}`;
+  };
+  return Object.assign(lookup, { [COPY_TEXT]: copyText });
+}
+
+/** The copy's own text a title lookup appends to a placement's name. */
+type CopyTextOf = (
+  componentId: string,
+  placement: BlockNode
+) => string | undefined;
+
+/**
+ * The key a {@link componentTitles} lookup carries its own copy-text reader
+ * under, so a row knows where the copy's text starts in its name from the
+ * value that was appended, not by searching the name for a joint the title
+ * may also hold.
+ *
+ * On the function itself, and keyed in the global symbol registry, so it is
+ * found whichever copy of this module made the lookup: the package ships
+ * this module in more than one entry, and a host may build the lookup from
+ * one entry and hand it to a Layers panel from another.
+ */
+const COPY_TEXT = Symbol.for("@nextlyhq/builder:component-copy-text");
+
+/** A title lookup that may carry its copy-text reader. */
+type CarriesCopyText = ComponentTitleOf & {
+  readonly [COPY_TEXT]?: CopyTextOf;
+};
+
+/**
+ * The copy's own text at the end of a placement's label, when the label is
+ * its component's title and that text (see {@link componentTitles}).
+ */
+function copyTextOf(
+  node: BlockNode,
+  label: string,
+  componentTitle: ComponentTitleOf | undefined
+): string | undefined {
+  if (componentTitle === undefined || authoredName(node) !== undefined) {
+    return undefined;
+  }
+  if (!isComponentInstance(node)) return undefined;
+  const id = storedComponentId(node);
+  const text =
+    id === ""
+      ? undefined
+      : (componentTitle as CarriesCopyText)[COPY_TEXT]?.(id, node);
+  return text !== undefined && label.endsWith(` · ${text}`) ? text : undefined;
+}
+
+/**
+ * What a placement shows for its component's first text property: its own
+ * value, else the component's, read through the resolver's own answer, so it
+ * is the words the page draws. Undefined for a component with no text
+ * property, or a blank one.
+ */
+function firstTextOf(
+  document: ComponentDocument | null | undefined,
+  placement: BlockNode
+): string | undefined {
+  if (document === null || document === undefined) return undefined;
+  // Kept per placement and component: Layers draws every row on every
+  // render, and a placement keeps its identity across unrelated edits.
+  let byDocument = FIRST_TEXTS.get(placement);
+  if (byDocument === undefined) {
+    byDocument = new WeakMap();
+    FIRST_TEXTS.set(placement, byDocument);
+  }
+  if (byDocument.has(document)) return byDocument.get(document);
+  const text = readFirstText(document, placement);
+  byDocument.set(document, text);
+  return text;
+}
+
+/** {@link firstTextOf}'s answers, by placement and component document. */
+const FIRST_TEXTS = new WeakMap<
+  BlockNode,
+  WeakMap<ComponentDocument, string | undefined>
+>();
+
+/** The longest a copy's own text runs in its name, so the title stays. */
+const COPY_TEXT_LONGEST = 40;
+
+function readFirstText(
+  document: ComponentDocument,
+  placement: BlockNode
+): string | undefined {
+  const rows = instanceExposure(document, placement).properties;
+  const tree = componentTree(document);
+  // A text in a block this copy hides is not on the page, so it names nothing.
+  const hidden = hiddenInCopy(tree, rows);
+  // Nor does a text relayed to a component placed inside this one: what the
+  // page draws there is decided by that component's own definition, which
+  // this view of the outer one does not read.
+  const relayed = (nodeId: string): boolean => {
+    const target = tree.byId.get(nodeId);
+    return target !== undefined && isComponentInstance(target);
+  };
+  const first = rows.find(
+    row =>
+      row.property.type === "text" &&
+      !hidden(row.property.nodeId) &&
+      !relayed(row.property.nodeId)
+  );
+  if (first === undefined) return undefined;
+  // Two exposures may write the same text; the one the page draws is the
+  // one in force there (`shadowedBy`), so its value names the copy.
+  const shown =
+    first.shadowedBy === undefined
+      ? first
+      : (rows.find(row => row.property.id === first.shadowedBy) ?? first);
+  // A text bound to a field shows the field's words, not its stored ones:
+  // bound by this copy's setting, or by the component's own block, which
+  // the resolver keeps on the copy.
+  const bound =
+    [first, shown].some(
+      row =>
+        placement.bindings?.[settingBindingKey(row.property.id)] !== undefined
+    ) ||
+    boundInDefinition(tree.byId.get(shown.property.nodeId), shown.property);
+  if (bound) return undefined;
+  const value = shown.cleared ? undefined : shown.value;
+  // Plain words, or the words of one formatted paragraph (a Text's or a
+  // Heading's bold, italic and links), each line break a new line.
+  return rowWordsOf(oneParagraphLines(value));
+}
+
+/**
+ * Words as a row's name carries them: one line, as a row is (a text of many
+ * lines reads as one, a heading's line break a space, read as the outline
+ * reads a heading), and cut short so the name before them stays. Undefined
+ * for blank words.
+ */
+function rowWordsOf(value: string): string | undefined {
+  const words = asOneLine(value);
+  if (words === "") return undefined;
+  // Counted in graphemes, so an emoji is never split at the cut.
+  const chars = graphemesOf(words);
+  return chars.length <= COPY_TEXT_LONGEST
+    ? words
+    : `${chars
+        .slice(0, COPY_TEXT_LONGEST - 1)
+        .join("")
+        .trimEnd()}…`;
+}
+
+/** A component's blocks by id, and each one's parent. */
+interface ComponentTree {
+  readonly byId: ReadonlyMap<string, BlockNode>;
+  readonly parentOf: ReadonlyMap<string, string>;
+}
+
+/**
+ * The component's tree as stored, read tolerantly: a stored document reaches
+ * the editor unvalidated, so an entry that is not a block with an id, or a
+ * slot that is not a list, is skipped, as the resolver skips it, rather than
+ * read and thrown on while naming a row.
+ */
+function componentTree(document: ComponentDocument): ComponentTree {
+  const byId = new Map<string, BlockNode>();
+  const parentOf = new Map<string, string>();
+  const walk = (nodes: unknown, parent?: string): void => {
+    if (!Array.isArray(nodes)) return;
+    for (const node of nodes) {
+      if (!isPlainRecord(node) || typeof node.id !== "string") continue;
+      const block = node as unknown as BlockNode;
+      byId.set(block.id, block);
+      if (parent !== undefined) parentOf.set(block.id, parent);
+      if (!isPlainRecord(node.slots)) continue;
+      for (const inner of Object.values(node.slots)) walk(inner, block.id);
+    }
+  };
+  walk(document.nodes);
+  return { byId, parentOf };
+}
+
+/**
+ * Whether the component's own block binds the prop an exposure writes,
+ * under its path or the top of it: the page then draws the field's words.
+ */
+function boundInDefinition(
+  node: BlockNode | undefined,
+  property: { readonly propPath?: string }
+): boolean {
+  const bindings = node?.bindings;
+  if (bindings === undefined || typeof property.propPath !== "string") {
+    return false;
+  }
+  const path = property.propPath;
+  const top = path.split(".")[0] ?? path;
+  return Object.hasOwn(bindings, path) || Object.hasOwn(bindings, top);
+}
+
+/**
+ * Whether a node of the component is hidden on this copy: it, or a block
+ * around it, is withheld as the resolver decides. A visibility setting in
+ * force decides its node, whoever set it (the copy, its variant, or the
+ * definition, whose own row reports the node's gate): `false` or cleared
+ * hides, `true` shows. A node no setting decides is hidden by its own
+ * condition gate, which is what the resolver falls back to.
+ */
+function hiddenInCopy(
+  tree: ComponentTree,
+  rows: ReturnType<typeof instanceExposure>["properties"]
+): (nodeId: string) => boolean {
+  const decided = new Map<string, boolean>();
+  for (const row of rows) {
+    if (row.property.type !== "visibility") continue;
+    if (row.shadowedBy !== undefined) continue;
+    if (row.cleared || row.value === false) {
+      decided.set(row.property.nodeId, false);
+    } else if (row.value === true) {
+      decided.set(row.property.nodeId, true);
+    }
+  }
+  return nodeId => {
+    for (let at: string | undefined = nodeId; at !== undefined; ) {
+      const node = tree.byId.get(at);
+      const shown =
+        decided.get(at) ?? !(node !== undefined && gatedAsDrawn(node));
+      if (!shown) return true;
+      at = tree.parentOf.get(at);
+    }
+    return false;
+  };
 }
 
 /**
@@ -96,11 +351,31 @@ export interface LayerNode {
   /** The instance name if the author gave one, otherwise the block's name. */
   readonly label: string;
   /**
+   * What the block's Layers row reads: its label, except for a block nobody
+   * named, which reads its name and its first heading ("Section · How it
+   * works") or its place among the blocks of its type beside it ("Section
+   * 4"), so rows of one type are told apart. Layers' own: the trail, the
+   * toolbar and the messages keep the label. See `rowNameOf`.
+   *
+   * Always set by {@link layersOf}. Optional because the shape is published
+   * and a host may build rows of its own, which predate it: read it through
+   * {@link rowNameShown}, which falls back to the label.
+   */
+  readonly rowLabel?: string;
+  /**
    * The name the author gave, when they gave one: what a rename starts from.
    * The label falls back to the type or the component's title, which is not
    * a name the author wrote and must not be stored as one by a rename.
    */
   readonly name?: string;
+  /**
+   * A copy's own text at the end of its row's name ("Excavators" in
+   * "Category chip · Excavators"), a Menu's count of links ("5 links" in
+   * "Menu · 5 links"), or the heading a block holds ("How it works" in
+   * "Section · How it works"), when the name carries one: where its row cuts
+   * the name, so that end stays in view whatever the name before it holds.
+   */
+  readonly copyText?: string;
   /**
    * The block is a component placement, so its row is marked as one: its label
    * may be the component's title, which would otherwise read as a block's own
@@ -110,9 +385,9 @@ export interface LayerNode {
   /** The author has locked this block in Layers. */
   readonly locked: boolean;
   /**
-   * The name of the block locked in Layers that this one sits inside, when it
-   * is not locked itself: a lock covers everything inside the block, so the
-   * row says it is held and by which block, where the lock is lifted.
+   * The row name of the block locked in Layers that this one sits inside,
+   * when it is not locked itself: a lock covers everything inside the block,
+   * so the row says it is held and by which block, where the lock is lifted.
    */
   readonly lockedBy?: string;
   /**
@@ -149,8 +424,8 @@ export interface LayerNode {
    */
   readonly hiddenHere?: boolean;
   /**
-   * The name of the block hidden on the device being edited that this one
-   * sits inside, when it is not hidden itself: a visitor on that device sees
+   * The row name of the block hidden on the device being edited that this
+   * one sits inside, when it is not hidden itself: a visitor on that device sees
    * none of what the block holds, so the row says it is hidden with it, and
    * where it is shown again.
    */
@@ -257,6 +532,136 @@ export function authoredName(node: BlockNode): string | undefined {
   return named !== undefined && named !== "" ? named : undefined;
 }
 
+/** A Menu's block type, whose row says how many links it holds. */
+const MENU_BLOCK = "core/menu";
+
+/**
+ * A Menu's count of links, for the end of its row's name ("Menu · 5
+ * links"): its top links, as the menu draws them in a row, a link holding a
+ * dropdown counting once. Its links are the block's own, not blocks, so the
+ * Menu is one row with nothing under it. `undefined` for any other block.
+ */
+function menuCountOf(node: BlockNode): string | undefined {
+  if (node.type !== MENU_BLOCK) return undefined;
+  return menuLinkCount(menuLinksOf(node.props?.links).length);
+}
+
+/**
+ * {@link headingWordsOf}'s answers, by block: a block keeps its identity
+ * across edits elsewhere in the page, and each row asks for its own and
+ * every block above it asks again.
+ */
+const HEADING_WORDS = new WeakMap<BlockNode, string | null>();
+
+/**
+ * The words of the first heading a block holds, itself included, depth
+ * first in the order the page draws them: what tells one band from the
+ * next. Undefined when it holds none with words of its own: a heading whose
+ * words come from a field draws the entry's, not the template's, and a
+ * component placement's blocks are the component's, not the page's.
+ */
+function headingWordsOf(node: BlockNode): string | undefined {
+  const kept = HEADING_WORDS.get(node);
+  if (kept !== undefined) return kept ?? undefined;
+  const words = readHeadingWords(node);
+  HEADING_WORDS.set(node, words ?? null);
+  return words;
+}
+
+/**
+ * The words of the first heading a block draws by itself, not counting the
+ * blocks it holds: a Heading's, or the first a Rich text passage writes.
+ * Read through the page's outline, the one reading of which headings a
+ * page draws, so a row and the outline never disagree about one. Not a
+ * block whose words come from a field, which draws the entry's.
+ */
+function ownHeadingWords(node: BlockNode): string | undefined {
+  // A Heading's words are its `text`, a passage's its `content`.
+  if (
+    node.bindings?.text !== undefined ||
+    node.bindings?.content !== undefined
+  ) {
+    return undefined;
+  }
+  const [first] = pageOutline([
+    { area: "content", nodes: [{ ...node, slots: {} }] },
+  ]).headings;
+  return first === undefined ? undefined : rowWordsOf(first.text);
+}
+
+function readHeadingWords(node: BlockNode): string | undefined {
+  const own = ownHeadingWords(node);
+  if (own !== undefined) return own;
+  if (isComponentInstance(node)) return undefined;
+  for (const children of Object.values(node.slots ?? {})) {
+    if (!Array.isArray(children)) continue;
+    for (const child of children) {
+      const words = headingWordsOf(child);
+      if (words !== undefined) return words;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A block's label, its row's name, and the end of that name that stays in
+ * view: a Menu's count of links, a copy's own text, or the heading the
+ * block holds.
+ *
+ * A row of a block nobody named reads its type and its first heading
+ * ("Section · How it works"), or, holding none, its type and its place
+ * among the blocks of its type beside it ("Section 4"), so five bands are
+ * five names. A name the author gave wins, and a component placement reads
+ * its component, as {@link layerLabel} says; their rows read their labels.
+ */
+function rowNameOf(
+  node: BlockNode,
+  componentTitle: ComponentTitleOf | undefined,
+  position: number
+): { label: string; rowLabel: string; copyText: string | undefined } {
+  const named = layerLabel(node, undefined, componentTitle);
+  const count = menuCountOf(node);
+  if (count !== undefined) {
+    const label = `${named} · ${count}`;
+    return { label, rowLabel: label, copyText: count };
+  }
+  if (authoredName(node) !== undefined || isComponentInstance(node)) {
+    return {
+      label: named,
+      rowLabel: named,
+      copyText: copyTextOf(node, named, componentTitle),
+    };
+  }
+  const heading = headingWordsOf(node);
+  return heading === undefined
+    ? {
+        label: named,
+        rowLabel: `${named} ${String(position)}`,
+        copyText: undefined,
+      }
+    : { label: named, rowLabel: `${named} · ${heading}`, copyText: heading };
+}
+
+/**
+ * Each block's place among the blocks of its type in the same region of
+ * the same parent, counted from one in the order they are stored.
+ */
+function positionsOf(
+  nodes: readonly BlockNode[],
+  slotOf: (child: BlockNode) => string | undefined
+): (node: BlockNode) => number {
+  const counted = new Map<string, number>();
+  const positions = new Map<BlockNode, number>();
+  for (const node of nodes) {
+    // The region and the type, joined by a character no slot name holds.
+    const key = `${slotOf(node) ?? ""}\u0000${node.type}`;
+    const position = (counted.get(key) ?? 0) + 1;
+    counted.set(key, position);
+    positions.set(node, position);
+  }
+  return node => positions.get(node) ?? 1;
+}
+
 /**
  * The name an author reads for one block.
  *
@@ -275,7 +680,7 @@ export function layerLabel(
   if (named !== undefined) return named;
   if (isComponentInstance(node)) {
     const id = storedComponentId(node);
-    const title = id === "" ? undefined : componentTitle?.(id)?.trim();
+    const title = id === "" ? undefined : componentTitle?.(id, node)?.trim();
     return title === undefined || title === "" ? UNNAMED_COMPONENT : title;
   }
   // Forwarded as given, so an absent lookup keeps `blockLabel`'s own default
@@ -459,10 +864,15 @@ function buildLayers(
     heldBy: string | undefined,
     hiddenBy: string | undefined,
     slotOf: (child: BlockNode) => string | undefined = () => undefined
-  ): LayerNode[] =>
-    nodes.map(node => {
+  ): LayerNode[] => {
+    const positionOf = positionsOf(nodes, slotOf);
+    return nodes.map(node => {
       const slot = slotOf(node);
-      const label = layerLabel(node, undefined, componentTitle);
+      const { label, rowLabel, copyText } = rowNameOf(
+        node,
+        componentTitle,
+        positionOf(node)
+      );
       const locked = node.locked === true;
       const name = authoredName(node);
       // Asked of the engine's per-device reading, the cascade the published
@@ -475,7 +885,9 @@ function buildLayers(
         id: node.id,
         type: node.type,
         label,
+        rowLabel,
         ...(name === undefined ? {} : { name }),
+        ...(copyText === undefined ? {} : { copyText }),
         component: isComponentInstance(node),
         locked,
         ...(locked || heldBy === undefined ? {} : { lockedBy: heldBy }),
@@ -499,12 +911,13 @@ function buildLayers(
         // is this block's own when it has one.
         children: walk(
           Object.values(node.slots ?? {}).flat(),
-          locked ? label : heldBy,
-          hiddenHere ? label : hiddenBy,
+          locked ? rowLabel : heldBy,
+          hiddenHere ? rowLabel : hiddenBy,
           slotsOfChildren(node)
         ),
       };
     });
+  };
 
   return walk(document.nodes, undefined, undefined);
 }
@@ -559,13 +972,23 @@ export interface LayerSearch {
   readonly expand: readonly string[];
 }
 
+/**
+ * What a Layers row reads: its row name, or, for a row built without one
+ * (a host's own), its label.
+ */
+export function rowNameShown(node: LayerNode): string {
+  return node.rowLabel ?? node.label;
+}
+
 /** Whether a row itself answers the query. */
 function matches(node: LayerNode, needle: string): boolean {
   // The type as well as the label, because an author who knows a block as
   // `core/heading` — from documentation, or from an agent's output — should not
-  // have to guess what it is called in the panel.
+  // have to guess what it is called in the panel; and the row's own name, the
+  // heading it reads included.
   return (
     node.label.toLowerCase().includes(needle) ||
+    rowNameShown(node).toLowerCase().includes(needle) ||
     node.type.toLowerCase().includes(needle)
   );
 }

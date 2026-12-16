@@ -54,31 +54,38 @@ function row(fields?: CodeFieldConfig[]) {
 }
 
 describe("FieldRow", () => {
-  it("gives its items a zero minimum width so content cannot widen the track", () => {
+  it("gives each field a column with a zero minimum width, so content cannot widen the track", () => {
     const { container } = row();
-    // The row is the grid that carries the proportional track template.
-    const grid = container.querySelector<HTMLElement>(".grid");
-    if (!grid) throw new Error("field row grid not found");
-    // Both halves of the item contract, as one: each child spans its track
-    // (!w-full) AND may shrink below its content's width (min-w-0) — the
-    // second is what keeps a long code line inside the field's border.
-    expect(grid.className).toContain("[&>*]:!w-full");
-    expect(grid.className).toContain("[&>*]:min-w-0");
+    const column = container.querySelector<HTMLElement>(
+      '[data-slot="field-row-column"]'
+    );
+    if (!column) throw new Error("field row column not found");
+    // Both halves of the column contract, as one: the field spans its column
+    // (!w-full) AND the column may shrink below its content's width (min-w-0)
+    // — the second is what keeps a long code line inside the field's border.
+    expect(column.className).toContain("[&>*]:!w-full");
+    expect(column.className).toContain("min-w-0");
   });
 
   it("takes a row whose fields all draw nothing out of the layout", () => {
-    // A hidden field draws nothing, so its row is empty, and `empty:hidden`
-    // drops it rather than leaving the form's row gap behind it.
-    const hidden = row([hiddenField]).container.querySelector<HTMLElement>(
-      ".grid"
+    // A hidden field draws nothing, so its column is empty, and a row with no
+    // column holding anything is hidden rather than leaving the form's row
+    // gap behind it.
+    const grid = row([hiddenField]).container.querySelector<HTMLElement>(
+      '[data-slot="field-row-columns"]'
     );
-    if (!hidden) throw new Error("field row grid not found");
-    expect(hidden.childElementCount).toBe(0);
-    expect(hidden.matches(":empty")).toBe(true);
-    expect(hidden.className).toContain("empty:hidden");
+    if (!grid) throw new Error("field row grid not found");
+    const columns = grid.querySelectorAll('[data-slot="field-row-column"]');
+    expect(columns).toHaveLength(1);
+    expect(columns[0]?.matches(":empty")).toBe(true);
+    expect(grid.className).toContain(
+      "[&:not(:has(>[data-slot=field-row-column]:not(:empty)))]:hidden"
+    );
     cleanup();
-    // The control: a row with a field drawn is not empty, so it stays.
-    const shown = row().container.querySelector<HTMLElement>(".grid");
+    // The control: a row with a field drawn has a column holding it.
+    const shown = row().container.querySelector(
+      '[data-slot="field-row-column"]'
+    );
     expect(shown?.matches(":empty")).toBe(false);
   });
 });

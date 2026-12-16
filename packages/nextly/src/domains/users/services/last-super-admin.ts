@@ -527,8 +527,9 @@ export async function superAdminRoleHeld(
  * has every role below it in `role_inherits`, so an administrator whose
  * authority comes through such a role is an administrator, and must close
  * setup and the first-administrator grant like a direct holder does.
+ * Exported for the command line, which acts as the earliest active holder.
  */
-async function rolesConferringSuperAdmin(
+export async function rolesConferringSuperAdmin(
   db: LastSuperAdminTx,
   tables: FirstAdministratorTables,
   superAdminRoleId: string

@@ -59,6 +59,11 @@ export interface FieldGroupRenamePlan {
   up: string[];
   /** Their reverse, for the DOWN. */
   down: string[];
+  /**
+   * Each accepted rename as the values the UP moves: the parent's table, the field's old name, and
+   * where its rows go.
+   */
+  valueMoves: { table: string; column: string; reason: string }[];
   /** The parent tables whose fields were renamed, which the migration changes. */
   parentTables: Set<string>;
   /** How many renames were accepted. */
@@ -105,6 +110,7 @@ export async function planFieldGroupRenames(args: {
   const plan: FieldGroupRenamePlan = {
     up: [],
     down: [],
+    valueMoves: [],
     parentTables: new Set(),
     accepted: 0,
   };
@@ -158,6 +164,11 @@ export async function planFieldGroupRenames(args: {
           groupTables,
         })
       );
+      plan.valueMoves.push({
+        table: entity.tableName,
+        column: rename.fromColumn,
+        reason: `renamed to ${rename.toColumn}; its rows in ${groupTables.join(", ")} move to the new name`,
+      });
       plan.parentTables.add(entity.tableName);
       plan.accepted += 1;
     }

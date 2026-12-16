@@ -20,6 +20,15 @@ vi.mock("../../../lib/env", () => ({
 }));
 
 const { resolvePreviewSiteUrl } = await import("../site-url");
+const { runWithRequestScope } = await import("../../../hooks/request-scope");
+
+/** An editor's request, sent to `host`, as a browser or a forger sends it. */
+function sentTo(host: string): Request {
+  return new Request("http://internal:3000/admin/api/preview-links", {
+    method: "POST",
+    headers: { host },
+  });
+}
 
 /** The environment variable under test, set for one case at a time. */
 function withAppUrl(value: string | undefined): void {
@@ -84,5 +93,61 @@ describe("resolvePreviewSiteUrl", () => {
     withAppUrl(undefined);
 
     expect(resolvePreviewSiteUrl("site.example")).toBeNull();
+  });
+});
+
+/**
+ * With neither the setting nor the app url, a preview link takes the address
+ * the editor's request came in on, but only one the site has said is its own.
+ * A link is sent to someone else, so a forged or unknown Host must never
+ * become its address; the editor is told what to set instead.
+ */
+describe("resolvePreviewSiteUrl with nothing set", () => {
+  it("uses the request's known address, with its port", () => {
+    withAppUrl(undefined);
+    vi.stubEnv("NODE_ENV", "development");
+
+    expect(
+      runWithRequestScope(sentTo("localhost:3001"), () =>
+        resolvePreviewSiteUrl(null)
+      )
+    ).toBe("http://localhost:3001/");
+  });
+
+  it("gives no link for a forged Host", () => {
+    withAppUrl(undefined);
+    vi.stubEnv("NODE_ENV", "development");
+
+    expect(
+      runWithRequestScope(sentTo("evil.com"), () => resolvePreviewSiteUrl(null))
+    ).toBeNull();
+  });
+
+  it("gives no link in production for this machine's address", () => {
+    withAppUrl(undefined);
+    vi.stubEnv("NODE_ENV", "production");
+
+    expect(
+      runWithRequestScope(sentTo("127.0.0.1:3000"), () =>
+        resolvePreviewSiteUrl(null)
+      )
+    ).toBeNull();
+  });
+
+  it("prefers the app url to the request's address", () => {
+    withAppUrl("https://site.example");
+    vi.stubEnv("NODE_ENV", "development");
+
+    expect(
+      runWithRequestScope(sentTo("localhost:3001"), () =>
+        resolvePreviewSiteUrl(null)
+      )
+    ).toBe("https://site.example/");
+  });
+
+  it("gives no link with no request at all", () => {
+    withAppUrl(undefined);
+
+    expect(resolvePreviewSiteUrl(null)).toBeNull();
   });
 });

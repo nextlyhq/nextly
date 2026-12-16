@@ -30,6 +30,7 @@ import { currentPrincipal } from "../../../auth/principal-scope";
 import { canReadSystemResource } from "../../../auth/resource-readable";
 import type { FieldConfig } from "../../../collections/fields/types";
 import { getDialectTables } from "../../../database";
+import { readsUnderLock } from "../../../database/locking-reads";
 import { container } from "../../../di/container";
 import { NextlyError } from "../../../errors/nextly-error";
 import { rethrowIfRuleCouldNotRun } from "../../../errors/rule-could-not-run";
@@ -103,6 +104,7 @@ import {
 } from "../../i18n/read-in-language";
 import { resolveCompanionSchemaReadiness } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
+import { withoutFingerprint } from "../../media/hash-backfill/without-fingerprint";
 import {
   NO_DECISIONS,
   type ReleaseDecisions,
@@ -1901,6 +1903,16 @@ function stripToIdentity(row: Record<string, unknown>): void {
   if (typeof row.label === "string" && row.label.startsWith("$2")) {
     delete row.label;
   }
+}
+
+/** How a junction's links are read. */
+export interface JunctionReadOptions {
+  /**
+   * Under a lock, as they stand now: on MySQL a plain read answers from the
+   * snapshot the transaction's first plain read fixed, which links committed
+   * since are not in. For a caller judging a write by them.
+   */
+  forUpdate?: boolean;
 }
 
 export class CollectionRelationshipService extends BaseService {
@@ -3756,7 +3768,8 @@ export class CollectionRelationshipService extends BaseService {
         // path by default, which the app's pages resolve on any host, or a
         // cloud adapter's absolute URL (normalizeMediaUrls). A consumer that
         // hands one outside the app makes it absolute with toPublicMediaUrl.
-        return normalizeMediaUrls(camel);
+        // Without the file's fingerprint, as every media read hands it out.
+        return normalizeMediaUrls(withoutFingerprint(camel));
       });
     } catch (error) {
       // Raised, not swallowed — same contract as the Singles read path. An
@@ -5105,13 +5118,15 @@ export class CollectionRelationshipService extends BaseService {
     sourceCollectionName: string,
     sourceEntryId: string,
     field: FieldDefinition,
-    executor?: RelationshipDbExecutor
+    executor?: RelationshipDbExecutor,
+    options: JunctionReadOptions = {}
   ): Promise<string[]> {
     const byEntry = await this.fetchManyToManyTargetIdsOf(
       sourceCollectionName,
       [sourceEntryId],
       field,
-      executor
+      executor,
+      options
     );
     return byEntry.get(sourceEntryId) ?? [];
   }
@@ -5131,13 +5146,15 @@ export class CollectionRelationshipService extends BaseService {
     sourceCollectionName: string,
     sourceEntryIds: readonly string[],
     field: FieldDefinition,
-    executor?: RelationshipDbExecutor
+    executor?: RelationshipDbExecutor,
+    options: JunctionReadOptions = {}
   ): Promise<Map<string, string[]>> {
     return this.fetchManyToManyTargetIdsFrom(
       getTableName(sourceCollectionName),
       sourceEntryIds,
       field,
-      executor
+      executor,
+      options
     );
   }
 
@@ -5150,7 +5167,8 @@ export class CollectionRelationshipService extends BaseService {
     sourceTable: string,
     sourceEntryIds: readonly string[],
     field: FieldDefinition,
-    executor?: RelationshipDbExecutor
+    executor?: RelationshipDbExecutor,
+    options: JunctionReadOptions = {}
   ): Promise<Map<string, string[]>> {
     const byEntry = new Map<string, string[]>(
       sourceEntryIds.map(id => [id, []])
@@ -5170,13 +5188,22 @@ export class CollectionRelationshipService extends BaseService {
     } = junctionFrom(sourceTable, targetCollectionName, field);
     const sourceIdCol = sql.identifier(sourceColumn);
     const targetIdCol = sql.identifier(targetColumn);
+    // A locking read where asked, on the dialects that take one, or where
+    // the executor is a locking view's (`readsUnderLock`): the links as they
+    // stand now, not as the transaction's first plain read saw them.
+    const lock =
+      options.forUpdate && this.dialect !== "sqlite"
+        ? sql` FOR UPDATE`
+        : readsUnderLock(executor) && this.dialect === "mysql"
+          ? sql` FOR SHARE`
+          : sql``;
     const junctionQuery = sql`
       SELECT ${sourceIdCol} as source_id, ${targetIdCol} as target_id
       FROM ${sql.identifier(junctionTableName)}
       WHERE ${sourceIdCol} IN (${sql.join(
         sourceEntryIds.map(id => sql`${id}`),
         sql.raw(", ")
-      )})
+      )})${lock}
     `;
     const junctionResults = (await this.selectRawSql(
       junctionQuery,

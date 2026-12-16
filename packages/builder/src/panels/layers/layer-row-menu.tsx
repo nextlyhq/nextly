@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The right-click menu over Layers rows.
+ * The menu over Layers rows, opened by a right-click on a row or by its ⋯.
  *
  * The row's own verbs first (Rename, hiding on the device being edited, the
  * lock), then the block verbs every other surface offers, from the SAME
@@ -13,8 +13,9 @@
  * as the canvas menu does, so the verbs act on the block the author pointed
  * at rather than on whatever was selected before.
  *
- * Each item names its keystroke, so the menu teaches the keyboard path to
- * the eye and the lock, whose icons are pointer-only.
+ * Each item names its keystroke where it has one, the shared block verbs'
+ * included, so the menu teaches the keyboard path to every verb it offers,
+ * the eye and the lock among them, whose icons are pointer-only.
  *
  * @module layer-row-menu
  */
@@ -31,6 +32,7 @@ import * as React from "react";
 
 import { isElement } from "../../canvas/dom-kind";
 import { useAskedSharedVerbs } from "../../canvas/selection-offer";
+import type { ToolbarActionId } from "../../canvas/toolbar-actions";
 import { keyHint } from "../../shell/key-hint";
 import type { SharedBlockVerbs } from "../../shell/keyboard-actions";
 
@@ -67,6 +69,11 @@ export interface LayerRowMenuProps {
   readonly onOpen?: () => void;
   /** The shared block verbs, when the host shares them. */
   readonly verbs: SharedBlockVerbs | undefined;
+  /**
+   * A shared verb's keystroke, in the binding grammar, where the host binds
+   * one; `undefined` names none.
+   */
+  readonly keysOf?: (id: ToolbarActionId) => string | undefined;
   /** Whether the reader's keyboard is Apple's, `null` until known. */
   readonly apple: boolean | null;
   readonly children: React.ReactNode;
@@ -113,9 +120,12 @@ function Item({
 function SharedItems({
   actions,
   verbs,
+  hint,
 }: {
   actions: SharedBlockVerbs["actions"];
   verbs: SharedBlockVerbs | undefined;
+  /** The keystroke a verb's item names, as the reader's keyboard spells it. */
+  hint: (id: ToolbarActionId) => string | null;
 }): React.JSX.Element | null {
   if (actions.length === 0) return null;
   return (
@@ -126,7 +136,7 @@ function SharedItems({
           key={action.id}
           label={action.label}
           reason={action.enabled ? undefined : (action.reason ?? "")}
-          shortcut={null}
+          shortcut={hint(action.id)}
           onSelect={() => verbs?.run(action.id)}
         />
       ))}
@@ -140,16 +150,18 @@ function SharedItems({
  */
 function SharedGroups({
   verbs,
+  hint,
 }: {
   verbs: SharedBlockVerbs | undefined;
+  hint: (id: ToolbarActionId) => string | null;
 }): React.JSX.Element {
   const shared = useAskedSharedVerbs(verbs);
   const deletion = shared.filter(action => action.id === "delete");
   const others = shared.filter(action => action.id !== "delete");
   return (
     <>
-      <SharedItems actions={others} verbs={verbs} />
-      <SharedItems actions={deletion} verbs={verbs} />
+      <SharedItems actions={others} verbs={verbs} hint={hint} />
+      <SharedItems actions={deletion} verbs={verbs} hint={hint} />
     </>
   );
 }
@@ -185,6 +197,7 @@ export function LayerRowMenu({
   select,
   items,
   verbs,
+  keysOf,
   apple,
   onOpen,
   children,
@@ -200,18 +213,29 @@ export function LayerRowMenu({
     },
     [rowOf]
   );
+  // Whether the menu is open, so a menu asked for again while open can be
+  // moved to the row it was asked on: the menu does not report an open that
+  // changes nothing.
+  const isOpen = React.useRef(false);
+  // The menu opened, or moved, on a row: its verbs act on that row, which is
+  // selected unless the selection already holds it.
+  const openedOn = React.useCallback(
+    (id: string | null) => {
+      setTarget(id);
+      onOpen?.();
+      if (id === null || selectedIds.includes(id)) return;
+      select(id);
+    },
+    [select, selectedIds, onOpen]
+  );
   const onOpenChange = React.useCallback(
     (next: boolean) => {
       const id = pressed.current;
       pressed.current = null;
-      if (next) {
-        setTarget(id);
-        onOpen?.();
-      }
-      if (!next || id === null || selectedIds.includes(id)) return;
-      select(id);
+      isOpen.current = next;
+      if (next) openedOn(id);
     },
-    [select, selectedIds, onOpen]
+    [openedOn]
   );
   const hint = (keys: string | undefined): string | null =>
     keys === undefined || apple === null ? null : keyHint(keys, apple);
@@ -228,7 +252,18 @@ export function LayerRowMenu({
             // Off the rows (the gaps between them) there is nothing to act
             // on, so no menu opens: the trigger's own handler stands down for
             // an event already handled.
-            if (pressed.current === null) event.preventDefault();
+            if (pressed.current === null) {
+              event.preventDefault();
+              return;
+            }
+            // Asked again while open, from a row's ⋯, whose press does not
+            // dismiss the open menu first: the menu moves to its point (the
+            // trigger's own handler places it) and to this row, whose verbs
+            // it now offers.
+            if (!isOpen.current) return;
+            const id = pressed.current;
+            pressed.current = null;
+            if (id !== target) openedOn(id);
           }}
         >
           {children}
@@ -236,7 +271,7 @@ export function LayerRowMenu({
       </ContextMenuTrigger>
       <ContextMenuContent aria-label="Layer actions">
         <OwnItems items={items} target={target} hint={hint} />
-        <SharedGroups verbs={verbs} />
+        <SharedGroups verbs={verbs} hint={id => hint(keysOf?.(id))} />
       </ContextMenuContent>
     </ContextMenu>
   );

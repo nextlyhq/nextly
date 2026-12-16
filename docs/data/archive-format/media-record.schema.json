@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nextlyhq.com/schemas/archive/v1/media-record.schema.json",
+  "title": "Nextly archive media record line",
+  "description": "One line of media/index.ndjson: one media record, naming its file by SHA-256.",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 255 },
+    "sha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "A SHA-256, as 64 lowercase hexadecimal characters."
+        },
+        { "type": "null" }
+      ],
+      "description": "The SHA-256 of the file's bytes as read when the archive was made: its path is media/files/<sha256>. Null when the site's storage held no file for the record."
+    },
+    "filename": { "type": "string", "maxLength": 255 },
+    "originalFilename": { "type": "string", "maxLength": 255 },
+    "mimeType": { "type": "string", "maxLength": 100 },
+    "size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "width": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        { "type": "null" }
+      ]
+    },
+    "height": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        { "type": "null" }
+      ]
+    },
+    "duration": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        { "type": "null" }
+      ]
+    },
+    "url": {
+      "type": "string",
+      "description": "The address the file had on the site it came from, so references to it can be moved to its new one."
+    },
+    "thumbnailUrl": { "type": ["string", "null"] },
+    "thumbnail96Url": { "type": ["string", "null"] },
+    "thumbnail320Url": { "type": ["string", "null"] },
+    "focalX": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        { "type": "null" }
+      ]
+    },
+    "focalY": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        { "type": "null" }
+      ]
+    },
+    "altText": { "type": ["string", "null"] },
+    "caption": { "type": ["string", "null"] },
+    "tags": {
+      "anyOf": [
+        { "type": "array", "items": { "type": "string" } },
+        { "type": "null" }
+      ]
+    },
+    "folderId": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 255 },
+        { "type": "null" }
+      ]
+    },
+    "uploadedBy": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 255 },
+        { "type": "null" }
+      ]
+    },
+    "uploadedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "An instant in ISO 8601, in UTC or with an offset."
+        },
+        { "type": "null" }
+      ]
+    },
+    "updatedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "An instant in ISO 8601, in UTC or with an offset."
+        },
+        { "type": "null" }
+      ]
+    },
+    "mainColor": { "type": ["string", "null"] }
+  },
+  "required": [
+    "id",
+    "sha256",
+    "filename",
+    "originalFilename",
+    "mimeType",
+    "size",
+    "width",
+    "height",
+    "duration",
+    "url",
+    "thumbnailUrl",
+    "thumbnail96Url",
+    "thumbnail320Url",
+    "focalX",
+    "focalY",
+    "altText",
+    "caption",
+    "tags",
+    "folderId",
+    "uploadedBy",
+    "uploadedAt",
+    "updatedAt",
+    "mainColor"
+  ],
+  "additionalProperties": false
+}

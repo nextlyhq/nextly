@@ -138,6 +138,46 @@ describe("content event kinds", () => {
   });
 });
 
+describe("an agent's name on an event", () => {
+  beforeEach(() =>
+    registerContentEventKind({ name: "saved-by-agent", label: "Saved" })
+  );
+  const person = { kind: "person", id: "u1", name: "Sara Malik" } as const;
+
+  it("stores an agent's name beside the person who acted", async () => {
+    const { tx, inserts } = capturingTx();
+    await recordContentEvent(tx, {
+      ...base,
+      kind: "saved-by-agent",
+      payload: null,
+      actor: { ...person, agentName: "Claude Code" },
+    });
+    expect(inserts[0]?.row).toMatchObject({
+      actorName: "Sara Malik",
+      actorAgentName: "Claude Code",
+    });
+  });
+
+  it("drops a credential passed as the agent's name, at the record's own door, and still writes the event", async () => {
+    // A caller that builds its actor by hand skips contentEventActor's check,
+    // so the record applies the same one itself.
+    const token = "runner Bearer abcdef0123456789";
+    const { tx, inserts } = capturingTx();
+    await recordContentEvent(tx, {
+      ...base,
+      kind: "saved-by-agent",
+      payload: null,
+      actor: { ...person, agentName: token },
+    });
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0]?.row).toMatchObject({
+      actorName: "Sara Malik",
+      actorAgentName: null,
+    });
+    expect(JSON.stringify(inserts)).not.toContain("Bearer");
+  });
+});
+
 describe("contentEventActor", () => {
   it("takes each acting identity, with the name read for it", () => {
     expect(contentEventActor({ type: "user", id: "u1" }, "Ana")).toEqual({

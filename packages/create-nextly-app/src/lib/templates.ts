@@ -1,15 +1,18 @@
 /**
  * Template Registry
  *
- * Hardcoded list of available templates. When a new template is added
- * to /templates/ in the monorepo, add an entry here too. The CLI uses
- * this registry to show template options in the interactive prompt and
- * to validate --template flag values.
+ * The templates a run can start from, in the order the prompt shows them.
+ * Every one is bundled with the installer (`bundled-templates.ts`), so a
+ * scaffold reads it from the package, or from `--local-template` during
+ * development, and downloads nothing. The CLI uses this registry to show the
+ * template options in the interactive prompt and to validate template names.
  */
 
-import type { ProjectApproach, TemplateManifest } from "../types.js";
+import path from "path";
 
-import { BUNDLED_TEMPLATES } from "./bundled-templates";
+import fs from "fs-extra";
+
+import type { StartTemplate, TemplateManifest } from "../types.js";
 
 // All available templates - ordered as they appear in the CLI prompt
 export const AVAILABLE_TEMPLATES: readonly TemplateManifest[] = [
@@ -18,25 +21,8 @@ export const AVAILABLE_TEMPLATES: readonly TemplateManifest[] = [
     label: "Blank",
     description: "Start fresh with an empty config",
     hint: "Empty project, define your own schemas",
-    approaches: [],
-    defaultApproach: null,
     collections: [],
     singles: [],
-    hasDemoData: false,
-    hasFrontendPages: true,
-    recommendedDatabase: "any",
-    release: "alpha",
-  },
-  {
-    name: "blog",
-    label: "Blog",
-    description: "A complete blog with posts, authors, and categories",
-    hint: "Posts, authors, categories, clean design",
-    approaches: ["code-first", "visual"],
-    defaultApproach: "code-first",
-    collections: ["posts", "authors", "categories"],
-    singles: ["site-settings"],
-    hasDemoData: true,
     hasFrontendPages: true,
     recommendedDatabase: "any",
     release: "alpha",
@@ -45,14 +31,11 @@ export const AVAILABLE_TEMPLATES: readonly TemplateManifest[] = [
     name: "plugin",
     label: "Plugin",
     description: "Build a reusable Nextly plugin (publishable npm package)",
-    hint: "Plugin package + embedded /dev playground; no schema approach",
-    // Plugins don't ask code-first vs visual, ship no app frontend, and bring
-    // their own collections — they are a publishable library, not an app.
-    approaches: [],
-    defaultApproach: null,
+    hint: "Plugin package + embedded /dev playground",
+    // Plugins ship no app frontend and bring their own collections — they
+    // are a publishable library, not an app.
     collections: [],
     singles: [],
-    hasDemoData: false,
     hasFrontendPages: false,
     recommendedDatabase: "sqlite",
     release: "alpha",
@@ -74,53 +57,29 @@ export function getAvailableTemplateNames(): string[] {
 }
 
 /**
- * Check if a template supports approach selection.
- * Templates with empty approaches array (like blank) skip the approach prompt.
+ * Where a scaffold reads `name` from when `--local-template` names a copy of
+ * the repository's `templates/` folder: the shared `base` and the template's
+ * own folder, each checked to exist, so a wrong path is refused before the
+ * scaffold empties or writes anything. Undefined without one, so the copy
+ * reads the templates bundled in the package, which match the packages this
+ * release installs.
  */
-export function templateHasApproaches(name: string): boolean {
-  const template = getTemplate(name);
-  return !!template && template.approaches.length > 0;
-}
-
-/**
- * Check if a template supports demo data.
- */
-export function templateHasDemoData(name: string): boolean {
-  const template = getTemplate(name);
-  return !!template && template.hasDemoData;
-}
-
-/**
- * Get the default approach for a template.
- * Returns "code-first" if the template has no default set.
- */
-export function getDefaultApproach(name: string): ProjectApproach {
-  const template = getTemplate(name);
-  return template?.defaultApproach ?? "code-first";
-}
-
-/**
- * Whether a scaffold should copy the template bundled in the CLI rather than
- * resolve one from GitHub or a local path.
- *
- * The bundled copy works offline and matches the package versions this CLI
- * release installs, where a template downloaded from GitHub `main` can already
- * use APIs those packages do not have. An explicit source (--local-template,
- * --use-yalc, or any --branch, `main` included) still resolves live, because
- * the bundled copy would quietly ignore what was asked for.
- */
-export function shouldUseBundledTemplate(
-  projectType: string,
-  options: {
-    localTemplatePath?: string;
-    useYalc?: boolean;
-    branch?: string;
+export async function localTemplateSource(
+  name: StartTemplate,
+  localTemplatePath: string | undefined
+): Promise<{ basePath: string; templatePath: string } | undefined> {
+  if (localTemplatePath === undefined) return undefined;
+  const basePath = path.join(localTemplatePath, "base");
+  const templatePath = path.join(localTemplatePath, name);
+  for (const [what, dir] of [
+    ["Base template", basePath],
+    [`Template "${name}"`, templatePath],
+  ] as const) {
+    if (!(await fs.pathExists(dir))) {
+      throw new Error(
+        `${what} not found at ${dir}. Check the --local-template path points to the templates/ directory.`
+      );
+    }
   }
-): boolean {
-  return (
-    BUNDLED_TEMPLATES.some(name => name === projectType) &&
-    !options.localTemplatePath &&
-    !options.useYalc &&
-    options.branch === undefined
-  );
+  return { basePath, templatePath };
 }

@@ -141,7 +141,10 @@ export function retiredPins<Tx>(args: {
       return found.whole;
     },
     newestVersion: async componentId => {
-      const rows = await args.history().list(refOf(componentId), { limit: 1 });
+      // Read as the system, as every history read here is (`ComponentHistory`).
+      const rows = await args
+        .history()
+        .list(refOf(componentId), { limit: 1 }, { as: "system" });
       return rows[0]?.versionNo ?? 0;
     },
     release: async (componentId, through) => {
@@ -186,8 +189,9 @@ async function removalsOf(
   const pairs: { before: number; after: number }[] = [];
   let newer: { versionNo: number; exposure: RetiredExposures } | undefined;
   for await (const versionNo of servedVersions(history, ref, scan)) {
+    // Read as the system, as every history read here is (`ComponentHistory`).
     const exposure = exposedIn(
-      (await history.get(ref, versionNo)).snapshot,
+      (await history.get(ref, versionNo, { as: "system" })).snapshot,
       field
     );
     if (typeof exposure === "string") continue;
@@ -216,7 +220,8 @@ async function* servedVersions(
   let cursor: number | undefined;
   let served = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const rows = await history.list(ref, pageAfter(cursor));
+    // Read as the system, as every history read here is (`ComponentHistory`).
+    const rows = await history.list(ref, pageAfter(cursor), { as: "system" });
     for (const versionNo of servedIn(rows, scan.lifecycle)) {
       if (scan.floor === 0 && served === MAX_SEARCHED) return;
       served += 1;

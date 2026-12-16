@@ -54,7 +54,8 @@ async function writeHits(
       transaction,
       slug,
       id,
-      { hits: row.hits + noted.hits, lastHit, _overwrite: true }
+      { hits: row.hits + noted.hits, lastHit, _overwrite: true },
+      { as: "system" }
     );
   });
 }

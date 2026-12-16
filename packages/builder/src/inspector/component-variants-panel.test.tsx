@@ -31,7 +31,7 @@ import type {
   ComponentVariantsHost,
   VariantUse,
 } from "../panels/components/component-variants";
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -109,7 +109,7 @@ describe("a component's variants in its own view", () => {
 
     expect(screen.queryByRole("region", { name: "Variants" })).toBeNull();
     // Its exposed fields are still listed.
-    expect(screen.getByRole("region", { name: "Fields" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Properties" })).toBeTruthy();
   });
 
   it("says where its variants are edited, with a button that opens that view", () => {
@@ -316,6 +316,12 @@ describe("a component's variants in its own view", () => {
     });
     expect(variantsOf(editor())).toBeUndefined();
     expect(section().textContent).toContain("No variants yet");
+    // One short line; what a variant is waits behind the ⓘ.
+    expect(within(section()).getByText("No variants yet.")).toBeDefined();
+    expect(section().textContent).not.toContain("A variant is");
+    expect(
+      within(section()).getByRole("button", { name: "About Variants" })
+    ).toBeDefined();
   });
 
   it("holds the delete while the count is out", async () => {
@@ -378,7 +384,7 @@ describe("a component's variants in its own view", () => {
         variants: { a: { label: "Night", overrides: {} } },
       })
     );
-    expect(section().textContent).toContain("Add a field first");
+    expect(within(section()).getByText("Add a property first.")).toBeDefined();
     expect(
       within(section()).getByRole("button", { name: "Add variant" })
     ).toHaveProperty("disabled", true);

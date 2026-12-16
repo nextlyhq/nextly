@@ -42,6 +42,8 @@ export const SYSTEM_RESOURCES_IN_DISPLAY_ORDER = [
   "users",
   "roles",
   "permissions",
+  // Who did what on the site: read alongside the people and roles it names.
+  "activity-log",
   "media",
   "content-releases",
   "settings",
@@ -50,6 +52,9 @@ export const SYSTEM_RESOURCES_IN_DISPLAY_ORDER = [
   // Queued and sent email: cancelling one, or having it sent again.
   "email-deliveries",
   "api-keys",
+  // How far AI agents may reach into the site: beside the API keys, the
+  // other way something other than a person in the admin gets in.
+  "ai-access",
   "webhooks",
   // Operational rather than content: running the background job queue by hand.
   // Placed after webhooks so the tail of the list stays the machinery an

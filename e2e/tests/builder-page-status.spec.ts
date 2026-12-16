@@ -173,8 +173,8 @@ test.describe("the builder's page status", () => {
     await expect(saveButton(page)).toHaveText("Save");
     await expect(saveButton(page)).not.toHaveAttribute("aria-disabled", "true");
 
-    // Save says what they are, and offers both answers.
-    await saveButton(page).click();
+    // Save says what they are, and offers both answers: its offer is open
+    // as the page arrives, so a press on Save would close it.
     const popover = page.getByRole("dialog");
     await expect(popover.getByText(LAST_VISIT)).toBeVisible();
     await expect(
@@ -205,7 +205,7 @@ test.describe("the builder's page status", () => {
     await openBuilder(page, id);
     await expect(saveButton(page)).toHaveText("Save");
 
-    await saveButton(page).click();
+    // The offer is open as the page arrives, from the bar's Save.
     await page
       .getByRole("dialog")
       .getByRole("button", { name: "Discard" })

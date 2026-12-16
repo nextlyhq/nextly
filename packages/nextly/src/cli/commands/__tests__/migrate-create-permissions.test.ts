@@ -24,7 +24,7 @@ const loaded = vi.hoisted(() => ({
   config: undefined as unknown,
 }));
 // `../program` imports every command; the command under test is handed its context here.
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({
     logger: {
       debug: () => {},

@@ -48,6 +48,78 @@ export function previewFields(
 }
 
 /**
+ * The field types a form always draws alone, taking a whole row whatever
+ * width they set. None is a Forms field type today; they are named because
+ * the one width rule every surface follows names them, and the preview's
+ * test runs that rule's shared cases.
+ */
+export const WHOLE_ROW_TYPES: ReadonlySet<string> = new Set([
+  "group",
+  "repeater",
+  "array",
+  "blocks",
+  "component",
+  "richText",
+]);
+
+/** What the width rule reads of a field: its type and stored width. */
+type Placed = Readonly<{ type: string; admin?: { width?: unknown } }>;
+
+/**
+ * A field's share of its row, 0-100: its stored width ("50%"), or 100 where
+ * none is stored, it cannot be read, or the field always takes a whole row.
+ */
+export function shareOfRow(field: Placed): number {
+  if (WHOLE_ROW_TYPES.has(field.type)) return 100;
+  const width = field.admin?.width;
+  const match =
+    typeof width === "string" ? /^(\d+(?:\.\d+)?)%$/.exec(width.trim()) : null;
+  const share = match ? Number(match[1]) : 100;
+  return share > 0 && share <= 100 ? share : 100;
+}
+
+/**
+ * The items in rows, each placed as `placedOf` reads its field, by the width rule every surface that draws a form
+ * follows: fields flow in order and share a row while their shares fit in
+ * it; one that would not fit starts the next; a full-width field and a
+ * whole-row type take a row of their own.
+ */
+export function rowsOf<T>(
+  items: readonly T[],
+  placedOf: (item: T) => Placed
+): T[][] {
+  const rows: T[][] = [];
+  let row: T[] = [];
+  let used = 0;
+  for (const item of items) {
+    const share = shareOfRow(placedOf(item));
+    if (share >= 100 || used + share > 100) {
+      if (row.length > 0) rows.push(row);
+      row = [];
+      used = 0;
+    }
+    if (share >= 100) {
+      rows.push([item]);
+      continue;
+    }
+    row.push(item);
+    used += share;
+  }
+  if (row.length > 0) rows.push(row);
+  return rows;
+}
+
+/**
+ * A row's columns, each as wide as its field's share; a row that does not
+ * fill the width keeps the rest empty, so a lone 50% field is half wide.
+ */
+export function rowColumns(shares: readonly number[]): string {
+  const used = shares.reduce((sum, share) => sum + share, 0);
+  const tracks = used < 100 ? [...shares, 100 - used] : shares;
+  return tracks.map(share => `${share}fr`).join(" ");
+}
+
+/**
  * Whether the preview can check a field: a file cannot be attached here, and
  * a plugin's field draws a placeholder with no answer to give, so asking for
  * either would refuse every submission with no way to satisfy it.

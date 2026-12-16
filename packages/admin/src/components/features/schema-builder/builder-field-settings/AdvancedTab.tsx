@@ -15,7 +15,7 @@ import type { BuilderField } from "../types";
 
 type Props = {
   field: BuilderField;
-  /** The kind whose setting the Localized help points to. */
+  /** The kind whose setting the Translatable help points to. */
   kind: BuilderKind;
   readOnly?: boolean;
   /**
@@ -37,10 +37,10 @@ const NESTED_UNIQUE_TOOLTIP =
 // only the code's name for the same thing.
 // Why a password field offers no Localized switch: the server refuses one marked translatable.
 const NEVER_LOCALIZED_TOOLTIP =
-  "A password is the same in every language, so it cannot be localized.";
+  "A password is the same in every language, so it can't be translated.";
 
 const FIELD_GROUP_LOCALIZED_TOOLTIP =
-  "A field group's localization is set by the fields inside it, not by this switch — a field group reference holds no value of its own to localize. Enable Internationalization on the field group's own settings, then toggle Localized on the inner fields that need per-language values.";
+  "A field group's localization is set by the fields inside it, not by this switch — a field group reference holds no value of its own to translate. Enable Internationalization on the field group's own settings, then turn on Translatable on the inner fields that need per-language values.";
 
 export function AdvancedTab({
   field,
@@ -81,8 +81,9 @@ export function AdvancedTab({
         onChange={v => setAdv({ unique: v })}
       />
       <SwitchRow
-        ariaLabel="Localized"
-        label="Localized"
+        // Called Translatable, as the field's row badge calls it.
+        ariaLabel="Translatable"
+        label="Translatable"
         help={
           isFieldGroupFieldType(field.type)
             ? FIELD_GROUP_LOCALIZED_TOOLTIP
@@ -90,7 +91,7 @@ export function AdvancedTab({
               ? NEVER_LOCALIZED_TOOLTIP
               : // Names the kind being edited: a Single and a field group have
                 // the same Internationalization setting a collection has.
-                `Store a different value per language. Text fields localize by default; toggle to override. Requires the ${BUILDER_KIND_NOUN[kind]}'s Internationalization setting and a migration to create the translations table.`
+                `Store a different value per language. Text fields are translatable by default; switch it to override. Requires the ${BUILDER_KIND_NOUN[kind]}'s Internationalization setting and a migration to create the translations table.`
         }
         // when the author hasn't set this explicitly, reflect the backend
         // smart default (text-like fields localize by default) so the switch shows

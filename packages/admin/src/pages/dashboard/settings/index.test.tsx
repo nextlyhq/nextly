@@ -11,7 +11,7 @@ import { registerComponent } from "@admin/lib/plugins/component-registry";
 
 const SIGNED_IN = "11111111-1111-4111-8111-111111111111";
 
-const { meta, settings } = vi.hoisted(() => ({
+const { meta, settings, usageData } = vi.hoisted(() => ({
   // What the admin metadata delivers to the page's place, set per case.
   meta: { contributions: undefined as AdminContributionsMeta | undefined },
   // Stable across renders, as a query cache returns it: a fresh object on
@@ -20,6 +20,12 @@ const { meta, settings } = vi.hoisted(() => ({
     timezone: "UTC",
     dateFormat: "MM/DD/YYYY",
     timeFormat: "12h",
+  },
+  usageData: {
+    enabled: true,
+    lockedBy: null,
+    changedAt: null,
+    via: null,
   },
 }));
 
@@ -32,6 +38,14 @@ vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({
 vi.mock("@admin/hooks/queries/useGeneralSettings", () => ({
   useGeneralSettings: () => ({ data: settings, isLoading: false }),
   useUpdateGeneralSettings: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+vi.mock("@admin/hooks/queries/useUsageData", () => ({
+  useUsageData: () => ({ data: usageData, isPending: false, isError: false }),
+  useUpdateUsageData: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+    variables: undefined,
+  }),
 }));
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   useCurrentUserPermissions: () => ({ hasPermission: () => true }),
@@ -73,6 +87,20 @@ describe("SettingsGeneralPage's place", () => {
     expect(
       within(form).getByRole("heading", { name: "General Settings" })
     ).toBeTruthy();
+  });
+
+  it("draws the Usage data section after the form's Save Changes, which does not cover it", () => {
+    const { container } = render(<SettingsGeneralPage />);
+    const usage = screen.getByRole("region", { name: "Usage data" });
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(pageForm(container).contains(usage)).toBe(true);
+    // Later in the page than Save Changes.
+    expect(
+      save.compareDocumentPosition(usage) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      within(usage).getByRole("switch", { name: "Share anonymous usage data" })
+    ).toBeChecked();
   });
 
   it("draws a block before the form, told who is looking", () => {

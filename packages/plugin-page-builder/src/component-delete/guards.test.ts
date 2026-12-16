@@ -208,3 +208,84 @@ describe("the component store's lifecycle, as the guard reads it", () => {
     expect(r.reads()).toBe(0);
   });
 });
+
+/**
+ * Any delete of a component but Delete component's own last step is refused.
+ * One of a component in use says where it is used, as the unpublish refusal
+ * does, so a person deleting through the API learns what to change; one of an
+ * unused component points at Delete component.
+ */
+describe("a component's own delete made any other way", () => {
+  function deleteGuard(
+    found: "used" | "unused",
+    partPages: readonly string[] = []
+  ) {
+    const handlers = new Map<string, (context: unknown) => unknown>();
+    registerComponentGuards({
+      ctx: {
+        hooks: {
+          on: (type, _collection, handler) => handlers.set(type, handler),
+        },
+      },
+      components: "components",
+      runs: () => ({ runFor: async () => null }),
+      confirmUnused: async () =>
+        found === "used"
+          ? {
+              kind: "used" as const,
+              keys: ["collection\u001Fpages\u001F1"],
+              complete: true,
+            }
+          : { kind: "unused" as const },
+      lifecycle: async () => true,
+      partPages: {
+        collection: "pages",
+        choosing: async () => ({ ids: partPages, complete: true }),
+      },
+    });
+    return handlers.get("beforeDelete");
+  }
+
+  const read = {
+    find: async () => ({ items: [{ id: "1", title: "Home" }] }),
+  };
+
+  it("names the documents that use it", async () => {
+    await expect(
+      deleteGuard("used")?.({
+        data: { id: "card" },
+        user: { id: "u1" },
+        req: { nextly: read },
+      })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      publicMessage: expect.stringContaining('"Home"'),
+    });
+  });
+
+  it("names a page that chose it as its own header", async () => {
+    await expect(
+      deleteGuard("unused", ["1"])?.({
+        data: { id: "card" },
+        user: { id: "u1" },
+        req: { nextly: read },
+      })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      publicMessage: expect.stringContaining('"Home"'),
+    });
+  });
+
+  it("points an unused one at Delete component", async () => {
+    await expect(
+      deleteGuard("unused")?.({
+        data: { id: "card" },
+        user: { id: "u1" },
+        req: { nextly: read },
+      })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      publicMessage: expect.stringContaining("Delete component"),
+    });
+  });
+});

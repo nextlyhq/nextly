@@ -16,7 +16,8 @@
 import type { BuildColumns } from "drizzle-orm";
 import { sqliteTable, integer, text, index } from "drizzle-orm/sqlite-core";
 
-import { MEDIA_INDEXES, sqliteIndexes } from "../_internal/core-indexes";
+import { MEDIA_INDEXES, sqliteIndexes } from "../_internal/core-indexes-sqlite";
+import { sqliteTagList } from "../_internal/sqlite-tag-list";
 import { sqliteTimestamp } from "../_internal/sqlite-timestamp";
 import { users } from "../users/sqlite";
 
@@ -49,7 +50,8 @@ export function mediaColumns() {
     // Metadata
     altText: text("alt_text"),
     caption: text("caption"),
-    tags: text("tags"), // SQLite stores JSON as TEXT
+    // A list of tags, kept as JSON text: SQLite has no array type.
+    tags: sqliteTagList("tags"),
 
     // Folder organization (null for root/unorganized files)
     // Note: FK reference uses arrow function for forward reference since mediaFolders is defined later
@@ -66,6 +68,23 @@ export function mediaColumns() {
     }),
     uploadedAt: sqliteTimestamp("uploaded_at"),
     updatedAt: sqliteTimestamp("updated_at"),
+
+    // The SHA-256 of the stored file's bytes, as 64 lowercase hex characters:
+    // what tells two records of one file apart from two files. Null for a
+    // record stored before fingerprints, until the background fill reaches it.
+    // Last, as `nextly migrate` adds it to an existing table, so a new install
+    // and an upgraded one hold the same columns in the same order.
+    sha256: text("sha256"),
+
+    // The admin-only thumbnails, the whole image fitted inside a 96 and a 320
+    // px square in WebP, and the picture's main color as `#rrggbb`, made at
+    // upload and on Replace for the library's rows and tiles. Never offered to
+    // the website. Null where no image processing made them, and for a record
+    // stored before they were made. Last, as `nextly migrate` adds them to an
+    // existing table.
+    thumbnail96Url: text("thumbnail_96_url"),
+    thumbnail320Url: text("thumbnail_320_url"),
+    mainColor: text("main_color"),
   };
 }
 

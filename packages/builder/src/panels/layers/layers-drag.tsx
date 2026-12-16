@@ -55,10 +55,13 @@ import {
 } from "../../canvas/geometry-dom";
 import { holdsBlocks } from "../../canvas/keyboard-move";
 import { RefusalNotice } from "../../canvas/refusal-notice";
-import type { EditorState } from "../../editor-state";
 import type { Point, Rect } from "../../geometry";
-import { isLayersLockFacts } from "../../lock-refusal";
-import { refusalAnnouncement, unmovedAnnouncement } from "../../move-refusal";
+import type { EditorState } from "../../store/editor-state";
+import { isLayersLockFacts } from "../../store/lock-refusal";
+import {
+  refusalAnnouncement,
+  unmovedAnnouncement,
+} from "../../store/move-refusal";
 
 import {
   LAYERS_DEPTH_PX,

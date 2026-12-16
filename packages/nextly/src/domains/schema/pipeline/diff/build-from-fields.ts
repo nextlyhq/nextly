@@ -31,22 +31,21 @@ import { NextlyError } from "../../../../errors/nextly-error";
 import { STORAGE_FORMAT } from "../../../../schemas/storage-format";
 import { fieldGroupStructuralDefaults } from "../../../field-groups/services/field-group-schema-service";
 import { resolveLocalizedFieldNames } from "../../../i18n/classify-fields";
-import {
-  keepsTranslationsInside,
-  type StructuredField,
-} from "../../../i18n/shared-structure";
+import { keepsTranslationsInside } from "../../../i18n/shared-structure";
 import {
   assertIndexBuildable,
   type WeighedColumn,
 } from "../../extension/naming";
 import { builderColumnIsUnique } from "../../field-rules";
 import {
+  asDraftRowColumnField,
   componentRelationshipHoldsReferenceList,
   fieldsStoredOnRow,
   getColumnDescriptor,
   getComponentRowColumnDescriptor,
   getSingleRowColumnDescriptor,
   componentRelationIsSingleReference,
+  type ColumnKind,
   type ColumnOrigin,
   kindAndSizes,
   systemColumnsForFields,
@@ -61,6 +60,7 @@ import {
   uniqueIndexNameForColumn,
   uniquenessCanBeAnIndex,
 } from "../../services/index-name";
+import { authorSlugCollation } from "../../services/slug-collation";
 
 import {
   indexKey,
@@ -104,7 +104,11 @@ interface MinimalFieldDef {
 
 /** Optional toggles that affect which system columns are injected. */
 export interface BuildDesiredTableOptions {
-  /** When true, a `status` system column is injected (varchar/text NOT NULL DEFAULT 'draft'). */
+  /**
+   * When true, a `status` system column is injected (varchar/text NOT NULL DEFAULT 'draft'), and
+   * on a collection's table every user field's column accepts NULL, since a draft may leave a
+   * required field empty (`asDraftRowColumnField`).
+   */
   hasStatus?: boolean;
   /**
    * When true, this collection is localized: fields resolved as translatable are stored in the
@@ -488,27 +492,19 @@ export function buildDesiredTableFromFields(
     }
   );
   for (const reserved of systemColumns) {
-    columns.push({
-      name: reserved.name,
-      type: reserved.dialectType,
-      nullable: reserved.nullable,
-      // Forward descriptor default so the classifier doesn't flag status as
-      // `add_required_field_no_default` and require TTY confirmation.
-      default: reserved.default,
-      // Forward the primary-key marker too. The diff exempts primary keys
-      // from the nullability comparison, and without this the exemption
-      // would cover core tables only — every Schema-Builder table would keep
-      // emitting the nullability change SQLite can never satisfy.
-      ...(reserved.primaryKey ? { primaryKey: true as const } : {}),
-    });
+    columns.push(systemColumnSpec(reserved));
   }
 
   // User-defined fields — descriptor module handles layout-only filtering,
   // hasMany/relationTo promotion to JSON, and per-dialect token rendering. A
   // Single's reference columns accept NULL (`getSingleRowColumnDescriptor`).
-  const describeUserColumn = tableName.startsWith("single_")
+  const isSingle = tableName.startsWith("single_");
+  const describeUserColumn = isSingle
     ? getSingleRowColumnDescriptor
     : getColumnDescriptor;
+  // A collection with Draft/Published keeps its required fields' columns nullable: a draft may
+  // leave them empty, and publishing holds the entry to `required` (`asDraftRowColumnField`).
+  const keepsDrafts = options.hasStatus === true && !isSingle;
   for (const stored_ of stored) {
     if (localizedNames.has(stored_.name)) continue; // lives in the companion table
     // A repeater or group keeping one structure on a translated entity has its main column
@@ -516,12 +512,14 @@ export function buildDesiredTableFromFields(
     // field's is. Its rows get their structure only from `nextly migrate`'s data step where an
     // earlier release translated it whole, and a NOT NULL column there cannot be made before
     // that step runs, which a migration must not wait for.
-    const field =
+    const field = asDraftRowColumnField(
       options.localized === true &&
-      stored_.required === true &&
-      keepsTranslationsInside(stored_, true)
+        stored_.required === true &&
+        keepsTranslationsInside(stored_, true)
         ? { ...stored_, required: false }
-        : stored_;
+        : stored_,
+      keepsDrafts
+    );
     const desc = describeUserColumn(
       // The descriptor's input type is FieldDefinition; this util is
       // structurally compatible (same name/type/required/hasMany/relationTo
@@ -532,7 +530,10 @@ export function buildDesiredTableFromFields(
       options.builtBy
     );
     if (!desc) continue;
-    columns.push(userColumnSpec(field, desc, dialect));
+    columns.push({
+      ...userColumnSpec(field, desc, dialect),
+      ...slugCollationOf(desc, dialect),
+    });
   }
 
   const indexes = collectionIndexSpecs(tableName, stored, {
@@ -597,6 +598,39 @@ export function buildDesiredTableFromFields(
  * A user field's column as the desired schema states it, from its descriptor: the default is left
  * to the application, and a relation's column carries its markers (`referenceMarkerOn`).
  */
+/** A system column's descriptor as the diff reads it. */
+function systemColumnSpec(
+  reserved: ReturnType<typeof systemColumnsForFields>[number]
+): ColumnSpec {
+  return {
+    name: reserved.name,
+    type: reserved.dialectType,
+    nullable: reserved.nullable,
+    // Forward descriptor default so the classifier doesn't flag status as
+    // `add_required_field_no_default` and require TTY confirmation.
+    default: reserved.default,
+    // Forward the primary-key marker too. The diff exempts primary keys
+    // from the nullability comparison, and without this the exemption
+    // would cover core tables only — every Schema-Builder table would keep
+    // emitting the nullability change SQLite can never satisfy.
+    ...(reserved.primaryKey ? { primaryKey: true as const } : {}),
+    // The collation the column must compare by (MySQL's slug), so the diff
+    // can move a live column that compares otherwise.
+    ...(reserved.collation !== undefined
+      ? { collation: reserved.collation }
+      : {}),
+  };
+}
+
+/** An author's own `slug` column's collation, as a column spec states it (`authorSlugCollation`). */
+function slugCollationOf(
+  desc: { name: string; kind: ColumnKind },
+  dialect: SupportedDialect
+): Pick<ColumnSpec, "collation"> {
+  const collation = authorSlugCollation(desc, dialect);
+  return collation === undefined ? {} : { collation };
+}
+
 function userColumnSpec(
   field: MinimalFieldDef,
   desc: { name: string; dialectType: string; nullable: boolean; kind: string },

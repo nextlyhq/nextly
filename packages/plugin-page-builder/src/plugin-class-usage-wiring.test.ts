@@ -13,6 +13,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import { fakeInitContext } from "./__tests__/plugin-init-context";
+
 import { UNDETERMINED_CLASS_ID } from "./class-usage-reconcile";
 import { pageBuilder } from "./plugin";
 import { UNDETERMINED_TOKEN_ID } from "./token-usage";
@@ -46,23 +48,28 @@ function fakeDatabase() {
   return { db, inserted };
 }
 
-/** The parts of a plugin context `init` reaches for, and nothing more. */
+/**
+ * The shared fake context, recording what `init` registers and writing to a
+ * database that keeps what is inserted.
+ */
 function initContext(renameMap: Record<string, string> = {}) {
   const database = fakeDatabase();
   const registered: string[] = [];
   const handlers: ((c: Record<string, unknown>) => unknown)[] = [];
   const byKey = new Map<string, ((c: Record<string, unknown>) => unknown)[]>();
+  const base = fakeInitContext();
   const ctx = {
+    ...base,
     // What `.rename()` resolves to. Identity when nothing was renamed, which is
     // the shape core builds for every plugin.
     self: {
+      ...base.self,
       collections: {
         nx_pb_class_usage: renameMap.nx_pb_class_usage ?? "nx_pb_class_usage",
       },
-      singles: {},
-      name: "@nextlyhq/plugin-page-builder",
     },
     hooks: {
+      ...base.hooks,
       on: (
         type: string,
         collection: string,
@@ -77,21 +84,8 @@ function initContext(renameMap: Record<string, string> = {}) {
         const key = `${type}:${collection}`;
         byKey.set(key, [...(byKey.get(key) ?? []), handler]);
       },
-      off: vi.fn(),
-      onBeforeOperation: vi.fn(),
-      offBeforeOperation: vi.fn(),
-      onInTransaction: vi.fn(),
-      offInTransaction: vi.fn(),
-      onCollectionDelete: vi.fn(),
     },
-    services: {
-      collections: { getCollection: vi.fn(async () => ({})) },
-      plugins: {},
-    },
-    config: {},
-    logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
     db: database.db,
-    dialect: "sqlite",
   };
   /**
    * The class-usage handler for one phase, selected by what it was registered

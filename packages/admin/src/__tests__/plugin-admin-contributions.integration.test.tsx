@@ -54,6 +54,7 @@ describe("plugin admin contributions (live render, B4)", () => {
           name: "@acme/p",
           version: "1.0.0",
           collections: [],
+          placement: "settings",
           menu: [
             { label: "Forms", to: "/forms", requiredPermission: "read-forms" },
             {
@@ -68,7 +69,7 @@ describe("plugin admin contributions (live render, B4)", () => {
 
     renderWithProviders(
       <SidebarProvider>
-        <PluginMenuItems isActive={() => false} section="plugins" />
+        <PluginMenuItems isActive={() => false} section="settings" />
       </SidebarProvider>
     );
 

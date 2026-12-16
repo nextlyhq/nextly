@@ -183,9 +183,11 @@ names nothing.
 
 ## Using it
 
-An editor opens an entry, clicks **Copy shareable link**, and pastes it to
-whoever needs to see the draft. Opening it starts a preview session scoped to
-that entry and forwards to the page.
+An editor opens an entry, opens the menu on the arrow beside the main button
+(**Publish** on a draft, or **Save draft** for someone who can't publish),
+chooses **Share preview link…**, then **Create and copy link**, and pastes the
+link to whoever needs to see the draft. Opening it starts a preview session
+scoped to that entry and forwards to the page.
 
 The link is a **bearer credential** — anyone holding it can read that one
 draft. It is minted fresh on every click rather than cached, because it carries
@@ -236,6 +238,17 @@ before.
 They can read the one entry the link names, in the locale it names, as it
 stands right now — including unpublished edits to an already-published page.
 
+A Single's link names one language whenever the Single keeps a value per
+language. Every site keeps translatable fields per language, so that is any
+Single with a text field, translated or not: a link naming no language would
+open every language's draft, and is refused. Share and Preview name the language
+being edited, or the site's default, which is `en` on a site that declares no
+languages. A Single whose fields are all shared needs no language. To mint one
+yourself, read the Single's schema (`GET /admin/api/singles/:slug/schema`):
+`previewLinkLanguage.required` says whether the link must name a language, and
+`previewLinkLanguage.defaultLocale` names the default. This field is
+`@experimental`.
+
 They cannot browse to other drafts. Every refusal — an expired token, a revoked
 one, a forged one, an entry since deleted — answers with the same bare `404`,
 with no cookie and no draft mode. That uniformity is intentional: a different
@@ -267,8 +280,11 @@ that cannot honour it.
 **The admin says this site has no address configured.** The link has to name a
 host, because it travels by email and chat to someone with no session. Nextly
 takes that host from the **Site URL** setting, and falls back to
-`NEXT_PUBLIC_APP_URL` when it is empty — so this means neither is set, or one of
-them holds something that is not an `http(s)` address. Set either; the setting
+`NEXT_PUBLIC_APP_URL` when it is empty. With neither set, it uses the address
+the admin was opened on, but only one your site has said is its own: an origin
+in `NEXTLY_ALLOWED_ORIGINS`, Vercel's own addresses, or `localhost` under `next
+dev`. So this means none of those answers, or a setting holds something that is
+not an `http(s)` address. Set either; the setting
 is what you want when the admin and the site are on different origins, since it
 is the only one that can name the site rather than the app the admin runs in.
 

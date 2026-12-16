@@ -23,22 +23,22 @@ import type { Command } from "commander";
 import type { NextlyServiceConfig } from "../../di/register";
 import { pluginAdminSlug } from "../../plugins/admin-meta";
 import { getCoreVersion } from "../../plugins/core-version";
+import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
 import {
   collectPluginInfo,
   findPluginInfo,
   type PluginInfo,
 } from "../../plugins/plugin-introspection";
+import { createContext, type CommandContext } from "../context";
 import { exitWithError, failWithError } from "../errors";
 import { installTargetUnclear, pluginNotFound } from "../errors/areas/plugins";
-import { createContext, type CommandContext } from "../program";
+import { environmentDialect } from "../utils/adapter";
 import { loadConfig } from "../utils/config-loader";
 import {
   readDataLossConsent,
   type AcceptDataLossOption,
 } from "../utils/data-loss-consent";
 import type { Logger } from "../utils/logger";
-
-export { registerPluginsCommand } from "./plugins.command";
 
 interface PluginsCommandOptions {
   config?: string;
@@ -116,6 +116,13 @@ export function renderPluginInfo(
   // reach the plugin declared but nobody can see is not reviewable.
   const { manifest } = info;
   list("outbound hosts", manifest.outbound);
+  // Beside the hosts it applies to: how long a request to them may be held.
+  if (manifest.timeoutSeconds !== undefined) {
+    logger.keyValue(
+      "outbound time limit",
+      `${manifest.timeoutSeconds} seconds`
+    );
+  }
   logger.keyValue("raw SQL", manifest.rawSql ? "declared" : "no");
   logger.keyValue(
     "finishes logins",
@@ -154,6 +161,24 @@ async function loadPluginInfos(
     config.plugins ?? [],
     { coreVersion: getCoreVersion(), consent: pluginConsent }
   );
+}
+
+/**
+ * The site as a plugin's fit reads it (`pluginFitsSite`): this Nextly's version, the database the
+ * environment names (undefined where it names none), and each plugin the configuration registers,
+ * by name, with its version. The plugins come from the same loading `list` and `info` read, so
+ * the three commands see one set; nothing is fetched and no database is opened.
+ */
+export async function loadPluginSiteFacts(
+  options: PluginsCommandOptions = {}
+): Promise<PluginSiteFacts> {
+  const infos = await loadPluginInfos(options);
+  const named = environmentDialect(process.env);
+  return {
+    nextlyVersion: getCoreVersion(),
+    database: "dialect" in named ? named.dialect : undefined,
+    plugins: Object.fromEntries(infos.map(info => [info.name, info.version])),
+  };
 }
 
 /** Execute `nextly plugins list`. */

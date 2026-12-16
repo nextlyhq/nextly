@@ -25,13 +25,22 @@ import {
   type EntryDesignsReads,
 } from "./entry-designs-route";
 import type { TemplateGuardSetup } from "./template-guard";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 /** A collection record with an address field, so it may have a template. */
 const POSTS = {
   slug: "posts",
+  // One of the site's own types, defined in code.
+  source: "code",
   labels: { singular: "Post", plural: "Posts" },
   fields: [{ name: "slug", type: "text" }],
 };
+
+/** A published post, as its reader reads it. */
+const LIVE_ENTRY = { id: "p1", slug: "hello", status: "published" };
+
+/** Posts' template, published, so its entries are drawn. */
+const PUBLISHED_TEMPLATE = [{ id: 5, title: "Blog post", status: "published" }];
 
 const ALL_RIGHTS = {
   "read-posts": true,
@@ -39,16 +48,55 @@ const ALL_RIGHTS = {
   "create-templates": true,
 };
 
-function guard(record: Record<string, unknown> | null = POSTS) {
+function guard(
+  record: Record<string, unknown> | null = POSTS,
+  /** The template addresses the site's code declares, by collection. */
+  declaredAddresses: ReadonlyMap<string, string> = new Map()
+) {
   const readCollection = vi.fn(() => Promise.resolve(record));
   const setup: TemplateGuardSetup = {
     templatesCollection: "templates",
     ownCollections: () => new Set(["templates", "pages"]),
     readCollection,
     holderOf: () => Promise.resolve(null),
+    templatesOf: async () => [],
+    workingDraftTitleOf: async () => null,
+    picks: noPickServices(),
     entryExists: () => Promise.resolve(true),
+    holdEntry: () => Promise.resolve(true),
+    declaredAddresses,
+    addressHolderOf: () => Promise.resolve(null),
   };
   return { setup, readCollection };
+}
+
+/**
+ * Whether a templates read is the one for the collection's default and its
+ * alternates together, rather than for own designs.
+ */
+function readsCollectionTemplates(
+  args: Parameters<EntryDesignsReads["templates"]>[0]
+): boolean {
+  return "or" in args.where;
+}
+
+/** The read of the collection's default and alternates, as the route sends it. */
+const COLLECTION_TEMPLATES_WHERE = {
+  or: [
+    { collection: { equals: "posts" } },
+    { alternateOf: { equals: "posts" } },
+  ],
+};
+
+/** The default's rows and the alternates', each naming the collection as stored. */
+function collectionTemplateRows(
+  base: readonly Record<string, unknown>[] = [],
+  alternates: readonly Record<string, unknown>[] = []
+): Record<string, unknown>[] {
+  return [
+    ...base.map(row => ({ collection: "posts", ...row })),
+    ...alternates.map(row => ({ alternateOf: "posts", ...row })),
+  ];
 }
 
 function design(id: string, entryId: string): Record<string, unknown> {
@@ -60,16 +108,47 @@ function reads(
   rows: {
     base?: Record<string, unknown>[];
     designs?: Record<string, unknown>[];
+    alternates?: Record<string, unknown>[];
+    /** Which alternate each entry picked, by entry id, as stored. */
+    picks?: Record<string, string>;
+    /** The entries the caller may update; every one when absent. */
+    writable?: readonly string[];
   } = {},
   /** The entries the caller may read; every one when absent. */
-  readable?: readonly string[]
+  readable?: readonly string[],
+  /** Where the site declares the entries are shown; nowhere when absent. */
+  site: { readonly address: string | null } | null = null,
+  /** The asked entry as the caller reads it; null where they may not. */
+  entry: Record<string, unknown> | null = LIVE_ENTRY,
+  /** Who holds a page's address in the store; the asked post by default. */
+  holder: { collection: string; id: string } | null = {
+    collection: "posts",
+    id: "p1",
+  }
 ) {
   const templates = vi.fn<EntryDesignsReads["templates"]>(args =>
     Promise.resolve({
-      rows:
-        "collection" in args.where ? (rows.base ?? []) : (rows.designs ?? []),
+      rows: readsCollectionTemplates(args)
+        ? collectionTemplateRows(rows.base, rows.alternates)
+        : (rows.designs ?? []),
       hasNext: false,
     })
+  );
+  const picks = vi.fn<EntryDesignsReads["picks"]>((_collection, ids) =>
+    Promise.resolve(
+      new Map(
+        Object.entries(rows.picks ?? {}).filter(([entry]) =>
+          ids.includes(entry)
+        )
+      )
+    )
+  );
+  const mayPick = vi.fn<EntryDesignsReads["mayPick"]>((_collection, entry) =>
+    Promise.resolve(
+      entry === undefined
+        ? rights["update-posts"] === true
+        : rows.writable === undefined || rows.writable.includes(entry)
+    )
   );
   const readableEntries = vi.fn<EntryDesignsReads["readableEntries"]>(
     (_collection, ids) =>
@@ -78,6 +157,23 @@ function reads(
           ids.filter(id => readable === undefined || readable.includes(id))
         )
       )
+  );
+  // Core lists Posts among the types with no address unless the site
+  // declares one.
+  const typesWithoutAddress = vi.fn<EntryDesignsReads["typesWithoutAddress"]>(
+    () =>
+      Promise.resolve(
+        site === null ? [{ kind: "collection", slug: "posts" }] : []
+      )
+  );
+  const entryAddress = vi.fn<EntryDesignsReads["entryAddress"]>(() =>
+    Promise.resolve(site?.address ?? null)
+  );
+  const entryRow = vi.fn<EntryDesignsReads["entryRow"]>(() =>
+    Promise.resolve(entry)
+  );
+  const addressHolder = vi.fn<EntryDesignsReads["addressHolder"]>(() =>
+    Promise.resolve(holder)
   );
   const injected: EntryDesignsReads = {
     can: (action, slug) =>
@@ -92,8 +188,24 @@ function reads(
       ),
     templates,
     readableEntries,
+    typesWithoutAddress,
+    entryAddress,
+    entryRow,
+    addressHolder,
+    picks,
+    mayPick,
   };
-  return { injected, templates, readableEntries };
+  return {
+    injected,
+    picks,
+    mayPick,
+    templates,
+    readableEntries,
+    typesWithoutAddress,
+    entryAddress,
+    entryRow,
+    addressHolder,
+  };
 }
 
 const POSTS_ASK: EntryDesignsAsk = { collection: "posts" };
@@ -108,7 +220,7 @@ function pagedReads(count: number, readable: (index: number) => boolean) {
   );
   const injected = reads(ALL_RIGHTS).injected;
   const templates = vi.fn<EntryDesignsReads["templates"]>(args => {
-    if ("collection" in args.where) {
+    if (readsCollectionTemplates(args)) {
       return Promise.resolve({ rows: [], hasNext: false });
     }
     const start = ((args.page ?? 1) - 1) * args.limit;
@@ -126,7 +238,7 @@ function pagedReads(count: number, readable: (index: number) => boolean) {
     designPages: () =>
       templates.mock.calls
         .map(([args]) => args)
-        .filter(args => !("collection" in args.where))
+        .filter(args => !readsCollectionTemplates(args))
         .map(args => args.page),
   };
 }
@@ -158,7 +270,10 @@ describe("readEntryDesigns", () => {
       template: null,
       templateReadable: false,
       mayCreateTemplate: false,
-      mayGiveDesign: false,
+      alternates: [],
+      picks: {},
+      mayPick: false,
+      mayMakeTemplate: false,
     });
   });
 
@@ -252,7 +367,7 @@ describe("readEntryDesigns", () => {
     );
   });
 
-  it("answers the template, and offers an own design only while it is published", async () => {
+  it("answers the default template, and offers a first one only while there is none", async () => {
     const { setup } = guard();
     const published = reads(ALL_RIGHTS, {
       base: [{ id: 5, title: "Blog post", status: "published" }],
@@ -261,22 +376,481 @@ describe("readEntryDesigns", () => {
     expect(live.meta).toMatchObject({
       template: { id: "5", title: "Blog post", status: "published" },
       templateReadable: true,
-      mayGiveDesign: true,
-      // There is one already, so another is not offered.
+      // There is one already, so another first one is not offered.
       mayCreateTemplate: false,
     });
-
-    const draft = reads(ALL_RIGHTS, {
-      base: [{ id: 5, title: "Blog post", status: "draft" }],
-    });
-    const notLive = await readEntryDesigns(POSTS_ASK, setup, draft.injected);
-    expect(notLive.meta.mayGiveDesign).toBe(false);
-    expect(notLive.meta.mayCreateTemplate).toBe(false);
 
     const none = reads(ALL_RIGHTS);
     const empty = await readEntryDesigns(POSTS_ASK, setup, none.injected);
     expect(empty.meta.mayCreateTemplate).toBe(true);
-    expect(empty.meta.mayGiveDesign).toBe(false);
+  });
+
+  it("lists the alternates by name, whatever order they are read in", async () => {
+    const { setup } = guard();
+    const { injected, templates } = reads(ALL_RIGHTS, {
+      base: [{ id: 5, title: "Jobs", status: "published" }],
+      alternates: [
+        { id: "a2", title: "Jobs · Internship", status: "draft" },
+        { id: "a1", title: "jobs · Featured", status: "published" },
+      ],
+    });
+    const answer = await readEntryDesigns(POSTS_ASK, setup, injected);
+
+    expect(answer.meta.template?.id).toBe("5");
+    expect(answer.meta.alternates).toEqual([
+      { id: "a1", title: "jobs · Featured", status: "published" },
+      { id: "a2", title: "Jobs · Internship", status: "draft" },
+    ]);
+    // The default and the alternates in one read: each read is a page and
+    // its count, and the entry's Design section asks this on every load.
+    expect(
+      templates.mock.calls.filter(([args]) => readsCollectionTemplates(args))
+    ).toEqual([
+      [expect.objectContaining({ where: COLLECTION_TEMPLATES_WHERE, page: 1 })],
+    ]);
+  });
+
+  it("reads every alternate a page at a time, so a pick of one past the first page is still answered", async () => {
+    const { setup } = guard();
+    const alternates = Array.from({ length: 600 }, (_, at) => ({
+      id: `a${String(at).padStart(3, "0")}`,
+      title: `Jobs ${String(at).padStart(3, "0")}`,
+      status: "published",
+    }));
+    const { injected } = reads(ALL_RIGHTS, {
+      base: [{ id: 5, title: "Jobs", status: "published" }],
+      picks: { p1: "a550" },
+    });
+    // A read is clamped to 500 rows, as core's find clamps it.
+    const stored = collectionTemplateRows(
+      [{ id: 5, title: "Jobs", status: "published" }],
+      alternates
+    );
+    const templates = vi.fn<EntryDesignsReads["templates"]>(args => {
+      if (!readsCollectionTemplates(args)) {
+        return injected.templates(args);
+      }
+      const size = Math.min(args.limit, 500);
+      const start = ((args.page ?? 1) - 1) * size;
+      return Promise.resolve({
+        rows: stored.slice(start, start + size),
+        hasNext: start + size < stored.length,
+      });
+    });
+    const answer = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      setup,
+      { ...injected, templates }
+    );
+    expect(answer.meta.alternates).toHaveLength(600);
+    expect(answer.meta.picks).toEqual({ p1: "a550" });
+  });
+
+  it("answers the asked entry's pick, only of an alternate listed, and none for the collection's list", async () => {
+    const { setup } = guard();
+    const rows = {
+      base: [{ id: 5, title: "Jobs", status: "published" }],
+      alternates: [{ id: "a1", title: "Jobs · Featured", status: "published" }],
+      picks: { p1: "a1", p2: "gone" },
+    };
+    const one = reads(ALL_RIGHTS, rows);
+    const entry = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      setup,
+      one.injected
+    );
+    expect(entry.meta.picks).toEqual({ p1: "a1" });
+    expect(one.picks).toHaveBeenCalledWith("posts", ["p1"]);
+
+    // A pick naming an alternate deleted since is no pick: the default draws.
+    const gone = reads(ALL_RIGHTS, rows);
+    const second = await readEntryDesigns(
+      { collection: "posts", entry: "p2" },
+      setup,
+      gone.injected
+    );
+    expect(second.meta.picks).toEqual({});
+
+    const list = reads(ALL_RIGHTS, rows);
+    const listed = await readEntryDesigns(POSTS_ASK, setup, list.injected);
+    expect(listed.meta.picks).toEqual({});
+    expect(list.picks).not.toHaveBeenCalled();
+  });
+
+  it("answers the picks of the entries asked about that the caller may read", async () => {
+    const { setup } = guard();
+    const { injected } = reads(
+      ALL_RIGHTS,
+      {
+        base: [{ id: 5, title: "Jobs", status: "published" }],
+        alternates: [
+          { id: "a1", title: "Jobs · Featured", status: "published" },
+        ],
+        picks: { p1: "a1", p2: "a1" },
+      },
+      ["p2"]
+    );
+    const answer = await readEntryDesigns(
+      { collection: "posts", entries: ["p1", "p2"] },
+      setup,
+      injected
+    );
+    expect(answer.meta.picks).toEqual({ p2: "a1" });
+  });
+
+  it("lets pick the entry's template only a caller who may update it, and only once there is a default", async () => {
+    const { setup } = guard();
+    const base = [{ id: 5, title: "Jobs", status: "published" }];
+    const writable = reads(ALL_RIGHTS, { base, writable: ["p1"] });
+    const mine = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      setup,
+      writable.injected
+    );
+    expect(mine.meta.mayPick).toBe(true);
+    expect(writable.mayPick).toHaveBeenCalledWith("posts", "p1");
+
+    const theirs = await readEntryDesigns(
+      { collection: "posts", entry: "p2" },
+      setup,
+      reads(ALL_RIGHTS, { base, writable: ["p1"] }).injected
+    );
+    expect(theirs.meta.mayPick).toBe(false);
+
+    // Without a default nobody picks, so the entry is not asked about:
+    // asking reads it.
+    const without = reads(ALL_RIGHTS, { writable: ["p1"] });
+    const noDefault = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      setup,
+      without.injected
+    );
+    expect(noDefault.meta.mayPick).toBe(false);
+    expect(without.mayPick).not.toHaveBeenCalled();
+  });
+
+  it("offers to make an own design a template only to a caller who may create and update templates", async () => {
+    const { setup } = guard();
+    const base = [{ id: 5, title: "Jobs", status: "published" }];
+    const both = await readEntryDesigns(
+      POSTS_ASK,
+      setup,
+      reads({ ...ALL_RIGHTS, "update-templates": true }, { base }).injected
+    );
+    expect(both.meta.mayMakeTemplate).toBe(true);
+    const createOnly = await readEntryDesigns(
+      POSTS_ASK,
+      setup,
+      reads(ALL_RIGHTS, { base }).injected
+    );
+    expect(createOnly.meta.mayMakeTemplate).toBe(false);
+  });
+
+  it("says the site's own route shows a collection the page builder has no address for", async () => {
+    const { setup } = guard();
+    const { injected, entryAddress } = reads(ALL_RIGHTS, {}, undefined, {
+      address: "/blog/hello",
+    });
+    const answer = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      setup,
+      injected
+    );
+
+    expect(answer.meta.servedBySite).toEqual({ address: "/blog/hello" });
+    expect(entryAddress).toHaveBeenCalledWith("posts", "p1");
+    // A template is still offered: one with an address would draw them.
+    expect(answer.meta.mayCreateTemplate).toBe(true);
+  });
+
+  it("says nothing of the site's route where a template address serves the entries", async () => {
+    const site = { address: "/blog/hello" };
+    const declared = reads(ALL_RIGHTS, {}, undefined, site);
+    const inCode = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      declared.injected
+    );
+    expect(inCode.meta.servedBySite).toBeNull();
+    expect(declared.typesWithoutAddress).not.toHaveBeenCalled();
+
+    const stored = reads(
+      ALL_RIGHTS,
+      {
+        base: [
+          { id: 5, title: "Blog post", status: "draft", address: "/blog" },
+        ],
+      },
+      undefined,
+      site
+    );
+    const onTemplate = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard().setup,
+      stored.injected
+    );
+    expect(onTemplate.meta.servedBySite).toBeNull();
+    expect(stored.typesWithoutAddress).not.toHaveBeenCalled();
+  });
+
+  it("says nothing of the site's route where the site declares no address", async () => {
+    const { injected } = reads(ALL_RIGHTS);
+    const answer = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard().setup,
+      injected
+    );
+    expect(answer.meta.servedBySite).toBeNull();
+  });
+
+  it("answers where the page builder serves the entries: code first, then the template's own address", async () => {
+    const base = [
+      { id: 5, title: "Blog post", status: "published", address: "/stories" },
+    ];
+    const inCode = await readEntryDesigns(
+      POSTS_ASK,
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      reads(ALL_RIGHTS, { base }).injected
+    );
+    expect(inCode.meta.address).toBe("/blog");
+
+    const stored = await readEntryDesigns(
+      POSTS_ASK,
+      guard().setup,
+      reads(ALL_RIGHTS, { base }).injected
+    );
+    expect(stored.meta.address).toBe("/stories");
+
+    const none = await readEntryDesigns(
+      POSTS_ASK,
+      guard().setup,
+      reads(ALL_RIGHTS, {
+        base: [{ id: 5, title: "Blog post", status: "published" }],
+      }).injected
+    );
+    expect(none.meta.address).toBeNull();
+  });
+
+  it("names the entry's own page by the page builder's address and its slug, reading only those fields, once, as the caller", async () => {
+    // Core's own address for the collection says elsewhere: the page
+    // builder's address is the one its pages are served at.
+    const { injected, entryRow, entryAddress, readableEntries } = reads(
+      ALL_RIGHTS,
+      { base: PUBLISHED_TEMPLATE },
+      undefined,
+      { address: "/elsewhere/hello" }
+    );
+    const answer = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      injected
+    );
+    expect(answer.meta.entryPage).toBe("/blog/hello");
+    // Only the slug: Posts has no Draft/Published lifecycle.
+    expect(entryRow).toHaveBeenCalledTimes(1);
+    expect(entryRow).toHaveBeenCalledWith("posts", "p1", ["slug"]);
+    expect(entryAddress).not.toHaveBeenCalled();
+    expect(readableEntries).not.toHaveBeenCalledWith("posts", ["p1"]);
+  });
+
+  it("names no page for an entry the caller may not read", async () => {
+    const { injected } = reads(
+      ALL_RIGHTS,
+      { base: PUBLISHED_TEMPLATE },
+      undefined,
+      null,
+      null
+    );
+    const answer = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      injected
+    );
+    expect(answer.meta.entryPage).toBeNull();
+  });
+
+  it("names no page for a draft in a collection with drafts, so it never links to a page the site does not serve", async () => {
+    const draft = { id: "p1", slug: "hello", status: "draft" };
+    const drafts = reads(
+      ALL_RIGHTS,
+      { base: PUBLISHED_TEMPLATE },
+      undefined,
+      null,
+      draft
+    );
+    const withDrafts = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard({ ...POSTS, status: true }, new Map([["posts", "/blog"]])).setup,
+      drafts.injected
+    );
+    expect(withDrafts.meta.entryPage).toBeNull();
+    // With drafts, its status is read beside its slug.
+    expect(drafts.entryRow).toHaveBeenCalledWith("posts", "p1", [
+      "slug",
+      "status",
+    ]);
+    // The control: the same entry published is served there.
+    const published = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard({ ...POSTS, status: true }, new Map([["posts", "/blog"]])).setup,
+      reads(
+        ALL_RIGHTS,
+        { base: PUBLISHED_TEMPLATE },
+        undefined,
+        null,
+        LIVE_ENTRY
+      ).injected
+    );
+    expect(published.meta.entryPage).toBe("/blog/hello");
+    // Without drafts every entry is live, whatever a field named status holds.
+    const noDrafts = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      reads(ALL_RIGHTS, { base: PUBLISHED_TEMPLATE }, undefined, null, draft)
+        .injected
+    );
+    expect(noDrafts.meta.entryPage).toBe("/blog/hello");
+  });
+
+  it("names no page while nothing draws the entry: its template a draft and no own design published", async () => {
+    const draftTemplate = [{ id: 5, title: "Blog post", status: "draft" }];
+    const unserved = reads(ALL_RIGHTS, { base: draftTemplate });
+    const answer = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      unserved.injected
+    );
+    expect(answer.meta.entryPage).toBeNull();
+    expect(unserved.entryRow).not.toHaveBeenCalled();
+    // The entry's own design, published, draws it there.
+    const own = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      reads(ALL_RIGHTS, {
+        base: draftTemplate,
+        designs: [{ ...design("d1", "p1"), status: "published" }],
+      }).injected
+    );
+    expect(own.meta.entryPage).toBe("/blog/hello");
+  });
+
+  it("names no page while another document still holds the address, and the page once the entry holds it", async () => {
+    // A published page at /blog/hello keeps it while this post waits.
+    const held = reads(
+      ALL_RIGHTS,
+      { base: PUBLISHED_TEMPLATE },
+      undefined,
+      null,
+      LIVE_ENTRY,
+      { collection: "pages", id: "page-9" }
+    );
+    const waiting = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      held.injected
+    );
+    expect(waiting.meta.entryPage).toBeNull();
+    expect(held.addressHolder).toHaveBeenCalledWith("/blog/hello");
+    // Nobody holds it yet: still no page to send anyone to.
+    const unheld = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      reads(
+        ALL_RIGHTS,
+        { base: PUBLISHED_TEMPLATE },
+        undefined,
+        null,
+        LIVE_ENTRY,
+        null
+      ).injected
+    );
+    expect(unheld.meta.entryPage).toBeNull();
+  });
+
+  it("names no page for an entry with no slug to be served at", async () => {
+    const answer = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      reads(ALL_RIGHTS, { base: PUBLISHED_TEMPLATE }, undefined, null, {
+        id: "p1",
+        slug: "",
+      }).injected
+    );
+    expect(answer.meta.entryPage).toBeNull();
+  });
+
+  it("names no page without an address, or without one entry asked about", async () => {
+    const site = { address: "/blog/hello" };
+    const noAddress = reads(ALL_RIGHTS, {}, undefined, site);
+    expect(
+      (
+        await readEntryDesigns(
+          { collection: "posts", entry: "p1" },
+          guard().setup,
+          noAddress.injected
+        )
+      ).meta.entryPage
+    ).toBeNull();
+    const list = reads(ALL_RIGHTS, {}, undefined, site);
+    expect(
+      (
+        await readEntryDesigns(
+          POSTS_ASK,
+          guard(POSTS, new Map([["posts", "/blog"]])).setup,
+          list.injected
+        )
+      ).meta.entryPage
+    ).toBeNull();
+    expect(list.entryRow).not.toHaveBeenCalled();
+  });
+
+  it("gives no address to a caller who may not read templates", async () => {
+    const answer = await readEntryDesigns(
+      POSTS_ASK,
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      reads({ "read-posts": true }).injected
+    );
+    expect(answer.meta.templateReadable).toBe(false);
+    expect(answer.meta.address).toBeNull();
+    expect(answer.meta.entryPage).toBeNull();
+    expect(answer.meta.hasPages).toBe(false);
+  });
+
+  it("says the collection has pages with an address in code, a template, or the site's own route, and not otherwise", async () => {
+    const declared = await readEntryDesigns(
+      POSTS_ASK,
+      guard(POSTS, new Map([["posts", "/blog"]])).setup,
+      reads(ALL_RIGHTS).injected
+    );
+    expect(declared.meta.hasPages).toBe(true);
+
+    // A draft template with no address still makes the collection one with
+    // pages: it is what its entries will be drawn with.
+    const templated = await readEntryDesigns(
+      POSTS_ASK,
+      guard().setup,
+      reads(ALL_RIGHTS, {
+        base: [{ id: 5, title: "Blog post", status: "draft" }],
+      }).injected
+    );
+    expect(templated.meta.hasPages).toBe(true);
+
+    const siteServed = await readEntryDesigns(
+      { collection: "posts", entry: "p1" },
+      guard().setup,
+      reads(ALL_RIGHTS, {}, undefined, { address: "/stories/a" }).injected
+    );
+    expect(siteServed.meta.hasPages).toBe(true);
+
+    const neither = await readEntryDesigns(
+      POSTS_ASK,
+      guard().setup,
+      reads(ALL_RIGHTS).injected
+    );
+    expect(neither.meta.hasPages).toBe(false);
+    // Still a collection a template could draw, made on purpose from the
+    // Collection templates list; nothing suggests it one.
+    expect(neither.meta.templateAllowed).toBe(true);
   });
 
   it("offers no template on a collection that cannot have one", async () => {
@@ -313,7 +887,7 @@ describe("the own designs of some entries", () => {
     expect(answer.meta.hasNext).toBe(false);
     const designReads = templates.mock.calls
       .map(([args]) => args)
-      .filter(args => !("collection" in args.where));
+      .filter(args => !readsCollectionTemplates(args));
     expect(designReads).toEqual([
       expect.objectContaining({
         where: { entry: { in: ["posts/p7", "posts/p8", "posts/p9"] } },

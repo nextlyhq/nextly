@@ -10,7 +10,7 @@
 import * as React from "react";
 
 import { selectionLock } from "../canvas/selection-ops";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 
 import { SelectionCard } from "./block-card";
 import {
@@ -64,9 +64,9 @@ export function ManyBlocksPanel({
         held={editor.selection.ids.length - changeable.length}
         onLock={plan === null ? undefined : () => editor.applyAll(plan.ops)}
       />
+      {/* One short line, as every panel's help is: what to do next. */}
       <p className="nx-inspector__note">
-        Editing properties across several blocks is not available yet. Select
-        one block to edit what it holds.
+        Select one block to change its settings.
       </p>
     </div>
   );

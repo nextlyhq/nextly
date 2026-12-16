@@ -116,7 +116,7 @@ async function openLibrary(): Promise<HTMLElement> {
   fireEvent.click(screen.getByRole("button", { name: "Choose from library" }));
   await screen.findByRole("option", { name: "spring-banner.jpg" });
   return screen.getByRole("combobox", {
-    name: "Find an image, or paste an address",
+    name: "Find an image, or paste a link",
   });
 }
 
@@ -141,7 +141,7 @@ describe("a bound image's Fallback", () => {
     expect(onFallback).not.toHaveBeenCalled();
     expect(field.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByRole("alert").textContent).toMatch(
-      /^Enter an image address/
+      /^Enter an image link/
     );
   });
 
@@ -491,7 +491,7 @@ describe("the Fallback's library picker", () => {
     const search = await openLibrary();
     fireEvent.change(search, { target: { value: ` ${ADDRESS} ` } });
     const use = await screen.findByRole("option", {
-      name: /^Use this address/,
+      name: /^Use this link/,
     });
     // The library is not searched for an address: no file is named like one.
     expect(searchMedia.mock.calls.map(call => call[0])).not.toContain(ADDRESS);
@@ -510,9 +510,7 @@ describe("the Fallback's library picker", () => {
       expect(searchMedia.mock.calls.map(call => call[0])).toContain("spring")
     );
     await screen.findByRole("option", { name: "spring-banner.jpg" });
-    expect(
-      screen.queryByRole("option", { name: /^Use this address/ })
-    ).toBeNull();
+    expect(screen.queryByRole("option", { name: /^Use this link/ })).toBeNull();
   });
 
   it("opens the host's dialog straight from the button where the host has no search", async () => {

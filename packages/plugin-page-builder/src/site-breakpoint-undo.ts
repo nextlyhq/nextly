@@ -64,6 +64,7 @@ import {
   checkStoredBreakpoints,
   configuredClassesOver,
 } from "./site-style-record";
+import { refuseLockedSetting } from "./site-style-storage";
 import { isStaleVersion } from "./stale-retry";
 import { readStoredJson } from "./stored-json";
 
@@ -96,7 +97,7 @@ async function readUndo(req: Request): Promise<string> {
         {
           path: "runId",
           code: "INVALID_VALUE",
-          message: "The request does not name a breakpoint removal.",
+          message: "The request does not name a screen size removal.",
         },
       ],
     });
@@ -148,6 +149,16 @@ function insertedByWidth(
 }
 
 /**
+ * Each list's name as the screen size editor says it: the builder glossary's
+ * "Screen sizes" and "Container widths", in lower case. Restated, not
+ * imported, because this runs on the server, which does not load the editor.
+ */
+const AXIS_WORDS = {
+  viewport: "screen sizes",
+  container: "container widths",
+} as const;
+
+/**
  * Why `def` cannot go back on `axis` of `set`, or `undefined` when it can:
  * its id is a breakpoint again, another definition there ends at its width,
  * or the axis is full.
@@ -155,11 +166,14 @@ function insertedByWidth(
 function refusalToPutBack(
   def: BreakpointDef,
   axis: readonly BreakpointDef[],
-  defined: ReadonlySet<string>
+  defined: ReadonlySet<string>,
+  /** Which list it goes back on, named as the screen names it. */
+  kind: keyof typeof AXIS_WORDS
 ): NextlyError | undefined {
+  const words = AXIS_WORDS[kind];
   if (defined.has(def.id)) {
     return doesNotFit(
-      `“${def.label}” is one of the site's breakpoints again, so this removal can't be undone.`,
+      `“${def.label}” is one of the site's ${words} again, so this removal can't be undone.`,
       "defined-again"
     );
   }
@@ -172,7 +186,7 @@ function refusalToPutBack(
   }
   if (axis.length >= MAX_BREAKPOINTS_PER_AXIS) {
     return doesNotFit(
-      `There's no room to put “${def.label}” back: the site already has ${MAX_BREAKPOINTS_PER_AXIS} breakpoints of that kind. Remove one first.`,
+      `There's no room to put “${def.label}” back: the site already has ${MAX_BREAKPOINTS_PER_AXIS} ${words}. Remove one first.`,
       "axis-full"
     );
   }
@@ -183,7 +197,7 @@ function refusalToPutBack(
  * The set with the removed definitions put back into it as it is now,
  * refusing when one cannot go back (`refusalToPutBack`).
  */
-function setWithRemoved(
+export function setWithRemoved(
   now: BreakpointSet | undefined,
   before: BreakpointSet | undefined,
   ids: ReadonlySet<string>
@@ -195,7 +209,7 @@ function setWithRemoved(
   const defined = new Set(breakpointContexts(now).map(context => context.id));
   for (const axis of ["viewport", "container"] as const) {
     for (const def of (before?.[axis] ?? []).filter(def => ids.has(def.id))) {
-      const refusal = refusalToPutBack(def, set[axis], defined);
+      const refusal = refusalToPutBack(def, set[axis], defined, axis);
       if (refusal !== undefined) throw refusal;
       set[axis] = insertedByWidth(set[axis], def);
     }
@@ -417,7 +431,11 @@ export function siteBreakpointUndoRoute(
     method: "POST",
     path: SITE_BREAKPOINT_UNDO_ROUTE_PATH,
     requiredPermission: MANAGE_SITE_PERMISSION,
-    handler: async (req, ctx) =>
-      undoRemoval(req, ctx, await getCachedNextly(), removal),
+    handler: async (req, ctx) => {
+      // Putting removed screen sizes back changes them: refused where the
+      // site's code locks them, before anything is read.
+      refuseLockedSetting(removal.defaults, "breakpoints");
+      return undoRemoval(req, ctx, await getCachedNextly(), removal);
+    },
   };
 }

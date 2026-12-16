@@ -10,18 +10,18 @@
  * queue. The library's whole page and the media picker's drop area are both
  * built on it, so they refuse the same files for the same reasons.
  *
- * Only files count. React Dropzone shows a drag as active only when its
- * `dataTransfer.types` holds "Files", and a drag that started on this page,
- * such as an image dragged off a tile, is ignored outright, because some
- * browsers offer a dragged image as a file too.
+ * Only files count. React Dropzone shows a drag as active only when it
+ * carries files (a "Files" entry in `dataTransfer.types`, or an item of kind
+ * "file"), and a drag that started on this page, such as an image dragged off
+ * a tile, is ignored outright, because some browsers offer a dragged image as
+ * a file too.
  */
 
 import * as React from "react";
 import {
   useDropzone,
-  type DropzoneRootProps,
   type DropzoneState,
-  type FileRejection,
+  type FileError,
 } from "react-dropzone";
 
 import type { DroppedFiles } from "../UploadTray/useUploadQueue";
@@ -38,10 +38,15 @@ import {
  * Splits what React Dropzone hands back into the files to send and the files
  * refused, each refusal with a reason a person can read. Every file a person
  * drops is taken: there is no cap on how many.
+ *
+ * A refusal's file is a plain `File`: React Dropzone hands back its own
+ * `FileWithPath`, whose `path` this never reads, and a plain `File` is no
+ * longer assignable to that type, so naming it here would refuse the files
+ * the upload queue itself holds.
  */
 export function sortDroppedFiles(
   acceptedFiles: File[],
-  fileRejections: Pick<FileRejection, "file" | "errors">[],
+  fileRejections: readonly { file: File; errors: readonly FileError[] }[],
   maxSize: number
 ): DroppedFiles {
   return {
@@ -51,11 +56,6 @@ export function sortDroppedFiles(
       reason: errors.map(e => describeFileError(e, maxSize)).join(", "),
     })),
   };
-}
-
-/** Cancels the browser's own handling of a drag event. */
-function cancelDrop(event: React.DragEvent<HTMLElement>): void {
-  event.preventDefault();
 }
 
 /**
@@ -127,14 +127,19 @@ export function useMediaFileDrop({
   // `noClick` and `noKeyboard`: the element is a region of the page, not a
   // button, and the chooser opens only through `open`, from a real button.
   //
-  // Why the drag callbacks are passed as `undefined`: react-dropzone 14.3
-  // declares its options as `Pick<React.HTMLProps<HTMLElement>, "multiple" |
-  // "onDragEnter" | "onDragOver" | "onDragLeave"> & {...}`, and against the
-  // React 19 types those four arrive as required. The hook handles drags
-  // itself, so stating them keeps the type honest without a cast.
+  // `noPaste`: React Dropzone otherwise uploads files pasted anywhere inside
+  // its root. The library's root is the whole page, which holds the search
+  // box and the details fields, so a copied image or file pasted into one of
+  // them would become an upload in place of the paste the person meant.
   //
-  // No `maxFiles`: it refuses the WHOLE batch past the limit, and a drop of
-  // any size is taken.
+  // `noDrag` turns the root's drag handling off for a drag from this page, so
+  // nothing reaches `onFiles`; the browser's own drop, which could open a
+  // tile's image or link in place of the admin, is still cancelled by React
+  // Dropzone's document listener (`preventDropOnDocument`, on by default),
+  // which cancels a drop inside a root that took no drag.
+  //
+  // No `maxFiles`: past the limit it refuses files, and a drop of any size is
+  // taken.
   const {
     getRootProps,
     getInputProps,
@@ -150,31 +155,14 @@ export function useMediaFileDrop({
     noDrag: dragFromThisPage,
     noClick: true,
     noKeyboard: true,
+    noPaste: true,
     onDrop: (acceptedFiles, fileRejections) => {
       onFiles(sortDroppedFiles(acceptedFiles, fileRejections, maxSize));
     },
-    onDragEnter: undefined,
-    onDragOver: undefined,
-    onDragLeave: undefined,
   });
 
-  // `noDrag` turns react-dropzone's handling off for a drag from this page,
-  // and with it the root's dragover and drop handlers; its document guard
-  // leaves a drop inside the root alone. A tile's image or link dropped back
-  // on the page would then get the browser's own drop, which can open it in
-  // place of the admin. So while such a drag is under way the root still
-  // cancels both events, and only never hands anything on to `onFiles`.
-  const getGuardedRootProps = React.useCallback(
-    <T extends DropzoneRootProps>(props?: T): T => {
-      const rootProps = getRootProps(props);
-      if (!dragFromThisPage) return rootProps;
-      return { ...rootProps, onDragOver: cancelDrop, onDrop: cancelDrop };
-    },
-    [getRootProps, dragFromThisPage]
-  );
-
   return {
-    getRootProps: getGuardedRootProps,
+    getRootProps,
     getInputProps,
     isDragActive,
     isDragReject,

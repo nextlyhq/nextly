@@ -298,6 +298,29 @@ describe("connectedToVetted", () => {
     ).toBe(true);
   });
 
+  it("accepts the hex spelling of an IPv4-mapped vetted address", () => {
+    // URL parsing turns `[::ffff:127.0.0.1]` into `::ffff:7f00:1`, while the
+    // socket reports `::ffff:127.0.0.1`: one address in two spellings.
+    expect(
+      connectedToVetted("::ffff:127.0.0.1", {
+        address: "::ffff:7f00:1",
+        family: 6,
+      })
+    ).toBe(true);
+    expect(
+      connectedToVetted("127.0.0.1", { address: "::ffff:7f00:1", family: 6 })
+    ).toBe(true);
+  });
+
+  it("refuses a hex-mapped spelling of a different address", () => {
+    expect(
+      connectedToVetted("::ffff:127.0.0.2", {
+        address: "::ffff:7f00:1",
+        family: 6,
+      })
+    ).toBe(false);
+  });
+
   it("refuses a socket that reached another address", () => {
     // The separating case: a comparison that only checked the family, or
     // only that an address was present, would accept this.

@@ -38,6 +38,7 @@ import * as React from "react";
 import {
   BLOCK_BUTTON_FACES,
   blockIsOn,
+  CLEAR_BUTTON_FACE,
   FORMAT_BAR_WORDS,
   linkTo,
 } from "../../canvas/format-actions";
@@ -431,6 +432,17 @@ function ToolbarButton({
         onClick={onLink}
       >
         {FORMAT_BAR_WORDS.link}
+      </button>
+    );
+  }
+  if (action === "clear") {
+    return (
+      <button
+        {...common}
+        aria-label={FORMAT_BAR_WORDS.clear}
+        onClick={() => session?.clearFormatting?.()}
+      >
+        {CLEAR_BUTTON_FACE}
       </button>
     );
   }

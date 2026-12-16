@@ -10,6 +10,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import type { HeldGate } from "../../environments/held/gate";
 import { JobRegistry } from "../../jobs/job-registry";
 import type { FinalizeInput, JobRow } from "../../jobs/jobs-repository";
 import { runJobs, type JobsStore } from "../../jobs/run-jobs";
@@ -20,6 +21,13 @@ import type {
 } from "../drain-runner";
 import type { FanOutTx } from "../fan-out";
 import { WEBHOOK_DRAIN_JOB, createWebhookDrainJob } from "../webhook-drain-job";
+
+// A site that is not held: this suite is about the job, and registers no
+// environment to decide one.
+const NOT_HELD: HeldGate = {
+  now: async () => ({ held: false, holdsWaiting: false, knownCopy: false }),
+  known: () => ({ held: false, holdsWaiting: false, knownCopy: false }),
+};
 
 /**
  * The transaction context the drain's database surface hands its callback.
@@ -48,6 +56,9 @@ function jobRow(over: Partial<JobRow> = {}): JobRow {
     lockedBy: null,
     lockedUntil: null,
     lastError: null,
+    cancelRequestedAt: null,
+    personActions: null,
+    releasedDedupeKey: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...over,
@@ -64,12 +75,17 @@ function store(rows: JobRow[]): JobsStore & { finalized: FinalizeInput[] } {
       handed = true;
       return rows;
     },
-    claim: async id => rows.find(r => r.id === id) ?? null,
+    claimForRun: async id => {
+      const job = rows.find(r => r.id === id);
+      return job === undefined ? { kind: "none" } : { kind: "claimed", job };
+    },
     markAttempt: async () => true,
     renewLease: async () => true,
-    finalize: async input => {
+    confirmStart: async () => "held",
+    cancelBeforeStart: async () => true,
+    finalizeOutcome: async input => {
       finalized.push(input);
-      return true;
+      return input.outcome;
     },
   };
 }
@@ -88,6 +104,10 @@ const fakeAdapter = () => {
     select: empty,
     update: empty,
     insertMany: empty,
+    insert: async <T>(): Promise<T> => undefined as T,
+    // The switch-off's activity row is written through it; nothing here
+    // switches an endpoint off.
+    getDrizzle: <T>(): T => undefined as T,
   };
   const transaction: WebhookDrainDatabase["transaction"] = <T>(
     fn: (ctx: never) => Promise<T>
@@ -148,7 +168,9 @@ describe("the webhook drain as a job", () => {
   it("runs the drain when the runner claims its row, and records it done", async () => {
     const registry = new JobRegistry();
     const adapter = fakeAdapter();
-    registry.register(createWebhookDrainJob(adapter, fakeRegistry()));
+    registry.register(
+      createWebhookDrainJob(adapter, fakeRegistry(), { held: NOT_HELD })
+    );
 
     const s = store([jobRow()]);
     const result = await runJobs({
@@ -173,7 +195,9 @@ describe("the webhook drain as a job", () => {
     let sawUser: unknown = "unset";
     const registry = new JobRegistry();
     const adapter = fakeAdapter();
-    const job = createWebhookDrainJob(adapter, fakeRegistry());
+    const job = createWebhookDrainJob(adapter, fakeRegistry(), {
+      held: NOT_HELD,
+    });
     registry.register({
       ...job,
       handler: async (input, ctx) => {

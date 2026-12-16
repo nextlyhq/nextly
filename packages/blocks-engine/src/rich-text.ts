@@ -50,6 +50,7 @@
  * text, reads no text out of it, and commits an empty string over the passage.
  */
 import { authoredText } from "./authored-text";
+import { isFollowedLink } from "./rich-text-link";
 import { isLinkableUrl } from "./url-policy";
 
 export const RICH_TEXT_PROP_TYPE = "richText";
@@ -449,6 +450,42 @@ export function isOneParagraphProp(
   return schema !== undefined && schema[ONE_PARAGRAPH_OPTION] === true;
 }
 
+/**
+ * A text prop's option: the author may break its one line with Shift+Enter,
+ * while Enter still ends the edit. The value stays plain text, one string,
+ * and holds each break as a newline (`\n`); the block draws it as a line
+ * break. A heading's text declares it, as `core/heading` does:
+ * `{ type: "text", lineBreaks: true }`.
+ *
+ * Beside the one-paragraph option because it is the same kind of promise:
+ * the block library writes it into a schema, and the builder reads it to
+ * decide what Shift+Enter does in that value's editors, on the canvas and in
+ * the panel.
+ */
+export const LINE_BREAKS_OPTION = "lineBreaks";
+
+/**
+ * Whether a prop's schema lets its author break the line with Shift+Enter.
+ * Any record, as {@link isOneParagraphProp} takes; only an explicit `true`
+ * counts.
+ */
+export function takesLineBreaks(
+  schema: Readonly<Record<string, unknown>> | undefined
+): boolean {
+  return schema !== undefined && schema[LINE_BREAKS_OPTION] === true;
+}
+
+/**
+ * Words read as one line: each run of whitespace, a line break among them,
+ * as one space, with none at either end. How everything that names a
+ * heading in one line reads it (its anchor, the table of contents, the
+ * page's section list, Layers), so a break the author typed reads the same
+ * in each of them.
+ */
+export function asOneLine(words: string): string {
+  return words.replace(/\s+/g, " ").trim();
+}
+
 /** The format bits a one-paragraph value keeps: bold and italic. */
 const ONE_PARAGRAPH_FORMATS = TEXT_FORMAT.BOLD | TEXT_FORMAT.ITALIC;
 
@@ -504,10 +541,20 @@ interface RestrictWalk {
   wrote: boolean;
 }
 
+/**
+ * Plain text's lines, however each break was written: `\n`, or `\r\n` or
+ * `\r` from text written through the API. One reading for a paragraph's
+ * lines, a heading's drawn breaks and the editor's, so none of them reads a
+ * break another draws as a space.
+ */
+export function textLines(text: string): string[] {
+  return text.split(/\r\n|\r|\n/);
+}
+
 /** A text leaf's words as pieces: its runs, with `\n` read as line breaks. */
 function textPieces(text: string, format: number): ParagraphPiece[] {
   const pieces: ParagraphPiece[] = [];
-  const lines = text.split(/\r\n|\r|\n/);
+  const lines = textLines(text);
   lines.forEach((line, index) => {
     if (index > 0) pieces.push({ kind: "break" });
     if (line !== "") pieces.push({ kind: "text", text: line, format });
@@ -602,8 +649,11 @@ function nodePieces(
     return textLeafPieces(node, walk);
   }
   if (node.type === "linebreak") return [{ kind: "break" }];
-  if (node.type === "link" || node.type === "autolink") {
-    return linkOrWords(node, walk, inLink, stack);
+  if (isFollowedLink(node)) return linkOrWords(node, walk, inLink, stack);
+  // An address the author unlinked is its words, with nothing dropped.
+  if (node.type === "autolink") {
+    pushReversed(stack, kidsOf(node));
+    return [];
   }
   walk.dropped = true;
   if (typeof node.text === "string") return textPieces(node.text, 0);

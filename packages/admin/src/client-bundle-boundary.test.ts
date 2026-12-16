@@ -51,6 +51,7 @@ import { builtinModules } from "node:module";
 import { posix, resolve as resolveNative } from "node:path";
 
 import {
+  importedSpecifiers,
   moduleSpecifierRefs,
   UNRESOLVABLE_SPECIFIER,
 } from "@nextlyhq/module-specifiers";
@@ -400,6 +401,44 @@ export function packageNameOf(specifier: string): string {
     : segments[0];
 }
 
+/** Whether a package name is an AI or MCP library, as core's list says. */
+type AILibraryTest = (name: string) => boolean;
+
+/**
+ * The list core may never hold: the AI SDK and its providers, other AI and agent libraries, and the
+ * MCP SDK, from the root's `scripts/check-core-ai-libraries.mjs`, which holds core's dependency
+ * tree to it. Read from there rather than listed here, so the admin's browser bundle and core's
+ * tree are held to one list. That script is plain JavaScript outside this project, so it is loaded
+ * when the suite runs and given its one function's type.
+ */
+export async function loadAILibraryTest(): Promise<AILibraryTest> {
+  // A path from the repository root: this suite's `import.meta.url` is the
+  // browser environment's address, not the file's.
+  const script = join(REPO_ROOT, "scripts/check-core-ai-libraries.mjs");
+  const { isAILibrary } = (await import(script)) as {
+    isAILibrary: AILibraryTest;
+  };
+  return isAILibrary;
+}
+
+/**
+ * The AI and MCP libraries a walk reached, each as `specifier@version`, sorted. `@nextlyhq/plugin-ai` is
+ * the one package that depends on them, and a site adds it to have AI at all, so the admin's browser
+ * bundle carries none of them on any site, with that package or without it.
+ */
+export function aiLibrariesReached(
+  result: ClosureResult,
+  isAILibrary: AILibraryTest
+): string[] {
+  // `packages` holds `specifier@version`; the version is everything after the last `@`, which for
+  // a scoped specifier is never its leading one.
+  return [...result.packages]
+    .filter(entry =>
+      isAILibrary(packageNameOf(entry.slice(0, entry.lastIndexOf("@"))))
+    )
+    .sort();
+}
+
 /**
  * Whether a resolved file is where every widget declaration is made.
  *
@@ -602,6 +641,12 @@ describe("what a browser bundle can reach", () => {
   it("reaches no server-only code", () => {
     expect(describeViolations(result)).toEqual([]);
   });
+
+  it("reaches no AI or MCP library", async () => {
+    // The walk stops at each third-party package and records it, so a library on core's list
+    // anywhere in the closure, or in a workspace package the closure crosses into, is listed here.
+    expect(aiLibrariesReached(result, await loadAILibraryTest())).toEqual([]);
+  });
 });
 
 describe("what a plugin's widget components can reach", () => {
@@ -735,6 +780,80 @@ describe("what nextly's client-safe entries can reach", () => {
       unreviewed: [],
       unused: [],
     });
+  });
+});
+
+/**
+ * The packages whose declarations a client-safe entry's types must not reach: Next's.
+ *
+ * `next`'s declarations carry its global types, among them a `process.env.NODE_ENV` that is
+ * read-only, so a program typed against an entry that reaches them can no longer assign it. The
+ * admin's own tests assign it, and so may any site's.
+ */
+const NEXT_DECLARATIONS = /^next(?:\/|$)/;
+
+/**
+ * Every bare specifier the built declarations of `entry` reach, through the chunks they import.
+ *
+ * 🔴 Read from `dist`, unlike the source walk above, because the question is the declaration
+ * bundler's own: it decides which chunk holds which declaration, and an export added to one entry
+ * has moved another entry's declarations into the chunk the client-safe entries share. The source
+ * graph of the client-safe entries did not change when that happened; only the built chunks did.
+ * The test task runs after its dependencies' builds, so `dist` is this tree's.
+ */
+function declarationPackages(entry: string): Set<string> {
+  const packages = new Set<string>();
+  const seen = new Set<string>();
+  const queue = [entry];
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const specifier of importedSpecifiers(realIo.read(file), file)) {
+      if (!specifier.startsWith(".")) {
+        packages.add(specifier);
+        continue;
+      }
+      // A chunk names its sibling by the JavaScript file; its declarations sit beside it. One
+      // that is missing throws on the read above, so it fails the run rather than ending the walk.
+      queue.push(join(dirname(file), specifier.replace(/\.mjs$/, ".d.mts")));
+    }
+  }
+  return packages;
+}
+
+describe("what nextly's client-safe entries' declarations can reach", () => {
+  const declarationFiles = readClientEntries(
+    realIo.read(join(NEXTLY_ROOT, "tsdown.config.ts"))
+  ).map(entry =>
+    join(
+      NEXTLY_ROOT,
+      entry.replace(/^src\//, "dist/").replace(/\.ts$/, ".d.mts")
+    )
+  );
+
+  it("reaches none of Next's types", () => {
+    const reached = declarationFiles.flatMap(file =>
+      [...declarationPackages(file)]
+        .filter(specifier => NEXT_DECLARATIONS.test(specifier))
+        .map(specifier => `${fromRepo(file)} -> ${specifier}`)
+    );
+    expect(reached).toEqual([]);
+  });
+
+  it("is the control: nextly/runtime's declarations do reach them", () => {
+    // Without this the assertion above passes as well on a walk that reads nothing past each
+    // entry's first line. The runtime entry's route helpers are typed by Next's metadata types.
+    const runtime = declarationPackages(
+      join(NEXTLY_ROOT, "dist/runtime.d.mts")
+    );
+    expect(
+      [...runtime].some(specifier => NEXT_DECLARATIONS.test(specifier))
+    ).toBe(true);
+    expect(declarationFiles).toContain(join(NEXTLY_ROOT, "dist/config.d.mts"));
+    expect(declarationFiles).toContain(
+      join(NEXTLY_ROOT, "dist/domains/ai/ai-contract.d.mts")
+    );
   });
 });
 
@@ -968,6 +1087,31 @@ describe("the rule can fail", () => {
   it("names a scoped package without its subpath", () => {
     expect(packageNameOf("@scope/pkg/deep/path")).toBe("@scope/pkg");
     expect(packageNameOf("pkg/deep")).toBe("pkg");
+  });
+
+  it("names the AI libraries a component reaches, however far past the directive", async () => {
+    // A provider two hops out and the SDK's subpath one hop out are both AI libraries; a package
+    // whose name only starts with "ai" is not one.
+    const { io, resolve } = build({
+      "/repo/packages/admin/src/Panel.tsx":
+        '"use client";\nimport { stream } from "ai/rsc";\nimport { model } from "./model";\nimport { pick } from "aim";\nexport { stream, model, pick };',
+      "/repo/packages/admin/src/model.ts":
+        'import { openai } from "@ai-sdk/openai";\nexport const model = openai;',
+      "/repo/node_modules/ai/package.json": '{ "version": "7.0.0" }',
+      "/repo/node_modules/@ai-sdk/openai/package.json":
+        '{ "version": "4.0.0" }',
+      "/repo/node_modules/aim/package.json": '{ "version": "1.0.0" }',
+    });
+    const result = walkClientClosure(
+      ["/repo/packages/admin/src/Panel.tsx"],
+      resolve,
+      io
+    );
+    expect(result.violations).toEqual([]);
+    expect(aiLibrariesReached(result, await loadAILibraryTest())).toEqual([
+      "@ai-sdk/openai@4.0.0",
+      "ai/rsc@7.0.0",
+    ]);
   });
 
   it("passes an entry whose closure is all import-free leaves", () => {

@@ -98,6 +98,11 @@ export const dynamicSinglesPg = pgTable(
 
     /** Unique identifier (UUID v4, auto-generated) */
     id: uuid("id").primaryKey().defaultRandom(),
+    /**
+     * Slug of the review workflow the Single's Builder definition chooses, or null. Judged at
+     * start-up by the workflows registry; a Single defined in code attaches its workflow in code.
+     */
+    workflow: text("workflow"),
 
     // --------------------------------------------------------
     // Single Identity

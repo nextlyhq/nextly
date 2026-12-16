@@ -722,3 +722,72 @@ describe("the copies writer", () => {
     expect(stale).toEqual({ kind: "changed" });
   });
 });
+
+describe("the site's default header and footer, outside the walk", () => {
+  /** A site whose settings Single answers `settings`, and that holds no Layout. */
+  function withSettings(
+    findSingle: () => Promise<unknown>,
+    /** `null`: a site that names no settings Single. */
+    settings: string | null = "nx_pb_settings"
+  ): RewriteSite {
+    const nextly = {
+      find: async () => ({ items: [], meta: { hasNext: false } }),
+      findSingle,
+    };
+    return {
+      ...siteWith({ fields: [] }),
+      nextly: async () => nextly as never,
+      ...(settings === null ? {} : { settings }),
+    };
+  }
+
+  it("leaves the settings while the site uses the component as a default, naming the parts", async () => {
+    const left = await siteHostSource(
+      withSettings(async () => ({
+        defaultHeader: "card",
+        defaultFooter: "card",
+      }))
+    ).outside();
+
+    expect(left).toEqual([
+      {
+        host: {
+          kind: "single",
+          slug: "nx_pb_settings",
+          path: ["defaultHeader", "defaultFooter"],
+        },
+        reason: "site-default",
+        detail: "The site's default header and footer.",
+      },
+    ]);
+  });
+
+  it("leaves nothing for another component, one behind a None, or no settings slug", async () => {
+    const other = async () => ({
+      defaultHeader: "banner",
+      defaultFooter: "card",
+      noDefaultFooter: true,
+    });
+    expect(await siteHostSource(withSettings(other)).outside()).toEqual([]);
+    expect(
+      await siteHostSource(
+        withSettings(async () => ({ defaultHeader: "card" }), null)
+      ).outside()
+    ).toEqual([]);
+  });
+
+  it("leaves the settings as unreadable when they cannot be read", async () => {
+    const left = await siteHostSource(
+      withSettings(async () => {
+        throw new Error("settings unavailable");
+      })
+    ).outside();
+
+    expect(left).toEqual([
+      expect.objectContaining({
+        host: { kind: "single", slug: "nx_pb_settings", path: [] },
+        reason: "unreadable",
+      }),
+    ]);
+  });
+});

@@ -13,6 +13,8 @@
  */
 import type { JSX } from "react";
 
+import { entryTitleValue } from "../entry-title";
+
 import { DiscardDraftConfirmDialog } from "./DiscardDraftConfirmDialog";
 import { UnpublishConfirmDialog } from "./UnpublishConfirmDialog";
 import type { DocumentActionBindings } from "./useDocumentActionBindings";
@@ -24,17 +26,20 @@ export interface DocumentActionConfirmationsProps {
   entry?: EntryData | null;
   /** Whether a write is in flight, which the questions show as progress. */
   isSubmitting?: boolean;
+  /** Unpublish's question in a plugin's words for this document. */
+  unpublishQuestion?: { readonly title: string; readonly text: string };
 }
 
 export function DocumentActionConfirmations({
   confirmations,
   entry,
   isSubmitting = false,
+  unpublishQuestion,
 }: DocumentActionConfirmationsProps): JSX.Element {
-  const entryLabel =
-    typeof entry?.title === "string" && entry.title.trim().length > 0
-      ? entry.title
-      : ((entry?.slug as string | undefined) ?? null);
+  // Named by its title, never its address: an entry saved before it was
+  // titled has a generated address that names nothing, and the questions say
+  // "this entry" for it instead.
+  const entryLabel = (entry ? entryTitleValue(entry) : undefined) ?? null;
   const { unpublish, discardDraft } = confirmations;
 
   return (
@@ -49,6 +54,9 @@ export function DocumentActionConfirmations({
           if (!open) unpublish.dismiss();
         }}
         entryLabel={entryLabel}
+        {...(unpublishQuestion === undefined
+          ? {}
+          : { question: unpublishQuestion })}
         onConfirm={() => {
           void unpublish.confirm();
         }}

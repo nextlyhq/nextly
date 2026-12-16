@@ -47,6 +47,9 @@ const FAST_PATH_OP_TYPES = new Set<Operation["type"]>([
   "change_column_default",
   "add_index",
   "drop_index",
+  // Run before either route by the pre-resolution executor, so it needs
+  // nothing from drizzle-kit, which reads no collation anyway.
+  "change_column_collation",
 ]);
 
 // Op types the fast path can handle on SQLite and MySQL — the purely
@@ -58,6 +61,8 @@ const ADDITIVE_FAST_PATH_OP_TYPES = new Set<Operation["type"]>([
   "add_table",
   "add_index",
   "drop_index",
+  // Run before either route by the pre-resolution executor; see above.
+  "change_column_collation",
 ]);
 
 /**

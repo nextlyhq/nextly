@@ -180,6 +180,8 @@ const route = createPublicContentRoute({
 
 export const generateStaticParams = route.generateStaticParams;
 export const generateMetadata = route.generateMetadata;
+// Under Cache Components, see "Under Cache Components" below.
+export const instant = false;
 export default route.ContentPage;
 ```
 
@@ -239,6 +241,8 @@ const route = createPublicContentRoute({
 
 export const generateStaticParams = route.generateStaticParams;
 export const generateMetadata = route.generateMetadata;
+// Under Cache Components, see "Under Cache Components" below.
+export const instant = false;
 export default route.ContentPage;
 ```
 
@@ -477,40 +481,36 @@ themselves, so their pages are exported as they are:
   `create-nextly-app` registers them (`src/nextly/cached-read.ts`), and blocks
   that never read the request. A read still waiting when the build stops fails
   the build, where it used to leave a part to fill at request time.
-- Under Cache Components, hold your root layout's `<body>` in a `<Suspense>`.
-  A page the build kept is drawn again on its first visit after a write that
-  expires it, such as a database seeded or edited after `next build` on a
-  fresh deploy. That draw is a prerender too, and a read in it that isn't
-  cached, with no boundary above it, answers 500 on every visit. A boundary
-  that holds the body lets the page finish on the request instead. React never
-  sends that boundary hidden, so the page still arrives whole, and a page
-  whose reads are all cached is still kept whole. Without Cache Components it
-  changes nothing.
+- Under Cache Components, export `instant = false` from the page file of
+  each route `createPublicContentRoute`, `createPublicContentPage` or
+  `createPublicBlocksPage` fills. For an address the build didn't list, Next.js
+  sends the route's shell first, and that shell is empty, since the page waits
+  for its address with no boundary above it. Next.js accepts an empty shell
+  while `next build` makes it, but a write that expires something the shell
+  read (a cached read in your root layout, such as the page builder's site
+  code, or any write on a database seeded after `next build`, as on a fresh
+  deploy) makes it draw the shell again on the next visit, and there it
+  refuses an empty one unless the route says it may wait for its page. Every
+  page it has to draw again then answers 500. `instant = false` says so, and
+  changes neither how the page renders nor what is kept. Without Cache
+  Components, Next.js refuses the export, and nothing needs it.
 
-```tsx title="app/layout.tsx"
-import { Suspense } from "react";
-
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  return (
-    <html lang="en">
-      <Suspense>
-        <body>{children}</body>
-      </Suspense>
-    </html>
-  );
-}
+```tsx title="app/[[...slug]]/page.tsx"
+export const instant = false;
 ```
+
+- Don't hold your root layout's `<body>` in a `<Suspense>` for this. Next.js
+  takes a boundary above the body as leave to send the page's first bytes, and
+  its status, before the page has decided anything, so an address that
+  doesn't exist answers 200 to crawlers too, where without one they get a 404.
 
 A page that isn't there (an unknown slug, or an entry that is unpublished or
 the visitor may not read) renders your not-found page with
-`<meta name="robots" content="noindex">`. Under Cache Components the static
-shell is sent before the route knows the entry is missing, so the HTTP status
-is already 200; a public blocks page with no `notFound` of yours, which
-renders with no boundary, answers 404. A route that reads with access
+`<meta name="robots" content="noindex">`. Under Cache Components a browser is
+sent the route's shell before the route knows the entry is missing, so the
+HTTP status is already 200. A crawler named in `htmlLimitedBots` (below) is
+answered with the whole page instead, so a public route with no `notFound` of
+yours, which renders with no boundary, answers it 404. A route that reads with access
 enforced, such as
 `createContentRoute` or `createBlocksPage`, decides on every request, so it
 answers 200 with `noindex` every time, crawlers included. Next.js answers a
@@ -731,7 +731,9 @@ should start from `nextlyHtmlLimitedBots.source`.
 `app/sitemap.ts` from a caller-supplied `entries` provider and caches it with
 F1. Pass each collection's `nextlyTags(...)` so a publish or delete busts
 `/sitemap.xml` in lockstep with the pages. With no tags and no `revalidate` it
-reads uncached (and marks the render dynamic) so it never freezes stale.
+reads uncached so it never freezes stale. Either way `/sitemap.xml` is answered
+when it is asked for, not built ahead, because a staging site serves none (see
+[Search by environment](#search-by-environment)); the entries keep their cache.
 
 ```ts
 // app/sitemap.ts
@@ -761,10 +763,56 @@ import { nextlyRobots } from "nextly/runtime";
 export default nextlyRobots({ sitemap: "https://example.com/sitemap.xml" });
 ```
 
-## Reference: the blog template
+The function `nextlyRobots` returns is async: Next.js awaits it. Code that calls it
+directly awaits it too.
 
-The `blog` template dogfoods these helpers: `app/robots.ts` is `nextlyRobots`,
-`app/sitemap.ts` is `nextlySitemap` over the published post/category/tag/author
-slugs, and the post detail page's `generateMetadata` is `buildMetadata` reading
-the Posts `seo` group. Its per-type typed routes keep `resolveContent`-style
-reads inside each page rather than a single catch-all.
+## Search by environment
+
+A copy of your site that isn't the live one shouldn't appear in search results. Each
+[environment](/docs/environments) tells search engines what its
+[safety defaults](/docs/environments/safety-defaults) say:
+
+| Environment  | Every response the Proxy matches | robots.txt (`nextlyRobots`)     | sitemap.xml (`nextlySitemap`) |
+| ------------ | -------------------------------- | ------------------------------- | ----------------------------- |
+| `local`      | `X-Robots-Tag: noindex`          | Your rules, naming your sitemap | Served                        |
+| `staging`    | `X-Robots-Tag: noindex`          | Your rules, naming no sitemap   | Not found (404)               |
+| `production` | Nothing added                    | Your rules, naming your sitemap | Served                        |
+
+A Vercel preview deployment is a staging site. The header is sent with or without the SEO plugin;
+the robots file and sitemap in the table are the ones these helpers build, and where the
+[SEO plugin](/docs/plugins/seo) serves those files instead, its own follow the same table
+([Keeping copies out of search](/docs/plugins/seo#keeping-copies-out-of-search)).
+
+- **The header** comes from the site's [Proxy](/docs/plugins/proxy#wire-the-proxy-once). It
+  reads the environment from the deploy's settings, so it needs no database and no start: on a
+  page rendered for the request, on a page served from its prerendered store, on a redirect a
+  plugin answers and on the robots file alike. A plugin handler's own `X-Robots-Tag` is replaced;
+  a header your own Proxy function sets inside `composeProxy` is kept as you set it.
+- **The robots file keeps your rules everywhere.** A copy that isn't production is kept out by
+  `noindex`, not by `Disallow: /`: Google [never sees the `noindex` of a page robots.txt
+  blocks](https://developers.google.com/search/docs/crawling-indexing/block-indexing), and can
+  still list its address when other pages link to it. So crawlers may reach a staging site's
+  pages, and each one tells them to leave it out. Only the `Sitemap:` line goes on staging, which
+  serves none.
+- **The robots file and the sitemap** are answered when they are asked for, never built ahead
+  by `next build`, so one build serves the right ones wherever it runs: build once, start it
+  with `NEXTLY_ENV=staging`, and it serves staging's.
+- **Without the Proxy**, nothing sends the header. Off production, the dashboard's System
+  health then warns **Pages can be indexed**, with a link to add the Proxy. It finds out by
+  asking your site's home page what it tells search engines, from your browser.
+
+To check a site by hand:
+
+```bash
+curl -sI https://staging.example.com/ | grep -i x-robots-tag   # x-robots-tag: noindex
+curl -s https://staging.example.com/robots.txt                 # your rules, no Sitemap: line
+curl -sI https://staging.example.com/sitemap.xml | head -1     # HTTP/1.1 404 Not Found
+```
+
+## Reference: a Blank project's pages
+
+[Build your front end in code](/docs/guides/build-your-front-end-in-code) puts
+these helpers together in a Blank project: `src/app/robots.ts` is
+`nextlyRobots`, `src/app/sitemap.ts` is `nextlySitemap` over the published post
+slugs, and the post page's `generateMetadata` is `buildMetadata`. Its post pages
+keep their reads inside each page rather than a single catch-all.

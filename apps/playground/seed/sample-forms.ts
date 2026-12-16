@@ -56,20 +56,24 @@ export const FORMS_COLLECTION = "forms";
 export const SUBMISSIONS_COLLECTION = "form-submissions";
 
 /** The Direct API calls the seed uses, narrowed so a test can stand in. */
+// Seeding is trusted server work, and asks for it on each call.
 export interface SampleFormsStore {
   find(args: {
     collection: string;
     where: Record<string, { equals: unknown }>;
     limit: number;
+    overrideAccess?: boolean;
   }): Promise<{ items: Array<{ id?: unknown }>; meta: { total: number } }>;
   create(args: {
     collection: string;
     data: Record<string, unknown>;
+    overrideAccess?: boolean;
   }): Promise<{ item: { id?: unknown; _rev?: unknown } }>;
   update(args: {
     collection: string;
     id: string;
     data: Record<string, unknown>;
+    overrideAccess?: boolean;
   }): Promise<unknown>;
 }
 
@@ -694,6 +698,7 @@ export async function seedSampleForms(
 
   for (const form of SAMPLE_FORMS) {
     const found = await store.find({
+      overrideAccess: true,
       collection: FORMS_COLLECTION,
       where: { slug: { equals: form.slug } },
       limit: 1,
@@ -712,6 +717,7 @@ export async function seedSampleForms(
       form.slug === "job-application" ? await uploadCvs(upload) : [];
     for (const row of sampleSubmissions(form.slug, cvIds)) {
       await store.create({
+        overrideAccess: true,
         collection: SUBMISSIONS_COLLECTION,
         data: {
           form: formId,
@@ -747,6 +753,7 @@ async function createForm(
   let rev: unknown;
   try {
     const created = await store.create({
+      overrideAccess: true,
       collection: FORMS_COLLECTION,
       data: {
         ...structuredClone(form),
@@ -761,6 +768,7 @@ async function createForm(
   }
   if (closed) {
     await store.update({
+      overrideAccess: true,
       collection: FORMS_COLLECTION,
       id,
       // The version just created, as every update names the version it

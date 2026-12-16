@@ -13,7 +13,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { AnyFormField, FormNotification } from "../../../../types";
 import {
@@ -35,6 +43,22 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+// A desktop window, where the editor docks the field's settings beside the
+// list, as these tests read them. Where the settings open at each width is
+// pinned in field-inspector.test.tsx.
+beforeEach(() => {
+  vi.stubGlobal(
+    "matchMedia",
+    (query: string) =>
+      ({
+        matches: query.includes("min-width"),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }) as unknown as MediaQueryList
+  );
 });
 
 const EMAIL: AnyFormField = { type: "email", name: "email", label: "Email" };
@@ -141,7 +165,7 @@ describe("the outline of fields", () => {
     view();
     await screen.findByRole("list", { name: "Form fields" });
     const topic = row("Topic");
-    expect(topic).toHaveTextContent("Select");
+    expect(topic).toHaveTextContent("Dropdown");
     expect(topic).toHaveTextContent("topic");
     expect(topic).toHaveTextContent("Required");
     expect(topic).toHaveTextContent("= Sales");
@@ -150,6 +174,19 @@ describe("the outline of fields", () => {
       "title",
       "Shown depending on Topic"
     );
+  });
+
+  // On a phone the row hides its text's last span, meant to be the badges.
+  // If the shared row put another part last, a phone would lose that part
+  // (the label, or the type and name) instead, so the order is held here.
+  it("keeps the badges as the last span of a row's text", async () => {
+    view();
+    await screen.findByRole("list", { name: "Form fields" });
+    const last = row("Topic")!.lastElementChild;
+    expect(last?.tagName).toBe("SPAN");
+    expect(last).toHaveTextContent("Required");
+    expect(last).not.toHaveTextContent("Topic");
+    expect(last).not.toHaveTextContent("Dropdown");
   });
 
   it("adds a field below a row with /", async () => {
@@ -203,14 +240,18 @@ describe("the outline of fields", () => {
     await user.click(row("Email")!);
     expect(screen.getByText(SAVED_NAME_REASON)).toBeInTheDocument();
     // Fixed, not merely explained: the input takes no edit.
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Add field" }));
     await pickPhone(user, "Mobile");
     // The new field's settings are open, with no reason given, and its name
     // can still be changed.
     expect(screen.queryByText(SAVED_NAME_REASON)).toBeNull();
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeEnabled();
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBeEnabled();
   });
 });
 
@@ -261,7 +302,9 @@ describe("a rename across a trip away from the Builder", () => {
     });
     const user = userEvent.setup();
     await user.click(row("Email")!);
-    await user.clear(screen.getByRole("textbox", { name: "Name" }));
+    await user.clear(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    );
 
     // Another page of the editor, then back: the list is drawn again.
     act(() => show(false));
@@ -269,11 +312,15 @@ describe("a rename across a trip away from the Builder", () => {
 
     // The selection is the provider's, so the field's settings may still be
     // open; open them if not.
-    if (screen.queryByRole("textbox", { name: "Name" }) === null) {
+    if (
+      screen.queryByRole("textbox", {
+        name: /^Name in the database and API/,
+      }) === null
+    ) {
       await user.click(row("Email")!);
     }
     await user.type(
-      screen.getByRole("textbox", { name: "Name" }),
+      screen.getByRole("textbox", { name: /^Name in the database and API/ }),
       "work_email"
     );
 

@@ -76,6 +76,49 @@ function botCheckOf(
 }
 
 /**
+ * The most people a form may tell in their Inbox. Each person named is one
+ * write for every submission, so the list stays bounded.
+ */
+export const INBOX_RECIPIENTS_MAX = 25;
+
+/**
+ * The ids of the people a form tells in their Inbox: non-empty strings,
+ * trimmed, without repeats, in stored order, and at most
+ * {@link INBOX_RECIPIENTS_MAX}. A number becomes its string form, since user
+ * ids are numbers on some databases. Anything but a list reads as no one.
+ */
+export function inboxRecipientsOf(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const ids: string[] = [];
+  for (const entry of raw) {
+    if (ids.length >= INBOX_RECIPIENTS_MAX) break;
+    const id =
+      typeof entry === "string"
+        ? entry.trim()
+        : typeof entry === "number" && Number.isFinite(entry)
+          ? String(entry)
+          : "";
+    if (id !== "" && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * Whether a value may be stored as the people a form tells: nothing, or a
+ * list of at most {@link INBOX_RECIPIENTS_MAX} entries; otherwise why not.
+ * Bounded when written as well as when read, so the stored list can't grow
+ * past what any submission would read.
+ */
+export function inboxRecipientsValid(value: unknown): string | true {
+  if (value === null || value === undefined) return true;
+  if (!Array.isArray(value)) return "Choose people as a list of user ids.";
+  if (value.length > INBOX_RECIPIENTS_MAX) {
+    return `Tell at most ${INBOX_RECIPIENTS_MAX} people.`;
+  }
+  return true;
+}
+
+/**
  * Normalize a stored settings value into the canonical {@link FormSettings}.
  *
  * Legacy keys are migrated on read (no data is lost, nothing is rewritten
@@ -91,7 +134,7 @@ function botCheckOf(
  */
 export function normalizeFormSettings(raw: unknown): FormSettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { ...DEFAULT_FORM_SETTINGS };
+    return { ...DEFAULT_FORM_SETTINGS, inboxRecipients: [] };
   }
   const source = raw as Record<string, unknown>;
 
@@ -144,6 +187,7 @@ export function normalizeFormSettings(raw: unknown): FormSettings {
       DEFAULT_FORM_SETTINGS.storeIpAndBrowser,
     keepDays: asPositiveWholeNumber(source.keepDays),
     internalNote: asOptionalString(source.internalNote),
+    inboxRecipients: inboxRecipientsOf(source.inboxRecipients),
     captchaSiteKey:
       asOptionalString(source.captchaSiteKey) ??
       asOptionalString(legacyCaptcha?.siteKey),

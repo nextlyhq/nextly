@@ -100,16 +100,19 @@ describe("MediaStorage.keepsCopies", () => {
   it("answers for the storage the collection's files go to", () => {
     const storage = new MediaStorage();
     expect(storage.keepsCopies("media")).toBe(true);
+    // `own-keys` stands for a custom storage that chooses every key itself,
+    // so it cannot write at a key of core's choosing.
     for (const [scheme, keeps] of [
       ["s3", true],
       ["vercel-blob", true],
-      ["uploadthing", false],
+      ["own-keys", false],
     ] as const) {
+      const bucket = new Bucket(scheme);
       storage.registerPlugin({
         name: `keeps-${scheme}`,
-        type: scheme,
+        type: bucket.pluginType,
         collections: { media: true },
-        adapter: new Bucket(scheme),
+        adapter: bucket,
       });
       expect(storage.keepsCopies("media")).toBe(keeps);
     }

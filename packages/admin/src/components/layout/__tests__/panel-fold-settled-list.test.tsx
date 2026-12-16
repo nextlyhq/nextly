@@ -5,12 +5,29 @@
  * went sends no list), and the prebuilt page only while that answer is still
  * on its way or could not be had. The prebuilt page here still names the
  * forms collection, as a page built before the plugin went would.
+ *
+ * The provider reads the person's preferences (for an editor's panel), so the
+ * preferences read is stood in and answers the defaults.
  */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import type React from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { ADMIN_STARTUP_SCREENS_ELEMENT_ID } from "nextly/config";
+
+import {
+  MY_PREFERENCES_PATH,
+  type MyPreferences,
+} from "@admin/hooks/queries/useMyPreferences";
 
 import {
   ChromeSuppressionProvider,
@@ -26,6 +43,32 @@ vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => ({}),
   useBrandingStatus: () => status,
 }));
+
+/** The preferences read and the change sent, as the server answers them. */
+const api = vi.hoisted(() => ({
+  get: vi.fn<(path: string) => Promise<unknown>>(),
+  patch: vi.fn<(path: string, body: unknown) => Promise<unknown>>(),
+}));
+vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
+
+/** The preferences of a person who has chosen none. */
+const DEFAULTS: MyPreferences = {
+  contentFolds: [],
+  contentLastList: null,
+  editorPanel: "open",
+};
+
+beforeEach(() => {
+  api.get.mockReset();
+  api.patch.mockReset();
+  api.get.mockImplementation(path =>
+    path === MY_PREFERENCES_PATH
+      ? Promise.resolve(DEFAULTS)
+      : Promise.reject(new Error(`unexpected ${path}`))
+  );
+  // Nothing here sends a change; were one sent, its answer never comes.
+  api.patch.mockReturnValue(new Promise(() => {}));
+});
 
 beforeAll(() => {
   const page = document.createElement("script");
@@ -47,13 +90,19 @@ function FormsScreen(): React.JSX.Element {
 }
 
 function folded(): string | null {
+  // A fresh page client for each render, so no test reads another's answer.
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
-    <ChromeSuppressionProvider>
-      <PanelFoldProvider>
-        <Released />
-        <FormsScreen />
-      </PanelFoldProvider>
-    </ChromeSuppressionProvider>
+    <QueryClientProvider client={client}>
+      <ChromeSuppressionProvider>
+        <PanelFoldProvider>
+          <Released />
+          <FormsScreen />
+        </PanelFoldProvider>
+      </ChromeSuppressionProvider>
+    </QueryClientProvider>
   );
   return screen.getByTestId("released").textContent;
 }

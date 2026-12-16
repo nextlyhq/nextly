@@ -3,7 +3,7 @@
 /**
  * The Colours tab's usage filter: "All", "Unused" and "Used on this page",
  * "All" by default. Unused claims only what the site's count has shown
- * unused, and says "Counting usage…" while the count is not whole; "Used on
+ * unused, and says "Still checking" while the count is not whole; "Used on
  * this page" follows the open page as it changes, before any save.
  */
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
@@ -95,7 +95,6 @@ function access(complete = true): VariablesAccess {
       return {
         whole: complete,
         counting: !complete,
-        mayCount: false,
         variables,
       };
     },
@@ -146,7 +145,7 @@ function listed(): string[] {
   ].map(name => name.textContent ?? "");
 }
 
-const filter = () => screen.getByRole("radiogroup", { name: "Show colours" });
+const filter = () => screen.getByRole("radiogroup", { name: "Show colors" });
 const option = (name: string) => within(filter()).getByRole("radio", { name });
 
 describe("the Colours tab's usage filter", () => {
@@ -166,13 +165,33 @@ describe("the Colours tab's usage filter", () => {
     fireEvent.click(option("Unused"));
     // Accent is named by the Lift shadow; Button only by a core block.
     await waitFor(() => expect(listed()).toEqual(["Spare", "Button"]));
-    expect(screen.queryByText("Counting usage…")).toBeNull();
+    expect(screen.queryByText("Still checking")).toBeNull();
   });
 
   it("claims nothing unused while the count is not whole, and says so", async () => {
     render(<Panel usage={access(false)} />);
     fireEvent.click(option("Unused"));
-    expect(await screen.findByText("Counting usage…")).toBeDefined();
+    expect(await screen.findByText("Still checking")).toBeDefined();
+    expect(listed()).toEqual([]);
+  });
+
+  it("says honestly, never as counting, when some pages can't be counted", async () => {
+    const base = access(false);
+    const forGood: VariablesAccess = {
+      ...base,
+      usage: async (ids, signal) => ({
+        ...(await base.usage(ids, signal)),
+        counting: false,
+      }),
+    };
+    render(<Panel usage={forGood} />);
+    fireEvent.click(option("Unused"));
+    expect(
+      await screen.findByText(
+        "Some pages can't be counted, so unused colors can't be listed safely."
+      )
+    ).toBeDefined();
+    expect(screen.queryByText("Still checking")).toBeNull();
     expect(listed()).toEqual([]);
   });
 
@@ -191,15 +210,25 @@ describe("the Colours tab's usage filter", () => {
     expect(listed()).toEqual(["Brand", "Spare"]);
   });
 
-  it("keeps a colour just added listed while its editor is open, whatever the filter", async () => {
+  it("keeps a colour just made listed while its editor is open, whatever the filter", async () => {
+    // A copy, which opens its editor at once; a colour added with the Add
+    // color form opens none.
     render(<Panel usage={access()} />);
     fireEvent.click(option("Unused"));
     await waitFor(() => expect(listed()).toEqual(["Spare", "Button"]));
-    fireEvent.click(screen.getByRole("button", { name: "Add colour" }));
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "More actions for Spare" }),
+      { key: "Enter" }
+    );
+    fireEvent.click(
+      within(await screen.findByRole("menu")).getByRole("menuitem", {
+        name: "Duplicate",
+      })
+    );
     expect(
-      await screen.findByRole("dialog", { name: "Edit New colour" })
+      await screen.findByRole("dialog", { name: "Edit Spare copy" })
     ).toBeDefined();
-    expect(listed()).toContain("New colour");
+    expect(listed()).toContain("Spare copy");
   });
 
   it("reads the counts again once a colour changes, while Unused is chosen", async () => {

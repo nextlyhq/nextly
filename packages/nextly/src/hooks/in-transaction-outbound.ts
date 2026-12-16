@@ -14,15 +14,19 @@
  * which `http.request` and `https.request` publish. The owner of the running
  * handler travels in an AsyncLocalStorage set around it, so a call made
  * anywhere beneath the handler is attributed to it, and one made elsewhere is
- * not.
+ * not. Work the handler holds until its transaction commits runs outside that
+ * store (`outsideHandler`, in `shared/lib/run-adapter-transaction`, where the
+ * store lives): by then nothing can retry or discard it.
  *
- * Loaded with the phase itself, so a process that registers no in-transaction
- * handler never loads it. Outside development it subscribes to nothing.
+ * Watching starts with the phase itself, so a process that runs no
+ * in-transaction handler never subscribes. Outside development it subscribes
+ * to nothing.
  *
  * @module hooks/in-transaction-outbound
  */
-import { AsyncLocalStorage } from "node:async_hooks";
 import diagnosticsChannel from "node:diagnostics_channel";
+
+import { runningHandler } from "../shared/lib/run-adapter-transaction";
 
 /** The channels an outbound request is published on. */
 const OUTBOUND_CHANNELS = [
@@ -34,9 +38,6 @@ const OUTBOUND_CHANNELS = [
 export interface OutboundWarningLogger {
   warn(payload: object): void;
 }
-
-/** The owner of the in-transaction handler running in this flow, if any. */
-const runningHandler = new AsyncLocalStorage<string>();
 
 /** Owners already warned, so a handler that calls out often warns once. */
 const warnedOwners = new Set<string>();

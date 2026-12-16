@@ -8,7 +8,7 @@ import {
   COMPONENT_INSTANCE_TYPE,
   DOCUMENT_FORMAT_VERSION,
 } from "@nextlyhq/blocks-engine";
-import { NextlyError } from "@nextlyhq/plugin-sdk";
+import { DRY_RUN_CONTEXT, NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -711,6 +711,27 @@ describe("counting again as a held removal is published", () => {
 
     expect(NextlyError.isCode(error, "VALIDATION_ERROR")).toBe(true);
     expect(released).toEqual(["hero t1"]);
+  });
+
+  it("refuses a dry run of that publish alike, and ends no hold", async () => {
+    const { run, released } = harness({
+      holds: { hero: HELD },
+      count: { documents: 3, complete: true },
+    });
+
+    const error = await refusal(
+      Promise.resolve(
+        run("beforeUpdate", "components", {
+          originalData: { id: "hero" },
+          data: { status: "published", content: definition([]) },
+          context: { [DRY_RUN_CONTEXT]: true },
+        })
+      )
+    );
+
+    // The answer the publish gets, with the hold left for the publish made.
+    expect(NextlyError.isCode(error, "VALIDATION_ERROR")).toBe(true);
+    expect(released).toEqual([]);
   });
 
   it("refuses it when a whole count confirmed is now only a floor", async () => {

@@ -40,13 +40,13 @@ Both paths produce identical runtime behaviour -- the same column, the same admi
 
 ## What the system column does
 
-| Property | Value |
-|---|---|
-| Type | `varchar(20)` on Postgres / MySQL, `text` on SQLite |
-| Default | `'draft'` |
-| Nullable | No (NOT NULL) |
-| Indexed | Yes — `{collection}_status_idx` |
-| Allowed values | `'draft'`, `'published'` |
+| Property       | Value                                               |
+| -------------- | --------------------------------------------------- |
+| Type           | `varchar(20)` on Postgres / MySQL, `text` on SQLite |
+| Default        | `'draft'`                                           |
+| Nullable       | No (NOT NULL)                                       |
+| Indexed        | Yes — `{collection}_status_idx`                     |
+| Allowed values | `'draft'`, `'published'`                            |
 
 The Nextly runtime injects this column when `status: true` is set on the collection or single config. You never declare a `status` field yourself in `fields: [...]` -- and if a user-defined field with the same name exists, the system flag will conflict with it. Migrate any legacy `select({ name: "status" })` field off before toggling the system flag.
 
@@ -61,13 +61,86 @@ export const Homepage = defineSingle({
   slug: "homepage",
   status: true,
   label: { singular: "Homepage" },
-  fields: [
-    richText({ name: "hero" }),
-  ],
+  fields: [richText({ name: "hero" })],
 });
 ```
 
 In the Visual Schema Builder, the toggle lives in the same Settings → Advanced tab on the single's Builder page.
+
+## What a draft may hold
+
+A draft is work in progress, so it may be saved with a required field still
+empty: a new entry, or a later save of an entry that is still a draft. Only
+publishing refuses it, with a validation error naming each empty required field
+(`summary is required.`). The admin's **Save Draft** works the same way, and
+**Publish** points to the field to fill.
+
+Every other rule still applies to the values a draft holds: a field's type, its
+format and pattern, its length and range, its options, uniqueness and its own
+`validate` function. A required password is asked for on the draft too: no read
+returns a stored password, so publishing could not tell whether one was given. A write that puts the entry live is held to `required` as
+before: a create or update naming `published`, a `beforeChange` hook that sets
+`published`, and any save of an entry that is already live in some language,
+including one that unpublishes it in the same write.
+
+So that the database accepts such a draft, the columns of a collection's
+required fields allow an empty value while `status: true` is set, and `required`
+is checked when the entry is published. A collection without `status` keeps
+its required columns `NOT NULL`, and checks `required` on every save. A Single
+is not affected: its required fields are still checked on every save.
+
+After upgrading, the schema plan makes the change on its own: on a development
+start, or through `nextly migrate:create` and `nextly migrate` in production.
+It changes only the columns, never a stored row. Until it has run, a draft with
+an empty required field is refused by the database, as before. Turning
+`status` on for a collection later relaxes its required columns the same way;
+turning it off makes them `NOT NULL` again, and the plan asks what to do about
+rows that hold no value, as it does when a field becomes required.
+
+### A draft's address waits for its title
+
+A draft saved with no title, no `name` and no address of its own has no
+address yet: its `slug` is `null`. The first save that gives it a title, or the
+save that publishes it, makes its address from that title by the usual rule,
+numbered where the address is taken (`spring-launch-2`). The admin's address
+field follows the title on such a draft and sends the address it shows, which,
+as for a new entry, is refused if another entry has it. From then on the address changes only
+when someone edits it: an address someone typed, and the address of an entry
+that has ever been published, never follow the title.
+
+Until it has an address, such a draft has no preview link, and publishing it is
+refused naming `title`. A `preview.url` function of your own
+sees `slug` as `null` for it, so return no URL there:
+
+```ts
+import { defineCollection } from "nextly";
+
+export const Posts = defineCollection({
+  slug: "posts",
+  status: true,
+  admin: {
+    preview: {
+      // `null` until the draft has an address.
+      url: entry =>
+        typeof entry.slug === "string" && entry.slug !== ""
+          ? `/blog/${encodeURIComponent(entry.slug)}`
+          : null,
+    },
+  },
+  fields: [/* ... */],
+});
+```
+
+A collection whose title is declared unique titles an untitled draft by a
+generated address, so it gets one at once, as does every untitled entry of a
+collection whose title is optional, of a collection without `status`, of a
+collection built in the Schema Builder, and of one whose address is kept per
+language.
+
+The types `nextly generate:types` writes say the same: a read that can return a
+draft (`status: "draft"` or `"all"`, or `draft: true`) is typed so a required
+field may be empty, and a published read as always holding it. See
+[Reads that can return a draft](/docs/api-reference/direct-api#reads-that-can-return-a-draft).
 
 ## What a publish checks
 
@@ -159,7 +232,7 @@ const published = await nextly.find({
 const all = await nextly.find({ collection: "posts" });
 ```
 
-The `nextly` proxy above reads the Nextly the process has started, and waits for a start still under way. A project starts it when the server starts with a `src/instrumentation.ts` that calls `createRegister(config)()` in `register()`, which the `blank` and `blog` scaffolds ship and an existing app adds as part of [installation](/docs/getting-started/installation#4-set-up-admin-routes). Where nothing has started it, in a standalone script or an app without the hook, the proxy throws `Nextly services not initialized` the moment it is the first Nextly code a worker runs.
+The `nextly` proxy above reads the Nextly the process has started, and waits for a start still under way. A project starts it when the server starts with a `src/instrumentation.ts` that calls `createRegister(config)()` in `register()`, which a new project ships and an existing app adds as part of [installation](/docs/getting-started/installation#4-set-up-admin-routes). Where nothing has started it, in a standalone script or an app without the hook, the proxy throws `Nextly services not initialized` the moment it is the first Nextly code a worker runs.
 
 Use `await getNextly({ config })` unless you know the process has been initialised. It initialises rather than assuming, so it is correct in both cases; the proxy is the lighter import for code that provably runs after initialisation.
 
@@ -202,7 +275,7 @@ If your collection already has a user-defined `select({ name: "status" })` field
 4. **Verify your queries** still use `{ status: { equals: "published" } }` -- the column name and value space are preserved, so query call-sites don't need to change.
 5. **Verify your seed** writes the same `status: 'draft' | 'published'` values -- the system column accepts the same shape.
 
-The blog template (`create-nextly-app` blog) ships this migration applied; new projects scaffolded from the blog template after this release get the unified Save Draft / Publish admin UI for free.
+The Blog template, which `create-nextly-app` no longer offers, shipped this migration applied, so a project made from it after this release already has the unified Save Draft / Publish admin UI. To write a blog's pages in a new project, see [Build your front end in code](/docs/guides/build-your-front-end-in-code).
 
 ## See also
 

@@ -16,11 +16,13 @@
 
 import { z } from "zod";
 
+import { actorFromAuthContext } from "../auth/request-actor";
 import { container } from "../di";
 import { SYSTEM_WRITE_POLICY } from "../domains/auth/system-write-policy";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import type { UserFieldDefinitionService } from "../services/users/user-field-definition-service";
+import { requireBuilderEnabled } from "../shared/builder-access";
 
 import { respondAction } from "./response-shapes";
 import { requireRouteAnyPermission } from "./route-auth";
@@ -62,7 +64,11 @@ const reorderSchema = z.object({
  */
 export const PATCH = withErrorHandler(
   async (request: Request): Promise<Response> => {
-    await requireRouteAnyPermission(request, [
+    // The definitions' order is part of them: refused wherever the schema
+    // builder is off, as their other changes are.
+    requireBuilderEnabled("reorder-user-fields");
+    // Who is reordering them, for the activity row.
+    const auth = await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.userFields.update.anyOf,
     ]);
 
@@ -95,7 +101,10 @@ export const PATCH = withErrorHandler(
     }
 
     const service = await getUserFieldDefinitionService();
-    const fields = await service.reorderFields(validated.fieldIds);
+    const fields = await service.reorderFields(
+      validated.fieldIds,
+      actorFromAuthContext(auth)
+    );
 
     // Reorder is a non-CRUD action. Echo the resulting field list so the
     // admin can refresh its sort order without a follow-up fetch.

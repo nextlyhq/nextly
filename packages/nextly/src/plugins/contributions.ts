@@ -11,11 +11,14 @@ import type {
 import type { AuthorableFieldConfig } from "../collections/fields/types/plugin-field";
 import type { JsonValue as JobJsonValue } from "../direct-api/types/jobs";
 import type { GeneratedTypes } from "../direct-api/types/shared";
+import type { PluginAuditFilterDeclaration } from "../domains/audit/plugin-audit-filters";
+import type { PluginAuditKindDeclaration } from "../domains/audit/plugin-audit-kinds";
 import type { RegisteredEmailProvider } from "../domains/email/provider-definition";
 import type { EmailSampleRecords } from "../domains/email/sample-records";
 import type { WrittenDocument } from "../domains/email/written/document";
 import type { AnyJobDefinition } from "../domains/jobs/job-registry";
 import type { LimitRule } from "../domains/limits/limit-rules";
+import type { AnyPluginNoticeKind } from "../domains/notices/notice-kinds";
 import type { SchemaHook } from "../domains/schema/extension/draft";
 import type { TableDefinition } from "../domains/schema/extension/dsl";
 import type { PluginMigration } from "../domains/schema/migrate/plugin/plugin-migration";
@@ -29,10 +32,13 @@ import type {
   PluginAdminContributions,
   ComponentPath,
 } from "./admin-contributions";
+import type { AITaskDeclaration } from "./ai-tasks/types";
+import type { PluginArchiveDeclaration } from "./archive/types";
 import type { PluginAuthContributions } from "./auth-contributions";
 import type { ContentTypeScope } from "./content-type-scope";
 import type { EntityTransform } from "./entity-transforms";
 import type { PluginContext } from "./plugin-context";
+import type { PluginOperationDefinition } from "./plugin-operations";
 import type { PrincipalKindContribution } from "./principals/types";
 import type { PluginProxyHandler } from "./proxy/proxy-types";
 import type { PluginRoute } from "./routes/route-types";
@@ -68,36 +74,109 @@ export interface PluginPermission {
    */
   danger?: boolean;
   /**
-   * The preset roles (`admin`, `editor`, `author`, `viewer`) that may hold
-   * this permission, each still by its own rule (only Admin takes a
-   * plugin's permission, and Viewer its `read`). `[]` keeps it from every
-   * preset, so only a role granted it by name holds it: for a permission
-   * that opens private data. Left out, every preset's own rule decides.
+   * The preset roles (`admin`, `editor`, `author`, `viewer`) this permission
+   * is for. Each one named takes it as its own meaning allows: an Editor or an
+   * Author takes a plugin's permission it is named for, though an Author never
+   * takes `manage` and a Viewer takes only a `read`. On a collection's
+   * resource, a named role takes it only if the site opens that collection to
+   * the role too, so closing the collection closes the permission. Re-applied at every
+   * seeding, so a site that adds the plugin later, or upgrades, gets the same
+   * grants. `[]` keeps it from every preset, so only a role granted it by name
+   * holds it: for a permission that opens private data. Left out, only Admin
+   * takes a plugin's permission, and Viewer its `read`.
    *
    * @experimental
    */
   presets?: readonly PresetRoleSlug[];
+  /**
+   * The roles that receive this permission when it first appears on a site:
+   * each role that then holds any of these. For a permission that narrows a
+   * power an existing one carried, so a site that upgrades keeps every
+   * ability it had until an administrator takes it away.
+   *
+   * Applied once, by the boot that creates the permission, in one transaction
+   * with it; a later boot finds it there and grants nothing, so a role an
+   * administrator has since taken it from keeps that choice. A fresh install
+   * creates it before any role holds the others, so there only `presets`
+   * decide. Super Admin receives every new permission anyway.
+   *
+   * @experimental
+   */
+  grantOnCreationToHoldersOf?: readonly PermissionHolding[];
 }
 
 /**
+ * @experimental One permission whose holders {@link
+ * PluginPermission.grantOnCreationToHoldersOf} names: one spelled out, or an
+ * action on every collection and Single that has a field of a type
+ * (`{ action: "update", fieldType: "blocks" }`), for a field type that can sit
+ * on an entity the plugin cannot name, such as one made in the Schema Builder.
+ */
+export type PermissionHolding =
+  | { readonly action: string; readonly resource: string }
+  | { readonly action: string; readonly fieldType: string };
+
+/**
  * @experimental A plugin-declared role bundle — a named set of permissions
- * an admin can grant as a unit. Seeded on boot (idempotent by slug), tagged
- * `isSystem: false`, and **never auto-assigned** to users (D36 — define, don't
- * grant). Reference permissions by their `${action}-${resource}` slug.
+ * an admin can grant as a unit, and **never auto-assigned** to users (D36 —
+ * define, don't grant). Reference permissions by their `${action}-${resource}`
+ * slug; a plugin names its own collections and Singles by the slugs it
+ * declares them under, and a host's rename is followed.
+ *
+ * Without `basedOn`, the role is made once (idempotent by slug), tagged
+ * `isSystem: false`, and left to the administrators to change. With
+ * `basedOn`, it is a built-in role kept in step with that preset: see
+ * {@link PluginRole.basedOn}.
  */
 export interface PluginRole {
   /**
    * Unique role slug (e.g. `'content-reviewer'`). `'super-admin'` and
-   * `'public'` are reserved for the built-in roles.
+   * `'public'` are reserved for the built-in roles, and a role `basedOn` a
+   * preset may not take a preset's slug either.
    */
   slug: string;
   /** Human-readable name (e.g. `'Content Reviewer'`). */
   name: string;
   description?: string;
-  /** Permission slugs this role bundles, e.g. `['read-posts', 'approve-posts']`. */
+  /**
+   * Permission slugs this role bundles, e.g. `['read-posts', 'approve-posts']`.
+   * With `basedOn`, the ones it holds beyond the preset's, after `without`.
+   */
   permissionSlugs: string[];
   /** Authority level (higher = more senior); default 0. */
   level?: number;
+  /**
+   * The built-in preset this role is a narrower version of. The role then
+   * holds what the preset holds on the site, less {@link PluginRole.without},
+   * plus `permissionSlugs`, and is brought back to that at every development
+   * start and every `nextly migrate`, as the presets are: it reaches a
+   * collection the preset reaches, one added later included. It is a
+   * built-in role, so administrators change it by copying it.
+   *
+   * A role of the site's own already under the slug or the name is never
+   * touched: this role is not made, and each start says so. A role kept so
+   * whose plugin is removed becomes an ordinary role, holding what it held.
+   *
+   * @experimental
+   */
+  basedOn?: PresetRoleSlug;
+  /**
+   * What a role {@link PluginRole.basedOn} a preset does not take from it:
+   * every action on `resource`, or only `actions`.
+   *
+   * @experimental
+   */
+  without?: readonly PluginRoleExclusion[];
+}
+
+/**
+ * @experimental Permissions a role based on a preset leaves out: every action
+ * on `resource` (a collection, Single or permission resource), or only
+ * `actions`.
+ */
+export interface PluginRoleExclusion {
+  readonly resource: string;
+  readonly actions?: readonly string[];
 }
 
 /**
@@ -611,11 +690,20 @@ export interface PluginFieldValidateArgs {
    * single-connection database it would queue behind the transaction it is
    * part of.
    *
-   * Absent where no entry write is behind the validation: a default value
-   * being judged, or a caller of `validateFieldValues`. A validator that needs
-   * it decides for itself what its absence means.
+   * Absent where no entry write is behind the validation, and then
+   * `notAnEntryWrite` says so.
    */
   write?: PluginFieldWrite;
+  /**
+   * @experimental Set where core validates a value no entry write makes: a
+   * default value being judged, a stored value judged again after a schema
+   * change, or a caller of `validateFieldValues`. Nobody changes a document,
+   * so a check on who writes has nothing to ask.
+   *
+   * A validation with neither `write` nor this is one core did not mean to
+   * make without a write, and a validator judging who writes should refuse it.
+   */
+  notAnEntryWrite?: true;
 }
 
 /**
@@ -989,6 +1077,33 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    */
   jobs?: AnyJobDefinition[];
   /**
+   * @experimental AI tasks this plugin declares, each a `defineAITask(...)`
+   * result. Known by the plugin's name and the task's, so two plugins may
+   * each declare `alt-text`. Each start reads them from the plugins that
+   * start, so a plugin turned off or removed takes its tasks with it. A task
+   * is a declaration: the AI package's run pipeline calls the model, and a
+   * task never receives a provider, a key or a network client.
+   */
+  aiTasks?: AITaskDeclaration[];
+  /**
+   * @experimental Operations this plugin adds to the one operation list, each
+   * a `defineOperation(...)` result: they join core's in the list the
+   * `nextly <noun> <verb>` commands and agent tools are built from, and run
+   * through the same checks as core's operations, as the person the run acts
+   * as. The list is read from the plugins that start
+   * (`pluginOperationSources`), so a plugin turned off or removed takes them
+   * with it.
+   *
+   * Commands go under a noun of the plugin's own, or under the noun of a
+   * collection or Single it defines beside the commands Nextly makes for it.
+   * Listing the operations is refused, naming the plugin, for a command of one
+   * word, a noun core keeps or another plugin uses, a verb Nextly makes for the
+   * plugin's own collection, a permission the plugin does not declare, and an
+   * operation that needs no permission unless it only reads the plugin's own
+   * data and says why.
+   */
+  operations?: PluginOperationDefinition[];
+  /**
    * @experimental Custom services registered into DI. Each entry is a
    * factory `(ctx) => instance`; the service is exposed lazily (instantiated on
    * first access) at `ctx.services.plugins.<thisPluginName>.<key>` and
@@ -1050,6 +1165,21 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    * succeeds. Only an event declared so may be emitted durably.
    */
   events?: Array<{ name: string; durable?: boolean }>;
+  /**
+   * @experimental The plugin's own Inbox kinds, each declared with
+   * `defineNoticeKind` from `@nextlyhq/plugin-sdk`: what it is for (`activity`,
+   * listed in For you, or `operational`, an alert listed in Alerts), the
+   * permission a person must hold to receive it, its default channels, its
+   * words, and for an alert, how it is fixed. The plugin records and fixes
+   * them through `ctx.notices`.
+   *
+   * Startup refuses, naming the plugin and the kind: an intent other than
+   * those two, a key outside the plugin's admin slug and a dot or in one of
+   * core's namespaces, a key declared twice, an audience that isn't one of
+   * the site's permissions, a kind that sets `critical`, and more than 10
+   * kinds.
+   */
+  notices?: AnyPluginNoticeKind[];
   /**
    * @experimental The admin's strings this plugin's components show, by
    * interface language and then by key: `{ en: { "acme-shop.cart.title": "Cart" } }`.
@@ -1185,11 +1315,40 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    * plugin's own: no other plugin can name, read or spend them.
    */
   limits?: Record<string, LimitRule>;
+
+  /**
+   * @experimental How this plugin's own data goes into an archive (an export,
+   * a backup) and comes back out of one (an import, a restore): its tables'
+   * rows a page at a time and back with an ID map, each column's label, what
+   * it rebuilds rather than archives, and the references its field types
+   * hold. Its collections and Singles go into archives like any other
+   * content without it. A plugin that keeps tables of its own and declares
+   * none of this is listed as "not included" wherever an archive says what
+   * it holds. See {@link PluginArchiveDeclaration}.
+   */
+  archive?: PluginArchiveDeclaration;
 }
 
-/** @experimental `contributes.audit`: the kinds a plugin writes. */
+/**
+ * @experimental `contributes.audit`: the kinds a plugin writes, and the
+ * filters it adds to the Activity log.
+ */
 export interface PluginAuditDeclaration {
-  kinds: Array<{ kind: string; metadataKeys?: string[] }>;
+  /**
+   * Each kind with the metadata keys it may carry and, together, the Type its
+   * rows are filed under and a label in plain words. A kind declared without
+   * them is filed under "Data and system" by its raw name; once any kind gives
+   * them, every kind must, or the app refuses to start.
+   */
+  kinds: PluginAuditKindDeclaration[];
+  /**
+   * @experimental Filters this plugin adds to the Activity log's agent
+   * filter, each matching one of the columns that record who stood behind a
+   * row (the agent's name, the credential, the door, the agent session). The
+   * log's read takes each as `<plugin>.<name>`. A filter on any other column
+   * is refused when the app starts.
+   */
+  filters?: PluginAuditFilterDeclaration[];
 }
 
 /** @experimental One entry of `contributes.hookPoints`. */

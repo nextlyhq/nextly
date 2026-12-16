@@ -5,8 +5,9 @@
  * the header read before the page.
  *
  * Seeded through the admin API: a published header component holding a
- * Heading 1, a header & footer set placing it, made the site's default, and
- * a page with its own Heading 1. The site's previous default is put back.
+ * Heading 1, made the site's default header with no footer, and a page with
+ * its own Heading 1. The site's previous default header and footer are put
+ * back.
  *
  * Black box like the rest of `e2e/`: no product code is imported.
  *
@@ -17,17 +18,24 @@ import { expect, type Page } from "@playwright/test";
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import {
+  component,
+  NONE,
+  partComponent,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "./support/site-parts";
 import { test } from "./support/test";
 
 test.describe.configure({ mode: "serial", lock: [LOCK.siteDefaultLayout] });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 const SITE_TITLE = `Site title ${STAMP}`;
 
-/** The site's default before this spec changed it, kept before the change. */
-let previousDefault: string | undefined;
+/** The site's defaults before this spec changed them, kept before the change. */
+let previousDefault: SiteParts | undefined;
 
 async function idOf(
   response: {
@@ -49,56 +57,19 @@ function heading(id: string, text: string, level: string) {
   return { id, type: "core/heading", version: 1, props: { text, level } };
 }
 
-/** Make a header & footer set the site's default, through the one route that may. */
-async function makeDefault(page: Page, id: string): Promise<void> {
-  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
-    token: string;
-  };
-  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
-    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data: {},
-  });
-  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
-    true
-  );
-}
-
 async function seed(page: Page): Promise<string> {
   await gotoAdmin(page, "/");
   const api = page.request;
-  const choices = (await (
-    await api.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as { meta: { defaultLayout: string | null } };
-  const before = choices.meta.defaultLayout;
-  if (before === null) throw new Error("the site has no default set");
-  const header = await idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: `Titled header ${STAMP}`,
-        slug: `titled-header-${STAMP}`,
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          nodes: [heading("site-title", SITE_TITLE, "h1")],
-        },
-        status: "published",
-      },
-    }),
-    "creating the header"
-  );
-  const set = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Titled ${STAMP}`,
-        slug: `titled-${STAMP}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the header & footer set"
-  );
+  const before = await readSiteParts(api);
+  const header = await partComponent(api, {
+    title: `Titled header ${STAMP}`,
+    slug: `titled-header-${STAMP}`,
+    area: "header",
+    nodes: [heading("site-title", SITE_TITLE, "h1")],
+  });
   previousDefault = before;
-  await makeDefault(page, set);
+  // No footer, so the checks count only the header's and the page's own.
+  await setSiteParts(page, { header: component(header), footer: NONE });
   return idOf(
     await api.post(`${API}/collections/pages/entries`, {
       data: {
@@ -134,7 +105,7 @@ test.afterAll(async ({ browser }) => {
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    await makeDefault(page, previousDefault);
+    await setSiteParts(page, previousDefault);
   } finally {
     await page.close();
   }

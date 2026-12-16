@@ -34,7 +34,8 @@ import { fileURLToPath } from "node:url";
 import { importedSpecifiers } from "@nextlyhq/module-specifiers";
 import { describe, expect, it } from "vitest";
 
-// `import.meta.dirname` needs Node 20.11 and the package floor is Node >=20.0.
+// The directory from the module URL, which every Node resolves;
+// `import.meta.dirname` would need Node 20.11 or later.
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROUTING_DIR = resolve(HERE, "..");
 const SRC_DIR = resolve(ROUTING_DIR, "../..");
@@ -89,7 +90,7 @@ function transitiveImports(entry: string): {
 }
 
 describe("slug-param stays a leaf", () => {
-  it("reaches exactly one module, and no package at all", () => {
+  it("reaches exactly two leaf modules, and no package at all", () => {
     const { local, bare } = transitiveImports(
       join(ROUTING_DIR, "slug-param.ts")
     );
@@ -97,7 +98,11 @@ describe("slug-param stays a leaf", () => {
     // Named exhaustively rather than checked for absences. A denylist only stops
     // what somebody thought to write down, and the import that undoes this will
     // be the one nobody predicted.
-    expect([...local].sort()).toEqual(["runtime/routing/reserved-paths.ts"]);
+    // The reserved paths, and the one spelling every address is written in.
+    expect([...local].sort()).toEqual([
+      "domains/public-addresses/address-spelling.ts",
+      "runtime/routing/reserved-paths.ts",
+    ]);
     expect([...bare]).toEqual([]);
   });
 

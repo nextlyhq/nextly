@@ -75,7 +75,6 @@ export const MEASURED_FOR_SELECTION = new Set([
   "@nextlyhq/ui",
   "@nextlyhq/plugin-form-builder",
   "@nextlyhq/plugin-accounts",
-  "@nextlyhq/storage-uploadthing",
   "@nextlyhq/storage-vercel-blob",
   "@nextlyhq/blocks-react",
   "@nextlyhq/storage-s3",

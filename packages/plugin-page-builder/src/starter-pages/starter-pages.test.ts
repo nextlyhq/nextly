@@ -1,7 +1,7 @@
 /**
  * Registering starter pages, and refusing one at start-up: from the site's
- * option and a plugin's declaration, the page builder's own set hidden on
- * request, and each refusal naming the starter, where it came from and why.
+ * option and a plugin's declaration, the page builder's own set only where
+ * the site turns it on, and each refusal naming the starter, where it came from and why.
  *
  * @module starter-pages/starter-pages.test
  */
@@ -74,9 +74,30 @@ const heading = (props: Record<string, unknown> = {}): BlockNode => ({
 });
 
 describe("registering starter pages", () => {
-  it("lists the built-in set, the site's, then each plugin's", () => {
+  it("leaves the built-in set out unless the site turns it on, and still lists the site's and each plugin's", () => {
     const registered = boot(
       { starterPages: [fixtureStarter("site-one")] },
+      [
+        declaring("acme-plugin", {
+          starterPages: [fixtureStarter("from-acme")],
+        }),
+      ],
+      [fixtureStarter("ours")]
+    );
+    expect(
+      registered.map(entry => [entry.starter.id, entry.source, entry.builtIn])
+    ).toEqual([
+      ["site-one", "pageBuilder({ starterPages })", false],
+      ["from-acme", "acme-plugin", false],
+    ]);
+  });
+
+  it("lists the built-in set first, then the site's, then each plugin's, once the site turns it on", () => {
+    const registered = boot(
+      {
+        starterPages: [fixtureStarter("site-one")],
+        builtInStarterPages: true,
+      },
       [
         declaring("acme-plugin", {
           starterPages: [fixtureStarter("from-acme")],
@@ -93,7 +114,7 @@ describe("registering starter pages", () => {
     ]);
   });
 
-  it("hides the built-in set when the site asks", () => {
+  it("leaves the built-in set out when the site turns it off", () => {
     const registered = boot(
       {
         starterPages: [fixtureStarter("site-one")],
@@ -150,7 +171,7 @@ describe("refusing a starter page at start-up", () => {
     // Listed as unavailable, with why; never a reason not to start.
     logged = [];
     const registered = boot(
-      {},
+      { builtInStarterPages: true },
       [],
       [
         withBlocks([{ id: "x", type: "acme/hero", version: 1, props: {} }]),
@@ -173,7 +194,7 @@ describe("refusing a starter page at start-up", () => {
     logged = [];
     const registered = registerStarterPagesAtBoot(
       context(),
-      {},
+      { builtInStarterPages: true },
       [fixtureStarter()],
       tight
     );

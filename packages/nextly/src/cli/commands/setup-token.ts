@@ -21,6 +21,7 @@ import {
   operatorSetupToken,
 } from "../../auth/setup-token/setup-token";
 import { NextlyError } from "../../errors/nextly-error";
+import type { CommandContext, GlobalOptions } from "../context";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
 import { exitWithError, type CliError } from "../errors";
 import {
@@ -28,7 +29,6 @@ import {
   setupInProgress,
   setupTokenSetByEnv,
 } from "../errors/areas/commands";
-import type { CommandContext, GlobalOptions } from "../program";
 
 /**
  * What the command concluded, for its shell to print and exit on: the lines

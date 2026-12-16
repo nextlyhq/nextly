@@ -26,6 +26,7 @@ import {
   type TemplateRetargetReads,
 } from "./template-actions-route";
 import type { TemplateGuardSetup } from "./template-guard";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 const stored = vi.hoisted(() => ({
   row: null as Record<string, unknown> | null,
@@ -34,11 +35,18 @@ const stored = vi.hoisted(() => ({
   /** What core's write gate answers, and each check it was asked. */
   mayWrite: true,
   writeChecks: [] as Record<string, unknown>[],
+  /** What a find of the templates answers, and each find asked. */
+  found: [] as Record<string, unknown>[],
+  finds: [] as Record<string, unknown>[],
 }));
 
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
   getCachedNextly: async () => ({
+    find: async (args: Record<string, unknown>) => {
+      stored.finds.push(args);
+      return { items: stored.found };
+    },
     findByID: async (args: Record<string, unknown>) => {
       stored.reads += 1;
       stored.asked.push(args);
@@ -67,6 +75,8 @@ beforeEach(() => {
   stored.asked = [];
   stored.mayWrite = true;
   stored.writeChecks = [];
+  stored.found = [];
+  stored.finds = [];
 });
 
 /** A caller holding exactly `granted`, each as `<action>-<resource>`. */
@@ -107,6 +117,9 @@ function setupWith(guard: Partial<TemplateGuardSetup> = {}) {
         fields: [{ name: "slug", type: "text" }],
       }),
       holderOf: async () => null,
+      templatesOf: async () => [],
+      workingDraftTitleOf: async () => null,
+      picks: noPickServices(),
       declaredAddresses: new Map([["posts", "/blog"]]),
       holdEntry: async () => true,
       entryExists: async () => false,
@@ -114,6 +127,8 @@ function setupWith(guard: Partial<TemplateGuardSetup> = {}) {
       ...guard,
     }),
     waitingEntries: async () => 0,
+    servedEntries: async () => [],
+    followingEntries: async () => [],
   };
   return { setup, addressHolderOf };
 }
@@ -127,6 +142,91 @@ function messagesOf(refused: unknown): string[] {
 }
 
 const EVERY_TEMPLATE_RIGHT = ["read-templates", "update-templates"];
+
+describe("pick-entry-template", () => {
+  const pick = (template: string | null) => ({
+    action: {
+      kind: "pick-entry-template" as const,
+      collection: "posts",
+      entry: "p1",
+      template,
+    },
+  });
+
+  it("asks the right to update the collection's entries before reading anything", async () => {
+    const { ctx, asked } = contextFor(["read-templates"]);
+    const { setup } = setupWith();
+    const refused = await runTemplateAction(ctx, pick("a1"), setup).catch(
+      (error: unknown) => error
+    );
+    expect(NextlyError.isCode(refused, "FORBIDDEN")).toBe(true);
+    expect(asked).toEqual(["update-posts"]);
+    expect(stored.writeChecks).toEqual([]);
+    expect(stored.finds).toEqual([]);
+  });
+
+  it("asks this entry's own update gate, and reads no template for a caller it refuses", async () => {
+    stored.mayWrite = false;
+    const { ctx } = contextFor(["update-posts"]);
+    const { setup } = setupWith();
+    const refused = await runTemplateAction(ctx, pick("a1"), setup).catch(
+      (error: unknown) => error
+    );
+    expect(NextlyError.isCode(refused, "FORBIDDEN")).toBe(true);
+    expect(stored.writeChecks).toEqual([{ collection: "posts", id: "p1" }]);
+    expect(stored.finds).toEqual([]);
+  });
+
+  it("refuses a template that is not one of the collection's alternates, a dry run answering why", async () => {
+    stored.found = [{ id: "e1", title: "Event · Big", alternateOf: "events" }];
+    const { ctx } = contextFor(["update-posts"]);
+    const { setup } = setupWith();
+    const answer = await runTemplateAction(
+      ctx,
+      { ...pick("e1"), dryRun: true },
+      setup
+    );
+    expect(answer.item.refusals).toEqual([
+      'That is not one of the templates of "posts". Pick one of its templates, or its default.',
+    ]);
+    // Named back as asked, never as stored: the caller may edit the entry,
+    // not read the template it named.
+    expect(answer.item.template).toEqual({
+      id: "e1",
+      title: "",
+      collection: "posts",
+      entry: "p1",
+      status: "draft",
+    });
+    const refused = await runTemplateAction(ctx, pick("e1"), setup).catch(
+      (error: unknown) => error
+    );
+    expect(NextlyError.isCode(refused, "VALIDATION_ERROR")).toBe(true);
+    expect(ctx.services.collections.withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("writes the pick in one transaction, and nothing for a dry run", async () => {
+    stored.found = [
+      { id: "a1", title: "Blog post · Featured", alternateOf: "posts" },
+    ];
+    const { ctx } = contextFor(["update-posts"]);
+    const { setup } = setupWith();
+    const dry = await runTemplateAction(
+      ctx,
+      { ...pick("a1"), dryRun: true },
+      setup
+    );
+    expect(dry.item).toMatchObject({
+      dryRun: true,
+      kind: "pick-entry-template",
+      refusals: [],
+      template: { id: "a1", title: "Blog post · Featured", alternate: true },
+    });
+    expect(ctx.services.collections.withTransaction).not.toHaveBeenCalled();
+    await runTemplateAction(ctx, pick("a1"), setup);
+    expect(ctx.services.collections.withTransaction).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("set-template-address", () => {
   it("asks for the routing permission before reading or writing anything", async () => {

@@ -21,7 +21,7 @@ import {
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 
 import { formatBar } from "./format-bar-state";
 import { inlinePropKind } from "./inline-prop-kind";
@@ -156,6 +156,16 @@ describe("what a finished Text edit writes", () => {
   });
 });
 
+/**
+ * Say the text buttons are drawn for the passage served, as the block
+ * toolbar does while it holds them; answers the way to take them away.
+ */
+function drawTextControls(): () => void {
+  const served = formatBar.get().target;
+  if (served === null) throw new Error("no passage served");
+  return formatBar.drawn(served.element);
+}
+
 /** A fake session with the format bar's verbs. */
 function session() {
   return {
@@ -221,12 +231,14 @@ describe("opening a Text on the canvas", () => {
       "bold",
       "italic",
       "link",
+      "clear",
       "turnInto",
     ]);
   });
 
   it("opens the address field on ⌘K when words are selected, and keeps it from the page", async () => {
     const { element } = await openText();
+    const release = drawTextControls();
     const outer = vi.fn();
     document.body.addEventListener("keydown", outer);
     const press = new KeyboardEvent("keydown", {
@@ -241,16 +253,34 @@ describe("opening a Text on the canvas", () => {
     expect(formatBar.get().linking).toBe(true);
     expect(press.defaultPrevented).toBe(true);
     expect(outer).not.toHaveBeenCalled();
+    release();
   });
 
   it("does the same on Ctrl+K", async () => {
     const { element } = await openText();
+    const release = drawTextControls();
     act(() => {
       element?.dispatchEvent(
         new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true })
       );
     });
     expect(formatBar.get().linking).toBe(true);
+    release();
+  });
+
+  it("opens no address field on ⌘K while no toolbar draws the text buttons, still keeping the key from the page", async () => {
+    const { element } = await openText();
+    const press = new KeyboardEvent("keydown", {
+      key: "k",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      element?.dispatchEvent(press);
+    });
+    expect(press.defaultPrevented).toBe(true);
+    expect(formatBar.get().linking).toBe(false);
   });
 
   it("keeps ⌘B and ⌘I for the editor, out of the page's own shortcuts", async () => {

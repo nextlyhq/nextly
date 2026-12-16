@@ -48,8 +48,9 @@ vi.mock(
 
 beforeAll(() => {
   // The picker's grid draws only the rows in view, measured through a
-  // ResizeObserver and the scroll box's offset size; jsdom has neither, and
-  // without them the grid draws no icon to choose.
+  // ResizeObserver and the scroll box's client size (what
+  // @tanstack/virtual-core 3.20 reads); jsdom has neither, and without them
+  // the grid draws no icon to choose.
   globalThis.ResizeObserver = class {
     constructor(private readonly callback: ResizeObserverCallback) {}
     observe(target: Element) {
@@ -66,11 +67,11 @@ beforeAll(() => {
     unobserve() {}
     disconnect() {}
   } as unknown as typeof ResizeObserver;
-  Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
     configurable: true,
     get: () => 320,
   });
-  Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
     get: () => 360,
   });
@@ -98,7 +99,7 @@ describe("an icon field in the entry form", () => {
   it("renders the picker button, named by the label, in a named group", async () => {
     render(<Form />);
     const button = await screen.findByRole("button", {
-      name: "Badge: none chosen",
+      name: "Badge: Choose an icon",
     });
     // Two buttons, the picker and the clear, so the wrapper names a group.
     expect(screen.getByRole("group", { name: "Badge" })).toContainElement(
@@ -109,7 +110,7 @@ describe("an icon field in the entry form", () => {
   it("saves the chosen icon as its id", async () => {
     render(<Form />);
     fireEvent.click(
-      await screen.findByRole("button", { name: "Badge: none chosen" })
+      await screen.findByRole("button", { name: "Badge: Choose an icon" })
     );
     fireEvent.click(await screen.findByRole("option", { name: "Truck" }));
     await waitFor(() =>

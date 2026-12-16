@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
 /**
- * Where a new Section's padding comes from, in the Style tab: "Site default:
- * Section spacing" under the spacing box, each padding side named by the
- * variable it reads, and nothing of the kind on a new Box, whose padding is
- * 0. The cascade is the one the canvas compiles, from the core blocks.
+ * Where a new Section's padding comes from, in the Style tab: its rows read
+ * Normal from the "site default", a stored Compact or Roomy step reads as
+ * set on the block, and a new Box's padding, which nothing sets, is None.
+ * And the naming of a site default itself. The cascade is the one the
+ * canvas compiles, from the core blocks.
  *
  * @module site-default-source.test
  */
@@ -30,7 +31,7 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { siteDefaultSource } from "./site-default-source";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 
@@ -116,44 +117,30 @@ function styleTab(page: BlockDocument): HTMLElement {
   const spacing = screen.getByRole("button", { name: /^Spacing/ });
   if (spacing.getAttribute("aria-expanded") !== "true")
     fireEvent.click(spacing);
-  const box = document.querySelector(".nx-spacing-box");
-  if (!(box instanceof HTMLElement)) throw new Error("no spacing box drawn");
-  return box;
+  return screen.getByRole("group", { name: "Padding" });
 }
 
-/** What a padding side shows, by the name on its label: "Padding top". */
-function sideText(box: HTMLElement, name: string): string {
-  const label = [
-    ...box.querySelectorAll(".nx-style-inspector__field-label-text"),
-  ].find(each => each.textContent === name)?.parentElement;
-  const button = box.querySelector(
-    `[aria-labelledby^="${label?.id ?? "none"} "]`
+/** What a padding row's picker shows, by the row's name: "Top & bottom". */
+function rowText(padding: HTMLElement, name: string): string {
+  const label = [...padding.querySelectorAll(".nx-spacing-row__label")].find(
+    each => each.textContent === name
   );
-  if (button === null) throw new Error(`no side labelled ${name}`);
-  return button.querySelector(".nx-spacing-side__text")?.textContent ?? "";
+  const value = label?.parentElement?.querySelector(".nx-spacing-row__value");
+  if (value === null || value === undefined) throw new Error(`no ${name} row`);
+  return value.textContent ?? "";
 }
 
 describe("a new Section's padding in the Style tab", () => {
-  it('says it comes from "Site default: Section spacing", once, under the box', () => {
-    const box = styleTab(inserted("core/section"));
-    const line = box.querySelectorAll("[data-site-default]");
-    expect([...line].map(each => each.textContent)).toEqual([
-      "Site default: Section spacing",
-    ]);
-  });
-
-  it("names each side by the variable it reads, rather than by its CSS", () => {
-    const box = styleTab(inserted("core/section"));
-    expect(sideText(box, "Padding top")).toBe(
-      "Section padding (top and bottom)"
-    );
-    expect(sideText(box, "Padding left")).toBe("Section padding (sides)");
-    expect(box.textContent).not.toContain("var(");
+  it('reads as Normal, from the "site default", rather than as its CSS', () => {
+    const padding = styleTab(inserted("core/section"));
+    expect(rowText(padding, "Top & bottom")).toBe("Normal · site default");
+    expect(rowText(padding, "Sides")).toBe("Normal · site default");
+    expect(padding.textContent).not.toContain("var(");
   });
 });
 
 describe("a Compact or Roomy Section's padding in the Style tab", () => {
-  /** A new Section with a preset chosen. */
+  /** A new Section with a step stored as its own setting. */
   function preset(name: "compact" | "roomy"): BlockDocument {
     const page = inserted("core/section");
     const [node] = page.nodes;
@@ -164,48 +151,27 @@ describe("a Compact or Roomy Section's padding in the Style tab", () => {
   }
 
   it.each([
-    ["compact", "Section padding, compact"],
-    ["roomy", "Section padding, roomy"],
+    ["compact", "Compact"],
+    ["roomy", "Roomy"],
   ] as const)(
-    "names each %s side by its preset's variable, from the site's section spacing",
+    "reads its %s step as set on the block, on both rows",
     (name, words) => {
-      const box = styleTab(preset(name));
-      expect(sideText(box, "Padding top")).toBe(`${words} (top and bottom)`);
-      expect(sideText(box, "Padding left")).toBe(`${words} (sides)`);
+      const padding = styleTab(preset(name));
+      expect(rowText(padding, "Top & bottom")).toBe(words);
+      expect(rowText(padding, "Sides")).toBe(words);
       expect(
-        [...box.querySelectorAll("[data-site-default]")].map(
-          each => each.textContent
-        )
-      ).toEqual(["Site default: Section spacing"]);
-      expect(box.textContent).not.toContain("var(");
+        padding.querySelectorAll('[role="img"][aria-label="Set on this block"]')
+      ).toHaveLength(2);
+      expect(padding.textContent).not.toContain("var(");
     }
   );
 });
 
-describe("a new Section's padding side", () => {
-  it('names its source "Site default" in brief, and in full on its dot', () => {
-    const box = styleTab(inserted("core/section"));
-    const sides = box.querySelectorAll('[data-property="padding"] [data-side]');
-    expect(sides).toHaveLength(4);
-    for (const side of sides) {
-      expect(
-        side.querySelector(".nx-style-inspector__provenance-source")
-          ?.textContent
-      ).toBe("Site default");
-      expect(
-        side
-          .querySelector(".nx-style-inspector__provenance")
-          ?.getAttribute("aria-label")
-      ).toBe("Site default: Section spacing");
-    }
-  });
-});
-
 describe("a new Box's padding in the Style tab", () => {
-  it("is 0, with no site default named", () => {
-    const box = styleTab(inserted("core/box"));
-    expect(box.querySelector("[data-site-default]")).toBeNull();
-    expect(sideText(box, "Padding top")).toBe("–");
+  it("is None, which nothing on the site sets, never a blank or a dash", () => {
+    const padding = styleTab(inserted("core/box"));
+    expect(rowText(padding, "Top & bottom")).toBe("None · site default");
+    expect(rowText(padding, "Sides")).toBe("None · site default");
   });
 });
 

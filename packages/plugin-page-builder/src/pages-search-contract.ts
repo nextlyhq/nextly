@@ -70,9 +70,11 @@ export const PAGES_SEARCH_PARAMS = {
   q: "q",
   limit: "limit",
   exclude: "exclude",
+  refs: "refs",
   before: "before",
   order: "order",
   locale: "locale",
+  collection: "collection",
 } as const;
 
 /**
@@ -95,6 +97,12 @@ export const PAGES_SEARCH_CURSOR_MAX = 4096;
  * never holds one, so the FIRST one splits the value and an id may hold more.
  */
 export const PAGES_SEARCH_EXCLUDE_SEPARATOR = ":";
+
+/**
+ * What separates the pages `refs` names. A collection slug never holds one,
+ * nor do the ids a page collection gives its rows.
+ */
+export const PAGES_SEARCH_REFS_SEPARATOR = ",";
 
 /** A page's lifecycle state, sent only for a collection with Draft/Published. */
 export type PageStatus = "draft" | "published";
@@ -129,6 +137,13 @@ export interface PageItem {
    */
   readonly path?: string;
   readonly title: string;
+  /**
+   * Present where the page has no readable title of its own, and `title` is
+   * the neutral {@link PAGES_UNTITLED}: a menu link to it shows no words.
+   *
+   * @experimental Settles with the Menu block's panel.
+   */
+  readonly untitled?: true;
   /** Present only when the collection has the Draft/Published lifecycle. */
   readonly status?: PageStatus;
   /**
@@ -175,7 +190,52 @@ export interface PageItem {
  */
 export interface PagesSearchResponse {
   readonly items: readonly PageItem[];
-  readonly meta: PaginationMeta;
+  readonly meta: PagesSearchMeta;
+}
+
+/**
+ * One page collection a search read, as a list grouped by collection heads
+ * it: its name, how many of its pages match, and whether more of them follow
+ * the ones this answer gave.
+ */
+export interface PagesSearchCollection {
+  /** The collection's slug, as each of its items names it. */
+  readonly slug: string;
+  /** The collection's display name. */
+  readonly label: string;
+  /** The collection's plural name, where it names one. */
+  readonly pluralLabel?: string;
+  /**
+   * Present on the plugin's own Pages collection, the one the builder's
+   * "New page" makes a page in; absent on every other.
+   */
+  readonly primary?: true;
+  /**
+   * How many of its pages match that this caller may open: an UPPER BOUND,
+   * exact once the search read the collection to its end, read as
+   * `meta.total` is (see {@link PagesSearchResponse}).
+   */
+  readonly total: number;
+  /**
+   * Whether it holds matching pages after the ones this answer gave, which
+   * `meta.nextBefore` continues from.
+   */
+  readonly hasNext: boolean;
+}
+
+/**
+ * The search's list meta: the canonical pagination, and each page collection
+ * it read.
+ */
+export interface PagesSearchMeta extends PaginationMeta {
+  /**
+   * Every page collection this search read, in the order a listing by
+   * collection gives them (the plugin's own Pages first, the others by
+   * name), each with its own count: a collection core refuses this caller,
+   * or one whose read failed, is left out. Present on every answer of this
+   * route; optional so an answer from an older server still reads.
+   */
+  readonly collections?: readonly PagesSearchCollection[];
 }
 
 /** One page, named the way `exclude` names it. */
@@ -193,6 +253,16 @@ export interface PagesSearchQuery {
   /** A page to leave out, ordinarily the one being edited. */
   readonly exclude?: PageReference;
   /**
+   * Only these pages, each named as `exclude` names one, at most
+   * {@link PAGES_SEARCH_LIMIT_MAX} of them: how the editor reads where the
+   * pages a block links to stand, in one read rather than one per page. A
+   * page the answer leaves out is one this caller cannot open, or one that
+   * is gone, and the two read alike.
+   *
+   * @experimental Settles with the Menu block's panel.
+   */
+  readonly refs?: readonly PageReference[];
+  /**
    * Where to continue from: the previous answer's `meta.nextBefore`, sent with
    * the same `q`, `limit`, `exclude` and `order`.
    */
@@ -204,6 +274,12 @@ export interface PagesSearchQuery {
    * localized title reads as the author sees it. The default locale when absent.
    */
   readonly locale?: string;
+  /**
+   * Only this page collection's pages, by its slug: how a list grouped by
+   * collection pages one group on its own. A slug that names no page
+   * collection is refused. Every page collection when absent.
+   */
+  readonly collection?: string;
 }
 
 /**
@@ -226,6 +302,16 @@ export function pagesSearchPath(query: PagesSearchQuery = {}): string {
       `${query.exclude.collection}${PAGES_SEARCH_EXCLUDE_SEPARATOR}${query.exclude.id}`
     );
   }
+  if (query.refs !== undefined && query.refs.length > 0) {
+    params.set(
+      PAGES_SEARCH_PARAMS.refs,
+      query.refs
+        .map(
+          ref => `${ref.collection}${PAGES_SEARCH_EXCLUDE_SEPARATOR}${ref.id}`
+        )
+        .join(PAGES_SEARCH_REFS_SEPARATOR)
+    );
+  }
   if (query.before !== undefined && query.before !== "") {
     params.set(PAGES_SEARCH_PARAMS.before, query.before);
   }
@@ -235,6 +321,9 @@ export function pagesSearchPath(query: PagesSearchQuery = {}): string {
   }
   if (query.locale !== undefined && query.locale !== "") {
     params.set(PAGES_SEARCH_PARAMS.locale, query.locale);
+  }
+  if (query.collection !== undefined && query.collection !== "") {
+    params.set(PAGES_SEARCH_PARAMS.collection, query.collection);
   }
   const search = params.toString();
   return search === ""

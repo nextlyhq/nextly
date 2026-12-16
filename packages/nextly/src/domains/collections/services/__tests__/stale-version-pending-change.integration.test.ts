@@ -444,9 +444,14 @@ describe.each(getConfiguredTestDialects())(
 
         let code: unknown;
         try {
-          await versions!.deleteWorkingDraft(ref, "en", undefined, {
-            _rev: read,
-          });
+          await versions!.deleteWorkingDraft(
+            ref,
+            "en",
+            { as: "system" },
+            {
+              _rev: read,
+            }
+          );
         } catch (error) {
           code = (error as { code?: unknown }).code;
         }
@@ -455,9 +460,14 @@ describe.each(getConfiguredTestDialects())(
 
         // From the current version, the plugin's discard goes ahead.
         expect(
-          await versions!.deleteWorkingDraft(ref, "en", undefined, {
-            _rev: await englishRev(t, id),
-          })
+          await versions!.deleteWorkingDraft(
+            ref,
+            "en",
+            { as: "system" },
+            {
+              _rev: await englishRev(t, id),
+            }
+          )
         ).toBe(1);
       });
 

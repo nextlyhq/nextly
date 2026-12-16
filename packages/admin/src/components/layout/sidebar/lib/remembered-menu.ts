@@ -12,7 +12,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
-import { useBranding } from "@admin/context/providers/BrandingProvider";
 import {
   useSidebarCollectionList,
   useSidebarSingleList,
@@ -33,7 +32,7 @@ import {
   collectionDisplayName,
   singleDisplayName,
 } from "@admin/lib/sidebar-landing";
-import type { AdminBranding, PluginMetadata } from "@admin/types/branding";
+import type { PluginMetadata } from "@admin/types/branding";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 
 import type { MainMenuItem } from "../sidebar-types";
@@ -85,14 +84,13 @@ function contentItem(
  * order, each with the name of the sub-heading it is listed under.
  */
 function rememberedCollections(
-  collections: readonly ApiCollection[],
-  customGroups: AdminBranding["customGroups"]
+  collections: readonly ApiCollection[]
 ): RememberedContentItem[] {
   // As the live lists draw them: a collection removed from code is kept out
   // of the everyday lists (it waits behind the Removed fold), so the menu drawn
   // from memory while they load never lists it among the rest.
   const kept = collections.filter(collection => !isRemovedFromCode(collection));
-  return groupCollections(kept, customGroups).flatMap(group =>
+  return groupCollections(kept).flatMap(group =>
     group.items.flatMap(collection =>
       contentItem(
         collection.name,
@@ -168,7 +166,6 @@ function useKeepSidebarMenu({
     ? railEntriesToKeep(items, hrefOf, standalonePlugins)
     : null;
   const collectionList = useSidebarCollectionList();
-  const { customGroups } = useBranding();
   const singleList = useSidebarSingleList({ enabled: false });
   // As text, so the effect runs when what would be kept changes, not on every
   // render that builds the same lists anew.
@@ -181,7 +178,7 @@ function useKeepSidebarMenu({
           collections:
             collectionList.data === undefined
               ? undefined
-              : rememberedCollections(collectionList.items, customGroups),
+              : rememberedCollections(collectionList.items),
           singles: singleList.hasArrived
             ? rememberedSingles(singleList.items)
             : undefined,

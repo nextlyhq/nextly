@@ -5,6 +5,7 @@
  * @module cli/errors/areas/migrations
  */
 
+import { ANSWER_LANGUAGE_REASON } from "../../../domains/i18n/migration/answer-language-names";
 import {
   perLanguageDriftNext,
   perLanguageMoveWhy,
@@ -35,7 +36,9 @@ import {
   APPLIED_MIGRATION_FILE_MISSING_REASON,
   APPLIED_SNAPSHOT_INVALID_REASON,
   APPLIED_SNAPSHOT_MISSING_REASON,
+  APPLIED_SNAPSHOTS_LOST_REASON,
   MIGRATION_SNAPSHOTS_UNREADABLE_REASON,
+  SNAPSHOT_WITHOUT_ENTITIES_REASON,
 } from "../../../domains/schema/repair-columns/stop-reasons";
 import { NextlyError } from "../../../errors/nextly-error";
 import { CliError, type CliErrorParts } from "../cli-error";
@@ -565,6 +568,20 @@ function placeStatedTwiceParts(error: NextlyError): CliErrorParts {
 }
 
 /**
+ * A file whose answers are decided in another language, as the three parts the refusal was built
+ * from (`answerLanguageError`); the whole message stands where they are not there.
+ */
+function answerLanguageParts(error: NextlyError): CliErrorParts {
+  return (
+    contextParts(error) ?? {
+      what: error.publicMessage,
+      why: "A migration's answers settle entries by their values in one language, which is not this project's default language.",
+      next: "Where no environment has applied it, delete it and make the save again with this project's default language.",
+    }
+  );
+}
+
+/**
  * A refusal over what another owner built on the app's tables, as its three parts: its first
  * sentence says what was refused, its last the step, and those between name each element.
  */
@@ -657,6 +674,17 @@ export const MIGRATION_CODES = defineCodes({
         code: "CONFLICT",
         reason: MIGRATION_PLACE_STATED_TWICE_REASON,
         describe: placeStatedTwiceParts,
+      },
+    ],
+  },
+  MIGRATION_LANGUAGE_DIFFERS: {
+    cause:
+      "A migration fills or deletes entries by their values in one language, and that language is not recorded as this project's default language, so the command refused it before any of its statements.",
+    from: [
+      {
+        code: "CONFLICT",
+        reason: ANSWER_LANGUAGE_REASON,
+        describe: answerLanguageParts,
       },
     ],
   },
@@ -1369,6 +1397,22 @@ export const MIGRATION_CODES = defineCodes({
         reason: APPLIED_SNAPSHOT_MISSING_REASON,
         describe: snapshotStopParts,
       },
+      {
+        code: "CONFIGURATION_ERROR",
+        reason: APPLIED_SNAPSHOTS_LOST_REASON,
+        describe: snapshotStopParts,
+      },
+    ],
+  },
+  SNAPSHOT_WITHOUT_ENTITIES: {
+    cause:
+      "The newest applied migration's snapshot, written by an earlier release, records no entities, while an older applied one does.",
+    from: [
+      {
+        code: "CONFIGURATION_ERROR",
+        reason: SNAPSHOT_WITHOUT_ENTITIES_REASON,
+        describe: snapshotStopParts,
+      },
     ],
   },
   INVALID_SNAPSHOT: {
@@ -1379,6 +1423,11 @@ export const MIGRATION_CODES = defineCodes({
         code: "CONFIGURATION_ERROR",
         reason: APPLIED_SNAPSHOT_INVALID_REASON,
         describe: snapshotStopParts,
+      },
+      {
+        code: "VALIDATION_ERROR",
+        reason: "new-database-history-unreadable",
+        describe: error => sentenceParts(error),
       },
     ],
   },
@@ -1402,6 +1451,10 @@ export const MIGRATION_CODES = defineCodes({
       },
     ],
   },
+  MIGRATIONS_FOLDER_UNREADABLE: {
+    cause:
+      "`migrate:check` could not read the migrations folder: it may not list it, or a file stands where the folder should be.",
+  },
   SCHEMA_DRIFT: {
     cause:
       "The configuration has schema changes that no migration file holds yet.",
@@ -1410,11 +1463,99 @@ export const MIGRATION_CODES = defineCodes({
     cause:
       "An entity's settings changed in the configuration, and no migration records the change.",
   },
+  BUILDER_DEFINITION_IGNORED: {
+    cause:
+      "The Schema Builder's definition file is one git ignores, so `migrate:check` cannot tell the changes not yet in a migration from what the project commits.",
+  },
   DATABASE_BEHIND_MIGRATIONS: {
     cause:
       "The database lacks a table or column that the migrations it records as applied created.",
   },
+  FIELD_GROUP_STORAGE_NOT_MIGRATED: {
+    cause:
+      "A migration on the current field-group names was to be applied or recorded as applied on a database whose field groups are still on the legacy names.",
+    from: [
+      {
+        code: "VALIDATION_ERROR",
+        reason: "field-group-storage-not-migrated",
+        describe: error => sentenceParts(error),
+      },
+    ],
+  },
+  FIELD_GROUP_HISTORY_BEHIND_STORAGE: {
+    cause:
+      "The database's field groups were moved to the current names while the project's migration history is still on the legacy names.",
+    from: [
+      {
+        code: "VALIDATION_ERROR",
+        reason: "field-group-history-behind-storage",
+        describe: error => sentenceParts(error),
+      },
+    ],
+  },
+  FIELD_GROUP_HISTORY_NAMES_UNRECORDED: {
+    cause:
+      "A migration snapshot an earlier release wrote holds field groups under both the current and the legacy names, and records neither.",
+    from: [
+      {
+        code: "VALIDATION_ERROR",
+        reason: "field-group-history-names-unrecorded",
+        describe: error => sentenceParts(error),
+      },
+    ],
+  },
+  FIELD_GROUP_ROLLBACK_REFUSED: {
+    cause:
+      "`nextly migrate:field-groups --down` was run on a database whose applied migration history is on the current field-group names, or that holds a field group created on them.",
+    from: [
+      {
+        code: "VALIDATION_ERROR",
+        reason: "field-group-rollback-under-current-history",
+        describe: error => sentenceParts(error),
+      },
+      {
+        code: "VALIDATION_ERROR",
+        reason: "field-group-rollback-groups-not-moved",
+        describe: error => sentenceParts(error),
+      },
+    ],
+  },
+  FIELD_GROUP_ROLLBACK_HISTORY_UNREADABLE: {
+    cause:
+      "`nextly migrate:field-groups --down` could not tell which field-group names the database's applied migration history is on.",
+    from: [
+      {
+        code: "VALIDATION_ERROR",
+        reason: "field-group-rollback-history-unreadable",
+        describe: error => sentenceParts(error),
+      },
+    ],
+  },
+  FIELD_GROUP_TYPE_COLUMN_NOT_RECORDED: {
+    cause:
+      "A field-group table an earlier release created after the field groups moved still holds the legacy type column, and the migration history records the current one.",
+    from: [
+      {
+        code: "VALIDATION_ERROR",
+        reason: "field-group-type-column-not-recorded",
+        describe: error => sentenceParts(error),
+      },
+    ],
+  },
 });
+
+/**
+ * A refusal written as what happened, then why, then what to do: its first sentence, its second,
+ * and the rest.
+ */
+function sentenceParts(error: NextlyError): CliErrorParts {
+  const parts = sentences(error.publicMessage);
+  return {
+    what: parts[0] ?? error.publicMessage,
+    why: parts.slice(1, 2).join(" "),
+    next: parts.slice(2).join(" "),
+  };
+}
 
 /** A refused data-loss verdict as the command's error, under the code for its reason. */
 export function dataLossRefusal(
@@ -1499,6 +1640,48 @@ export function migrationSnapshotInvalid(message: string): CliError {
   });
 }
 
+/**
+ * A migrations folder `migrate:check` could not read: one it may not list, or a file where the
+ * folder should be. The check could not run, which is not the same as a history with no
+ * migrations, where every declared table would read as a change not yet in a migration.
+ */
+export function migrationsFolderUnreadable(
+  folder: string,
+  reason: string
+): CliError {
+  return new CliError("MIGRATIONS_FOLDER_UNREADABLE", {
+    what: `The migrations folder \`${folder}\` could not be read.`,
+    why: reason,
+    next: "Make it a folder this user may read, or point `db.migrationsDir` in the configuration at the folder that holds the migrations, and run the check again.",
+  });
+}
+
+/**
+ * `migrate:status --check` meeting the schema lock held, read without waiting for it or taking it:
+ * a migration is running, so the ledger may be part-written and the check cannot tell whether the
+ * database is in step. `holder` is who holds it, in `describeHolder`'s words.
+ */
+export function migrationInProgress(holder: string): CliError {
+  return new CliError("NEXTLY_MIGRATE_LOCK_BUSY", {
+    what: "A migration is in progress.",
+    why: holder,
+    next: "Run this check again when it finishes.",
+  });
+}
+
+/**
+ * `migrate:status --check` could not read the schema lock, so it cannot tell whether a run is
+ * writing the ledger: the check ends as could-not-run rather than judge a ledger that may be
+ * part-written. `reason` is the reading's, naming each lock that could not be read.
+ */
+export function migrationLockUnreadable(reason: string): CliError {
+  return new CliError("SCHEMA_LOCK_UNAVAILABLE", {
+    what: "Could not tell whether a migration is in progress.",
+    why: `The lock's state could not be read: ${reason}. A run this check cannot see may be writing the ledger.`,
+    next: "Check that the database user can read `nextly_schema_lock`, then run this check again; `--verbose` shows the details.",
+  });
+}
+
 /** A snapshot whose migration file is gone. */
 export function snapshotWithoutMigration(
   snapName: string,
@@ -1523,19 +1706,56 @@ const CREATE_MIGRATION =
 export function schemaChangeWithoutMigration(
   count: number,
   lines: readonly string[],
-  moves: readonly PerLanguageMove[] = []
+  moves: readonly PerLanguageMove[] = [],
+  /** Whether `lines` names anything besides the moves (`changesBesideMoves`). */
+  others = false
 ): CliError {
   if (moves.length > 0) {
     return new CliError("SCHEMA_DRIFT", {
-      what: `${count} pending schema change(s) detected.`,
+      what: notInAMigration(count),
       why: [...lines, perLanguageMoveWhy(moves)].join("\n"),
-      next: perLanguageDriftNext(moves, count, CREATE_MIGRATION),
+      next: perLanguageDriftNext(moves, others, CREATE_MIGRATION),
     });
   }
   return new CliError("SCHEMA_DRIFT", {
-    what: `${count} pending schema change(s) detected.`,
+    what: notInAMigration(count),
+    why: lines.join("\n"),
+    next: "Create a migration for them: `nextly migrate:create`.",
+  });
+}
+
+/** The drift list's first line: how many schema changes no migration holds, the list following it. */
+function notInAMigration(count: number): string {
+  return count === 1
+    ? "1 schema change is not in a migration yet:"
+    : `${count} schema changes are not in a migration yet:`;
+}
+
+/**
+ * Permission changes no migration holds, where nothing else is pending: each owner's as one line of
+ * the drift list, so the count is the number of lines. A permission is not a schema change, and the
+ * check that says this reads no database.
+ */
+export function permissionChangeWithoutMigration(
+  count: number,
+  lines: readonly string[]
+): CliError {
+  return new CliError("SCHEMA_DRIFT", {
+    what: `${count} pending permission change${count === 1 ? "" : "s"} detected.`,
     why: lines.join("\n"),
     next: CREATE_MIGRATION,
+  });
+}
+
+/**
+ * `migrate:check`'s refusal of a Schema Builder definition file git ignores: it computes the
+ * changes not yet in a migration from what the project commits, and an ignored file is not.
+ */
+export function builderDefinitionIgnored(file: string): CliError {
+  return new CliError("BUILDER_DEFINITION_IGNORED", {
+    what: `The Schema Builder's definition file, \`${file}\`, is ignored by git.`,
+    why: "`migrate:check` compares what the project commits with its migrations, and an ignored file is not committed, so the check would pass on one machine and fail on another.",
+    next: `Commit \`${file}\`: remove the line in \`.gitignore\` that ignores it, then \`git add\` it.`,
   });
 }
 

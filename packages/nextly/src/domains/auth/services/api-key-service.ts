@@ -43,7 +43,7 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { and, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, or, type SQL } from "drizzle-orm";
 
 import {
   keyCallerHoldsSuperAdmin,
@@ -52,6 +52,7 @@ import {
 import { accountIsActive } from "../../../auth/session/session-standing";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
+import { getService } from "../../../di";
 import { NextlyError } from "../../../errors/nextly-error";
 import { permissionSlug } from "../../../schemas/_zod/rbac";
 import type { apiKeys as apiKeysMysql } from "../../../schemas/api-keys/mysql";
@@ -92,12 +93,26 @@ import {
 import { refreshEpoch, stampIsCurrent } from "../../../services/lib/rbac-epoch";
 import { userRoleAssignmentsInForce } from "../../../services/lib/role-assignments";
 import type { Logger } from "../../../services/shared";
+import { affectedRowCount } from "../../../shared/lib/affected-row-count";
+import { readUnderRowLock } from "../../../shared/lib/row-lock";
 import { serializeOnSqlite } from "../../../shared/lib/run-adapter-transaction";
+import {
+  buildAuditLogWriter,
+  rowLockServer,
+  type AuditEventKind,
+} from "../../audit/audit-log-writer";
 import type { LastSuperAdminTx } from "../../users/services/last-super-admin";
 import { isPublishWithoutReview } from "../../workflows/permissions";
+import { closeApiKeyExpiryAlert } from "../api-key-expiry-alerts";
 import { mintApiKeyId } from "../lib/api-key-id";
 
 import { refuseLinkingPublicRole } from "./public-role";
+import {
+  lockSecurityActor,
+  securityActorColumns,
+  type ActorLockDb,
+  type SecurityActor,
+} from "./security-actor";
 import { wholeSecondExpiry } from "./token-account-binding";
 
 /** The three token types that determine how permissions are resolved at request time. */
@@ -116,6 +131,48 @@ export type ApiKeyRefusalCause =
   | "expired"
   | "creator-inactive";
 
+/**
+ * @experimental A key's standing now, read by its id: refused for the same
+ * cause authentication would refuse it presented raw, or active with the
+ * role and the grants it acts with today, so a caller captured from the key
+ * can tell whether anything it carries has changed since.
+ */
+export type ApiKeyStanding =
+  | { verdict: ApiKeyRefusalCause }
+  | {
+      verdict: "active";
+      /** The key's creator, whose authority it acts with. */
+      userId: string;
+      tokenType: ApiKeyTokenType;
+      /** The key's own role column: set only for a role-based key. */
+      roleId: string | null;
+      /** The role slugs a request on the key is judged with, as authentication resolves them. */
+      roles: readonly string[];
+      /** The key's grants, as authentication resolves them. */
+      grants: readonly GrantedPermission[];
+    };
+
+/** The columns a key is judged by, as both of its lookups read them. */
+interface KeyStandingRow {
+  id: string;
+  userId: string;
+  tokenType: string;
+  roleId: string | null;
+  expiresAt: Date | number | null;
+  lastUsedAt: Date | number | null;
+  isActive: boolean | number;
+}
+
+/** A key's row as judged: refused with its cause, or active. */
+type JudgedKey =
+  | { verdict: ApiKeyRefusalCause }
+  | {
+      verdict: "active";
+      row: KeyStandingRow;
+      expiresAt: Date | null;
+      standingAskedAt: number;
+    };
+
 /** The key value returned by generateApiKey(). fullKey is shown once and never stored. */
 export interface GeneratedApiKey {
   /** The full raw key — e.g. "nx_live_<random>...". Show to the user once, then discard. */
@@ -124,6 +181,84 @@ export interface GeneratedApiKey {
   keyHash: string;
   /** First 16 characters of fullKey — stored for masked display in the UI. */
   keyPrefix: string;
+}
+
+/**
+ * What a key's security rows say about it: its id, name, access and expiry.
+ * Never the key, its hash or its prefix, which are not even handed in.
+ */
+interface ApiKeyRecorded {
+  id: string;
+  name: string;
+  tokenType: ApiKeyTokenType;
+  roleId: string | null;
+  expiresAt: Date | string | null;
+}
+
+// Re-exported where the key, role and account services have always found
+// them; they live in `security-actor` so those services need not import one
+// another to name who acted.
+export { lockSecurityActor, securityActorColumns, type SecurityActor };
+
+/**
+ * Who a key change is recorded as made by. Omitted, `userId` is the person
+ * acting, as on the session-only key routes; `null` is trusted server code,
+ * recorded as core; a value is the actor as given. An empty id names no one,
+ * and is recorded as core rather than as a person.
+ */
+function keyChangeActor(
+  userId: string,
+  by: SecurityActor | null | undefined
+): SecurityActor | undefined {
+  if (by === null) return undefined;
+  if (by) return by.userId ? by : undefined;
+  return userId ? { userId, actor: { type: "user", id: userId } } : undefined;
+}
+
+/**
+ * The security row for a key `by` created, changed or revoked, written in the
+ * change's transaction `tx` so the two commit together. Never fails the
+ * change: the writer absorbs its own failures.
+ *
+ * `apiKeyId` is the key changed. A key that made the change, which the key
+ * routes refuse, would be named apart, as `actorApiKeyId`.
+ *
+ * @param changed - For a change, the names of the fields the request set.
+ */
+async function recordApiKeyChange(
+  tx: unknown,
+  kind: Extract<
+    AuditEventKind,
+    "api-key-created" | "api-key-updated" | "api-key-revoked"
+  >,
+  by: SecurityActor | undefined,
+  key: ApiKeyRecorded,
+  changed?: readonly string[]
+): Promise<void> {
+  const expiresAt = key.expiresAt === null ? null : new Date(key.expiresAt);
+  const actorMetadata: Record<string, unknown> = {};
+  const actor = securityActorColumns(by, actorMetadata);
+  await buildAuditLogWriter(getService as (name: string) => unknown).write(
+    {
+      kind,
+      ...actor,
+      metadata: {
+        apiKeyId: key.id,
+        name: key.name,
+        tokenType: key.tokenType,
+        ...(key.roleId === null ? {} : { roleId: key.roleId }),
+        expiresAt:
+          expiresAt === null || Number.isNaN(expiresAt.getTime())
+            ? null
+            : expiresAt.toISOString(),
+        ...(changed ? { changed: [...changed] } : {}),
+        ...(actorMetadata.apiKeyId === undefined
+          ? {}
+          : { actorApiKeyId: actorMetadata.apiKeyId }),
+      },
+    },
+    { tx }
+  );
 }
 
 /**
@@ -602,6 +737,8 @@ export class ApiKeyService extends BaseService {
    *
    * @param userId - ID of the user creating the key
    * @param input - Key creation parameters
+   * @param opts.by - Who is creating the key, for its security row: omitted,
+   *   `userId` is the person acting; `null`, trusted server code.
    * @returns Object containing the key metadata and the raw key string
    *
    * @throws NextlyError(VALIDATION_ERROR) if roleId is missing/extraneous for the token type
@@ -610,7 +747,8 @@ export class ApiKeyService extends BaseService {
    */
   async createApiKey(
     userId: string,
-    input: CreateApiKeyInput
+    input: CreateApiKeyInput,
+    opts?: { by?: SecurityActor | null }
   ): Promise<{ meta: ApiKeyMeta; key: string }> {
     await this.assertCreatable(userId, input.tokenType, input.roleId ?? null);
 
@@ -620,20 +758,33 @@ export class ApiKeyService extends BaseService {
     const expiresAt = this.resolveExpiresAt(input.expiresIn);
 
     try {
-      await this.db.insert(this.apiKeysTable).values({
-        id,
-        name: input.name,
-        description: input.description ?? null,
-        keyHash,
-        keyPrefix,
-        tokenType: input.tokenType,
-        roleId: input.roleId ?? null,
-        userId,
-        expiresAt,
-        lastUsedAt: null,
-        isActive: true,
-        createdAt: now,
-        updatedAt: now,
+      // The key and its security row in one transaction, so a key never
+      // exists without the row saying who made it.
+      const by = keyChangeActor(userId, opts?.by);
+      await this.withTransaction(async tx => {
+        await this.lockActor(tx, by);
+        await (tx as typeof this.db).insert(this.apiKeysTable).values({
+          id,
+          name: input.name,
+          description: input.description ?? null,
+          keyHash,
+          keyPrefix,
+          tokenType: input.tokenType,
+          roleId: input.roleId ?? null,
+          userId,
+          expiresAt,
+          lastUsedAt: null,
+          isActive: true,
+          createdAt: now,
+          updatedAt: now,
+        });
+        await recordApiKeyChange(tx, "api-key-created", by, {
+          id,
+          name: input.name,
+          tokenType: input.tokenType,
+          roleId: input.roleId ?? null,
+          expiresAt,
+        });
       });
     } catch (error) {
       // Map any DB error (unique-violation on keyHash, etc.) to a generic
@@ -778,6 +929,16 @@ export class ApiKeyService extends BaseService {
     return (rows as ApiKeyRow[]).map(row => this.toMeta(row));
   }
 
+  /** Lock the account of who is making a key change (see {@link lockSecurityActor}). */
+  private lockActor(tx: unknown, by: SecurityActor | undefined): Promise<void> {
+    return lockSecurityActor(
+      tx,
+      rowLockServer(this.adapter, this.dialect),
+      this.usersTable,
+      by
+    );
+  }
+
   /**
    * The key `id`, as `userId` may reach it: their own only, or any owner's
    * with `allUsers`. One predicate for reading, updating and revoking, so the
@@ -828,6 +989,8 @@ export class ApiKeyService extends BaseService {
    * @param userId - The requesting user's ID (the key owner, without `allUsers`)
    * @param input - Fields to update (name, description)
    * @param opts.allUsers - When true, skips the ownership check
+   * @param opts.by - Who is making the change, for its security row: omitted,
+   *   `userId` is the person acting; `null`, trusted server code.
    * @returns Updated key metadata
    *
    * @throws NextlyError(NOT_FOUND) if key doesn't exist or is not owned by userId
@@ -836,7 +999,7 @@ export class ApiKeyService extends BaseService {
     id: string,
     userId: string,
     input: UpdateApiKeyInput,
-    opts?: { allUsers?: boolean }
+    opts?: { allUsers?: boolean; by?: SecurityActor | null }
   ): Promise<ApiKeyMeta> {
     const existing = await this.getApiKeyById(id, userId, opts);
     if (!existing) {
@@ -853,10 +1016,38 @@ export class ApiKeyService extends BaseService {
       updateData.description = input.description;
 
     try {
-      await this.db
-        .update(this.apiKeysTable)
-        .set(updateData)
-        .where(this.keyOwnedBy(id, userId, opts));
+      // The change and its security row in one transaction. The row names
+      // the fields set, never a description's text.
+      const by = keyChangeActor(userId, opts?.by);
+      await this.withTransaction(async tx => {
+        await this.lockActor(tx, by);
+        const changedRows = affectedRowCount(
+          await (tx as typeof this.db)
+            .update(this.apiKeysTable)
+            .set(updateData)
+            .where(this.keyOwnedBy(id, userId, opts)),
+          this.dialect
+        );
+        // A key gone since it was read above (its maker's account deleted,
+        // which takes the key with it) was not changed, and is not recorded.
+        if (changedRows === 0) return;
+        const left = await this.keyAsLeftIn(tx, id);
+        await recordApiKeyChange(
+          tx,
+          "api-key-updated",
+          by,
+          {
+            id: existing.id,
+            name: left?.name ?? input.name ?? existing.name,
+            tokenType: existing.tokenType,
+            roleId: left ? left.roleId : (existing.role?.id ?? null),
+            expiresAt: existing.expiresAt,
+          },
+          (["name", "description"] as const).filter(
+            field => input[field] !== undefined
+          )
+        );
+      });
     } catch (error) {
       // Normalise raw driver errors so DB error kind (unique violation, etc.)
       // is preserved when mapping to NextlyError.
@@ -878,6 +1069,34 @@ export class ApiKeyService extends BaseService {
   }
 
   /**
+   * The key's name and role as the change in `tx` leaves them, read in that
+   * transaction after its update: a rename, or the key's role deleted, that
+   * committed while the change waited on the key is how the key stands now.
+   * Read under the row's exclusive lock, which the update already holds, so
+   * the read is never answered from a snapshot older than the update, as a
+   * plain read could be on MySQL inside a caller's transaction that had read
+   * before.
+   */
+  private async keyAsLeftIn(
+    tx: unknown,
+    id: string
+  ): Promise<{ name: string; roleId: string | null } | undefined> {
+    const [current] = (await readUnderRowLock(
+      (tx as ActorLockDb)
+        .select({
+          name: this.apiKeysTable.name,
+          roleId: this.apiKeysTable.roleId,
+        })
+        .from(this.apiKeysTable)
+        .where(eq(this.apiKeysTable.id, id))
+        .limit(1),
+      rowLockServer(this.adapter, this.dialect),
+      "exclusive"
+    )) as Array<{ name: string; roleId: string | null }>;
+    return current;
+  }
+
+  /**
    * Revoke an API key by setting isActive = false (soft delete).
    *
    * The row is preserved for audit trail purposes. Revoked keys are
@@ -890,13 +1109,15 @@ export class ApiKeyService extends BaseService {
    * @param id - The API key ID
    * @param userId - The requesting user's ID (the key owner, without `allUsers`)
    * @param opts.allUsers - When true, skips the ownership check
+   * @param opts.by - Who is making the change, for its security row: omitted,
+   *   `userId` is the person acting; `null`, trusted server code.
    *
    * @throws NextlyError(NOT_FOUND) if key doesn't exist or is not owned by userId
    */
   async revokeApiKey(
     id: string,
     userId: string,
-    opts?: { allUsers?: boolean }
+    opts?: { allUsers?: boolean; by?: SecurityActor | null }
   ): Promise<void> {
     const existing = await this.getApiKeyById(id, userId, opts);
     if (!existing) {
@@ -906,20 +1127,47 @@ export class ApiKeyService extends BaseService {
 
     const now = new Date();
     try {
-      // Through the adapter on SQLite: a plain update made while another
-      // request's transaction is open runs inside it, and that transaction's
-      // rollback would make the revoked key authenticate again.
-      await serializeOnSqlite(this.adapter, () =>
-        this.db
-          .update(this.apiKeysTable)
-          .set({ isActive: false, updatedAt: now })
-          .where(this.keyOwnedBy(id, userId, opts))
-      );
+      // In a transaction of its own, which on SQLite goes through the
+      // adapter: a plain update made while another request's transaction is
+      // open runs inside it, and that transaction's rollback would make the
+      // revoked key authenticate again. Its security row is written in the
+      // same transaction, once per key revoked: only the update that turns
+      // the key off writes one. Two revocations arriving together both read
+      // the key as active above, and the second's update then finds it
+      // already off and changes nothing.
+      const by = keyChangeActor(userId, opts?.by);
+      await this.withTransaction(async tx => {
+        await this.lockActor(tx, by);
+        const revoked = affectedRowCount(
+          await (tx as typeof this.db)
+            .update(this.apiKeysTable)
+            .set({ isActive: false, updatedAt: now })
+            .where(
+              and(
+                this.keyOwnedBy(id, userId, opts),
+                eq(this.apiKeysTable.isActive, true)
+              )
+            ),
+          this.dialect
+        );
+        if (revoked === 0) return;
+        const left = await this.keyAsLeftIn(tx, id);
+        await recordApiKeyChange(tx, "api-key-revoked", by, {
+          id: existing.id,
+          name: left?.name ?? existing.name,
+          tokenType: existing.tokenType,
+          roleId: left ? left.roleId : (existing.role?.id ?? null),
+          expiresAt: existing.expiresAt,
+        });
+      });
     } catch (error) {
       // Normalise raw driver errors before mapping so the right NextlyError
       // kind is produced (e.g. fk-violation → 400, not INTERNAL_ERROR).
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
     }
+    // A revoked key is no longer about to expire: close its expiry alert for
+    // everyone who received it. After the revoke, and never failing it.
+    await closeApiKeyExpiryAlert({ id, name: existing.name }, this.logger);
   }
 
   /**
@@ -1301,9 +1549,73 @@ export class ApiKeyService extends BaseService {
      */
     expiresAt: number | null;
   } | null> {
-    const keyHash = hashApiKey(rawKey);
+    const judged = await this.judgedKey(
+      eq(this.apiKeysTable.keyHash, hashApiKey(rawKey))
+    );
+    if (judged.verdict !== "active") {
+      onRefused?.(judged.verdict);
+      return null;
+    }
+    const { row, expiresAt, standingAskedAt } = judged;
 
-    const rows = await this.db
+    await this.recordLastUse(row.id, row.lastUsedAt);
+
+    return {
+      id: row.id,
+      userId: row.userId,
+      tokenType: row.tokenType as ApiKeyTokenType,
+      roleId: row.roleId ?? null,
+      standingAskedAt,
+      expiresAt: expiresAt === null ? null : expiresAt.getTime(),
+    };
+  }
+
+  /**
+   * @experimental The standing of the key `keyId` now, judged as
+   * {@link authenticateApiKey} judges a raw key, by the same checks in the
+   * same order, so a key it refuses is refused here for the same cause.
+   *
+   * For a caller captured from a key and acted on later, such as an AI run
+   * still reading or a job replayed after a restart, which must stop when the
+   * key would stop authenticating. An active key comes with the role and the
+   * grants it acts with today, resolved as authentication resolves them, so
+   * the caller can see whether they differ from what it captured.
+   *
+   * Reads the key's row every time, as authentication does, and the creator's
+   * standing through the same account-standing cache. Records no use: nothing
+   * was presented. A failed read throws.
+   */
+  async keyStandingById(keyId: string): Promise<ApiKeyStanding> {
+    const judged = await this.judgedKey(eq(this.apiKeysTable.id, keyId));
+    if (judged.verdict !== "active") return { verdict: judged.verdict };
+    const { row } = judged;
+    const tokenType = row.tokenType as ApiKeyTokenType;
+    const roleId = row.roleId ?? null;
+    const [grants, roles] = await Promise.all([
+      this.resolveApiKeyGrants(tokenType, roleId, row.userId, row.id),
+      this.resolveApiKeyRoles(tokenType, roleId, row.userId),
+    ]);
+    return {
+      verdict: "active",
+      userId: row.userId,
+      tokenType,
+      roleId,
+      roles,
+      grants,
+    };
+  }
+
+  /**
+   * The one judgement of a key, for both of its lookups: the key `where`
+   * finds, refused when there is none, when it is revoked, when it has
+   * expired, or when its creator's account is not active, in that order.
+   *
+   * Shared, so the key a raw-key authentication refuses is the key a lookup
+   * by id refuses, for the same cause; two copies of these checks would agree
+   * on the day they were written and drift after.
+   */
+  private async judgedKey(where: SQL): Promise<JudgedKey> {
+    const rows = (await this.db
       .select({
         id: this.apiKeysTable.id,
         userId: this.apiKeysTable.userId,
@@ -1316,26 +1628,13 @@ export class ApiKeyService extends BaseService {
         isActive: this.apiKeysTable.isActive,
       })
       .from(this.apiKeysTable)
-      .where(eq(this.apiKeysTable.keyHash, keyHash))
-      .limit(1);
+      .where(where)
+      .limit(1)) as KeyStandingRow[];
 
-    type AuthRow = {
-      id: string;
-      userId: string;
-      tokenType: string;
-      roleId: string | null;
-      expiresAt: Date | number | null;
-      lastUsedAt: Date | number | null;
-      isActive: boolean | number;
-    };
-    const refused = (cause: ApiKeyRefusalCause): null => {
-      onRefused?.(cause);
-      return null;
-    };
-    if ((rows as AuthRow[]).length === 0) return refused("unknown");
+    if (rows.length === 0) return { verdict: "unknown" };
 
-    const row = (rows as AuthRow[])[0];
-    if (!row.isActive) return refused("revoked");
+    const row = rows[0];
+    if (!row.isActive) return { verdict: "revoked" };
 
     // Normalise expiresAt — SQLite returns numeric timestamps, PG/MySQL return Date objects
     const expiresAt: Date | null =
@@ -1345,7 +1644,7 @@ export class ApiKeyService extends BaseService {
           ? new Date(row.expiresAt)
           : null;
 
-    if (isKeyExpired(expiresAt)) return refused("expired");
+    if (isKeyExpired(expiresAt)) return { verdict: "expired" };
 
     // A key acts with its creator's authority, so it is refused while the
     // creator is deactivated and works again once they are reactivated. Read
@@ -1354,19 +1653,9 @@ export class ApiKeyService extends BaseService {
     // lifetime elsewhere. A failed read throws rather than admitting the key.
     const standingAskedAt = performance.now();
     if (!(await accountIsActive(row.userId))) {
-      return refused("creator-inactive");
+      return { verdict: "creator-inactive" };
     }
-
-    await this.recordLastUse(row.id, row.lastUsedAt);
-
-    return {
-      id: row.id,
-      userId: row.userId,
-      tokenType: row.tokenType as ApiKeyTokenType,
-      roleId: row.roleId ?? null,
-      standingAskedAt,
-      expiresAt: expiresAt === null ? null : expiresAt.getTime(),
-    };
+    return { verdict: "active", row, expiresAt, standingAskedAt };
   }
 
   /**

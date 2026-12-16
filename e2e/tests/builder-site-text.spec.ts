@@ -26,8 +26,13 @@ import {
   selection,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { publishDesignChanges } from "./support/design-changes";
+import { openTextTabGroup } from "./support/design-groups";
 import { expectNoAxeViolations } from "./support/axe";
-import { signInAsLimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { fileAccount, test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
@@ -96,6 +101,9 @@ async function seed(page: Page, tokens: unknown): Promise<void> {
     data: { tokens, _overwrite: true },
   });
   expect(written.ok(), `writing the variables: ${written.status()}`).toBe(true);
+  // A write of the site's design waits for Publish, as a Design edit does:
+  // the seeded set is the site's published design.
+  await publishDesignChanges(page.request);
 }
 
 /** The Design panel's Type tab, opened. */
@@ -108,8 +116,10 @@ async function openType(page: Page) {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Type/ }).click();
-  return panel.getByRole("region", { name: "Site text" });
+  await panel.getByRole("tab", { name: /^Text/ }).click();
+  // A first visit opens only the tab's first section: open Site text.
+  await openTextTabGroup(panel, "Default text");
+  return panel.getByRole("region", { name: "Default text" });
 }
 
 /** A computed style of an element. */
@@ -172,7 +182,7 @@ test("Heading 2 pointed at another type size restyles every H2 on the canvas at 
     await expect.poll(() => computed(heading.first(), "fontSize")).toBe("28px");
     const section = await openType(page);
     await section
-      .getByRole("button", { name: /^Site text: Heading 2,/ })
+      .getByRole("button", { name: /^Default text: Heading 2,/ })
       .click();
     const popup = page.getByRole("dialog", { name: "Edit Heading 2" });
     await popup.getByRole("radio", { name: "Display · 56 / 1.05" }).check();
@@ -192,8 +202,21 @@ test("Heading 2 pointed at another type size restyles every H2 on the canvas at 
       });
     await page.keyboard.press("Escape");
 
-    // And on both published pages, with no outer margin on any heading or
-    // paragraph.
+    // The change waits for Publish: a published page keeps the old size
+    // until it is published.
+    await page.goto(`/blocks/${PAGE_SLUGS[0]}`);
+    await expect
+      .poll(() =>
+        computed(
+          page.getByRole("heading", { name: "A second-level heading" }),
+          "fontSize"
+        )
+      )
+      .toBe("28px");
+    expect(await publishDesignChanges(page.request)).toBeGreaterThan(0);
+
+    // And on both published pages, once published, with no outer margin on
+    // any heading or paragraph.
     for (const slug of PAGE_SLUGS) {
       await page.goto(`/blocks/${slug}`);
       const h2 = page.getByRole("heading", { name: "A second-level heading" });
@@ -223,7 +246,7 @@ test("Undo and Redo reverse a Site text row's change", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await openEditorWith(page, NODES, "st-h2");
     const section = await openType(page);
-    await section.getByRole("button", { name: /^Site text: Body,/ }).click();
+    await section.getByRole("button", { name: /^Default text: Body,/ }).click();
     const popup = page.getByRole("dialog", { name: "Edit Body" });
     await popup.getByRole("radio", { name: /^Small · / }).check();
     const body = async () => (await storedTokens(page.request))?.siteText?.body;
@@ -235,9 +258,10 @@ test("Undo and Redo reverse a Site text row's change", async ({ page }) => {
 
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect.poll(body).toBeUndefined();
+    // Back to writing nothing: what the canvas measures, the site's own.
     await expect(
-      section.getByRole("button", { name: /^Site text: Body,/ })
-    ).toContainText("Your site's own");
+      section.getByRole("button", { name: /^Default text: Body,/ })
+    ).toContainText(/\d+ \/ [\d.]+ · site's own/);
     await page.getByRole("button", { name: "Redo", exact: true }).click();
     await expect.poll(body).toEqual({
       fontSize: { $token: "font-size.small" },
@@ -260,7 +284,9 @@ test("the rows are reached and changed with the keyboard alone, and Escape keeps
     await (await block(page, "st-text")).click();
     await expect.poll(() => selection(page)).toEqual(["st-text"]);
     const section = await openType(page);
-    const row = section.getByRole("button", { name: /^Site text: Heading 3,/ });
+    const row = section.getByRole("button", {
+      name: /^Default text: Heading 3,/,
+    });
     await row.focus();
     await page.keyboard.press("Enter");
     const popup = page.getByRole("dialog", { name: "Edit Heading 3" });
@@ -327,7 +353,7 @@ test("at the panel's narrowest the rows fit, and the last row's popup stays in t
         include: '[aria-label="Design panel"]',
       });
       await section
-        .getByRole("button", { name: /^Site text: Captions,/ })
+        .getByRole("button", { name: /^Default text: Captions,/ })
         .click();
       const popup = page.getByRole("dialog", { name: "Edit Captions" });
       await expect(popup).toBeVisible();
@@ -355,7 +381,9 @@ test.fixme(
     await seed(page, { tokens: DISPLAY });
     await openEditorWith(page, NODES, "st-h2");
     const section = await openType(page);
-    await section.getByRole("button", { name: /^Site text: Links,/ }).click();
+    await section
+      .getByRole("button", { name: /^Default text: Links,/ })
+      .click();
     await expectNoAxeViolations(page, { include: ".nx-vars-editor" });
   }
 );
@@ -370,6 +398,7 @@ test("a role that may read Design but not change it sees the rows and cannot cha
   const reader = await signInAsLimitedUser(browser, page.request, baseURL, [
     "read-pages",
     "update-pages",
+    ...PAGE_EDITOR_PERMISSIONS,
     "read-components",
     "read-site-style",
   ]);
@@ -395,7 +424,7 @@ test("a role that may read Design but not change it sees the rows and cannot cha
     });
     const section = await openType(view);
     await section
-      .getByRole("button", { name: /^Site text: Heading 2,/ })
+      .getByRole("button", { name: /^Default text: Heading 2,/ })
       .click();
     const popup = view.getByRole("dialog", { name: "Heading 2" });
     for (const radio of await popup.getByRole("radio").all()) {

@@ -1,9 +1,14 @@
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
-import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
+import {
+  fieldsStoredOnRow,
+  type ColumnOrigin,
+} from "../../schema/services/field-column-descriptor";
 import { resolveCollectionTableName } from "../../schema/utils/resolve-table-name";
 import { isFieldLocalized } from "../classify-fields";
+import { storesPerLanguage } from "../per-language-storage";
 import {
+  hasTranslationColumn,
   keepsTranslationsInside,
   type StructuredField,
 } from "../shared-structure";
@@ -97,6 +102,29 @@ export function deriveCompanionTableSpec(
   if (overlays.length === 0) return spec;
   const base = spec ?? companionSpecShell(args);
   return { ...base, columns: [...base.columns, ...overlays] };
+}
+
+/**
+ * Whether an entity has a translations table at all: one whose translatable values live per
+ * language (`storesPerLanguage`) and that has a field with a column on that table
+ * (`hasTranslationColumn`): one kept per language, or a repeater or group keeping translations
+ * inside, the two things `deriveCompanionTableSpec` builds that table from.
+ * An entity with neither never has one while its fields stay as they are, so a reader can answer
+ * "no translations table" from its definition without asking the database, where a table that is
+ * not there is asked about again on every read.
+ */
+export function hasTranslationsTable(entity: {
+  localized?: unknown;
+  fields?: readonly unknown[] | null;
+}): boolean {
+  if (!storesPerLanguage(entity)) return false;
+  // The fields stored on the row, those of a group with no name among them: such a group only
+  // lays its fields out, and a translatable one inside it is kept per language like any other.
+  // A field with a column on the translation table is the storage paths' own question
+  // (`hasTranslationColumn`), asked here rather than answered a second time.
+  return fieldsStoredOnRow(entity.fields ?? []).some(field =>
+    hasTranslationColumn(field as StructuredField & { name: string }, true)
+  );
 }
 
 /** The table a main table's translated values are kept in. */

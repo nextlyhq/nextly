@@ -57,6 +57,80 @@ function stubReader(behavior: {
   return { reader, calls, byIdCalls };
 }
 
+/** A reader whose rows match a slug byte for byte, as an exact comparison does. */
+function exactSlugReader(stored: string[]): {
+  reader: NextlyContentReader;
+  asked: unknown[];
+} {
+  const asked: unknown[] = [];
+  const reader: NextlyContentReader = {
+    find: async (args): Promise<ListResult<Record<string, unknown>>> => {
+      const wanted = (args.where as { slug?: { equals?: unknown } }).slug
+        ?.equals;
+      asked.push(wanted);
+      const items = stored
+        .filter(slug => slug === wanted)
+        .map(slug => ({ id: slug, slug }));
+      return {
+        items,
+        meta: {
+          total: items.length,
+          page: 1,
+          limit: 1,
+          totalPages: 1,
+          hasNext: false,
+          hasPrev: false,
+        },
+      };
+    },
+    findByID: async () => null,
+  };
+  return { reader, asked };
+}
+
+describe("resolveContent: the address asked for, then as the rule spells it", () => {
+  it("reaches a lowercase address from capitals, as an accent- and case-blind database did", async () => {
+    const { reader, asked } = exactSlugReader(["about"]);
+    const found = await resolveContent("pages", "About", { nextly: reader });
+    expect(found).toEqual({ id: "about", slug: "about" });
+    expect(asked).toEqual(["About", "about"]);
+  });
+
+  it("reaches a composed address from a decomposed request", async () => {
+    const { reader } = exactSlugReader(["caf\u00e9"]);
+    const found = await resolveContent("pages", "Cafe\u0301", {
+      nextly: reader,
+    });
+    expect(found).toEqual({ id: "caf\u00e9", slug: "caf\u00e9" });
+  });
+
+  it("serves an address saved with capitals at its own spelling first", async () => {
+    const { reader, asked } = exactSlugReader(["About", "about"]);
+    const found = await resolveContent("pages", "About", { nextly: reader });
+    expect(found).toEqual({ id: "About", slug: "About" });
+    expect(asked).toEqual(["About"]);
+  });
+
+  it("keeps two addresses apart that differ only in accent marks", async () => {
+    const { reader } = exactSlugReader(["caf\u00e9", "cafe"]);
+    expect(await resolveContent("pages", "cafe", { nextly: reader })).toEqual({
+      id: "cafe",
+      slug: "cafe",
+    });
+    expect(
+      await resolveContent("pages", "caf\u00e9", { nextly: reader })
+    ).toEqual({ id: "caf\u00e9", slug: "caf\u00e9" });
+  });
+
+  it("asks once for an address already spelled by the rule that no entry holds", async () => {
+    const { reader, asked } = exactSlugReader([]);
+    expect(
+      await resolveContent("pages", "nope", { nextly: reader })
+    ).toBeNull();
+    expect(asked).toEqual(["nope"]);
+  });
+});
+
 describe("resolveContent (unit)", () => {
   it("defaults to an enforced, published read and forwards the scope to find", async () => {
     const { reader, calls } = stubReader({ items: [{ id: "1", title: "A" }] });

@@ -11,23 +11,29 @@ import { gotoAdmin } from "../support/admin";
 import { settleTransitions } from "../support/axe-scan.mjs";
 import { test } from "../support/visible";
 import { signIn } from "../support/production-sign-in";
+import {
+  component as siteComponent,
+  readSiteParts,
+  setSiteParts,
+} from "../support/site-parts";
 
 /**
  * Delete component, against a PRODUCTION build: the one way a component is
  * deleted. The document's own Delete, in its "…" menu, is "Delete
  * component…", and so is each list row's action; both open the dialog, which
- * turns every copy into plain blocks and then deletes the component.
+ * deletes a component only while nothing uses it.
  *
- * Covered here: the dialog's offer for a used component (focus on Cancel, the
- * documents named, WCAG AA in both schemes), the whole delete to its end with
- * the page's copy turned into plain blocks, a component nothing uses, a
- * component a Layout uses (refused, nothing to confirm), and the list's row
- * action. The other states (someone else's delete, a partly done delete, no
- * permission) are the unit suite's, against the route's answers, and the
- * route's behaviour is the integration suite's.
+ * Covered here: the dialog's refusal of a used component, from the document
+ * and from the list row (the pages named, focus on Close, nothing to confirm,
+ * the page's copy untouched, WCAG AA in both schemes), a component nothing
+ * uses deleted to its end, a component the site uses as its default header
+ * (refused, nothing to confirm), and the list's row action. The other states
+ * (someone else's delete, no permission) are the unit suite's, against the
+ * route's answers, and the route's behaviour is the integration suite's.
  *
- * Every component, page and Layout is made here under a unique name, so
- * nothing reads or writes what another spec owns.
+ * Every component and page is made here under a unique name, so nothing
+ * reads or writes what another spec owns; the site's default header, which
+ * one test changes, is put back as it was.
  *
  * @module tests/production/builder-component-delete
  */
@@ -35,13 +41,13 @@ import { signIn } from "../support/production-sign-in";
 const API = "/admin/api";
 const COMPONENTS = `${API}/collections/components/entries`;
 const PAGES = `${API}/collections/pages/entries`;
-const LAYOUTS = `${API}/collections/layouts/entries`;
 const INSTANCE = "nextly/component-instance";
 
 /** The WCAG 2.2 AA rule tags, as the other accessibility scans name them. */
 const AA_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
-const CONVERT = "Turn each copy into plain blocks, then delete";
+/** The dialog's title once it has found a use. */
+const REFUSED = "This component can't be deleted";
 
 /** Distinctive per call, so finding a text cannot be a coincidence. */
 const stamp = () =>
@@ -168,7 +174,7 @@ function nodeTypes(nodes: unknown): string[] {
 }
 
 test.describe("Delete component", () => {
-  test("is the editor's own Delete, lists the documents that use it, and starts on Cancel", async ({
+  test("is the editor's own Delete, refuses a used component listing the page, and starts on Close", async ({
     page,
   }) => {
     const api = await signIn(page);
@@ -183,26 +189,30 @@ test.describe("Delete component", () => {
       page.getByRole("menuitem", { name: "Delete", exact: true })
     ).toHaveCount(0);
     await page.getByRole("menuitem", { name: "Delete component…" }).click();
-    const dialog = page.getByRole("alertdialog", { name: "Delete component" });
+    const dialog = page.getByRole("alertdialog", { name: REFUSED });
     await checked(dialog);
-    await expect(dialog).toContainText("is used in 1 document");
+    await expect(dialog).toContainText(
+      "is used on 1 page, so it can't be deleted"
+    );
     const link = dialog.getByRole("link", { name: placing.title });
     await expect(link).toHaveAttribute(
       "href",
       `/admin/collections/pages/${placing.id}`
     );
     await expect(link).toHaveAttribute("target", "_blank");
-    await expect(dialog.getByRole("button", { name: CONVERT })).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expect(
+      dialog.getByRole("button", { name: "Delete component" })
+    ).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
 
-    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.getByRole("button", { name: "Close" }).click();
     await expect(dialog).toHaveCount(0);
     const still = await api.get(`${COMPONENTS}/${used.id}`);
     expect(still.status()).toBe(200);
   });
 
   for (const scheme of ["light", "dark"] as const) {
-    test(`offers the delete in words and colours that pass WCAG AA (${scheme})`, async ({
+    test(`refuses in words and colours that pass WCAG AA (${scheme})`, async ({
       page,
     }) => {
       const api = await signIn(page);
@@ -211,7 +221,9 @@ test.describe("Delete component", () => {
       await page.emulateMedia({ reducedMotion: "reduce" });
 
       const dialog = await openDelete(page, used.id, scheme);
-      await expect(dialog.getByRole("button", { name: CONVERT })).toBeVisible();
+      await expect(
+        dialog.getByRole("button", { name: "Check again" })
+      ).toBeVisible();
       await settleTransitions(page);
 
       const results = await new AxeBuilder({ page })
@@ -222,7 +234,7 @@ test.describe("Delete component", () => {
     });
   }
 
-  test("turns the page's copy into plain blocks, deletes the component, and returns to the list", async ({
+  test("refuses a used component from its list row too, and leaves the page's copy as it was", async ({
     page,
   }) => {
     const api = await signIn(page);
@@ -230,25 +242,24 @@ test.describe("Delete component", () => {
     const used = await component(api, text);
     const placing = await pagePlacing(api, used.id);
 
-    const dialog = await openDelete(page, used.id);
-    await dialog.getByRole("button", { name: CONVERT }).click();
+    await gotoAdmin(page, "/collections/components");
+    const row = page.locator("tr", { hasText: used.title });
+    await row.getByRole("button", { name: /^Actions for / }).click();
+    await page.getByRole("menuitem", { name: "Delete component…" }).click();
+    const dialog = page.getByRole("alertdialog", { name: REFUSED });
+    await checked(dialog);
     await expect(
-      page.getByRole("alertdialog", { name: "Component deleted" })
-    ).toBeVisible({ timeout: 180_000 });
-    await page.getByRole("button", { name: "Back to the list" }).click();
-    await expect(page).toHaveURL(/\/admin\/collections\/components$/);
+      dialog.getByRole("link", { name: placing.title })
+    ).toBeVisible();
 
-    const gone = await api.get(`${COMPONENTS}/${used.id}`);
-    expect(gone.status()).toBe(404);
-    // The page keeps what it showed, as plain blocks no longer linked.
+    const still = await api.get(`${COMPONENTS}/${used.id}`);
+    expect(still.status()).toBe(200);
+    // The page still places the component: nothing was turned into blocks.
     const read = await api.get(`${PAGES}/${placing.id}`);
     expect(read.ok()).toBe(true);
     type Stored = { content?: { nodes?: unknown } };
     const body = (await read.json()) as Stored & { item?: Stored };
-    const types = nodeTypes((body.item ?? body).content?.nodes);
-    expect(types).not.toContain(INSTANCE);
-    expect(types).toContain("core/heading");
-    expect(JSON.stringify((body.item ?? body).content)).toContain(text);
+    expect(nodeTypes((body.item ?? body).content?.nodes)).toEqual([INSTANCE]);
   });
 
   test("deletes a component nothing uses once the author confirms", async ({
@@ -268,41 +279,33 @@ test.describe("Delete component", () => {
     expect(gone.status()).toBe(404);
   });
 
-  test("refuses a component a Layout uses, naming the Layout, with nothing to confirm", async ({
+  test("refuses a component the site uses as its default header, saying so, with nothing to confirm", async ({
     page,
   }) => {
     const api = await signIn(page);
     const header = await component(api, `Header ${stamp()}`);
-    const tag = stamp();
-    const layoutTitle = `Uses the header ${tag}`;
-    const layoutId = await idOf(
-      await api.post(LAYOUTS, {
-        data: {
-          title: layoutTitle,
-          slug: `uses-the-header-${tag}`,
-          areas: [{ area: "header", component: header.id }],
-          status: "published",
-        },
-      }),
-      "creating the Layout"
-    );
+    const previous = await readSiteParts(api);
+    await setSiteParts(page, { header: siteComponent(header.id) });
 
-    await openDelete(page, header.id);
-    const refused = page.getByRole("alertdialog", {
-      name: "This component can't be deleted yet",
-    });
-    await expect(refused).toContainText(
-      "A header & footer set uses this component"
-    );
-    await expect(
-      refused.getByRole("link", { name: layoutTitle })
-    ).toHaveAttribute("href", `/admin/collections/layouts/${layoutId}`);
-    await expect(refused.getByRole("button", { name: CONVERT })).toHaveCount(0);
-    await expect(
-      refused.getByRole("button", { name: "Delete component" })
-    ).toHaveCount(0);
-    const still = await api.get(`${COMPONENTS}/${header.id}`);
-    expect(still.status()).toBe(200);
+    try {
+      await openDelete(page, header.id);
+      const refused = page.getByRole("alertdialog", {
+        name: "This component can't be deleted yet",
+      });
+      await expect(
+        refused.getByRole("list", { name: "Documents that stop the delete" })
+      ).toContainText(
+        "The site uses the component as its default header or footer."
+      );
+      await expect(
+        refused.getByRole("button", { name: "Delete component" })
+      ).toHaveCount(0);
+      const still = await api.get(`${COMPONENTS}/${header.id}`);
+      expect(still.status()).toBe(200);
+    } finally {
+      // The site's default header as it was, so a later test reads its own.
+      await setSiteParts(page, previous);
+    }
   });
 
   test("is offered on each row of the Components list, which offers no Delete of its own", async ({
@@ -315,7 +318,7 @@ test.describe("Delete component", () => {
     // A list row is a button (it opens the entry), not a `row`, so it is
     // found as the table row holding the title.
     const row = page.locator("tr", { hasText: listed.title });
-    await row.getByRole("button", { name: "Row actions", exact: true }).click();
+    await row.getByRole("button", { name: /^Actions for / }).click();
     await expect(
       page.getByRole("menuitem", { name: "Delete component…" })
     ).toBeVisible();

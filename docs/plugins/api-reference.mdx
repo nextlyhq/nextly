@@ -28,7 +28,7 @@ interface PluginDefinition {
   optionalDependsOn?: Record<string, string>; // enhance-if-present
   enabled?: boolean; // default true; false = skip behavior, keep schema
   contributes?: PluginContributions;
-  capabilities?: PluginCapabilities; // { net?: { outbound }, db?: { rawSql }, secrets?, auth?: { login } }
+  capabilities?: PluginCapabilities; // { net?: { outbound, timeoutSeconds? }, db?: { rawSql }, secrets?, auth?: { login } }
   provides?: string[]; // capability names, e.g. "acme/auth-provider"
   requires?: Record<string, string>; // capability → provider version range (checked, not ordering)
   schemaVersion?: number;
@@ -73,8 +73,8 @@ interface PluginContributions {
   hookPoints?: PluginHookPointDeclaration[]; // your slug and a dot, never core's prefixes, or boot fails
   dashboard?: DashboardContribution; // @experimental: { widgets?, suggest?, alternatives?, attention? } — see Dashboard widgets below
   admin?: {
-    menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission?, children? }
-    pages?: PluginAdminPage[]; // { path, component, requiredPermission?, startupReads? }
+    menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission? (one, or a list: any one is enough), children? }
+    pages?: PluginAdminPage[]; // { path, component, requiredPermission? (one, or a list: any one is enough), startupReads? }
     settings?: { component: ComponentPath };
     views?: Record<string, PluginCollectionView>; // list/edit/before*/after*, and @experimental documentViews, documentActions, panelSections and foldedPanel, by collection slug
     documentViews?: PluginFieldTypeDocumentView[]; // @experimental: views on every collection or Single with a field of one of this plugin's field types, at the top level, inside named groups, or in a repeater's rows
@@ -151,6 +151,7 @@ interface PluginContext {
     singles: Record<string, string>;
   }; // resolved slugs
   config: PluginConfig; // @experimental; a copy of the plain configuration values, frozen all the way down — see below
+  site: PluginSiteView; // @experimental; the site's environment and held state, its bulk sends, what the plugin holds — see below
   logger: Logger;
   nextlyVersion: string;
 }
@@ -260,7 +261,7 @@ Reads are unchanged and return their value directly.
 ## Hooks & events
 
 ```ts
-ctx.hooks.on(type, collectionSlug | "*", handler); // beforeCreate/afterCreate/… — can modify/abort
+ctx.hooks.on(type, collectionSlug | "*", handler); // beforeCreate/afterCreate/… — can modify/abort; once per write, also one made again after a save it waited for
 ctx.hooks.onInTransaction(collectionSlug | `single:${slug}` | "*", handler); // @experimental: inside the write's transaction, with a bound `db`; throwing aborts; may run again on a retry
 ctx.hooks.onCollectionDelete({ impact?, inTransaction? }); // @experimental: what deleting a collection takes with it, for the delete dialog, and its removal in the delete's transaction; throwing refuses the delete
 ctx.events.on(eventName, handler); // observe-only; e.g. `collection.${slug}.created`
@@ -394,6 +395,8 @@ createTestNextly(opts: {
 
 getConfiguredTestDialects(): TestDialect[];  // sqlite, plus any whose server URL is set
 ```
+
+`nextly` is the test's own trusted handle, while the code under test is checked: `getNextly()`, `requireNextly()`, a hook's `req.nextly` and `ctx.services` without `as: "system"`; for the checked view in a test, call `t.nextly` with `overrideAccess: false`, or use `requireNextly()`.
 
 ## Custom field types (`contributes.fieldTypes`)
 
@@ -771,9 +774,75 @@ After any change, from the admin or from `ctx.settings.set`, core emits
 `plugin.settings.changed` with `{ plugin, changedKeys }` (key names, never
 values), and an operator's change is recorded in the activity log by key name.
 
+### `ctx.site` (`@experimental`)
+
+The site the plugin runs in: `read()` answers its [environment](/docs/environments) and whether it is
+[held](/docs/environments/held-mode), and nothing here sets either. Outside production, and while
+the site is held, a plugin holds what it sends itself. Email sent through `ctx.services.email`
+follows the site's email rule and held mode without the plugin asking.
+
+#### Holding a plugin's side effects
+
+What a plugin sends itself (a search ping, a call to another service) is the plugin's to hold, in
+its own storage: core holds no plugin logic. Declare the kind, so that while the site is held the
+held banner and Settings › Environments count it with everything else that waits:
+
+```ts
+async init(ctx) {
+  ctx.site.declareHeld("search-ping", {
+    words: { one: "search ping", other: "search pings" },
+    count: () => countHeldPings(ctx),
+  });
+}
+```
+
+A count that fails, or doesn't answer within two seconds, is left out and logged, so one plugin never
+hides or holds up what waits elsewhere.
+
+#### Declaring a bulk send
+
+A send to many people, or one scheduled for later (a newsletter, a campaign), is declared before it
+is made. Declare what releasing one does when the plugin starts, then ask before each send:
+
+```ts
+async init(ctx) {
+  ctx.site.bulkSends.handle("newsletter", {
+    words: { one: "newsletter", other: "newsletters" },
+    // A person released it: send it now, through core's email.
+    release: async send => sendIssue(ctx, send.ref),
+    // A person discarded it: nothing of it is sent.
+    discard: async send => markIssueDiscarded(ctx, send.ref),
+  });
+}
+
+// When the issue is due:
+const decision = await ctx.site.bulkSends.declare({
+  kind: "newsletter",
+  ref: issue.id,
+  title: issue.title,
+  recipients: subscriberCount,
+  dueAt: issue.sendAt,
+});
+if (!decision.held) await sendIssue(ctx, issue.id);
+```
+
+On a production site that is not held, `declare` answers `{ held: false }`: send it. Anywhere else
+it answers `{ held: true, id }` and the send waits in Settings › Environments, until a person
+releases it (your `release` runs) or discards it (your `discard` runs). Declaring the same `ref`
+again holds it once, and a send already held stays held, for a person to release, even once the
+site sends normally; while your `release` or `discard` runs, declaring it answers
+`{ held: true, id }` too, so mark the issue sent or discarded there. Declaring a kind with no
+`handle` is refused. `release` sends through
+core's email, so the site's email rule applies (the test inbox on staging); it must send, never
+declare the send again. The types are `PluginSiteView`, `PluginBulkSends`,
+`PluginBulkSendDeclaration`, `PluginBulkSendDecision`, `PluginBulkSendHandlers`, `PluginHeldSend`
+and `PluginHeldKind`.
+
 ### `ctx.fetch`
 
-Declare a non-empty `capabilities.net.outbound` to get it.
+Declare a non-empty `capabilities.net.outbound` to get it. Each request has 30 seconds, redirects
+included, or the `capabilities.net.timeoutSeconds` the manifest declares (a whole number from 1 to
+300; see [A longer time limit](/docs/plugins/security#a-longer-time-limit)).
 
 ```ts
 if (!ctx.fetch) throw new Error("declare capabilities.net.outbound");
@@ -800,7 +869,9 @@ await ctx.audit.write({
 A kind is the plugin's own admin slug, a `.`, a lowercase letter or digit, then
 any of lowercase letters, digits, `.`, `_` and `-`; a kind outside that, longer
 than the audit column, or declared twice fails boot. Undeclared kinds and keys
-are dropped rather than stored. `targetUserId` must name an existing user; a
+are dropped rather than stored. The key `values` is reserved for core's own
+before-and-after of a setting: a kind that declares it starts without it, and
+a warning names the plugin and the kind. `targetUserId` must name an existing user; a
 row naming one that does not exist is stored without its metadata, and a
 warning is logged. A [person your plugin signs in](/docs/plugins/signed-in-people#record-what-a-person-does)
 goes in `actorPrincipal` or `targetPrincipal`, never in the user ids.
@@ -875,7 +946,7 @@ prefixes (`hook-point-reserved`), outside the plugin's slug
 ### Admin places
 
 Admin pages have named places a plugin can add to (`@experimental`). Core names
-one per page, and the entry form within the edit pages: `dashboard`, `collection.list`, `collection.edit`, `single.edit`,
+one per page, and the entry form within the edit pages: `dashboard`, `collection.list`, `collection.list.actions` (the actions beside a list's title), `collection.edit`, `single.edit`,
 `entry.form`, `settings`, `user.detail`, `account` and `login`, exported as
 `CORE_ADMIN_PLACES`. A place id is typed `AdminPlaceId`, a closed set, so a
 misspelled place does not compile.
@@ -1016,12 +1087,12 @@ panel sections to the admin's places (`@experimental`). Each is declared as
 data under `contributes.admin.contributions`, names its place and its kind,
 and the place must take that kind:
 
-| Place                                | Takes                                        |
-| ------------------------------------ | -------------------------------------------- |
-| `dashboard`, `entry.form`, `login`   | `block`                                      |
-| `collection.list`                    | `block`, `column`, `rowAction`, `bulkAction` |
-| `collection.edit`, `single.edit`     | `block`, `tab`, `sidebarSection`             |
-| `settings`, `user.detail`, `account` | `block`, `tab`                               |
+| Place                                                         | Takes                                        |
+| ------------------------------------------------------------- | -------------------------------------------- |
+| `dashboard`, `entry.form`, `login`, `collection.list.actions` | `block`                                      |
+| `collection.list`                                             | `block`, `column`, `rowAction`, `bulkAction` |
+| `collection.edit`, `single.edit`                              | `block`, `tab`, `sidebarSection`             |
+| `settings`, `user.detail`, `account`                          | `block`, `tab`                               |
 
 A plugin's own place (`contributes.admin.places`) takes the kinds its
 `accepts` names, blocks alone when it names none.
@@ -1066,13 +1137,18 @@ contributions' order allows, and straight after A when nothing competes, and
 them keeps its place there. A contribution may take a
 built-in part's place with `replaces`. The edit page's side panel names its
 four built-in sections, in order: `status`, `publishing`, `language` and
-`details`. Among blocks, the edit pages name the document bar, with the
+`details`. Details always ends the panel, so its ID stays at the foot however
+many sections are added: a section placed `after: "details"` is drawn directly
+above it. Among blocks, the edit pages name the document bar, with the
 banners under it, `document-bar`, and the editor, the fields with the side
 panel, `editor`; settings and a user's detail page name the page's own
 content `content`, the account page names its profile card `profile`, the
 entry form names its fields `fields`, the entry list names its header
-`toolbar` and its list `table`, and the login page names the sign-in form
-`form`. A plugin that replaces the login page's `form`
+`toolbar` and its list `table`, the actions beside the list's title name its
+New button `create` (a block that replaces it, such as a menu of the kinds of
+entry to create, is drawn only to readers it is sent to, so give it the
+create permission as its `requiredPermission`), and the login page names the
+sign-in form `form`. A plugin that replaces the login page's `form`
 takes over sign-in for the site.
 
 **The dashboard.** Its blocks stand around the page's own two, the welcome
@@ -1186,10 +1262,22 @@ is for with `singles`, as one on a collection's page names its `collections`:
 
 ```tsx
 import { useEffect } from "react";
-import { useWatch } from "react-hook-form";
+import { useWatch, type Control, type FieldValues } from "react-hook-form";
 import type { DocumentTabProps } from "@nextlyhq/plugin-sdk/admin";
 
-export function TitleCheckTab({ control, setBadge }: DocumentTabProps) {
+export function TitleCheckTab(props: DocumentTabProps) {
+  // A past version on screen has no form to read: there is nothing live to check.
+  if ("pastVersion" in props) return <p>Showing a past version.</p>;
+  return <LiveTitleCheck control={props.control} setBadge={props.setBadge} />;
+}
+
+function LiveTitleCheck({
+  control,
+  setBadge,
+}: {
+  control: Control<FieldValues>;
+  setBadge: DocumentTabProps["setBadge"];
+}) {
   // What the author has typed, saved or not.
   const title = useWatch({ control, name: "title" });
   const tooLong = typeof title === "string" && title.length > 60;
@@ -1233,13 +1321,101 @@ export function TitleLength() {
 }
 ```
 
+`useDocumentFieldsOfType(type)` (`@experimental`) answers a function that reads
+every field of that type the document holds now, drawn or not: one in a
+collapsed group, in each repeater row, or beside the field a full-screen view
+draws. Each is `{ path, value, perLanguage }`, by form path (`hero.body`,
+`sections.0.body`); `perLanguage` says whether the field keeps a value per
+language, so goes live with a language rather than with the shared fields. A
+question asked before a publish uses it to judge everything the publish
+stores. Called `read({ saved: true })`, it reads the document as last loaded
+or saved instead of as typed, rows as stored, for a surface acting for what is
+stored.
+
+A before-action handler (`useBeforeDocumentAction`) can give a step to run
+right before the work goes live, with `store.beforeGoingLive(step)`
+(`@experimental`). The step is given the same `writesSettled` and
+`checkBeforeWrite` as the handler. It runs before a Publish of the language on
+screen, again only where its check finds the work changed, and not at all where
+**Publish** opens **Choose what to publish…** instead. Throwing an `AbortError`
+calls the publish off.
+
+That dialog takes sections of its own. A component inside the editor registers
+one with `usePublishPartsSection(section)`, usually from a field type's
+companion (below); the section is drawn under the parts
+with `{ document, locales, shared }` as chosen, and the dialog draws none of its
+words. Inside it, `useBeforePublishParts(step)` runs once the person confirms,
+before the parts go live, with the parts as sent and a `signal` that aborts if
+the person closes the dialog meanwhile (check it before acting on the server):
+the confirm waits for it, an
+`AbortError` keeps the dialog open with nothing published, and any other error is
+shown in the dialog. A step registered while an earlier one waits (a section
+whose own code arrives meanwhile) runs too, in its turn. Both are
+`@experimental`.
+
+```tsx
+import {
+  useBeforePublishParts,
+  usePublishPartsSection,
+  type PublishPartsSectionProps,
+} from "@nextlyhq/plugin-sdk/admin";
+
+function ReviewNote({ locales }: PublishPartsSectionProps) {
+  useBeforePublishParts(async chosen => {
+    await fetch("/api/review-log", {
+      method: "POST",
+      body: JSON.stringify(chosen),
+    });
+  });
+  return <p>{locales.length} languages will be logged for review.</p>;
+}
+
+export function ReviewLog() {
+  usePublishPartsSection(ReviewNote);
+  return null;
+}
+```
+
+A field's own component is drawn only while the field is, so a field in a
+collapsed group or a repeater row not yet open has none on screen. For what a
+plugin does for every field of one of its types at once,
+`registerFieldTypeCompanion(fieldType, component)` (`@experimental`) draws
+`component` once in each document editor whose fields include a field of that
+type, at any depth and whether or not it is drawn. It is given the document's
+form (`{ control }`), is drawn in the document's own editor only, never in a
+nested form such as a related entry created in a dialog, and is registered as
+your admin entry loads, as your components are.
+
+```tsx
+import { registerFieldTypeCompanion } from "@nextlyhq/plugin-sdk/admin";
+
+registerFieldTypeCompanion("review-notes", ReviewLog);
+```
+
 The entry list draws blocks around its own header (`toolbar`) and its list
 (`table`); declared columns after the collection's own, a `field` column through
 that field's own cell and a component column one cell at a time, each cell
 behind its own boundary and receiving the place's `context` and its `row`; row
-actions in each row's menu, after its own, on the rows whose `visibleWhen`
-holds; and bulk actions in the bar shown while rows are selected, offered when
+actions in each row's menu, after its own and before Delete, which is always last
+and set apart by a divider, on the rows whose `visibleWhen` holds; and bulk actions in the bar shown while rows are selected, offered when
 the action's `visibleWhen` holds for every selected row.
+
+A component column with `beside: "title"` (experimental) is drawn beside each
+row's title, in the title column, instead of as a column of its own: use it for a
+mark that belongs to the row's name, such as a badge. Its `label` is then shown
+nowhere, and its component draws nothing on the rows it doesn't mark.
+
+```ts
+{
+  id: "acme-support.urgent",
+  kind: "column",
+  place: "collection.list",
+  collections: ["tickets"],
+  label: "Urgent",
+  component: "@acme/support/admin#UrgentBadge",
+  beside: "title",
+}
+```
 
 **Running an action.** An action that `open`s a component draws it with the
 rows it was run on. In a bundled admin, that component resolves only once

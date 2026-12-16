@@ -40,25 +40,27 @@ export interface PluginSettingsChangedPayload {
   changedKeys: string[];
 }
 
-/**
- * Record and announce one committed change to a plugin's settings.
- *
- * Runs after the write has committed, and never throws: the change has
- * happened, and reporting it as failed because the trail could not be
- * written would invite a retry of something that needs none. A failed record
- * is logged instead, so a trail that stops being written is visible.
- *
- * A change that moved nothing records and announces nothing.
- */
-export async function announcePluginSettingsChange(input: {
+/** One change to a plugin's settings, as its row and its event name it. */
+interface PluginSettingsChange {
   plugin: string;
   changedKeys: string[];
   /** Who made the change; a plugin's own write has none to record. */
   actor?: RequestActor | null;
-}): Promise<void> {
+}
+
+/**
+ * Record a change to a plugin's settings in `tx`, the write's own
+ * transaction, so the row commits with the change or not at all; a row that
+ * cannot be written fails the change. A change that moved nothing, or that
+ * names no one (a plugin writing its own settings), records nothing.
+ */
+export async function recordPluginSettingsChange(
+  tx: unknown,
+  input: PluginSettingsChange
+): Promise<void> {
   if (input.changedKeys.length === 0) return;
-  try {
-    await recordSettingsActivity({
+  await recordSettingsActivity(
+    {
       action: "update",
       collection: PLUGIN_SETTINGS_ACTIVITY_COLLECTION,
       entityId: input.plugin,
@@ -66,13 +68,45 @@ export async function announcePluginSettingsChange(input: {
       changedFields: input.changedKeys,
       metadata: { plugin: input.plugin },
       actor: input.actor,
-    });
-  } catch (error) {
-    getNextlyLogger().warn({
-      kind: "plugin-settings-activity-failed",
-      plugin: input.plugin,
-      message: error instanceof Error ? error.message : String(error),
-    });
+    },
+    { tx }
+  );
+}
+
+/**
+ * Record and announce one committed change to a plugin's settings.
+ *
+ * Runs after the write has committed, and never throws: the change has
+ * happened, and reporting it as failed because the trail could not be
+ * written would invite a retry of something that needs none. A failed record
+ * is logged instead, so a trail that stops being written is visible. A change
+ * already recorded in its transaction (`recordPluginSettingsChange`) passes
+ * `recorded`, and is only announced.
+ *
+ * A change that moved nothing records and announces nothing.
+ */
+export async function announcePluginSettingsChange(
+  input: PluginSettingsChange & { recorded?: true }
+): Promise<void> {
+  if (input.changedKeys.length === 0) return;
+  if (input.recorded !== true) {
+    try {
+      await recordSettingsActivity({
+        action: "update",
+        collection: PLUGIN_SETTINGS_ACTIVITY_COLLECTION,
+        entityId: input.plugin,
+        entityTitle: input.plugin,
+        changedFields: input.changedKeys,
+        metadata: { plugin: input.plugin },
+        actor: input.actor,
+      });
+    } catch (error) {
+      getNextlyLogger().warn({
+        kind: "plugin-settings-activity-failed",
+        plugin: input.plugin,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
   const payload: PluginSettingsChangedPayload = {
     plugin: input.plugin,

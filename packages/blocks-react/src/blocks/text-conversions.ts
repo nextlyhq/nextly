@@ -10,27 +10,27 @@
  * these say only what the words become, and what is lost.
  *
  * - Text → Rich text keeps the words, bold, italic and links.
- * - Text or Rich text → Heading keeps the words; their formatting is removed,
- *   and said ("Bold and links are removed", or "Formatting is removed" when
- *   there is no bold or link to name).
+ * - Text or Rich text → Heading keeps the words, their bold, italic and
+ *   links, and their line breaks: a heading holds what a Text holds, one
+ *   paragraph restricted by the same rule (`toOneParagraph`).
  * - Rich text → Text or Heading only when it is one paragraph or one heading,
- *   and otherwise says why. A heading's level is kept.
- * - Heading → Text or Rich text keeps the words, and a link to an address
- *   around them; a link to an entry cannot be held there and is removed, and
- *   said.
+ *   and otherwise says why. A heading's level is kept; what one paragraph
+ *   cannot hold is removed, and said.
+ * - Heading → Text or Rich text keeps the words and their formatting, and a
+ *   link to an address around them, as the heading draws it: a word's own
+ *   link inside that one is kept as its words. A link to an entry cannot be
+ *   held there and is removed, and said.
  *
  * @module blocks/text-conversions
  */
 import {
   type BlockConversion,
   type BlockConverter,
-  hasFormat,
+  type OneParagraph,
   isRichTextNode,
   isRichTextValue,
-  richTextToPlainText,
   type RichTextNode,
   type RichTextValue,
-  TEXT_FORMAT,
   toOneParagraph,
 } from "@nextlyhq/blocks-engine";
 
@@ -46,8 +46,6 @@ export const HEADING_BLOCK = "core/heading";
 
 /** What a turn says it loses, or why it refuses. */
 export const TURN_INTO_WORDS = {
-  marksRemoved: "Bold and links are removed",
-  formattingRemoved: "Formatting is removed",
   onlyLightMarks: "Only bold, italic and links are kept",
   linkRemoved: "The link is removed",
   relRemoved: "The link's relationship is removed",
@@ -96,29 +94,6 @@ function everyNode(nodes: readonly unknown[]): RichTextNode[] {
   return out;
 }
 
-/** Whether a node is a link, or words in bold. */
-function isLinkOrBold(node: RichTextNode): boolean {
-  if (node.type === "link" || node.type === "autolink") return true;
-  return hasFormat(node.format, TEXT_FORMAT.BOLD);
-}
-
-/** Whether a node carries any other mark, or an inline style. */
-function isMarked(node: RichTextNode): boolean {
-  if (typeof node.format === "number" && node.format !== 0) return true;
-  return typeof node.style === "string" && node.style.trim() !== "";
-}
-
-/**
- * What a heading removes from these inline nodes, said as plainly as it can
- * be: bold and links by name, anything else as formatting; nothing for
- * plain words.
- */
-function formattingLost(nodes: readonly unknown[]): string | undefined {
-  const all = everyNode(nodes);
-  if (all.some(isLinkOrBold)) return TURN_INTO_WORDS.marksRemoved;
-  return all.some(isMarked) ? TURN_INTO_WORDS.formattingRemoved : undefined;
-}
-
 /** Whether a block holds only words, line breaks and links. */
 function holdsOnlyWords(block: RichTextNode): boolean {
   return everyNode(block.children ?? []).every(node =>
@@ -131,16 +106,135 @@ function paragraphChildren(value: RichTextValue): RichTextNode[] {
   return value.root.children[0]?.children ?? [];
 }
 
-/** Words and their marks as a heading: the words, with what is lost said. */
-function asHeading(
-  inline: readonly unknown[],
-  words: string,
-  level: string
-): BlockConversion {
-  const dropped = formattingLost(inline);
+/** A list of nodes still to be copied, and the copy it goes into. */
+interface ToCopy {
+  readonly from: readonly unknown[];
+  readonly into: RichTextNode[];
+}
+
+/**
+ * Pushes nodes onto a stack back to front, one by one, so they pop in their
+ * own order. Never spread as a call's arguments: a stored list can be longer
+ * than a call can take.
+ */
+function pushReversed(stack: unknown[], nodes: readonly unknown[]): void {
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    stack.push(nodes[index]);
+  }
+}
+
+/**
+ * Nodes with every link in them replaced by its children: what a heading
+ * with a link of its own draws inside that link, since a link inside a link
+ * is not HTML (a browser takes the outer one apart). Walked with a stack and
+ * copied, as every reader of stored rich text is, since a value can nest
+ * deep; the input is not changed.
+ */
+function withoutLinks(nodes: readonly RichTextNode[]): RichTextNode[] {
+  const out: RichTextNode[] = [];
+  const pending: ToCopy[] = [{ from: nodes, into: out }];
+  while (pending.length > 0) {
+    const next = pending.pop();
+    if (next !== undefined) copyWithoutLinks(next, pending);
+  }
+  return out;
+}
+
+/** The keys a run of the one restriction's words holds. */
+const PLAIN_WORD_KEYS: ReadonlySet<string> = new Set([
+  "type",
+  "text",
+  "format",
+]);
+
+/**
+ * A leaf copied onto the end of its list, its words joined to the words just
+ * before it when both are plain words of one format: a link's words, taken
+ * out, join the runs beside them, as the one restriction joins adjacent
+ * words, so the turned value has the stored form a value with no link has.
+ */
+function appendLeaf(into: RichTextNode[], node: RichTextNode): void {
+  const last = into.at(-1);
+  if (
+    last !== undefined &&
+    plainWords(last) &&
+    plainWords(node) &&
+    last.format === node.format
+  ) {
+    into[into.length - 1] = {
+      ...last,
+      text: `${String(last.text)}${String(node.text)}`,
+    };
+    return;
+  }
+  into.push({ ...node });
+}
+
+/** Words with only their text and bold or italic: nothing else to keep. */
+function plainWords(node: RichTextNode): boolean {
+  return (
+    node.type === "text" &&
+    typeof node.text === "string" &&
+    Object.keys(node).every(key => PLAIN_WORD_KEYS.has(key))
+  );
+}
+
+/**
+ * One list's nodes copied into its copy, in order: a link's children in the
+ * link's place among its siblings, and a container's children queued to be
+ * copied into the container's copy in turn.
+ */
+function copyWithoutLinks(list: ToCopy, pending: ToCopy[]): void {
+  const queue: unknown[] = [];
+  pushReversed(queue, list.from);
+  while (queue.length > 0) {
+    const node = queue.pop();
+    if (!isRichTextNode(node)) continue;
+    const children = Array.isArray(node.children) ? node.children : undefined;
+    if (node.type === "link" || node.type === "autolink") {
+      pushReversed(queue, children ?? []);
+    } else if (children === undefined) {
+      appendLeaf(list.into, node);
+    } else {
+      const kids: RichTextNode[] = [];
+      list.into.push({ ...node, children: kids });
+      pending.push({ from: children, into: kids });
+    }
+  }
+}
+
+/**
+ * A heading's words as the heading draws them and its readers read them:
+ * through the one restriction once, with the word links in, as its outline
+ * and its anchor read them (`oneParagraphLines`), so at the restriction's
+ * budget all of them keep the same words. Inside a link of the heading's own
+ * each word's link is then taken out of the restricted words, since a link
+ * inside a link is not HTML. Never restricted a second time, whose budget
+ * would cut the last lines of a very long heading. `dropped` is the
+ * restriction's own: whether it left anything out.
+ */
+export function headingWords(
+  value: unknown,
+  insideLink: boolean
+): OneParagraph {
+  const kept = toOneParagraph(value);
+  if (!insideLink) return kept;
   return {
-    props: { text: words, level },
-    ...(dropped === undefined ? {} : { dropped }),
+    ...kept,
+    value: {
+      root: {
+        ...kept.value.root,
+        children: withoutLinks(kept.value.root.children),
+      },
+    },
+  };
+}
+
+/** Words as a heading at a level, with what one paragraph could not hold said. */
+function asHeading(kept: OneParagraph, level: string): BlockConversion {
+  return {
+    props: { text: kept.value, level },
+    ...(kept.dropped ? { dropped: TURN_INTO_WORDS.onlyLightMarks } : {}),
   };
 }
 
@@ -154,17 +248,13 @@ const textToRichText: BlockConverter<ParagraphProps> = {
   convert: props => ({ props: { content: toOneParagraph(props.text).value } }),
 };
 
-/** Text → Heading: the words, on one line, with the marks removed. */
+/**
+ * Text → Heading: the paragraph as it is, words, marks, links and line
+ * breaks: a heading holds one paragraph as a Text does.
+ */
 const textToHeading: BlockConverter<ParagraphProps> = {
   carries: { text: "text" },
-  convert: props => {
-    const value = toOneParagraph(props.text).value;
-    return asHeading(
-      paragraphChildren(value),
-      richTextToPlainText(value),
-      DEFAULT_LEVEL
-    );
-  },
+  convert: props => asHeading(toOneParagraph(props.text), DEFAULT_LEVEL),
 };
 
 /** What a Text can be turned into. */
@@ -212,6 +302,31 @@ const richTextToText: BlockConverter<RichTextBlockProps> = {
   },
 };
 
+/**
+ * A node with each tab in it read as the space it shows: one paragraph
+ * holds no tab, and a tab between two words would otherwise be dropped,
+ * joining them.
+ */
+function tabsAsSpaces(node: RichTextNode): RichTextNode {
+  // A copy made with a stack rather than by recursing: stored text may nest
+  // deeper than a call stack runs.
+  const copyOf = (each: RichTextNode): RichTextNode =>
+    each.type === "tab" ? { type: "text", text: " ", format: 0 } : { ...each };
+  const top = copyOf(node);
+  const pending: RichTextNode[] = [top];
+  while (pending.length > 0) {
+    const each = pending.pop();
+    if (each === undefined || !Array.isArray(each.children)) continue;
+    const children = each.children.map(child => {
+      const copy = copyOf(child);
+      pending.push(copy);
+      return copy;
+    });
+    (each as { children: RichTextNode[] }).children = children;
+  }
+  return top;
+}
+
 /** Rich text → Heading: its one block's words, a heading's level kept. */
 const richTextToHeading: BlockConverter<RichTextBlockProps> = {
   carries: { content: "text" },
@@ -224,9 +339,9 @@ const richTextToHeading: BlockConverter<RichTextBlockProps> = {
       return { refused: TURN_INTO_WORDS.notWordsToHeading };
     }
     const tag = block.type === "heading" ? block.tag : undefined;
+    // Its one block as one paragraph, light marks, links and breaks kept.
     return asHeading(
-      block.children ?? [],
-      richTextToPlainText(rooted([block])),
+      toOneParagraph(rooted([tabsAsSpaces({ ...block, type: "paragraph" })])),
       typeof tag === "string" && LEVEL.test(tag) ? tag : DEFAULT_LEVEL
     );
   },
@@ -245,10 +360,10 @@ export const RICH_TEXT_CONVERTERS: Readonly<
 // ---------------------------------------------------------------------------
 
 /**
- * A heading's words as one paragraph's nodes: inside a link where the heading
- * links to an address, and what is lost said where it links to an entry,
- * which a link in a passage cannot hold, or has a relationship a passage's
- * link cannot hold.
+ * A heading's words as one paragraph's nodes, their formatting kept: inside a
+ * link where the heading links to an address, and what is lost said where it
+ * links to an entry, which a link in a passage cannot hold, or has a
+ * relationship a passage's link cannot hold.
  */
 function headingInline(
   props: HeadingProps,
@@ -260,53 +375,69 @@ function headingInline(
   // An entry link a passage cannot hold, or any link around words a field
   // fills: the field replaces the whole value, link and all.
   const fieldWords = bound.includes("text") && url(props.href) !== undefined;
-  if (linksToEntry(props) || fieldWords) {
-    return {
-      inline: paragraphChildren(toOneParagraph(text(props.text)).value),
-      dropped: TURN_INTO_WORDS.linkRemoved,
-    };
-  }
   const href = url(props.href);
-  const words: RichTextNode = {
-    type: "text",
-    text: text(props.text),
-    format: 0,
-  };
-  if (href === undefined) {
-    return {
-      inline: paragraphChildren(
-        toOneParagraph(rooted([{ type: "paragraph", children: [words] }])).value
-      ),
-    };
+  const linked = href !== undefined && !linksToEntry(props) && !fieldWords;
+  // An older heading's string is read as its words, as the heading draws it.
+  const kept = headingWords(props.text, linked);
+  const words = paragraphChildren(kept.value);
+  if (linksToEntry(props) || fieldWords) {
+    return said(kept, { inline: words, dropped: TURN_INTO_WORDS.linkRemoved });
   }
-  return linkedInline(href, props, words);
+  if (!linked || href === undefined) return said(kept, { inline: words });
+  return said(kept, linkedInline(href, props, words));
 }
 
 /**
- * A heading's words inside its link to an address, through the one
- * restriction, so the link is one a Text can hold and the words are stored
- * as every Text's are; a relationship that cannot come along is said.
+ * A heading turned, with what the one restriction left out of its words said
+ * first: the shorter words are stored, so the author is told, as a Rich text
+ * turned into a Heading tells them. What the link loses is said after it.
+ */
+function said(
+  kept: OneParagraph,
+  turned: { readonly inline: RichTextNode[]; readonly dropped?: string }
+): { readonly inline: RichTextNode[]; readonly dropped?: string } {
+  const notes = [
+    kept.dropped ? TURN_INTO_WORDS.onlyLightMarks : undefined,
+    turned.dropped,
+  ].filter((note): note is string => note !== undefined);
+  return notes.length === 0
+    ? { inline: turned.inline }
+    : { inline: turned.inline, dropped: notes.join(". ") };
+}
+
+/**
+ * A heading's words, already restricted, inside its link to an address: the
+ * link through the one restriction, so it is one a Text can hold; a
+ * relationship that cannot come along is said.
  */
 function linkedInline(
   href: string,
   props: HeadingProps,
-  words: RichTextNode
+  words: RichTextNode[]
 ): { readonly inline: RichTextNode[]; readonly dropped?: string } {
   // As the Heading draws it: its words, however spaced, and in the lowercase
   // a link's relationships are read in.
   const rel = [
     ...new Set(text(props.rel).toLowerCase().split(/\s+/).filter(Boolean)),
   ].join(" ");
+  // The link alone is restricted, around one word, for its address, target
+  // and relationships; the words go in after, so they are not walked a
+  // second time, where the restriction's budget would cut the last lines of
+  // a very long heading.
   const link: RichTextNode = {
     type: "link",
     url: href,
     ...(props.target === "_blank" ? { target: "_blank" } : {}),
     ...(rel === "" ? {} : { rel }),
-    children: [words],
+    children: [{ type: "text", text: "link", format: 0 }],
   };
-  const inline = paragraphChildren(
+  const [kept] = paragraphChildren(
     toOneParagraph(rooted([{ type: "paragraph", children: [link] }])).value
   );
+  const inline =
+    kept?.type === "link" && words.length > 0
+      ? [{ ...kept, children: words }]
+      : words;
   const relKept = inline.some(node => node.type === "link" && node.rel === rel);
   return rel === "" || relKept
     ? { inline }

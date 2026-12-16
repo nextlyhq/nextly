@@ -9,6 +9,12 @@ import {
   stageWebhookEventTypes,
   webhookEventTypes,
 } from "../event-type-registry";
+import { matchesSubscribedTypes } from "../filter";
+import {
+  WEBHOOK_EVENT_TYPES,
+  WEBHOOK_EVENT_WILDCARD,
+  type WebhookEventType,
+} from "../types";
 
 function plugin(
   name: string,
@@ -157,6 +163,26 @@ describe("the list of event types", () => {
       owner: "core",
     });
     expect(isSubscribableEventType("form.submission.created")).toBe(true);
+  });
+
+  it("lists the four release events as core's, subscribable by name and through *", () => {
+    const release: WebhookEventType[] = [
+      "release.scheduled",
+      "release.published",
+      "release.stopped",
+      "release.cancelled",
+    ];
+    // The one list every reader uses: the event-type route, the admin's form
+    // and a subscription's check all read `webhookEventTypes`.
+    expect(WEBHOOK_EVENT_TYPES).toEqual(expect.arrayContaining(release));
+    for (const type of release) {
+      expect(webhookEventTypes()).toContainEqual({ type, owner: "core" });
+      expect(isSubscribableEventType(type)).toBe(true);
+      expect(matchesSubscribedTypes([WEBHOOK_EVENT_WILDCARD], type)).toBe(true);
+      // Positive control on the subscription check: a list naming another
+      // type does not take it.
+      expect(matchesSubscribedTypes(["entry.created"], type)).toBe(false);
+    }
   });
 
   it("subscribes to no type nobody declared", () => {

@@ -97,9 +97,9 @@ describe("readTemplateCollectionChoices", () => {
     // Pages or a hidden collection; not `secret`, which the caller may not
     // read. Each once, by plural name, then slug.
     expect(await readTemplateCollectionChoices(reads)).toEqual([
-      { slug: "agenda", label: "Events" },
-      { slug: "events", label: "Events" },
-      { slug: "posts", label: "Posts" },
+      { slug: "agenda", label: "Events", singular: "Events" },
+      { slug: "events", label: "Events", singular: "Events" },
+      { slug: "posts", label: "Posts", singular: "Post" },
     ]);
   });
 
@@ -116,7 +116,7 @@ describe("readTemplateCollectionChoices", () => {
   it("leaves out whatever the caller may not read, eligible or not", async () => {
     const { reads } = readsWith({ unreadable: ["posts", "agenda", "secret"] });
     expect(await readTemplateCollectionChoices(reads)).toEqual([
-      { slug: "events", label: "Events" },
+      { slug: "events", label: "Events", singular: "Events" },
     ]);
   });
 
@@ -194,9 +194,9 @@ describe("the choices route", () => {
     expect(answer.status).toBe(200);
     expect(await answer.json()).toEqual({
       items: [
-        { slug: "agenda", label: "Events" },
-        { slug: "events", label: "Events" },
-        { slug: "posts", label: "Posts" },
+        { slug: "agenda", label: "Events", singular: "Events" },
+        { slug: "events", label: "Events", singular: "Events" },
+        { slug: "posts", label: "Posts", singular: "Post" },
       ],
       meta: expect.objectContaining({ total: 3 }),
     });
@@ -210,7 +210,7 @@ describe("the choices route", () => {
     const { ctx, asked } = contextFor(["update-templates", "read-posts"]);
     const answer = await get(route, ctx);
     expect(await answer.json()).toMatchObject({
-      items: [{ slug: "posts", label: "Posts" }],
+      items: [{ slug: "posts", label: "Posts", singular: "Post" }],
     });
     expect(asked.slice(0, 2)).toEqual([
       "create-templates (any)",

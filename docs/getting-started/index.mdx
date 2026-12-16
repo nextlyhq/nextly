@@ -3,7 +3,7 @@ title: Getting Started
 description: Learn what Nextly is and understand its core concepts.
 ---
 
-Nextly is an open-source content platform that embeds directly into your Next.js application. Instead of running a separate server, Nextly lives alongside your frontend code -- same repo, same deployment, same database.
+Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha. Instead of running a separate server, Nextly lives alongside your frontend code -- same repo, same deployment, same database.
 
 ## Two Ways to Build
 
@@ -96,10 +96,10 @@ Nextly includes a full admin interface at `/admin` with role-based access contro
 
 ## Prerequisites
 
-- **Node.js** `^22.12.0 || >=24.0.0` (Node 20 and Node 23 are not supported)
+- **Node.js** `^22.22.2 || ^24.15.0 || >=26.0.0` (Node 20, 23 and 25 are not supported)
 - **Next.js** with the App Router, and **React**, at the versions in [Requirements](/docs/getting-started/installation#requirements)
 - **TypeScript 5+**
-- A supported database: **PostgreSQL** (recommended for production), **MySQL**, or **SQLite** (local demo only — see the [SQLite caveats](/docs/database/sqlite))
+- A supported database: **PostgreSQL** (recommended for production), **MySQL**, or **SQLite** (great on your own machine and on a single server; on Vercel, choose PostgreSQL; see [SQLite](/docs/database/sqlite))
 - Basic familiarity with Next.js and TypeScript
 
 ## Next Steps

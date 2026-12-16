@@ -24,6 +24,8 @@ export const SINGLE_BUILDER_CONFIG: BuilderConfig = {
   // showSystemFields added in PR B so singles can also surface the toggle.
   advancedFields: [
     "status",
+    // The review workflow it names, right after the Status switch it needs.
+    "workflow",
     "i18n",
     "versions",
     "revalidate",

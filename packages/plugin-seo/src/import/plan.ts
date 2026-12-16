@@ -652,9 +652,10 @@ export async function mediaIdOf(
   const dot = name.lastIndexOf(".");
   const stem = dot > 0 ? name.slice(0, dot) : name;
   for (let page = 1; ; page++) {
+    // Read as the plugin itself: a media read naming nobody is a visitor's.
     const { data } = await ctx.services.media.listMedia(
       { search: stem, limit: MEDIA_PAGE, page },
-      {}
+      { as: "system" }
     );
     const items = data as unknown[];
     const same = items.find(file => isFile(file, name));

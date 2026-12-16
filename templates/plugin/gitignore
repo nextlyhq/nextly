@@ -4,6 +4,9 @@ dist
 
 # Embedded dev playground — never published, never committed build output
 dev/.next
+# The agent guide `next dev dev` writes into the playground at every start.
+# The plugin's own, AGENTS.md at the root, carries the same Next.js blocks.
+dev/AGENTS.md
 # SQLite files, and the journal and WAL files beside them, wherever they land.
 *.db
 *.db-journal

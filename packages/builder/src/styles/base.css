@@ -289,12 +289,14 @@
   --nx-builder-ink-text: #f8f9fa; /* design-lint-ok: text on the fixed dark ink */
   /*
    * A header or footer edited in place: the bar above the canvas in the
-   * component purple, its words and Done in the text that reads on it (7.3:1
-   * here, 8.2:1 in dark), and the dim over the rest of the page, the well
-   * made see-through and drawn by the chrome, so the page keeps its colours.
+   * warning amber, as every bar for an edit that reaches many pages is: the
+   * amber plate with its amber words, which hold 4.5:1 on it in both themes,
+   * and Done the other way round. The dim over the rest of the page is the
+   * well made see-through and drawn by the chrome, so the page keeps its
+   * colours.
    */
-  --nx-builder-region-bar: var(--nx-builder-component-on-light);
-  --nx-builder-region-bar-text: var(--nx-builder-component-text-on-light);
+  --nx-builder-region-bar: var(--nx-builder-warning-ground);
+  --nx-builder-region-bar-text: var(--nx-builder-warning-text);
   --nx-builder-region-dim: color-mix(
     in oklch,
     var(--nx-builder-well) 72%,
@@ -364,6 +366,12 @@
   --nx-builder-select-text-on-light: #ffffff; /* design-lint-ok: text on the deep select blue */
   --nx-builder-select-text-on-dark: #15171c; /* design-lint-ok: text on the light select blue */
   --nx-builder-halo: #ffffff; /* design-lint-ok: mode-invariant halo on site content */
+  /* The edited region's ring, chosen by the page's ground rather than the
+     admin's theme, as the select and component marks are: the admin's own
+     warning is the dark theme's bright amber in a dark admin, which reads at
+     only about 2:1 over a white header. */
+  --nx-builder-warning-on-light: #b45309; /* design-lint-ok: amber 700, 5:1 on white */
+  --nx-builder-warning-on-dark: #fbbf24; /* design-lint-ok: amber 400, 11:1 on near-black */
 }
 
 /*
@@ -398,9 +406,8 @@
   --nx-builder-component-text: var(--nx-builder-component-text-on-dark);
   --nx-builder-select-text: var(--nx-builder-select-text-on-dark);
   --nx-builder-ink: #0b0c0f; /* design-lint-ok: the action bar's fixed dark ink */
-  /* The region bar's pair for the dark theme; the dim follows the dark well. */
-  --nx-builder-region-bar: var(--nx-builder-component-on-dark);
-  --nx-builder-region-bar-text: var(--nx-builder-component-text-on-dark);
+  /* The region bar's amber pair follows the dark theme through the warning
+     tokens it is made of; the dim follows the dark well. */
   /* The admin's destructive pair in the dark theme: the solid red, on a
      ground tinted from the editor's raised surface. */
   --nx-builder-destructive-text: var(--nx-destructive-solid);

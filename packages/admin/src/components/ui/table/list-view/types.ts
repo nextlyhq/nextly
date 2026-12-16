@@ -50,6 +50,13 @@ export interface ListColumnsControl<Row extends object> {
   onToggleColumn: (name: string) => void;
   /** Omit to hide the reset affordance entirely. */
   onReset?: () => void;
+  /**
+   * What else the list shows that the reader turns on and off here, beside
+   * its columns, such as a button in its header: each by a name its
+   * `isColumnVisible` and `onToggleColumn` answer to, and the label the menu
+   * gives it. Listed after the columns.
+   */
+  options?: readonly { name: string; label: string }[];
 }
 
 /**

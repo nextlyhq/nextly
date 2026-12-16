@@ -11,6 +11,13 @@ export const GENERAL_CASES = {
     new Error("Failed query", {
       cause: new Error("no such column: localized"),
     }),
+  // The trash refusing a collection whose `restore-<collection>` another
+  // permission holds, as `trash-service.ts` raises it.
+  TRASH_PERMISSION_HELD_BY_ANOTHER: () =>
+    NextlyError.trashPermissionHeldByAnother({
+      permission: "restore-posts",
+      collection: "posts",
+    }),
   // A refusal no other code reads, as a check below the CLI raises one.
   INPUT_REFUSED: () =>
     NextlyError.invalidInput({

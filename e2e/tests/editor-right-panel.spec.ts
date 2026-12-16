@@ -67,16 +67,15 @@ test("docks the panel beside the fields at 1440px, sharing the right side with t
 
   await expect(panel(page)).toHaveAttribute("data-document-panel", "docked");
   const sections = panel(page).locator("[data-panel-section]");
-  // A block page's entry carries the page builder's Design section first; the core panel's own
-  // sections follow it.
-  // Publishing is drawn only once the entry is scheduled, which this one is
-  // not.
+  // A block page's entry carries the page builder's Design section, after
+  // Status (and Publishing, drawn only once the entry is scheduled, which this
+  // one is not); the panel ends on Details.
   await expect(sections).toHaveCount(3);
   expect(
     await sections.evaluateAll(all =>
       all.map(el => el.getAttribute("data-panel-section"))
     )
-  ).toEqual(["Design", "Status", "Details"]);
+  ).toEqual(["Status", "Design", "Details"]);
 
   // Beside the fields, not over them.
   const title = page.getByRole("textbox", { name: "Title", exact: true });

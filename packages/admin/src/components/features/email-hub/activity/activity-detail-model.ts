@@ -19,7 +19,7 @@ import type {
   TemplateVersion,
 } from "@admin/services/emailActivityApi";
 
-import { RECIPIENT_KIND_LABELS } from "./activity-model";
+import { HELD_DETAIL, RECIPIENT_KIND_LABELS } from "./activity-model";
 
 /** What a detail sheet says first. */
 export interface DetailState {
@@ -139,6 +139,7 @@ const PLAIN_STATES: Partial<Record<string, string>> = {
   sent: "Sent",
   waiting: "Waiting for its first attempt",
   sending: "With the provider now",
+  held: `Held. ${HELD_DETAIL}`,
 };
 
 /**
@@ -333,7 +334,8 @@ export interface QueuedEmailActions {
 /**
  * What a queued email may have done to it now, as the server allows it: cancelled until it is
  * sent or cancelled, which while an attempt is with the provider is a request that holds only if
- * that attempt fails; tried again while it is waiting, retrying or failed with its message held.
+ * that attempt fails; tried again while it is waiting, retrying or failed with its message held,
+ * never while the email is held.
  * Whether the reader may do either is the caller's.
  */
 export function queuedEmailActions(email: {
@@ -342,6 +344,16 @@ export function queuedEmailActions(email: {
 }): QueuedEmailActions {
   if (email.state === "sent" || email.state === "cancelled") {
     return { retry: false, cancel: false, note: null };
+  }
+  if (email.state === "held") {
+    // The server refuses retrying a held email whichever site asks, since a
+    // retry would let a site that is not held send it; it can still be
+    // cancelled.
+    return {
+      retry: false,
+      cancel: true,
+      note: "It’s held, so it can’t be tried again.",
+    };
   }
   if (email.state === "sending") {
     // A second attempt now could send the message twice.

@@ -9,7 +9,6 @@
  * With no workflow attached anywhere it answers at once, with no read at all.
  *
  * @module domains/workflows/readable-attached
- * @experimental
  */
 
 import {

@@ -8,8 +8,7 @@ import { withDryRun } from "../dry-run";
 import { DATABASE_LINE, declareFirstLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 
-/** The migration name used when the operator supplies none. */
-export const DEFAULT_BASELINE_NAME = "baseline";
+import { DEFAULT_BASELINE_NAME } from "./command-words";
 
 export function registerMigrateBaselineCommand(program: Command): void {
   // `--dry-run` carries the one meaning and help line it has everywhere.

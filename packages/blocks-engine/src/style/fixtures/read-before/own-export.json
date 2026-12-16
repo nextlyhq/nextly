@@ -1,0 +1,54 @@
+{
+  "tokens": [
+    {
+      "id": "c-brand",
+      "name": "color.brand",
+      "label": "Brand blue",
+      "kind": "color",
+      "values": {
+        "light": "#1e40af",
+        "dark": "#93c5fd"
+      },
+      "group": "Brand"
+    },
+    {
+      "name": "color.brand-soft",
+      "kind": "color",
+      "values": {
+        "light": "rgb(30 64 175 / 0.5)"
+      },
+      "group": "Brand"
+    },
+    {
+      "name": "color.ink",
+      "kind": "color",
+      "values": {
+        "light": "#0b1320"
+      }
+    },
+    {
+      "name": "color.highlight",
+      "label": "Highlight",
+      "kind": "color",
+      "values": {
+        "light": "#FDE68A"
+      }
+    },
+    {
+      "name": "space.gutter",
+      "kind": "dimension",
+      "values": {
+        "light": "24px"
+      }
+    },
+    {
+      "name": "radius.card",
+      "label": "Card radius",
+      "kind": "dimension",
+      "values": {
+        "light": "12px"
+      }
+    }
+  ],
+  "issues": []
+}

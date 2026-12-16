@@ -17,6 +17,7 @@ import {
   Key,
   Languages,
   Mail,
+  Server,
   Settings,
   ShieldAlert,
   Users,
@@ -109,6 +110,15 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
         gate: { kind: "anyOf", permissions: EMAIL_HUB_PERMISSIONS },
       },
       {
+        id: "environments",
+        label: "Environments",
+        icon: Server,
+        href: ROUTES.SETTINGS_ENVIRONMENTS,
+        // What its route asks to read it, so the link and the page agree;
+        // what a reader may change is decided on the page.
+        gate: { kind: "permission", permission: READ_SETTINGS },
+      },
+      {
         id: "workflows",
         label: "Workflows",
         icon: Workflow,
@@ -126,6 +136,15 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
         // page agree. A one-language site has it too: it is where a second
         // language is added.
         gate: { kind: "permission", permission: READ_SETTINGS },
+      },
+      {
+        id: "activity-log",
+        label: "Activity log",
+        icon: Activity,
+        href: ROUTES.SETTINGS_ACTIVITY_LOG,
+        // The permission the page's route and its read ask, so the link and
+        // the page agree, and a holder of it alone still reaches Settings.
+        gate: { kind: "permission", permission: "read-activity-log" },
       },
     ],
   },

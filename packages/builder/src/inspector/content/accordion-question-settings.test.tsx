@@ -25,7 +25,7 @@ import {
   accordionContentSections,
 } from "./accordion-icon-field";
 import { accordionIconOf, planAccordionIcon } from "./accordion-icon";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { builderContentSectionsOf, inspectSelection } from "../inspector";
 import { inspectStyle } from "../style-inspector/style-inspector";
 

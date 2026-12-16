@@ -26,6 +26,7 @@
  *
  * @module admin/TemplateCollectionField
  */
+import { MESSAGE_WORDS } from "@nextlyhq/builder";
 import {
   useDocumentIdentity,
   usePluginRoute,
@@ -60,7 +61,10 @@ import {
   type TemplateCollectionChoicesResponse,
   type TemplateCollectionRetarget,
 } from "../templates/template-actions-contract";
-import { TEMPLATE_ADDRESS_FIELD } from "../templates/template-preview-contract";
+import {
+  TEMPLATE_ADDRESS_FIELD,
+  TEMPLATE_ALTERNATE_OF_FIELD,
+} from "../templates/template-preview-contract";
 
 import { loopCollectionsOf } from "./loop-collections-client";
 
@@ -163,13 +167,55 @@ export function addressHeldNote(slug: string): string {
   return `The collection "${slug}" was removed or renamed, but this template still has an address. Someone who can manage template addresses must clear it before another collection can be chosen.`;
 }
 
+/** Said under an alternate's collection. */
+const ALTERNATE_NOTE =
+  "One of this collection's templates beside its default: entries pick it in their Design section.";
+
+/**
+ * The control's view: the collection's state as `useCollectionFieldState`
+ * answers it, but for an alternate, which names its collection as
+ * `alternateOf`, set when it is made and never changed, and is shown
+ * read-only, by its name, as an alternate's.
+ */
+function useFieldView(
+  field: {
+    readonly readOnly: boolean;
+    readonly value: string;
+    readonly stored: string;
+    readonly defaults: unknown;
+  },
+  savedAddress: string
+): { view: CollectionFieldView; busy: boolean } {
+  const alternateOf = savedAlternateOf(field.defaults);
+  const state = useCollectionFieldState(
+    field.readOnly || alternateOf !== null,
+    alternateOf ?? field.value,
+    alternateOf ?? field.stored,
+    { savedAddress }
+  );
+  return {
+    view: alternateOf === null ? state.view : asAlternate(state.view),
+    busy: state.busy,
+  };
+}
+
+/** The collection a saved alternate names, or null for any other template. */
+function savedAlternateOf(defaults: unknown): string | null {
+  const saved: unknown = get(defaults, TEMPLATE_ALTERNATE_OF_FIELD);
+  return typeof saved === "string" && saved !== "" ? saved : null;
+}
+
+/** An alternate's fixed collection, saying it is an alternate. */
+function asAlternate(view: CollectionFieldView): CollectionFieldView {
+  return view.kind === "fixed" ? { ...view, note: ALTERNATE_NOTE } : view;
+}
+
 /** Said where the collections could not be listed. */
 export const LIST_FAILED_NOTE =
   "Couldn't list the collections. Reload the page to try again.";
 
 /** Said where a template being made falls back to typing the slug. */
-export const TYPE_SLUG_NOTE =
-  "Couldn't list the collections. Type the collection's slug, or reload the page to try again.";
+export const TYPE_SLUG_NOTE: string = MESSAGE_WORDS.typeCollectionAddressName;
 
 /**
  * The control's state from the form's flags, whether the template is saved,
@@ -466,9 +512,10 @@ export function TemplateCollectionField<
     formState.defaultValues,
     TEMPLATE_ADDRESS_FIELD
   );
-  const { view, busy } = useCollectionFieldState(readOnly, value, stored, {
-    savedAddress: typeof savedAddress === "string" ? savedAddress : "",
-  });
+  const { view, busy } = useFieldView(
+    { readOnly, value, stored, defaults: formState.defaultValues },
+    typeof savedAddress === "string" ? savedAddress : ""
+  );
   const noteId = useId();
   const handed: CollectionControlProps = {
     label: declaredLabel(declaration),

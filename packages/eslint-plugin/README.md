@@ -26,22 +26,23 @@ they ship as a package rather than living in Nextly's own repository.
 npm install --save-dev @nextlyhq/eslint-plugin
 ```
 
-Requires ESLint 9 or later (flat config).
+Requires ESLint 9 or 10 (flat config).
 
 ## Use
 
 ```js
 // eslint.config.mjs
 import js from "@eslint/js";
-import tseslint from "typescript-eslint";
 import nextly from "@nextlyhq/eslint-plugin";
+import { defineConfig, globalIgnores } from "eslint/config";
+import tseslint from "typescript-eslint";
 
-export default tseslint.config(
-  { ignores: ["dist", "node_modules"] },
+export default defineConfig([
+  globalIgnores(["dist", "node_modules"]),
   js.configs.recommended,
-  ...tseslint.configs.recommended,
-  ...nextly.configs.recommended
-);
+  tseslint.configs.recommended,
+  nextly.configs.recommended,
+]);
 ```
 
 Rules can also be enabled one at a time:

@@ -10,7 +10,9 @@ import {
   type NextlyErrorCode,
 } from "./error-codes";
 import type {
+  JobActionRefusalPublicData,
   NotMigratedPublicData,
+  ProtocolVersionPublicData,
   PublicData,
   ReleaseNotDeletablePublicData,
   ReleaseProblemsPublicData,
@@ -437,25 +439,69 @@ export class NextlyError extends Error {
    * registry row says the app's code defines it, and the running configuration
    * no longer declares it. Its entries are read-only until it is retired or
    * declared again, so the message names the entity, says what happened and
-   * gives both ways out. `publicData` carries the kind and the slug, which the
-   * caller named, so a client can mark the entity without parsing the sentence.
+   * gives both ways out; for one a plugin contributed, it names the plugin to
+   * put back. `publicData` carries the kind and the slug, which the caller
+   * named, so a client can mark the entity without parsing the sentence.
    */
   static removedFromCode(opts: {
     kind: "collection" | "single";
     slug: string;
+    /** The plugin that contributed it, where one did. */
+    plugin?: string;
     logContext?: Record<string, unknown>;
   }): NextlyError {
     const thing = opts.kind === "single" ? "Single" : "collection";
     const its = opts.kind === "single" ? "it" : "its entries";
+    // A plugin's entity names no retiring step: its data is kept until someone
+    // chooses to drop it, and the way to change it is the plugin coming back.
     return new NextlyError({
       code: "ENTITY_REMOVED_FROM_CODE",
       publicMessage:
-        `The ${thing} "${opts.slug}" was removed from code, so ${its} ` +
-        `can't be changed. To retire it, run \`nextly migrate:create\` and ` +
-        `then \`nextly migrate\`. To keep it, declare it again in ` +
-        `nextly.config.ts.`,
+        opts.plugin === undefined
+          ? `The ${thing} "${opts.slug}" was removed from code, so ${its} ` +
+            `can't be changed. To retire it, run \`nextly migrate:create\` and ` +
+            `then \`nextly migrate\`. To keep it, declare it again in nextly.config.ts.`
+          : `The ${thing} "${opts.slug}" comes from the plugin "${opts.plugin}", ` +
+            `which is no longer in nextly.config.ts, so ${its} can't be changed. ` +
+            `Its data is kept. To change it, add the plugin back to nextly.config.ts.`,
       publicData: { kind: opts.kind, slug: opts.slug },
       logContext: { kind: opts.kind, slug: opts.slug, ...opts.logContext },
+    });
+  }
+
+  /**
+   * A restore or an emptying of a collection whose trash permission's name
+   * (`restore-<collection>` or `empty-<collection>`) another permission holds:
+   * one the trash's own seeding did not make, such as one made by hand
+   * through the permissions API or by a review workflow's step. That row
+   * keeps its grants, and the trash does not take it for its own, so it
+   * refuses that collection until the permission is renamed or deleted,
+   * which the admin has no control for: a super admin does it through the
+   * REST permissions API. The message names the permission and those calls;
+   * `publicData` carries both names.
+   */
+  static trashPermissionHeldByAnother(opts: {
+    permission: string;
+    collection: string;
+  }): NextlyError {
+    return new NextlyError({
+      code: "TRASH_PERMISSION_HELD_BY_ANOTHER",
+      publicMessage:
+        `The permission \`${opts.permission}\` was not made by the trash, so the ` +
+        `trash does not use it, and deleted entries of "${opts.collection}" cannot ` +
+        `be restored or removed for good. As a super admin, rename it with ` +
+        `\`PATCH /admin/api/permissions/{id}\`, or delete it with ` +
+        `\`DELETE /admin/api/permissions/{id}\` once no role holds it: the next ` +
+        `start makes the trash's own.`,
+      publicData: {
+        permission: opts.permission,
+        collection: opts.collection,
+      },
+      logContext: {
+        permission: opts.permission,
+        collection: opts.collection,
+        reason: "trash-permission-held-by-another",
+      },
     });
   }
 
@@ -572,6 +618,122 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A run the approval policy refused before anything was changed, under the
+   * policy's own code (each one in `NEXTLY_ERROR_STATUS`, with its status):
+   * AI access Off, a caller through a door it never comes through, the
+   * command line's own machine asked about a database elsewhere, or about a
+   * critical or data-losing run on a database stamped production, a caller of
+   * an unknown kind, or a run that needs a safety copy no version can take
+   * yet. The message is the policy's own sentence, which names no person,
+   * key or value.
+   *
+   * @experimental
+   */
+  static approvalPolicyRefusal(opts: {
+    code:
+      | "RUN_REFUSED_AI_ACCESS_OFF"
+      | "CALLER_NOT_ON_DOOR"
+      | "NOT_A_LOCAL_DATABASE"
+      | "PRODUCTION_DATABASE_REFUSED"
+      | "UNKNOWN_CALLER"
+      | "SAFETY_COPY_NOT_AVAILABLE";
+    message: string;
+  }): NextlyError {
+    return new NextlyError({
+      code: opts.code,
+      publicMessage: opts.message,
+      logContext: { reason: "approval-policy-refusal" },
+    });
+  }
+
+  /**
+   * An agent's run refused because it is above what the site's AI access
+   * level lets agents run. The message names the level, what it lets agents
+   * run, the run's own level and where the level is changed: the agent's
+   * caller authenticated with a credential of this site, and the level is
+   * what they would ask an owner to change.
+   */
+  static aiAccessLevelExceeded(opts: {
+    /** The level's name as a person reads it: "Read only". */
+    setting: string;
+    /** What it lets agents run: "reads and drafts". */
+    agentsMayRun: string;
+    /** The command the run is of: "nextly posts publish". */
+    command: string;
+    /** The run's own level: "change". */
+    level: string;
+  }): NextlyError {
+    return new NextlyError({
+      code: "AI_ACCESS_LEVEL_EXCEEDED",
+      publicMessage: `This site's AI access is ${opts.setting}, which lets agents run ${opts.agentsMayRun}, and this run of \`${opts.command}\` is a ${opts.level}. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.`,
+      logContext: { setting: opts.setting, level: opts.level },
+    });
+  }
+
+  /**
+   * An agent pass asked for while AI access is Off. The message names the
+   * switch that holds it there: the setting an owner turns on in Settings,
+   * or the deploy-time lock (`NEXTLY_AI=off`, or the config's `ai: "off"`),
+   * which nothing in the admin lifts. The caller is a person signed in to
+   * the command line, so where the switch is set is theirs to know.
+   *
+   * @experimental
+   */
+  static agentPassAIAccessOff(opts: {
+    /** The lock holding the level at Off, as it is set; null for the setting. */
+    lockedBy: string | null;
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    const publicMessage =
+      opts.lockedBy === null
+        ? "This site's AI access is Off, so no agent pass is issued. Someone who manages AI access can turn it on in Settings › AI › Access."
+        : `AI is turned off on this site by \`${opts.lockedBy}\`, so no agent pass is issued. Nothing in the admin turns it back on: it is set where the site is deployed or in its configuration.`;
+    return new NextlyError({
+      code: "AGENT_PASS_AI_ACCESS_OFF",
+      publicMessage,
+      logContext: { lockedBy: opts.lockedBy, ...opts.logContext },
+    });
+  }
+
+  /**
+   * A call to the command door naming a protocol version the site does not
+   * serve (`asked`), or none (null). The message names the versions the site
+   * serves and which side to upgrade: the command line when it speaks an
+   * older version than any served, or named none, and the site when it
+   * speaks a newer one. The versions are public: the site's discovery
+   * document names them to anyone who may reach the door.
+   *
+   * @experimental
+   */
+  static protocolVersionUnsupported(opts: {
+    asked: number | null;
+    /** The versions the site serves, newest first. */
+    served: readonly number[];
+  }): NextlyError {
+    const served = [...opts.served];
+    const serves = `This site serves command protocol ${served.join(" and ")}`;
+    const newest = Math.max(...served);
+    let publicMessage: string;
+    if (opts.asked === null) {
+      publicMessage = `${serves}, and the request named no version in its Nextly-Protocol-Version header. Upgrade the command line (nextly) and try again.`;
+    } else if (opts.asked > newest) {
+      publicMessage = `${serves}, and the request speaks ${opts.asked}, which is newer. Upgrade Nextly on the site, or use a command line of the site's Nextly version.`;
+    } else {
+      publicMessage = `${serves}, and the request speaks ${opts.asked}, which is older. Upgrade the command line (nextly) and try again.`;
+    }
+    const publicData: ProtocolVersionPublicData = {
+      served,
+      asked: opts.asked,
+    };
+    return new NextlyError({
+      code: "PROTOCOL_VERSION_UNSUPPORTED",
+      publicMessage,
+      publicData,
+      logContext: { asked: opts.asked, served },
+    });
+  }
+
+  /**
    * A cookie-authenticated write refused because its origin or CSRF token did
    * not check out. The public message names no detail of which check failed;
    * that goes to the log through `logMessage`.
@@ -647,7 +809,8 @@ export class NextlyError extends Error {
       | ReleaseProblemsPublicData
       | ReleaseNotDeletablePublicData
       | SharedFieldsConflictPublicData
-      | WorkflowRefusalPublicData;
+      | WorkflowRefusalPublicData
+      | JobActionRefusalPublicData;
     cause?: Error;
     logContext?: Record<string, unknown>;
   }): NextlyError {

@@ -233,6 +233,12 @@ export const SecurityConfigSchema = z.object({
    * @default false
    */
   trustProxy: z.boolean().optional(),
+  /**
+   * @experimental Every request reaches the site through Cloudflare, so its
+   * location headers are Cloudflare's own and the command line's sign-in
+   * pages read the approximate place from them.
+   */
+  behindCloudflare: z.boolean().optional(),
   /** Where a plugin's breached-password check asks; see the schema above. */
   breachedPasswords: BreachedPasswordsConfigSchema.optional(),
 });

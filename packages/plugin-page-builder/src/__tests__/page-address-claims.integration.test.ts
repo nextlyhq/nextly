@@ -224,18 +224,28 @@ describe.each(getConfiguredTestDialects())(
       const ctx = captured;
       if (ctx === undefined) throw new Error("the test plugin never started");
       const both = ctx.services.collections.withTransaction(async tx => {
-        await ctx.services.collections.createEntryInTransaction(tx, "pages", {
-          title: "News",
-          slug: "news",
-          content: listPage(true),
-          status: "published",
-        });
-        await ctx.services.collections.createEntryInTransaction(tx, "pages", {
-          title: "Second",
-          slug: "news/page/2",
-          content: PLAIN,
-          status: "published",
-        });
+        await ctx.services.collections.createEntryInTransaction(
+          tx,
+          "pages",
+          {
+            title: "News",
+            slug: "news",
+            content: listPage(true),
+            status: "published",
+          },
+          { as: "system" }
+        );
+        await ctx.services.collections.createEntryInTransaction(
+          tx,
+          "pages",
+          {
+            title: "Second",
+            slug: "news/page/2",
+            content: PLAIN,
+            status: "published",
+          },
+          { as: "system" }
+        );
       });
       const error = (await both.then(
         () => undefined,

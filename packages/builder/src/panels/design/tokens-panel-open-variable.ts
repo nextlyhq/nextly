@@ -1,7 +1,7 @@
 /**
- * Which variable's editor the Design panel has open, what opening, adding,
- * duplicating and closing one does, and each editor's commit, which settles
- * once the author's work on it has ended. Kept beside the panel that uses it,
+ * Which variable's editor the Design panel has open, what opening, duplicating
+ * and closing one does, and each editor's commit, which settles once the
+ * author's work on it has ended. Kept beside the panel that uses it,
  * in a file of its own so the panel stays within the size its folder allows.
  *
  * @module tokens-panel-open-variable
@@ -9,22 +9,25 @@
 import { tokenIdentity, type SiteTokenSet } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { inColourGroup } from "./colour-groups";
+import { useStyleGuideVariables } from "../../style-guide/style-guide-state";
+
 import { commitFocusedField } from "./editor-field-commit";
 import {
-  addVariable,
   duplicateVariable,
   labelNewVariable,
   type VariableEntry,
 } from "./tokens-studio";
-import type { OnAdd } from "./variable-adds";
 
-/** An add, with the named group of colours whose list its add row ends. */
-export type OnAddTo = (
-  what: Parameters<OnAdd>[0],
-  from: Parameters<OnAdd>[1],
-  group?: string
-) => void;
+/** A row just made, while its editor is open. */
+export interface FreshRow {
+  readonly key: string;
+  /**
+   * Its code name still follows its name, until its editor closes: a copy's,
+   * which is named there. One an add form made was named in the form, so its
+   * code name is settled.
+   */
+  readonly follows: boolean;
+}
 
 /**
  * Each editor's commit, settling where the author's work has already ended,
@@ -68,10 +71,12 @@ function useCommitsSettled(
  * Which variable's editor is open, what opening and closing one does, and
  * each editor's commit, which settles once the editor has closed.
  *
- * A variable added from a "+" opens straight away, and is "fresh" until its
- * editor closes: nothing can reference it yet, so its code name may still
- * follow the name it was given, which happens on close. The row is keyed by
- * that code name, so focus is put back on it once it has re-rendered.
+ * A copy opens straight away, and is "fresh" until its editor closes: nothing
+ * can reference it yet, so its code name may still follow the name it was
+ * given, which happens on close. The row is keyed by that code name, so focus
+ * is put back on it once it has re-rendered. The colour the Colours tab's
+ * pinned form adds opens the same way, but was named in its form, so its code
+ * name stays.
  */
 export function useOpenVariable({
   tokens,
@@ -89,9 +94,19 @@ export function useOpenVariable({
   root: React.RefObject<HTMLDivElement | null>;
   openKey: string | null;
   /** The row just added, while its editor is open; a search keeps it. */
-  fresh: string | null;
+  fresh: FreshRow | null;
   toggle: (key: string, open: boolean) => void;
-  add: OnAddTo;
+  /**
+   * Writes a variable made elsewhere, the Add color form's colour, and
+   * opens it: selected, its editor beside its row, kept shown under a search
+   * until that editor closes.
+   * `from` is what added it, where focus goes back once that editor closes
+   * if a search then hides the row.
+   */
+  openAdded: (
+    made: { tokens: SiteTokenSet; at: number },
+    from: HTMLElement | null
+  ) => void;
   duplicate: (entry: VariableEntry) => void;
   forget: (key: string) => void;
   /** Each row editor's commit; see {@link useCommitsSettled}. */
@@ -102,8 +117,8 @@ export function useOpenVariable({
   const root = React.useRef<HTMLDivElement>(null);
   const [openKey, setOpenKey] = React.useState<string | null>(null);
   const [focusKey, setFocusKey] = React.useState<string | null>(null);
-  const fresh = React.useRef(new Set<string>());
-  const [freshOpen, setFreshOpen] = React.useState<string | null>(null);
+  const fresh = React.useRef(new Map<string, FreshRow>());
+  const [freshOpen, setFreshOpen] = React.useState<FreshRow | null>(null);
   // What was pressed to add a variable: where focus goes back to when the
   // new row is not drawn once its editor closes, as under a search it does
   // not match.
@@ -143,31 +158,26 @@ export function useOpenVariable({
       ?.scrollIntoView({ block: "nearest" });
   }, [openKey, tokens]);
 
-  // A variable just made, new or a copy, opens; its code name follows its
-  // name until the editor closes.
-  const opened = (made: { tokens: SiteTokenSet; at: number }): void => {
+  // A variable just made, added or a copy, opens.
+  const opened = (
+    made: { tokens: SiteTokenSet; at: number },
+    follows: boolean
+  ): void => {
     const added = made.tokens.tokens[made.at];
     if (added === undefined) return;
     onChange(made.tokens);
     const key = tokenIdentity(added);
-    fresh.current.add(key);
-    setFreshOpen(key);
+    const row: FreshRow = { key, follows };
+    fresh.current.set(key, row);
+    setFreshOpen(row);
     setOpenKey(key);
-  };
-
-  // The search is kept: the new row is added where the author is, in the
-  // named group of colours its add row ends.
-  const add: OnAddTo = (what, from, group) => {
-    origin.current = from;
-    const made = addVariable(currentTokens() ?? tokens, what);
-    opened({ ...made, tokens: inColourGroup(made.tokens, made.at, group) });
   };
 
   const duplicate = (entry: VariableEntry): void => {
     const set = currentTokens() ?? tokens;
     if (set === undefined) return;
     origin.current = null;
-    opened(duplicateVariable(set, entry.row.at, entry.label));
+    opened(duplicateVariable(set, entry.row.at, entry.label), true);
   };
 
   const close = (key: string): void => {
@@ -177,10 +187,14 @@ export function useOpenVariable({
     commitFocusedField(root.current?.ownerDocument);
     setOpenKey(null);
     setFreshOpen(null);
-    // Settled after the renaming below, so a just-added variable's code name
-    // is part of what is persisted with the rest of its edit.
-    if (fresh.current.delete(key)) {
-      const named = namedAfterLabel(currentTokens(), key);
+    // Settled after the renaming below, so a copy's code name is part of what
+    // is persisted with the rest of its edit.
+    const row = fresh.current.get(key);
+    if (row !== undefined) {
+      fresh.current.delete(key);
+      const named = row.follows
+        ? namedAfterLabel(currentTokens(), key)
+        : undefined;
       if (named !== undefined) onChange(named.tokens);
       // Its row once drawn again, or what added it where a search hides it.
       setFocusKey(named?.key ?? key);
@@ -200,13 +214,22 @@ export function useOpenVariable({
     else close(key);
   };
 
+  // The style guide's click on a variable opens its editor beside its row,
+  // as the row's own click does: a variable this panel's set holds.
+  useStyleGuideVariables(
+    identity => (tokens?.tokens ?? []).some(t => tokenIdentity(t) === identity),
+    setOpenKey
+  );
   const commitFrom = useCommitsSettled(onChange, onSettle, openKey);
   return {
     root,
     openKey,
     fresh: freshOpen,
     toggle,
-    add,
+    openAdded: (made, from) => {
+      origin.current = from;
+      opened(made, false);
+    },
     duplicate,
     forget,
     commitFrom,
@@ -215,8 +238,8 @@ export function useOpenVariable({
 }
 
 /**
- * A just-added variable given a code name made from the name the author gave
- * it, with the row key it now has; nothing when it has no name of its own or
+ * A copy given a code name made from the name the author gave it, with the
+ * row key it now has; nothing when it has no name of its own or
  * the code name would not change.
  */
 function namedAfterLabel(

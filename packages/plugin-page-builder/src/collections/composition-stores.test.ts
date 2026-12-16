@@ -12,6 +12,8 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { SAVED_SECTION_SIZES } from "../saved-section-sizes";
+import { PATTERN_GRANULARITIES } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
 import { LAYOUT_AREAS } from "./areas";
@@ -79,9 +81,10 @@ describe("the composition stores reach a running site", () => {
     // and into `requiredPermission` would look identical on an installation
     // that renamed nothing, and would send readers to a list that does not
     // exist on one that did. Core resolves both; asserted there.
-    expect(entry("Saved sections")?.collection).toBe(PATTERNS_SLUG);
+    expect(entry("Sections")?.collection).toBe(PATTERNS_SLUG);
     expect(entry("Components")?.collection).toBe(COMPONENTS_SLUG);
-    expect(entry("Header & footer")?.collection).toBe(LAYOUTS_SLUG);
+    // Headers and footers are components: no entry of their own.
+    expect(menu.some(item => item.collection === LAYOUTS_SLUG)).toBe(false);
 
     // The control, and the reason the three above are not simply "every entry
     // names a collection": Pages deliberately names none, so it keeps the
@@ -169,6 +172,19 @@ describe("a Layout points at real components", () => {
       fieldsOf(layoutsCollection()).map(field => field.name)
     ).not.toContain("header");
   });
+
+  it("names the rows Header & footer, never Areas, and draws them as the form's own rows", () => {
+    // The stored rows stay as above. The set's own pickers are gone with its
+    // screens, so the form names no component of the plugin's for them.
+    const field = areasField() as
+      | (DeclaredField & {
+          label?: string;
+          admin?: { component?: string };
+        })
+      | undefined;
+    expect(field?.label).toBe("Header & footer");
+    expect(field?.admin?.component).toBeUndefined();
+  });
 });
 
 describe("the area vocabulary is declared once", () => {
@@ -224,7 +240,7 @@ describe("a Layout fills each area once", () => {
         ],
         { data: {}, req: {} }
       )
-    ).toBe("Two rows both fill the header area");
+    ).toBe("The header is chosen twice");
   });
 
   it("accepts one row per area", () => {
@@ -265,6 +281,33 @@ describe("a published pattern can always be classified", () => {
       true
     );
   });
+
+  it("keeps every stored size valid, each named as the save dialog names it, never by its stored value", () => {
+    const field = named(fieldsOf(patternsCollection()), "granularity") as
+      | (DeclaredField & {
+          options?: { value?: string; label?: string }[];
+          admin?: { component?: string };
+        })
+      | undefined;
+    // All four stored values stay options, so a stored page saves unchanged.
+    expect(field?.options?.map(option => option.value)).toEqual([
+      ...PATTERN_GRANULARITIES,
+    ]);
+    expect(field?.options?.map(option => option.label)).toEqual(
+      PATTERN_GRANULARITIES.map(value => SAVED_SECTION_SIZES[value].label)
+    );
+    expect(field?.options?.map(option => option.label)).toEqual([
+      "One block",
+      "A few blocks",
+      "A full-width band",
+      "A whole page",
+    ]);
+    // The form's control offers the dialog's three, and a stored page only
+    // to the row holding it.
+    expect(field?.admin?.component).toBe(
+      "@nextlyhq/plugin-page-builder/admin#SavedSectionSizeField"
+    );
+  });
 });
 
 describe("exactly one navigation source claims each store", () => {
@@ -277,7 +320,6 @@ describe("exactly one navigation source claims each store", () => {
   it.each([
     ["patterns", PATTERNS_SLUG, patternsCollection],
     ["components", COMPONENTS_SLUG, componentsCollection],
-    ["layouts", LAYOUTS_SLUG, layoutsCollection],
   ])(
     "%s is offered by the plugin menu and by nothing else",
     (_l, slug, build) => {
@@ -349,17 +391,26 @@ describe("exactly one navigation source claims Pages", () => {
     ).toEqual([]);
 
     // The control. Without it an empty menu — or one this test could not read
-    // — satisfies the assertion above while saying nothing.
+    // — satisfies the assertion above while saying nothing. In the menu's
+    // order: Components (headers and footers among them), Sections and
+    // Collection templates, then the pages.
     expect(menu.map(item => item.collection)).toEqual([
-      PATTERNS_SLUG,
       COMPONENTS_SLUG,
-      LAYOUTS_SLUG,
+      PATTERNS_SLUG,
       TEMPLATES_SLUG,
-      // The bindings report and the Fonts page, pages rather than
-      // collections.
+      // Settings and the bindings report, pages rather than collections.
+      // Fonts is a tab of Settings, so it has no menu item of its own.
       undefined,
       undefined,
     ]);
+    // Each of those pages is the plugin's own, none of them Pages.
+    expect(
+      menu
+        .filter(item => item.collection === undefined)
+        .every(item =>
+          item.to?.startsWith("/admin/plugins/nextlyhq-plugin-page-builder/")
+        )
+    ).toBe(true);
   });
 });
 

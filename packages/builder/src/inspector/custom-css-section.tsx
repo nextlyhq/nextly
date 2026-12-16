@@ -21,7 +21,7 @@
 import { Button, Textarea } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 
 import {
   CUSTOM_CSS_KEY,
@@ -82,7 +82,6 @@ export function customCssSections({
       key: CUSTOM_CSS_KEY,
       label: CUSTOM_CSS_SECTION,
       holdsValue: block.hasCustomCss,
-      opensWithValue: false,
       body: (
         <SettingSlot ids={[CUSTOM_CSS_SETTING]}>
           <HeldByLock reasonId={heldBy}>
