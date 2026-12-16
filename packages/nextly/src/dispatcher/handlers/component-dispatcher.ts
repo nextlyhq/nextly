@@ -403,12 +403,11 @@ export const COMPONENTS_METHODS: Record<
       // The table is named by the service, under the naming the site's storage is on, so the
       // created table and the registry row agree.
 
-      // The table-name conflict is refused inside the service, alongside the DDL it guards, so all
-      // three create transports get it rather than this one alone.
+      // The table-name conflict is refused inside the service, alongside the DDL it guards, so the
+      // REST route gets it as well as this one.
 
-      // One service owns the table change and the registry write. This handler used to hold the
-      // DDL itself, which is why the other two create transports could not perform the schema
-      // half and shipped a registry row describing a table that was never made.
+      // One service owns the table change and the registry write, so the REST route's create
+      // performs both halves too.
       const metadata = getFieldGroupMetadataServiceFromDI();
       if (!metadata) {
         throw NextlyError.internal({
