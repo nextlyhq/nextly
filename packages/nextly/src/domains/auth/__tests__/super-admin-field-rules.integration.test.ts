@@ -90,10 +90,10 @@ describe.each(getConfiguredTestDialects())(
       readerId = await user("reader");
       await grantTo(t, readerId, "read", [DOCS]);
 
-      const created = (await t.nextly.create({
+      const created = await t.nextly.create({
         collection: DOCS,
         data: { title: "Doc", note: "For editors", secret: "Hidden" },
-      } as never)) as { item: { id: unknown } };
+      } as never);
       docId = String(created.item.id);
     }, 120_000);
 

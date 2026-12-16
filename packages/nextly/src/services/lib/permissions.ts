@@ -1026,37 +1026,7 @@ async function grantsOf(
     return [];
   }
 
-  const t = dialect ? getDialectTables(dialect) : getTablesLazy();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { rolePermissions, permissions } = t as any;
-
-  // Join role_permissions with permissions to get all permissions for user's roles
-  const rows = await rbacQuery(executor)
-    .select({
-      slug: permissions.slug,
-      action: permissions.action,
-      resource: permissions.resource,
-    })
-    .from(rolePermissions)
-    .innerJoin(permissions, eq(rolePermissions.permissionId, permissions.id))
-    .where(inArray(rolePermissions.roleId, Array.from(roleIds)));
-
-  // Each slug once: two roles granting one permission name the same row. The
-  // three columns are NOT NULL, so the narrowing below keeps every real row.
-  const bySlug = new Map<string, GrantedPermission>();
-  for (const { slug, action, resource } of rows) {
-    if (
-      typeof slug === "string" &&
-      typeof action === "string" &&
-      typeof resource === "string" &&
-      !bySlug.has(slug)
-    ) {
-      bySlug.set(slug, { slug, action, resource });
-    }
-  }
-  const result = [...bySlug.values()].sort((a, b) =>
-    a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0
-  );
+  const result = await grantRows(executor, dialect, roleIds);
 
   if (process.env.DEBUG_RBAC === "1") {
     consoleLogger.info("[permissions][dbg] listEffectiveGrants", {
@@ -1082,32 +1052,58 @@ export async function listEveryGrant(
   executor?: unknown
 ): Promise<GrantedPermission[]> {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { permissions } = getTablesLazy() as any;
-    const rows = await rbacQuery(executor)
-      .select({
-        slug: permissions.slug,
-        action: permissions.action,
-        resource: permissions.resource,
-      })
-      .from(permissions);
-    const bySlug = new Map<string, GrantedPermission>();
-    for (const { slug, action, resource } of rows) {
-      if (
-        typeof slug === "string" &&
-        typeof action === "string" &&
-        typeof resource === "string" &&
-        !bySlug.has(slug)
-      ) {
-        bySlug.set(slug, { slug, action, resource });
-      }
-    }
-    return [...bySlug.values()].sort((a, b) =>
-      a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0
-    );
+    return await grantRows(executor);
   } catch (cause) {
     throw unreadable(cause, { reason: "permissions-unreadable" });
   }
+}
+
+/**
+ * The permission rows `roleIds` grant, or every permission there is when `roleIds` is left out:
+ * each slug once, sorted by slug. Throws on a failed read.
+ */
+async function grantRows(
+  executor?: unknown,
+  dialect?: string,
+  roleIds?: ReadonlySet<string>
+): Promise<GrantedPermission[]> {
+  const t = dialect ? getDialectTables(dialect) : getTablesLazy();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { rolePermissions, permissions } = t as any;
+  const columns = {
+    slug: permissions.slug,
+    action: permissions.action,
+    resource: permissions.resource,
+  };
+  const rows =
+    roleIds === undefined
+      ? await rbacQuery(executor).select(columns).from(permissions)
+      : // Join role_permissions with permissions to get every permission the roles grant
+        await rbacQuery(executor)
+          .select(columns)
+          .from(rolePermissions)
+          .innerJoin(
+            permissions,
+            eq(rolePermissions.permissionId, permissions.id)
+          )
+          .where(inArray(rolePermissions.roleId, Array.from(roleIds)));
+
+  // Each slug once: two roles granting one permission name the same row. The
+  // three columns are NOT NULL, so the narrowing below keeps every real row.
+  const bySlug = new Map<string, GrantedPermission>();
+  for (const { slug, action, resource } of rows) {
+    if (
+      typeof slug === "string" &&
+      typeof action === "string" &&
+      typeof resource === "string" &&
+      !bySlug.has(slug)
+    ) {
+      bySlug.set(slug, { slug, action, resource });
+    }
+  }
+  return [...bySlug.values()].sort((a, b) =>
+    a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0
+  );
 }
 
 /**
