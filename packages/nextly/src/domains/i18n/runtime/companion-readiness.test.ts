@@ -17,6 +17,18 @@ import {
   resolveCompanionsReady,
 } from "./companion-readiness";
 
+// The companion's column list, per table, as the catalogue would report it. Only the column read
+// is stood in for; the table probe still goes through each test's adapter.
+const companionColumns = vi.hoisted(() => new Map<string, string[]>());
+const columnReads = vi.hoisted(() => ({ count: 0 }));
+vi.mock("./companion-probes", async original => ({
+  ...(await original<typeof import("./companion-probes")>()),
+  companionColumnNames: (_adapter: unknown, table: string) => {
+    columnReads.count += 1;
+    return Promise.resolve(companionColumns.get(table) ?? []);
+  },
+}));
+
 /** Counts what actually reached the database, which is the property under test. */
 function countingAdapter(present: string[]) {
   const queries: string[] = [];
@@ -112,7 +124,42 @@ describe("companion readiness", () => {
     expect(cachedCompanionReadiness({}, "dc_posts_locales")).toBeUndefined();
   });
 
+  it("refuses a companion missing a column its translated fields are kept in, saying to migrate", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    companionColumns.set("dc_drift_locales", ["_parent", "_locale", "title"]);
+    const adapter = countingAdapter(["dc_drift_locales"]);
+    try {
+      await expect(
+        resolveCompanionReadiness(adapter, {
+          companionTableName: "dc_drift_locales",
+          mainTableName: "dc_drift",
+          localizedColumns: ["title", "subtitle"],
+        })
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        publicMessage: expect.stringContaining("Run `nextly migrate`"),
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("reads a companion's columns once, then answers from memory", async () => {
+    companionColumns.set("dc_kept_locales", ["_parent", "_locale", "title"]);
+    const adapter = countingAdapter(["dc_kept_locales"]);
+    const args = {
+      companionTableName: "dc_kept_locales",
+      mainTableName: "dc_kept",
+      localizedColumns: ["title"],
+    };
+    const before = columnReads.count;
+    expect(await resolveCompanionReadiness(adapter, args)).toBe("ready");
+    expect(await resolveCompanionReadiness(adapter, args)).toBe("ready");
+    expect(columnReads.count - before).toBe(1);
+  });
+
   it("forgets a verdict when the companion goes away", async () => {
+    companionColumns.set("dc_posts_locales", ["_parent", "_locale", "title"]);
     const adapter = countingAdapter(["dc_posts_locales"]);
     await resolveCompanionReadiness(adapter, {
       companionTableName: "dc_posts_locales",

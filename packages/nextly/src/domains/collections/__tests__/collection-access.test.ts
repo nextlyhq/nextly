@@ -114,6 +114,15 @@ vi.mock("../../i18n/runtime/companion-io", async importOriginal => ({
 vi.mock("../../i18n/runtime/companion-probes", async importOriginal => ({
   ...(await importOriginal<object>()),
   companionHasColumn: vi.fn(async () => true),
+  // The companion's columns, which readiness reads to refuse one missing a translated field's:
+  // every column these suites' companion declares is there.
+  companionColumnNames: vi.fn(async () => [
+    "_parent",
+    "_locale",
+    "_status",
+    "_updated_at",
+    "title",
+  ]),
 }));
 
 vi.mock("../../../collections/fields/guards", () => ({
