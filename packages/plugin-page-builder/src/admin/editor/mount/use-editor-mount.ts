@@ -430,14 +430,7 @@ export function useEditorMount(
    * The field's value as last loaded or saved, which locks keep against;
    * undefined for an entry never saved.
    */
-  savedValue?: unknown,
-  /**
-   * Said when an edit is asked of a page that has none of its own: on a
-   * header & footer set's screen, whose page is a placeholder, every edit of
-   * it is refused with these words, whichever surface asked. Absent, the
-   * page is edited as always.
-   */
-  pageless?: string
+  savedValue?: unknown
 ): EditorMount {
   // The core blocks and every block a plugin contributed, before anything
   // reads the registry. Inside the component that mounts the editor rather
@@ -508,7 +501,7 @@ export function useEditorMount(
       },
       kinds,
       judged,
-      { sentence: pageless, raise: notices.raise }
+      notices.raise
     );
   /*
    * Typing a block's text on the canvas. The hook owns the caret; which values
@@ -651,10 +644,8 @@ function useEditedState(
   args: Parameters<typeof useRestorableEditorState>[0],
   kinds: readonly DocumentKind[] | undefined,
   judged: RegionStateArgs,
-  pageless: {
-    readonly sentence: string | undefined;
-    readonly raise: (sentence: string) => void;
-  }
+  // How a refused edit is said: the builder's notice queue.
+  raise: (sentence: string) => void
 ): {
   page: EditorState;
   editing: EditingTargetState;
@@ -679,23 +670,15 @@ function useEditedState(
   const allowedEdits = useEditorAllowedEdits();
   const page = useReadOnlyGuard(
     useRightsGuard(
-      usePagelessGuard(
-        useRestorableEditorState(
-          { ...args, keeping: kept.keeping },
-          kinds,
-          // A recovery point's restore, judged as the guard judges an edit.
-          useRightsRefusal(
-            allowedEdits,
-            BLOCK_DEFINITIONS,
-            pageless.raise,
-            args.stored
-          )
-        ),
-        usePagelessRefusal(pageless.sentence, pageless.raise)
+      useRestorableEditorState(
+        { ...args, keeping: kept.keeping },
+        kinds,
+        // A recovery point's restore, judged as the guard judges an edit.
+        useRightsRefusal(allowedEdits, BLOCK_DEFINITIONS, raise, args.stored)
       ),
       allowedEdits,
       BLOCK_DEFINITIONS,
-      pageless.raise,
+      raise,
       args.stored
     ),
     readOnly
@@ -713,47 +696,9 @@ function useEditedState(
     page,
     allowedEdits,
     BLOCK_DEFINITIONS,
-    pageless.raise
+    raise
   );
   return { page, editing, editor, kept, readOnly, allowedEdits };
-}
-
-/** How an edit of a page that has none of its own is refused. */
-interface PagelessRefusal {
-  readonly sentence: string;
-  readonly raise: (sentence: string) => void;
-}
-
-/** The refusal for a pageless screen, one object while its parts are the same. */
-function usePagelessRefusal(
-  sentence: string | undefined,
-  raise: (sentence: string) => void
-): PagelessRefusal | undefined {
-  return useMemo(
-    () => (sentence === undefined ? undefined : { sentence, raise }),
-    [sentence, raise]
-  );
-}
-
-/**
- * The page's state, with every edit of it refused where the page is a
- * placeholder: its apply answers nothing, as a refused edit does, and says
- * why. Everything else (selection, history, the style steps) is the state's
- * own. A header or footer edited in place has a state of its own, which this
- * leaves alone.
- */
-export function usePagelessGuard(
-  page: EditorState,
-  pageless: PagelessRefusal | undefined
-): EditorState {
-  return useMemo(() => {
-    if (pageless === undefined) return page;
-    const refuse = (): null => {
-      pageless.raise(pageless.sentence);
-      return null;
-    };
-    return { ...page, apply: refuse, applyAll: refuse };
-  }, [page, pageless]);
 }
 
 /**

@@ -596,10 +596,7 @@ describe("where the breakpoints are edited", () => {
     settingsOpenedBy = "rail";
     siteSettingsRead = {
       mayManageSite: true,
-      mayChooseDefaultLayout: false,
-      defaultLayout: null,
       breakpoints: null,
-      layouts: [],
     };
     openEditor();
 
@@ -620,10 +617,7 @@ describe("the doors into Settings", () => {
     settingsOpen = true;
     siteSettingsRead = {
       mayManageSite: true,
-      mayChooseDefaultLayout: false,
-      defaultLayout: null,
       breakpoints: null,
-      layouts: [],
     };
     settingsOpenedBy = "rail";
     openEditor();
@@ -1006,10 +1000,7 @@ describe("a block's own custom CSS", () => {
   /** The Site tab's read, answering for a person who may or may not manage. */
   const siteRead = (mayManageSite: boolean) => ({
     mayManageSite,
-    mayChooseDefaultLayout: false,
-    defaultLayout: null,
     breakpoints: null,
-    layouts: [],
   });
 
   it("reaches the inspector for a person who may change the site", () => {
