@@ -188,12 +188,15 @@ async function selectWords(page: Page): Promise<Locator> {
   return text;
 }
 
-/** Open the text toolbar's colours for the selected words. */
-async function openColours(page: Page): Promise<Locator> {
+/** Open the text toolbar's colours for the selected words, or their highlights. */
+async function openColours(
+  page: Page,
+  name: "Text color" | "Highlight" = "Text color"
+): Promise<Locator> {
   const bar = page.getByRole("toolbar", { name: "Text formatting" });
-  await bar.getByRole("button", { name: "Text color" }).click();
+  await bar.getByRole("button", { name }).click();
   // In the toolbar, in its buttons' place.
-  const choices = bar.getByRole("group", { name: "Text color" });
+  const choices = bar.getByRole("group", { name });
   // The list itself, so what is not offered is missing from a drawn list.
   await expect(
     choices.getByRole("option", { name: CAMPAIGN.label })
@@ -254,15 +257,25 @@ test("two words in a Text take one of the site's colors, and follow it when the 
   await expect(choices).toBeHidden();
   // Drawn in the colour while the words are still being edited.
   await expect(wordsIn(text)).toHaveCSS("color", RED.drawn);
+
+  // Still selected after the first pick, so a second one is on the same words.
+  await expect.poll(() => editorSelectionText(text)).toBe(WORDS);
+  const highlights = await openColours(page, "Highlight");
+  await highlights.getByRole("option", { name: CAMPAIGN.label }).click();
+  await expect(highlights).toBeHidden();
+  await expect(wordsIn(text)).toHaveCSS("background-color", RED.drawn);
+  await expect(wordsIn(text)).toHaveCSS("color", RED.drawn);
   await publish(page, id);
   await expect(wordsIn(text)).toHaveCSS("color", RED.drawn);
   await expectPublished(page, address, RED.drawn);
+  await expect(wordsIn(page)).toHaveCSS("background-color", RED.drawn);
 
   await writeTokens(
     page.request,
     withCampaign(found?.tokens ?? null, GREEN.value)
   );
   await expectPublished(page, address, GREEN.drawn);
+  await expect(wordsIn(page)).toHaveCSS("background-color", GREEN.drawn);
 });
 
 test("a custom color is offered only while Settings allow it, and the words given one keep it", async ({
