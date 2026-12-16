@@ -49,6 +49,11 @@ export const EDITOR_WORDS = {
   // The page's own line among its fields in Details, and the way back to it.
   pageContent: "Page content and layout",
   editOnPage: "Edit on page",
+  // What the right panel shows on a page: the page's own settings or the
+  // selected block's; and the choice between them, by its name.
+  pageSettings: "Page settings",
+  block: "Block",
+  panelShows: "Panel shows",
 } as const;
 
 /**

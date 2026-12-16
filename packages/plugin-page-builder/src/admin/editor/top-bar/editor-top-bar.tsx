@@ -101,8 +101,7 @@ export interface EditorTopBar {
 /**
  * What the editor puts in the shell's top bar, by column: the document's
  * history and state at the start, the devices in the centre, and Preview and
- * the document's actions at the end. On a header & footer set's own screen,
- * the set's (`SetBarStart`, `SetBarEnd`).
+ * the document's actions at the end.
  *
  * Nothing in the bar shows the selected block, so a selection draws none of
  * it again. The bar reads the editor through its view without the selection
@@ -130,7 +129,6 @@ export function useEditorTopBar(
   // Offered exactly where the editor has a way to the form.
   const openAsForm = useLatestOptionalCallback(page.openAsForm);
 
-  const isSet = view.set !== undefined;
   const { title, field, location, canvas, pageData, visitor } = page;
   const { pageChecks, pageFacts } = page;
   const { userId, documentDirty, previewMode, readOnly } = view;
@@ -180,44 +178,34 @@ export function useEditorTopBar(
             The admin's own mark; on local and staging its strip above the
             window says it, and this is empty. */}
         <EnvironmentBarMark />
-        {isSet ? (
-          <SetBarStart
-            title={title}
-            history={edited}
-            inline={inline}
-            readOnly={readOnly}
-          />
-        ) : (
-          <PageBarStart
-            title={title ?? ""}
-            current={current}
-            userId={userId}
-            unsavedWork={documentDirty}
-            onAllPages={onAllPages}
-            location={location}
-            pageEditor={pageEditor}
-            field={field}
-            canvas={canvas}
-            // Kept by the panels as one function.
-            requestPanel={requestPanel}
-            history={edited}
-            inline={inline}
-            pageData={pageData}
-            // A page's own fields are its second view; a component's or a
-            // design's stay in their Settings. Read from the page, not from
-            // what is edited, so a header edited in place keeps the switch.
-            views={pageEditor.document.kind === "page"}
-            // Details waits while a header or footer is edited in place:
-            // its Save, Publish and Done are the canvas's.
-            detailsHeld={regionBar !== undefined}
-            readOnly={readOnly}
-          />
-        )}
+        <PageBarStart
+          title={title ?? ""}
+          current={current}
+          userId={userId}
+          unsavedWork={documentDirty}
+          onAllPages={onAllPages}
+          location={location}
+          pageEditor={pageEditor}
+          field={field}
+          canvas={canvas}
+          // Kept by the panels as one function.
+          requestPanel={requestPanel}
+          history={edited}
+          inline={inline}
+          pageData={pageData}
+          // A page's own fields are its second view; a component's or a
+          // design's stay in their Settings. Read from the page, not from
+          // what is edited, so a header edited in place keeps the switch.
+          views={pageEditor.document.kind === "page"}
+          // Details waits while a header or footer is edited in place:
+          // its Save, Publish and Done are the canvas's.
+          detailsHeld={regionBar !== undefined}
+          readOnly={readOnly}
+        />
       </>
     ),
     [
       readOnly,
-      isSet,
       title,
       edited,
       inline,
@@ -257,36 +245,32 @@ export function useEditorTopBar(
     ]
   );
   const topBarEnd = React.useMemo(
-    () =>
-      isSet ? (
-        <SetBarEnd regionBar={regionBar} openAsForm={openAsForm} />
-      ) : (
-        <PageBarEnd
-          // The page's own ⋯, on a page: read from the page, not from what is
-          // edited, so a header edited in place keeps it.
-          page={
-            pageEditor.document.kind === "page"
-              ? { title: title ?? "" }
-              : undefined
-          }
-          onSearch={onSearch}
-          visitor={visitor}
-          editor={edited}
-          canvas={canvas}
-          checks={pageChecks}
-          facts={pageFacts}
-          onOpenSettingsTab={openSettingsTab}
-          regions={canvasRegions}
-          drawnWith={drawnWith}
-          regionBar={regionBar}
-          regionPreview={regionPreview}
-          openAsForm={openAsForm}
-          readOnly={readOnly}
-        />
-      ),
+    () => (
+      <PageBarEnd
+        // The page's own ⋯, on a page: read from the page, not from what is
+        // edited, so a header edited in place keeps it.
+        page={
+          pageEditor.document.kind === "page"
+            ? { title: title ?? "" }
+            : undefined
+        }
+        onSearch={onSearch}
+        visitor={visitor}
+        editor={edited}
+        canvas={canvas}
+        checks={pageChecks}
+        facts={pageFacts}
+        onOpenSettingsTab={openSettingsTab}
+        regions={canvasRegions}
+        drawnWith={drawnWith}
+        regionBar={regionBar}
+        regionPreview={regionPreview}
+        openAsForm={openAsForm}
+        readOnly={readOnly}
+      />
+    ),
     [
       readOnly,
-      isSet,
       pageEditor,
       title,
       regionBar,
@@ -582,64 +566,6 @@ const PageBarEnd = React.memo(function PageBarEnd({
       {/* After them, as the entry page's own ⋯ follows its Publish: on a
           page, the entry form's own rows; elsewhere the form and the pin. */}
       <EditorMoreMenu onOpenAsForm={openAsForm} page={page} />
-    </>
-  );
-});
-
-/**
- * The start of a header & footer set's own bar: the set's name and state
- * with its history. Nothing of a page's: no page switcher, checks, data
- * meter or preview, since the set has no page of its own.
- */
-const SetBarStart = React.memo(function SetBarStart({
-  title,
-  history,
-  inline,
-  readOnly,
-}: {
-  title: string | undefined;
-  history: HistoryProps["editor"];
-  inline: HistoryProps["inline"];
-  /** Why the set may only be looked at, where it may. */
-  readOnly: EditorReadOnly | undefined;
-}): React.JSX.Element {
-  const shown =
-    title === undefined || title === "" ? "Untitled header & footer" : title;
-  return (
-    <>
-      <span
-        title={shown}
-        className="nx-pb-top-bar__name"
-        data-testid="builder-set-title"
-      >
-        {shown}
-      </span>
-      <span className="nx-pb-top-bar__kind">Header & footer</span>
-      <DocumentStatusPill stepsAside />
-      {readOnly === undefined ? (
-        <HistoryButtons editor={history} inline={inline} />
-      ) : (
-        <ViewOnlyMark because={readOnly} />
-      )}
-    </>
-  );
-});
-
-/**
- * The end of a set's own bar: Save and Publish, which store the set (or,
- * while its header or footer is edited in place, that), and ⋯.
- */
-const SetBarEnd = React.memo(function SetBarEnd({
-  regionBar,
-  openAsForm,
-}: {
-  regionBar: EditorView["regionEditing"]["topBar"];
-  openAsForm: (() => void) | undefined;
-}): React.JSX.Element {
-  return (
-    <>
-      <SaveAndPublish regionBar={regionBar} />
-      <EditorMoreMenu onOpenAsForm={openAsForm} />
     </>
   );
 });

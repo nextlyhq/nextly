@@ -920,12 +920,6 @@ export interface SitePartsRequest {
 /** Where Settings' Site tab reads what it shows and what this caller may change. */
 export const SITE_SETTINGS_ROUTE_PATH = "/site/settings";
 
-/** The site's default Layout, as the Site tab names it. */
-export interface SiteLayoutOption {
-  readonly id: string;
-  readonly title: string;
-}
-
 /**
  * What Settings' Site tab shows, and what this caller may change there, each
  * permission answer derived from the grants its write is judged by.
@@ -936,14 +930,6 @@ export interface SiteLayoutOption {
 export interface SiteSettingsRead {
   /** Whether this caller may change the site's settings: the tab is offered. */
   readonly mayManageSite: boolean;
-  /**
-   * Whether this caller may choose the site's default Layout, which also
-   * needs the rights to update and publish Layouts: the Header & footer list
-   * then offers "Make site default".
-   */
-  readonly mayChooseDefaultLayout: boolean;
-  /** The site's default Layout, by id, or `null` when it has none. */
-  readonly defaultLayout: string | null;
   /**
    * The site's breakpoints, as the canvas resolves them (the stored set over
    * the configured one). Read here, under the same permission as their one
@@ -958,12 +944,6 @@ export interface SiteSettingsRead {
    * @experimental
    */
   readonly breakpointsFromCode?: SiteSettingFromCode<BreakpointSet>;
-  /**
-   * The current default, when it is published, so the Site tab can name it;
-   * empty otherwise. Another set is made the default from the Header &
-   * footer list.
-   */
-  readonly layouts: readonly SiteLayoutOption[];
   /**
    * The breakpoint removals still holding what they removed: the open one
    * first, then the newest done ones that left documents keeping their

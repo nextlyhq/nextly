@@ -3,7 +3,9 @@
  *
  * A field with `admin.component` (a registered component path) renders that
  * component instead of the built-in type dispatch, contained by the plugin
- * error boundary.
+ * error boundary. An override the admin's map doesn't register (a component
+ * a site's stored field still names after its plugin dropped it) draws the
+ * built-in field for the type, and still warns the developer.
  */
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -57,5 +59,48 @@ describe("FieldRenderer per-field component override (C9-C/D24)", () => {
       </Form>
     );
     expect(screen.getByText(/failed to load/i)).toBeInTheDocument();
+  });
+});
+
+describe("an override the admin's map doesn't register", () => {
+  it("draws the built-in field for the type, not nothing", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    render(
+      <Form>
+        <FieldRenderer field={field({ component: "@acme/p/admin#Gone" })} />
+      </Form>
+    );
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+  });
+
+  it("still warns the developer, naming the path", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    render(
+      <Form>
+        <FieldRenderer field={field({ component: "@acme/p/admin#Gone" })} />
+      </Form>
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('"@acme/p/admin#Gone"')
+    );
+  });
+
+  it("draws no raw JSON editor in place of a JSON field's own control", () => {
+    // A JSON field's stored value may be a whole document its own control
+    // keeps whole; a raw editor would let it be hand-edited past that control.
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { container } = render(
+      <Form>
+        <FieldRenderer
+          field={{
+            name: "doc",
+            type: "json",
+            admin: { component: "@acme/p/admin#Gone" },
+          }}
+        />
+      </Form>
+    );
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(container.querySelector(".cm-editor, textarea")).toBeNull();
   });
 });

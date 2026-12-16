@@ -170,7 +170,6 @@ describe("every builder and editor popup holds where it opened", () => {
         "builder/src/panels/design/variable-row.tsx",
         "builder/src/panels/add/insert-picker-body.tsx",
         "plugin-page-builder/src/admin/header-footer-menu.tsx",
-        "plugin-page-builder/src/admin/editor/header-footer/use-a-component.tsx",
       ])
     );
   });
