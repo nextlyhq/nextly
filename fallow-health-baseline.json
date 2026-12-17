@@ -2517,6 +2517,35 @@
         "count": 1
       }
     },
+    "packages/nextly/src/domains/i18n/companion-join/component-languages.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/i18n/companion-join/populate.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/i18n/companion-join/status-filter.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/i18n/companion-join/translation-status.ts": {
+      "crap_high": {
+        "count": 1
+      }
+    },
     "packages/nextly/src/domains/i18n/config/validate.ts": {
       "complexity_moderate": {
         "count": 1

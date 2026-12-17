@@ -343,18 +343,29 @@
     "digests": ["3aeb04f7ce6d720e"]
   },
   "packages/nextly/src/domains/i18n/companion-join.ts": {
-    "count": 10,
+    "count": 1,
+    "digests": ["d4f9d337768fb5fd"]
+  },
+  "packages/nextly/src/domains/i18n/companion-join/populate.ts": {
+    "count": 2,
+    "digests": ["88293b7c069e8708", "c1601a9cf27e02b6"]
+  },
+  "packages/nextly/src/domains/i18n/companion-join/sort-and-search.ts": {
+    "count": 1,
+    "digests": ["6d5c98fd3fc0f4f0"]
+  },
+  "packages/nextly/src/domains/i18n/companion-join/status-filter.ts": {
+    "count": 1,
+    "digests": ["ccac34e6d47b2674"]
+  },
+  "packages/nextly/src/domains/i18n/companion-join/translation-status.ts": {
+    "count": 5,
     "digests": [
       "0d4b21019308f77a",
       "4350e6b19094d805",
-      "6d5c98fd3fc0f4f0",
       "805793fb95b222ad",
       "8070b982b5e044ec",
-      "86574fc7cdfc7c6b",
-      "88293b7c069e8708",
-      "c1601a9cf27e02b6",
-      "ccac34e6d47b2674",
-      "d4f9d337768fb5fd"
+      "86574fc7cdfc7c6b"
     ]
   },
   "packages/nextly/src/domains/i18n/migration/__tests__/companion-lifecycle.integration.test.ts": {
