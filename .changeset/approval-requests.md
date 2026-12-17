@@ -37,4 +37,6 @@ A run that needs the approval page is now held as an approval request on the sit
 - **The caller still has to stand**: a pass revoked, a sign-in signed out or a person deactivated since the request was made fails it before anything runs. A pass that only reached its natural four-hour end still runs.
 - **Your own requests** can be listed, read and withdrawn through the command door: `GET /api/command/approvals`, `GET /api/command/approvals/<id>` and `POST /api/command/approvals/<id>/withdraw`, for the sign-in that asked and the agent passes made from it.
 
+**For plugin authors (compatibility):** an operation plan's summary unit now has two forms, `{ one, other }` (for example `{ one: "post", other: "posts" }`), so a request can say "Delete 1 post" and "Delete 4 posts". A plugin operation whose `plan` returns `summary.unit` as a single string, such as `"posts"`, is now refused as a malformed plan, also from an already-built plugin. To migrate, return `unit: { one: "post", other: "posts" }`; a collection's `labels.singular` and `labels.plural` are the usual source. The plugin operation definition is `@experimental`.
+
 The approval page itself, where a person approves or refuses, comes in a later release; until then a held request waits until it expires or is withdrawn. Run `nextly migrate` to add the new `nextly_approval_requests` table.

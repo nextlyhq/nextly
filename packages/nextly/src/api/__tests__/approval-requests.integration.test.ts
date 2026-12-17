@@ -112,6 +112,7 @@ import {
 import { APPROVAL_REQUESTS_TABLE } from "../../schemas/approval-requests/table-name";
 import { CLI_CREDENTIALS_TABLE } from "../../schemas/cli-credentials/table-name";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
+import { resumeRun } from "../../operations/long/resume";
 import { consoleLogger } from "../../shared/types";
 import { approvedRunDepsOn } from "../approvals/live";
 import { createCommandDoor } from "../command-door/route";
@@ -1264,6 +1265,43 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(await runApproved(deps, id)).toMatchObject({ state: "ran" });
       expect(star.run).toHaveBeenCalledTimes(1);
       expect(await stateOf(postId)).toBe("starred");
+    });
+
+    it("refuses to resume a long plan's run while its request waits, so the run goes on only once approved", async () => {
+      await signIn("ada", "ada-early-resume");
+      const posts = await Promise.all(
+        Array.from({ length: INLINE_PLAN_ITEMS + 1 }, (_, n) =>
+          post(`Early resume ${n}`)
+        )
+      );
+      const request = await requests.hold({
+        caller: {
+          kind: "cli-sign-in",
+          credentialId: ids["ada-early-resume"],
+          familyId: ids["ada-early-resume"],
+          personId: "ada",
+          agentName: null,
+          machine: null,
+        },
+        door: "site",
+        environment: "production",
+        items: await Promise.all(posts.map(postId => itemFor(postId))),
+      });
+      const runId = request.runId as string;
+
+      // The jobs commands' resume, as a person who steers every run asks it.
+      await expect(resumeRun(dataRuns, runId, "site")).rejects.toMatchObject({
+        code: "CONFLICT",
+      });
+      expect((await dataRuns.get(runId))?.state).toBe("waiting_for_approval");
+
+      await approve(request.id);
+      await expect(resumeRun(dataRuns, runId, "site")).rejects.toMatchObject({
+        code: "CONFLICT",
+      });
+      expect((await runApproved(deps, request.id))?.state).toBe("running");
+      expect((await dataRuns.get(runId))?.state).toBe("queued");
+      expect(star.run).not.toHaveBeenCalled();
     });
   });
 }
