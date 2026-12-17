@@ -49,11 +49,14 @@ const heading = (id: string, text: string) => ({
   props: { text, level: "h2" },
 });
 
-/** The text inside the drawn header, or footer; empty when none is drawn. */
+/** The text inside the drawn header, or footer; empty when none is drawn.
+ * The region carries the site's and the part's own style sheets, and the
+ * words drawn; the sheets say how it draws, so they are not its text. */
 const regionText = (html: string, part: "header" | "footer") =>
   new RegExp(`<${part} data-nextly-region="${part}">(.*?)</${part}>`, "s")
     .exec(html)?.[1]
-    ?.replace(/<[^>]+>/g, "")
+    ?.replace(/<style[\s\S]*?<\/style>/g, "")
+    .replace(/<[^>]+>/g, "")
     .trim() ?? "";
 
 describe.each(getConfiguredTestDialects())(
