@@ -147,7 +147,8 @@ for (const entry of DIALECTS) {
 
       async function migrateCreate(
         kind: "collection" | "fieldGroup",
-        entity: MinimalConfigEntity
+        entity: MinimalConfigEntity,
+        opts: { autoAcceptRenames?: boolean } = {}
       ): Promise<void> {
         created += 1;
         await generateMigration({
@@ -159,6 +160,7 @@ for (const entry of DIALECTS) {
           singles: [],
           components: kind === "fieldGroup" ? [entity] : [],
           nonInteractive: true,
+          autoAcceptRenames: opts.autoAcceptRenames,
           now: new Date(Date.UTC(2026, 11, 16, 10, created)),
         });
       }
@@ -177,6 +179,12 @@ for (const entry of DIALECTS) {
         return introspectLiveSnapshot(adapter.getDrizzle(), dialect, tables);
       }
 
+      /** A filler value for a required column with no default: `0` for a number, its name for text. */
+      const filler = (column: ColumnSpec): string =>
+        /int|num|dec|real|float|double|bool/i.test(column.type)
+          ? "0"
+          : `'${column.name}'`;
+
       /** A row of `table` with `values`, every other required column given a value of its type. */
       async function insert(
         table: string,
@@ -185,13 +193,10 @@ for (const entry of DIALECTS) {
         const [spec] = (await live([table])).tables;
         const row: Record<string, string> = { ...values };
         for (const column of spec?.columns ?? []) {
-          if (column.name in row || column.nullable !== false) continue;
+          if (column.name in row) continue;
+          if (column.nullable !== false) continue;
           if ((column as { default?: unknown }).default != null) continue;
-          row[column.name] = /int|num|dec|real|float|double|bool/i.test(
-            column.type
-          )
-            ? "0"
-            : `'${column.name}'`;
+          row[column.name] = filler(column);
         }
         const names = Object.keys(row);
         await adapter.executeQuery(

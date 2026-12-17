@@ -201,7 +201,7 @@ export async function resolveCompanionReadiness(
  * empty, so both are refused, saying how to add the columns. The values are where the earlier
  * release left them until then, and the migration moves them.
  */
-export function companionColumnsMissingMessage(): string {
+function companionColumnsMissingMessage(): string {
   const remedy =
     process.env.NODE_ENV === "production"
       ? "Run `nextly migrate` to add them."
