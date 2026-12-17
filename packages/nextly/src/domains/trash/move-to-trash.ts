@@ -26,6 +26,7 @@ import {
   sensitiveFieldPaths,
   type SensitiveFieldSource,
 } from "../webhooks/sensitive-fields";
+import { removeDeletedDocumentReviewStates } from "../workflows/review-state-cleanup";
 
 import { captureDeletedWith } from "./capture-deleted-with";
 import { captureEntry, type CapturedField } from "./capture-entry";
@@ -204,6 +205,16 @@ export async function moveEntryToTrash(
       dialect: db.getCapabilities().dialect,
     }
   );
+  // Each entry deleted with it goes out of its workflow as the entry does:
+  // its review state, kept in the record, is removed on the delete's
+  // transaction, so no stage counts an entry that is gone.
+  for (const member of deletedWith) {
+    await removeDeletedDocumentReviewStates(tx, {
+      scopeKind: "collection",
+      scopeSlug: member.collection,
+      entryId: member.entryId,
+    });
+  }
   // Every other entry whose reference to the entry, or to one deleted with
   // it, the delete clears or removes: its cached reads drop with the
   // delete's, once it commits. Read through the delete's own transaction.

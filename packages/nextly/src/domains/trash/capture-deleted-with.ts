@@ -26,6 +26,7 @@ import {
   readRevalidateConfig,
 } from "../../revalidation/intent-builders";
 import type { RevalidationIntent } from "../../revalidation/types";
+import { REVIEW_STATES_TABLE } from "../../schemas/review-states";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import type { DeletedWithMember } from "../../schemas/trash";
 import { cascadingKeys } from "../collections/services/entry-still-referenced";
@@ -141,10 +142,11 @@ async function rowsPointingAt(
 
 /**
  * The member `entryId` of `child`'s table, kept whole as the trashed entry is:
- * only the rows the database removes with it (its own row, its rows per
- * language, its links). Its field-group rows and its records in core tables
- * (media usage, pins, version marks) have no key, stay where they are, and
- * are not put back; whether it held unpublished edits is noted instead.
+ * only the rows the delete removes with it (its own row, its rows per
+ * language, its links, and its review state, which the delete removes in
+ * code). Its field-group rows and its other records in core tables (media
+ * usage, pins, version marks) have no key, stay where they are, and are not
+ * put back; whether it held unpublished edits is noted instead.
  * Undefined where its row cannot be read.
  */
 async function captureMember(
@@ -161,9 +163,14 @@ async function captureMember(
     fields: child.fields,
   });
   if (captured === undefined) return undefined;
+  // What the delete removes with it: its own rows, its rows per language,
+  // and its review state where a workflow keeps one (which the delete removes
+  // in code, since nothing deletes it through a key, and which a stage's
+  // counts would otherwise go on counting).
   const removed = new Set([
     child.tableName,
     `${child.tableName}${STORAGE_FORMAT.companionSuffix}`,
+    REVIEW_STATES_TABLE,
   ]);
   return {
     collection: child.slug,

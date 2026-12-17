@@ -42,6 +42,7 @@ import { container } from "../../../di/container";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { CacheRevalidator } from "../../../revalidation/types";
+import { REVIEW_STATES_TABLE } from "../../../schemas/review-states";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
 import type { ServiceContainer } from "../../../services";
 import type { Logger } from "../../../shared/types";
@@ -52,6 +53,10 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { DynamicCollectionRegistryService } from "../../dynamic-collections/services/dynamic-collection-registry-service";
+import {
+  createReviewState,
+  type ReviewStatesDb,
+} from "../../workflows/review-state-repository";
 import { captureDeletedWith } from "../capture-deleted-with";
 
 perLanguageStorageSuite();
@@ -69,6 +74,8 @@ const HOSTS = "trashgrp_hosts";
 const GUIDES = "trashgrp_guides";
 const PLACES = "trashgrp_places";
 const HOME_LINK = "trashgrp_home_link";
+const DESKS = "trashgrp_desks";
+const DRAFTS = "trashgrp_drafts";
 
 const SILENT = {
   debug: () => {},
@@ -626,6 +633,45 @@ describe.each(getConfiguredTestDialects())(
         | Record<string, unknown>
         | undefined;
       expect(idOf(link?.home)).toBe(place);
+    });
+
+    it("takes an entry it deletes out of its workflow, and puts its review state back with it", async () => {
+      const t = await boot(dialect);
+      await builderCollection(DESKS, [{ name: "name", type: "text" }]);
+      await builderCollection(
+        DRAFTS,
+        [{ name: "summary", type: "text" }, pointsAt("desk", DESKS, "cascade")],
+        { status: true, versions: true, workflow: "review" }
+      );
+      const desk = await make(t, DESKS, { name: "Front" });
+      const draft = await make(t, DRAFTS, { summary: "Hello", desk });
+      const states = async () =>
+        (
+          await t.adapter.select(REVIEW_STATES_TABLE, {
+            where: { and: [{ column: "entryId", op: "=", value: draft }] },
+          })
+        ).length;
+      if ((await states()) === 0) {
+        await createReviewState(
+          t.adapter as unknown as ReviewStatesDb,
+          {
+            scopeKind: "collection",
+            scopeSlug: DRAFTS,
+            entryId: draft,
+            part: null,
+          },
+          { stage: "inReview", enteredAt: new Date(), definitionHash: "h" },
+          "review"
+        );
+      }
+      expect(await states()).toBe(1);
+
+      await t.nextly.delete({ collection: DESKS, id: desk });
+      // No stage counts a draft that is gone.
+      expect(await states()).toBe(0);
+
+      await t.nextly.trash.restore({ id: desk });
+      expect(await states()).toBe(1);
     });
 
     it("restores an entry of a collection renamed since the delete", async () => {
