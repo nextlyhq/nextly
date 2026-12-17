@@ -26,14 +26,18 @@ import {
   readRevalidateConfig,
 } from "../../revalidation/intent-builders";
 import type { RevalidationIntent } from "../../revalidation/types";
+import { DASHBOARD_PINS_TABLE } from "../../schemas/dashboard-pins/table-name";
+import { MEDIA_USAGE_TABLE } from "../../schemas/media-usage/table-name";
 import { REVIEW_STATES_TABLE } from "../../schemas/review-states";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import type { DeletedWithMember } from "../../schemas/trash";
+import { VERSION_VIEWS_TABLE } from "../../schemas/version-views";
 import { cascadingKeys } from "../collections/services/entry-still-referenced";
 import { mergeIntents } from "../data/held-effects/held-writes";
 import { COMPANION_LOCALE_COLUMN } from "../i18n/companion-columns";
 import { querySqlRows } from "../schema/pipeline/classifier/count-helpers";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
+import { VERSION_PINS_TABLE } from "../versions/version-pins";
 
 import { captureEntry, type CaptureEntryInput } from "./capture-entry";
 import { storedFields } from "./capture-incoming";
@@ -163,13 +167,17 @@ async function captureMember(
     fields: child.fields,
   });
   if (captured === undefined) return undefined;
-  // What the delete removes with it: its own rows, its rows per language,
-  // and its review state where a workflow keeps one (which the delete removes
-  // in code, since nothing deletes it through a key, and which a stage's
-  // counts would otherwise go on counting).
+  // What the delete removes with it: its own rows and its rows per language,
+  // through their keys, and what it sweeps in code as it sweeps the entry
+  // (`sweepTaken`): its version pins and markers, readers' dashboard pins of
+  // it, its record of the media it used, and its review state.
   const removed = new Set([
     child.tableName,
     `${child.tableName}${STORAGE_FORMAT.companionSuffix}`,
+    VERSION_PINS_TABLE,
+    VERSION_VIEWS_TABLE,
+    DASHBOARD_PINS_TABLE,
+    MEDIA_USAGE_TABLE,
     REVIEW_STATES_TABLE,
   ]);
   return {

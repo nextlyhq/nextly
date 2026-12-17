@@ -437,7 +437,7 @@ import {
 } from "../../singles/services/live-shared-single";
 import {
   moveEntryToTrash,
-  removeTakenReviewStates,
+  sweepTaken,
   noteTrashedEntryDeletion,
   withdrawTrashCopy,
 } from "../../trash/move-to-trash";
@@ -24883,7 +24883,8 @@ export class CollectionMutationService extends BaseService {
             scopeSlug: params.collectionName,
             entryId: params.entryId,
           });
-          await removeTakenReviewStates(tx, takenAlongEntries);
+          // And each entry a relation deleted with it, swept the same way.
+          await sweepTaken(tx, takenAlongEntries, tables);
           // And the record of where its translated values came from, in every
           // language and part.
           await this.forgetTranslationRecords(
@@ -29966,21 +29967,22 @@ export class CollectionMutationService extends BaseService {
       // through it: on its own connection, never the pool, which on a pool of
       // one waits for the connection this transaction holds. A catalogue read,
       // it cannot fail the way a statement against a missing table would.
+      const documentTables = {
+        dashboardPinsPresent: await dashboardPinsPresent(
+          this.adapter,
+          undefined,
+          transactionTableProbe(this.adapter, tx)
+        ),
+        mediaUsagePresent: await mediaUsageTablePresent(
+          this.adapter,
+          undefined,
+          transactionTableProbe(this.adapter, tx)
+        ),
+      };
       await sweepDeletedDocument(
         tx,
         { scopeKind: "collection", scopeSlug: params.collectionName, entryId },
-        {
-          dashboardPinsPresent: await dashboardPinsPresent(
-            this.adapter,
-            undefined,
-            transactionTableProbe(this.adapter, tx)
-          ),
-          mediaUsagePresent: await mediaUsageTablePresent(
-            this.adapter,
-            undefined,
-            transactionTableProbe(this.adapter, tx)
-          ),
-        }
+        documentTables
       );
       // Its review state goes too; see the single-delete path.
       await removeDeletedDocumentReviewStates(tx, {
@@ -29988,7 +29990,7 @@ export class CollectionMutationService extends BaseService {
         scopeSlug: params.collectionName,
         entryId,
       });
-      await removeTakenReviewStates(tx, takenAlongEntries);
+      await sweepTaken(tx, takenAlongEntries, documentTables);
       // Where its translated values came from; see the single-delete path.
       await this.forgetTranslationRecords(tx, params.collectionName, entryId);
 

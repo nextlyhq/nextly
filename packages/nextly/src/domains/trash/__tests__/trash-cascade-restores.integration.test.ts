@@ -43,6 +43,7 @@ import { container } from "../../../di/container";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { CacheRevalidator } from "../../../revalidation/types";
+import { MEDIA_USAGE_TABLE } from "../../../schemas/media-usage/table-name";
 import { REVIEW_STATES_TABLE } from "../../../schemas/review-states";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
 import type { ServiceContainer } from "../../../services";
@@ -776,6 +777,48 @@ describe.each(getConfiguredTestDialects())(
         expect(await states()).toBe(1);
       }
     );
+
+    it("sweeps the record of the media an entry it takes used, and puts it back with it", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      const mediaId = randomUUID();
+      await t.adapter.insert("media", {
+        id: mediaId,
+        filename: "cover.png",
+        originalFilename: "cover.png",
+        mimeType: "image/png",
+        size: 1,
+        url: "/uploads/cover.png",
+        uploadedAt: new Date(),
+        updatedAt: new Date(),
+      });
+      // The book's record of the media it uses, as its save would keep it.
+      await t.adapter.insert(MEDIA_USAGE_TABLE, {
+        id: randomUUID(),
+        mediaId,
+        subjectKind: "collection",
+        subjectSlug: BOOKS,
+        documentId: book,
+        fieldPath: "cover",
+        // An untranslated field's use, as the record keeps it.
+        locale: "",
+        address: null,
+      });
+      const uses = async () =>
+        (
+          await t.adapter.select(MEDIA_USAGE_TABLE, {
+            where: { and: [{ column: "documentId", op: "=", value: book }] },
+          })
+        ).length;
+      expect(await uses()).toBe(1);
+
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      // The media no longer counts as used by a book that is gone.
+      expect(await uses()).toBe(0);
+
+      await t.nextly.trash.restore({ id: author });
+      expect(await uses()).toBe(1);
+    });
 
     it("restores an entry of a collection renamed since the delete", async () => {
       const t = await boot(dialect);

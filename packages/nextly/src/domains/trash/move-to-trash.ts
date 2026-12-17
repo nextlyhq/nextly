@@ -21,6 +21,10 @@ import { TRASH_TABLE, type KeptRow } from "../../schemas/trash";
 import { mergeIntents } from "../data/held-effects/held-writes";
 import type { FieldGroupRegistryService } from "../field-groups/services/field-group-registry-service";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
+import {
+  sweepDeletedDocument,
+  type DashboardTables,
+} from "../versions/entity-teardown";
 import { sanitizedChange } from "../webhooks/envelope";
 import {
   sensitiveFieldPaths,
@@ -94,30 +98,34 @@ export type MoveEntryToTrashResult =
        */
       deletedWithRevalidation?: RevalidationIntent;
       /**
-       * The entries the delete takes with it, for the delete to take out of
-       * their workflow (`removeTakenReviewStates`) once its own row is gone.
+       * The entries the delete takes with it, for the delete to sweep as it
+       * sweeps the entry (`sweepTaken`) once its own row is gone.
        */
       taken: { collection: string; entryId: string }[];
     }
   | { trashed: false };
 
 /**
- * Takes each entry a delete took with it out of its workflow, as the delete
- * takes the entry: its review state, kept in the record, is removed on the
- * delete's transaction, so no stage counts an entry that is gone. Called once
- * the delete's own row is gone, beside the entry's own cleanup, so a delete
- * refused after the copy leaves every review state as it was.
+ * Sweeps each entry a delete took with it as the delete sweeps the entry: its
+ * version pins and markers, readers' dashboard pins of it, its record of the
+ * media it used (`sweepDeletedDocument`), and its review state, so no list,
+ * count or stage shows an entry that is gone. Each is kept in the record and
+ * put back by a restore. Called once the delete's own row is gone, beside the
+ * entry's own sweep, so a delete refused after the copy leaves them all.
  */
-export async function removeTakenReviewStates(
+export async function sweepTaken(
   tx: TransactionContext,
-  taken: readonly { collection: string; entryId: string }[]
+  taken: readonly { collection: string; entryId: string }[],
+  tables: DashboardTables
 ): Promise<void> {
   for (const each of taken) {
-    await removeDeletedDocumentReviewStates(tx, {
-      scopeKind: "collection",
+    const ref = {
+      scopeKind: "collection" as const,
       scopeSlug: each.collection,
       entryId: each.entryId,
-    });
+    };
+    await sweepDeletedDocument(tx, ref, tables);
+    await removeDeletedDocumentReviewStates(tx, ref);
   }
 }
 
