@@ -13,11 +13,12 @@
  * reads (`selectNodes` under the page's bounds, gated and hidden nodes
  * included, as the class reader selects them), and in the document's own
  * `settings.styles`, which the compiler emits as well. Each style value is
- * walked by `style-token-refs`, the walk an export carries variables by. A
- * variable named only inside a shared style is the shared style's use, read
- * from the site style rather than from any document; one named by a block
- * type's own default styles (`baseStyles`) is that block type's, read from
- * the block registry.
+ * walked by `style-token-refs`, the walk an export carries variables by. With
+ * them, the site's colours the words of those nodes take, and the words a
+ * component's variants set. A variable named only inside a shared style is the
+ * shared style's use, read from the site style rather than from any document;
+ * one named by a block type's own default styles (`baseStyles`) is that block
+ * type's, read from the block registry.
  *
  * ## A variable named in CSS text
  *

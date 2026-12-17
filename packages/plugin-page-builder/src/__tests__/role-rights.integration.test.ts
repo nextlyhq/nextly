@@ -250,6 +250,39 @@ describe.each(getConfiguredTestDialects())(
       );
     });
 
+    it("refuses a color of their own on words without Use custom values, and saves the site's", async () => {
+      const t = await boot();
+      const colored = (style: string) =>
+        page({
+          ...text("t1"),
+          props: {
+            text: {
+              root: {
+                type: "root",
+                children: [
+                  {
+                    type: "paragraph",
+                    children: [{ type: "text", text: "Words", style }],
+                  },
+                ],
+              },
+            },
+          },
+        });
+      await refusedWithout(
+        t,
+        "customValues",
+        colored(""),
+        colored("color: #ff0000;")
+      );
+      const writer = await holding(t, ...EDIT_PAGES, roleRightSlug("content"));
+      const id = await made(t, colored(""));
+      expect(
+        await save(t, id, writer, colored("color: site-color(color.primary);"))
+      ).toBe("saved");
+      expect(await stored(t, id)).toContain("site-color(color.primary)");
+    });
+
     it("refuses an HTML id without Edit code", async () => {
       await refusedWithout(
         await boot(),

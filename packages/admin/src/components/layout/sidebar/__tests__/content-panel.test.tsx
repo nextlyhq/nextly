@@ -98,6 +98,7 @@ function preferences(change: Partial<MyPreferences> = {}): MyPreferences {
     contentFolds: [],
     contentLastList: null,
     editorPanel: "open",
+    mediaView: "grid",
     ...change,
   };
 }
@@ -606,8 +607,9 @@ describe("ContentPanel", () => {
       "Orders",
     ]);
     // A plugin's group starts folded, so opening it is what differs from its
-    // default, and that is what is sent.
-    expect(api.patch).toHaveBeenCalledTimes(1);
+    // default, and that is what is sent. Waited for: the change is sent once
+    // what sends changes has loaded, which it does with the first change.
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
     expect(api.patch).toHaveBeenCalledWith(MY_PREFERENCES_PATH, {
       contentFolds: { "plugin:@acme/shop:open": true },
     });

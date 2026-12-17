@@ -32,7 +32,62 @@ const lookups = {
     new Set(id === "c-src" ? ["photo"] : []),
 };
 
+/** A passage of one run of words in `style`. */
+const words = (style: string) => ({
+  root: {
+    type: "root",
+    children: [
+      { type: "paragraph", children: [{ type: "text", text: "word", style }] },
+    ],
+  },
+});
+
 describe("rewriteDocument", () => {
+  it("maps the site's colours on words in a block, a placement, a binding's fallback and a variant", () => {
+    const from = "color: site-color(color.src);";
+    const to = "color: site-color(color.dst);";
+    const document = (style: string): ComponentDocument => ({
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "text",
+          type: "core/rich-text",
+          version: 1,
+          props: { content: words(style), label: from },
+        },
+        {
+          id: "bound",
+          type: "core/rich-text",
+          version: 1,
+          props: {},
+          bindings: {
+            content: {
+              source: "entry",
+              path: "body",
+              fallback: words(style),
+            },
+          },
+        } as ComponentDocument["nodes"][number],
+        {
+          id: "copy",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: {
+            componentId: style === from ? "c-src" : "c-dst",
+            overrides: { body: words(style) },
+          },
+        },
+      ],
+      exposed: [],
+      variants: { loud: { label: "Loud", overrides: { body: words(style) } } },
+    });
+    // The label is a plain string: words an author typed, so it stays.
+    expect(rewriteDocument(document(from), maps, lookups)).toEqual(
+      document(to)
+    );
+  });
+
   it("maps the variable a container names as its own content width", () => {
     const document: BlockDocument = {
       formatVersion: 1,

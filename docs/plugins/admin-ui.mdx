@@ -1504,11 +1504,16 @@ one: the site's `admin.dashboard.defaultLayout`, or core's own when the site giv
 Everyone gets the same default, less the cards they may not see: a widget whose permission or
 `access` refuses them, or whose `shows` answers no.
 
-Core's own default holds, in order: Set up your project across the row; Needs attention beside
-Upcoming releases; Continue where you left off beside Content; then the form builder's new
-submissions card, where the form-builder plugin is installed, beside Team activity. While only
-one of Needs attention and Upcoming releases is on show, it is drawn across the whole row; its
-saved size does not change.
+Core's own default holds, in order, two cards to a row: Set up your project beside Needs
+attention; Upcoming releases beside Continue where you left off; then the form builder's new
+submissions card, where the form-builder plugin is installed, beside Team activity. Every card
+is half the row and the grid lays them out in order, so a card a reader does not see moves the
+next one up beside its neighbour, and at most the last card stands alone.
+
+Where a site's `defaultLayout` gives Needs attention and Upcoming releases a row of their own,
+a person following the default sees the one on show drawn across the whole row while the other
+is not; its saved size does not change. Core's own default never does this: its half-row cards
+leave no gap to widen into.
 
 No widget a plugin declares with `defineWidget` is placed on any dashboard on its own: the add
 panel offers it, and a reader adds it from there. A site that wants a plugin's widget on its
@@ -1523,9 +1528,10 @@ The site's `admin.dashboard.suggestions` is deprecated for the same reason: it i
 A site writes its own default as widget ids, or as cards with a size in grid units and
 starting settings. An entry marked `optional` is left out where its widget is not installed,
 such as a plugin's on a site without that plugin, and takes none of the dashboard's room; any
-other entry must name a widget the install has, or startup refuses it. A widget that allows
-several cards may be listed more than once: each further card names an `id` of its own, which
-no other card and no widget has, and keeps its own settings under it:
+other entry must name a widget the install has, or startup refuses it. A retired card, such as
+`core/content-table`, is refused whether it is marked `optional` or not, with what replaced it.
+A widget that allows several cards may be listed more than once: each further card names an
+`id` of its own, which no other card and no widget has, and keeps its own settings under it:
 
 ```ts
 admin: {
@@ -1569,11 +1575,16 @@ admin: {
 ```
 
 - **`hide`**: nobody is offered a hidden widget and no card of it is drawn. Cards already saved
-  are kept, and come back where they were once the widget is no longer hidden.
+  are kept, and come back where they were once the widget is no longer hidden. A retired card in
+  `hide`, such as `core/content-table` or `core/quick-create`, is gone already: startup goes on
+  and logs a warning saying what replaced it, so you can remove the entry. Named in
+  `defaultLayout`, `overrides` or `replace`, a retired card stops startup instead.
 - **`replace`**: a plugin offers an alternative to a built-in in `contributes.dashboard.alternatives`,
   and the site puts it in the built-in's place. The default places the alternative where the
   built-in was, at the alternative's own starting size. The built-in is then kept off the
-  dashboard like a hidden widget, and an alternative no `replace` names is never offered.
+  dashboard like a hidden widget, and an alternative no `replace` names is never offered. A
+  widget a plugin stops offering as an alternative, as it must for a retired built-in such as
+  the Content card, is an ordinary widget again: a site that doesn't want it names it in `hide`.
 - **`overrides`**: a new title, description, starting settings, or sizes narrowed within the
   widget's own. An override never widens a widget's sizes; startup refuses one that would.
 

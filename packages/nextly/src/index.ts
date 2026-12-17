@@ -235,9 +235,6 @@ export type {
   FieldGroupDefinition,
   FindFieldGroupsArgs,
   FindFieldGroupBySlugArgs,
-  CreateFieldGroupArgs,
-  UpdateFieldGroupArgs,
-  DeleteFieldGroupArgs,
 } from "./direct-api/types";
 
 // The vocabulary a caller needs to answer `DirectAPIConfig.trusted`. Exported
