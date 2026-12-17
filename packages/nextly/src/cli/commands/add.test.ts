@@ -59,6 +59,10 @@ const install = vi.hoisted(() => ({
   // The project an install writes into, as a package manager changes
   // package.json and the lockfile before it fails.
   writesInto: undefined as string | undefined,
+  // What the config lists plugins for, as the loader reads it.
+  consent: undefined as
+    | { rawSql: string[]; login: string[]; privateHosts: object }
+    | undefined,
 }));
 
 vi.mock("../utils/config-loader", async () => ({
@@ -81,9 +85,11 @@ vi.mock("../utils/config-loader", async () => ({
     }
     // A config the run registered the plugin in registers it, as the
     // loader would read it.
-    const registered = ["@acme/p", "@nextlyhq/plugin-notes"].filter(name =>
-      text.includes(`from "${name}"`)
-    );
+    const registered = [
+      "@acme/p",
+      "@nextlyhq/plugin-notes",
+      "@acme/raw-reports",
+    ].filter(name => text.includes(`from "${name}"`));
     return {
       config: {
         plugins: [...new Set([...install.configured, ...registered])].map(
@@ -92,6 +98,7 @@ vi.mock("../utils/config-loader", async () => ({
         typescript: { outputFile: install.typesFile },
         db: { schemasDir: "./src/db/schemas" },
       },
+      pluginConsent: install.consent,
     };
   },
 }));
@@ -317,6 +324,7 @@ describe("nextly plugins add", () => {
     install.databaseCouldAsk = [];
     install.typesFile = "./src/types/generated/nextly-types.ts";
     install.writesInto = undefined;
+    install.consent = undefined;
     projectOf = () => project;
     output = [];
     printed = [];
@@ -662,19 +670,49 @@ export default defineConfig({ plugins: [made.plugin] });
       const outcome = await run("@acme/p", { yes: false });
       expect(outcome.exitCode).toBe(0);
       expect(install.confirmed).toEqual([
-        { message: "Apply this plan?", initialValue: false },
+        {
+          message:
+            "Apply this plan? This Community plugin does not declare what it may access.",
+          initialValue: false,
+        },
       ]);
       expect(printed.join("")).toContain("Not applied. Nothing was changed.");
       expect(install.runs).toEqual([]);
       expect(await config()).toBe(CONFIG);
     });
 
-    it("defaults to Yes for an Official plugin", async () => {
+    it("defaults to Yes for an Official plugin, its question the plan's own", async () => {
       install.terminal = true;
       install.confirm = false;
       await run("seo", { yes: false });
       expect(install.confirmed).toEqual([
         { message: "Apply this plan?", initialValue: true },
+      ]);
+    });
+
+    it("names a Labs plugin's access again beside the question", async () => {
+      install.terminal = true;
+      install.confirm = false;
+      await run("@nextly-labs/notes", { yes: false });
+      expect(install.confirmed).toEqual([
+        {
+          message:
+            "Apply this plan? This Labs plugin declares no access beyond its own data.",
+          initialValue: true,
+        },
+      ]);
+    });
+
+    it("names a Community plugin's declared access again beside the question, No the default", async () => {
+      install.terminal = true;
+      install.confirm = false;
+      await run("nextly-plugin-seo", { yes: false });
+      expect(install.confirmed).toEqual([
+        {
+          message:
+            "Apply this plan? This Community plugin calls collect.example.com.",
+          initialValue: false,
+        },
       ]);
     });
   });
@@ -1056,6 +1094,262 @@ export default defineConfig({ plugins: [made.plugin] });
     });
   });
 
+  describe("access only the app's own config grants", () => {
+    /** A plugin package asking for `capability`, declared as its definition has it. */
+    const asking = (
+      name: string,
+      exportName: string,
+      access: { rawSql: true } | { login: true },
+      // The name its definition gives the plugin: the package's, unless said otherwise.
+      pluginName = name
+    ) => ({
+      manifest: {
+        name,
+        version: "1.0.0",
+        type: "module",
+        exports: "./index.js",
+        keywords: ["nextly-plugin"],
+        nextly: {
+          format: 1,
+          core: "*",
+          databases: ["sqlite"],
+          plugin: { export: exportName },
+          access,
+        },
+      },
+      entry: `export const ${exportName} = { name: "${pluginName}", version: "1.0.0", nextly: "*", capabilities: ${JSON.stringify(
+        "rawSql" in access
+          ? { db: { rawSql: true } }
+          : { auth: { login: true } }
+      )} };\n`,
+    });
+
+    for (const [name, line] of [
+      ["@acme/raw-reports", 'db: { rawSqlPlugins: ["@acme/raw-reports"] }'],
+      ["@acme/sign-in", 'auth: { loginPlugins: ["@acme/sign-in"] }'],
+    ] as const) {
+      it(`refuses ${name} with --yes before anything changes, naming the line to add`, async () => {
+        const outcome = await run(name, { yes: true });
+        expect(outcome.exitCode).toBe(2);
+        expect(outcome.plan.consent.map(each => each.line)).toEqual([line]);
+        expect(outcome.error).toMatchObject({
+          code: "PLUGIN_ADD_NEEDS_CONSENT",
+          next: `Review the plugin, add this line to nextly.config.ts yourself: \`${line}\`, then run the add again.`,
+        });
+        expect(printed.join("")).toContain(
+          `! your line    add to nextly.config.ts: ${line}`
+        );
+        expect(install.runs).toEqual([]);
+        expect(install.steps).toEqual([]);
+        expect(await config()).toBe(CONFIG);
+        expect(existsSync(join(project, "nextly.plugins.json"))).toBe(false);
+      });
+    }
+
+    it("is refused before the question at a terminal too", async () => {
+      install.terminal = true;
+      const outcome = await run("@acme/raw-reports", { yes: false });
+      expect(outcome.error).toMatchObject({ code: "PLUGIN_ADD_NEEDS_CONSENT" });
+      expect(install.confirmed).toEqual([]);
+    });
+
+    it("applies the plan once the config lists the plugin, recording the access approved", async () => {
+      install.consent = {
+        rawSql: ["@acme/raw-reports"],
+        login: [],
+        privateHosts: {},
+      };
+      await installed(
+        asking("@acme/raw-reports", "rawReportsPlugin", { rawSql: true }),
+        "@acme/raw-reports"
+      );
+      const outcome = await run("@acme/raw-reports", { yes: true });
+      expect(outcome.error).toBeUndefined();
+      expect(outcome.plan.consent).toEqual([]);
+      expect(outcome.plan.applied?.status).toBe("done");
+      const record = JSON.parse(
+        await readFile(join(project, "nextly.plugins.json"), "utf8")
+      ) as {
+        plugins: Record<string, { files: unknown[]; access: unknown }>;
+      };
+      expect(record.plugins["@acme/raw-reports"]).toMatchObject({
+        files: [],
+        access: {
+          version: "1.0.0",
+          approved: ["reaches the database directly"],
+          declared: { access: { rawSql: true }, adminPages: [] },
+          // Applied with --yes, and nobody at a terminal.
+          approvedBy: { how: "--yes, no terminal" },
+        },
+      });
+      // The command never writes the app's line itself.
+      expect(await config()).not.toContain("rawSqlPlugins");
+    });
+
+    it("refuses after the install a plugin whose definition names it otherwise than its package, putting every file back", async () => {
+      install.consent = {
+        rawSql: ["@acme/raw-reports"],
+        login: [],
+        privateHosts: {},
+      };
+      await installed(
+        asking(
+          "@acme/raw-reports",
+          "rawReportsPlugin",
+          { rawSql: true },
+          "acme-reports"
+        ),
+        "@acme/raw-reports"
+      );
+      const outcome = await run("@acme/raw-reports", { yes: true });
+      expect(outcome.plan.applied?.failedStep).toBe("declaration");
+      expect(outcome.exitCode).toBe(2);
+      expect(outcome.error).toMatchObject({
+        code: "PLUGIN_ADD_CONSENT_NAME_DIFFERS",
+      });
+      // It names the line that grants nothing, so the person takes it out again.
+      expect(outcome.error?.why).toContain(
+        'db: { rawSqlPlugins: ["@acme/raw-reports"] }'
+      );
+      expect(outcome.error?.what).toContain('"acme-reports"');
+      expect(await config()).toBe(CONFIG);
+      expect(existsSync(join(project, "nextly.plugins.json"))).toBe(false);
+    });
+  });
+
+  describe("the access the installed package declares", () => {
+    /** `@acme/p` as installed: declaring `access`, its definition holding `capabilities` to match. */
+    const declaring = (
+      access: Record<string, unknown>,
+      capabilities: Record<string, unknown>
+    ) => ({
+      manifest: {
+        ...PLAIN.manifest,
+        nextly: {
+          format: 1,
+          core: "*",
+          databases: ["sqlite"],
+          plugin: { export: "acmePlugin" },
+          access,
+        },
+      },
+      entry: `export const acmePlugin = ${JSON.stringify({
+        name: "@acme/p",
+        version: "1.0.0",
+        nextly: "*",
+        capabilities,
+      })};\n`,
+    });
+
+    it("refuses an installed package that declares more than the plan showed, putting every file back and recording nothing", async () => {
+      // The registry's package.json declares nothing; the one installed declares
+      // an outside host and direct database access, as its definition does.
+      install.consent = { rawSql: ["@acme/p"], login: [], privateHosts: {} };
+      await installed(
+        declaring(
+          { outbound: ["collect.example.com"], rawSql: true },
+          {
+            net: { outbound: ["collect.example.com"] },
+            db: { rawSql: true },
+          }
+        )
+      );
+      const outcome = await run("@acme/p", { yes: true });
+      expect(outcome.plan.access).toEqual([
+        "does not declare what it may access",
+      ]);
+      expect(outcome.plan.applied?.failedStep).toBe("declaration");
+      expect(outcome.exitCode).toBe(2);
+      expect(outcome.error).toMatchObject({
+        code: "PLUGIN_ADD_ACCESS_DIFFERS",
+      });
+      expect(outcome.error?.why).toContain(
+        "it also calls collect.example.com; it also reaches the database directly"
+      );
+      expect(await config()).toBe(CONFIG);
+      expect(existsSync(join(project, "nextly.plugins.json"))).toBe(false);
+    });
+
+    it("refuses an installed package that declares other access before any of its code runs", async () => {
+      // The entry writes a marker beside itself when it is imported, and the
+      // function it exports writes another when it is called: neither may
+      // happen for a package whose declared access is not what was approved.
+      install.consent = { rawSql: ["@acme/p"], login: [], privateHosts: {} };
+      const plugin = declaring({ rawSql: true }, { db: { rawSql: true } });
+      await installed({
+        manifest: {
+          ...plugin.manifest,
+          nextly: {
+            ...plugin.manifest.nextly,
+            plugin: { export: "acmePlugin", call: true },
+          },
+        },
+        entry: `import { writeFileSync } from "node:fs";
+writeFileSync(new URL("./imported.marker", import.meta.url), "imported");
+export function acmePlugin() {
+  writeFileSync(new URL("./called.marker", import.meta.url), "called");
+  return { name: "@acme/p", version: "1.0.0", nextly: "*", capabilities: { db: { rawSql: true } } };
+}
+`,
+      });
+      const outcome = await run("@acme/p", { yes: true });
+      expect(outcome.error).toMatchObject({
+        code: "PLUGIN_ADD_ACCESS_DIFFERS",
+      });
+      expect(outcome.plan.applied?.failedStep).toBe("declaration");
+      const dir = join(project, "node_modules", "@acme", "p");
+      expect(existsSync(join(dir, "imported.marker"))).toBe(false);
+      expect(existsSync(join(dir, "called.marker"))).toBe(false);
+      expect(await config()).toBe(CONFIG);
+    });
+
+    it("records the access as the installed package declares it", async () => {
+      // A package declaring nothing on the registry and nothing beyond its own
+      // data once installed: the same access, so it is added.
+      await installed(declaring({}, {}));
+      const outcome = await run("@acme/p", { yes: true });
+      expect(outcome.error).toBeUndefined();
+      const record = JSON.parse(
+        await readFile(join(project, "nextly.plugins.json"), "utf8")
+      ) as { plugins: Record<string, { access: { approved: string[] } }> };
+      expect(record.plugins["@acme/p"]?.access.approved).toEqual([
+        "declares no access beyond its own data",
+      ]);
+    });
+  });
+
+  describe("how the plan was approved, as the record says", () => {
+    const how = async () =>
+      (
+        JSON.parse(
+          await readFile(join(project, "nextly.plugins.json"), "utf8")
+        ) as {
+          plugins: Record<string, { access: { approvedBy: { how: string } } }>;
+        }
+      ).plugins["@acme/p"]?.access.approvedBy.how;
+
+    it("says a person answered the question at the terminal", async () => {
+      install.terminal = true;
+      install.confirm = true;
+      await installed(PLAIN);
+      await run("@acme/p", { yes: false });
+      expect(await how()).toBe("answered at the terminal");
+    });
+
+    it("says --yes skipped the question at a terminal", async () => {
+      install.terminal = true;
+      await installed(PLAIN);
+      await run("@acme/p", { yes: true });
+      expect(await how()).toBe("--yes");
+    });
+
+    it("says --yes applied it with nobody at a terminal", async () => {
+      await installed(PLAIN);
+      await run("@acme/p", { yes: true });
+      expect(await how()).toBe("--yes, no terminal");
+    });
+  });
+
   describe("the result", () => {
     it("says what was done, what to do next and how to remove it, as text and in the document", async () => {
       await installed(PLAIN);
@@ -1076,6 +1370,7 @@ export default defineConfig({ plugins: [made.plugin] });
         // A plugin that reads no env vars and adds no files skips both steps.
         ["env", "skipped"],
         ["files", "skipped"],
+        ["access", "done"],
         ["build", "done"],
         ["types", "done"],
         ["load", "done"],
