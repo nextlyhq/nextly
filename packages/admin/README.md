@@ -1,41 +1,29 @@
 # @nextlyhq/admin
 
-The admin dashboard and management interface for Nextly. Mounts at `/admin` in your Next.js app.
-
-<p align="center">
-  <a href="https://www.npmjs.com/package/@nextlyhq/admin"><img alt="npm" src="https://img.shields.io/npm/v/@nextlyhq/admin?style=flat-square&label=npm&color=cb3837" /></a>
-  <a href="https://github.com/nextlyhq/nextly/blob/main/LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/nextlyhq/nextly?style=flat-square&color=blue" /></a>
-  <a href="https://nextlyhq.com/docs"><img alt="Status" src="https://img.shields.io/badge/status-alpha-orange?style=flat-square" /></a>
-</p>
+The admin panel that runs at `/admin` inside your Next.js app, for [Nextly](https://nextlyhq.com).
 
 > [!IMPORTANT]
 > Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
 
-## What it is
+It is where your team edits content, manages media, users and roles, and creates content types in the admin. It runs in your app's App Router, not as a separate server.
 
-`@nextlyhq/admin` ships the React admin panel: collection list views, entry editors, the field UI registry, the visual Schema Builder, the media library, and user/role management. It runs inside your Next.js app's App Router, not as a separate server.
+## Install
 
-Install this whenever you want a `/admin` UI in your Nextly project. Skip it if you only need the API surface from `nextly`.
-
-## Installation
+A project made with `create-nextly-app` already has it. To add it to an existing Next.js app:
 
 ```bash
-pnpm add @nextlyhq/admin
+npm install --save-exact @nextlyhq/admin@alpha nextly@alpha @nextlyhq/ui@alpha
+npm install @tanstack/react-query lucide-react
 ```
 
-Peer dependencies (must be installed in the consuming project):
+Keep `nextly`, `@nextlyhq/admin` and `@nextlyhq/ui` on the same version.
 
-```bash
-pnpm add nextly @nextlyhq/ui lucide-react react react-dom next
-```
+## Usage
 
-## Quick usage
-
-Mount the admin under a catch-all App Router route. This needs two files: a `page.tsx` with the admin UI tree, and a `layout.tsx` that injects branding CSS for the first paint.
-
-**`app/admin/[[...params]]/page.tsx`**
+Mount the admin on a catch-all route. The page draws the admin:
 
 ```tsx
+// src/app/admin/[[...params]]/page.tsx
 "use client";
 
 import "@nextlyhq/admin/style.css";
@@ -56,14 +44,28 @@ export default function AdminPage() {
 }
 ```
 
-**`app/admin/[[...params]]/layout.tsx`**
+The layout beside it writes your `admin.branding` into the first HTML, so the logo, name and colours show from the first paint:
 
 ```tsx
-import { getBrandingCss } from "nextly/config";
+// src/app/admin/[[...params]]/layout.tsx
+import {
+  ADMIN_BRANDING_ELEMENT_ID,
+  adminBrandingJson,
+  adminMetadataFor,
+  getBrandingCss,
+} from "nextly/config";
 
 import config from "../../../../nextly.config";
 
 const brandingCss = getBrandingCss(config.admin?.branding);
+const brandingJson = adminBrandingJson(config.admin?.branding);
+
+// Keeps the admin out of search results, and puts the favicon in the first HTML.
+export const metadata = adminMetadataFor(config.admin?.branding);
+
+export function generateStaticParams() {
+  return [{ params: [] }];
+}
 
 export default function AdminLayout({
   children,
@@ -75,64 +77,44 @@ export default function AdminLayout({
       {brandingCss && (
         <style dangerouslySetInnerHTML={{ __html: brandingCss }} />
       )}
+      {brandingJson && (
+        <script
+          type="application/json"
+          id={ADMIN_BRANDING_ELEMENT_ID}
+          dangerouslySetInnerHTML={{ __html: brandingJson }}
+        />
+      )}
       {children}
     </>
   );
 }
 ```
 
-The `QueryProvider` is required (the admin uses TanStack Query throughout); the `ErrorBoundary` is recommended so unexpected errors do not blank the panel. The branding `<style>` block runs server-side to avoid a flash of default colors before your custom theme loads.
+`QueryProvider` is required. With the admin API route in place too, run `npm run dev` and open `http://localhost:3000/admin/setup` to create the first admin.
 
-After running `pnpm dev`, visit [http://localhost:3000/admin/setup](http://localhost:3000/admin/setup) to create the first admin user.
+From your own components, the root also exports hooks that read live admin data (`useUsers`, `useRoles`, `useCollection`, `useCollections`, `useMedia`, `useMediaItem`, `useDashboardStats`, `useRecentActivity`, `useBulkMutation`, `useRowSelection`, `useDebouncedValue`), the theme and branding providers, `Toaster` and `toast`, and the UI primitives from `@nextlyhq/ui`.
 
-## Main exports
+## Before you use it
 
-**Mount points and providers**
-
-- `RootLayout`: the top-level admin component, mounted by your catch-all route
-- `QueryProvider`: TanStack Query client wrapper (required)
-- `ThemeProvider`, `useTheme`: light/dark theme toggle
-- `BrandingProvider`, `useBranding`: customize logo and admin branding
-- `ErrorBoundary`, `QueryErrorBoundary`: error containment
-
-**TanStack Query hooks** (read live admin data from your own components)
-
-- `useUsers`, `useRoles`
-- `useCollection`, `useCollections`
-- `useMedia`, `useMediaItem`
-- `useDashboardStats`, `useRecentActivity`
-- `useBulkMutation`, `useRowSelection`, `useDebouncedValue`
-
-**UI primitives** (re-exported from [`@nextlyhq/ui`](../ui))
-
-- `Button`, `Input`, `Textarea`, `Checkbox`, `RadioGroup`, `Select`, `Badge`, `Skeleton`, `Spinner`, and more
-- `Toaster`, `toast` for notifications
-
-Nothing else is exported from the root. The root is what the admin loads before its first screen draws, so it holds only what an application mounts and reads the admin with. The parts plugins build their pages from (the media library, the field-UI kit, the data table, the widget kit, the plugin-page parts) are reached through [`@nextlyhq/plugin-sdk/admin`](../plugin-sdk), and load with the pages that use them. The SDK takes each from its area of `@nextlyhq/admin/kit` (`@nextlyhq/admin/kit/<area>`), which is internal and unstable: import the SDK, never the kit.
-
-## Compatibility
-
-| Tool     | Version                                                         |
-| -------- | --------------------------------------------------------------- |
-| Next.js  | The supported range in [Requirements][requirements], App Router |
-| React    | The supported range in [Requirements][requirements]             |
-| `nextly` | 0.0.x                                                           |
-
-[requirements]: https://nextlyhq.com/docs/getting-started/installation#requirements
+- **The page needs its API routes.** The admin calls `src/app/admin/api/[[...params]]/route.ts`, and the media library calls its own route beside it. Without the media route, uploads fail. The [installation guide](https://nextlyhq.com/docs/getting-started/installation#4-set-up-admin-routes) has both files.
+- **Plugins import from the SDK, never from this package.** Plugin admin pages build from `@nextlyhq/plugin-sdk/admin`. `@nextlyhq/admin/kit` and its areas are internal and change without notice.
 
 ## Documentation
 
-- [**Admin overview**](https://nextlyhq.com/docs/admin)
-- [**Customization**](https://nextlyhq.com/docs/admin/customization): theme, branding, custom field UIs
-- [**Branding**](https://nextlyhq.com/docs/admin/branding): logos, colors, and identity
-- [**Schema Builder**](https://nextlyhq.com/docs/schema-builder)
+- [Set up the admin routes](https://nextlyhq.com/docs/getting-started/installation#4-set-up-admin-routes)
+- [The admin](https://nextlyhq.com/docs/admin)
+- [Customization](https://nextlyhq.com/docs/admin/customization) and [branding](https://nextlyhq.com/docs/admin/branding)
+- [Schema Builder](https://nextlyhq.com/docs/schema-builder)
+- [Admin UI for plugins](https://nextlyhq.com/docs/plugins/admin-ui)
 
 ## Related packages
 
-- [`nextly`](../nextly): the core runtime
-- [`@nextlyhq/ui`](../ui): the underlying component library
-- [`@nextlyhq/plugin-form-builder`](../plugin-form-builder): drag-and-drop form builder admin views
+- [`nextly`](https://www.npmjs.com/package/nextly): the CMS core
+- [`@nextlyhq/ui`](https://www.npmjs.com/package/@nextlyhq/ui): the components the admin is built from
+- [`@nextlyhq/plugin-sdk`](https://www.npmjs.com/package/@nextlyhq/plugin-sdk): the API for plugins, including their admin pages
 
 ## License
 
-[MIT](../../LICENSE.md)
+[MIT](https://github.com/nextlyhq/nextly/blob/main/LICENSE.md). Part of
+[Nextly](https://github.com/nextlyhq/nextly): [Discussions](https://github.com/nextlyhq/nextly/discussions) ·
+[Contributing](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md)
