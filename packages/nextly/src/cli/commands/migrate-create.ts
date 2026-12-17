@@ -424,9 +424,10 @@ function databaseFieldGroupNaming(
  * Which plugin each entity the database's registries record belongs to
  * (`AppMigrationInputsArgs.entityProvenance`), asked only for an entity the newest snapshot records
  * without naming its plugin. Undefined where the database cannot be reached or read: the
- * snapshot's own record is then all the run has.
+ * snapshot's own record is then all the run has. `migrate:check` asks the same, so both judge an
+ * older history alike.
  */
-function databaseEntityProvenance(
+export function databaseEntityProvenance(
   dialect: SupportedDialect
 ): Promise<EntityProvenance | undefined> {
   return readReachableDatabase(dialect, async adapter => {

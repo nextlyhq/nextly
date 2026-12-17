@@ -2,7 +2,11 @@
  * `nextly migrate:check`.
  *
  * CI-friendly integrity verification for migration files. Does NOT
- * connect to a database. Every check runs, and every finding is reported
+ * connect to a database, with one exception: on a history whose newest
+ * snapshot predates recording each entity's plugin, it asks the database
+ * `DATABASE_URL` reaches, read-only, which plugin a collection, Single or
+ * field group the configuration no longer declares belongs to, as
+ * `migrate:create` does. Every check runs, and every finding is reported
  * with its own error code, so one CI run shows all that needs fixing:
  *
  *   1. CHECKSUM_MISMATCH  - A `.sql` file's content differs from the
@@ -337,6 +341,10 @@ export async function runMigrateCheck(
     // The changes not yet in a migration, as `migrate:create` plans them from the inputs it reads:
     // the configuration, the plugins, the Builder's definitions and the app's extension tables.
     // This check reads no database, so settings an earlier snapshot never recorded are a notice.
+    // One exception: where the newest snapshot predates recording each entity's plugin, which
+    // plugin an entity belongs to is read from the database `DATABASE_URL` reaches, read-only, as
+    // `migrate:create` reads it (`databaseEntityProvenance`). Asked only then; with no database
+    // reachable, the history's own record is all the check has.
     unwritten: () =>
       unwrittenChangesOf({
         config: configResult.config,
@@ -347,6 +355,10 @@ export async function runMigrateCheck(
         migrationsDir,
         dialect,
         logger,
+        entityProvenance: async () => {
+          const { databaseEntityProvenance } = await import("./migrate-create");
+          return databaseEntityProvenance(dialect);
+        },
       }),
     dialect,
     declared,
