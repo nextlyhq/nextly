@@ -134,17 +134,18 @@ export async function departedPluginEntities(args: {
   configured: ReadonlySet<string>;
   fromDatabase?: () => Promise<EntityProvenance | undefined>;
 }): Promise<DepartedPluginEntities> {
+  // Built with `Object.fromEntries`, which defines each name as an entry of its own: assigning
+  // into a plain object would set its prototype for a plugin named `__proto__`.
   const out: DepartedPluginEntities = {
     collections: [],
     singles: [],
     components: [],
-    permissions: {},
+    permissions: Object.fromEntries(
+      Object.entries(args.permissions?.plugins ?? {}).filter(
+        ([plugin]) => !args.configured.has(plugin)
+      )
+    ),
   };
-  for (const [plugin, permissions] of Object.entries(
-    args.permissions?.plugins ?? {}
-  )) {
-    if (!args.configured.has(plugin)) out.permissions[plugin] = permissions;
-  }
   const candidates = KINDS.flatMap(kind => {
     const declared = new Set(args.declared[kind.list].map(e => e.slug));
     return Object.entries(args.recorded?.[kind.record] ?? {})

@@ -160,6 +160,34 @@ describe("departedPluginEntities", () => {
   });
 });
 
+describe("a departed plugin named __proto__", () => {
+  // A name `validatePluginNames` accepts. Assigned into a plain object it sets the prototype and
+  // leaves no entry, so the plugin's permissions would read as removed.
+  it("keeps its permissions as an entry of its own", async () => {
+    const plugins: PermissionRecord["plugins"] = Object.fromEntries([
+      ["__proto__", { "export-submissions": permission }],
+    ]);
+    const kept = await departedPluginEntities({
+      recorded: undefined,
+      permissions: { app: {}, plugins, collections: {}, singles: {} },
+      declared: NONE,
+      configured: new Set(),
+    });
+
+    expect(Object.keys(kept.permissions)).toEqual(["__proto__"]);
+    const record = withKeptPluginPermissions(
+      { app: {}, plugins: {}, collections: {}, singles: {} },
+      kept.permissions
+    );
+    expect(Object.keys(record.plugins)).toEqual(["__proto__"]);
+    expect(
+      Object.getOwnPropertyDescriptor(record.plugins, "__proto__")
+    ).toEqual(
+      expect.objectContaining({ value: { "export-submissions": permission } })
+    );
+  });
+});
+
 describe("withKeptPluginPermissions", () => {
   it("adds a departed plugin's permissions and keeps the configuration's own", () => {
     const record: PermissionRecord = {
