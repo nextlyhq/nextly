@@ -440,6 +440,18 @@ describe.each(getConfiguredTestDialects())(
         const t = await boot(dialect);
         const { owner, pet } = await ownerWithFavouritePet(t);
         await t.nextly.delete({ collection: OWNERS, id: owner.toUpperCase() });
+        // The record keeps the pet as the one entry taken with the owner,
+        // never the owner itself as one of them.
+        const [record] = await t.adapter.select<{ stored: unknown }>(
+          "nextly_trash",
+          { columns: ["stored"] }
+        );
+        const stored = (
+          typeof record?.stored === "string"
+            ? JSON.parse(record.stored)
+            : record?.stored
+        ) as { deletedWith?: { entryId: string }[] };
+        expect(stored.deletedWith?.map(each => each.entryId)).toEqual([pet]);
 
         const restored = (await t.nextly.trash.restore({ id: owner })).item;
         expect(restored).not.toHaveProperty("notPutBack");
