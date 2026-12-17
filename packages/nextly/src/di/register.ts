@@ -242,6 +242,7 @@ import {
 import type { RunProdMigrationsArgs } from "../init/prod-migrations";
 import { isProductionStart } from "../init/production-start";
 import { bootSeedingFollows } from "../init/seed-permissions";
+import { holdPluginsReady } from "../init/start-in-flight";
 import { unwrittenSlugs } from "../init/sync-outcome";
 import {
   startCompanionReadinessWarmUp,
@@ -846,6 +847,18 @@ const globalForReg = globalThis as unknown as {
   __nextly_closeLimitStore?: () => Promise<void>;
   /** The registration currently running, so a concurrent caller waits on it. */
   __nextly_registrationInFlight?: Promise<void>;
+  /**
+   * The plugins' `onReady` pass of a development start that runs its schema
+   * apply after registering (`readyAfterBootApply`), held until that apply
+   * has run (`readyPluginsAfterBootApply`). With whether a failure releases
+   * the adapter, which a caller who handed it in keeps, and the hold that
+   * keeps waiting readers off the services until the pass has run.
+   */
+  __nextly_pendingPluginReady?: {
+    ready: () => Promise<void>;
+    disconnectAdapter: boolean;
+    releaseReaders: () => void;
+  };
   /** Resolved plugins + their contexts, for reverse-order destroy on shutdown (D4). */
   __nextly_pluginTeardown?: Array<{
     plugin: PluginDefinition;
@@ -975,6 +988,20 @@ export interface RegisterServicesOptions {
    * @experimental
    */
   mode?: RegistrationMode;
+  /**
+   * Whether the plugins' `onReady` waits for the development start's schema
+   * apply (`runBootTimeApplyIfDev`), which the caller runs right after this
+   * returns. A start passes `bootApplyEnabled()`: in development the apply
+   * adds a column a field gained since the last start, and an `onReady` that
+   * reads that field before it is added fails the start, every start, since
+   * the start that would add it never gets there. Everything else in the
+   * registration runs as without it; the apply then runs the held `onReady`
+   * pass (`readyPluginsAfterBootApply`). Production never passes it, so its
+   * plugins are ready before this returns, as they always were.
+   *
+   * @internal
+   */
+  readyAfterBootApply?: boolean;
 }
 
 export async function registerServices(
@@ -1746,7 +1773,8 @@ async function registerServicesOnce(
     adapterDrizzleDb,
     adapter.getCapabilities().dialect,
     resolvedLogger,
-    hookRegistry
+    hookRegistry,
+    readyLaterFor(config, options)
   );
   setInitializedPlugins(
     globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin.name)
@@ -6188,7 +6216,13 @@ async function initializePlugins(
   adapterDrizzleDb: DatabaseInstance,
   dialect: SupportedDialect,
   logger: Logger,
-  hookRegistry: HookRegistry | undefined
+  hookRegistry: HookRegistry | undefined,
+  /**
+   * Given when the `onReady` pass waits for the development start's schema
+   * apply (`RegisterServicesOptions.readyAfterBootApply`): the pass is held
+   * rather than run, and the apply runs it.
+   */
+  readyLater?: { disconnectAdapter: boolean }
 ): Promise<Array<{ plugin: PluginDefinition; context: PluginContext }>> {
   const plugins = transformedConfig.plugins ?? [];
   // Before the early return: a boot with no plugin left must not keep an
@@ -6583,53 +6617,97 @@ async function initializePlugins(
     new Map(teardown.map(t => [t.plugin.name, t.context]))
   );
 
-  // PASS 3 — `onReady`, after every plugin's init AND after the route registry
-  // is rebuilt, so a plugin reading the assembled system sees all of it. In
-  // topological order like init, so a plugin still observes its dependencies
-  // before itself.
-  for (const { plugin, context } of teardown) {
-    if (!plugin.onReady) continue;
-    // Recorded BEFORE the hook runs — `init` is optional, so onReady may be
-    // where a plugin opens everything it owns, and a throw after partial
-    // work deserves the same rollback a throwing init now gets. Only when
-    // init did not record it already, so the reverse-order rollback visits
-    // each plugin once.
-    if (!initialized.some(entry => entry.plugin === plugin)) {
-      initialized.push({ plugin, context });
+  // The `onReady` pass and what follows it, run here, or, for a development
+  // start whose schema apply runs after registering, once that apply has run:
+  // an `onReady` reading a field the apply adds would otherwise fail before
+  // the apply that adds it, at every start.
+  const ready = async (): Promise<void> => {
+    // PASS 3 — `onReady`, after every plugin's init AND after the route registry
+    // is rebuilt, so a plugin reading the assembled system sees all of it. In
+    // topological order like init, so a plugin still observes its dependencies
+    // before itself.
+    for (const { plugin, context } of teardown) {
+      if (!plugin.onReady) continue;
+      // Recorded BEFORE the hook runs — `init` is optional, so onReady may be
+      // where a plugin opens everything it owns, and a throw after partial
+      // work deserves the same rollback a throwing init now gets. Only when
+      // init did not record it already, so the reverse-order rollback visits
+      // each plugin once.
+      if (!initialized.some(entry => entry.plugin === plugin)) {
+        initialized.push({ plugin, context });
+      }
+      try {
+        await startupTimes.time(plugin.name, () =>
+          startupRuns.run(plugin.name, () => plugin.onReady?.(context))
+        );
+        logger.info?.(`Plugin "${plugin.name}" ready`);
+      } catch (error) {
+        // Same policy as init: a plugin that cannot finish starting has not
+        // started, and carrying on would run the system in a state it declared
+        // itself unfit for. The destroy loop runs for the reason init's does:
+        // the throw below reaches the caller before anything else can clean up.
+        const message = error instanceof Error ? error.message : String(error);
+        await destroyInitializedPlugins();
+        throw NextlyError.internal({
+          ...(error instanceof Error ? { cause: error } : {}),
+          logContext: {
+            reason: "plugin-onready-failed",
+            plugin: plugin.name,
+            message,
+          },
+        });
+      }
     }
-    try {
-      await startupTimes.time(plugin.name, () =>
-        startupRuns.run(plugin.name, () => plugin.onReady?.(context))
-      );
-      logger.info?.(`Plugin "${plugin.name}" ready`);
-    } catch (error) {
-      // Same policy as init: a plugin that cannot finish starting has not
-      // started, and carrying on would run the system in a state it declared
-      // itself unfit for. The destroy loop runs for the reason init's does:
-      // the throw below reaches the caller before anything else can clean up.
-      const message = error instanceof Error ? error.message : String(error);
-      await destroyInitializedPlugins();
-      throw NextlyError.internal({
-        ...(error instanceof Error ? { cause: error } : {}),
-        logContext: {
-          reason: "plugin-onready-failed",
-          plugin: plugin.name,
-          message,
-        },
-      });
-    }
-  }
 
-  // Every plugin has started: each start-up that wrote something is
-  // recorded, and how long each one's own code took, with a warning naming
-  // each that took longer than it should.
-  await startupRuns.finishAll();
-  startupTimes.report(logger);
+    // Every plugin has started: each start-up that wrote something is
+    // recorded, and how long each one's own code took, with a warning naming
+    // each that took longer than it should.
+    await startupRuns.finishAll();
+    startupTimes.report(logger);
 
-  // Every plugin is ready, so the Proxy may now run their handlers; until
-  // here it lets each request through as the page alone.
-  markProxyHandlersReady();
+    // Every plugin is ready, so the Proxy may now run their handlers; until
+    // here it lets each request through as the page alone.
+    markProxyHandlersReady();
+  };
+  await readyNowOrAfterApply(ready, readyLater);
   return teardown;
+}
+
+/**
+ * Whether a registration holds the plugins' `onReady` pass for the development
+ * apply: only when the caller runs that apply next. A failure then releases the
+ * services as a failed registration does, the adapter included unless the
+ * caller handed it in.
+ */
+function readyLaterFor(
+  config: NextlyServiceConfig,
+  options: RegisterServicesOptions
+): { disconnectAdapter: boolean } | undefined {
+  return options.readyAfterBootApply === true
+    ? { disconnectAdapter: config.adapter === undefined }
+    : undefined;
+}
+
+/**
+ * Run the plugins' `onReady` pass now, or hold it for the development apply to
+ * run (`readyPluginsAfterBootApply`) when `readyLater` says so.
+ */
+async function readyNowOrAfterApply(
+  ready: () => Promise<void>,
+  readyLater: { disconnectAdapter: boolean } | undefined
+): Promise<void> {
+  if (readyLater === undefined) {
+    await ready();
+    return;
+  }
+  // Taken before the services read as registered, so a reader that waits for
+  // the start (`awaitStartOrRetry`) also waits for this pass, as it did when
+  // the pass ran inside registration.
+  globalForReg.__nextly_pendingPluginReady = {
+    ready,
+    disconnectAdapter: readyLater.disconnectAdapter,
+    releaseReaders: holdPluginsReady(),
+  };
 }
 
 /**
@@ -6728,6 +6806,38 @@ export async function destroyRegisteredPlugins(): Promise<void> {
 }
 
 /**
+ * Run the plugins' `onReady` pass a development start held for its schema
+ * apply (`RegisterServicesOptions.readyAfterBootApply`); nothing when none is
+ * held. Called by the apply once it has run, whatever it did.
+ *
+ * A plugin whose `onReady` fails has not started, as when the pass runs inside
+ * registration: the pass has already destroyed the plugins it started, and the
+ * services are released here, as a failed registration's are, so the next
+ * call starts again rather than serving without them. The error is thrown on.
+ *
+ * @internal
+ */
+export async function readyPluginsAfterBootApply(): Promise<void> {
+  const pending = globalForReg.__nextly_pendingPluginReady;
+  if (pending === undefined) return;
+  globalForReg.__nextly_pendingPluginReady = undefined;
+  try {
+    await pending.ready();
+  } catch (error) {
+    // Destroyed by the pass already, the plugins that started: none is
+    // destroyed twice, and one that never started is not destroyed, as a
+    // registration whose `onReady` failed leaves them.
+    globalForReg.__nextly_pluginTeardown = undefined;
+    await releaseServices({ disconnectAdapter: pending.disconnectAdapter });
+    throw error;
+  } finally {
+    // After a failure's release, so a waiting reader finds the services
+    // unregistered rather than serving without the plugins.
+    pending.releaseReaders();
+  }
+}
+
+/**
  * Stop what the selected limit store runs on its own, such as the database
  * store's sweep, so no timer outlives the services. The store keeps
  * answering calls a teardown still makes.
@@ -6783,6 +6893,11 @@ function resetRegistrationGlobals(): void {
   // instance in the same process appends a fresh copy of every handler and
   // runs the dead instance's alongside the new one.
   clearActiveHookRegistry();
+  // A held `onReady` pass belongs to the services released with it: run later,
+  // it would start plugins on a registration that is gone. Its readers are
+  // let go: they find the services unregistered.
+  globalForReg.__nextly_pendingPluginReady?.releaseReaders();
+  globalForReg.__nextly_pendingPluginReady = undefined;
 }
 
 /**

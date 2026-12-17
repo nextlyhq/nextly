@@ -39,7 +39,7 @@ export const MANIFEST_PATH = path.join(packageRoot, "src/sdk-stability.json");
 const SDK_ROOT = path.join(repoRoot, "packages/plugin-sdk");
 const CONTEXT_SOURCE = path.join(
   repoRoot,
-  "packages/nextly/src/plugins/plugin-context.ts"
+  "packages/nextly/src/plugins/context/surface.ts"
 );
 const SDK_NAME = "@nextlyhq/plugin-sdk";
 

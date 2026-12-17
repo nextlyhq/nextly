@@ -253,7 +253,8 @@ async function initializeServicesOnce(): Promise<void> {
   // first boot, not by importing the route handler. Loaded first, so the
   // registered check and the registration below run with nothing awaited
   // between them, as they did with a static import.
-  const { registerServices, shutdownServices } = await import("../di/register");
+  const { registerServices, shutdownServices, readyPluginsAfterBootApply } =
+    await import("../di/register");
 
   // Dev-only staleness recovery: services register ONCE per process, but
   // editing nextly.config.ts re-evaluates the route module, which stores the
@@ -339,7 +340,15 @@ async function initializeServicesOnce(): Promise<void> {
     try {
       await registerFromThisRequest(registerServices, nextlyConfig);
     } finally {
-      releaseSeeding();
+      // The plugins' `onReady` pass this start held for its apply, where a
+      // step before the apply failed and never ran it: no plugin is left
+      // started but never ready. Before the seeding is released, so nothing
+      // is served before it.
+      try {
+        await readyPluginsAfterBootApply();
+      } finally {
+        releaseSeeding();
+      }
     }
   }
 }
@@ -361,8 +370,14 @@ async function registerFromThisRequest(
   // initializeMediaStorage() with the correct plugins. Calling getMediaStorage()
   // before that creates a singleton with zero plugins (local fallback only).
   // A start, so in production it writes no bookkeeping (`isProductionStart`).
+  // In development the plugins' `onReady` waits for this start's schema apply,
+  // below, which may add a column an `onReady` reads.
+  const { bootApplyEnabled, runBootTimeApplyIfDev } = await import(
+    "../init/boot-apply"
+  );
   await registerServices(requestPathServiceConfig(nextlyConfig), {
     start: true,
+    readyAfterBootApply: bootApplyEnabled(),
   });
   // Services now match the block this config was registered from, so that
   // is the value a later request compares against.
@@ -431,7 +446,6 @@ async function registerFromThisRequest(
   // applies code-first field renames/drops to the actual table columns,
   // not just to `dynamic_collections.fields` JSON. See
   // `init/boot-apply.ts` for full rationale.
-  const { runBootTimeApplyIfDev } = await import("../init/boot-apply");
   await runBootTimeApplyIfDev({ caller: "auth-handler" });
 
   // No production migration call here. `registerServices` above already ran
