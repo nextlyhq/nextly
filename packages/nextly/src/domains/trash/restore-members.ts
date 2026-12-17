@@ -261,10 +261,13 @@ export class HeldRelations {
  */
 function removedWithIn(
   restoring: readonly { id: string; tableName: string }[],
-  tableName: string | undefined
+  tableName: string | undefined,
+  fold: IdFold
 ): Set<string> {
   return new Set(
-    restoring.filter(entry => entry.tableName === tableName).map(e => e.id)
+    restoring
+      .filter(entry => entry.tableName === tableName)
+      .map(entry => fold(entry.id))
   );
 }
 
@@ -523,7 +526,8 @@ export async function putBackMembers(
       othersOnly(step.stored.incoming ?? [], step.ownTable, step.id),
       step.id,
       step.holds,
-      removedWithIn(context.restoring, step.ownTable)
+      removedWithIn(context.restoring, step.ownTable, context.fold),
+      context.fold
     );
   }
   for (const step of ordered) {

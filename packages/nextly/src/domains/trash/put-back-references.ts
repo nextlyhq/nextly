@@ -27,6 +27,7 @@ import {
   singleRelationTarget,
   tolerantly,
 } from "./capture-incoming";
+import type { IdFold } from "./restore-relations";
 
 /** What putting references back needs of the database. */
 export type ReferencesDb = Pick<
@@ -136,7 +137,7 @@ async function putBackOneIncoming(
   db: ReferencesDb,
   incoming: KeptIncoming,
   entryId: string,
-  removedWith: ReadonlySet<string>
+  removed: RemovedWith
 ): Promise<number> {
   if (incoming.kind === "column") {
     return putBackColumn(tx, incoming, entryId);
@@ -154,7 +155,7 @@ async function putBackOneIncoming(
     incoming,
     present,
     entryId,
-    removedWith
+    removed
   );
   for (const sourceId of incoming.sourceIds) {
     if (!unchanged.has(sourceId)) continue;
@@ -167,6 +168,12 @@ async function putBackOneIncoming(
     });
   }
   return incoming.sourceIds.length - unchanged.size;
+}
+
+/** The ids the same delete removed, keyed by `fold`, and how the database compares ids. */
+interface RemovedWith {
+  removedWith: ReadonlySet<string>;
+  fold: IdFold;
 }
 
 /**
@@ -184,13 +191,18 @@ async function linksUnchangedSince(
   incoming: Extract<KeptIncoming, { kind: "links" }>,
   present: ReadonlySet<string>,
   entryId: string,
-  removedWith: ReadonlySet<string>
+  { removedWith, fold }: RemovedWith
 ): Promise<Set<string>> {
   const kept = incoming.othersBySource;
   if (kept === undefined) return new Set(present);
   const now = await otherLinksOf(tx, incoming, [...present], entryId);
+  // Compared as the database compares ids: on MySQL a junction may hold
+  // another spelling of an id the same delete removed.
   const outside = (ids: readonly string[]) =>
-    ids.filter(id => !removedWith.has(id)).sort();
+    ids
+      .map(fold)
+      .filter(id => !removedWith.has(id))
+      .sort();
   const same = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((id, at) => id === b[at]);
   return new Set(
@@ -287,7 +299,8 @@ function referencesIn(incoming: KeptIncoming): number {
  * it still exists and still points at this collection, checked against the
  * current definitions before the transaction); answers how many it could not.
  * `removedWith` holds the ids of the entries of the same collection deleted
- * with this one, which the restore brings back with it.
+ * with this one, which the restore brings back with it, each as `fold` keys it
+ * (how the database compares ids).
  */
 export async function putBackIncoming(
   tx: TransactionContext,
@@ -295,7 +308,8 @@ export async function putBackIncoming(
   incoming: readonly KeptIncoming[],
   entryId: string,
   stillHolds: (kept: KeptIncoming) => boolean,
-  removedWith: ReadonlySet<string> = new Set()
+  removedWith: ReadonlySet<string>,
+  fold: IdFold
 ): Promise<number> {
   let leftOut = 0;
   for (const each of incoming) {
@@ -304,7 +318,10 @@ export async function putBackIncoming(
       continue;
     }
     try {
-      leftOut += await putBackOneIncoming(tx, db, each, entryId, removedWith);
+      leftOut += await putBackOneIncoming(tx, db, each, entryId, {
+        removedWith,
+        fold,
+      });
     } catch (error) {
       // A table this process has not registered: refused before any
       // statement, so the transaction is still usable, and nothing of it
