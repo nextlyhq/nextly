@@ -44,19 +44,21 @@ async function stampedTables(
     adapter.dialect,
     [...tables]
   );
-  // A MySQL server may fold table names, and answer a name in its own case.
-  const key = (name: string) =>
-    adapter.dialect === "mysql" ? name.toLowerCase() : name;
-  const stamped = new Set(
-    live
-      .filter(table =>
-        table.columns.some(
-          column => column.name === COMPANION_UPDATED_AT_COLUMN
-        )
+  // A MySQL server that folds table names may answer a name in its own case, so there a name the
+  // read does not give back exactly is looked for folded. The exact name is taken first: on a
+  // server that keeps case, two tables differing only in case stay two tables.
+  const exact = new Map(live.map(table => [table.name, table]));
+  const folded = new Map(live.map(table => [table.name.toLowerCase(), table]));
+  const liveOf = (name: string) =>
+    exact.get(name) ??
+    (adapter.dialect === "mysql" ? folded.get(name.toLowerCase()) : undefined);
+  return new Set(
+    tables.filter(table =>
+      (liveOf(table)?.columns ?? []).some(
+        column => column.name === COMPANION_UPDATED_AT_COLUMN
       )
-      .map(table => key(table.name))
+    )
   );
-  return new Set(tables.filter(table => stamped.has(key(table))));
 }
 
 /**
