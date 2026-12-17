@@ -37,7 +37,7 @@ One command creates a project with the admin and a database:
 npx create-nextly-app@alpha my-app
 ```
 
-The installer asks a few questions. Its default start, Website, creates the project with the official page builder, SEO and Form Builder plugins added. Choose SQLite to try it on your own computer. With PostgreSQL or MySQL, give the connection string, or the installer prints the command that adds each plugin.
+The installer asks a few questions. Its default start, Website, creates the project with the official page builder, SEO and Form Builder plugins added. The default database is SQLite. With PostgreSQL or MySQL, give the connection string, or the installer prints the command that adds each plugin.
 
 ```bash
 cd my-app
@@ -60,7 +60,7 @@ pnpm, yarn and bun work too, and Nextly can be added to an existing Next.js app:
 - **Languages.** Translate collections, singles and components, with a fallback language when a translation is missing.
 - **Roles and permissions.** Role-based permissions for each collection and action, plus field-level read and write rules in code.
 - **Media.** A media library, stored on local disk by default, or on S3 and S3-compatible services (such as Cloudflare R2) or Vercel Blob.
-- **Your database.** PostgreSQL 15 or later, MySQL 8 or later, or SQLite 3.38 or later. SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.
+- **Your database.** PostgreSQL 15 or later, MySQL 8 or later, or SQLite 3.38 or later. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
 - **Connect the rest of your stack.** Signed webhooks with retries and a delivery log, background jobs run by calling one endpoint from your scheduler, and sign-in for your team with email and password, sessions and API keys.
 
 ### Official plugins
@@ -125,10 +125,12 @@ Also published:
 
 ## Requirements
 
-- Node.js 22.22.2 or a later 22.x, 24.15 or a later 24.x, or 26 and later.
-- Next.js 16.5.1 or a later 16.x, with the App Router.
-- React 19.3 or a later 19.x.
-- PostgreSQL, MySQL or SQLite, as above. See [database support](https://nextlyhq.com/docs/database/support).
+| Tool     | Supported                                                                                                      |
+| -------- | -------------------------------------------------------------------------------------------------------------- |
+| Node.js  | 22.22.2 or a later 22.x, 24.15 or a later 24.x, or 26 and later                                                |
+| Next.js  | [Supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements), with the App Router |
+| React    | [Supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements)                      |
+| Database | PostgreSQL, MySQL or SQLite: see [database support](https://nextlyhq.com/docs/database/support)                |
 
 ## Documentation
 
