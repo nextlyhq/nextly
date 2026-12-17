@@ -1507,11 +1507,6 @@
         "count": 1
       }
     },
-    "packages/builder/src/styles/breakpoints.ts": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "packages/builder/src/canvas/canvas.tsx": {
       "complexity_high": {
         "count": 1
@@ -1532,6 +1527,11 @@
     },
     "packages/builder/src/shell/shell-regions.tsx": {
       "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "packages/builder/src/styles/breakpoints.ts": {
+      "crap_moderate": {
         "count": 1
       }
     },
@@ -3286,16 +3286,72 @@
     },
     "packages/nextly/src/route-handler/route-parser.ts": {
       "complexity_critical": {
-        "count": 10
+        "count": 1
       },
       "crap_critical": {
-        "count": 10
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/collections.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
       },
       "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/email.ts": {
+      "complexity_moderate": {
         "count": 2
       },
       "crap_moderate": {
-        "count": 3
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/roles.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/singles.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/users.ts": {
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/versions.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/webhooks.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
       }
     },
     "packages/nextly/src/routeHandler.ts": {
