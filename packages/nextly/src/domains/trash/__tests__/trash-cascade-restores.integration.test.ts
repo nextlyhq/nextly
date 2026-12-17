@@ -198,8 +198,11 @@ async function read(
       string,
       unknown
     >;
-  } catch {
-    return undefined;
+  } catch (error) {
+    // Only an entry that is not there reads as absent: any other failure
+    // of the read fails the test, never passing for "not restored".
+    if (NextlyError.is(error) && error.statusCode === 404) return undefined;
+    throw error;
   }
 }
 
