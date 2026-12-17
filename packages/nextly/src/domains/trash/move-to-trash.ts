@@ -35,6 +35,7 @@ import { removeDeletedDocumentReviewStates } from "../workflows/review-state-cle
 import { captureDeletedWith } from "./capture-deleted-with";
 import { captureEntry, type CapturedField } from "./capture-entry";
 import { fieldHasReadRule } from "./field-read-rule";
+import { idChunks } from "./id-chunks";
 import { keptColumn } from "./kept-values";
 import { requiredTargets } from "./put-back-order";
 import { referrerIntents, registryLookup } from "./referrers";
@@ -101,24 +102,41 @@ export type MoveEntryToTrashResult =
        * The entries the delete takes with it, for the delete to sweep as it
        * sweeps the entry (`sweepTaken`) once its own row is gone.
        */
-      taken: { collection: string; entryId: string }[];
+      taken: TakenEntry[];
     }
   | { trashed: false };
 
+/** An entry a delete took with it: its collection, its id, and its field-group rows by table. */
+export interface TakenEntry {
+  collection: string;
+  entryId: string;
+  groupRows: { table: string; ids: string[] }[];
+}
+
 /**
  * Sweeps each entry a delete took with it as the delete sweeps the entry: its
- * version pins and markers, readers' dashboard pins of it, its record of the
- * media it used (`sweepDeletedDocument`), and its review state, so no list,
- * count or stage shows an entry that is gone. Each is kept in the record and
- * put back by a restore. Called once the delete's own row is gone, beside the
- * entry's own sweep, so a delete refused after the copy leaves them all.
+ * field-group rows (nothing deletes them through a key, and a unique value in
+ * one would stay taken), its version pins and markers, readers' dashboard pins
+ * of it, its record of the media it used (`sweepDeletedDocument`), and its
+ * review state, so no list, count, stage or unique value holds an entry that
+ * is gone. Each is kept in the record and put back by a restore. Called once
+ * the delete's own row is gone, beside the entry's own sweep, so a delete
+ * refused after the copy leaves them all.
  */
 export async function sweepTaken(
   tx: TransactionContext,
-  taken: readonly { collection: string; entryId: string }[],
+  taken: readonly TakenEntry[],
   tables: DashboardTables
 ): Promise<void> {
   for (const each of taken) {
+    // Exactly the rows kept for it, by id.
+    for (const { table, ids } of each.groupRows) {
+      for (const part of idChunks(ids)) {
+        await tx.delete(table, {
+          and: [{ column: "id", op: "IN", value: part }],
+        });
+      }
+    }
     const ref = {
       scopeKind: "collection" as const,
       scopeSlug: each.collection,
@@ -251,6 +269,7 @@ export async function moveEntryToTrash(
     await registryLookup(tx, table => db.tableExistsThrough(tx, table))
   );
   const dropped = mergeIntents([revalidation, ...referrers]);
+  const groupTables = new Set(fieldGroups.map(group => group.tableName));
   const trashedAt = input.now ?? new Date();
   const trashId = randomUUID();
   // Hidden and password values left out, as every delivery leaves them out:
@@ -291,6 +310,15 @@ export async function moveEntryToTrash(
     taken: deletedWith.map(member => ({
       collection: member.collection,
       entryId: member.entryId,
+      groupRows: member.stored.tables
+        .filter(kept => groupTables.has(kept.table))
+        .map(kept => ({
+          table: kept.table,
+          ids: kept.rows.flatMap(row => {
+            const id = idHeld(keptColumn(row, "id"));
+            return id === undefined ? [] : [id];
+          }),
+        })),
     })),
   };
 }

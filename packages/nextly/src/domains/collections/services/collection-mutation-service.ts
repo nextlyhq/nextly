@@ -438,6 +438,7 @@ import {
 import {
   moveEntryToTrash,
   sweepTaken,
+  type TakenEntry,
   noteTrashedEntryDeletion,
   withdrawTrashCopy,
 } from "../../trash/move-to-trash";
@@ -3032,7 +3033,7 @@ export class CollectionMutationService extends BaseService {
        */
       takenAlong?: (taken: {
         revalidation: RevalidationIntent | undefined;
-        entries: { collection: string; entryId: string }[];
+        entries: TakenEntry[];
       }) => void;
     }
   ): Promise<string | undefined> {
@@ -24697,7 +24698,7 @@ export class CollectionMutationService extends BaseService {
       // The cached reads of the entries a relation deletes with this one, and
       // the entries, taken out of their workflow once this row is gone.
       let takenAlongRevalidation: RevalidationIntent | undefined;
-      let takenAlongEntries: { collection: string; entryId: string }[] = [];
+      let takenAlongEntries: TakenEntry[] = [];
       // Every locale's slug for a localized collection, read on the pool BEFORE
       // the transaction opens (like webhookFields above). Reading it inside the
       // transaction would either poison the transaction on error, or, on
@@ -29901,7 +29902,7 @@ export class CollectionMutationService extends BaseService {
       // below, which then goes on as before. Kept for the catch: a soft
       // failure before the row is removed withdraws the copy.
       let takenAlongRevalidation: RevalidationIntent | undefined;
-      let takenAlongEntries: { collection: string; entryId: string }[] = [];
+      let takenAlongEntries: TakenEntry[] = [];
       const trashed = await this.moveDeletedEntryToTrash(tx, {
         collectionName: params.collectionName,
         tableName,

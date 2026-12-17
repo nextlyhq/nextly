@@ -83,6 +83,9 @@ const DESKS = "trashgrp_desks";
 const DRAFTS = "trashgrp_drafts";
 const BLOCKERS = "trashgrp_blockers";
 const DRAFTS_RENAMED = "trashgrp_notes_in_draft";
+const SHELVES = "trashgrp_shelves";
+const LABELS = "trashgrp_labels";
+const TAG = "trashgrp_tag";
 
 const SILENT = {
   debug: () => {},
@@ -908,6 +911,51 @@ describe.each(getConfiguredTestDialects())(
           part: null,
         })
       ).not.toBeNull();
+    });
+
+    it("takes the field-group rows of an entry it takes, freeing their unique values, and puts them back", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      current = await createTestNextly({
+        dialect,
+        fieldGroups: [
+          defineFieldGroup({
+            slug: TAG,
+            fields: [text({ name: "code", unique: true })],
+          }),
+        ],
+      });
+      const t = current;
+      await builderCollection(SHELVES, [{ name: "name", type: "text" }]);
+      await builderCollection(LABELS, [
+        { name: "title", type: "text" },
+        { name: "tag", type: "component", component: TAG },
+        pointsAt("shelf", SHELVES, "cascade"),
+      ]);
+      const shelf = await make(t, SHELVES, { name: "Top" });
+      const label = await make(t, LABELS, {
+        title: "First",
+        tag: { code: "A1" },
+        shelf,
+      });
+      const groupRows = async () =>
+        (
+          await t.adapter.select(`fg_${TAG}`, {
+            where: { and: [{ column: "_parent_id", op: "=", value: label }] },
+          })
+        ).length;
+      expect(await groupRows()).toBe(1);
+
+      await t.nextly.delete({ collection: SHELVES, id: shelf });
+      expect(await groupRows()).toBe(0);
+
+      await t.nextly.trash.restore({ id: shelf });
+      expect(await groupRows()).toBe(1);
+
+      // Deleted again: its code is free for another label.
+      await t.nextly.delete({ collection: SHELVES, id: shelf });
+      await expect(
+        make(t, LABELS, { title: "Second", tag: { code: "A1" } })
+      ).resolves.toBeTypeOf("string");
     });
 
     it("restores an entry of a collection renamed since the delete", async () => {

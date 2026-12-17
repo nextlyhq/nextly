@@ -168,12 +168,14 @@ async function captureMember(
   });
   if (captured === undefined) return undefined;
   // What the delete removes with it: its own rows and its rows per language,
-  // through their keys, and what it sweeps in code as it sweeps the entry
-  // (`sweepTaken`): its version pins and markers, readers' dashboard pins of
-  // it, its record of the media it used, and its review state.
+  // through their keys, and what it removes in code as it does the entry's
+  // (`sweepTaken`): its field-group rows (a unique value in one would stay
+  // taken), its version pins and markers, readers' dashboard pins of it, its
+  // record of the media it used, and its review state.
   const removed = new Set([
     child.tableName,
     `${child.tableName}${STORAGE_FORMAT.companionSuffix}`,
+    ...context.fieldGroupTables,
     VERSION_PINS_TABLE,
     VERSION_VIEWS_TABLE,
     DASHBOARD_PINS_TABLE,
