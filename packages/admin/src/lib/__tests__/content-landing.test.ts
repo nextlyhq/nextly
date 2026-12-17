@@ -218,7 +218,7 @@ describe("where a click on Content lands", () => {
       land(null, {
         groups: [],
         lists: { collections: [], singles: [] },
-        pluginItemHref: "/admin/plugins/shop/orders",
+        pluginItemHrefs: ["/admin/plugins/shop/orders"],
       })
     ).toEqual({ kind: "open", href: "/admin/plugins/shop/orders" });
   });
@@ -366,6 +366,32 @@ describe("where Content lands for a person leaving a Single by its back link", (
         leaving: "homepage",
       })
     ).toEqual({ kind: "open", href: "/admin/collections/posts" });
+  });
+
+  it("passes over a plugin's link to the Single being left, its form or its own views", () => {
+    const onlyHomepage = {
+      lists: { collections: [], singles: [single("homepage")] },
+      leaving: "homepage",
+    };
+    // Fails against opening the first plugin link as it is: Back to content
+    // would reopen the Homepage by another address.
+    expect(
+      land(null, {
+        ...onlyHomepage,
+        pluginItemHrefs: [
+          "/admin/singles/homepage",
+          "/admin/singles/homepage/builder?field=layout",
+          "/admin/plugins/shop/orders",
+        ],
+      })
+    ).toEqual({ kind: "open", href: "/admin/plugins/shop/orders" });
+    // Only the Single's own addresses: the way out is the dashboard.
+    expect(
+      land(null, {
+        ...onlyHomepage,
+        pluginItemHrefs: ["/admin/singles/homepage"],
+      })
+    ).toEqual({ kind: "open", href: "/admin" });
   });
 
   it("still opens a kept list that is not the Single being left", () => {

@@ -44,6 +44,7 @@ import { protectedApi } from "@admin/lib/api/protectedApi";
 import { peekStartupAnswer } from "@admin/lib/api/startup-request";
 import { sessionOfBody, signedInEmail } from "@admin/lib/auth/session";
 import {
+  confirmedPerson,
   deviceMemorySession,
   keepPersonalPreference,
   onDeviceMemoryChange,
@@ -475,10 +476,12 @@ function sendChange(queryClient: QueryClient, change: MyPreferencesChange) {
   );
   const mine = ++sent;
   const session = deviceMemorySession();
+  const person = confirmedPerson();
   noteChangeOnItsWay(queryClient, session, 1);
   void loadSending()
     .then(
-      module => module.sendDrawnChange(queryClient, change, mine, session),
+      module =>
+        module.sendDrawnChange(queryClient, change, mine, session, person),
       () => {
         // Not loaded (the admin was updated, or the network dropped): the
         // change stays drawn and is not kept, as a refused one, and where no

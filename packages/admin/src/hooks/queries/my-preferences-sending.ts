@@ -28,35 +28,41 @@ import {
 
 /**
  * Each page's change on its way, settled either way, by its query cache and
- * the device-memory session it was made in: a change is sent once the one
- * before it has been answered, so the server keeps them in the order the
- * person made them, whatever order requests would otherwise arrive in. None
- * while nothing is on its way, so a change is sent at once.
+ * the person who made it: a change is sent once the one before it has been
+ * answered, so the server keeps them in the order the person made them,
+ * whatever order requests would otherwise arrive in, across a sign-out and
+ * back in too. None while nothing is on its way, so a change is sent at once.
  *
- * 🔴 Kept per session: the person who signs in next never waits behind the
+ * 🔴 Kept per person: the person who signs in next never waits behind the
  * last person's request, which may never be answered; its answer is theirs and
  * not drawn (`stillTheirs`), and a change of theirs still waiting is not sent.
+ * A change made before anyone is confirmed is queued by its session.
  */
-const writing = new WeakMap<QueryClient, Map<number, Promise<void>>>();
+const writing = new WeakMap<QueryClient, Map<string, Promise<void>>>();
 
-/** Send `write` after the change on its way in `session` on this page, or at once. */
+/** Send `write` after the change on its way from `writer` on this page, or at once. */
 function inOrder<T>(
   queryClient: QueryClient,
-  session: number,
+  writer: string,
   write: () => Promise<T>
 ): Promise<T> {
-  const bySession =
-    writing.get(queryClient) ?? new Map<number, Promise<void>>();
-  writing.set(queryClient, bySession);
-  const before = bySession.get(session);
+  const byWriter = writing.get(queryClient) ?? new Map<string, Promise<void>>();
+  writing.set(queryClient, byWriter);
+  // Another person's change still on its way is left to settle on its own:
+  // nothing waits on it here any more, so its entry is let go rather than
+  // kept for the page's life where it never settles.
+  for (const other of [...byWriter.keys()]) {
+    if (other !== writer) byWriter.delete(other);
+  }
+  const before = byWriter.get(writer);
   const sending = before === undefined ? write() : before.then(write);
   const settled = sending.then(
     () => undefined,
     () => undefined
   );
-  bySession.set(session, settled);
+  byWriter.set(writer, settled);
   void settled.then(() => {
-    if (bySession.get(session) === settled) bySession.delete(session);
+    if (byWriter.get(writer) === settled) byWriter.delete(writer);
   });
   return sending;
 }
@@ -70,9 +76,11 @@ export function sendDrawnChange(
   queryClient: QueryClient,
   change: MyPreferencesChange,
   mine: number,
-  session: number
+  session: number,
+  /** The person confirmed when the change was made, or `null` before one is. */
+  person: string | null
 ): Promise<void> {
-  return inOrder(queryClient, session, () =>
+  return inOrder(queryClient, person ?? `session:${session}`, () =>
     // Waiting its turn, the change may outlive the person who made it: sent
     // after they signed out, it would change whoever signed in next.
     stillTheirs(session)

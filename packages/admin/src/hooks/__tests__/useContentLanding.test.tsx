@@ -38,9 +38,20 @@ const state = vi.hoisted(() => ({
     { id: "3", slug: "homepage", label: "Homepage" },
   ] as unknown as ApiSingle[],
   /** The plugin menu items placed under Collections, as the admin resolves them. */
-  pluginCollectionItems: [] as Array<{ label: string; to: string }>,
+  pluginCollectionItems: [] as Array<{
+    label: string;
+    to: string;
+    children?: Array<{ label: string; to: string }>;
+  }>,
   /** The permission list, a read of its own beside the content answer. */
-  permissionList: { hasAnswer: true, error: null as Error | null },
+  /** Whether each kind's stored pins have been read, and which rows are pinned. */
+  pinsLoaded: true,
+  pinned: [] as string[],
+  permissionList: {
+    hasAnswer: true,
+    isFetching: false,
+    error: null as Error | null,
+  },
 }));
 
 const GROUPS: ContentMenuGroup[] = [
@@ -76,9 +87,13 @@ vi.mock("@admin/hooks/useSidebarContentLists", () => ({
     error: state.collectionsError,
     retry: () => {},
   }),
-  useSidebarCollectionPins: () => ({ isPinned: () => false }),
+  useSidebarCollectionPins: () => ({
+    isPinned: (slug: string) => state.pinned.includes(slug),
+    isLoaded: state.pinsLoaded,
+  }),
   useSidebarSingleList: () => ({
     isPinned: () => false,
+    pinsLoaded: state.pinsLoaded,
     items: state.readableSingles,
     isComplete: true,
     error: null,
@@ -91,6 +106,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
     retry: () => {},
     hasPermission: () => true,
     hasAnswer: state.permissionList.hasAnswer,
+    isFetching: state.permissionList.isFetching,
     error: state.permissionList.error,
   }),
 }));
@@ -164,7 +180,9 @@ beforeEach(() => {
     { id: "3", slug: "homepage", label: "Homepage" },
   ] as unknown as ApiSingle[];
   state.pluginCollectionItems = [];
-  state.permissionList = { hasAnswer: true, error: null };
+  state.permissionList = { hasAnswer: true, isFetching: false, error: null };
+  state.pinsLoaded = true;
+  state.pinned = [];
 });
 
 describe("where a click on Content lands, as the page has it", () => {
@@ -313,6 +331,22 @@ describe("where a click on Content lands, as the page has it", () => {
       status: "settled",
       landing: { kind: "open", href: "/admin/plugins/shop/orders" },
     });
+    // A branch whose first child links out, and whose next opens in the
+    // admin: the next. Fails against reading a branch by its first child.
+    state.pluginCollectionItems = [
+      {
+        label: "Shop",
+        to: "/admin/plugins/shop",
+        children: [
+          { label: "Docs", to: "https://docs.example.com" },
+          { label: "Orders", to: "/admin/plugins/shop/orders" },
+        ],
+      },
+    ];
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/plugins/shop/orders" },
+    });
     // Only external items: there is nothing in the admin to open.
     state.pluginCollectionItems = [
       { label: "Docs", to: "https://example.com/docs" },
@@ -331,22 +365,56 @@ describe("where a click on Content lands, as the page has it", () => {
     ];
     // Fails against judging the plugin items on a list not yet read: none
     // would be granted, and the page would say there is nothing to open.
-    state.permissionList = { hasAnswer: false, error: null };
+    state.permissionList = { hasAnswer: false, isFetching: true, error: null };
     expect(landing()).toEqual({ status: "pending" });
-    state.permissionList = { hasAnswer: false, error: new Error("offline") };
+    const offline = new Error("offline");
+    state.permissionList = {
+      hasAnswer: false,
+      isFetching: false,
+      error: offline,
+    };
     expect(landing()).toMatchObject({
       status: "failed",
       failure: { title: "Couldn't check your access" },
     });
-    state.permissionList = { hasAnswer: true, error: null };
+    // Asked again: the failure kept meanwhile is not yet the answer.
+    state.permissionList = {
+      hasAnswer: false,
+      isFetching: true,
+      error: offline,
+    };
+    expect(landing()).toEqual({ status: "pending" });
+    state.permissionList = { hasAnswer: true, isFetching: false, error: null };
     expect(landing()).toEqual({
       status: "settled",
       landing: { kind: "open", href: "/admin/plugins/shop/orders" },
     });
   });
 
+  it("waits for the stored pins before the first item, and then opens the pinned row", () => {
+    state.pinned = ["posts"];
+    // Fails against settling before the pins are read: Pages, the first row
+    // without them, where the panel draws the pinned Posts first.
+    state.pinsLoaded = false;
+    expect(landing()).toEqual({ status: "pending" });
+    state.pinsLoaded = true;
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/posts" },
+    });
+  });
+
+  it("opens a valid kept list without waiting for the pins", () => {
+    state.pinsLoaded = false;
+    state.preferences.data.contentLastList = "collection:pages";
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
   it("never waits on the permission list for a reader with a collection or Single to open", () => {
-    state.permissionList = { hasAnswer: false, error: null };
+    state.permissionList = { hasAnswer: false, isFetching: true, error: null };
     expect(landing()).toEqual({
       status: "settled",
       landing: { kind: "open", href: "/admin/collections/pages" },

@@ -40,10 +40,7 @@ import {
   useSidebarSingleList,
 } from "@admin/hooks/useSidebarContentLists";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
-import {
-  firstMenuLink,
-  resolveVisibleMenuItems,
-} from "@admin/lib/plugins/menu";
+import { resolveVisibleMenuItems } from "@admin/lib/plugins/menu";
 import {
   contentLanding,
   type ContentLanding,
@@ -63,7 +60,7 @@ export type ContentLandingState =
   | { status: "failed"; failure: ContentLandingFailure }
   | {
       status: "settled";
-      landing: Exclude<ContentLanding, { kind: "plugin-items-unknown" }>;
+      landing: Exclude<ContentLanding, { kind: "unknown" }>;
     };
 
 /** The access and list reads a failure is judged by, as their hooks give them. */
@@ -168,10 +165,11 @@ function settledOrAsking(
   permissionsError: Error | null,
   retry: () => void
 ): ContentLandingState {
-  if (landing.kind !== "plugin-items-unknown") {
-    return { status: "settled", landing };
+  if (landing.kind !== "unknown") return { status: "settled", landing };
+  // The pins are read just after the first render: waited for, never failed.
+  if (landing.on === "pins" || permissionsError === null) {
+    return { status: "pending" };
   }
-  if (permissionsError === null) return { status: "pending" };
   return {
     status: "failed",
     failure: {
@@ -223,26 +221,27 @@ function singleAddress(
 }
 
 /**
- * The first plugin menu item placed under Collections or Singles that opens
- * in the admin, or `null`. An item linking outside it (an absolute or
- * protocol-relative URL) is passed over: a click on Content never takes the
+ * The plugin menu items placed under Collections or Singles that open in the
+ * admin, by their links in the panel's order. A link outside it (an absolute
+ * or protocol-relative URL) is left out: a click on Content never takes the
  * reader off the admin, and its forward would read such a link as an admin path.
  */
-function pluginMenuHref(
+function pluginMenuHrefs(
   plugins: Parameters<typeof resolveVisibleMenuItems>[0],
   hasPermission: Parameters<typeof resolveVisibleMenuItems>[1]
-): string | null {
+): string[] {
   const items = [
     ...resolveVisibleMenuItems(plugins, hasPermission, "collections"),
     ...resolveVisibleMenuItems(plugins, hasPermission, "singles"),
   ];
-  // Each item's own link, as the panel's row for it opens it.
-  const links = items.map(item => firstMenuLink([item]));
-  return (
-    links.find(
-      (link): link is string => link !== undefined && !isExternalHref(link)
-    ) ?? null
-  );
+  // Each item's links in the order the panel offers them: a branch's
+  // children first, then its own address. A branch whose first child links
+  // out may still have one that opens in the admin.
+  const links = items.flatMap(item => [
+    ...(item.children ?? []).map(child => child.to),
+    item.to,
+  ]);
+  return links.filter(link => !isExternalHref(link));
 }
 
 export function useContentLanding({
@@ -262,6 +261,7 @@ export function useContentLanding({
     retry,
     hasPermission,
     hasAnswer: permissionsAnswered,
+    isFetching: permissionsAsked,
     error: permissionsError,
   } = useCurrentUserPermissions();
   const branding = useBranding();
@@ -301,10 +301,12 @@ export function useContentLanding({
       isPinned: pinnedIn(collectionPins, singles),
       leaving,
       singleHref: singleAddress(addressOf, singles),
-      pluginItemHref: pluginMenuHref(branding?.plugins, hasPermission),
+      pluginItemHrefs: pluginMenuHrefs(branding?.plugins, hasPermission),
       pluginItemsKnown: permissionsAnswered,
+      pinsKnown: collectionPins.isLoaded && singles.pinsLoaded,
     }),
-    permissionsError,
+    // A failure kept while the list is asked again is not yet the answer.
+    permissionsAsked ? null : permissionsError,
     retry
   );
 }

@@ -137,5 +137,7 @@ export function useSidebarSingleList({
     retry: () => void query.refetch(),
     isPinned: pins.isPinned,
     togglePin: pins.togglePin,
+    // Whether the stored pins are read, for a reader deciding by them.
+    pinsLoaded: pins.isLoaded,
   };
 }

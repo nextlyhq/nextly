@@ -61,6 +61,16 @@ test("Content opens the list last opened from its panel, and so do its three old
   // The separating property: the list kept is not where an empty memory lands.
   expect(kept).not.toBe(lists[0]);
 
+  // The click keeps the list on the server; the reloads below read it there,
+  // so they wait for that write to be answered.
+  const keptKey = `collection:${kept.split("/").at(-1) ?? ""}`;
+  const keptOnServer = page.waitForResponse(
+    response =>
+      response.url().endsWith("/me/preferences") &&
+      response.request().method() === "PATCH" &&
+      (response.request().postData() ?? "").includes(keptKey) &&
+      response.ok()
+  );
   await page.getByTestId("sub-sidebar").locator(`a[href="${kept}"]`).click();
   await page.waitForURL(url => url.pathname === kept);
 
@@ -88,6 +98,7 @@ test("Content opens the list last opened from its panel, and so do its three old
 
   // A fresh page reads the kept list from the server, and each old address
   // leads to it, in place of itself so Back skips the bounce.
+  await keptOnServer;
   for (const address of OLD_ADDRESSES) {
     await gotoAdmin(page, address);
     await page.waitForURL(url => url.pathname === kept);

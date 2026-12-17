@@ -63,10 +63,21 @@ function contentList(page: Page): Locator {
     .getByRole("navigation", { name: "Content" });
 }
 
-/** Where Content lands, by the rail's own entry, with the panel beside it. */
+/**
+ * Where Content lands, by the rail's own entry, with the panel beside it. The
+ * tests here share an account, so the list Content keeps is set to Posts
+ * first: a Homepage kept by an earlier test would open in its builder, which
+ * draws no panel. A test that means Content to reopen a kept one sets it
+ * after, by opening it from the panel.
+ */
 async function openContent(page: Page): Promise<void> {
   await gotoAdmin(page, "/");
   await waitForShellAnswers(page);
+  const kept = await page.request.patch("/admin/api/me/preferences", {
+    data: { contentLastList: "collection:posts" },
+    headers: { origin: new URL(page.url()).origin },
+  });
+  expect(kept.ok(), await kept.text()).toBe(true);
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Content", exact: true })
