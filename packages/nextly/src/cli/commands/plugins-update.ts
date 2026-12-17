@@ -44,7 +44,6 @@
  * nextly plugins update --all
  * ```
  */
-import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -101,6 +100,7 @@ import { answered } from "../utils/prompt-cancelled";
 
 import {
   actionOptions,
+  askInTerminal,
   exitCodeOf,
   installedPackages,
   installStep,
@@ -148,7 +148,7 @@ import {
   type PluginUpdatePlan,
 } from "./plugins-add/plan";
 import { pluginRecordFile } from "./plugins-add/project-files";
-import { readDeclaration } from "./plugins-add/registration";
+import { readDeclaration, settleOptions } from "./plugins-add/registration";
 import {
   pluginRegistry,
   versionsNewestFirst,
@@ -156,6 +156,7 @@ import {
   type RegistryPackage,
 } from "./plugins-add/registry-read";
 import { runInstall } from "./plugins-add/run-install";
+import { inItsOwnProcess, type OwnRun } from "./plugins-update/own-process";
 import {
   detectPackageManager,
   type PackageManager,
@@ -846,61 +847,6 @@ async function approvedUpdate(
   return answer === true;
 }
 
-/** A problem as a `--json` document carries it. */
-interface DocumentProblem {
-  code: string;
-  message: string;
-  cause: string | null;
-  next: string | null;
-}
-
-/** What a run of this command line in a process of its own ended with, and its document where it wrote one. */
-interface OwnRun<Result> {
-  exitCode: number;
-  result: Result | null | undefined;
-  problem: DocumentProblem | undefined;
-}
-
-/**
- * Runs this command line again, as `nextly <args>`, in a process of its own,
- * started as this one was. A process keeps the code of a plugin it has
- * loaded, so a step that must run a newer version's code runs where none was
- * loaded yet. With `json`, the run asks nothing, writes its progress to
- * standard error and its document is read back; otherwise it shares the
- * terminal.
- */
-function inItsOwnProcess<Result>(
-  args: readonly string[],
-  json: boolean
-): Promise<OwnRun<Result>> {
-  return new Promise((done, failed) => {
-    const child = spawn(
-      process.execPath,
-      [...process.execArgv, process.argv[1] ?? "", ...args],
-      { stdio: json ? ["ignore", "pipe", "inherit"] : "inherit" }
-    );
-    let output = "";
-    child.stdout?.on("data", chunk => (output += String(chunk)));
-    child.on("error", failed);
-    child.on("close", code => {
-      let document:
-        | { result: Result | null; errors: DocumentProblem[] }
-        | undefined;
-      try {
-        document = json ? (JSON.parse(output) as typeof document) : undefined;
-      } catch {
-        // A run that wrote no document ended before it could say why.
-        document = undefined;
-      }
-      done({
-        exitCode: code ?? 1,
-        result: document?.result,
-        problem: document?.errors[0],
-      });
-    });
-  });
-}
-
 /** The flags a run in its own process repeats: the project, the config and the plugin's options. */
 function projectFlags(options: ResolvedUpdateOptions): string[] {
   const cwd = resolve(options.cwd ?? process.cwd());
@@ -1037,7 +983,7 @@ async function applyUpdate(
         step: "declaration",
         run: async () => {
           run = await addInItsOwnProcess(planned.read.name, options);
-          if (run.exitCode === 130) throw new ApplyStopped();
+          if (run.stopped || run.exitCode === 130) throw new ApplyStopped();
           if (run.exitCode !== 0) {
             throw NextlyError.conflict({
               reason: "state",
@@ -1115,6 +1061,29 @@ function doneLines(entry: PluginUpdateEntry): string[] {
 }
 
 /**
+ * The options the newer version asks for, each as `<name>=<value>`: as
+ * given with `--option`, and any left out asked for at a terminal. The add's
+ * apply runs in a process of its own under `--json`, where nothing is asked,
+ * so they are settled here and passed to it. With no one to ask, the plan
+ * has refused one left out already.
+ */
+async function optionsToPassOn(
+  manifest: PackageManifest,
+  options: ResolvedUpdateOptions
+): Promise<string[]> {
+  const declared = readDeclaration(manifest);
+  const given = options.option ?? [];
+  if (declared.kind !== "declared") return [...given];
+  const values = await settleOptions(
+    String(manifest.name),
+    declared.registration.options,
+    given,
+    canPrompt() && options.json !== true ? askInTerminal : undefined
+  );
+  return Object.entries(values).map(([name, value]) => `${name}=${value}`);
+}
+
+/**
  * Updates one plugin: plans, prints the plan, and, without `--plan` or
  * `--dry-run`, applies it once approved.
  */
@@ -1138,6 +1107,7 @@ async function updateOne(
     return { entry: { package: from, outcome: "planned", plan }, exitCode: 0 };
   }
   let approval: boolean;
+  let option: string[] = [];
   try {
     // Access only the app's own config grants is never granted here: refused
     // before any question, with the line for the person to add.
@@ -1145,6 +1115,12 @@ async function updateOne(
       throw pluginAddNeedsConsent(plan.plugin.package, plan.consent);
     }
     approval = await approvedUpdate(plan, options);
+    if (approval) {
+      option = await optionsToPassOn(
+        step.planned.planned.read.manifest,
+        options
+      );
+    }
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
     return {
@@ -1160,7 +1136,12 @@ async function updateOne(
       exitCode: 0,
     };
   }
-  const outcome = await applyUpdate(step.planned, cwd, options, context);
+  const outcome = await applyUpdate(
+    step.planned,
+    cwd,
+    { ...options, option },
+    context
+  );
   if (
     outcome.entry.outcome === "applied" ||
     outcome.entry.outcome === "failed"
@@ -1301,7 +1282,8 @@ function updateInItsOwnProcess(
     const { problem } = run;
     return {
       result: run.result ?? { plugins: [] },
-      exitCode: run.exitCode,
+      // A stopped run ends the rest as stopped, however it ended itself.
+      exitCode: run.stopped ? 130 : run.exitCode,
       ...(problem === undefined
         ? {}
         : {

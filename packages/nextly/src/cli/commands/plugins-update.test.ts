@@ -50,6 +50,34 @@ vi.mock("../environment", async () => ({
   environmentFolder: () => environment.folder,
 }));
 
+/** What the person types at a question, and each command line run in a process of its own. */
+const asked = vi.hoisted(() => ({
+  typed: [] as string[],
+  ownRuns: [] as string[][],
+}));
+
+vi.mock("@clack/prompts", async () => ({
+  ...(await vi.importActual<typeof import("@clack/prompts")>("@clack/prompts")),
+  text: async () => asked.typed.shift() ?? "",
+}));
+
+// The add's apply, which runs in a process of its own, is the integration
+// test's; here what it is started with is read.
+vi.mock("./plugins-update/own-process", () => ({
+  inItsOwnProcess: async (args: string[]) => {
+    asked.ownRuns.push(args);
+    return { exitCode: 0, result: null, problem: undefined, stopped: false };
+  },
+}));
+
+// The package manager, which the apply's install runs, does nothing here.
+vi.mock("./plugins-add/run-install", async () => ({
+  ...(await vi.importActual<typeof import("./plugins-add/run-install")>(
+    "./plugins-add/run-install"
+  )),
+  runInstall: async () => ({ code: 0, stopped: false }),
+}));
+
 vi.mock("../../domains/schema/migrate/can-prompt", async () => ({
   ...(await vi.importActual<
     typeof import("../../domains/schema/migrate/can-prompt")
@@ -151,7 +179,47 @@ const PG_V2 = version(
   declared({ databases: ["postgresql"] })
 );
 
+/** The page both versions of the wrapping plugin copy into the project. */
+const WRAP_PAGE = { from: "templates/page.tsx", to: "app/wrap/page.tsx" };
+
+/** A plugin whose newer version wraps the Next.js config, which the older one left alone. */
+const WRAP_V1 = version(
+  "@acme/wrap",
+  "1.0.0",
+  declared({ files: [WRAP_PAGE] })
+);
+const WRAP_V2 = version(
+  "@acme/wrap",
+  "2.0.0",
+  declared({
+    files: [
+      WRAP_PAGE,
+      {
+        edit: "wrap",
+        to: "next.config.ts",
+        wrapper: { import: "@acme/wrap/next", export: "withWrap" },
+      },
+    ],
+  })
+);
+
+/** A plugin whose newer version is called with an option the older one did not ask for. */
+const OPTS_V1 = version("@acme/opts", "1.0.0", declared());
+const OPTS_V2 = version(
+  "@acme/opts",
+  "2.0.0",
+  declared({
+    plugin: {
+      export: "optsPlugin",
+      call: true,
+      options: { color: { description: "The colour notes are shown in" } },
+    },
+  })
+);
+
 const PACKAGES = {
+  "@acme/opts": entry("@acme/opts", [OPTS_V1, OPTS_V2]),
+  "@acme/wrap": entry("@acme/wrap", [WRAP_V1, WRAP_V2]),
   "@acme/pg": entry("@acme/pg", [PG_V1, PG_V2]),
   "@acme/same": entry("@acme/same", [SAME_V1, SAME_V2]),
   "@acme/notes": entry("@acme/notes", [V1, V2, V3]),
@@ -182,6 +250,8 @@ beforeEach(async () => {
   cwd = await mkdtemp(join(tmpdir(), "nextly-plugins-update-"));
   prompt.terminal = false;
   environment.folder = undefined;
+  asked.typed = [];
+  asked.ownRuns = [];
 });
 
 afterEach(async () => {
@@ -372,6 +442,30 @@ describe("the plan of what changes", () => {
     expect(await files()).toEqual(before);
   });
 
+  it("shows, and would put back, a file the newer version changes under another name than it declares", async () => {
+    await project(WRAP_V1);
+    // The page the older version added, which the newer one leaves as it is.
+    await mkdir(join(cwd, "app", "wrap"), { recursive: true });
+    await writeFile(join(cwd, "app/wrap/page.tsx"), "export default 1;\n");
+    // The project's Next.js config is the .mjs one; the declaration names the .ts one.
+    await writeFile(
+      join(cwd, "next.config.mjs"),
+      "const nextConfig = {};\n\nexport default nextConfig;\n"
+    );
+    const { run } = update(
+      "@acme/wrap",
+      { plan: true },
+      { "@acme/wrap": "1.0.0" }
+    );
+    const plan = planOf((await run).result.plugins);
+    expect(plan.files).toEqual([
+      expect.objectContaining({ path: "next.config.mjs", change: "wrap" }),
+    ]);
+    expect(pluginUpdatePlanText(plan)).toContain(
+      "  ~ file         next.config.mjs wrapped in withWrap"
+    );
+  });
+
   it("plans the version asked for", async () => {
     await project(V1);
     const { run } = update("@acme/notes@2.0.0", { plan: true });
@@ -447,6 +541,52 @@ describe("the plan of what changes", () => {
     const outcome = await run;
     expect(outcome.exitCode).toBe(2);
     expect(outcome.error?.code).toBe("PLUGIN_UPDATE_NEW_ACCESS");
+  });
+});
+
+describe("an option the newer version asks for", () => {
+  it("is asked for at a terminal once approved, and passed to the add's apply", async () => {
+    await project(OPTS_V1, "optsPlugin");
+    prompt.terminal = true;
+    asked.typed = ["blue"];
+    const { run } = update(
+      "@acme/opts",
+      { yes: true },
+      { "@acme/opts": "1.0.0" }
+    );
+    const outcome = await run;
+    expect(outcome.error).toBeUndefined();
+    expect(asked.typed).toEqual([]);
+    expect(asked.ownRuns).toHaveLength(1);
+    const [args] = asked.ownRuns;
+    expect(args?.slice(0, 3)).toEqual(["plugins", "add", "@acme/opts"]);
+    expect(args?.join(" ")).toContain("--option color=blue");
+  });
+
+  it("is passed on as given, with nothing asked", async () => {
+    await project(OPTS_V1, "optsPlugin");
+    prompt.terminal = true;
+    const { run } = update(
+      "@acme/opts",
+      { yes: true, option: ["color=red"] },
+      { "@acme/opts": "1.0.0" }
+    );
+    await run;
+    expect(asked.ownRuns[0]?.join(" ")).toContain("--option color=red");
+    expect(asked.ownRuns[0]?.filter(arg => arg === "--option")).toHaveLength(1);
+  });
+
+  it("is refused before anything changes with no one to ask", async () => {
+    await project(OPTS_V1, "optsPlugin");
+    const before = await files();
+    const { run } = update(
+      "@acme/opts",
+      { yes: true },
+      { "@acme/opts": "1.0.0" }
+    );
+    await expect(run).rejects.toMatchObject({ code: "PLUGIN_OPTION_MISSING" });
+    expect(asked.ownRuns).toEqual([]);
+    expect(await files()).toEqual(before);
   });
 });
 

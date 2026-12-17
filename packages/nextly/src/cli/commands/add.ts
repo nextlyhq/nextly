@@ -248,7 +248,7 @@ export interface AddOutcome {
 }
 
 /** Asks for an option the plugin needs at the terminal, checking it as it is typed. */
-const askInTerminal: AskOption = async (name, option) =>
+export const askInTerminal: AskOption = async (name, option) =>
   answered(
     await clack.text({
       message: `${option.description} (${name})`,

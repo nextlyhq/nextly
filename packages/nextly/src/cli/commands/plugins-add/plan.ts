@@ -1105,9 +1105,25 @@ export function pluginUpdateChanges(input: {
 }
 
 /**
+ * The file changes an update shows whatever version declared the file: the
+ * ones the apply makes (a copy or a wrap) and the ones left to the person.
+ * A file found as the older version left it (`kept`, `wrapped`) is shown only
+ * where the newer version declares it anew.
+ */
+const FILE_CHANGES_ALWAYS_SHOWN: ReadonlySet<PlannedFile["change"]> = new Set([
+  "add",
+  "wrap",
+  "by-hand",
+  "conflict",
+]);
+
+/**
  * @experimental The plan of an update: `plan`, made for the newer version as
- * `nextly plugins add` makes it, with its env vars and files narrowed to the
- * ones the update adds, and `changes`.
+ * `nextly plugins add` makes it, with its env vars narrowed to the ones the
+ * update adds, its files to the ones it changes or adds, and `changes`. A
+ * file is kept by the path the add resolved for it, which may differ from
+ * the one declared (`next.config.mjs` for `next.config.ts`), so every file
+ * the apply writes is in the plan and in the copy it puts back.
  */
 export function pluginUpdatePlan(
   plan: PluginAddPlan,
@@ -1116,7 +1132,11 @@ export function pluginUpdatePlan(
   return {
     ...plan,
     env: plan.env.filter(variable => changes.env.includes(variable.name)),
-    files: plan.files.filter(file => changes.files.includes(file.path)),
+    files: plan.files.filter(
+      file =>
+        FILE_CHANGES_ALWAYS_SHOWN.has(file.change) ||
+        changes.files.includes(file.path)
+    ),
     update: changes,
   };
 }
