@@ -1,6 +1,6 @@
 ---
 title: Nextly documentation
-description: Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha. The database can be PostgreSQL, MySQL or SQLite. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
+description: Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha. The database can be PostgreSQL, MySQL or SQLite. SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.
 ---
 
 In alpha, APIs may change between releases: see [What changed](/changelog) and [What alpha means](/stability).
@@ -42,7 +42,7 @@ bun run dev
 2. **Start.** The first run creates the system tables.
 3. **Sign in.** Open [http://localhost:3000/admin/setup](http://localhost:3000/admin/setup) and create the first admin.
 
-The Website start, the default, makes a Blank project for now, with the page builder, SEO and forms plugins added; add `-y` to take every default without being asked. The page builder is an official plugin. SQLite, the default database, is great on your own machine and on a single server; on Vercel, choose PostgreSQL. Needs Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` (not 23 or 25) and a Next.js App Router app.
+The Website start, the default, makes a Blank project for now, with the page builder, SEO and forms plugins added; add `-y` to take every default without being asked. The page builder is an official plugin. SQLite, the default database, works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL. Needs Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` (not 23 or 25) and a Next.js App Router app.
 
 [Quick start, step by step](/docs/getting-started/quick-start)
 
