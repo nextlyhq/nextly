@@ -39,6 +39,8 @@ const state = vi.hoisted(() => ({
   ] as unknown as ApiSingle[],
   /** The plugin menu items placed under Collections, as the admin resolves them. */
   pluginCollectionItems: [] as Array<{ label: string; to: string }>,
+  /** The permission list, a read of its own beside the content answer. */
+  permissionList: { hasAnswer: true, error: null as Error | null },
 }));
 
 const GROUPS: ContentMenuGroup[] = [
@@ -88,6 +90,8 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
     content: state.access,
     retry: () => {},
     hasPermission: () => true,
+    hasAnswer: state.permissionList.hasAnswer,
+    error: state.permissionList.error,
   }),
 }));
 vi.mock("@admin/hooks/queries/useMyPreferences", () => ({
@@ -160,6 +164,7 @@ beforeEach(() => {
     { id: "3", slug: "homepage", label: "Homepage" },
   ] as unknown as ApiSingle[];
   state.pluginCollectionItems = [];
+  state.permissionList = { hasAnswer: true, error: null };
 });
 
 describe("where a click on Content lands, as the page has it", () => {
@@ -315,6 +320,36 @@ describe("where a click on Content lands, as the page has it", () => {
     expect(landing()).toEqual({
       status: "settled",
       landing: { kind: "nothing-to-open" },
+    });
+  });
+
+  it("waits for the permission list where it would open a plugin's item, and says it cannot tell where that read failed", () => {
+    state.readableCollections = [];
+    state.readableSingles = [];
+    state.pluginCollectionItems = [
+      { label: "Orders", to: "/admin/plugins/shop/orders" },
+    ];
+    // Fails against judging the plugin items on a list not yet read: none
+    // would be granted, and the page would say there is nothing to open.
+    state.permissionList = { hasAnswer: false, error: null };
+    expect(landing()).toEqual({ status: "pending" });
+    state.permissionList = { hasAnswer: false, error: new Error("offline") };
+    expect(landing()).toMatchObject({
+      status: "failed",
+      failure: { title: "Couldn't check your access" },
+    });
+    state.permissionList = { hasAnswer: true, error: null };
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/plugins/shop/orders" },
+    });
+  });
+
+  it("never waits on the permission list for a reader with a collection or Single to open", () => {
+    state.permissionList = { hasAnswer: false, error: null };
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
     });
   });
 

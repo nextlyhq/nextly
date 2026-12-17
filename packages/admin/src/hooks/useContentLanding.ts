@@ -61,7 +61,10 @@ export interface ContentLandingFailure {
 export type ContentLandingState =
   | { status: "pending" }
   | { status: "failed"; failure: ContentLandingFailure }
-  | { status: "settled"; landing: ContentLanding };
+  | {
+      status: "settled";
+      landing: Exclude<ContentLanding, { kind: "plugin-items-unknown" }>;
+    };
 
 /** The access and list reads a failure is judged by, as their hooks give them. */
 interface ReadsForFailure {
@@ -156,6 +159,32 @@ function stillAsking(answers: {
 }
 
 /**
+ * The landing as the page has it. Where it reached a plugin's item before the
+ * permission list answered, it waits for that answer; where that read failed,
+ * it says it cannot tell, with a retry, rather than that there is nothing.
+ */
+function settledOrAsking(
+  landing: ContentLanding,
+  permissionsError: Error | null,
+  retry: () => void
+): ContentLandingState {
+  if (landing.kind !== "plugin-items-unknown") {
+    return { status: "settled", landing };
+  }
+  if (permissionsError === null) return { status: "pending" };
+  return {
+    status: "failed",
+    failure: {
+      title: "Couldn't check your access",
+      description:
+        "The admin couldn't load what you may open in plugins, so it can't tell where Content opens.",
+      error: permissionsError,
+      retry,
+    },
+  };
+}
+
+/**
  * The kept last list, from an answer of the server's drawn for this session
  * only; `null` before one, so neither the device's copy nor a change drawn on
  * it says where Content opens.
@@ -228,7 +257,13 @@ export function useContentLanding({
   const collections = useEveryListedCollection();
   const singles = useSidebarSingleList();
   const collectionPins = useSidebarCollectionPins();
-  const { content, retry, hasPermission } = useCurrentUserPermissions();
+  const {
+    content,
+    retry,
+    hasPermission,
+    hasAnswer: permissionsAnswered,
+    error: permissionsError,
+  } = useCurrentUserPermissions();
   const branding = useBranding();
   // Where a Single opens, by the rule its link in the panel is drawn with.
   const addressOf = useDocumentAddress();
@@ -254,9 +289,8 @@ export function useContentLanding({
   });
   if (asking) return { status: "pending" };
 
-  return {
-    status: "settled",
-    landing: contentLanding({
+  return settledOrAsking(
+    contentLanding({
       // Read only from an answer the server gave for this session.
       lastList: keptLastList(preferences, answerDrawn),
       groups: groups.data ?? [],
@@ -268,6 +302,9 @@ export function useContentLanding({
       leaving,
       singleHref: singleAddress(addressOf, singles),
       pluginItemHref: pluginMenuHref(branding?.plugins, hasPermission),
+      pluginItemsKnown: permissionsAnswered,
     }),
-  };
+    permissionsError,
+    retry
+  );
 }

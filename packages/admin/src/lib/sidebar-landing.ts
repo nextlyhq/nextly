@@ -246,7 +246,10 @@ export function pinnedFirst<T>(
 /** Where a click on Content goes: a list, a Single or a View, or the page saying there is none. */
 export type ContentLanding =
   | { kind: "open"; href: string }
-  | { kind: "nothing-to-open" };
+  | { kind: "nothing-to-open" }
+  // The landing reached a plugin's item without knowing which the reader may
+  // open (`pluginItemsKnown` false): the caller waits, or says it cannot tell.
+  | { kind: "plugin-items-unknown" };
 
 /**
  * The Single a person is leaving, as its back link names it on Content's own
@@ -413,6 +416,7 @@ export function contentLanding({
   isPinned = () => false,
   leaving = null,
   pluginItemHref = null,
+  pluginItemsKnown = true,
   singleHref = singleForm,
 }: {
   /** The kept last list, or null when none is kept or it may not be trusted yet. */
@@ -431,6 +435,12 @@ export function contentLanding({
   leaving?: string | null;
   /** The first plugin item placed under Collections or Singles the reader may open. */
   pluginItemHref?: string | null;
+  /**
+   * Whether the plugin items the reader may open are known: they are judged
+   * by the permission list, a read of its own. Asked only where the landing
+   * gets that far, so a reader with a collection or Single never waits on it.
+   */
+  pluginItemsKnown?: boolean;
   /**
    * Where a Single opens, as the panel's own link for it does: its form, or
    * the view it opens in (the Page Builder for a Homepage).
@@ -457,6 +467,7 @@ export function contentLanding({
       href: buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: removed.name }),
     };
   }
+  if (!pluginItemsKnown) return { kind: "plugin-items-unknown" };
   if (pluginItemHref !== null) return { kind: "open", href: pluginItemHref };
   // The Single being left was all there was: the way out is the dashboard.
   if (left !== null) return { kind: "open", href: ROUTES.DASHBOARD };

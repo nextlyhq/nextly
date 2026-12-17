@@ -27,28 +27,36 @@ import {
 } from "./useMyPreferences";
 
 /**
- * Each page's change on its way, settled either way, by its query cache: a
- * change is sent once the one before it has been answered, so the server
- * keeps them in the order the person made them, whatever order requests would
- * otherwise arrive in. None while nothing is on its way, so a change is sent
- * at once.
+ * Each page's change on its way, settled either way, by its query cache and
+ * the device-memory session it was made in: a change is sent once the one
+ * before it has been answered, so the server keeps them in the order the
+ * person made them, whatever order requests would otherwise arrive in. None
+ * while nothing is on its way, so a change is sent at once.
+ *
+ * 🔴 Kept per session: the person who signs in next never waits behind the
+ * last person's request, which may never be answered; its answer is theirs and
+ * not drawn (`stillTheirs`), and a change of theirs still waiting is not sent.
  */
-const writing = new WeakMap<QueryClient, Promise<void>>();
+const writing = new WeakMap<QueryClient, Map<number, Promise<void>>>();
 
-/** Send `write` after the page's change on its way, or at once. */
+/** Send `write` after the change on its way in `session` on this page, or at once. */
 function inOrder<T>(
   queryClient: QueryClient,
+  session: number,
   write: () => Promise<T>
 ): Promise<T> {
-  const before = writing.get(queryClient);
+  const bySession =
+    writing.get(queryClient) ?? new Map<number, Promise<void>>();
+  writing.set(queryClient, bySession);
+  const before = bySession.get(session);
   const sending = before === undefined ? write() : before.then(write);
   const settled = sending.then(
     () => undefined,
     () => undefined
   );
-  writing.set(queryClient, settled);
+  bySession.set(session, settled);
   void settled.then(() => {
-    if (writing.get(queryClient) === settled) writing.delete(queryClient);
+    if (bySession.get(session) === settled) bySession.delete(session);
   });
   return sending;
 }
@@ -64,7 +72,7 @@ export function sendDrawnChange(
   mine: number,
   session: number
 ): Promise<void> {
-  return inOrder(queryClient, () =>
+  return inOrder(queryClient, session, () =>
     // Waiting its turn, the change may outlive the person who made it: sent
     // after they signed out, it would change whoever signed in next.
     stillTheirs(session)

@@ -902,6 +902,53 @@ describe("a change made while the first read is on its way", () => {
     expect(result.current.drawn()).toEqual({ ...SERVER, editorPanel: "open" });
   });
 
+  it("sends the next person's first change at once, behind no request of the last person's", async () => {
+    api.get.mockReturnValue(new Promise(() => {}));
+    // The last person's change is never answered.
+    api.patch.mockReturnValueOnce(new Promise(() => {}));
+    const answered = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(answered.promise);
+    const view = renderHook(
+      () => ({
+        change: useChangeMyPreferences(),
+        awaiting: useChangeAwaitingAnswer(),
+        preferences: useMyPreferences(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    act(() => {
+      view.result.current.change({ contentLastList: "collection:posts" });
+    });
+    await settle();
+    expect(api.patch).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      forgetPerson();
+    });
+    act(() => {
+      confirmLabels(labelsFor("user-b"));
+    });
+    act(() => {
+      view.result.current.change({ editorPanel: "folded" });
+    });
+    await settle();
+    // Fails against one queue for the page: the next person's change would
+    // wait behind the request that never comes back, and Content with it.
+    expect(api.patch).toHaveBeenCalledTimes(2);
+    expect(api.patch).toHaveBeenLastCalledWith(MY_PREFERENCES_PATH, {
+      editorPanel: "folded",
+    });
+
+    await act(async () => {
+      answered.resolve({ item: { ...SERVER, editorPanel: "folded" } });
+      await answered.promise;
+    });
+    await settle();
+    // Answered: nothing of theirs is on its way, and Content settles.
+    expect(view.result.current.awaiting).toBe(false);
+  });
+
   it("is not drawn away when that read answers after it", async () => {
     const device: MyPreferences = {
       ...DEFAULT_PREFERENCES,
