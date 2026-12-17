@@ -4436,7 +4436,9 @@ function assertFieldsMayLeaveTranslation(
 ): void {
   const refusals = refusalsForFieldsLeavingTranslation({
     leaving: new Set(leaving.map(l => l.field.name)),
-    newFields: c.fields,
+    // The fields a row holds: a group with no name's child is judged like a top-level one, so a
+    // child narrowed as it leaves translation is refused and sent down the two-step way too.
+    newFields: fieldsStoredOnRow(c.fields),
     ...(previousColumns ? { previousColumns } : {}),
     dialect,
     builtBy: columnOriginOf(c, kind),
