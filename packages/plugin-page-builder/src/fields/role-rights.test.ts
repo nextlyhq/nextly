@@ -52,7 +52,13 @@ describe("the Page Builder's page editor permissions", () => {
 
   it("gives each to the presets that edit, warns before granting code, and grants each on upgrade to whoever may update a Page Builder document", () => {
     for (const declared of ROLE_RIGHT_DECLARATIONS) {
-      expect(declared.presets).toEqual(["admin", "editor", "author"]);
+      // The design switch is Admin's and Editor's: a new Author reads Design
+      // read-only, since one design change affects every page.
+      expect(declared.presets).toEqual(
+        declared.resource === "page-builder-design-system"
+          ? ["admin", "editor"]
+          : ["admin", "editor", "author"]
+      );
       const editors = [
         { action: "update", fieldType: BLOCKS_TYPE },
         { action: "create", fieldType: BLOCKS_TYPE },
