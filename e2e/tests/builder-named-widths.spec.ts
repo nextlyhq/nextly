@@ -11,6 +11,8 @@
  *   that is judged.
  * - Picked in Width, it is kept in Max width, which the line under Width
  *   says.
+ * - Picked in Width on a phone, for a Text a desktop holds at a Fixed width
+ *   in a Row, it lets go of that hold too, so the Text fits the phone.
  *
  * @module tests/builder-named-widths.spec
  */
@@ -21,7 +23,12 @@ import {
   type Page,
 } from "@playwright/test";
 
-import { clickBlock, pressSave, selection } from "./canvas/editor-driver";
+import {
+  clearSelection,
+  clickBlock,
+  pressSave,
+  selection,
+} from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { openDesignGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
@@ -33,7 +40,7 @@ test.describe.configure({ lock: [LOCK.siteStyle], timeout: 240_000 });
 const ENTRIES = "/admin/api/collections/pages/entries";
 const PUBLISHED = "/admin/api/collections/block-pages/entries";
 const SITE_STYLE = "/admin/api/singles/site-style";
-const SECTION = "00000000-0000-4000-8000-00000000f291";
+const HOLDER = "00000000-0000-4000-8000-00000000f291";
 const TEXT = "00000000-0000-4000-8000-00000000f292";
 const READING = 720;
 
@@ -62,8 +69,24 @@ async function create(
   return id;
 }
 
-/** A draft page holding one Section with a long Text in it. */
-function createPage(request: APIRequestContext): Promise<string> {
+/** What holds the Text: a Section, or a Box laid out as a Row. */
+const HOLDERS = {
+  section: {
+    type: "core/section",
+    props: { as: "section", contained: true },
+  },
+  row: {
+    type: "core/box",
+    props: { as: "div" },
+    styles: { base: { base: { display: "flex", flexDirection: "row" } } },
+  },
+} as const;
+
+/** A draft page holding one Section, or one Row, with a long Text in it. */
+function createPage(
+  request: APIRequestContext,
+  holder: keyof typeof HOLDERS = "section"
+): Promise<string> {
   const slug = uniqueSlug();
   return create(request, ENTRIES, {
     title: slug,
@@ -74,10 +97,9 @@ function createPage(request: APIRequestContext): Promise<string> {
       kind: "page",
       nodes: [
         {
-          id: SECTION,
-          type: "core/section",
+          id: HOLDER,
           version: 1,
-          props: { as: "section", contained: true },
+          ...HOLDERS[holder],
           slots: {
             children: [
               {
@@ -118,7 +140,11 @@ async function storedTokens(
 async function storedText(
   page: Page,
   id: string
-): Promise<{ content: unknown; styles: Record<string, unknown> }> {
+): Promise<{
+  content: unknown;
+  styles: Record<string, unknown>;
+  phone: Record<string, unknown>;
+}> {
   // A page never published, so read as a draft.
   const response = await page.request.get(
     `${ENTRIES}/${id}?draft=true&status=all`
@@ -130,14 +156,22 @@ async function storedText(
       nodes: {
         slots: {
           children: {
-            styles?: { base?: { base?: Record<string, unknown> } };
+            styles?: {
+              base?: Partial<
+                Record<"base" | "mobile", Record<string, unknown>>
+              >;
+            };
           }[];
         };
       }[];
     };
   };
   const text = item.content.nodes[0]?.slots.children[0];
-  return { content: item.content, styles: text?.styles?.base?.base ?? {} };
+  return {
+    content: item.content,
+    styles: text?.styles?.base?.base ?? {},
+    phone: text?.styles?.base?.mobile ?? {},
+  };
 }
 
 /** Opens the page in the builder with its Text's Style tab shown. */
@@ -148,6 +182,11 @@ async function openText(page: Page, id: string): Promise<Locator> {
   await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
     timeout: 60_000,
   });
+  return selectText(page);
+}
+
+/** Selects the Text on the canvas and shows its width's sections. */
+async function selectText(page: Page): Promise<Locator> {
   await clickBlock(page, TEXT);
   await expect.poll(() => selection(page)).toEqual([TEXT]);
   const inspector = page.getByTestId("inspector");
@@ -308,4 +347,60 @@ test("Reading width picked in Width is kept in Max width, and one Undo takes it 
 
   await page.getByRole("button", { name: /^Undo/ }).first().click();
   await expect(line).toHaveCount(0);
+});
+
+test("Reading width picked in Width on a phone fits it, though a desktop holds the Text at a Fixed width in a Row", async ({
+  page,
+}) => {
+  const id = await createPage(page.request, "row");
+  const inspector = await openText(page, id);
+  const place = inspector.locator('[data-control="inside-parent"]');
+  await place
+    .getByRole("radiogroup", { name: "Width", exact: true })
+    .getByRole("radio", { name: "Fixed", exact: true })
+    .click();
+  const size = place.locator('[data-property="width"] input');
+  await size.fill("900px");
+  await size.press("Enter");
+
+  await page
+    .getByRole("radiogroup", { name: "Device" })
+    .getByRole("radio", { name: /^Mobile/ })
+    .click();
+  await clearSelection(page);
+  await selectText(page);
+  await pickReadingWidth(page, place.locator('[data-property="width"]'));
+  await pressSave(page);
+  await expect
+    .poll(async () => (await storedText(page, id)).phone)
+    .toMatchObject({
+      maxWidth: { $token: "content.reading-width" },
+      width: "auto",
+      flexShrink: 1,
+    });
+  const stored = await storedText(page, id);
+  expect(stored.styles).toMatchObject({ width: "900px", flexShrink: 0 });
+
+  const slug = uniqueSlug();
+  await create(page.request, PUBLISHED, {
+    title: slug,
+    slug,
+    status: "published",
+    content: stored.content,
+  });
+  const desktop = await measured(page, slug, { width: 1440, height: 900 });
+  expect(desktop.width).toBeCloseTo(900, 0);
+
+  const phone = await measured(page, slug, { width: 390, height: 844 });
+  expect(phone.width).toBeLessThanOrEqual(phone.page);
+  expect(phone.left).toBeGreaterThanOrEqual(0);
+  expect(phone.right).toBeLessThanOrEqual(phone.page);
+  expect(phone.width).toBeGreaterThan(phone.page * 0.8);
+  // Only the hold let go makes it fit: with the desktop's still in force the
+  // same Text is the whole Reading width, past the edge of the phone.
+  const held = await page.getByText(WORDS, { exact: true }).evaluate(node => {
+    (node as HTMLElement).style.setProperty("flex-shrink", "0", "important");
+    return node.getBoundingClientRect().width;
+  });
+  expect(held).toBeCloseTo(READING, 0);
 });

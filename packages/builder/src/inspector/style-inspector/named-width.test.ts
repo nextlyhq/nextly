@@ -209,6 +209,46 @@ describe("a site width taken away", () => {
     expect(block.stored.sm).toEqual({ maxWidth: WIDE, ...CENTERED });
   });
 
+  it("keeps a smaller device's own place, a 0 undoing one of the two autos", () => {
+    for (const value of [null, "640px"]) {
+      for (const [zeroed, kept] of [
+        ["marginInlineEnd", "marginInlineStart"],
+        ["marginInlineStart", "marginInlineEnd"],
+      ] as const) {
+        const block = new Block().set("maxWidth", READING);
+        block.stored.sm = { width: "200px", [zeroed]: "0" };
+        block.set("maxWidth", value);
+        expect(block.stored.sm).toEqual({
+          width: "200px",
+          [zeroed]: "0",
+          [kept]: "auto",
+        });
+      }
+    }
+  });
+
+  it("lets the center go from a smaller device with no place of its own", () => {
+    // A margin other than 0 is spacing, as Align reads it.
+    for (const sm of [
+      { width: "200px" },
+      { width: "200px", marginInlineEnd: "16px" },
+    ]) {
+      const block = new Block().set("maxWidth", READING);
+      block.stored.sm = { ...sm };
+      block.set("maxWidth", null);
+      expect(block.stored.sm).toEqual(sm);
+    }
+  });
+
+  it("writes nothing for a smaller device placed the other way in a Grid", () => {
+    // Its align-self is its place down the screen; the width's is across.
+    const block = new Block({}, "grid").set("maxWidth", READING);
+    block.stored.sm = { alignSelf: "end" };
+    block.set("maxWidth", null);
+    expect(block.stored.base).toEqual({});
+    expect(block.stored.sm).toEqual({ alignSelf: "end" });
+  });
+
   it("falls back to the wider device's place, not to none", () => {
     const block = new Block().set("maxWidth", READING, "sm");
     block.set("maxWidth", WIDE);
@@ -256,6 +296,50 @@ describe("a site width picked in Width", () => {
       "row"
     ).set("width", READING, "sm");
     expect(narrower.stored.sm).toEqual({ maxWidth: READING, flexShrink: 1 });
+  });
+
+  it("undoes a Fixed width's hold in a Row that reaches from a wider device or a style", () => {
+    const fixed = { width: "900px", flexShrink: 0 };
+    const block = new Block({ base: { ...fixed } }, "row");
+    block.set("width", READING, "sm");
+    expect(block.stored.base).toEqual(fixed);
+    expect(block.stored.sm).toEqual({
+      width: "auto",
+      maxWidth: READING,
+      flexShrink: 1,
+    });
+    expect(
+      new Block({}, "row", { width: "900px", flexShrink: "0" }).set(
+        "width",
+        READING
+      ).stored.base
+    ).toEqual({ width: "auto", maxWidth: READING, flexShrink: 1 });
+  });
+
+  it("writes no shrink where none holds the block, or outside a Row", () => {
+    expect(
+      new Block({ base: { width: "900px" } }, "row").set("width", READING, "sm")
+        .stored.sm
+    ).toEqual({ width: "auto", maxWidth: READING });
+    // Fit undid the hold on the smaller device already.
+    expect(
+      new Block(
+        {
+          base: { width: "900px", flexShrink: 0 },
+          sm: { width: "auto", flexShrink: 1 },
+        },
+        "row"
+      ).set("width", READING, "sm").stored.sm
+    ).toEqual({ width: "auto", maxWidth: READING, flexShrink: 1 });
+    for (const parent of ["flow", "column", "grid"] as const) {
+      expect(
+        new Block({ base: { width: "900px", flexShrink: 0 } }, parent).set(
+          "width",
+          READING,
+          "sm"
+        ).stored.sm
+      ).not.toHaveProperty("flexShrink");
+    }
   });
 
   it("is the value alone for anything else, a clear among them", () => {

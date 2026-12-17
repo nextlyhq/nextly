@@ -31,6 +31,7 @@ import {
   type ParentArrangement,
 } from "../../styles/plain-layout";
 import { settled, surviving } from "../../styles/plain-layout-base";
+import { ownPlace } from "../../styles/plain-layout-child";
 
 /** Where a width is edited, and what it is judged by. */
 export interface WidthPlaceReading {
@@ -125,7 +126,9 @@ const FULL = "100%";
  * What takes the block's own width away, so Max width alone decides. A wider
  * device's width, or one beneath the block's own, is undone rather than left
  * to show through, but for the full width a Divider's defaults give it. The
- * shrink of 0 a Fixed width writes in a Row goes with the width it held.
+ * shrink of 0 a Fixed width writes in a Row goes with the width it held, one
+ * reaching the block from a wider device or a style as well: left in force,
+ * it would hold long content at the site width on a narrower screen.
  */
 function ownWidthTaken({
   tiers,
@@ -136,7 +139,9 @@ function ownWidthTaken({
     surviving(tiers, editing).width === FULL
       ? { device: editing, property: "width", value: null }
       : settled(tiers, editing, "width", null);
-  if (parent !== "row" || tiers.own(editing).flexShrink !== "0") return [width];
+  if (parent !== "row" || tiers.inForce(editing).flexShrink !== "0") {
+    return [width];
+  }
   const shrink = settled(tiers, editing, "flexShrink", null);
   // A share of a Row is stored as a number.
   return [
@@ -221,7 +226,9 @@ function uncentered(reading: WidthPlaceReading): LayoutWrite[] {
 /**
  * What keeps a smaller device's block where it is when the wider one loses
  * its place: one holding a site width of its own was centered by the wider
- * device's place, and stores it itself from now on.
+ * device's place, and one placed by its own margins may rely on an auto side
+ * of it, as Align reads a place (`ownPlace`). It stores that itself from now
+ * on.
  */
 function narrowerKept(
   { tiers, editing, maxWidthAt, isWidth }: WidthPlaceReading,
@@ -229,7 +236,11 @@ function narrowerKept(
 ): LayoutWrite[] {
   return tiers.order
     .slice(tiers.order.indexOf(editing) + 1)
-    .filter(device => isNamedWidth(maxWidthAt(device), { isWidth }))
+    .filter(
+      device =>
+        isNamedWidth(maxWidthAt(device), { isWidth }) ||
+        (taken.some(isSide) && ownPlace(tiers, device))
+    )
     .flatMap(device => {
       const own = tiers.own(device);
       const inForce = tiers.inForce(device);
