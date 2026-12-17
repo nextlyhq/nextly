@@ -107,7 +107,12 @@ function ReadState({
   return <>{children()}</>;
 }
 
-/** One line of a card: a name, and its number or link on the right. */
+/**
+ * One line of a card: a name, and its number, standing or link on the right.
+ * The name wraps between its words, never inside one while a word fits the
+ * line; where the name's longest word and the end don't fit side by side, the
+ * end moves under the name, still on the right, and may wrap there too.
+ */
 function Line({
   name,
   end,
@@ -118,12 +123,23 @@ function Line({
   /** Cut a long name to one line, as an address is; others wrap. */
   truncate?: boolean;
 }): JSX.Element {
+  if (truncate) {
+    // One row whatever the name's length: the name is cut, the end kept whole.
+    return (
+      <li className="flex items-center justify-between gap-2 text-sm">
+        <span className="min-w-0 truncate">{name}</span>
+        <span className="shrink-0">{end}</span>
+      </li>
+    );
+  }
   return (
-    <li className="flex items-center justify-between gap-2 text-sm">
-      <span className={truncate ? "min-w-0 truncate" : "min-w-0 break-words"}>
-        {name}
-      </span>
-      <span className="shrink-0">{end}</span>
+    <li className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+      {/* Starts as wide as its longest word, so the row wraps the end under
+          it before squeezing a word, then grows into the room beside the
+          end. `min-w-0` with `break-words` lets only a word longer than the
+          whole line break, so one long name never widens the card. */}
+      <span className="w-min min-w-0 grow break-words">{name}</span>
+      <span className="ml-auto min-w-0 break-words text-right">{end}</span>
     </li>
   );
 }

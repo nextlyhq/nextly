@@ -37,6 +37,8 @@ function write(stored: unknown): PluginFieldWrite {
     slug: "components",
     id: "c1",
     inTransaction: false,
+    // Trusted code, so the role's Page Builder switches are not what is judged here.
+    caller: { kind: "system", can: () => Promise.resolve(true) },
     readStored: async () => ({ kind: "value", value: stored }),
   };
 }

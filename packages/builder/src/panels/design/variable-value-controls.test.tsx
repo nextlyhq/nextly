@@ -22,6 +22,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { fluidValue } from "../../styles/fluid-size";
 
+import { fill, openAddForm, press } from "./add-form.fixture";
 import { TokensPanel, type TokensPanelProps } from "./tokens-panel";
 
 type HostedProps = Omit<TokensPanelProps, "currentTokens" | "onChange"> &
@@ -742,47 +743,59 @@ describe("a radius", () => {
 
 describe("a new size", () => {
   /**
-   * Presses a group's add row and returns the new variable's editor. By its
-   * group, since Spacing steps has an "Add spacing" of its own.
+   * Presses a group's add row and returns the form it opens. By its group,
+   * since Spacing steps has an "Add spacing" of its own.
    */
-  async function added(
+  const form = (
     group: string,
     label: string,
-    name: string
-  ): Promise<HTMLElement> {
+    title: string
+  ): Promise<HTMLElement> => {
     const list = document.querySelector<HTMLElement>(`[data-group="${group}"]`);
     if (list === null) throw new Error(`no group ${group}`);
-    fireEvent.click(within(list).getByRole("button", { name: label }));
-    return screen.findByRole("dialog", { name: `Edit ${name}` });
-  }
-
-  it("a radius opens on Fixed, in px, with Fluid still offered", async () => {
-    const onChange = vi.fn();
-    render(<Hosted tokens={SIZES} onChange={onChange} />);
-    const editor = await added("radius", "Add radius", "New radius");
-    expect(choice(editor, "Fixed").getAttribute("aria-checked")).toBe("true");
-    expect(choice(editor, "Fluid")).toBeDefined();
-    const set = savedSet(onChange);
-    expect(set.tokens.at(-1)?.values.light).toBe("4px");
-  });
-
-  it("a spacing starts in px", async () => {
-    const onChange = vi.fn();
-    render(<Hosted tokens={SIZES} onChange={onChange} />);
-    await added("spacing", "Add spacing", "New spacing");
-    expect(savedSet(onChange).tokens.at(-1)?.values.light).toBe("16px");
-  });
-
-  it("a type size starts in rem, as the built-in ones are", async () => {
-    const onChange = vi.fn();
-    render(<Hosted tokens={SIZES} onChange={onChange} />);
-    const editor = await added("type", "Add type size", "New size");
-    const size = savedSet(onChange).tokens.find(
-      token => token.name === "font-size.new-size"
+    return openAddForm(
+      within(list).getByRole("button", { name: label }),
+      title
     );
-    expect(size?.values.light).toBe("1rem");
-    expect(
-      within(editor).getByRole("combobox", { name: /^Unit for/ }).textContent
-    ).toContain("rem");
+  };
+
+  it.each([
+    // In px whatever the kind, a type size too, whose built-in ones are in
+    // rem: "20" typed into an empty rem field would be text 320px tall.
+    ["radius", "Add radius", "New radius", "Value", "px"],
+    ["spacing", "Add spacing", "New spacing", "Value", "px"],
+    ["type", "Add type size", "New type size", "Size", "px"],
+  ])(
+    "in %s is empty, and a bare number is in px",
+    async (group, label, title, field, unit) => {
+      const onChange = vi.fn();
+      render(<Hosted tokens={SIZES} onChange={onChange} />);
+      const editor = await form(group, label, title);
+      expect(
+        within(editor).getByRole<HTMLInputElement>("textbox", { name: field })
+          .value
+      ).toBe("");
+      fill(editor, field, "12");
+      await press(editor, label);
+      const added = savedSet(onChange).tokens.filter(
+        token => !SIZES.tokens.some(each => each.name === token.name)
+      );
+      expect(added[0]?.values.light).toBe(`12${unit}`);
+    }
+  );
+
+  it("a radius can be Fluid from the start", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={SIZES} onChange={onChange} />);
+    const editor = await form("radius", "Add radius", "New radius");
+    expect(choice(editor, "Fixed").getAttribute("aria-checked")).toBe("true");
+    fill(editor, "Value", "8");
+    fireEvent.click(choice(editor, "Fluid"));
+    fill(editor, "On small screens", "8");
+    fill(editor, "On large screens", "12");
+    await press(editor, "Add radius");
+    expect(savedSet(onChange).tokens.at(-1)?.values.light).toBe(
+      fluidValue({ small: 8, large: 12 }, RANGE)
+    );
   });
 });

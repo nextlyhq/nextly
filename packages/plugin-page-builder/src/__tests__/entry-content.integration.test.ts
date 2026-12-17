@@ -35,6 +35,8 @@ import { pageBuilder } from "../plugin";
 
 import { created, holding, person, post } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** Articles hold two blocks fields; notes hold one. */
 const ARTICLES = "eci_articles";
 const NOTES = "eci_notes";
@@ -46,6 +48,7 @@ const AUTHOR = [
   "read-templates",
   "create-templates",
   "update-templates",
+  ...PAGE_EDITOR_PERMISSIONS,
   "publish-templates",
   "read-pages",
   "update-pages",

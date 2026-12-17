@@ -16,7 +16,11 @@ import {
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasLayer } from "./support/canvas-frame";
-import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+  type LimitedUser,
+} from "./support/limited-user";
 import { storedPageNodes } from "./support/stored-page";
 import { fileAccount, test } from "./support/test";
 import { includingHidden } from "./support/visible";
@@ -71,6 +75,7 @@ test.beforeAll(async ({ browser, playwright }, testInfo) => {
   author = await signInAsLimitedUser(browser, admin, baseURL, [
     "read-pages",
     "update-pages",
+    ...PAGE_EDITOR_PERMISSIONS,
     "read-components",
   ]);
   page = await author.context.newPage();

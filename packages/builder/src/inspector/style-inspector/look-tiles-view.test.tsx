@@ -329,11 +329,11 @@ describe("the Block style section while the panel is filtered", () => {
     expect(shownSection(tab)).toBeNull();
   });
 
-  it("stays under Only changed while the block wears a style of its own", () => {
+  it("stays under Set here while the block wears a style of its own", () => {
     const tab = mountStyle(
       nodeOf("core/section", [lookId("core/section", "hero")])
     );
-    fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Set here" }));
     expect(shownSection(tab)).not.toBeNull();
     expect(
       within(tiles()).getByRole("radio", { checked: true }).textContent
@@ -341,14 +341,14 @@ describe("the Block style section while the panel is filtered", () => {
   });
 
   it("folds apart from the sections under the bar, after Collapse all", () => {
-    // Hero worn and an opacity of the block's own: Only changed keeps Block
+    // Hero worn and an opacity of the block's own: Set here keeps Block
     // style and Effects, the two lists the tab draws.
     const tab = mountStyle(
       nodeOf("core/section", [lookId("core/section", "hero")], {
         base: { base: { opacity: 0.5 } },
       })
     );
-    fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Set here" }));
     const state = (key: string) =>
       tab.querySelector(`[data-section="${key}"]`)?.getAttribute("data-state");
     expect(state("block-style")).toBe("open");
@@ -377,9 +377,9 @@ describe("the Block style section while the panel is filtered", () => {
     expect(state("block-style")).toBe("open");
   });
 
-  it("goes under Only changed while the block wears its own style", () => {
+  it("goes under Set here while the block wears its own style", () => {
     const tab = mountStyle(nodeOf("core/section"));
-    fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Set here" }));
     expect(shownSection(tab)).toBeNull();
   });
 });

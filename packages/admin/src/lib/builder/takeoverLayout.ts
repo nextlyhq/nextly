@@ -74,7 +74,7 @@ export function isTakeoverField(
 }
 
 /** The name of the field a takeover field's condition watches, if any. */
-function controllerName(f: LayoutField): string | undefined {
+export function controllerName(f: LayoutField): string | undefined {
   return (f.admin?.condition as FieldCondition | undefined)?.field;
 }
 
@@ -327,7 +327,7 @@ export interface FieldsBeside<T> {
  */
 export function computeFieldsBeside<T extends LayoutField>(
   fields: T[],
-  excludePath: string,
+  excludePath: string | null,
   values: Record<string, unknown> = {}
 ): FieldsBeside<T> {
   /*
@@ -347,7 +347,8 @@ export function computeFieldsBeside<T extends LayoutField>(
   // inside its own panel, and drawing `sections` would let its rows be
   // reordered or removed under the editor open on one of them. Withheld
   // together with whatever decides that container's visibility.
-  const top = excludePath.split(".")[0] ?? excludePath;
+  // Null where nothing is asking, which withholds nothing.
+  const top = excludePath?.split(".")[0];
   const asking = fields.find(f => (f.name ?? "") === top);
   const controller = asking === undefined ? undefined : controllerName(asking);
   const offered = fields.filter(

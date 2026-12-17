@@ -18,7 +18,6 @@
  */
 
 import { BreakdownCard } from "@admin/components/features/dashboard/BreakdownCard";
-import { ContentTable } from "@admin/components/features/dashboard/ContentTable";
 import { ContinueCard } from "@admin/components/features/dashboard/ContinueCard";
 import { CountCard } from "@admin/components/features/dashboard/CountCard";
 import { NeedsAttention } from "@admin/components/features/dashboard/NeedsAttention";
@@ -42,7 +41,6 @@ import { registerCoreComponent } from "@admin/lib/plugins/component-registry-int
  */
 export function registerCoreWidgetComponents(): void {
   registerCoreComponent("core#Setup", SetupCard);
-  registerCoreComponent("core#ContentTable", ContentTable);
   registerCoreComponent("core#TeamSummary", TeamSummary);
   registerCoreComponent("core#NeedsAttention", NeedsAttention);
   registerCoreComponent("core#TeamActivity", TeamActivityCard);

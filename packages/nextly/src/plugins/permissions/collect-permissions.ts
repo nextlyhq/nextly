@@ -3,7 +3,7 @@ import {
   permissionName,
   permissionSlug,
 } from "../../schemas/_zod/rbac";
-import type { PluginPermission } from "../contributions";
+import type { PermissionHolding, PluginPermission } from "../contributions";
 import { permissionCollisionError } from "../permission-error";
 import type { PluginDefinition } from "../plugin-context";
 
@@ -36,6 +36,12 @@ export interface CollectedPermission {
   group: string;
   /** True for a permission the admin should warn before granting. */
   danger: boolean;
+  /**
+   * The roles that take it on the boot that creates it: those then holding
+   * any of these (`PluginPermission.grantOnCreationToHoldersOf`). Absent
+   * where the declaration names none.
+   */
+  grantOnCreationToHoldersOf?: readonly PermissionHolding[];
 }
 
 /**
@@ -233,6 +239,14 @@ export function collectCustomPermissions(
       // canonical example set it, and nothing ever read it.
       group: perm.group?.trim() || DEFAULT_PERMISSION_GROUP,
       danger: perm.danger === true,
+      // Carried only where named, so a declaration without it collects the
+      // same shape it always did.
+      ...(perm.grantOnCreationToHoldersOf === undefined ||
+      perm.grantOnCreationToHoldersOf.length === 0
+        ? {}
+        : {
+            grantOnCreationToHoldersOf: [...perm.grantOnCreationToHoldersOf],
+          }),
     });
   };
 

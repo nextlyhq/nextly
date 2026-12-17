@@ -2,8 +2,8 @@
 /**
  * What the Page Builder shows of a page's search result, as the SEO plugin
  * draws it: nothing on General where the plugin edits SEO for the page's
- * type (its SEO tab is the page's one panel), the tab's own answer in the
- * right panel, and, where it does not edit the type, that SEO is turned off
+ * type (its SEO tab is the page's one panel), the tab's own answer in one
+ * line in the right panel, with the way to the tab, and, where it does not edit the type, that SEO is turned off
  * for it, with the way to the settings only for someone who may change them.
  */
 import "./dom-setup";
@@ -12,7 +12,13 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { getBrandingCss } from "nextly/config";
 import { useForm, type FieldValues } from "react-hook-form";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -41,6 +47,11 @@ const handed = vi.hoisted(() => ({
   answer: undefined as unknown,
   /** Whether the page's SEO answer is refused, as for a reader who may not. */
   refuse: false,
+  /** The page's fields as the editor's second view; null where it has none. */
+  details: null as {
+    shown: boolean;
+    show: (shown: boolean, at?: { tab?: string | null }) => void;
+  } | null,
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -62,6 +73,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
       : Promise.resolve(handed.answer);
   },
   useDocumentLocale: () => null,
+  useDocumentDetails: () => handed.details,
   humanizeFieldName: (name: string) =>
     name.charAt(0).toUpperCase() + name.slice(1),
   navigateTo: () => {},
@@ -76,7 +88,11 @@ afterEach(() => {
   handed.settings = undefined;
   handed.resolved = [];
   handed.refuse = false;
+  handed.details = null;
 });
+
+/** The right panel's line. */
+const line = () => screen.getByTestId("seo-search-line").textContent;
 
 /** A page's levels: its title made by the type's title pattern. */
 const LEVELS: Levels = {
@@ -146,7 +162,7 @@ describe("the page's search result in the Page Builder", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("shows the SEO tab's own answer in the right panel: the title pattern, never a typed social title", async () => {
+  it("says in the right panel, in one line, that the page has a title and a description, by the tab's own answer", async () => {
     handed.answer = ANSWER;
     render(
       <Block
@@ -154,11 +170,9 @@ describe("the page's search result in the Page Builder", () => {
         values={{ title: "Pricing", seo: { socialTitle: "Shared: Pricing" } }}
       />
     );
-    const title = await screen.findByTestId("seo-search-title");
-    // The order the page's head is answered by: the type's pattern, which a
-    // title for sharing never stands in for.
-    expect(title.textContent).toBe("Pricing | Ridgeline");
-    expect(screen.queryByText("Shared: Pricing")).toBeNull();
+    await waitFor(() => expect(line()).toBe("Title and description set"));
+    // The line alone: the result itself is the tab's to draw.
+    expect(screen.queryByTestId("seo-search-result")).toBeNull();
     // Read for the page as typed, with the design on screen at its path.
     expect(handed.resolved.at(-1)).toMatchObject({
       kind: "collection",
@@ -172,19 +186,45 @@ describe("the page's search result in the Page Builder", () => {
     });
   });
 
-  it("follows a typed SEO title in the right panel, as the tab's preview does", async () => {
-    handed.answer = ANSWER;
+  it("says what the page is missing, and follows what is typed for it", async () => {
+    handed.answer = {
+      ...ANSWER,
+      levels: { ...LEVELS, content: {} },
+    } satisfies SeoTabContext;
+    render(<Block at="panel" />);
+    await waitFor(() => expect(line()).toBe("No description yet"));
+    cleanup();
+
     render(
       <Block
         at="panel"
-        values={{ title: "Pricing", seo: { metaTitle: "Plans and prices" } }}
+        values={{ title: "Pricing", seo: { metaDescription: "Fixed quotes." } }}
       />
     );
-    await waitFor(() =>
-      expect(screen.getByTestId("seo-search-title").textContent).toBe(
-        "Plans and prices"
-      )
+    await waitFor(() => expect(line()).toBe("Title and description set"));
+  });
+
+  it("says a page kept out of search is hidden, whatever else it has", async () => {
+    handed.answer = ANSWER;
+    render(
+      <Block at="panel" values={{ title: "Pricing", seo: { noindex: true } }} />
     );
+    await waitFor(() => expect(line()).toBe("Hidden from search"));
+  });
+
+  it("opens the page's fields at the SEO tab, and offers no way there where the editor has none", async () => {
+    handed.answer = ANSWER;
+    const show = vi.fn();
+    handed.details = { shown: false, show };
+    render(<Block at="panel" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open SEO" }));
+    expect(show).toHaveBeenCalledWith(true, { tab: "nextlyhq-plugin-seo.tab" });
+    cleanup();
+
+    handed.details = null;
+    render(<Block at="panel" />);
+    await waitFor(() => expect(line()).toBe("Title and description set"));
+    expect(screen.queryByRole("button", { name: "Open SEO" })).toBeNull();
   });
 
   it("says so in the right panel where the page's SEO answer cannot be read, rather than reading forever", async () => {
