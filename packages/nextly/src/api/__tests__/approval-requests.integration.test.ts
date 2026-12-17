@@ -1205,8 +1205,11 @@ for (const dialect of getConfiguredTestDialects()) {
       // The runner takes the request up and the process ends there.
       expect(await requests.claim(id)).toBe(true);
 
+      // A runner coming back within the lease leaves it as it is: it runs
+      // nothing, and settles nothing yet.
       clock += INLINE_RUN_LEASE_MS - 1;
-      expect((await requests.get(id))?.state).toBe("running");
+      expect((await runApproved(deps, id))?.state).toBe("running");
+      expect(star.run).not.toHaveBeenCalled();
 
       clock += 1;
       const settled = await requests.get(id);
@@ -1238,7 +1241,10 @@ for (const dialect of getConfiguredTestDialects()) {
       await expect(
         runApproved({ ...deps, requests: failingFinish }, id)
       ).rejects.toThrow("the last write failed");
-      expect((await requests.get(id))?.state).toBe("running");
+      // Asked to run again within the lease, it runs the started operation
+      // no second time.
+      expect((await runApproved(deps, id))?.state).toBe("running");
+      expect(star.run).toHaveBeenCalledTimes(1);
 
       // Past the lease from the run's last save, which each save moves on by
       // at least a millisecond even while the clock stands still.
