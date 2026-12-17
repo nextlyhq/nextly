@@ -386,6 +386,60 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "never closes the standing alert of a budget a save leaves alone, whatever spend the save read",
+      async () => {
+        const db = t.ledger().db;
+        try {
+          await t.seed({ costMicroUsd: 85_000_000 });
+          await setBudgets({ ...NONE, site: 100 });
+          expect(await openAlerts()).toEqual([
+            "The site's monthly AI budget is 80% used",
+          ]);
+          // A read the runs have overtaken: during the save, the counters
+          // read as they stood before any run.
+          const real = db.select.bind(db);
+          const select = vi.spyOn(db, "select").mockImplementation(table => {
+            const builder = real(table);
+            if (table !== spendTable) return builder;
+            return new Proxy(builder, {
+              get: (target, key) =>
+                key === "where"
+                  ? (...args: Parameters<typeof target.where>) => {
+                      const narrowed = target.where(...args);
+                      return new Proxy(narrowed, {
+                        get: (inner, innerKey) =>
+                          innerKey === "all"
+                            ? async () =>
+                                (await inner.all()).map(row => ({
+                                  ...row,
+                                  costMicroUsd: 0,
+                                }))
+                            : Reflect.get(inner, innerKey),
+                      });
+                    }
+                  : Reflect.get(target, key),
+            });
+          });
+          try {
+            await setBudgets({
+              ...NONE,
+              site: 100,
+              tasks: [{ owner: OWNER, name: "describe", limitUsd: 500 }],
+            });
+          } finally {
+            select.mockRestore();
+          }
+          expect(await openAlerts()).toEqual([
+            "The site's monthly AI budget is 80% used",
+          ]);
+        } finally {
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
+
+    it(
       "opens an alert again when a raised budget is lowered back to the limit it was raised from",
       async () => {
         try {

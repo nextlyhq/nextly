@@ -3,10 +3,13 @@ import {
   pluginAdminSlug,
   type NoticeKind,
 } from "@nextlyhq/plugin-sdk";
+import { eq } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
 import { monthName, monthOf, MONTH, startsAgainOn } from "../ledger/month";
 import { personIdsOf, scopeKey } from "../ledger/spend";
+import { spendTable } from "../ledger/tables";
+import { allOf, wholeNumber } from "../ledger/totals";
 import { ledgerOf, type LedgerSite } from "../ledger/started";
 import type { SpendScope } from "../ledger/totals";
 import { AI_PLUGIN_NAME } from "../name";
@@ -201,31 +204,80 @@ function dataOf(
 }
 
 /**
- * Brings the alerts of `budgets` that apply in `month` in line with what is
- * used: an alert for each mark a budget has reached, and each mark it hasn't
- * marked fixed. Recording is idempotent (one alert per budget, mark and
- * month), so what a save finds standing is recorded again harmlessly.
+ * Fixes `budget`'s alert for `mark` in `month` unless its spend has reached
+ * that mark: the spend read under its counter's row lock, in the
+ * transaction the fix is made in, so a run adding to the counter waits for
+ * the fix and its own alert, recorded after, isn't closed by a fix that read
+ * the spend before it. A budget with no counter has spent nothing this
+ * month. Answers whether the mark turned out to be reached after all.
+ */
+async function fixUnlessReached(
+  ledger: LedgerSite,
+  runtime: AIRuntime,
+  month: string,
+  budget: AppliedBudget,
+  mark: BudgetMark
+): Promise<boolean> {
+  const notices = ledger.notices;
+  if (notices === undefined) return false;
+  const kind = budgetNoticeKind(runtime);
+  return ledger.db.transaction(async tx => {
+    const table = tx.table(spendTable);
+    const counter = await tx
+      .select(spendTable)
+      .where(
+        allOf(eq(table.month, month), eq(table.scope, scopeKey(budget.scope)))
+      )
+      .lock("update")
+      .first();
+    const spent = wholeNumber(counter?.costMicroUsd);
+    if (marksReached(spent, budget.limitMicroUsd).includes(mark)) return true;
+    await notices.resolve(kind, {
+      subjectId: subjectOf(month, mark, budget.scope),
+      tx,
+    });
+    return false;
+  });
+}
+
+/**
+ * Brings the alerts of `applied` in `month` in line with what is used: an
+ * alert for each mark a budget has reached, and, for a budget in `changed`
+ * (one a save added or changed), each mark it hasn't marked fixed. A budget
+ * nobody changed is never fixed here: within a month its spend only grows,
+ * so a mark it hasn't reached has no alert to fix, and a read that says
+ * otherwise is one a run has overtaken. Recording is idempotent (one alert
+ * per budget, mark and month), so what is found standing is recorded again
+ * harmlessly.
  */
 async function bringAlertsInLine(
   ledger: LedgerSite,
   runtime: AIRuntime,
   month: string,
-  applied: readonly AppliedBudget[]
+  applied: readonly AppliedBudget[],
+  changed: ReadonlySet<string>
 ): Promise<void> {
   const notices = ledger.notices;
   if (notices === undefined || applied.length === 0) return;
   const kind = budgetNoticeKind(runtime);
   for (const status of await budgetStatuses(ledger.db, month, applied)) {
     for (const mark of BUDGET_MARKS) {
-      const subjectId = subjectOf(month, mark, status.budget.scope);
-      if (status.marksReached.includes(mark)) {
+      const reached =
+        status.marksReached.includes(mark) ||
+        (changed.has(scopeKey(status.budget.scope)) &&
+          (await fixUnlessReached(
+            ledger,
+            runtime,
+            month,
+            status.budget,
+            mark
+          )));
+      if (reached) {
         await notices.record(kind, {
-          subjectId,
+          subjectId: subjectOf(month, mark, status.budget.scope),
           occurrence: "reached",
           data: dataOf(status.budget, month, mark),
         });
-      } else {
-        await notices.resolve(kind, { subjectId });
       }
     }
   }
@@ -291,16 +343,46 @@ async function monthInLine(
   ledger: LedgerSite,
   runtime: AIRuntime,
   month: string,
-  budgets: Budgets
+  budgets: Budgets,
+  before: Budgets | null
 ): Promise<readonly string[]> {
   const personIds = await personIdsOf(ledger.db, month);
+  const applied = budgetsInMonth(budgets, personIds);
   await bringAlertsInLine(
     ledger,
     runtime,
     month,
-    budgetsInMonth(budgets, personIds)
+    applied,
+    before === null
+      ? new Set()
+      : changedScopes(budgetsInMonth(before, personIds), applied)
   );
   return personIds;
+}
+
+/**
+ * Of `after`, the budgets a save added or whose limit it changed, by scope:
+ * those whose limit was set at another time than in `before`, or that
+ * `before` lacks.
+ */
+function changedScopes(
+  before: readonly AppliedBudget[],
+  after: readonly AppliedBudget[]
+): Set<string> {
+  const held = new Map(
+    before.map(budget => [scopeKey(budget.scope), budget] as const)
+  );
+  return new Set(
+    after.flatMap(budget => {
+      const scope = scopeKey(budget.scope);
+      const was = held.get(scope);
+      return was !== undefined &&
+        was.limitMicroUsd === budget.limitMicroUsd &&
+        was.limitSetAt === budget.limitSetAt
+        ? []
+        : [scope];
+    })
+  );
 }
 
 /**
@@ -318,7 +400,7 @@ export async function alertBudgetsSaved(
   after: Budgets
 ): Promise<void> {
   try {
-    const personIds = await monthInLine(ledger, runtime, month, after);
+    const personIds = await monthInLine(ledger, runtime, month, after, before);
     const kept = new Set(
       budgetsInMonth(after, personIds).map(budget => scopeKey(budget.scope))
     );
@@ -362,7 +444,14 @@ export async function catchUpAlerts(
   month: string
 ): Promise<void> {
   try {
-    await monthInLine(ledger, runtime, month, await readBudgets(ledger.db));
+    // No budget changed: marks reached get their alert, and none is fixed.
+    await monthInLine(
+      ledger,
+      runtime,
+      month,
+      await readBudgets(ledger.db),
+      null
+    );
   } catch (error) {
     ledger.logger.warn("The AI budget alerts could not be caught up", {
       kind: "ai-budget-alerts-not-caught-up",
