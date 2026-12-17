@@ -5,8 +5,8 @@ import type { PluginInsert } from "@nextlyhq/plugin-sdk/schema";
 import type { RunEnd, RunRecord } from "../pipeline/types";
 
 import { monthOf } from "./month";
-import type { RunStart } from "./started-by";
 import { addToCounters, counterKeysOf, ensureCounters } from "./spend";
+import type { RunStart } from "./started-by";
 import { usageTable } from "./tables";
 import { allOf, wholeNumber } from "./totals";
 
