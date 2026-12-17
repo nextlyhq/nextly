@@ -47,7 +47,10 @@ import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlis
 import type { UserContext } from "../collections/services/collection-types";
 import { collectionTableName } from "../collections/services/collection-utils";
 import { mayReadDeletedDocument } from "../content-events/deleted-document-access";
-import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
+import {
+  COMPANION_LOCALE_COLUMN,
+  COMPANION_PARENT_COLUMN,
+} from "../i18n/companion-columns";
 import {
   type ReleaseEventActor,
   SYSTEM_RELEASE_EVENT_ACTOR,
@@ -427,40 +430,52 @@ function announceRestored(
   }
 }
 
-/** The `slug` column of `table`'s rows matching `where`, where it has one. */
-async function slugsIn(table: string, where: WhereClause): Promise<string[]> {
+/** The text `column` holds in `table`'s rows matching `where`, where it has one. */
+async function textsIn(
+  table: string,
+  where: WhereClause,
+  column = "slug"
+): Promise<string[]> {
   try {
-    const rows = await adapter().select<{ slug?: unknown }>(table, { where });
+    const rows = await adapter().select<Record<string, unknown>>(table, {
+      where,
+    });
     return rows
-      .map(row => row.slug)
+      .map(row => row[column])
       .filter(
-        (slug): slug is string => typeof slug === "string" && slug !== ""
+        (text): text is string => typeof text === "string" && text !== ""
       );
   } catch {
-    // A table this process does not hold has no slug to invalidate.
+    // A table this process does not hold has nothing to invalidate.
     return [];
   }
 }
 
 /**
- * The slugs a restored entry is addressed by: its own row's, or, where the
- * slug is translated, each language's. A page cached under one of them while
- * the entry was gone (a "not found") is invalidated with them.
+ * What a restored entry is addressed by: its own row's slug, or, where the
+ * slug is translated, each language's, and each language it has rows in (a
+ * read cached for one language is tagged with it). A page cached under one of
+ * them while the entry was gone (a "not found") is invalidated with them.
  */
-async function slugsOfRestored(
+async function addressOfRestored(
   tableName: string,
   id: string
-): Promise<{ slug?: string; localizedSlugs?: string[] }> {
-  const [slug] = await slugsIn(tableName, {
+): Promise<{ slug?: string; localizedSlugs?: string[]; locales: string[] }> {
+  const [slug] = await textsIn(tableName, {
     and: [{ column: "id", op: "=", value: id }],
   });
-  const localizedSlugs = await slugsIn(
-    `${tableName}${STORAGE_FORMAT.companionSuffix}`,
-    { and: [{ column: COMPANION_PARENT_COLUMN, op: "=", value: id }] }
-  );
+  const languageRows = `${tableName}${STORAGE_FORMAT.companionSuffix}`;
+  const ofEntry: WhereClause = {
+    and: [{ column: COMPANION_PARENT_COLUMN, op: "=", value: id }],
+  };
+  const localizedSlugs = await textsIn(languageRows, ofEntry);
+  const locales = [
+    ...new Set(await textsIn(languageRows, ofEntry, COMPANION_LOCALE_COLUMN)),
+  ];
   return {
     ...(slug === undefined ? {} : { slug }),
     ...(localizedSlugs.length === 0 ? {} : { localizedSlugs }),
+    locales,
   };
 }
 
@@ -657,19 +672,20 @@ async function afterRestore(collection: string, id: string): Promise<void> {
       "collectionRegistryService"
     ).getCollectionBySlug(collection);
     // None where the collection opted out of revalidation.
-    const intent = buildEntryRevalidationIntent(
-      collection,
-      readRevalidateConfig(record ?? {}),
-      {
-        id,
-        ...(await slugsOfRestored(
-          collectionTableName(record ?? {}, collection),
-          id
-        )),
-      }
+    const config = readRevalidateConfig(record ?? {});
+    const { locales, ...address } = await addressOfRestored(
+      collectionTableName(record ?? {}, collection),
+      id
     );
-    if (intent !== undefined)
-      await entries().flushRevalidationIntents([intent]);
+    const fields = { id, ...address };
+    // Its id and slugs, and each language's own tag.
+    const intents = [
+      buildEntryRevalidationIntent(collection, config, fields),
+      ...locales.map(locale =>
+        buildEntryRevalidationIntent(collection, config, { ...fields, locale })
+      ),
+    ].filter(intent => intent !== undefined);
+    if (intents.length > 0) await entries().flushRevalidationIntents(intents);
   });
   await bestEffort(() =>
     entries().offerPostCommitTxMaintenance({

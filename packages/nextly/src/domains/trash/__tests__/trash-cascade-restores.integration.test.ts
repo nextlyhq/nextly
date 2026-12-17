@@ -243,6 +243,35 @@ async function authorWithBook(
  * relation is required (its column takes no empty value) and deletes the owner with the pet;
  * the pet's may be empty, so the pet is made first and given its owner after.
  */
+/**
+ * A site in English and German with a host and its guide, deleted with the
+ * host; the guide has rows in both languages.
+ */
+async function hostWithGuide(
+  dialect: TestDialect
+): Promise<{ t: TestNextly; host: string; guide: string }> {
+  vi.stubEnv("NODE_ENV", "development");
+  current = await createTestNextly({
+    dialect,
+    localization: { locales: ["en", "de"], defaultLocale: "en" },
+  });
+  const t = current;
+  await builderCollection(HOSTS, [{ name: "name", type: "text" }]);
+  await builderCollection(GUIDES, [
+    { name: "summary", type: "text" },
+    pointsAt("host", HOSTS, "cascade"),
+  ]);
+  const host = await make(t, HOSTS, { name: "Ada" });
+  const guide = await make(t, GUIDES, { summary: "Hello", host });
+  await t.nextly.update({
+    collection: GUIDES,
+    id: guide,
+    locale: "de",
+    data: { summary: "Hallo", _overwrite: true },
+  });
+  return { t, host, guide };
+}
+
 async function ownerWithFavouritePet(
   t: TestNextly
 ): Promise<{ owner: string; pet: string }> {
@@ -696,26 +725,26 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
+    it("drops each language's cached reads of an entry a restore puts back", async () => {
+      const { t, host, guide } = await hostWithGuide(dialect);
+      await t.nextly.delete({ collection: HOSTS, id: host });
+      const revalidator = container.get<CacheRevalidator>("cacheRevalidator");
+      const flush = vi.spyOn(revalidator, "flush");
+
+      try {
+        await t.nextly.trash.restore({ id: host });
+        const tags = flush.mock.calls.flatMap(call =>
+          (call[0] as { tags: string[] }[]).flatMap(intent => intent.tags)
+        );
+        expect(tags).toContain(`nextly:${GUIDES}:id:${guide}:en`);
+        expect(tags).toContain(`nextly:${GUIDES}:id:${guide}:de`);
+      } finally {
+        flush.mockRestore();
+      }
+    });
+
     it("drops each language's cached reads of an entry a delete takes", async () => {
-      vi.stubEnv("NODE_ENV", "development");
-      current = await createTestNextly({
-        dialect,
-        localization: { locales: ["en", "de"], defaultLocale: "en" },
-      });
-      const t = current;
-      await builderCollection(HOSTS, [{ name: "name", type: "text" }]);
-      await builderCollection(GUIDES, [
-        { name: "summary", type: "text" },
-        pointsAt("host", HOSTS, "cascade"),
-      ]);
-      const host = await make(t, HOSTS, { name: "Ada" });
-      const guide = await make(t, GUIDES, { summary: "Hello", host });
-      await t.nextly.update({
-        collection: GUIDES,
-        id: guide,
-        locale: "de",
-        data: { summary: "Hallo", _overwrite: true },
-      });
+      const { t, host, guide } = await hostWithGuide(dialect);
       const revalidator = container.get<CacheRevalidator>("cacheRevalidator");
       const flush = vi.spyOn(revalidator, "flush");
 
