@@ -2307,18 +2307,27 @@
         "count": 1
       }
     },
-    "packages/nextly/src/domains/email/provider-definition.ts": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      },
+    "packages/nextly/src/domains/email/provider-definition/config-field-checks.ts": {
       "crap_high": {
         "count": 1
       },
       "crap_moderate": {
-        "count": 3
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/email/provider-definition/descriptor.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/email/provider-definition/provider-checks.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/email/provider-definition/secrets.ts": {
+      "complexity_high": {
+        "count": 1
       }
     },
     "packages/nextly/src/domains/email/services/attachment-resolver.ts": {
