@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { startsAgainOn } from "./month";
+import { secondsUntilNextMonth, startsAgainOn } from "./month";
 import { KEEP_MONTHS, oldestKeptMonth } from "./rollup";
 
 describe("the months the ledger keeps", () => {
@@ -25,5 +25,14 @@ describe("the months the ledger keeps", () => {
   it("says a month's budgets start again on the first of the next, across a year's end", () => {
     expect(startsAgainOn("2026-12")).toBe("1 January 2027");
     expect(startsAgainOn("2027-01")).toBe("1 February 2027");
+  });
+
+  it("asks a refused caller to wait until the first of the next UTC month", () => {
+    expect(secondsUntilNextMonth(new Date("2026-12-31T23:59:00.000Z"))).toBe(
+      60
+    );
+    expect(secondsUntilNextMonth(new Date("2026-12-01T00:00:00.000Z"))).toBe(
+      31 * 86_400
+    );
   });
 });

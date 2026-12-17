@@ -1,6 +1,7 @@
 import type { Tracer } from "@opentelemetry/api";
 import type { AIProviderRunRequest } from "nextly/ai-contract";
 
+import { meteredEmbed } from "../ledger/embedding";
 import { pipelinePendingRunner } from "../provider";
 import type { AIRunner, AIRuntime } from "../runtime";
 
@@ -91,8 +92,9 @@ function taskOf(request: AIProviderRunRequest): PipelineTask {
 /**
  * The runner every task's run goes through: the pipeline, with the task core
  * described and its role's model. Streaming a task's text isn't run through
- * it yet and stays refused; embedding runs no task, so it goes straight to
- * the embedding role's model as before.
+ * it yet and stays refused; embedding runs no task, so it goes to the
+ * embedding role's model, held to the budgets and recorded in the ledger on
+ * the way.
  */
 export function pipelineRunner(
   runtime: AIRuntime,
@@ -111,6 +113,8 @@ export function pipelineRunner(
       );
     },
     stream: request => pending.stream(request),
-    embed: request => pending.embed(request),
+    // Held to the budgets and recorded in the ledger as a run is.
+    embed: request =>
+      meteredEmbed(runtime, request, next => pending.embed(next)),
   };
 }

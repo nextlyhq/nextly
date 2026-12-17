@@ -1,6 +1,11 @@
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
 
-import { dayOf, monthOf, startsAgainOn } from "../ledger/month";
+import {
+  dayOf,
+  monthOf,
+  secondsUntilNextMonth,
+  startsAgainOn,
+} from "../ledger/month";
 import { monthSpends } from "../ledger/spend";
 import type { AIProviderKind } from "../options";
 import { budgetUsedUp, modelNotPriced } from "../pipeline/errors";
@@ -32,11 +37,13 @@ type Providers = readonly {
  * cost can't then be held to a budget; a price of zero is a price.
  */
 export function runEstimateMicroUsd(
-  // Only what the estimate reads: the task's name and declaration, and the
-  // role's model and fallback.
+  // Only what the estimate reads: the task's name and declaration, the
+  // role's model and fallback, and the tokens where they are known ahead
+  // (an embedding's texts), in place of the task's estimate.
   run: {
     readonly task: { readonly owner: string; readonly name: string };
     readonly role: Pick<ResolvedRole, "provider" | "model" | "fallback">;
+    readonly tokens?: { readonly tokensIn: number; readonly tokensOut: number };
   },
   providers: Providers,
   overrides: readonly PriceOverride[],
@@ -61,36 +68,43 @@ export function runEstimateMicroUsd(
     }
     prices.push(price);
   }
-  return estimateMicroUsd(estimatedTokens(run.task), prices);
+  return estimateMicroUsd(run.tokens ?? estimatedTokens(run.task), prices);
+}
+
+/** What a budget check is asked about: a run of a task, or an embedding. */
+export interface SpendAsked {
+  readonly task: { readonly owner: string; readonly name: string };
+  readonly role: Pick<ResolvedRole, "provider" | "model" | "fallback">;
+  readonly personId: string | null;
+  readonly tokens?: { readonly tokensIn: number; readonly tokensOut: number };
 }
 
 /**
- * Whether `run` may spend at `now`, before anything is read or sent: refused
- * when its estimated cost would take a monthly budget that applies to it
- * (the site's, its person's, its task's) past the limit, or when a budget
- * applies and a model it may call has no price to estimate it with.
+ * Whether what `asked` would spend at `now` fits, before anything is read or
+ * sent: refused when its estimated cost would take a monthly budget that
+ * applies to it (the site's, its person's, its task's) past the limit, or
+ * when a budget applies and a model it may call has no price to estimate it
+ * with. The one check, for a task's run and an embedding alike.
  *
- * "Test my key" runs whatever the budgets say. With no budget set, nothing
- * more is read: every run may spend. Two runs checked at once can each find
- * room for themselves alone and both go ahead, so a budget can be passed by
- * up to one run's cost per run in flight; the ledger records what each
- * really cost.
+ * With no budget set, nothing more is read: everything may spend. Two
+ * checked at once can each find room for themselves alone and both go
+ * ahead, so a budget can be passed by up to one run's cost per run in
+ * flight; the ledger records what each really cost.
  */
-export async function checkRunBudget(
+export async function checkSpend(
   db: PluginContext["db"],
   providers: Providers,
-  run: PipelineRun,
+  asked: SpendAsked,
   now: Date
 ): Promise<void> {
-  if (isTestMyKey(run.task)) return;
   const applied = budgetsFor(await readBudgets(db), {
-    personId: run.request.personId,
-    owner: run.task.owner,
-    name: run.task.name,
+    personId: asked.personId,
+    owner: asked.task.owner,
+    name: asked.task.name,
   });
   if (applied.length === 0) return;
   const estimate = runEstimateMicroUsd(
-    run,
+    asked,
     providers,
     await readPriceOverrides(db),
     dayOf(now)
@@ -103,11 +117,31 @@ export async function checkRunBudget(
   );
   const over = firstOverLimit(applied, spends, estimate);
   if (over !== null) {
-    throw budgetUsedUp(`${run.task.owner}/${run.task.name}`, {
+    throw budgetUsedUp(`${asked.task.owner}/${asked.task.name}`, {
       budget: over.budget.scope.kind,
       used: formatUsd(over.spentMicroUsd),
       limit: formatUsd(over.budget.limitMicroUsd),
       startsAgain: startsAgainOn(month),
+      retryAfterSeconds: secondsUntilNextMonth(now),
     });
   }
+}
+
+/**
+ * Whether `run` may spend at `now` ({@link checkSpend}), before anything is
+ * read or sent. "Test my key" runs whatever the budgets say.
+ */
+export async function checkRunBudget(
+  db: PluginContext["db"],
+  providers: Providers,
+  run: PipelineRun,
+  now: Date
+): Promise<void> {
+  if (isTestMyKey(run.task)) return;
+  await checkSpend(
+    db,
+    providers,
+    { task: run.task, role: run.role, personId: run.request.personId },
+    now
+  );
 }

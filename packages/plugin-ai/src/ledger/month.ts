@@ -49,6 +49,15 @@ export function startsAgainOn(month: string): string {
   return `1 ${name} ${next.slice(0, 4)}`;
 }
 
+/**
+ * The whole seconds from `now` until a month's budgets start again, at the
+ * first of the next UTC month: what a refusal asks its caller to wait.
+ */
+export function secondsUntilNextMonth(now: Date): number {
+  const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  return Math.max(1, Math.ceil((next - now.getTime()) / 1000));
+}
+
 /** A month as a person reads it: `December 2026`. */
 export function monthName(month: string): string {
   return `${MONTH_NAMES[Number(month.slice(5, 7)) - 1] ?? ""} ${month.slice(0, 4)}`;

@@ -65,12 +65,14 @@ const STATUS: Record<AIRunCode, number> = {
 function aiRunError(
   code: AIRunCode,
   publicMessage: string,
-  logContext: Record<string, unknown>
+  logContext: Record<string, unknown>,
+  publicData?: Record<string, unknown>
 ): NextlyError {
   return new NextlyError({
     code,
     statusCode: STATUS[code],
     publicMessage,
+    ...(publicData === undefined ? {} : { publicData }),
     logContext: {
       reason: code.toLowerCase().replace(/_/g, "-"),
       ...logContext,
@@ -261,6 +263,8 @@ export interface BudgetUse {
   readonly limit: string;
   /** The day the budget starts again, as a message shows it (`1 January 2027`). */
   readonly startsAgain: string;
+  /** Seconds until then, which a REST answer gives as `Retry-After`. */
+  readonly retryAfterSeconds: number;
 }
 
 /**
@@ -272,7 +276,9 @@ export function budgetUsedUp(task: string, use: BudgetUse): NextlyError {
   return aiRunError(
     "AI_BUDGET_USED_UP",
     `The AI task "${task}" wasn't run: it would take ${BUDGET_WORDS[use.budget]} past its limit. ${use.used} of ${use.limit} is used this month (estimated), and the budget starts again on ${use.startsAgain} (UTC). Nothing was read or sent to a model.`,
-    { task, budget: use.budget }
+    { task, budget: use.budget },
+    // Core answers a refusal carrying this with `Retry-After` over REST.
+    { retryAfterSeconds: use.retryAfterSeconds }
   );
 }
 
