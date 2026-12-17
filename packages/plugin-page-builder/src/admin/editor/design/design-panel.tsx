@@ -271,6 +271,28 @@ function scrollWhenDrawn(
 }
 
 /**
+ * The author's folds, with a group they fold kept in view. A group's heading
+ * is held at the top while its rows scroll under it, so it can be folded from
+ * far down the group: the rows go, and the tab would be left showing whatever
+ * came to that place, the folded heading scrolled away above it.
+ */
+function useFoldsInView(
+  root: React.RefObject<HTMLElement | null>,
+  { folded, onFold }: GroupFolds
+): GroupFolds {
+  return React.useMemo(
+    () => ({
+      folded,
+      onFold: (group, fold) => {
+        onFold(group, fold);
+        if (fold) scrollWhenDrawn(root, group, REVEAL_TRIES);
+      },
+    }),
+    [root, folded, onFold]
+  );
+}
+
+/**
  * A request from outside the panel to show one group of one tab, such as the
  * block panel's "Edit block styles" asking for a block type's styles. Counted,
  * so the same group asked for twice is two requests.
@@ -445,7 +467,7 @@ export function DesignPanel({
   const root = React.useRef<HTMLElement>(null);
   const [matches, setMatches] = React.useState<DesignMatches>({});
   const first = useFirstGroup(root, current, fontsOpen, firstGroups?.[current]);
-  const folds = useDesignFolds(foldStore, current, first);
+  const folds = useFoldsInView(root, useDesignFolds(foldStore, current, first));
   // Parts report the counts they list; only the counts that changed land.
   const reportMatches = React.useCallback((reported: DesignMatches) => {
     setMatches(current =>
@@ -499,7 +521,7 @@ export function DesignPanel({
   return (
     <section
       ref={root}
-      className="nx-pb-design"
+      className="nx-pb-design nx-pb-design--tabs"
       aria-label={`${EDITOR_WORDS.design} panel`}
     >
       <Tabs

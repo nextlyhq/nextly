@@ -34,6 +34,7 @@ import {
   SIZE_WORDS,
   VARIABLE_WORDS,
   VERB_WORDS,
+  WORD_COLOUR_WORDS,
   changeForThis,
   connectedTo,
   connectionNoLongerFits,
@@ -366,7 +367,7 @@ describe("the glossary", () => {
     expect(CONNECT_WORDS).toEqual({
       connect: "Connect to a field",
       disconnect: "Disconnect",
-      toFix: "Connected fields to fix",
+      toFix: "Missing fields",
       disconnected: "Disconnected.",
       reconnectOrDisconnect: "Reconnect it, or disconnect it.",
       imageFallbackShown: "Shown when the connected field has no image.",
@@ -543,6 +544,17 @@ describe("the glossary", () => {
         "nosnippet",
         "search preview",
       ],
+    });
+  });
+});
+
+describe("the colors selected words can have", () => {
+  it("are named, each with its way back to none", () => {
+    expect(WORD_COLOUR_WORDS).toEqual({
+      textColour: "Text color",
+      ownColour: "The text's own color",
+      highlight: "Highlight",
+      noHighlight: "No highlight",
     });
   });
 });

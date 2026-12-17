@@ -20,40 +20,12 @@ export const BUILDER_VIEW_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#PageBuilderView";
 
 /**
- * A header & footer set's address segment in the builder, after the set's
- * own address. Not `builder`: that segment is the blocks field's view, which
- * the boot holds unique across every document, and a set has no blocks field.
- */
-export const SET_BUILDER_VIEW_PATH = "in-builder";
-
-/** A set's own screen in the builder, with no way back named. */
-export function setBuilderPath(collection: string, id: string): string {
-  return `/admin/collections/${encodeURIComponent(collection)}/${encodeURIComponent(id)}/${SET_BUILDER_VIEW_PATH}`;
-}
-
-/**
- * What the admin draws there: the set's header and footer around a
- * placeholder for the page, with the set's settings beside them.
- */
-export const SET_BUILDER_VIEW_COMPONENT =
-  "@nextlyhq/plugin-page-builder/admin#SetBuilderView";
-
-/**
  * The New page dialog's body, which the admin opens from "+ New" on a list
  * whose entries open in the builder. Declared here, beside the view, for the
  * reason the action below gives.
  */
 export const NEW_PAGE_DIALOG_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#NewPageCreateDialog";
-
-/**
- * The "Remove Layout…" action drawn in a Layout's document bar, through the
- * entry-form toolbar slot. Declared here,
- * a module with no React in it, so the plugin's node-safe entry can name it
- * without bringing the admin component along.
- */
-export const REMOVE_LAYOUT_ACTION_COMPONENT =
-  "@nextlyhq/plugin-page-builder/admin#RemoveLayoutToolbarSlot";
 
 /** The "Bindings to fix" page, an admin page of this plugin's own. */
 export const BINDINGS_TO_FIX_PAGE_COMPONENT =
@@ -112,14 +84,6 @@ export const TEMPLATE_DELETE_COMPONENT =
  */
 export const COMPONENT_LIST_TOOLS_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#ComponentListTools";
-
-/**
- * The tools above the Header & footer list: Import from file, and the
- * "Make site default" row actions with the question they may ask. Declared
- * here for the same reason.
- */
-export const LAYOUT_LIST_TOOLS_COMPONENT =
-  "@nextlyhq/plugin-page-builder/admin#LayoutListTools";
 
 /**
  * The delete tools for a host's own component store, drawn through the

@@ -34,6 +34,14 @@ describe("the editor's words", () => {
     });
   });
 
+  it("names the right panel's two sides on a page, and the choice between them", () => {
+    expect(EDITOR_WORDS).toMatchObject({
+      pageSettings: "Page settings",
+      block: "Block",
+      panelShows: "Panel shows",
+    });
+  });
+
   it("leaves the variables' import and export words to the glossary", () => {
     // "Import variables…" and "Export variables (.json)" are the glossary's
     // VARIABLE_WORDS; the ⋯ menu keeps only its own words here.

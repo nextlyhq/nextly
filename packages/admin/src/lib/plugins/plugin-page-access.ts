@@ -6,6 +6,7 @@
  *
  * @module lib/plugins/plugin-page-access
  */
+import { holdsRequired } from "@admin/lib/permissions/holds-required";
 import { pluginPagePath } from "@admin/lib/plugins/plugin-route-registry";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import type { PluginMetadata } from "@admin/types/branding";
@@ -14,7 +15,8 @@ import type { PluginMetadata } from "@admin/types/branding";
  * Whether `address` opens for the reader, judged by the page of `plugin` it
  * names: matched as the route registry matches a page, by its full address
  * without a query or hash, and guarded only when the page names a
- * `requiredPermission`, as `RootLayout` guards a route. An address that names
+ * `requiredPermission`, any one of several sufficing, as `RootLayout` guards
+ * a route. An address that names
  * none of the plugin's pages is not this rule's to refuse.
  */
 export function pluginPageOpensFor(
@@ -24,7 +26,7 @@ export function pluginPageOpensFor(
 ): boolean {
   const page = pluginPageAt(plugin, address);
   if (page === undefined) return true;
-  return !page.requiredPermission || can(page.requiredPermission);
+  return holdsRequired(page.requiredPermission, can);
 }
 
 /**

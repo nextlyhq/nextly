@@ -29,6 +29,7 @@ import { REVIEW_REREADING } from "@admin/hooks/queries/useReviewState";
 import type { RestoreOutcome } from "@admin/hooks/useAutosaveRecovery";
 import { useCan } from "@admin/hooks/useCan";
 import { useLocalization } from "@admin/hooks/useLocalization";
+import type { PartReview } from "@admin/types/workflows";
 
 import {
   documentActions,
@@ -152,6 +153,11 @@ export interface DocumentReviewBinding {
   state: ReviewActionState;
   /** Takes the named step, asking first where it needs a comment. */
   takeStep: (step: string) => Promise<DocumentActionOutcome>;
+  /**
+   * The part on screen, where it stands in a stage: what a surface drawing
+   * the actions without the form's status line shows as the review stage.
+   */
+  part?: PartReview;
 }
 
 /** What deciding the actions reads. */
@@ -267,7 +273,11 @@ export interface DocumentActionBindingsInput {
   /** Delete (edit mode only). Resolves to what the delete came to. */
   onDelete?: () => Promise<DeleteOutcome>;
   /** Duplicate (edit mode only). When provided, the action is offered. */
-  onDuplicate?: () => void;
+  /**
+   * Duplicate. Where it answers with an outcome, the action answers with it,
+   * so a copy the server refused is not reported as made.
+   */
+  onDuplicate?: () => void | Promise<DocumentActionOutcome>;
   /** Opens the API response view. */
   onViewApi?: () => void;
   /**
@@ -350,6 +360,16 @@ export interface ActionConfirmation {
 export interface DocumentActionBindings {
   /** Every action, in the order and placement the model gives it. */
   actions: EditorDocumentAction[];
+  /**
+   * The part on screen where a workflow holds it in a stage, as the review
+   * read it; undefined where none does.
+   */
+  reviewPart: PartReview | undefined;
+  /**
+   * How many times a working draft has been discarded here: the form then
+   * holds the live values, which a view keeping its own copy must read again.
+   */
+  discards: number;
   /** The action that leads, when one does. */
   primary: EditorDocumentAction | undefined;
   /** What each action's control runs, and why it cannot at this instant. */
@@ -721,9 +741,14 @@ export function useDocumentActionBindings({
     () => stored(onUnpublish),
     { closeFirst: true }
   );
+  // How many working drafts this editor has thrown away: a view that keeps
+  // its own copy of the document is drawn afresh over the live values each
+  // time (`useDocumentViewRestore`).
+  const [discards, setDiscards] = useState(0);
   const discardDraftConfirmation = useActionConfirmation(
     async () => {
       await onDiscardWorkingDraft?.();
+      setDiscards(count => count + 1);
       return DONE;
     },
     { closeFirst: false }
@@ -913,6 +938,8 @@ export function useDocumentActionBindings({
 
   return {
     actions: withContributions.actions,
+    reviewPart: reviewPartOf(review),
+    discards,
     primary: withContributions.actions.find(
       action => action.placement === "primary"
     ),
@@ -973,6 +1000,13 @@ export function useDocumentActionBindings({
       refusalFor,
     }),
   };
+}
+
+/** The part on screen the review binding carries, where there is one. */
+function reviewPartOf(
+  review: DocumentReviewBinding | undefined
+): PartReview | undefined {
+  return review === undefined ? undefined : review.part;
 }
 
 /**
@@ -1342,6 +1376,17 @@ function doneAfter(
   };
 }
 
+/**
+ * An effect an action runs that may answer with its own outcome (a request
+ * it awaits), answered as done where it gives none.
+ */
+function answeredBy(
+  effect: (() => void | Promise<DocumentActionOutcome>) | undefined
+): (() => Promise<DocumentActionOutcome>) | undefined {
+  if (effect === undefined) return undefined;
+  return async () => (await effect()) ?? DONE;
+}
+
 /*
  * What each built-in action does, with its answer. A control's `onSelect` is
  * derived from this rather than written beside it, so a click and `run` can
@@ -1355,7 +1400,7 @@ function builtInPerformers(host: {
   onPublish: PublishHandler | undefined;
   publishDefersGoingLive: boolean;
   storing: StoringGate["storing"];
-  onDuplicate: (() => void) | undefined;
+  onDuplicate: (() => void | Promise<DocumentActionOutcome>) | undefined;
   onViewApi: (() => void) | undefined;
   onCopyId: () => void;
   discardDraft: (() => Promise<DocumentActionOutcome>) | undefined;
@@ -1391,7 +1436,7 @@ function builtInPerformers(host: {
             defersGoingLive: host.publishDefersGoingLive,
           }),
     ],
-    ["duplicate", doneAfter(host.onDuplicate)],
+    ["duplicate", answeredBy(host.onDuplicate)],
     ["copy-id", doneAfter(host.onCopyId)],
     ["view-api", doneAfter(host.onViewApi)],
     ["discard-draft", host.discardDraft],

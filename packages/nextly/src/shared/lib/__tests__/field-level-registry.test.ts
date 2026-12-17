@@ -14,9 +14,15 @@ const listEffectiveGrants = vi.fn(
   async (_userId: string) => [] as GrantedPermission[]
 );
 const listRoleSlugsForUser = vi.fn(async (_userId: string) => [] as string[]);
+// Whether the caller is a super-admin, and every permission that exists, which a field rule run
+// for a super-admin is handed whatever rows the role holds.
+const isSuperAdminOrRefuse = vi.fn(async (_userId: string) => false);
+const listEveryGrant = vi.fn(async () => [] as GrantedPermission[]);
 vi.mock("../../../services/lib/permissions", () => ({
   listEffectiveGrants: (userId: string) => listEffectiveGrants(userId),
   listRoleSlugsForUser: (userId: string) => listRoleSlugsForUser(userId),
+  isSuperAdminOrRefuse: (userId: string) => isSuperAdminOrRefuse(userId),
+  listEveryGrant: () => listEveryGrant(),
   // A caller with no user is a visitor, handed what the Public role grants:
   // nothing here, so an anonymous rule is judged on no permission, as before.
   listPublicGrants: async () => [] as GrantedPermission[],
@@ -30,7 +36,7 @@ const grant = (action: string, resource: string): GrantedPermission => ({
 });
 
 import type { GrantedPermission } from "../../../auth/authenticated-scope";
-import { validateEntryData } from "../entry-validation";
+import { NOT_AN_ENTRY_WRITE, validateEntryData } from "../entry-validation";
 import {
   applyFieldReadAccess,
   applyFieldWriteAccess,
@@ -51,6 +57,8 @@ afterEach(() => clearFieldFunctions());
 beforeEach(() => {
   listEffectiveGrants.mockReset().mockResolvedValue([]);
   listRoleSlugsForUser.mockReset().mockResolvedValue([]);
+  isSuperAdminOrRefuse.mockReset().mockResolvedValue(false);
+  listEveryGrant.mockReset().mockResolvedValue([]);
 });
 
 describe("field access can ask what the caller is granted", () => {
@@ -80,6 +88,27 @@ describe("field access can ask what the caller is granted", () => {
     // Silently stripped, not rejected: the rest of the write goes through and
     // whatever CSS is stored stays as it was.
     expect(data).toEqual({ title: "Home" });
+  });
+
+  it("keeps the field for a super-admin whose role holds no permission rows", async () => {
+    // The role made by code on an empty install holds no rows; a super-admin holds every
+    // permission there is, so the rule is handed them all.
+    listEffectiveGrants.mockResolvedValue([]);
+    isSuperAdminOrRefuse.mockResolvedValue(true);
+    listEveryGrant.mockResolvedValue([
+      grant("update", "pages"),
+      grant("write", "builder-custom-css"),
+    ]);
+    registerGated();
+    const data: Record<string, unknown> = { title: "Home", customCss: ".a{}" };
+    await applyFieldWriteAccess({
+      kind: "collection",
+      slug: "pages",
+      data,
+      operation: "update",
+      user: { id: "owner" },
+    });
+    expect(data).toEqual({ title: "Home", customCss: ".a{}" });
   });
 
   it("keeps the field when the caller has it", async () => {
@@ -935,6 +964,7 @@ describe("field-level registry", () => {
     );
     const issues = await validateEntryData({ code: "nope" }, fields, {
       mode: "create",
+      write: NOT_AN_ENTRY_WRITE,
     });
     expect(issues).toEqual([
       { path: "code", code: "CUSTOM", message: "Must start with X." },

@@ -5,6 +5,8 @@
  * draft, and restored as the draft. After the restore the editor shows the
  * restored content as the draft, the draft it replaced is a version in the
  * list ("Before restore"), and the live page still serves what was published.
+ * A Single that opens in the page editor offers the same History, and its
+ * restore keeps the same promises.
  *
  * The page and its versions are written through the API, so what the test
  * watches is History, not the editor's own saves.
@@ -239,5 +241,79 @@ test.describe("History in the page editor", () => {
       })
       .toBe(unsaved);
     expect(await storedHeading(page, id, false)).toBe("Live heading");
+  });
+
+  test("offers a Single's page editor the same History, and restores a version as its draft", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // The e2e fixture's Single that opens in the page editor and keeps
+    // drafts: published once, then two drafts over it.
+    const single = "/admin/api/singles/drafted-landing";
+    const live = `Live single ${STAMP}`;
+    const first = `Single draft one ${STAMP}`;
+    const second = `Single draft two ${STAMP}`;
+    await gotoAdmin(page, "/");
+    const published = await page.request.patch(single, {
+      data: {
+        title: "Drafted landing",
+        layout: content(live),
+        status: "published",
+        _overwrite: true,
+      },
+    });
+    expect(published.ok(), await published.text()).toBe(true);
+    for (const text of [first, second]) {
+      const saved = await page.request.patch(single, {
+        data: { layout: content(text), _overwrite: true },
+      });
+      expect(saved.ok(), await saved.text()).toBe(true);
+    }
+    const layoutHeading = async (draft: boolean) => {
+      const read = await page.request.get(
+        `${single}${draft ? "?draft=true" : ""}`
+      );
+      expect(read.ok(), await read.text()).toBe(true);
+      const body = (await read.json()) as {
+        item?: { layout?: { nodes?: { props?: { text?: string } }[] } };
+        layout?: { nodes?: { props?: { text?: string } }[] };
+      };
+      return (body.item?.layout ?? body.layout)?.nodes?.[0]?.props?.text;
+    };
+
+    await gotoAdmin(page, "/singles/drafted-landing/builder?field=layout");
+    await expect(canvas(page).getByText(second)).toBeVisible({
+      timeout: 60_000,
+    });
+
+    // History, from the top bar, as on a page.
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect(rows(page).first()).toBeVisible({ timeout: 30_000 });
+    expect(new URL(page.url()).searchParams.get("history")).toBe("1");
+
+    // The version before the newest holds the first draft.
+    await rows(page).nth(1).click();
+    await expect(strip(page)).toContainText("You can't edit it.");
+    const version = page.getByTestId("page-history-version");
+    await expect(version.getByText(first)).toBeVisible({ timeout: 30_000 });
+
+    await strip(page).getByRole("button", { name: "Restore as draft" }).click();
+    const ask = page.getByRole("alertdialog");
+    await expect(ask).toContainText("Before restore");
+    await ask.getByRole("button", { name: "Restore as draft" }).click();
+
+    // The editor shows the restored content as the draft...
+    await expect(canvas(page).getByText(first)).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(canvas(page).getByText(second)).toHaveCount(0);
+    // ...the draft it replaced is a version in the list...
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect(
+      page.locator("[data-history-panel]").getByText("Before restore").first()
+    ).toBeVisible({ timeout: 30_000 });
+    // ...and the published read is still what was published.
+    await expect.poll(() => layoutHeading(true)).toBe(first);
+    expect(await layoutHeading(false)).toBe(live);
   });
 });

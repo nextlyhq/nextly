@@ -13,7 +13,7 @@ import {
   type DocumentKind,
 } from "@admin/lib/plugins/document-view-registry";
 
-import type { DocumentViewMount } from "./DocumentViewBody";
+import type { DocumentViewMount, ViewFieldInDetails } from "./DocumentViewBody";
 
 /**
  * The view at `view` on this document, or `undefined` on its plain edit
@@ -38,6 +38,19 @@ export function documentViewMount(
       navigateTo(withCurrentQuery(editPath, DOCUMENT_VIEW_ADDRESS_PARAMS)),
     ...("fieldType" in routed ? { fieldType: routed.fieldType } : {}),
   };
+}
+
+/**
+ * The live document's fields as the form's body draws them: all of them on
+ * the edit screen, and in a document view's Details all but the view's own,
+ * which is drawn too where the view asks for it.
+ */
+export function liveFieldsIn<F extends object>(
+  fields: readonly F[],
+  inDetails: ViewFieldInDetails | undefined
+): F[] {
+  const leftOut = inDetails?.drawn === true ? undefined : inDetails?.omitted;
+  return withoutViewField(fields, leftOut);
 }
 
 /**

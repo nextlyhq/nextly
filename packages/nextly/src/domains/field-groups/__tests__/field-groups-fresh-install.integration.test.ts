@@ -10,7 +10,7 @@
  *
  * Each case starts on an empty database, as `next dev` does the first time: the first start sets
  * the database up, the code-first sync creates the declared groups, and a group is then made
- * through the Direct API. Every dialect, each case on its own database.
+ * in the Schema Builder (the dispatcher it posts to). Every dialect, each case on its own database.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -32,6 +32,7 @@ import {
   fieldGroup,
   text,
 } from "../../../config";
+import { dispatchComponents } from "../../../dispatcher/handlers/component-dispatcher";
 import { getConfiguredTestDialects } from "../../../plugins/test-nextly";
 import { SystemTableService } from "../../../services/system/system-table-service";
 import { MetaService } from "../../meta/services/meta-service";
@@ -97,15 +98,24 @@ describe.each(getConfiguredTestDialects())("a new site (%s)", dialect => {
     );
     expect(await hasTable(site.adapter, "fg_fgfi_card_locales")).toBe(true);
 
-    await started.nextly.fieldGroups.create({
-      slug: "fgfi_direct",
-      label: "Direct",
-      fields: [{ name: "heading", type: "text" }],
-    });
+    await dispatchComponents(
+      "createComponent",
+      {},
+      {
+        slug: "fgfi_builder",
+        label: "Builder",
+        fields: [{ name: "heading", type: "text" }],
+      }
+    );
     expect(
-      (await registryRowIn(site.adapter, "dynamic_field_groups", "fgfi_direct"))
-        ?.table_name
-    ).toBe("fg_fgfi_direct");
+      (
+        await registryRowIn(
+          site.adapter,
+          "dynamic_field_groups",
+          "fgfi_builder"
+        )
+      )?.table_name
+    ).toBe("fg_fgfi_builder");
 
     // Content round-trips through the current-name storage.
     const created = await started.nextly.create({

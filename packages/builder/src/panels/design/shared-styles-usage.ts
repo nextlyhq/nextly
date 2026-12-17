@@ -21,12 +21,7 @@ import type {
   SharedStylesAccess,
   SharedStylesPanelProps,
 } from "./shared-styles-types";
-import {
-  useUsageReads,
-  type CountNow,
-  type UsageRead,
-  type UsageSource,
-} from "./usage-reads";
+import { useUsageReads, type UsageRead, type UsageSource } from "./usage-reads";
 
 /** The words for a refusal that came with none. */
 const UNEXPLAINED_REFUSAL = "This shared style could not be renamed.";
@@ -60,20 +55,32 @@ export interface UsageState {
   /** Whether floors among them may still become whole. */
   readonly counting: "yes" | "unknown" | "no";
   readonly mayLock: boolean;
-  /** Whether this author may ask for the pages to be counted now. */
-  readonly mayCount: boolean;
   readonly failed: boolean;
   /** Ask about these styles again, as after a removal the server refused. */
   readonly reread: (ids: readonly string[]) => void;
-  /**
-   * Counting the pages now, when this author may and the host can; its
-   * answer reads the rows on screen again.
-   */
-  readonly counter: CountNow | undefined;
 }
 
 /** A shared-style usage read, in the shape the usage reads take. */
 type SharedStylesRead = UsageRead<SharedStyleReach> & SharedStylesUsage;
+
+/**
+ * Each style's usage, its floors saying whether the site is still counting
+ * them, so a row can tell "still checking" from a floor nothing will make
+ * whole: content no count reaches, or one style's count cut short on a site
+ * that is counted in full.
+ */
+function withCounting(
+  read: SharedStylesUsage
+): ReadonlyMap<string, SharedStyleReach> {
+  const counting = read.whole ? false : read.counting;
+  if (counting === undefined) return read.styles;
+  return new Map(
+    [...read.styles].map(
+      ([id, reach]) =>
+        [id, reach.complete ? reach : { ...reach, counting }] as const
+    )
+  );
+}
 
 /** The tab's access as a usage source: each read's styles are its values. */
 function sharedStylesSource(
@@ -82,9 +89,8 @@ function sharedStylesSource(
   return {
     usage: async (ids, signal) => {
       const read = await access.usage(ids, signal);
-      return { ...read, values: read.styles };
+      return { ...read, values: withCounting(read) };
     },
-    ...(access.count === undefined ? {} : { count: access.count }),
   };
 }
 
@@ -107,10 +113,8 @@ export function useUsage(
     counting: reads.counting,
     // Absent until a read answers: no lock is offered before one.
     mayLock: reads.latest?.mayLock ?? false,
-    mayCount: reads.mayCount,
     failed: reads.failed,
     reread: reads.reread,
-    counter: reads.counter,
   };
 }
 

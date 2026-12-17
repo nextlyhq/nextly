@@ -53,6 +53,7 @@ import { readsHeldDraft } from "@admin/lib/held-draft";
 import type { Entry, EntryValue } from "@admin/types/collection";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
 
+import { recordPublishRules } from "./publish-holds";
 import { submitDocument } from "./submit-document";
 import {
   deleteFailed,
@@ -1012,6 +1013,10 @@ export function useEntryForm({
     defaultValues,
     mode: "onSubmit",
   });
+  // The rules Publish judges the form by, for a view that lists what would
+  // hold publishing before it is pressed (`useDocumentPublishHolds`): only
+  // where the collection publishes, since elsewhere they hold Save.
+  recordPublishRules(form.control, schema, collection);
   const formRestore = useFormRestore(form);
 
   // Reset the form to the entry when the entry changes. defaultValues is

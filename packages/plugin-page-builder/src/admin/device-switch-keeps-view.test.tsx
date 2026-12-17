@@ -203,6 +203,12 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // No history offered here: the editor draws no History.
   useDocumentViewHistory: () => null,
   DocumentHistoryPanel: () => null,
+  // No share, no publish holds and no rows for the page's menu here: each
+  // has its own component's tests.
+  DocumentSharePreview: ({ children }: { children: unknown }) => children,
+  useCanSharePreview: () => false,
+  useDocumentPublishHolds: () => null,
+  useDocumentMenuActions: () => null,
   // The site's environment in the editor's bar: the admin's own, tested
   // beside it, and nothing here.
   EnvironmentBarMark: () => null,

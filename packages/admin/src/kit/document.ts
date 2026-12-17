@@ -147,10 +147,32 @@ export { useLeaveWithoutWarning } from "../components/features/entries/EntryForm
  */
 export {
   useDocumentActions,
+  useDocumentMenuActions,
   useBeforeDocumentAction,
   useTrackedWrite,
   type DocumentActions,
+  type DocumentMenuActions,
 } from "../components/features/entries/EntryForm/useDocumentActionHooks";
+
+/**
+ * What would hold the document's publishing back now: each field the rules
+ * its Publish judges by would refuse. Exported for the plugin surface, so a
+ * view covering the form says so before Publish is pressed.
+ */
+export {
+  useDocumentPublishHolds,
+  type DocumentPublishHold,
+} from "../components/features/entries/EntryForm/publish-holds";
+
+/**
+ * The document's share popover, for a view that offers "Share preview link…"
+ * in a control of its own. Exported for the plugin surface.
+ */
+export {
+  DocumentSharePreview,
+  useCanSharePreview,
+  type DocumentSharePreviewProps,
+} from "../components/features/entries/PreviewShare/DocumentSharePreview";
 
 export type {
   BeforeDocumentAction,

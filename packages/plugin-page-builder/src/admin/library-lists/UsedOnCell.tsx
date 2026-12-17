@@ -15,7 +15,11 @@
  */
 import type { JSX } from "react";
 
-import { entriesUsedOnWords, pagesUsedOnWords } from "./used-on";
+import {
+  entriesUsedOnWords,
+  pagesUsedOnNote,
+  pagesUsedOnWords,
+} from "./used-on";
 import { useComponentUsedOn, useTemplateUses } from "./used-on-client";
 
 /**
@@ -30,9 +34,22 @@ export interface UsedOnCellProps {
   readonly row: Readonly<Record<string, unknown>>;
 }
 
-/** The count's words, in the list's figures. */
-function Words({ words }: { readonly words: string }): JSX.Element {
-  return <span className="tabular-nums text-muted-foreground">{words}</span>;
+/**
+ * The count's words, in the list's figures, with the note saying why where a
+ * count could not check every page.
+ */
+function Words({
+  words,
+  note,
+}: {
+  readonly words: string;
+  readonly note?: string | undefined;
+}): JSX.Element {
+  return (
+    <span className="tabular-nums text-muted-foreground" title={note}>
+      {words}
+    </span>
+  );
 }
 
 /** How many pages use the row's component. */
@@ -41,7 +58,9 @@ export function ComponentUsedOnCell({
 }: UsedOnCellProps): JSX.Element | null {
   const count = useComponentUsedOn(String(row.id));
   if (count === undefined || count === null) return null;
-  return <Words words={pagesUsedOnWords(count)} />;
+  return (
+    <Words words={pagesUsedOnWords(count)} note={pagesUsedOnNote(count)} />
+  );
 }
 
 /** How many entries the row's collection template draws. */

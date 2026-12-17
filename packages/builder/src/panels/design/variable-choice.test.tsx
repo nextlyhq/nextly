@@ -11,6 +11,7 @@
  */
 import {
   STYLE_CATALOG,
+  defaultSiteTokens,
   type SiteTokenSet,
   type StyleLeaf,
 } from "@nextlyhq/blocks-engine";
@@ -212,9 +213,8 @@ describe("the variables menu of a field with no menu of its own", () => {
   });
 
   it("opens on the first row drawn, and the arrows follow the drawn order", () => {
-    // Split by what suits the field, so the order drawn is not the order the
-    // site lists them in: a gap's own values first, under Suggested, and the
-    // site's Sm, named for no use, under More.
+    // A gap's own values first, then those for any use, so the order drawn
+    // is not the order the site lists them in.
     render(
       <VariableChoice
         leaf={GAP}
@@ -228,11 +228,9 @@ describe("the variables menu of a field with no menu of its own", () => {
     const drawn = screen
       .getAllByRole("option")
       .map(option => option.textContent ?? "");
-    const suggested = within(screen.getByRole("group", { name: "Suggested" }))
-      .getAllByRole("option")
-      .map(option => option.textContent ?? "");
-    expect(drawn.slice(0, suggested.length)).toEqual(suggested);
-    expect(drawn.indexOf("Sm 8px")).toBeGreaterThanOrEqual(suggested.length);
+    expect(drawn[0]).toMatch(/^Default gap/);
+    expect(drawn[1]).toMatch(/^Gap between columns/);
+    expect(drawn.slice(2)).toContain("Sm 8px");
     const selected = (): string | null =>
       screen
         .getAllByRole("option")
@@ -420,6 +418,134 @@ describe("the variables menu of a field with no menu of its own", () => {
       />
     );
     expect(container.innerHTML).toBe("");
+  });
+});
+
+describe("a gap's values, by what each is for", () => {
+  const SHOW_ALL = "Show all spacing values…";
+
+  /** The site's values with each spacing value saying one use. */
+  const saying = (purpose: "padding" | "any"): SiteTokenSet => ({
+    tokens: [...defaultSiteTokens(), ...TOKENS.tokens].map(token =>
+      token.name.startsWith("space.") ? { ...token, purpose } : token
+    ),
+  });
+
+  /** Open the gap's list, holding `current`. */
+  const open = (
+    current?: string,
+    tokens: SiteTokenSet = TOKENS,
+    onPick = vi.fn()
+  ) => {
+    render(
+      <VariableChoice
+        leaf={GAP}
+        tokens={tokens}
+        current={current}
+        label="Gap"
+        onPick={onPick}
+      />
+    );
+    fireEvent.click(trigger());
+    return onPick;
+  };
+
+  const listed = (): string[] =>
+    screen.getAllByRole("option").map(option => option.textContent ?? "");
+  const lists = (name: string): boolean =>
+    listed().some(text => text.startsWith(name));
+
+  it("lists the gaps and the values for any, then the way to the rest", () => {
+    open();
+    expect(lists("Default gap")).toBe(true);
+    expect(lists("Space between paragraphs")).toBe(true);
+    expect(lists("Card padding")).toBe(false);
+    expect(lists("Section padding")).toBe(false);
+    expect(listed().at(-1)).toBe(SHOW_ALL);
+    // No headings: the last row says what is left out.
+    expect(screen.queryByText("Suggested")).toBeNull();
+    expect(screen.queryByText("More")).toBeNull();
+  });
+
+  it("counts on its button what the list first shows", () => {
+    open();
+    expect(trigger().textContent).toBe(String(listed().length - 1));
+  });
+
+  it("adds the rest to the open list, moving onto the first of them", () => {
+    const onPick = open();
+    const before = listed().slice(0, -1);
+    fireEvent.click(screen.getByRole("option", { name: SHOW_ALL }));
+    expect(onPick).not.toHaveBeenCalled();
+    const after = listed();
+    expect(after).not.toContain(SHOW_ALL);
+    expect(after.slice(0, before.length)).toEqual(before);
+    expect(lists("Card padding")).toBe(true);
+    const options = screen.getAllByRole("option");
+    expect(options[before.length]?.getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("option", { name: /^Card padding/ }));
+    expect(onPick).toHaveBeenCalledWith("space.card");
+  });
+
+  it("is reached and opened by the keyboard, and says what it does", () => {
+    open();
+    const keys = screen.getByRole("listbox", { name: "Variables" });
+    fireEvent.keyDown(keys, { key: "End" });
+    const row = screen.getByRole("option", { name: SHOW_ALL });
+    expect(row.getAttribute("aria-selected")).toBe("true");
+    expect(
+      document.getElementById(row.getAttribute("aria-describedby") ?? "")
+        ?.textContent
+    ).toBe("Adds the other spacing values to this list.");
+    fireEvent.keyDown(keys, { key: "Enter" });
+    expect(lists("Card padding")).toBe(true);
+  });
+
+  it("starts short each time it opens", () => {
+    open();
+    fireEvent.click(screen.getByRole("option", { name: SHOW_ALL }));
+    expect(lists("Card padding")).toBe(true);
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.click(trigger());
+    expect(lists("Card padding")).toBe(false);
+    expect(listed().at(-1)).toBe(SHOW_ALL);
+  });
+
+  it("keeps the value the gap holds in its list, marked, whatever it is for", () => {
+    open("space.card");
+    expect(
+      screen
+        .getByRole("option", { name: /^Card padding/ })
+        .hasAttribute("data-current")
+    ).toBe(true);
+    // Only the one held.
+    expect(lists("Section padding")).toBe(false);
+    expect(listed().at(-1)).toBe(SHOW_ALL);
+  });
+
+  it("finds a value left out by searching for it", () => {
+    open();
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Search variables" }),
+      { target: { value: "card" } }
+    );
+    expect(listed()).toHaveLength(1);
+    expect(lists("Card padding")).toBe(true);
+  });
+
+  it("has no way to the rest where nothing is left out", () => {
+    open(undefined, saying("any"));
+    expect(listed()).not.toContain(SHOW_ALL);
+    expect(lists("Card padding")).toBe(true);
+    expect(trigger().textContent).toBe(String(listed().length));
+  });
+
+  it("lists every value at once where none is for a gap", () => {
+    open(undefined, saying("padding"));
+    expect(listed()).not.toContain(SHOW_ALL);
+    expect(lists("Default gap")).toBe(true);
+    expect(trigger().textContent).toBe(String(listed().length));
   });
 });
 
@@ -625,6 +751,9 @@ describe("a fluid variable in the list and on the chip", () => {
       {
         name: "space.gutter-fluid",
         kind: "dimension",
+        // Said to be for gaps: by its name it is a padding, which a gap's
+        // list leaves out until asked.
+        purpose: "gap",
         values: { light: "clamp(1rem, 4vw, 3rem)" },
       },
     ],
@@ -719,21 +848,23 @@ describe("a long saved value's name on its chip", () => {
     const chip = screen.getByRole("group", { name: "Corner radius" });
     // The part that gives way, then the part that tells "md" from its
     // siblings, which the stylesheet never cuts.
-    expect(chip.querySelector(".nx-variable-chip__name-head")?.textContent).toBe(
-      "QA Radius "
-    );
-    expect(chip.querySelector(".nx-variable-chip__name-tail")?.textContent).toBe(
-      "md"
-    );
+    expect(
+      chip.querySelector(".nx-variable-chip__name-head")?.textContent
+    ).toBe("QA Radius ");
+    expect(
+      chip.querySelector(".nx-variable-chip__name-tail")?.textContent
+    ).toBe("md");
     // Its whole name is still its text, so its name and tooltip say it.
     expect(chip.textContent).toContain("QA Radius md");
   });
 
   it("splits at the last word only, and not a name read with a value", () => {
-    expect(nameEnds("QA Radius sm")).toEqual({ head: "QA Radius ", tail: "sm" });
+    expect(nameEnds("QA Radius sm")).toEqual({
+      head: "QA Radius ",
+      tail: "sm",
+    });
     expect(nameEnds("Card")).toBeUndefined();
     expect(nameEnds("H2 · 28 / 1.2")).toBeUndefined();
     expect(nameEnds("Space md × 2")).toBeUndefined();
   });
 });
-

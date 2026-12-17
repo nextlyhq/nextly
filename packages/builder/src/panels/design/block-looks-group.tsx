@@ -1,8 +1,8 @@
 /**
  * The Styles tab's Block styles section: every block type's block styles,
  * the block's own style first, each a card drawn as a small block of its
- * type with its name in full and "★ Default" on the type's default. A
- * type's cards fold under its name, showing "★ <default>" while folded, and
+ * type with its name in full and "★ Default for Button" on the type's
+ * default. A type's cards fold under its name, showing "★ <default>" while folded, and
  * end with "+ New <block> style", which asks for a name and what to start
  * from (`block-style-start-from`). Hovering or focusing a card says how
  * widely the style is used; choosing it edits the style in the style
@@ -25,10 +25,12 @@ import type {
 import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { PANEL_HELP_WORDS } from "../../glossary/panel-help-words";
 import { LookSpecimen } from "../../inspector/style-inspector/look-tiles-view";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import {
   BLOCK_STYLE_WORDS,
+  defaultForWords,
   type BlockStyleActions,
   type BlockStyleMade,
 } from "../../styles/block-style-actions";
@@ -37,6 +39,7 @@ import type {
   SharedStyleReach,
 } from "../../styles/shared-style-library";
 import { blockLabel } from "../add/inserter";
+import { PanelInfo } from "../panel-help";
 
 import {
   blockLookGroups,
@@ -116,11 +119,15 @@ export function BlockLooksGroup(
       aria-describedby={lineId}
     >
       <div className="nx-block-styles__head">
-        <h3 id={headingId} className="nx-vars__group-name">
-          {BLOCK_STYLE_WORDS.heading}
-        </h3>
+        {/* The heading and its ⓘ, which says what ★ means. */}
+        <div className="nx-panel-head">
+          <h3 id={headingId} className="nx-vars__group-name">
+            {BLOCK_STYLE_WORDS.heading}
+          </h3>
+          <PanelInfo help={PANEL_HELP_WORDS.blockStyles} />
+        </div>
         <p id={lineId} className="nx-block-styles__line">
-          {BLOCK_STYLE_WORDS.line}
+          {PANEL_HELP_WORDS.blockStyles.line}
         </p>
       </div>
       {props.groups.map(group => (
@@ -275,14 +282,21 @@ function TypeGroup({
   );
 }
 
-/** A card's badges, ★ Default and Hidden, under its name. */
-function Badges({ row }: { readonly row: BlockLookRow }): React.JSX.Element {
+/** A card's badges, "★ Default for Button" and Hidden, under its name. */
+function Badges({
+  row,
+  title,
+}: {
+  readonly row: BlockLookRow;
+  /** The block type's title: "Button". */
+  readonly title: string;
+}): React.JSX.Element {
   // Hidden from assistive technology: the card's name says each in words.
   return (
     <span className="nx-block-styles__badges" aria-hidden="true">
       {row.starred ? (
         <span className="nx-block-styles__badge">
-          {BLOCK_STYLE_WORDS.defaultChip}
+          {`★ ${defaultForWords(title)}`}
         </span>
       ) : null}
       {row.hidden ? (
@@ -295,10 +309,10 @@ function Badges({ row }: { readonly row: BlockLookRow }): React.JSX.Element {
 }
 
 /** What a card is called: its name, what it is, and how widely it is used. */
-function rowName(row: BlockLookRow, sentence: string): string {
+function rowName(row: BlockLookRow, title: string, sentence: string): string {
   return [
     row.name,
-    row.starred ? "default" : "",
+    row.starred ? defaultForWords(title) : "",
     row.hidden ? "hidden" : "",
     row.inCode && !row.own ? "built-in" : "",
     sentence,
@@ -527,12 +541,12 @@ function StyleCard({
           <span className="nx-block-styles__preview">{specimen}</span>
           <span className="nx-block-styles__meta" aria-hidden="true">
             <span className="nx-block-styles__name">{row.name}</span>
-            <Badges row={row} />
+            <Badges row={row} title={title} />
           </span>
           {/* The card's name, in one element: its name, what it is and how
               widely it is used. Text rather than an aria-label, which would
               have to hold every drawn word, the specimen's included. */}
-          <span className="nx-sr-only">{rowName(row, useLine)}</span>
+          <span className="nx-sr-only">{rowName(row, title, useLine)}</span>
         </button>
       </CardTip>
       {offersAny(offers) ? (
