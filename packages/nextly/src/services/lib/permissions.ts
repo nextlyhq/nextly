@@ -617,6 +617,13 @@ let publicGrantsKept: KeptPublicGrants | undefined;
  */
 const PUBLIC_GRANTS_KEY = `role:${PUBLIC_ROLE_SLUG}`;
 
+/**
+ * The key the catalog of every permission is kept under for a request, beside
+ * each user's and the Public role's. A prefix no user id carries, so it names
+ * no user.
+ */
+const EVERY_GRANT_KEY = "catalog:every-permission";
+
 /** What reading the Public role's id needs of `nextly_meta`. */
 interface MetaReader {
   get<T>(key: string, executor?: unknown): Promise<T | null>;
@@ -1046,13 +1053,25 @@ async function grantsOf(
  * by code on an empty install holds none, and a later start adds only permissions that are new.
  * Throws on a failed read, as the grants read does.
  *
+ * On the pool the catalog is read once per request, as a person's grants are: a super-admin's
+ * populated read hands it to every row's rules, and one read answers them all. A read that
+ * fails is kept for nobody.
+ *
  * @param executor - Optional transaction-bound executor; see `hasPermission`.
  */
 export async function listEveryGrant(
   executor?: unknown
 ): Promise<GrantedPermission[]> {
   try {
-    return await grantRows(executor);
+    // A caller's own database is read uncached, like every transaction-bound
+    // read: its rows are its own, and may differ from the pool's.
+    if (executor !== undefined) return await grantRows(executor);
+    // A list of its own for each caller: a rule handed it may change it.
+    return [
+      ...(await keptForRequest(EVERY_GRANT_KEY, "every-permission", () =>
+        grantRows(executor)
+      )),
+    ];
   } catch (cause) {
     throw unreadable(cause, { reason: "permissions-unreadable" });
   }
