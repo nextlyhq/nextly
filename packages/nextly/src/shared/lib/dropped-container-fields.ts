@@ -35,7 +35,11 @@ import type {
 import { addressableFields } from "../addressable-fields";
 
 import { storedAtThisLevel } from "./field-level-registry";
-import { instanceFieldsFor, type NamedField } from "./password-fields";
+import {
+  carryStoredPasswords,
+  instanceFieldsFor,
+  type NamedField,
+} from "./password-fields";
 import { assignRepeaterRowIds } from "./repeater-row-ids";
 import { sameApartFromIds } from "./same-apart-from-ids";
 
@@ -346,6 +350,16 @@ function withStoredIdentity(
   for (const field of watched) {
     sent[field.name!] = rawClone(parsed(data[field.name!]));
   }
+  // A password the write left out is carried forward from what is stored,
+  // before the ids are worked out: the write pairs the row once its omitted
+  // password holds the stored hash again, so this check pairs it the same
+  // way, and a row sent back unchanged is not judged a fresh one.
+  carryStoredPasswords(
+    sent,
+    before,
+    watched as readonly NamedField[],
+    reachOf(components)
+  );
   assignRepeaterRowIds(
     sent,
     before,

@@ -21,7 +21,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { defineFieldGroup, fieldGroup, text } from "nextly/config";
+import { defineFieldGroup, fieldGroup, password, text } from "nextly/config";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { BLOCKS_TYPE } from "../fields/blocks-type";
@@ -731,6 +731,114 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(said).not.toBe("saved");
       expect(said).not.toContain("Private plan");
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a row sent back without its id and its password (%s)",
+  (dialect: TestDialect) => {
+    let current: TestNextly | undefined;
+
+    afterEach(async () => {
+      await current?.destroy();
+      current = undefined;
+    });
+
+    async function boot(): Promise<TestNextly> {
+      current = await createTestNextly({
+        dialect,
+        plugins: [pageBuilder()],
+        seedPublic: true,
+        collections: [
+          {
+            slug: SLUG,
+            fields: [
+              { name: "title", type: "text" },
+              {
+                name: "lines",
+                type: "repeater",
+                fields: [
+                  password({ name: "secret" }),
+                  { name: "body", type: BLOCKS_TYPE } as never,
+                ],
+              },
+            ],
+          } as never,
+        ],
+      });
+      await current.nextly.users.create({
+        email: "owner@example.com",
+        password: "Password123!",
+        data: { name: "Owner", isActive: true },
+      });
+      return current;
+    }
+
+    const save = (t: TestNextly, who: string, id: string, data: Values) =>
+      t.nextly
+        .update({
+          collection: SLUG,
+          id,
+          data: { ...data, _overwrite: true },
+          user: { id: who },
+          overrideAccess: false,
+        } as never)
+        .then(
+          () => "saved",
+          (error: unknown) => JSON.stringify(error)
+        );
+
+    async function made(t: TestNextly, extra: Values): Promise<string> {
+      const created = (await t.nextly.create({
+        collection: SLUG,
+        data: { title: "A story", ...extra },
+        overrideAccess: true,
+      })) as unknown as { item: { id: string } };
+      return String(created.item.id);
+    }
+
+    /** A person whose role holds every Page Builder switch. */
+    const everyOf = async (t: TestNextly) => {
+      const id = await person(t, "writer");
+      await grant(t, id, [
+        `read-${SLUG}`,
+        `update-${SLUG}`,
+        ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[]).map(
+          roleRightSlug
+        ),
+      ]);
+      return id;
+    };
+
+    it("keeps a resent row sent without its id and its password", async () => {
+      const t = await boot();
+      const every = await everyOf(t);
+      const id = await made(t, {
+        lines: [
+          { secret: "first", body: lockedPage("Kept plan") },
+          { secret: "second", body: page("b") },
+        ],
+      });
+      const row = JSON.parse(
+        JSON.stringify(
+          (
+            (await t.nextly.findByID({
+              collection: SLUG,
+              id,
+              overrideAccess: true,
+              depth: 0,
+            } as never)) as unknown as { lines: Values[] }
+          ).lines[0]
+        )
+      ) as Values;
+      // The row is sent back unchanged, without its id and without its
+      // password (a write-only field a read never serves): the write carries
+      // the stored hash for it, pairs the row, and keeps it, so nothing of it
+      // is dropped and the locked block it holds is never refused.
+      delete row.id;
+      delete row.secret;
+      expect(await save(t, every, id, { lines: [row] })).toBe("saved");
     });
   }
 );
