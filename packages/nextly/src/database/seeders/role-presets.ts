@@ -41,6 +41,7 @@ import {
   recordPresetGrantsRelease,
   type PresetGrantsRecording,
 } from "../../domains/meta/preset-grants-release";
+import { APP_OWNER } from "../../plugins/permissions/collect-permissions";
 import type { ServiceContainer } from "../../services/index";
 import { serviceContainerFor } from "../../services/service-container-for";
 import type { Logger } from "../../services/shared";
@@ -283,15 +284,15 @@ async function resolvePresetGrants(
   const isWorkflow = (p: (typeof permissions)[number]) =>
     attached(p) || isWorkflowSeededRow(p);
 
-  // A flagged permission's resource, matched to collections the way the
-  // reach matches them: in lower case, against the registry's slugs.
+  // A flagged permission's resource and owner, matched to collections the
+  // way the reach matches them: in lower case, against the registry's slugs.
   const collectionByLower = new Map(
     collectionSlugs.map(slug => [slug.toLowerCase(), slug])
   );
-  const resourceByKey = new Map(
+  const flaggedByKey = new Map(
     permissions.map(p => [
       `${p.action.toLowerCase()}:${p.resource.toLowerCase()}`,
-      p.resource.toLowerCase(),
+      { resource: p.resource.toLowerCase(), owner: p.owner },
     ])
   );
 
@@ -299,7 +300,10 @@ async function resolvePresetGrants(
     const matched = resolvePreset(preset, permissions, reach, isWorkflow);
     // The flagged permissions this preset's own `presets` dropped: the ones
     // the seeding keeps for whoever holds them — and, where a list exists,
-    // only where the reach still permits the role. A drop the collection's
+    // only where the reach still permits the role. The reach asks the
+    // collection's opening of a plugin's permission alone, exactly as
+    // `presetReachOf` asks it: the app's own declaration keeps the presets
+    // it names, and a closure never decides for it. A drop the collection's
     // opening decides, alone or stacked on the presets' drop, is the site's
     // word, and none of these. A declaration with no list at all consults
     // neither: retention is the flag's promise there.
@@ -308,9 +312,11 @@ async function resolvePresetGrants(
         const named = declarations.permissions.get(key);
         if (named === undefined) return true;
         if (named.includes(preset.slug)) return false;
-        const resource = resourceByKey.get(key);
+        const flagged = flaggedByKey.get(key);
         const slug =
-          resource === undefined ? undefined : collectionByLower.get(resource);
+          flagged === undefined || flagged.owner === APP_OWNER
+            ? undefined
+            : collectionByLower.get(flagged.resource);
         return (
           slug === undefined ||
           collectionOpenedPresets(declarations, grandfathered, slug).includes(

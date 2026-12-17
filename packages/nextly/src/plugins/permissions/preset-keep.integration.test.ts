@@ -137,11 +137,17 @@ async function boot(options: {
   collections?: NonNullable<
     Parameters<typeof createTestNextly>[0]
   >["collections"];
+  permissions?: NonNullable<
+    Parameters<typeof createTestNextly>[0]
+  >["permissions"];
 }): Promise<ServiceContainer> {
   current = await createTestNextly({
     ...(options.collections === undefined
       ? {}
       : { collections: options.collections }),
+    ...(options.permissions === undefined
+      ? {}
+      : { permissions: options.permissions }),
     plugins: options.plugins,
   });
   for (const statement of generateSqliteCoreTableStatements()) {
@@ -282,6 +288,43 @@ describe("a preset role keeps what it holds of a permission the presets drop", (
     // Retention is the flag's promise, not the `presets` list's: a role
     // that holds it keeps it, whatever shape the drop took.
     expect(await heldSlugs(services, "author")).toContain("use-keeper");
+  });
+
+  it("keeps an app-owned flagged grant whatever a collection's opening says", async () => {
+    // The app's own declaration is exempt from the collection's opening in
+    // the reach: presetReachOf asks the collection only of a plugin's
+    // permission. The keep asks the same question the reach asks — a
+    // closure never decides for the app's own declaration.
+    const services = await boot({
+      permissions: [
+        {
+          action: "use",
+          resource: "posts",
+          label: "Use posts",
+          presets: ["editor"],
+          keepWhenPresetsDropIt: true,
+        },
+      ],
+      plugins: [],
+      collections: [
+        {
+          slug: "posts",
+          fields: [{ name: "title", type: "text" }],
+          grants: { presets: ["editor"] },
+        },
+      ],
+    });
+
+    // The state before the declaration dropped it: the Admin role held the
+    // grant, with the collection's opening closed to Admin all along.
+    await grantToPreset(services, "admin", "use-posts");
+    expect(await heldSlugs(services, "admin")).toContain("use-posts");
+
+    await seedPermissionsAndRolePresets();
+
+    // The presets' drop is the retention case; the closure is not the
+    // app declaration's to answer.
+    expect(await heldSlugs(services, "admin")).toContain("use-posts");
   });
 
   it("does not re-add a kept permission an administrator removed while the seeding ran", async () => {
