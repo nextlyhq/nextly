@@ -290,6 +290,10 @@
       "types": "./dist/api/dashboard-summary-types.d.mts",
       "import": "./dist/api/dashboard-summary-types.mjs"
     },
+    "./api/email-provider-descriptor-types": {
+      "types": "./dist/api/email-provider-descriptor-types.d.mts",
+      "import": "./dist/api/email-provider-descriptor-types.mjs"
+    },
     "./api/email-template-preview-types": {
       "types": "./dist/api/email-template-preview-types.d.mts",
       "import": "./dist/api/email-template-preview-types.mjs"
