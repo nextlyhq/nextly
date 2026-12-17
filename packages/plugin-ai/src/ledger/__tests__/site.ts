@@ -119,6 +119,9 @@ export interface LedgerTestSite {
     options?: {
       owner?: string;
       agent?: { id: string };
+      /** How the run says it started, which core keeps where it can stand behind it. */
+      startedBy?: "admin" | "cli" | "bulk" | "api";
+      jobId?: string;
     }
   ): Promise<{ output: unknown; code: string | null; message: string | null }>;
   /** A package route through core's handler, as `bearer`. */
@@ -270,6 +273,10 @@ export async function startLedgerSite(
         .run({
           user: { id: ownerId },
           ...(options.agent === undefined ? {} : { agent: options.agent }),
+          ...(options.startedBy === undefined
+            ? {}
+            : { startedBy: options.startedBy }),
+          ...(options.jobId === undefined ? {} : { jobId: options.jobId }),
           task: { owner: options.owner ?? OWNER, name },
           input: { hint: `for the ${PHRASE} gallery` },
           target: { collection: "posts", id: postId },

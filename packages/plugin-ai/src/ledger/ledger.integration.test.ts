@@ -67,6 +67,14 @@ describe.each(getConfiguredTestDialects())(
         expect(
           (await t.run("describe", { agent: { id: "agent-7" } })).code
         ).toBeNull();
+        // Claims core keeps for a person signed in: the admin's, and a bulk
+        // job's with its id.
+        expect(
+          (await t.run("describe", { startedBy: "admin" })).code
+        ).toBeNull();
+        expect(
+          (await t.run("describe", { startedBy: "bulk", jobId: "job-7" })).code
+        ).toBeNull();
 
         const rows = (await t.rows()).sort((a, b) =>
           String(a.id) < String(b.id) ? -1 : 1
@@ -80,14 +88,17 @@ describe.each(getConfiguredTestDialects())(
             row.costMicroUsd === null ? null : wholeNumber(row.costMicroUsd),
             row.startedBy,
             row.agentId,
+            row.jobId,
           ])
         ).toEqual([
-          ["describe", "kept", 5, 3, ROW_COST, "api", null],
+          ["describe", "kept", 5, 3, ROW_COST, "api", null, null],
           // The cache answered: no tokens, so no cost.
-          ["remembered", "cached", 0, 0, 0, "api", null],
+          ["remembered", "cached", 0, 0, 0, "api", null, null],
           // The model answered off the task's shape: it still cost.
-          ["unusable", "failed", 5, 3, ROW_COST, "api", null],
-          ["describe", "kept", 5, 3, ROW_COST, "agent", "agent-7"],
+          ["unusable", "failed", 5, 3, ROW_COST, "api", null, null],
+          ["describe", "kept", 5, 3, ROW_COST, "agent", "agent-7", null],
+          ["describe", "kept", 5, 3, ROW_COST, "admin", null, null],
+          ["describe", "kept", 5, 3, ROW_COST, "bulk", null, "job-7"],
         ]);
         const [first] = rows;
         expect(first).toMatchObject({

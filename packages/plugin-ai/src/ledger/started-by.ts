@@ -1,8 +1,8 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
-import type { AIProviderRunRequest } from "nextly/ai-contract";
+import type { AIProviderRunRequest, AIRunStartedBy } from "nextly/ai-contract";
 
-/** How a run started, as the ledger records it. */
-export type StartedBy = "admin" | "cli" | "agent" | "bulk" | "api";
+/** How a run started, as the ledger records it: core's own five. */
+export type StartedBy = AIRunStartedBy;
 
 /** How a run started, and the bulk job it ran in, when it ran in one. */
 export interface RunStart {
@@ -11,19 +11,18 @@ export interface RunStart {
 }
 
 /**
- * How the run `request` asks for started: the one place the ledger reads it.
- * Newer versions of Nextly say on the request how each run started (the
- * admin, the command line, an agent, a bulk job and its id, or the API);
- * this version says only whether an agent acted, so a run an agent acted in
- * is recorded as the agent's and every other as the API's, with no job.
+ * How the run `request` asks for started, as core recorded it: the admin, the
+ * command line, an agent, a bulk job and its id, or the API. The one place
+ * the ledger reads it; core has already kept only the claims it can stand
+ * behind.
  *
  * Attribution only: no permission, budget or limit reads it, so how a run
  * says it started never changes what it may do.
  */
 export function startedByOf(
-  request: Pick<AIProviderRunRequest, "agent">
+  request: Pick<AIProviderRunRequest, "startedBy" | "jobId">
 ): RunStart {
-  return { startedBy: request.agent ? "agent" : "api", jobId: null };
+  return { startedBy: request.startedBy, jobId: request.jobId };
 }
 
 /**
@@ -38,7 +37,7 @@ const runStarts = new WeakMap<object, RunStart>();
 /** Notes how the run sharing `perRun` started, from its `request`. */
 export function noteRunStart(
   perRun: object,
-  request: Pick<AIProviderRunRequest, "agent">
+  request: Pick<AIProviderRunRequest, "startedBy" | "jobId">
 ): void {
   runStarts.set(perRun, startedByOf(request));
 }

@@ -121,13 +121,13 @@ describe("a run's ledger row", () => {
 });
 
 describe("how a run started", () => {
-  it("is the agent's when an agent acted, and the API's otherwise, with no job", () => {
-    expect(startedByOf({ agent: { id: "agent-7", name: "Helper" } })).toEqual({
-      startedBy: "agent",
-      jobId: null,
+  it("is the request's, as core recorded it: a bulk job with its id, or no job", () => {
+    expect(startedByOf({ startedBy: "bulk", jobId: "job-7" })).toEqual({
+      startedBy: "bulk",
+      jobId: "job-7",
     });
-    expect(startedByOf({ agent: null })).toEqual({
-      startedBy: "api",
+    expect(startedByOf({ startedBy: "admin", jobId: null })).toEqual({
+      startedBy: "admin",
       jobId: null,
     });
   });
@@ -135,10 +135,10 @@ describe("how a run started", () => {
   it("is read back for the run that noted it, and for no other", () => {
     const first = {};
     const second = {};
-    noteRunStart(first, { agent: { id: "agent-7", name: "Helper" } });
-    noteRunStart(second, { agent: null });
-    expect(runStartOf(first).startedBy).toBe("agent");
-    expect(runStartOf(second).startedBy).toBe("api");
+    noteRunStart(first, { startedBy: "agent", jobId: null });
+    noteRunStart(second, { startedBy: "bulk", jobId: "job-7" });
+    expect(runStartOf(first)).toEqual({ startedBy: "agent", jobId: null });
+    expect(runStartOf(second)).toEqual({ startedBy: "bulk", jobId: "job-7" });
   });
 
   it("is refused as a fault for a run that never noted it, rather than guessed", () => {
