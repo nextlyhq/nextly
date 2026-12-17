@@ -373,8 +373,19 @@ function containerDrops(
     rowDrops(written, stored, at, walk, () => field.fields ?? []);
     return;
   }
-  // A component: one instance, or a list of them, each judged by its own
-  // component's fields.
+  componentDrops(field, written, stored, at, walk);
+}
+
+/** What a written component drops of the instance or list stored at `path`. */
+function componentDrops(
+  field: ContainedField,
+  written: unknown,
+  stored: unknown,
+  at: Place,
+  walk: Walk
+): void {
+  // One instance, or a list of them, each judged by its own component's
+  // fields.
   const fieldsOf = (instance: Values) =>
     instanceFields(field, instance, walk.components) ?? [];
   if (Array.isArray(stored)) {
