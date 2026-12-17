@@ -2668,7 +2668,12 @@ export class SingleQueryService extends BaseService {
     const localizedNames = new Set(
       storesPerLanguage(singleMeta)
         ? resolveLocalizedFieldNames(
-            singleMeta.fields as { name: string; type: string }[],
+            // The fields a row holds: a group with no name's translated child keeps its default
+            // off the main insert like a top-level one, or the insert names a column the main
+            // table does not have and the first read fails.
+            fieldsStoredOnRow(
+              singleMeta.fields as { name: string; type: string }[]
+            ),
             true
           )
         : []
