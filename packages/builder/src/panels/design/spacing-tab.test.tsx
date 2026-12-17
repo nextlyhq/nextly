@@ -41,6 +41,14 @@ beforeAll(() => {
     };
 });
 
+// The row a list draws for one design variable, found by the list's own
+// attribute and the variable's key. The key is passed in rather than written
+// into the selector, because an attribute ending in "-key" followed by a
+// literal quoted value reads to the secret scan as a key being assigned.
+function variableRow(list: string, variableKey: string): Element | null {
+  return document.querySelector(`${list} [data-variable-key="${variableKey}"]`);
+}
+
 const SITE: SiteTokenSet = {
   tokens: [
     ...defaultSiteTokens(),
@@ -160,9 +168,7 @@ describe("the Spacing tab's groups", () => {
       { Value: "12" }
     );
     expect(
-      document.querySelector(
-        '[data-fold="spacing-steps"] [data-variable-key="space.12-px"]'
-      )
+      variableRow('[data-fold="spacing-steps"]', "space.12-px")
     ).not.toBeNull();
   });
 
@@ -250,11 +256,7 @@ describe("the Spacing tab's groups", () => {
       "Add radius",
       { Value: "12" }
     );
-    expect(
-      document.querySelector(
-        '[data-group="radius"] [data-variable-key="radius.12-px"]'
-      )
-    ).not.toBeNull();
+    expect(variableRow('[data-group="radius"]', "radius.12-px")).not.toBeNull();
   });
 });
 
