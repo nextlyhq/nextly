@@ -31,6 +31,11 @@ const BUDGETS = {
 };
 const NEVER_SEND = { fields: [{ collection: "posts", field: "title" }] };
 
+/** The writer role as the AI settings show it. */
+function writerOf(settingsView: unknown): unknown {
+  return (settingsView as { roles: Record<string, unknown> }).roles["writer"];
+}
+
 /** A package route's JSON answer, as the owner. */
 async function read(t: LedgerTestSite, path: string): Promise<unknown> {
   return (await t.route("GET", path, t.ownerKey)).json();
@@ -96,13 +101,33 @@ describe.each(getConfiguredTestDialects())(
         let held: Awaited<ReturnType<typeof ledgerOf>>;
         let heldBudgets: unknown;
         let heldPrices: unknown;
+        let heldNeverSend: unknown;
+        let heldWriter: unknown;
         try {
           await source.clear();
           expect(
             (await source.route("PUT", "budgets", source.ownerKey, BUDGETS))
               .status
           ).toBe(200);
-          await source.route("PUT", "never-send", source.ownerKey, NEVER_SEND);
+          expect(
+            (
+              await source.route(
+                "PUT",
+                "never-send",
+                source.ownerKey,
+                NEVER_SEND
+              )
+            ).status
+          ).toBe(200);
+          // A role the config leaves to the AI settings.
+          expect(
+            (
+              await source.route("PUT", "roles/writer", source.ownerKey, {
+                provider: "stub",
+                model: "small",
+              })
+            ).status
+          ).toBe(200);
           for (let run = 0; run < 3; run += 1) {
             expect((await source.run("describe")).code).toBeNull();
           }
@@ -121,9 +146,15 @@ describe.each(getConfiguredTestDialects())(
           held = await ledgerOf(source);
           heldBudgets = await read(source, "budgets");
           heldPrices = await read(source, "prices");
-          expect(
-            ((await read(source, "never-send")) as { fields: unknown[] }).fields
-          ).toHaveLength(1);
+          heldNeverSend = await read(source, "never-send");
+          heldWriter = writerOf(await read(source, "settings"));
+          expect((heldNeverSend as { fields: unknown[] }).fields).toHaveLength(
+            1
+          );
+          expect(heldWriter).toMatchObject({
+            provider: "stub",
+            model: "small",
+          });
           expect(held.rows).toHaveLength(4);
           expect(held.totals).toHaveLength(1);
 
@@ -133,6 +164,8 @@ describe.each(getConfiguredTestDialects())(
             kind: "export",
             includePersonal: true,
           });
+          // An export to another site carries the never-send list, which
+          // guards the content it carries, and nothing else of these.
           expect(
             exported.parts
               .filter(
@@ -140,7 +173,8 @@ describe.each(getConfiguredTestDialects())(
                   part.plugin === AI_PLUGIN_NAME && LEDGER.includes(part.name)
               )
               .flatMap(part => part.rows)
-          ).toEqual([]);
+              .map(row => row["key"])
+          ).toEqual(["never-send"]);
           // This site's backup carries it, two rows a page.
           const backup = await kit.export({ kind: "backup" }, { limit: 2 });
           const parts = backup.parts.filter(
@@ -159,18 +193,25 @@ describe.each(getConfiguredTestDialects())(
         try {
           await target.clear();
           expect(await target.rows()).toEqual([]);
-          // No budgets and no prices of its own: what it has comes back.
+          // None of these settings of its own: what it has comes back.
           const db = target.ledger().db;
           await db
             .delete(settings)
             .where(
-              inArray(db.table(settings).key, ["budgets", "price-overrides"])
+              inArray(db.table(settings).key, [
+                "budgets",
+                "price-overrides",
+                "never-send",
+                "role.writer",
+              ])
             );
           expect(await read(target, "budgets")).toEqual({
             site: null,
             perPerson: null,
             tasks: [],
           });
+          expect(await read(target, "never-send")).toEqual({ fields: [] });
+          expect(writerOf(await read(target, "settings"))).toBeNull();
           const kit = archiveTestKit(target.site);
           const parts = carried as Parameters<typeof kit.importTables>[0];
           await kit.importTables(parts, { sameSite: true });
@@ -184,8 +225,8 @@ describe.each(getConfiguredTestDialects())(
           expect(await ledgerOf(target)).toEqual(held);
           expect(await read(target, "budgets")).toEqual(heldBudgets);
           expect(await read(target, "prices")).toEqual(heldPrices);
-          // The never-send list was never in the backup, as before.
-          expect(await read(target, "never-send")).toEqual({ fields: [] });
+          expect(await read(target, "never-send")).toEqual(heldNeverSend);
+          expect(writerOf(await read(target, "settings"))).toEqual(heldWriter);
         } finally {
           await target.destroy();
         }

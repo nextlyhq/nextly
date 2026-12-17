@@ -18,9 +18,10 @@ function settingKey(role: AIModelRole): string {
   return `role.${role}`;
 }
 
-const ROLE_SETTING_KEYS = AI_MODEL_ROLES.map(settingKey);
+export const ROLE_SETTING_KEYS: readonly string[] =
+  AI_MODEL_ROLES.map(settingKey);
 
-const TARGET = {
+const TARGET: { provider: z.ZodString; model: z.ZodString } = {
   provider: z.string().min(1).max(40),
   model: z.string().min(1).max(200),
 };
@@ -30,7 +31,7 @@ const TARGET = {
  * in and again on the way out, so a row edited by hand into another shape is
  * not used rather than trusted.
  */
-const ROLE_MAPPING = z.strictObject({
+export const ROLE_MAPPING: z.ZodType<AIRoleModel> = z.strictObject({
   ...TARGET,
   fallback: z.strictObject(TARGET).optional(),
 });

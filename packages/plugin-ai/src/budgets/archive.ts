@@ -3,6 +3,9 @@ import { eq } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
 import { pageById } from "../ledger/archive";
+import { NEVER_SEND_LIST } from "../pipeline/never-send";
+import { NEVER_SEND_KEY } from "../pipeline/never-send-store";
+import { ROLE_MAPPING, ROLE_SETTING_KEYS } from "../roles/store";
 import { settings } from "../schema/tables";
 
 import { PRICES_KEY, STORED_PRICES } from "./price-store";
@@ -10,19 +13,43 @@ import { STORED_BUDGETS } from "./rules";
 import { BUDGETS_KEY } from "./store";
 
 /**
- * How the AI settings table goes into an archive: its budgets and model
- * prices only, row by row by their key, in this site's own backups, so a
- * restore brings back the limits it spent under and the prices its costs
- * were estimated at. An export to another site carries neither: that site's
- * budgets are its owner's to set, and its prices are for its own providers.
- * The other rows (role mappings, the never-send list) carry no label here,
- * so an archive leaves them out and says so, as it did before.
+ * How the AI settings table goes into an archive, row by row by its key.
+ * This site's own backups carry every row the package keeps there, so a
+ * restore brings back the limits it spent under, the prices its costs were
+ * estimated at, the model each role is mapped to, and the fields never sent
+ * to a model, which a restore must not lose: without it, content the owner
+ * barred could reach a model.
+ *
+ * An export to another site carries the never-send list, which names
+ * collections and fields by slug and guards their content, and that content
+ * travels in the same export: left behind, the other site could send it.
+ * It doesn't carry the budgets, the prices or the role mappings: that
+ * site's limits are its owner's to set, and the prices and roles name its
+ * own providers.
  */
 
-/** The rows carried, each with how its value is checked as it is read back. */
-const CARRIED: Readonly<Record<string, z.ZodType>> = {
-  [BUDGETS_KEY]: STORED_BUDGETS,
-  [PRICES_KEY]: STORED_PRICES,
+/** A row only this site's backups carry, and an export never does. */
+const BACKUPS_ONLY = { label: "runtime", keptInBackups: true } as const;
+
+/** The rows carried: how each value is checked as its reader checks it, and its label. */
+const CARRIED: Readonly<
+  Record<
+    string,
+    {
+      readonly shape: z.ZodType;
+      readonly label: typeof BACKUPS_ONLY | "settings";
+    }
+  >
+> = {
+  [BUDGETS_KEY]: { shape: STORED_BUDGETS, label: BACKUPS_ONLY },
+  [PRICES_KEY]: { shape: STORED_PRICES, label: BACKUPS_ONLY },
+  ...Object.fromEntries(
+    ROLE_SETTING_KEYS.map(key => [
+      key,
+      { shape: ROLE_MAPPING, label: BACKUPS_ONLY },
+    ])
+  ),
+  [NEVER_SEND_KEY]: { shape: NEVER_SEND_LIST, label: "settings" },
 };
 
 /** Whether `key` names a carried row. */
@@ -43,8 +70,7 @@ export const settingsArchiveTable: PluginArchiveTable = {
   labels: {},
   rows: {
     decidedBy: "key",
-    labelFor: value =>
-      isCarried(value) ? { label: "runtime", keptInBackups: true } : undefined,
+    labelFor: value => (isCarried(value) ? CARRIED[value]?.label : undefined),
   },
   export: (ctx, page) => pageById(ctx, settings, page),
   // Each carried row is checked as its reader checks it, then written under
@@ -56,7 +82,7 @@ export const settingsArchiveTable: PluginArchiveTable = {
     for (const raw of batch.rows) {
       const row = ARCHIVED_SETTING.safeParse(raw);
       if (!row.success || !isCarried(row.data.key)) continue;
-      const shape = CARRIED[row.data.key];
+      const shape = CARRIED[row.data.key]?.shape;
       if (shape === undefined || !shape.safeParse(row.data.value).success) {
         throw NextlyError.invalidInput({
           message: `The AI settings' "${row.data.key}" in the archive isn't one the package can restore.`,
