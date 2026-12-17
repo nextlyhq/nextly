@@ -13,7 +13,11 @@ import { approvedRunApprovals } from "../run";
 
 const APPROVED = "fingerprint-approved";
 
-/** A critical run by an agent pass, which the policy sends to the page on production. */
+/**
+ * A critical run by an agent pass, which the policy sends to the page on
+ * production. The run path names the caller as the person the pass acts for;
+ * the credential kind reaches the rules through `approvedRunApprovals`.
+ */
 function question(
   fingerprint: string,
   overrides: Partial<ApprovalQuestion> = {}
@@ -25,7 +29,7 @@ function question(
       personOnly: false,
     },
     door: "site",
-    caller: "agent-pass",
+    caller: "person",
     level: "critical",
     effects: {
       destroys: false,

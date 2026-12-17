@@ -132,10 +132,15 @@ const REQUIRED = z.object({
   createdAt: STORED_TIME,
   endsAt: STORED_TIME,
   items: z.unknown().transform(storedJson).pipe(z.array(z.unknown())),
+  // The summary's own shape is the service's to read; stored, it is an object.
   summary: z
     .unknown()
     .transform(storedJson)
-    .pipe(z.record(z.string(), z.unknown())),
+    .pipe(
+      z.custom<ApprovalSummary>(
+        value => typeof value === "object" && value !== null
+      )
+    ),
 });
 
 /**
@@ -159,7 +164,7 @@ function rowFrom(raw: Record<string, unknown>): ApprovalRequestRow | null {
     machine: text(raw.machine),
     environment: raw.environment as ApprovalRequestRow["environment"],
     items: items as ApprovalItem[],
-    summary: summary as ApprovalSummary,
+    summary,
     dedupeKey: text(raw.dedupeKey),
     runId: text(raw.runId),
     createdAt,
