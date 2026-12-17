@@ -3582,9 +3582,11 @@ async function companionRenameDecisions(
       column =>
         translated || (!containersKnown.has(column) && !onMain.has(column))
     );
-    // Each translated field's column as the config now describes it, by name.
+    // Each translated field's column as the config now describes it, by name. Read from the
+    // fields a row holds, so a translated field inside a group with no name is renamed rather
+    // than added anew — an add would strand every saved value under the old column.
     const described = new Map(
-      entity.fields
+      fieldsStoredOnRow(entity.fields)
         .filter(f => isFieldLocalized(f, true))
         .flatMap(f => {
           const column = fieldToLocalizedColumnSpec(

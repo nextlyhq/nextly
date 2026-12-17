@@ -354,6 +354,63 @@ for (const entry of DIALECTS) {
         );
         expect(row?.subtitle).toBe("Sub");
       });
+
+      it("renames the child's translations column instead of adding one anew", async () => {
+        const main = `dc_docs${tag}`;
+        const companion = `${main}_locales`;
+        const entity: MinimalConfigEntity = {
+          slug: `docs${tag}`,
+          tableName: main,
+          localized: true,
+          fields: FIELDS,
+        };
+        await migrateCreate("collection", entity);
+        await migrate();
+        await insert(main, { id: "'e1'" });
+        await insert(companion, {
+          _parent: "'e1'",
+          _locale: "'en'",
+          headline: "'Head'",
+          subtitle: "'Kept'",
+        });
+        await insert(companion, {
+          _parent: "'e1'",
+          _locale: "'es'",
+          headline: "'Cabeza'",
+          subtitle: "'Subtítulo'",
+        });
+
+        // The child inside the group with no name is renamed; the collection stays translated.
+        // The rename is answered the way `migrate:create --accept-renames` answers it.
+        await migrateCreate(
+          "collection",
+          {
+            ...entity,
+            fields: [
+              { name: "headline", type: "text" },
+              { type: "group", fields: [{ name: "tagline", type: "text" }] },
+            ] as unknown as MinimalConfigEntity["fields"],
+          },
+          { autoAcceptRenames: true }
+        );
+        await migrate();
+
+        // A rename, not an add: the column carries the old name's values under the new one, and
+        // no column of the old name is left behind.
+        const [table] = (await live([companion])).tables;
+        expect(table?.columns.map(c => c.name)).toContain("tagline");
+        expect(table?.columns.map(c => c.name)).not.toContain("subtitle");
+        const rows = await adapter.executeQuery<{
+          locale: string;
+          tagline: unknown;
+        }>(
+          `SELECT ${q("_locale")} AS locale, ${q("tagline")} AS tagline FROM ${q(companion)} WHERE ${q("_parent")} = 'e1' ORDER BY ${q("_locale")}`
+        );
+        expect(rows).toEqual([
+          { locale: "en", tagline: "Kept" },
+          { locale: "es", tagline: "Subtítulo" },
+        ]);
+      });
     }
   );
 }
