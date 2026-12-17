@@ -161,6 +161,59 @@ export function itemResultOf(
 }
 
 /**
+ * The code a request ends with when its run stopped part-way and nothing
+ * will finish it: an operation that started and never said how it ended, or
+ * operations never started.
+ *
+ * @experimental
+ */
+export const APPROVAL_RUN_INTERRUPTED = "APPROVAL_RUN_INTERRUPTED";
+
+/**
+ * An item marked started on its request, saved before the item runs, so a
+ * run that stops during it is never taken for one that never started it.
+ *
+ * @experimental
+ */
+export function startedResult(
+  item: Pick<ApprovalItem, "operation">
+): ApprovalItemResult {
+  return { operation: item.operation, status: "running", exitCode: 0 };
+}
+
+/**
+ * How a short plan's request ends when its runner abandoned it
+ * (`inlineRunAbandoned`), from the results it saved. Nothing runs again: an
+ * item marked started reads as interrupted, as items never started do; one
+ * that stopped the run ends it as that item's stop does; every item saved as
+ * gone on means it ran.
+ *
+ * @experimental
+ */
+export function abandonedEnd(
+  request: Pick<ApprovalRequestRow, "items" | "result">
+): ApprovalRunEnd {
+  const saved = request.result ?? [];
+  const last = saved.at(-1);
+  if (last?.status === "running") {
+    return {
+      state: "failed",
+      result: saved.slice(0, -1),
+      errorCode: APPROVAL_RUN_INTERRUPTED,
+    };
+  }
+  if (last !== undefined && !wentOn(last)) return stoppedEnd(saved);
+  if (saved.length >= request.items.length) {
+    return { state: "ran", result: saved, errorCode: null };
+  }
+  return {
+    state: "failed",
+    result: saved,
+    errorCode: APPROVAL_RUN_INTERRUPTED,
+  };
+}
+
+/**
  * Whether an item's run went on: it ran, or started its background run. Asked
  * of a run's outcome and of the result a request kept of one, which carries
  * the same status.
@@ -288,21 +341,53 @@ async function releaseLongRun(
   return deps.requests.get(id);
 }
 
-/** Run every item in order, stopping at the first that does not go on. */
+/**
+ * Save `results` on the request as `row` read it: the request as it now
+ * reads, or null where another writer moved it since (its run was taken as
+ * abandoned and settled), which stops the run before anything more runs.
+ */
+async function savedProgress(
+  deps: ApprovedRunDeps,
+  row: ApprovalRequestRow,
+  results: readonly ApprovalItemResult[]
+): Promise<ApprovalRequestRow | null> {
+  if (!(await deps.requests.saveResults(row, results))) return null;
+  return deps.requests.get(row.id);
+}
+
+/**
+ * Run every item of the claimed request in order, stopping at the first that
+ * does not go on: its end, or null where the request moved under the run.
+ * Each item is marked started before it runs and its result saved after, so
+ * a run that stops part-way leaves what it did on the request, and the
+ * request is settled from it rather than left running (`abandonedEnd`). A
+ * failure outside any item's run ends it failed with the items that ran.
+ */
 async function runInline(
   deps: ApprovedRunDeps,
-  request: ApprovalRequestRow
-): Promise<ApprovalRunEnd> {
-  const runner = await itemRunnerFor(deps, request);
-  const stale = await runner.check();
-  if (stale !== null) return stale;
+  claimed: ApprovalRequestRow
+): Promise<ApprovalRunEnd | null> {
   const results: ApprovalItemResult[] = [];
-  for (const item of request.items) {
-    const outcome = await runner.run(item);
-    results.push(itemResultOf(item, outcome));
-    if (!wentOn(outcome)) return stoppedEnd(results);
+  try {
+    const runner = await itemRunnerFor(deps, claimed);
+    const stale = await runner.check();
+    if (stale !== null) return stale;
+    let row: ApprovalRequestRow | null = claimed;
+    for (const item of claimed.items) {
+      row = await savedProgress(deps, row, [...results, startedResult(item)]);
+      if (row === null) return null;
+      const outcome = await runner.run(item);
+      results.push(itemResultOf(item, outcome));
+      row = await savedProgress(deps, row, results);
+      if (row === null) return null;
+      if (!wentOn(outcome)) return stoppedEnd(results);
+    }
+    return { state: "ran", result: results, errorCode: null };
+  } catch (error) {
+    // Outside any item's run (the caller could not be read, the list could
+    // not be built, a save failed): nothing ran past it.
+    return failedEnd(results, error);
   }
-  return { state: "ran", result: results, errorCode: null };
 }
 
 /**
@@ -341,13 +426,9 @@ export async function runApproved(
   }
   if (fallen !== null) return deps.requests.finish(id, fallen);
   if (held.runId !== null) return releaseLongRun(deps, held.id, held.runId);
-  let end: ApprovalRunEnd;
-  try {
-    end = await runInline(deps, request);
-  } catch (error) {
-    // A failure outside any item's run (the caller could not be read, the
-    // list could not be built): nothing ran past it.
-    end = failedEnd([], error);
-  }
-  return deps.requests.finish(id, end);
+  // As claimed, so the run's saves are fenced on the row it took up.
+  const claimed = await deps.requests.get(id);
+  const end =
+    claimed?.state === "running" ? await runInline(deps, claimed) : null;
+  return end === null ? deps.requests.get(id) : deps.requests.finish(id, end);
 }

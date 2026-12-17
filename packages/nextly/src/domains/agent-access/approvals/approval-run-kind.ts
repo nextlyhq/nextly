@@ -21,11 +21,13 @@ import {
 
 import type { ApprovalLongRuns, ApprovalRunEnd } from "./approval-requests";
 import {
+  APPROVAL_RUN_INTERRUPTED,
   failedEnd,
   itemResultOf,
   itemRunnerFor,
   type ItemRunner,
   standingEnd,
+  startedResult,
   stoppedEnd,
   wentOn,
   type ApprovedRunDeps,
@@ -118,7 +120,7 @@ function settledAt(
     return finish({
       state: "failed",
       result: results,
-      errorCode: "APPROVAL_RUN_INTERRUPTED",
+      errorCode: APPROVAL_RUN_INTERRUPTED,
     });
   }
   if (saved !== undefined) {
@@ -173,10 +175,7 @@ async function runItem(
   const before = await beforeItem(deps, request, next, results);
   if ("end" in before) return finish(before.end);
   const { runner } = before;
-  const started = [
-    ...results,
-    { operation: item.operation, status: "running", exitCode: 0 },
-  ];
+  const started = [...results, startedResult(item)];
   if (!(await requests.saveResults(request, started))) {
     throw NextlyError.conflict({
       reason: "state",

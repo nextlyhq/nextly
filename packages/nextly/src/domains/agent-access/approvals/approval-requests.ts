@@ -31,6 +31,7 @@ import { APPROVAL_WAITING_NOTICE, approvalPagePath } from "./approval-notice";
 import { callerStanding, type CallerStandingStore } from "./caller-standing";
 import {
   APPROVAL_REQUEST_LIFETIME_MS,
+  inlineRunAbandoned,
   statesBefore,
   waitIsOver,
 } from "./request-states";
@@ -38,6 +39,7 @@ import {
   ApprovalRequestsRepository,
   type ApprovalRequestsDatabase,
 } from "./requests-repository";
+import { abandonedEnd } from "./run-approved";
 import { summaryOf } from "./summary";
 import type {
   ApprovalCaller,
@@ -440,12 +442,13 @@ export class ApprovalRequests {
   }
 
   /**
-   * Save the results so far of a request a data run is running, fenced on
-   * the request as read.
+   * Save the results so far of a running request, fenced on the request as
+   * read: a long plan's data run saves after each step, and a short plan's
+   * run before and after each operation, so a run that stops leaves them.
    *
    * @experimental
    */
-  // Reached through the runner's dependencies (`./approval-run-kind`).
+  // Reached through the runner's dependencies (`./approval-run-kind`, `./run-approved`).
   // fallow-ignore-next-line unused-class-member
   saveResults(
     row: ApprovalRequestRow,
@@ -465,11 +468,13 @@ export class ApprovalRequests {
   }
 
   /**
-   * `row`, its expiry written first when its hour is over, and its end when
-   * the background run a long plan runs in was cancelled.
+   * `row`, its expiry written first when its hour is over, its end when the
+   * background run a long plan runs in was cancelled, and its end when the
+   * runner of a short plan abandoned it.
    */
   private async settled(row: ApprovalRequestRow): Promise<ApprovalRequestRow> {
     const now = this.now();
+    if (inlineRunAbandoned(row, now)) return this.endedAbandoned(row, now);
     if (!waitIsOver(row, now)) return this.endedWithItsRun(row);
     const moved = await this.repo.move({
       id: row.id,
@@ -481,6 +486,33 @@ export class ApprovalRequests {
     });
     const read = await this.mustGet(row.id);
     return moved ? this.afterEnd(read) : read;
+  }
+
+  /**
+   * `row`, ended from the results its runner saved, once that runner has
+   * saved nothing for the lease (`inlineRunAbandoned`): nothing runs again,
+   * and its inputs are cleared. Fenced on the row as read, so a runner that
+   * saved meanwhile keeps the request. Read, as its expiry is, not swept.
+   */
+  private async endedAbandoned(
+    row: ApprovalRequestRow,
+    now: number
+  ): Promise<ApprovalRequestRow> {
+    const end = abandonedEnd(row);
+    await this.repo.move({
+      id: row.id,
+      from: ["running"],
+      to: end.state,
+      set: {
+        ...endingColumns(row, now),
+        result: end.result,
+        error_code: end.errorCode,
+        ran_at: now,
+      },
+      where: [{ column: "updatedAt", op: "=", value: row.updatedAt }],
+      now,
+    });
+    return this.mustGet(row.id);
   }
 
   /**

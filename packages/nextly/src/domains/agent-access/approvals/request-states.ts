@@ -19,6 +19,39 @@ import type { ApprovalRequestState } from "../../../schemas/approval-requests/ty
 export const APPROVAL_REQUEST_LIFETIME_MS: number = 60 * 60 * 1000;
 
 /**
+ * How long a short plan's run may go without saving its progress before its
+ * request is taken as abandoned: the runner stopped (the process ended, or its
+ * last write failed) and nothing will finish it. The run saves before and
+ * after each operation, so only an operation that runs longer than this is
+ * mistaken for a stop; it then reads as interrupted, and runs no further.
+ *
+ * @experimental
+ */
+export const INLINE_RUN_LEASE_MS: number = 30 * 60 * 1000;
+
+/**
+ * Whether a short plan's request was abandoned by its runner by `now`: it is
+ * running, has no background run (a long plan's run recovers through the data
+ * run instead) and has saved nothing for {@link INLINE_RUN_LEASE_MS}.
+ *
+ * @experimental
+ */
+export function inlineRunAbandoned(
+  request: {
+    readonly state: ApprovalRequestState;
+    readonly runId: string | null;
+    readonly updatedAt: number;
+  },
+  now: number
+): boolean {
+  return (
+    request.state === "running" &&
+    request.runId === null &&
+    now - request.updatedAt >= INLINE_RUN_LEASE_MS
+  );
+}
+
+/**
  * Each state's allowed next states.
  *
  * - A waiting request is approved or refused by its person, withdrawn by its

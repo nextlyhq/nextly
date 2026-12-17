@@ -70,6 +70,7 @@ import {
   approvalLongRuns,
   approvalRunKind,
 } from "../../domains/agent-access/approvals/approval-run-kind";
+import { INLINE_RUN_LEASE_MS } from "../../domains/agent-access/approvals/request-states";
 import {
   runApproved,
   type ApprovedRunDeps,
@@ -1195,6 +1196,63 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(ended?.result).toHaveLength(1);
       expect(ended?.inputsClearedAt).not.toBeNull();
       expect(star.run).toHaveBeenCalledTimes(1);
+    });
+
+    it("settles a short plan's request whose runner stopped after taking it up, once its lease is over, and runs nothing again", async () => {
+      const postId = await post("Runner stopped at the claim");
+      const id = await held(postId, tokens.ada);
+      await approve(id);
+      // The runner takes the request up and the process ends there.
+      expect(await requests.claim(id)).toBe(true);
+
+      clock += INLINE_RUN_LEASE_MS - 1;
+      expect((await requests.get(id))?.state).toBe("running");
+
+      clock += 1;
+      const settled = await requests.get(id);
+      expect(settled).toMatchObject({
+        state: "failed",
+        errorCode: "APPROVAL_RUN_INTERRUPTED",
+        result: [],
+      });
+      expect(settled?.inputsClearedAt).not.toBeNull();
+      expect((await runApproved(deps, id))?.state).toBe("failed");
+      expect(star.run).not.toHaveBeenCalled();
+      expect(await stateOf(postId)).toBe("draft");
+    });
+
+    it("keeps what a short plan's run saved when its last write fails, and settles it ran without running it again", async () => {
+      const postId = await post("Last write failed");
+      const id = await held(postId, tokens.ada);
+      await approve(id);
+      const failingFinish = new Proxy(requests, {
+        get(target, name) {
+          if (name === "finish") {
+            return () => Promise.reject(new Error("the last write failed"));
+          }
+          const value = Reflect.get(target, name) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+
+      await expect(
+        runApproved({ ...deps, requests: failingFinish }, id)
+      ).rejects.toThrow("the last write failed");
+      expect((await requests.get(id))?.state).toBe("running");
+
+      // Past the lease from the run's last save, which each save moves on by
+      // at least a millisecond even while the clock stands still.
+      clock += INLINE_RUN_LEASE_MS + 1000;
+      const settled = await requests.get(id);
+      expect(settled).toMatchObject({
+        state: "ran",
+        errorCode: null,
+        result: [{ operation: star.id, status: "done" }],
+      });
+      expect(settled?.inputsClearedAt).not.toBeNull();
+      expect(await runApproved(deps, id)).toMatchObject({ state: "ran" });
+      expect(star.run).toHaveBeenCalledTimes(1);
+      expect(await stateOf(postId)).toBe("starred");
     });
   });
 }
