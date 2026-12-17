@@ -117,6 +117,14 @@ function clauseOf(defaultName: string | undefined, named: string[]): string {
   ].join(", ");
 }
 
+/** Where a node starts and ends in the text, 0 where the parser gave none. */
+function spanOf(node: { start?: number | null; end?: number | null }): {
+  start: number;
+  end: number;
+} {
+  return { start: node.start ?? 0, end: node.end ?? 0 };
+}
+
 /**
  * The edits that move one import: its source, and, where the two packages
  * give the plugin as different exports, its clause, so it binds the Official
@@ -127,22 +135,18 @@ function importEdits(
   text: string,
   move: ImportMove
 ): TextEdit[] {
-  const quote = text[node.source.start ?? 0] === "'" ? "'" : '"';
+  const source = spanOf(node.source);
+  const quote = text[source.start] === "'" ? "'" : '"';
   const to = `${quote}${move.to}${quote}`;
-  const source = {
-    start: node.source.start ?? 0,
-    end: node.source.end ?? 0,
-    text: to,
-  };
   const clause = renamesExport(move)
     ? movedClause(node, text, move)
     : undefined;
   // A side-effect import (`import "pkg"`) binds nothing: its source alone moves.
-  if (clause === undefined || clause === "") return [source];
+  if (clause === undefined || clause === "") return [{ ...source, text: to }];
   return [
     {
-      start: node.start ?? 0,
-      end: node.source.end ?? 0,
+      start: spanOf(node).start,
+      end: source.end,
       text: `import ${clause} from ${to}`,
     },
   ];
