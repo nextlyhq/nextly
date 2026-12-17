@@ -55,6 +55,19 @@ const PRICES_BODY = z.strictObject({
 });
 
 /**
+ * The prices the owner set (none when they set none), or null when what is
+ * saved no longer parses (edited by hand).
+ */
+async function storedPrices(
+  db: PluginContext["db"]
+): Promise<PriceOverride[] | null> {
+  const saved = await readSetting(db, PRICES_KEY);
+  if (saved === undefined) return [];
+  const parsed = STORED_PRICES.safeParse(saved);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
  * The prices the owner set; none when they set none. Prices that no longer
  * parse (edited by hand) are refused rather than read as none, since a run's
  * cost would then be estimated from the list against the owner's word.
@@ -62,17 +75,15 @@ const PRICES_BODY = z.strictObject({
 export async function readPriceOverrides(
   db: PluginContext["db"]
 ): Promise<PriceOverride[]> {
-  const saved = await readSetting(db, PRICES_KEY);
-  if (saved === undefined) return [];
-  const parsed = STORED_PRICES.safeParse(saved);
-  if (!parsed.success) {
+  const prices = await storedPrices(db);
+  if (prices === null) {
     throw NextlyError.serviceUnavailable({
       publicMessage:
         "The AI settings' model prices can't be read, so no AI task was run. Save the prices again in the AI settings.",
       logContext: { reason: "ai-prices-unreadable" },
     });
   }
-  return parsed.data;
+  return prices;
 }
 
 /**
@@ -156,7 +167,9 @@ export function priceOf(
  * `at` cost, in micro-dollars from the price in effect that UTC day, or null
  * when the model has no price: the cost its ledger row records. A run with no
  * tokens (one refused or failed before the model answered) cost nothing,
- * priced or not.
+ * priced or not. Prices that no longer parse give no cost rather than
+ * refusing: the run has already been paid for and done, and its row is
+ * better kept without a cost than lost.
  */
 export async function runCostMicroUsd(
   db: PluginContext["db"],
@@ -170,9 +183,11 @@ export async function runCostMicroUsd(
   at: Date
 ): Promise<number | null> {
   if (used.tokensIn === 0 && used.tokensOut === 0) return 0;
+  const overrides = await storedPrices(db);
+  if (overrides === null) return null;
   const price = priceOf(
     providers,
-    await readPriceOverrides(db),
+    overrides,
     used.provider,
     used.model,
     dayOf(at)

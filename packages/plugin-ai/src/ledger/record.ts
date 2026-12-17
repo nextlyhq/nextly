@@ -5,6 +5,7 @@ import type { PluginInsert } from "@nextlyhq/plugin-sdk/schema";
 import type { RunEnd, RunRecord } from "../pipeline/types";
 
 import { monthOf } from "./month";
+import { newRunId } from "./run-id";
 import { addToCounters, counterKeysOf, ensureCounters } from "./spend";
 import type { RunStart } from "./started-by";
 import { usageTable } from "./tables";
@@ -62,22 +63,76 @@ export function ledgerRowOf(
   };
 }
 
+/** A written ledger row: its id, and each of its counters' cost after it. */
+export interface WrittenRow {
+  readonly id: string;
+  /** By counter scope, read under the lock the row's add took. */
+  readonly costsAfter: ReadonlyMap<string, number>;
+}
+
+/** The database error codes of a lost lock race: a deadlock, or a serialization failure. */
+const LOCK_CONFLICT_CODES = new Set([
+  "40P01",
+  "40001",
+  "1213",
+  "ER_LOCK_DEADLOCK",
+]);
+
+/**
+ * Whether `error`, or an error it was caused by, is a transaction the
+ * database ended to settle a lock race (a deadlock, a serialization
+ * failure), which goes through when tried again: as Nextly classifies it
+ * (`kind`), or by the database's own code.
+ */
+export function isLockConflict(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current instanceof Error; depth += 1) {
+    const fields: Record<string, unknown> = { ...current };
+    if (
+      fields["kind"] === "deadlock" ||
+      fields["kind"] === "serialization-failure" ||
+      LOCK_CONFLICT_CODES.has(String(fields["code"] ?? "")) ||
+      fields["errno"] === 1213
+    ) {
+      return true;
+    }
+    current = current.cause;
+  }
+  return false;
+}
+
 /**
  * Writes `row` to the ledger and adds it to its month's spend counters, in
  * one transaction, so a counter never holds a run the ledger lacks, nor
- * misses one it holds. Answers the row's id, the run's id from then on.
+ * misses one it holds. The row's id is the one given, or a new one made
+ * before the write, so the run is named even if the write fails. A
+ * transaction the database ended to settle a lock race is tried once more,
+ * whole: nothing of the first try was kept.
  */
 export async function writeLedgerRow(
   db: PluginContext["db"],
   row: LedgerRow
-): Promise<string> {
+): Promise<WrittenRow> {
+  const id = row.id ?? newRunId();
   const keys = counterKeysOf(row);
   await ensureCounters(db, row.month, keys);
-  return db.transaction(async tx => {
-    const written = await tx.insertReturning(usageTable, row);
-    await addToCounters(tx, row.month, keys, wholeNumber(row.costMicroUsd));
-    return written.id;
-  });
+  const write = () =>
+    db.transaction(async tx => {
+      await tx.insert(usageTable, { ...row, id });
+      const costsAfter = await addToCounters(
+        tx,
+        row.month,
+        keys,
+        wholeNumber(row.costMicroUsd)
+      );
+      return { id, costsAfter };
+    });
+  try {
+    return await write();
+  } catch (error) {
+    if (!isLockConflict(error)) throw error;
+    return write();
+  }
 }
 
 /**

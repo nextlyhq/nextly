@@ -31,6 +31,9 @@ function withLeftOut(usage: AIRunUsage, leftOut: number): AIRunUsage {
 /** The run's span attribute naming its ledger row: an id, never content. */
 const RUN_ID = "nextly.ai.run.id";
 
+/** The run's span attribute saying its usage row couldn't be written. */
+const RECORD_FAILED = "nextly.ai.record_failed";
+
 /** The code a failed run's record and span carry: its error's own, when it has one. */
 function codeOf(error: unknown): string {
   return NextlyError.is(error) ? String(error.code) : "INTERNAL_ERROR";
@@ -78,19 +81,17 @@ export async function runPipeline(
   let admitted = false;
   let recorded = false;
 
-  // `afterFailure`: the run already failed, and its own failure is what its
-  // caller must see, so a record that can't be written as well is noted on
-  // the span rather than thrown over it.
+  // A record that can't be written never fails the run: a run that failed
+  // has its own failure for its caller to see, and one that succeeded has
+  // been paid for and its result handed on, so failing it now would only
+  // hide a done result. The failure is noted on the span, the usage step
+  // having logged it with the run's id.
   //
   // What the record made of the run comes back here: the cost its ledger
   // row was given goes on the usage core is handed, so core's usage event
   // and the ledger give the run one cost, and the row's id goes on the
   // run's span, so a trace leads to the run's row.
-  const record = async (
-    result: RunEnd,
-    code: string | null,
-    afterFailure = false
-  ) => {
+  const record = async (result: RunEnd, code: string | null) => {
     recorded = true;
     const ended: RunRecord = {
       task: {
@@ -112,9 +113,9 @@ export async function runPipeline(
       const kept = await steps.usage(ended);
       usage = { ...usage, estimatedCostMicroUsd: kept.estimatedCostMicroUsd };
       if (kept.runId !== null) span.setAttribute(RUN_ID, kept.runId);
-    } catch (error) {
-      if (!afterFailure) throw error;
+    } catch {
       span.addEvent("nextly.ai.record_failed");
+      span.setAttribute(RECORD_FAILED, true);
     } finally {
       endRunSpan(span, ended);
     }
@@ -171,7 +172,7 @@ export async function runPipeline(
     return { output: raw, usage: withLeftOut(usage, leftOutFields) };
   } catch (error) {
     if (!recorded) {
-      await record(admitted ? "failed" : "refused", codeOf(error), true);
+      await record(admitted ? "failed" : "refused", codeOf(error));
     }
     throw error;
   }

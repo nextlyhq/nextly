@@ -9,7 +9,8 @@ import { describe, expect, it } from "vitest";
 
 import type { RunRecord } from "../pipeline/types";
 
-import { ledgerRowOf } from "./record";
+import { isLockConflict, ledgerRowOf } from "./record";
+import { newRunId } from "./run-id";
 import { noteRunStart, runStartOf, startedByOf } from "./started-by";
 
 const AT = new Date("2026-12-17T10:30:00.000Z");
@@ -151,5 +152,49 @@ describe("how a run started", () => {
     expect(NextlyError.is(thrown) ? thrown.logContext : null).toMatchObject({
       reason: "ai-ledger-run-start-not-noted",
     });
+  });
+});
+
+describe("a ledger write that lost a lock race", () => {
+  it("is told by Nextly's kind, or by the database's code, however deep the cause", () => {
+    const wrapped = (cause: unknown) => new Error("Failed query", { cause });
+    expect(
+      isLockConflict(Object.assign(new Error("x"), { kind: "deadlock" }))
+    ).toBe(true);
+    expect(
+      isLockConflict(
+        Object.assign(new Error("x"), { kind: "serialization-failure" })
+      )
+    ).toBe(true);
+    expect(
+      isLockConflict(wrapped(Object.assign(new Error("x"), { code: "40P01" })))
+    ).toBe(true);
+    expect(
+      isLockConflict(
+        wrapped(wrapped(Object.assign(new Error("x"), { errno: 1213 })))
+      )
+    ).toBe(true);
+  });
+
+  it("is not a unique key broken, nor any other failure, which a second try wouldn't mend", () => {
+    expect(
+      isLockConflict(Object.assign(new Error("x"), { code: "23505" }))
+    ).toBe(false);
+    expect(isLockConflict(new Error("disk full"))).toBe(false);
+    expect(isLockConflict("deadlock")).toBe(false);
+  });
+});
+
+describe("a new run's id", () => {
+  it("is a UUIDv7 that sorts in the order runs were recorded", () => {
+    const first = newRunId(Date.UTC(2026, 11, 17, 10, 0, 0));
+    const second = newRunId(Date.UTC(2026, 11, 17, 10, 0, 1));
+    const v7 =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    expect(first).toMatch(v7);
+    expect(second).toMatch(v7);
+    expect(first < second).toBe(true);
+    // The time is its first 48 bits.
+    expect(first.slice(0, 13)).toBe("01a28371-c100");
   });
 });

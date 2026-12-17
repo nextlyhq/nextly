@@ -29,8 +29,10 @@ const RUN: PipelineRun = {
   startedAt: 0,
 };
 
-/** Steps that answer, check and hand on, recording the run as `recorded`. */
-function steps(recorded: RecordedRun): PipelineSteps {
+/** Steps that answer, check and hand on, recording the run as `recorded` answers. */
+function steps(
+  recorded: RecordedRun | (() => Promise<RecordedRun>)
+): PipelineSteps {
   return {
     permissions: () => Promise.resolve(),
     budget: () => Promise.resolve(),
@@ -54,7 +56,8 @@ function steps(recorded: RecordedRun): PipelineSteps {
       Promise.resolve({ verdict: "passed", output: { alt: "A red bicycle." } }),
     cacheKeep: () => Promise.resolve(),
     result: (_run, handed) => Promise.resolve(handed.answer),
-    usage: () => Promise.resolve(recorded),
+    usage: () =>
+      typeof recorded === "function" ? recorded() : Promise.resolve(recorded),
   };
 }
 
@@ -89,5 +92,20 @@ describe("a recorded run", () => {
     expect(provider.spans[0]?.attributes).not.toHaveProperty(
       "nextly.ai.run.id"
     );
+  });
+
+  it("hands back a run that succeeded when its record can't be written, and marks its span", async () => {
+    const provider = recordingProvider();
+    const outcome = await runPipeline(
+      RUN,
+      steps(() => Promise.reject(new Error("the ledger is unreachable"))),
+      provider.getTracer("test")
+    );
+    expect(outcome.output).toEqual({ alt: "A red bicycle." });
+    expect(outcome.usage.estimatedCostMicroUsd).toBeNull();
+    const [span] = provider.spans;
+    expect(span?.attributes["nextly.ai.record_failed"]).toBe(true);
+    expect(span?.events).toContain("nextly.ai.record_failed");
+    expect(span?.ended).toBe(true);
   });
 });

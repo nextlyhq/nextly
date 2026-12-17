@@ -11,11 +11,23 @@ import {
   type TestDialect,
 } from "@nextlyhq/plugin-sdk/testing";
 import type { AIUsageEvent } from "nextly/ai-contract";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { settings } from "../schema/tables";
 
 import {
+  ANSWER,
   OWNER,
   PHRASE,
+  PRICE,
   ROW_COST,
   startLedgerSite,
   type LedgerTestSite,
@@ -132,6 +144,73 @@ describe.each(getConfiguredTestDialects())(
         expect(events.map(event => event.estimatedCostMicroUsd)).toEqual([
           ROW_COST,
         ]);
+      },
+      SLOW
+    );
+
+    it(
+      "tries a row's write once more after a lost lock race, and keeps a paid run whose row still can't be written, logged by its id",
+      async () => {
+        const db = t.ledger().db;
+        const errors = vi.spyOn(t.ledger().logger, "error");
+        try {
+          // A lock race the database ended once: tried again, and written.
+          const raced = vi
+            .spyOn(db, "transaction")
+            .mockRejectedValueOnce(
+              Object.assign(new Error("deadlock detected"), { code: "40P01" })
+            );
+          expect((await t.run("describe")).code).toBeNull();
+          raced.mockRestore();
+          expect(await t.rows()).toHaveLength(1);
+          expect(errors).not.toHaveBeenCalled();
+
+          // A failure no second try mends: the run, paid and done, still
+          // answers; its row is missing, and the log names it by its id.
+          const failing = vi
+            .spyOn(db, "transaction")
+            .mockRejectedValue(new Error(`disk full near ${PHRASE}`));
+          const ran = await t.run("describe");
+          failing.mockRestore();
+          expect(ran.code).toBeNull();
+          expect(ran.output).toEqual({ alt: ANSWER });
+          expect(await t.rows()).toHaveLength(1);
+          expect(errors).toHaveBeenCalledTimes(1);
+          expect(errors).toHaveBeenCalledWith(
+            "An AI run's usage row could not be written",
+            expect.objectContaining({
+              kind: "ai-usage-row-not-written",
+              runId: expect.stringMatching(
+                /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+              ),
+              task: `${OWNER}/describe`,
+            })
+          );
+          // The error's name, never its message, which may quote content.
+          expect(JSON.stringify(errors.mock.calls)).not.toContain(PHRASE);
+        } finally {
+          errors.mockRestore();
+        }
+      },
+      SLOW
+    );
+
+    it(
+      "records a run with no cost when the saved prices can't be read, rather than failing it",
+      async () => {
+        const db = t.ledger().db;
+        try {
+          await db
+            .update(settings, { value: { not: "prices" } })
+            .where(eq(db.table(settings).key, "price-overrides"));
+          const ran = await t.run("describe");
+          expect(ran.code).toBeNull();
+          const [row] = await t.rows();
+          expect(row?.costMicroUsd).toBeNull();
+          expect(row?.result).toBe("kept");
+        } finally {
+          await t.route("PUT", "prices", t.ownerKey, PRICE);
+        }
       },
       SLOW
     );
