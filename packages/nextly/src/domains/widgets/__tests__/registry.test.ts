@@ -74,6 +74,15 @@ describe("widget registry", () => {
     expect(listWidgets().map(w => w.id)).toEqual(["acme/x-count"]);
   });
 
+  it("refuses the retired Content card's id, pointing to the Content menu", () => {
+    // Retired by id: every collection and Single is listed in the Content
+    // menu, so no widget may register as the card again.
+    expect(() => registerWidget(def("core/content-table"))).toThrow(
+      'Widget "core/content-table" cannot be registered: "core/content-table" is a retired card: every collection and Single is listed in the Content menu.'
+    );
+    expect(listWidgets()).toEqual([]);
+  });
+
   it("stores a snapshot, so mutating the registered object changes nothing", () => {
     // Registration is the gate: `validateWidgetDefinition` runs there. Keeping
     // the caller's object by reference would make it optional -- whoever holds

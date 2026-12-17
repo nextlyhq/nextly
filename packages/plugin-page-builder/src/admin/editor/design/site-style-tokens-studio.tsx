@@ -74,6 +74,7 @@ import {
 
 import { useDesignBrowse, useDesignHeaderSlot } from "./design-panel";
 import { PublishDesignChangesInHeader } from "./publish-design-changes";
+import { useOneStyleStep } from "./site-style-one-step";
 import { usedOnPage, type PageDocument } from "./used-on-page";
 
 /**
@@ -226,6 +227,8 @@ export function TokensStudio({
   const header = useVariablesHeader({
     onChange: commit,
     storeTokensNow: commitNow,
+    // An import's writes, stored one after another, are one Undo.
+    oneStep: useOneStyleStep(),
     currentTokens,
     readOnly: !mayChange,
     // An import bringing its own spacing offers to remove the starter's,

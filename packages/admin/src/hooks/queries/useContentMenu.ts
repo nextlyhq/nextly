@@ -1,10 +1,9 @@
 /**
  * The content types the Content menu lists for the signed-in reader, from the
  * one server read every listing place shares (`GET /api/admin-meta/content-menu`):
- * the Content panel, the Content page, the command palette and the
- * dashboard's Content card all draw and count from it, so none can list a
- * type another leaves out. Types a site or plugin declares `internal` never
- * arrive.
+ * the Content panel, the Content page and the command palette all draw and
+ * count from it, so none can list a type another leaves out. Types a site or
+ * plugin declares `internal` never arrive.
  *
  * Kept as one cached answer holding both halves, so a screen that reads its
  * collections and its Singles asks once, and both halves come from the same

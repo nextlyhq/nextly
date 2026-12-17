@@ -95,10 +95,12 @@ const REACT_STYLE_PROPERTY = {
  */
 function inlineStyle(
   value: unknown,
-  format: number | undefined
+  format: number | undefined,
+  tokenPrefix: string | undefined
 ): CSSProperties {
   const style: Record<string, string> = {};
-  for (const [property, declared] of readInlineStyle(value, format)) {
+  const kept = readInlineStyle(value, format, { tokenPrefix });
+  for (const [property, declared] of kept) {
     if (!Object.hasOwn(REACT_STYLE_PROPERTY, property)) continue;
     style[REACT_STYLE_PROPERTY[property as keyof typeof REACT_STYLE_PROPERTY]] =
       declared;
@@ -112,10 +114,16 @@ function inlineStyle(
   return style;
 }
 
+/**
+ * A run of words with its marks and its own style. `tokenPrefix` is the prefix
+ * the site's variables are written under, for a run in one of its colours;
+ * absent, the engine's own.
+ */
 export function formatted(
   text: string,
   format: number | undefined,
-  style: unknown
+  style: unknown,
+  tokenPrefix?: string
 ): ReactNode {
   // Only one case format can apply: `text-transform` is a single CSS property,
   // so a value carrying two case bits would otherwise render whichever wrapper
@@ -125,7 +133,7 @@ export function formatted(
     // The FORMAT goes with it: a stored `font-weight: normal` beside a BOLD bit
     // is a contradiction, and the engine resolves it by property rather than
     // letting this file's nesting decide. See `FORMAT_OWNED` there.
-    ...inlineStyle(style, format),
+    ...inlineStyle(style, format, tokenPrefix),
     // LAST, so the format bit wins a disagreement. The bit is a button an
     // author pressed on this selection; a `text-transform` in the style string
     // is whatever a document happened to arrive carrying, and where they

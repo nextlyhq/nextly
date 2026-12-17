@@ -3,6 +3,10 @@
  * users the reader may read, by the same scoped read as the field group's own "used by" list, and
  * whether any were left out, so the refusal never names a collection or Single the reader's own
  * lists hide.
+ *
+ * And a field group's own move refused where a group or repeater holds its values
+ * (`refuseHeldFieldGroupMoves`): decided by every field list, those hidden from the reader among
+ * them, and named by the same scoped read.
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -36,8 +40,12 @@ vi.mock(
   })
 );
 
+import { NextlyError } from "../../../errors";
 import { fieldGroupUsersClause } from "../../../domains/field-groups/storage/field-group-users-clause";
-import { fieldGroupUsersForMoves } from "../readable-field-owners";
+import {
+  fieldGroupUsersForMoves,
+  refuseHeldFieldGroupMoves,
+} from "../readable-field-owners";
 
 const adapter = {} as DrizzleAdapter;
 const SEO = { name: "seo", type: "component", component: "seo" };
@@ -134,6 +142,85 @@ describe("fieldGroupUsersForMoves", () => {
         [{ from: ["title"], to: ["meta", "title"] }],
         intoMeta
       )
+    ).toBeUndefined();
+    expect(readFieldOwners).not.toHaveBeenCalled();
+  });
+});
+
+describe("refuseHeldFieldGroupMoves", () => {
+  const VIEWS = { name: "views", type: "number" };
+  const boxed = (slug: string) => ({
+    entityType: "collection",
+    entitySlug: slug,
+    fields: [{ name: "box", type: "group", fields: placing("seo") }],
+  });
+  const change = (moves: { from: string[]; to: string[] }[]) =>
+    ({
+      slug: "seo",
+      before: [VIEWS, { name: "meta", type: "group", fields: [] }],
+      after: [{ name: "meta", type: "group", fields: [VIEWS] }],
+      moves,
+    }) as unknown as Parameters<typeof refuseHeldFieldGroupMoves>[1];
+  const INTO_META = change([{ from: ["views"], to: ["meta", "views"] }]);
+  const unreadable = (cause: unknown) =>
+    NextlyError.serviceUnavailable({
+      publicMessage: "unreadable",
+      ...(cause instanceof Error ? { cause } : {}),
+    });
+  /** What the move is refused with, or nothing where it goes ahead. */
+  const refusal = async (
+    asked: typeof INTO_META
+  ): Promise<string | undefined> => {
+    try {
+      await refuseHeldFieldGroupMoves(adapter, asked, unreadable);
+      return undefined;
+    } catch (error) {
+      if (!NextlyError.is(error)) throw error;
+      const errors = (
+        error.publicData as { errors?: { message: string }[] } | undefined
+      )?.errors;
+      return errors?.[0]?.message ?? error.publicMessage;
+    }
+  };
+
+  it("refuses a move for a holder the reader may not read, without naming it", async () => {
+    readFieldOwners.mockResolvedValue([boxed("secret")]);
+    readAuthenticatedUser.mockReturnValue({ id: "u1", role: "editor" });
+    readableSlugsOfKind.mockResolvedValue({ slugs: [], reachable: true });
+
+    const said = await refusal(INTO_META);
+
+    expect(said).toContain("in places you may not read, whose stored values");
+    expect(said).not.toContain("secret");
+  });
+
+  it("names each holder the reader may read", async () => {
+    readFieldOwners.mockResolvedValue([boxed("posts"), boxed("pages")]);
+
+    expect(await refusal(INTO_META)).toContain(
+      "in the collection posts, the collection pages, whose stored values"
+    );
+  });
+
+  it("lets the move go ahead where every placement is rows of its own table", async () => {
+    readFieldOwners.mockResolvedValue(OWNERS);
+
+    expect(await refusal(INTO_META)).toBeUndefined();
+    expect(readFieldOwners).toHaveBeenCalled();
+  });
+
+  it("refuses the move where the field lists cannot be read", async () => {
+    readFieldOwners.mockRejectedValue(new Error("registry unreadable"));
+
+    expect(await refusal(INTO_META)).toBe("unreadable");
+  });
+
+  it("reads no field list for a save that moves nothing, or keeps each field's path", async () => {
+    readFieldOwners.mockRejectedValue(new Error("registry unreadable"));
+
+    expect(await refusal(change([]))).toBeUndefined();
+    expect(
+      await refusal(change([{ from: ["views"], to: ["views"] }]))
     ).toBeUndefined();
     expect(readFieldOwners).not.toHaveBeenCalled();
   });

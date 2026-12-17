@@ -31,7 +31,11 @@ import {
   selection,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+  type LimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import {
   component as sitePart,
@@ -429,6 +433,13 @@ test("on an empty page, the footer's tag doesn't cover the header", async ({
 }) => {
   const { empty } = await seed(page);
   await openBuilder(page, empty);
+  // An empty page opens with the "Getting started" card over the canvas's
+  // bottom corner, which a narrower window puts over the footer's middle:
+  // closed first, as an author would, so the click lands on the footer.
+  await page.getByRole("button", { name: "Dismiss getting started" }).click();
+  await expect(
+    page.getByRole("complementary", { name: "Getting started" })
+  ).toHaveCount(0);
   // At full size: an empty page opens with Add beside it, and at the canvas's
   // fitted zoom the one-line footer is shorter than its tag, which the canvas
   // then leaves undrawn rather than lay over the page.
@@ -485,6 +496,7 @@ test.describe("for an author who may not edit components", () => {
     author = await signInAsLimitedUser(browser, admin, baseURL, [
       "read-pages",
       "update-pages",
+      ...PAGE_EDITOR_PERMISSIONS,
       "read-components",
       "read-layouts",
     ]);

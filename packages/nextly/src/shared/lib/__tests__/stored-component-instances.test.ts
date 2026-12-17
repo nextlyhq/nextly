@@ -10,7 +10,11 @@ import {
   clearFieldTypes,
   registerFieldType,
 } from "../../../domains/schema/field-types/field-type-registry";
-import { validateEntryData, type ValidatableField } from "../entry-validation";
+import {
+  NOT_AN_ENTRY_WRITE,
+  validateEntryData,
+  type ValidatableField,
+} from "../entry-validation";
 
 afterEach(() => {
   clearFieldTypes();
@@ -26,6 +30,7 @@ function judge(
 ) {
   return validateEntryData(data, fields, {
     mode: "update",
+    write: NOT_AN_ENTRY_WRITE,
     componentFields: slug => (slug === "hero" ? componentFields : undefined),
     ...options,
   });
@@ -71,6 +76,7 @@ describe("a stored component instance going live", () => {
       [{ name: "box", type: "group", fields: [hero] }] as ValidatableField[],
       {
         mode: "update",
+        write: NOT_AN_ENTRY_WRITE,
         judgeComponentInstances: true,
         componentFields: slug =>
           slug === "hero"

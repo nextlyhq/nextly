@@ -42,7 +42,7 @@ afterEach(async () => {
   await rm(migrationsDir, { recursive: true, force: true });
 });
 
-/** Every file under the migrations folder, by its path there. */
+/** Every file under the migrations folder, by its path there, with `/` between folders. */
 async function filesOnDisk(): Promise<string[]> {
   const entries = await readdir(migrationsDir, {
     recursive: true,
@@ -51,7 +51,9 @@ async function filesOnDisk(): Promise<string[]> {
   return entries
     .filter(entry => entry.isFile())
     .map(entry =>
-      join(entry.parentPath, entry.name).slice(migrationsDir.length + 1)
+      join(entry.parentPath, entry.name)
+        .slice(migrationsDir.length + 1)
+        .replaceAll("\\", "/")
     )
     .sort();
 }

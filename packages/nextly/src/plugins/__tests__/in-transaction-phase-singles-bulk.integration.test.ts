@@ -428,7 +428,9 @@ describeEachDialect(
       const ctx = await boot(dialect);
       const created = await handle().nextly.create({
         collection: "articles",
-        data: { heading: "draft", status: "draft" },
+        // Titled, as publishing refuses an untitled entry: the refusal this
+        // case expects is the handler's.
+        data: { title: "An article", heading: "draft", status: "draft" },
         locale: "en",
       });
       const id = String(created.item.id);
@@ -472,6 +474,8 @@ describeEachDialect(
       const created = await handle().nextly.create({
         collection: "features",
         data: {
+          // Titled, as publishing refuses an untitled entry.
+          title: "A feature",
           heading: "draft",
           status: "draft",
           hero: { heading: "big" },

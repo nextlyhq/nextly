@@ -21,7 +21,10 @@ import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
 import { addressableFields } from "../../../shared/addressable-fields";
 import { convertTimestampsToCamelCase } from "../../../shared/lib/case-conversion";
 import type { ValidatableField } from "../../../shared/lib/entry-validation";
-import { validateEntryData } from "../../../shared/lib/entry-validation";
+import {
+  NOT_AN_ENTRY_WRITE,
+  validateEntryData,
+} from "../../../shared/lib/entry-validation";
 import { toJsonColumnValue } from "../../../shared/lib/json-column-value";
 import {
   pluginEmptyValue,
@@ -145,6 +148,9 @@ export async function assertValidPluginDefault(
 
   const issues = await validateEntryData({ [name]: value }, [checked], {
     mode: "create",
+    // A plugin field's declared default, judged as the Single is registered:
+    // the plugin's own code, which no caller writes.
+    write: NOT_AN_ENTRY_WRITE,
     // The value IS the default, so an empty one is what the column will hold
     // rather than a field the writer left alone. Judged as an omission it
     // skipped both the primitive check and the type's own rules.

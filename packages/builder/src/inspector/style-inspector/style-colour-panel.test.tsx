@@ -39,7 +39,7 @@ import { StyleInspectorPanel } from "./style-inspector-panel";
 
 /**
  * Open a section of the panel unless it is open already: sections fold on
- * their own, and one holding a value, or the first, starts open.
+ * their own, and only the first starts open.
  */
 function openSection(name: RegExp): void {
   const header = screen.getByRole("button", { name });
@@ -1375,9 +1375,8 @@ describe("a Reset beside a picker mid-gesture", () => {
           example: { props: {} },
           editor: { label: "Box" },
           props: { text: { type: "text" } },
-          // `link` puts a SECOND colour control in the same section as the
-          // first. The accordion opens one section at a time, so a control in
-          // another section is not in the tree while this one's picker is open.
+          // `link` puts a SECOND colour control on the block, under CSS
+          // properties, which a case that needs both opens first.
           supports: { color: { text: true, link: true } },
           render: () => null,
         },
@@ -1682,6 +1681,7 @@ describe("a Reset beside a picker mid-gesture", () => {
       { property: "color" },
       { property: "color", descendant: "a" },
     ]);
+    openSection(/^CSS properties/);
     await dragTo("#ff0000");
 
     const resets = screen
@@ -1718,6 +1718,7 @@ describe("a Reset beside a picker mid-gesture", () => {
       { property: "color" },
       { property: "color", descendant: "a" },
     ]);
+    openSection(/^CSS properties/);
     await dragTo("#ff0000");
 
     // The link colour's own field, by the colour it holds.

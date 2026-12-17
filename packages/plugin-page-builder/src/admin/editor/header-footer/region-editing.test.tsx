@@ -46,6 +46,8 @@ const hoisted = vi.hoisted(() => ({
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   fills: vi.fn(),
+  /** Whether the person may manage the site. */
+  mayManageSite: true,
   locale: null as null | { code: string | null },
   inline: undefined as
     | undefined
@@ -76,6 +78,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
   ) => {
     hoisted.beforeAction = handler;
   },
+}));
+vi.mock("@nextlyhq/plugin-sdk/client", () => ({
+  useCan: (permission: string) =>
+    permission === "manage-page-builder-site" && hoisted.mayManageSite,
 }));
 vi.mock("@nextlyhq/ui", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/ui")>()),
@@ -136,6 +142,7 @@ beforeEach(() => {
   hoisted.toastError.mockReset();
   hoisted.toastSuccess.mockReset();
   hoisted.fills.mockReset();
+  hoisted.mayManageSite = true;
   hoisted.locale = null;
   hoisted.inline = undefined;
   hoisted.hold.mockReset();
@@ -150,6 +157,10 @@ afterEach(() => {
   clearBlocks();
   writeHeld = undefined;
 });
+
+/** Whether the fill, as it was asked for, may be told with the way to Settings. */
+const saidToManage = (): boolean =>
+  (hoisted.fills.mock.calls[0] as [() => boolean])[0]();
 
 /** The page's held component settings' write, where a test gives one. */
 let writeHeld: (() => true | Promise<boolean>) | undefined;
@@ -788,6 +799,32 @@ describe("saving the header", () => {
       content: expect.objectContaining({ kind: "component" }),
     });
     await waitFor(() => expect(hoisted.fills).toHaveBeenCalledTimes(1));
+    // With the way to change it, for someone who may.
+    expect(saidToManage()).toBe(true);
+  });
+
+  it("says a fill without the way to change it to someone who may not manage the site", async () => {
+    hoisted.mayManageSite = false;
+    hoisted.session = sessionWith({
+      publish: vi.fn(() => Promise.resolve(STORED)),
+    });
+    const { rerender } = render(<Host />);
+    await enterHeader();
+    editHeader();
+
+    act(() => current().host.topBar?.publish());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Publish header" })
+    );
+
+    await waitFor(() => expect(hoisted.fills).toHaveBeenCalledTimes(1));
+    expect(saidToManage()).toBe(false);
+
+    // Asked as the fill's own answer comes: permission arriving by then counts.
+    hoisted.mayManageSite = true;
+    rerender(<Host />);
+    expect(saidToManage()).toBe(true);
+    expect(hoisted.fills).toHaveBeenCalledTimes(1);
   });
 
   it("holds the header's removed fields before publishing it", async () => {

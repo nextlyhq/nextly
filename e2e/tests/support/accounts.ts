@@ -46,9 +46,10 @@ export function uniqueTag(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** The id of the super-admin role, which holds every permission. */
-export async function superAdminRoleId(
-  admin: APIRequestContext
+/** The id of the role the site knows by `slug`. */
+export async function roleIdOf(
+  admin: APIRequestContext,
+  slug: string
 ): Promise<string> {
   // `limit`, not a page size: the roles list reads only `limit` and `page`,
   // and super-admin sorts last.
@@ -57,9 +58,16 @@ export async function superAdminRoleId(
   const { items } = (await roles.json()) as {
     items: { id: string; slug: string }[];
   };
-  const found = items.find(role => role.slug === "super-admin");
-  if (!found) throw new Error("[e2e] No super-admin role to grant.");
+  const found = items.find(role => role.slug === slug);
+  if (!found) throw new Error(`[e2e] No "${slug}" role to grant.`);
   return found.id;
+}
+
+/** The id of the super-admin role, which holds every permission. */
+export async function superAdminRoleId(
+  admin: APIRequestContext
+): Promise<string> {
+  return roleIdOf(admin, "super-admin");
 }
 
 export async function createSignedInUser(

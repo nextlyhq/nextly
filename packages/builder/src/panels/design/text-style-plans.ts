@@ -102,24 +102,39 @@ function madeTextStyle(
   };
 }
 
+/** What a new text style starts with: its styles, and its fluid sizes. */
+export type TextStyleDraft = Pick<NamedClass, "styles" | "fluidSizes">;
+
 /**
- * A new text style, named by the author, on the site's Body font: a start
- * every other part is then set over.
+ * The start a new text style has: the site's Body font, which every other
+ * part is then set over.
+ */
+export const NEW_TEXT_STYLE: TextStyleDraft = {
+  styles: {
+    base: { [BASE_BREAKPOINT]: { fontFamily: { $token: "font.body" } } },
+  },
+};
+
+/**
+ * A new text style, named by the author, with the parts given it: the start
+ * alone, or that with what the form that makes it set.
  */
 export function newTextStylePlan(
   library: readonly NamedClass[],
   name: string,
-  mintId: () => string = newId
+  mintId: () => string = newId,
+  draft: TextStyleDraft = NEW_TEXT_STYLE
 ): TextStylePlanResult {
   const label = name.trim();
   const refusal = nameRefusal(library, label, undefined);
   if (refusal !== undefined) return { ok: false, reason: refusal };
-  const entry = madeTextStyle(
-    library,
-    label,
-    { base: { [BASE_BREAKPOINT]: { fontFamily: { $token: "font.body" } } } },
-    mintId
-  );
+  const made = madeTextStyle(library, label, draft.styles, mintId);
+  // The two sizes each fluid size was made from, so a change of the site's
+  // fluid range makes it again.
+  const entry =
+    draft.fluidSizes === undefined
+      ? made
+      : { ...made, fluidSizes: draft.fluidSizes };
   return { ok: true, classes: [...library, entry], id: entry.id };
 }
 
