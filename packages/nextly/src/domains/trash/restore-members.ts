@@ -39,6 +39,11 @@ import {
 } from "./put-back-order";
 import { putBackIncoming, putBackLinks } from "./put-back-references";
 import {
+  danglingJsonReferences,
+  jsonRelationColumnsOf,
+  type JsonRelationColumns,
+} from "./restore-json-relations";
+import {
   clearGone,
   goneTargets,
   idHeld,
@@ -65,6 +70,8 @@ export interface RestoreMember {
   columns: RelationColumns;
   /** Its relation fields that must hold a value, whose column takes no empty one. */
   required: ReadonlySet<string>;
+  /** Its relations kept as a JSON list of ids, by table, as its collection has them now. */
+  jsonColumns: JsonRelationColumns;
 }
 
 /**
@@ -109,6 +116,11 @@ export async function membersOf(
       sensitive: new Set(sensitiveFieldPaths(fields)),
       columns: relationColumnsOf(collection, groups),
       required: requiredFieldsOf(collection.fields),
+      jsonColumns: jsonRelationColumnsOf(
+        collection,
+        groups,
+        STORAGE_FORMAT.companionSuffix
+      ),
     });
   }
   return members;
@@ -244,9 +256,9 @@ export class HeldRelations {
  * The ids of the entries of `tableName` the restore brings back: links to them
  * from a surviving entry were removed by the same delete, not by an editor.
  */
-export function removedWithIn(
+function removedWithIn(
   restoring: readonly { id: string; tableName: string }[],
-  tableName: string
+  tableName: string | undefined
 ): Set<string> {
   return new Set(
     restoring.filter(entry => entry.tableName === tableName).map(e => e.id)
@@ -320,16 +332,31 @@ export interface EntryPutBack {
   slug: string;
   id: string;
   collection: RestoreCollection;
-  stored: Pick<TrashedEntry, "tables" | "languageRevisions">;
+  stored: Pick<
+    TrashedEntry,
+    "tables" | "languageRevisions" | "links" | "incoming"
+  >;
   columns: RelationColumns;
   required: ReadonlySet<string>;
+  jsonColumns: JsonRelationColumns;
+  /** Whether each reference to it that another entry held still holds; undefined puts none back. */
+  holds: ((kept: KeptIncoming) => boolean) | undefined;
 }
 
-/** One step of the put-back, and how a field it empties is named: a member's under its collection. */
-type PutBackStep = EntryPutBack & { label: (field: string) => string };
+/**
+ * One step of the put-back: its own table, and how a field it empties is
+ * named (a member's under its collection).
+ */
+type PutBackStep = EntryPutBack & {
+  ownTable: string | undefined;
+  label: (field: string) => string;
+};
 
 /** `member` as a step of the put-back. */
-function memberStep(member: RestoreMember): PutBackStep {
+function memberStep(
+  member: RestoreMember,
+  context: MemberPutBackContext
+): PutBackStep {
   return {
     slug: member.slug,
     id: member.kept.entryId,
@@ -337,6 +364,9 @@ function memberStep(member: RestoreMember): PutBackStep {
     stored: member.kept.stored,
     columns: member.columns,
     required: member.required,
+    jsonColumns: member.jsonColumns,
+    holds: context.holds.get(targetKey(member.slug, member.kept.entryId)),
+    ownTable: member.kept.tableName,
     label: field => `${member.slug}.${field}`,
   };
 }
@@ -396,10 +426,16 @@ async function putBackRows(
   members: readonly RestoreMember[],
   context: MemberPutBackContext,
   entry: EntryPutBack
-): Promise<{ cleared: Set<string>; ordered: RestoreMember[] }> {
-  const placed = putBackOrder<{ step: PutBackStep; member?: RestoreMember }>([
+): Promise<{ cleared: Set<string>; ordered: PutBackStep[] }> {
+  const placed = putBackOrder<{ step: PutBackStep }>([
     {
-      item: { step: { ...entry, label: field => field } },
+      item: {
+        step: {
+          ...entry,
+          ownTable: entry.stored.tables[0]?.table,
+          label: field => field,
+        },
+      },
       key: targetKey(entry.slug, entry.id),
       needs: requiredTargets(
         entry.stored.tables.find(
@@ -411,7 +447,7 @@ async function putBackRows(
     },
     ...members.map(member => ({
       ...memberNode(member),
-      item: { step: memberStep(member), member },
+      item: { step: memberStep(member, context) },
     })),
   ]);
   if ("cycle" in placed) {
@@ -431,18 +467,19 @@ async function putBackRows(
     context.held.arrived(step.slug, step.id);
   }
   await context.held.write(tx);
-  return {
-    cleared,
-    ordered: placed.order.flatMap(({ member }) => (member ? [member] : [])),
-  };
+  return { cleared, ordered: placed.order.map(({ step }) => step) };
 }
 
 /**
  * The deleted entry and each member put back, in passes, so nothing is asked
  * of an entry not back yet:
  * 1. every row, the entry's own and its members' ({@link putBackRows});
- * 2. every member's own many-to-many links;
- * 3. what other entries held pointing at each member, where that still holds.
+ * 2. every entry's own many-to-many links;
+ * 3. what other entries held pointing at each, where that still holds: asked
+ *    once every link is back, so a link the same restore puts back is never
+ *    taken for one an editor removed;
+ * 4. every reference kept in a JSON list whose target is gone since, put back
+ *    as it was and counted.
  * Answers the fields emptied, a member's under its collection, and how many
  * links or references could not be put back.
  */
@@ -453,68 +490,37 @@ export async function putBackMembers(
   entry: EntryPutBack
 ): Promise<MembersPutBack> {
   const { cleared, ordered } = await putBackRows(tx, members, context, entry);
+  const adapter = context.deps.adapter;
   let leftOut = 0;
-  for (const { kept } of ordered) {
-    for (const links of kept.stored.links) {
+  for (const step of ordered) {
+    for (const links of step.stored.links) {
       leftOut += await putBackLinks(
         tx,
-        context.deps.adapter,
+        adapter,
         links,
-        kept.entryId,
+        step.id,
         context.targetTables.get(links.targetSlug)
       );
     }
   }
-  for (const { kept, slug } of ordered) {
-    const still = context.holds.get(targetKey(slug, kept.entryId));
-    if (still === undefined) continue;
+  for (const step of ordered) {
+    if (step.holds === undefined) continue;
     leftOut += await putBackIncoming(
       tx,
-      context.deps.adapter,
-      othersOnly(kept.stored.incoming ?? [], kept.tableName, kept.entryId),
-      kept.entryId,
-      still,
-      removedWithIn(context.restoring, kept.tableName)
+      adapter,
+      othersOnly(step.stored.incoming ?? [], step.ownTable, step.id),
+      step.id,
+      step.holds,
+      removedWithIn(context.restoring, step.ownTable)
+    );
+  }
+  for (const step of ordered) {
+    leftOut += await danglingJsonReferences(
+      tx,
+      step.stored,
+      step.jsonColumns,
+      context.targetTables
     );
   }
   return { cleared, leftOut };
-}
-
-/**
- * The entry's own many-to-many links, and what other entries held pointing
- * at it where that still holds; answers how many could not be put back.
- */
-export async function putBackEntryReferences(
-  tx: TransactionContext,
-  deps: Pick<RestoreDeps, "adapter">,
-  record: TrashRecord,
-  targetTables: ReadonlyMap<string, string | undefined>,
-  holds: (kept: KeptIncoming) => boolean,
-  removedWith: ReadonlySet<string>
-): Promise<number> {
-  let leftOut = 0;
-  for (const links of record.stored.links) {
-    leftOut += await putBackLinks(
-      tx,
-      deps.adapter,
-      links,
-      record.itemId,
-      targetTables.get(links.targetSlug)
-    );
-  }
-  return (
-    leftOut +
-    (await putBackIncoming(
-      tx,
-      deps.adapter,
-      othersOnly(
-        record.stored.incoming ?? [],
-        record.stored.tables[0]?.table,
-        record.itemId
-      ),
-      record.itemId,
-      holds,
-      removedWith
-    ))
-  );
 }

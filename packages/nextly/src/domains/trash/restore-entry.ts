@@ -61,7 +61,6 @@ import { holdsPendingEdits } from "./pending-edits";
 import { requiredFieldsOf } from "./put-back-order";
 import { idsPresent } from "./put-back-references";
 import {
-  danglingJsonReferences,
   jsonRelationColumnsOf,
   jsonTargetSlugsOf,
 } from "./restore-json-relations";
@@ -71,9 +70,7 @@ import {
   memberRecord,
   membersOf,
   putBackMembers,
-  removedWithIn,
   restoringOf,
-  putBackEntryReferences,
   type RestoreMember,
 } from "./restore-members";
 import {
@@ -1293,6 +1290,7 @@ export async function restoreTrashedEntry(
       ...members.flatMap(member => [
         ...member.kept.stored.links.map(links => links.targetSlug),
         ...targetSlugsOf(member.columns),
+        ...jsonTargetSlugsOf(member.jsonColumns),
       ]),
     ]),
   ]);
@@ -1410,27 +1408,11 @@ export async function restoreTrashedEntry(
         stored: record.stored,
         columns,
         required: requiredFieldsOf(collection.fields),
+        jsonColumns,
+        holds,
       }
     );
-    const { cleared } = membersPutBack;
-    // And the references kept in a JSON list whose target is gone since,
-    // put back as they were and counted.
-    const linksLeftOut =
-      membersPutBack.leftOut +
-      (await putBackEntryReferences(
-        tx,
-        deps,
-        record,
-        targetTables,
-        holds,
-        removedWithIn(restoring, collection.tableName)
-      )) +
-      (await danglingJsonReferences(
-        tx,
-        record.stored,
-        jsonColumns,
-        targetTables
-      ));
+    const { cleared, leftOut: linksLeftOut } = membersPutBack;
     await tx.delete(TRASH_TABLE, {
       and: [{ column: "id", op: "=", value: record.id }],
     });

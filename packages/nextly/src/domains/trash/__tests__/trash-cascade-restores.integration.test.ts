@@ -108,7 +108,7 @@ async function builderCollection(
 }
 
 /**
- * Authors, each with an optional favourite book; books (with Draft/Published) deleted with
+ * Authors, each with an optional favourite book and a shelf of books (linked); books (with Draft/Published) deleted with
  * their author; chapters deleted with their book; reviews deleted with their author and with
  * the chapter each must name; notes that link to any books, and lose their book with it.
  */
@@ -133,6 +133,13 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
     { name: "body", type: "text" },
     pointsAt("of", AUTHORS, "cascade"),
     pointsAt("aboutChapter", CHAPTERS, "cascade", { required: true }),
+    // Chapters a review mentions, kept as a JSON list of ids: no key.
+    {
+      name: "mentions",
+      type: "relationship",
+      hasMany: true,
+      options: { target: CHAPTERS, relationType: "manyToOne" },
+    },
   ]);
   await builderCollection(NOTES, [
     { name: "body", type: "text" },
@@ -153,6 +160,11 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
       fields: [
         { name: "name", type: "text" },
         pointsAt("favouriteBook", BOOKS, "set null"),
+        {
+          name: "shelf",
+          type: "relationship",
+          options: { target: BOOKS, relationType: "manyToMany" },
+        },
       ],
     }
   );
@@ -488,6 +500,47 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(await read(t, OWNERS, owner)).toBeDefined();
       expect(await read(t, PETS, pet)).toBeDefined();
+    });
+
+    it("reports no link left out where the entry links to an entry it took and to one that stayed", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      const stayed = await make(t, BOOKS, { title: "Other" });
+      await t.nextly.update({
+        collection: AUTHORS,
+        id: author,
+        data: { shelf: [book, stayed], _overwrite: true },
+      });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+
+      const restored = (await t.nextly.trash.restore({ id: author })).item;
+      expect(restored).not.toHaveProperty("notPutBack");
+      const shelf = (await read(t, AUTHORS, author))?.shelf;
+      expect((Array.isArray(shelf) ? shelf : []).map(idOf).sort()).toEqual(
+        [book, stayed].sort()
+      );
+    });
+
+    it("counts a reference an entry it took kept in a JSON list, whose target is gone since", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      const chapter = await make(t, CHAPTERS, { heading: "One", ofBook: book });
+      const other = await make(t, BOOKS, { title: "Other" });
+      const elsewhere = await make(t, CHAPTERS, {
+        heading: "Elsewhere",
+        ofBook: other,
+      });
+      await make(t, REVIEWS, {
+        body: "Fine",
+        of: author,
+        aboutChapter: chapter,
+        mentions: [elsewhere],
+      });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      await t.nextly.delete({ collection: CHAPTERS, id: elsewhere });
+
+      const restored = (await t.nextly.trash.restore({ id: author })).item;
+      expect(restored).toMatchObject({ notPutBack: { links: 1 } });
     });
 
     it("restores an entry of a collection renamed since the delete", async () => {

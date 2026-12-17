@@ -172,7 +172,7 @@ function referencesHeld(
  */
 export async function danglingJsonReferences(
   tx: TransactionContext,
-  stored: TrashedEntry,
+  stored: Pick<TrashedEntry, "tables">,
   columns: JsonRelationColumns,
   targetTables: ReadonlyMap<string, string | undefined>
 ): Promise<number> {
