@@ -5,7 +5,7 @@
 > See the [plugin stability ladder](https://nextlyhq.com/docs/plugins/stability) for
 > which plugin surfaces are stable and which are experimental.
 
-First-party SEO plugin for Nextly. It is **opt-in** and **framework-agnostic** (its root imports no `next`), so it is safe in every deployment mode — an integrated site, a headless setup feeding a separate frontend, or an internal admin tool. You add it only to the collections that need SEO.
+First-party SEO plugin for Nextly. It is **opt-in** and **framework-agnostic** (its root imports no `next`), so it is safe in every deployment mode — an integrated site, a headless setup feeding a separate frontend, or an internal admin tool. By default it adds SEO to every collection and Single the site defines; you can name the types instead, or leave some out.
 
 This package is **framework-agnostic** (zero `next` at its root): it adds SEO fields to your content and serves the site's sitemap and robots.txt over plain HTTP, nothing Next-specific, so it is safe in headless and admin-only projects. The one Next.js helper, `notFoundLogged`, lives at `@nextlyhq/plugin-seo/next`, where `next` is an optional peer dependency. In a Next.js app, content routes get each page's head from the plugin (see [Next.js metadata](#nextjs-metadata) below).
 
@@ -17,7 +17,7 @@ npm install @nextlyhq/plugin-seo
 
 ## Usage
 
-Register it in your Nextly config and name the collections that should have SEO:
+Register it in your Nextly config:
 
 ```ts
 import { defineConfig } from "nextly/config";
@@ -27,11 +27,21 @@ export default defineConfig({
   collections: [
     /* pages, posts, ... */
   ],
-  plugins: [seoPlugin({ collections: ["pages", "posts"] })],
+  plugins: [seoPlugin()],
 });
 ```
 
-That adds an `seo` field group to each named collection:
+With both `collections` and `singles` left out, as here, SEO goes to every collection and Single the site defines, in code or in the Schema Builder, including types made later, and to Page Builder's `pages`. Users and media never get it, and neither does a plugin's collection unless its plugin marks it as the site's content (`siteContent: true`). Leave a type out with `exclude` (experimental), for example `seoPlugin({ exclude: ["audit-log"] })`.
+
+To give SEO only to some types, name them. Then only the named types get it, and every other type is untouched:
+
+```ts
+seoPlugin({ collections: ["pages", "posts"], singles: ["home"] });
+```
+
+After adding the plugin, and after removing a list to move to every type, run `nextly migrate:create add_seo` and `nextly migrate`, so each type gains its `seo` column.
+
+The plugin adds an `seo` field group to each of those types:
 
 | Field             | Type             | Notes                                                      |
 | ----------------- | ---------------- | ---------------------------------------------------------- |
@@ -41,7 +51,7 @@ That adds an `seo` field group to each named collection:
 | `canonical`       | text             | Canonical URL (shipped by default)                         |
 | `noindex`         | checkbox         | Hide the page from search engines (shipped by default)     |
 
-Entries expose the data nested under `seo` (e.g. `entry.seo.metaTitle`). Collections you do not name are untouched. A long title or description is saved and named as a warning, since search engines cut it to fit rather than refusing it; pass `hardLengthLimits: true` to refuse a save wider than Google shows (about 600 px of a title, 920 px of a description) instead.
+Entries expose the data nested under `seo` (e.g. `entry.seo.metaTitle`). A long title or description is saved and named as a warning, since search engines cut it to fit rather than refusing it; pass `hardLengthLimits: true` to refuse a save wider than Google shows (about 600 px of a title, 920 px of a description) instead.
 
 ### Custom fields
 
