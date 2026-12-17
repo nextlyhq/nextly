@@ -17,7 +17,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import {
-  collectionOpenedPresets,
+  collectionDeciding,
   formatPresetReachNotice,
   presetDeclarationsOf,
   presetReachNotice,
@@ -41,7 +41,6 @@ import {
   recordPresetGrantsRelease,
   type PresetGrantsRecording,
 } from "../../domains/meta/preset-grants-release";
-import { APP_OWNER } from "../../plugins/permissions/collect-permissions";
 import type { ServiceContainer } from "../../services/index";
 import { serviceContainerFor } from "../../services/service-container-for";
 import type { Logger } from "../../services/shared";
@@ -284,45 +283,34 @@ async function resolvePresetGrants(
   const isWorkflow = (p: (typeof permissions)[number]) =>
     attached(p) || isWorkflowSeededRow(p);
 
-  // A flagged permission's resource and owner, matched to collections the
-  // way the reach matches them: in lower case, against the registry's slugs.
-  const collectionByLower = new Map(
-    collectionSlugs.map(slug => [slug.toLowerCase(), slug])
-  );
+  // A flagged permission, as the reach asks about it: its resource and
+  // owner.
   const flaggedByKey = new Map(
     permissions.map(p => [
       `${p.action.toLowerCase()}:${p.resource.toLowerCase()}`,
-      { resource: p.resource.toLowerCase(), owner: p.owner },
+      { resource: p.resource, owner: p.owner },
     ])
   );
+  // The one reading of a permission's collection restriction, shared with
+  // the resolution above.
+  const deciding = collectionDeciding(inputs);
 
   return ROLE_PRESETS.map(preset => {
     const matched = resolvePreset(preset, permissions, reach, isWorkflow);
     // The flagged permissions this preset's own `presets` dropped: the ones
-    // the seeding keeps for whoever holds them — and, where a list exists,
-    // only where the reach still permits the role. The reach asks the
-    // collection's opening of a plugin's permission alone, exactly as
-    // `presetReachOf` asks it: the app's own declaration keeps the presets
-    // it names, and a closure never decides for it. A drop the collection's
-    // opening decides, alone or stacked on the presets' drop, is the site's
-    // word, and none of these. A declaration with no list at all consults
-    // neither: retention is the flag's promise there.
+    // the seeding keeps for whoever holds them — and only where the reach
+    // still permits the role, asked of the reach's own reading. A drop the
+    // collection's opening decides, alone or stacked on the presets' drop,
+    // is the site's word, and none of these. A declaration with no list at
+    // all consults neither: retention is the flag's promise there.
     const keep = new Set(
       [...declarations.kept].filter(key => {
         const named = declarations.permissions.get(key);
         if (named === undefined) return true;
         if (named.includes(preset.slug)) return false;
         const flagged = flaggedByKey.get(key);
-        const slug =
-          flagged === undefined || flagged.owner === APP_OWNER
-            ? undefined
-            : collectionByLower.get(flagged.resource);
-        return (
-          slug === undefined ||
-          collectionOpenedPresets(declarations, grandfathered, slug).includes(
-            preset.slug
-          )
-        );
+        const consulted = flagged === undefined ? undefined : deciding(flagged);
+        return consulted === undefined || consulted.includes(preset.slug);
       })
     );
     return {
