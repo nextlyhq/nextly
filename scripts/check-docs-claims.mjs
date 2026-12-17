@@ -26,7 +26,7 @@ import {
   existsSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, extname, join, relative, sep } from "node:path";
+import { basename, extname, join, relative, sep } from "node:path";
 
 import { compile } from "@mdx-js/mdx";
 
@@ -948,53 +948,62 @@ export function digestLine(line) {
     .slice(0, 16);
 }
 
-/** A page is reachable when its own directory's meta.json lists it. A directory with no
- *  meta.json is auto-included by fumadocs, so nothing there can be orphaned. */
-function metaReachability(repoRoot, tracked, findings) {
-  // Navigation files are consulted only when git tracks them, for the same reason the file list
-  // comes from the index: an untracked meta.json sitting in a working tree would satisfy the
-  // reachability check locally and be absent from the clone that builds the site.
-  const trackedMeta = new Set(
-    tracked.filter(rel => basename(rel) === "meta.json").map(rel => join(repoRoot, rel))
-  );
-  const byDir = new Map();
+/**
+ * Every docs page is reachable from the docs menu, judged by the menu nextly-site builds.
+ *
+ * The site builds its menu with fumadocs' `loader` from these same `meta.json` files and walks
+ * the result with `flattenTree`; its `/llms-full.txt` build refuses any page that walk does not
+ * reach, so an unreachable page fails every site build. This builds the same tree, with the same
+ * fumadocs version the site pins, from the tracked files, and reports each page the walk misses.
+ *
+ * Reading the menu with fumadocs itself, rather than with rules written here, is the point: a
+ * page is reachable only through every folder above it (the root `meta.json` must list the
+ * folder, or include it with `...`), and a reading that looks only at a page's own folder passed
+ * a page whose folder the root menu never named.
+ */
+async function metaReachability(repoRoot, tracked, findings) {
+  const { loader } = await import("fumadocs-core/source");
+  const { flattenTree } = await import("fumadocs-core/page-tree");
+  const files = [];
   for (const rel of tracked) {
-    if (extname(rel) !== ".mdx") continue;
-    if (rel.split("/")[0] !== "docs") continue;
-    const dir = dirname(join(repoRoot, rel));
-    if (!byDir.has(dir)) byDir.set(dir, []);
-    byDir.get(dir).push(join(repoRoot, rel));
-  }
-  for (const [dir, files] of byDir) {
-    const metaPath = join(dir, "meta.json");
-    if (!trackedMeta.has(metaPath)) continue;
-    let pages;
-    try {
-      pages = JSON.parse(readFileSync(metaPath, "utf-8")).pages ?? [];
-    } catch (error) {
-      // Unreadable navigation metadata is a deploy failure waiting to happen: the docs site
-      // parses this file to build its sidebar. Skipping it would report success on a tree that
-      // cannot render.
-      findings.push({
-        check: "unreadable-meta",
-        file: relative(repoRoot, metaPath),
-        line: null,
-        message: `cannot be parsed, so the docs navigation cannot be built: ${error.message}`,
-      });
-      continue;
-    }
-    const listed = new Set(pages.map(p => String(p).replace(/^\.\//, "")));
-    for (const file of files) {
-      const slug = basename(file, ".mdx");
-      if (!listed.has(slug)) {
+    const [top, ...rest] = rel.split("/");
+    if (top !== "docs" || rest.length === 0) continue;
+    // Paths relative to docs/, with forward slashes, as the site's content folder holds them.
+    const path = rest.join("/");
+    if (basename(rel) === "meta.json") {
+      // Navigation files are consulted only when git tracks them: an untracked meta.json in a
+      // working tree would change the menu locally and be absent from the clone the site builds.
+      try {
+        const data = JSON.parse(readFileSync(join(repoRoot, rel), "utf-8"));
+        files.push({ type: "meta", path, data });
+      } catch (error) {
+        // Unreadable navigation metadata is a deploy failure waiting to happen: the docs site
+        // parses this file to build its sidebar. Skipping it would report success on a tree that
+        // cannot render.
         findings.push({
-          check: "meta-reachable",
-          file: relative(repoRoot, file),
+          check: "unreadable-meta",
+          file: rel,
           line: null,
-          message: `not listed in ${relative(repoRoot, metaPath)}; nextly-site's build fails on an unreachable page`,
+          message: `cannot be parsed, so the docs navigation cannot be built: ${error.message}`,
         });
       }
+    } else if (extname(rel) === ".mdx") {
+      // The menu is built from paths and meta.json alone, so the title is a placeholder.
+      files.push({ type: "page", path, data: { title: path } });
     }
+  }
+  const source = loader({ baseUrl: "/docs", source: { files } });
+  const reached = new Set(flattenTree(source.getPageTree().children).map(item => item.url));
+  for (const page of source.getPages()) {
+    if (reached.has(page.url)) continue;
+    findings.push({
+      check: "meta-reachable",
+      file: `docs/${page.path}`,
+      line: null,
+      message:
+        "not reachable from the docs menu: list it, and every folder above it, in the meta.json " +
+        "files on its path from docs/meta.json; nextly-site's build fails on an unreachable page",
+    });
   }
 }
 
@@ -2437,7 +2446,7 @@ export async function runChecks({
   );
   await internalLinks(repoRoot, tracked, findings);
   pluginRouteMount(repoRoot, tracked, findings, exemption("plugin-route-mount"));
-  metaReachability(repoRoot, tracked, findings);
+  await metaReachability(repoRoot, tracked, findings);
   refusedClaims(repoRoot, tracked, packages, findings, exemption("refused-claim"));
 
   return { findings, unverifiable };
