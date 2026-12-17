@@ -54,7 +54,9 @@ import { recordSideEffectWarning } from "../../hooks/side-effect-warnings";
 import type { FieldHookHandler } from "../../hooks/types";
 import { immutableSystemColumnNames } from "../../lib/system-columns";
 import {
+  isSuperAdminOrRefuse,
   listEffectiveGrants,
+  listEveryGrant,
   listRoleSlugsForUser,
 } from "../../services/lib/permissions";
 import { addressableFields } from "../addressable-fields";
@@ -172,12 +174,24 @@ function grantsResolver(
       Promise.all([
         listEffectiveGrants(userId, executor),
         listRoleSlugsForUser(userId, executor),
+        isSuperAdminOrRefuse(userId, executor),
       ])
-        // A lookup that fails rejects, and every rule awaiting it is denied
-        // by its own guard (`runFieldRule`). Not an empty grant set: that
-        // denies a rule asking for a role or a permission, and allows one
-        // asking for the absence of one.
-        .then(([permissions, roles]) => ({ permissions, roles }))
+        // A super-admin holds every permission, whatever rows the role has: the
+        // role made by code on an empty install holds none, so a rule written
+        // as the docs show it (`permissions.includes("update-…")`) would hide
+        // the field from the site's owner. The rule still runs, so a field it
+        // withholds from everyone stays withheld. A key never reaches here: it
+        // is judged by its own grants above, whoever made it.
+        .then(async ([permissions, roles, superAdmin]) => ({
+          permissions: superAdmin
+            ? await listEveryGrant(executor)
+            : permissions,
+          roles,
+        }))
+      // A lookup that fails rejects, and every rule awaiting it is denied
+      // by its own guard (`runFieldRule`). Not an empty grant set: that
+      // denies a rule asking for a role or a permission, and allows one
+      // asking for the absence of one.
     );
   };
 }

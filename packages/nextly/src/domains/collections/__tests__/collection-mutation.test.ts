@@ -29,6 +29,7 @@ vi.mock("../../../services/lib/permissions", async importOriginal => ({
   >()),
   listRoleSlugsForUser: vi.fn(async () => []),
   listEffectiveGrants: vi.fn(async () => []),
+  isSuperAdminOrRefuse: vi.fn(async () => false),
 }));
 
 import {
