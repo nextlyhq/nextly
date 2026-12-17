@@ -7,6 +7,7 @@
  * @module operations/run/request
  * @experimental
  */
+import type { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
 import type {
   Door,
   OperationAccess,
@@ -93,6 +94,33 @@ export interface OperationRunDependencies {
    * followed only with `manage-background-jobs`.
    */
   readonly runs?: OperationRunsDependency;
+  /**
+   * The approval requests of the caller's own command-line sign-in, held to
+   * it by the door that resolved the caller's credential: what an operation
+   * that declares `own-approval-requests` is handed. Left out by every door
+   * that knows no such sign-in (an API key's call, this machine), where such
+   * an operation is refused.
+   *
+   * @experimental
+   */
+  readonly approvals?: OperationApprovalsDependency;
+}
+
+/**
+ * What a door hands the run path for the caller's own approval requests: the
+ * site's requests, the sign-in family the door's credential belongs to, and
+ * the site's own origin, which a request's approval page link is made on.
+ * The family comes from the credential the door resolved, never from input.
+ *
+ * @experimental
+ */
+export interface OperationApprovalsDependency {
+  readonly requests: Pick<
+    ApprovalRequests,
+    "listForFamily" | "getForFamily" | "withdraw"
+  >;
+  readonly familyId: string;
+  readonly origin: string;
 }
 
 /**
