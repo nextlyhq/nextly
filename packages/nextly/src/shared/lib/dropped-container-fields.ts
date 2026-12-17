@@ -330,6 +330,11 @@ function asStored(value: unknown): unknown {
  * id its write will store it under (`assignRepeaterRowIds`), so a row is
  * paired with the stored one exactly as the write pairs it: an unchanged row
  * sent without its id keeps the stored row's identity, and is kept here too.
+ * The ids are worked out on the rows as the write holds them, since the
+ * write's comparison runs on those, and the drops are paired from them as
+ * they are: a value storage drops (a function a hook left on a row) fails
+ * the write's comparison and mints a fresh id, and this check counts the row
+ * dropped with it rather than kept.
  */
 function withStoredIdentity(
   data: Values,
@@ -339,7 +344,7 @@ function withStoredIdentity(
 ): Values {
   const sent: Values = {};
   for (const field of watched) {
-    sent[field.name!] = asStored(parsed(data[field.name!]));
+    sent[field.name!] = rawClone(parsed(data[field.name!]));
   }
   assignRepeaterRowIds(
     sent,
@@ -348,6 +353,24 @@ function withStoredIdentity(
     reachOf(components)
   );
   return sent;
+}
+
+/**
+ * A copy of `value` that shares nothing with it, keeping what storage drops
+ * of it (a function a hook left on a row): the comparison the write pairs
+ * rows by runs on the rows as they hold, so this check pairs a row as the
+ * write pairs it. Anything else storage would shape (a date, a `null`) takes
+ * its JSON form, as the write's own comparison holds it by then.
+ */
+function rawClone(value: unknown): unknown {
+  if (typeof value === "function") return value;
+  if (Array.isArray(value)) return value.map(rawClone);
+  if (!isValues(value)) return asStored(value);
+  const out: Values = {};
+  for (const [key, child] of Object.entries(value)) {
+    out[key] = rawClone(child);
+  }
+  return out;
 }
 
 /** What a written repeater, group or component drops of the stored one at `path`. */

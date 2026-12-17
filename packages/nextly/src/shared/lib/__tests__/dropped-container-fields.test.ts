@@ -180,6 +180,26 @@ describe("what a write drops, as its write pairs rows", () => {
     ]);
   });
 
+  it("reports a row without an id that a function on it keeps the write from pairing", () => {
+    // The function makes the write's comparison fail and mint a fresh id, so
+    // the stored row's id goes with its row: dropped here, as the write drops
+    // it, not kept. The stored row beside it is sent nothing, and is dropped.
+    const sent = {
+      sections: [
+        {
+          body: "one",
+          helper() {
+            return "built by a hook";
+          },
+        },
+      ],
+    };
+    expect(droppedFields(sent, fields, rows).map(d => d.path)).toEqual([
+      "sections[0].body",
+      "sections[1].body",
+    ]);
+  });
+
   it("gives each row sent back to one stored row, rows with an id first", () => {
     // Two rows with no id, alike: the one sent back keeps one of them.
     const twins = new Map([["sections", held([{ body: "x" }, { body: "x" }])]]);
