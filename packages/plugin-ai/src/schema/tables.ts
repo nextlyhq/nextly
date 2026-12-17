@@ -13,7 +13,7 @@ import {
 export const SCHEMA_PREFIX = "ai";
 
 /** Bumped with every migration, so a production start knows it is current. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /** A person's or a role's id, as core stores them. */
 const PERSON_ID = 36;
@@ -88,7 +88,7 @@ type UsageColumns = Id & {
  * `2026-12`) is what the usage page and the monthly totals read by, so it is
  * indexed with the person and with the task.
  */
-const usage: TableDefinition<"usage", UsageColumns> = defineTable<
+export const usage: TableDefinition<"usage", UsageColumns> = defineTable<
   "usage",
   UsageColumns
 >(
@@ -138,29 +138,67 @@ type UsageMonthlyColumns = Id & {
  * The ledger's monthly totals, which the ledger's rows roll into once they are
  * older than the months kept, by month, person, task and model.
  */
-const usageMonthly: TableDefinition<"usage_monthly", UsageMonthlyColumns> =
-  defineTable<"usage_monthly", UsageMonthlyColumns>(
-    "usage_monthly",
-    {
-      id: col.id(),
-      month: col.varchar(7),
-      personId: col.varchar(PERSON_ID, { nullable: true }),
-      taskOwner: col.varchar(TASK_OWNER),
-      taskName: col.varchar(TASK_NAME),
-      provider: col.varchar(PROVIDER_ID, { nullable: true }),
-      model: col.varchar(MODEL, { nullable: true }),
-      runs: col.integer(),
-      tokensIn: col.bigint(),
-      tokensOut: col.bigint(),
-      costMicroUsd: col.bigint(),
-    },
-    {
-      indexes: [
-        { columns: ["month", "personId"] },
-        { columns: ["month", "taskOwner", "taskName"] },
-      ],
-    }
-  );
+export const usageMonthly: TableDefinition<
+  "usage_monthly",
+  UsageMonthlyColumns
+> = defineTable<"usage_monthly", UsageMonthlyColumns>(
+  "usage_monthly",
+  {
+    id: col.id(),
+    month: col.varchar(7),
+    personId: col.varchar(PERSON_ID, { nullable: true }),
+    taskOwner: col.varchar(TASK_OWNER),
+    taskName: col.varchar(TASK_NAME),
+    provider: col.varchar(PROVIDER_ID, { nullable: true }),
+    model: col.varchar(MODEL, { nullable: true }),
+    runs: col.integer(),
+    tokensIn: col.bigint(),
+    tokensOut: col.bigint(),
+    costMicroUsd: col.bigint(),
+  },
+  {
+    indexes: [
+      { columns: ["month", "personId"] },
+      { columns: ["month", "taskOwner", "taskName"] },
+    ],
+  }
+);
+
+/**
+ * What a spend counter's scope is written as: `site`, `person:<id>`, or
+ * `task:<owner>/<name>`, the longest of which is a task's owner and name.
+ */
+const SPEND_SCOPE = 6 + TASK_OWNER + TASK_NAME;
+
+type SpendColumns = Id & {
+  readonly month: ColumnBuilder<string, false, false>;
+  readonly scope: ColumnBuilder<string, false, false>;
+  readonly runs: ColumnBuilder<number, false, false>;
+  readonly costMicroUsd: ColumnBuilder<number, false, false>;
+};
+
+/**
+ * Each month's running spend, one row per month and scope (the site, a
+ * person, a task), kept with every ledger row in the row's own transaction,
+ * so a budget check reads at most three rows rather than adding up the
+ * month's ledger. Worked out from the ledger, and made again from it: it is
+ * never archived. `month` is the ledger's own UTC month; the unique key
+ * keeps two first runs of a month from making two rows.
+ */
+export const spend: TableDefinition<"spend", SpendColumns> = defineTable<
+  "spend",
+  SpendColumns
+>(
+  "spend",
+  {
+    id: col.id(),
+    month: col.varchar(7),
+    scope: col.varchar(SPEND_SCOPE),
+    runs: col.integer(),
+    costMicroUsd: col.bigint(),
+  },
+  { indexes: [{ columns: ["month", "scope"], unique: true }] }
+);
 
 type SuggestionsColumns = Id &
   Timestamps & {
@@ -285,9 +323,9 @@ export const keys: TableDefinition<"keys", KeysColumns> = defineTable<
 
 /**
  * Every table the package owns, in the order a migration creates them.
- * `settings` and `keys` are exported on their own, for the folders that
- * read and write them; the others are reached through this list until a
- * folder does.
+ * `settings`, `keys` and the ledger's tables are exported on their own, for
+ * the folders that read and write them; the others are reached through this
+ * list until a folder does.
  */
 export const AI_TABLES: readonly TableDefinition[] = [
   settings,
@@ -296,4 +334,5 @@ export const AI_TABLES: readonly TableDefinition[] = [
   suggestions,
   cache,
   keys,
+  spend,
 ];

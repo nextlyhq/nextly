@@ -78,9 +78,10 @@ export interface MonthVisitor {
  * whichever of its rows have moved: a row is in the ledger or in a total,
  * never both and never neither.
  *
- * The one read of a month's usage: a budget's spend, the usage route's
- * totals and its CSV are each made from what it hands over. Sums are made
- * here, a page at a time, as the plugin's database offers counts but no sums.
+ * The one read of a month's usage: the usage route's totals, its CSV and
+ * the spend counters' rebuild are each made from what it hands over. Sums
+ * are made here, a page at a time, as the plugin's database offers counts
+ * but no sums; a budget's spend is read from the counters instead.
  */
 export async function readMonth(
   db: PluginContext["db"],
@@ -90,7 +91,7 @@ export async function readMonth(
 ): Promise<void> {
   await db.transaction(
     async tx => {
-      await pageThrough(tx, month, scope, visit);
+      await readMonthIn(tx, month, scope, visit);
     },
     { isolation: "snapshot" }
   );
@@ -113,8 +114,12 @@ async function eachPage<TRow extends { readonly id: string }>(
   }
 }
 
-/** {@link readMonth}'s reads, on the snapshot's handle. */
-async function pageThrough(
+/**
+ * {@link readMonth}'s reads, on a transaction the caller holds: its
+ * snapshot's, or the counters' rebuild's, which must read the ledger after
+ * locking the counters it sets.
+ */
+export async function readMonthIn(
   tx: PluginTransaction,
   month: string,
   scope: SpendScope,
@@ -150,34 +155,6 @@ async function pageThrough(
         .all(),
     visit.total
   );
-}
-
-/**
- * This month's estimated spend for each of `scopes`, in micro-dollars, in
- * their order: the cost of every ledger row and monthly total in it, an
- * unpriced run's counting as nothing. The one answer to "how much of a
- * budget is used": the budget check, the Inbox's budget alerts and the usage
- * route all ask it here.
- */
-export async function monthSpends(
-  db: PluginContext["db"],
-  month: string,
-  scopes: readonly SpendScope[]
-): Promise<number[]> {
-  const spends: number[] = [];
-  for (const scope of scopes) {
-    let spent = 0;
-    await readMonth(db, month, scope, {
-      row: row => {
-        spent += wholeNumber(row.costMicroUsd);
-      },
-      total: row => {
-        spent += wholeNumber(row.costMicroUsd);
-      },
-    });
-    spends.push(spent);
-  }
-  return spends;
 }
 
 /** What a set of runs used and cost. Every cost is an estimate. */

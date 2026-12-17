@@ -35,7 +35,7 @@ import {
 } from "../../test-support/stub-model-server";
 import { writeLedgerRow, type LedgerRow } from "../record";
 import { ledgerOf, type LedgerSite } from "../started";
-import { usageMonthlyTable, usageTable } from "../tables";
+import { spendTable, usageMonthlyTable, usageTable } from "../tables";
 import type { LedgerRowRead } from "../totals";
 
 /** A phrase in the content, the input and the answer of a run, and nowhere in the ledger. */
@@ -134,7 +134,7 @@ export interface LedgerTestSite {
   seed(
     row: Partial<LedgerRow> & { costMicroUsd: number | null }
   ): Promise<string>;
-  /** Empties the ledger and its monthly totals. */
+  /** Empties the ledger, its monthly totals and its spend counters. */
   clear(): Promise<void>;
   destroy(): Promise<void>;
 }
@@ -309,6 +309,7 @@ export async function startLedgerSite(
       await db
         .delete(usageMonthlyTable)
         .where(isNotNull(db.table(usageMonthlyTable).id));
+      await db.delete(spendTable).where(isNotNull(db.table(spendTable).id));
     },
     destroy: async () => {
       vi.unstubAllEnvs();

@@ -6,8 +6,9 @@ import type { RunEnd, RunRecord } from "../pipeline/types";
 
 import { monthOf } from "./month";
 import type { RunStart } from "./started-by";
+import { addToCounters, counterKeysOf, ensureCounters } from "./spend";
 import { usageTable } from "./tables";
-import { allOf } from "./totals";
+import { allOf, wholeNumber } from "./totals";
 
 /**
  * How a run ended, as the ledger keeps it: its answer kept, the cache's
@@ -61,20 +62,33 @@ export function ledgerRowOf(
   };
 }
 
-/** Writes `row` to the ledger; answers its id, the run's id from then on. */
+/**
+ * Writes `row` to the ledger and adds it to its month's spend counters, in
+ * one transaction, so a counter never holds a run the ledger lacks, nor
+ * misses one it holds. Answers the row's id, the run's id from then on.
+ */
 export async function writeLedgerRow(
   db: PluginContext["db"],
   row: LedgerRow
 ): Promise<string> {
-  const written = await db.insertReturning(usageTable, row);
-  return written.id;
+  const keys = counterKeysOf(row);
+  await ensureCounters(db, row.month, keys);
+  return db.transaction(async tx => {
+    const written = await tx.insertReturning(usageTable, row);
+    await addToCounters(tx, row.month, keys, wholeNumber(row.costMicroUsd));
+    return written.id;
+  });
 }
 
 /**
  * A waiting run's result once a person decided: its answer kept or
- * discarded. Only a row still waiting changes, so a decision made twice, or
- * one for a run that never waited, changes nothing. Answers whether the row
- * changed.
+ * discarded. Only a row still waiting changes, in one guarded statement, so
+ * a decision made twice, or one for a run that never waited, changes
+ * nothing. Answers whether the row changed.
+ *
+ * The spend counters take no part: a run's cost was spent when the model
+ * answered, and counted then, whether its answer is later kept or
+ * discarded, so a decision changes neither the month's spend nor its runs.
  */
 export async function updateRunResult(
   db: PluginContext["db"],

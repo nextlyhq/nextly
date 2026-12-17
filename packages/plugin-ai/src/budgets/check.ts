@@ -1,7 +1,7 @@
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
 
 import { dayOf, monthOf, startsAgainOn } from "../ledger/month";
-import { monthSpends } from "../ledger/totals";
+import { monthSpends } from "../ledger/spend";
 import type { AIProviderKind } from "../options";
 import { budgetUsedUp, modelNotPriced } from "../pipeline/errors";
 import type { PipelineRun } from "../pipeline/types";

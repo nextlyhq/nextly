@@ -1,6 +1,6 @@
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
 
-import { monthSpends } from "../ledger/totals";
+import { monthSpends } from "../ledger/spend";
 
 import {
   marksReached,
@@ -50,7 +50,7 @@ export function budgetsInMonth(
   return applied;
 }
 
-/** How much of each of `applied` is used in `month`, from the ledger. */
+/** How much of each of `applied` is used in `month`, from the spend counters. */
 export async function budgetStatuses(
   db: PluginContext["db"],
   month: string,
