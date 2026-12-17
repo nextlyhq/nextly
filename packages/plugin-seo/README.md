@@ -39,7 +39,7 @@ To give SEO only to some types, name them. Then only the named types get it, and
 seoPlugin({ collections: ["pages", "posts"], singles: ["home"] });
 ```
 
-After adding the plugin, and after removing a list to move to every type, run `nextly migrate:create` and `nextly migrate`, so each type gains its `seo` column.
+After adding the plugin, and after removing a list to move to every type, run `nextly migrate:create add_seo` and `nextly migrate`, so each type gains its `seo` column.
 
 The plugin adds an `seo` field group to each of those types:
 

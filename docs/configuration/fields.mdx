@@ -305,7 +305,7 @@ password({
 });
 ```
 
-**On update:** leave the field out, or send an empty string, to keep the stored password. Send `null` to clear it. Any other value replaces it.
+**On update:** leave the field out, or send an empty string, to keep the stored password. Send `null` to clear an optional password; a required one refuses `null`. Any other value replaces it, and must pass the field's rules, such as `minLength`.
 
 ---
 
