@@ -1180,7 +1180,7 @@ setting, a marked file may not write `PRAGMA foreign_keys` or
 ## Builder entities and production
 
 Everything above describes how **columns** reach production. Entities created in the
-[Visual Schema Builder](/docs/schema-builder) carry a second thing: a row in a registry table —
+[Schema Builder](/docs/schema-builder) carry a second thing: a row in a registry table —
 `dynamic_collections`, `dynamic_singles`, or for Field Groups `dynamic_components` — holding the
 label, description and admin display settings. A database that has run
 `nextly migrate:field-groups --apply --backup-confirmed` holds the Field Group registry as

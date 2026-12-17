@@ -7,7 +7,7 @@ Nextly is an open-source Next.js CMS with a visual page builder. It runs inside 
 
 ## Two Ways to Build
 
-Model content in TypeScript or in the Visual Schema Builder. Both feed the same Nextly runtime, admin and APIs. See [Builder vs code-first](/docs/schema-builder#builder-vs-code-first) for where they differ.
+Model content in TypeScript or in the Schema Builder. Both feed the same Nextly runtime, admin and APIs. See [Builder vs code-first](/docs/schema-builder#builder-vs-code-first) for where they differ.
 
 ### Code-First
 
@@ -33,13 +33,13 @@ export default defineConfig({
 });
 ```
 
-### Visual Schema Builder
+### Schema Builder
 
-Create and modify collections visually through the admin panel at `/admin`. The Visual Schema Builder lets you add fields with drag-and-drop, configure validation, and set up relationships -- all without writing config code. Collections created this way generate database tables dynamically and are immediately available through the same API. See [Schema Builder](/docs/schema-builder) for the full walkthrough.
+Create and modify collections visually through the admin panel at `/admin`. The Schema Builder lets you add fields with drag-and-drop, configure validation, and set up relationships -- all without writing config code. Collections created this way generate database tables dynamically and are immediately available through the same API. See [Schema Builder](/docs/schema-builder) for the full walkthrough.
 
 ### Reading content
 
-Model content in TypeScript or in the Visual Schema Builder. Both feed the same Nextly runtime, admin and APIs. A page reads a collection with the Direct API:
+Model content in TypeScript or in the Schema Builder. Both feed the same Nextly runtime, admin and APIs. A page reads a collection with the Direct API:
 
 ```typescript title="src/app/blog/page.tsx"
 import nextlyConfig from "../../../nextly.config";
@@ -92,7 +92,7 @@ Field groups are reusable field structures that can be embedded in collections, 
 
 ### Admin Panel
 
-Nextly includes a full admin interface at `/admin` with role-based access control, a media library, and rich text editing. The admin panel works with both code-first and Visual Schema Builder content. See [Admin Panel](/docs/admin) for the full overview.
+Nextly includes a full admin interface at `/admin` with role-based access control, a media library, and rich text editing. The admin panel works with both code-first and Schema Builder content. See [Admin Panel](/docs/admin) for the full overview.
 
 ## Prerequisites
 
