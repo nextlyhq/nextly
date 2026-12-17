@@ -801,6 +801,9 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   nextly_held_writes: RUNTIME(
     "what a running data run's writes held back until it ends, removed when it does"
   ),
+  nextly_approval_requests: RUNTIME(
+    "runs held for a person's approval, with the inputs they would run with until they end, so no backup or copy carries a pending request"
+  ),
   nextly_events: RUNTIME(
     "the event outbox, with plugins' own payloads, which core cannot read"
   ),
