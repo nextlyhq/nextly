@@ -10,7 +10,7 @@ import { readSetting, writeSetting } from "./settings-row";
 import { USD_AMOUNT } from "./store";
 
 /** The settings row the owner's prices are saved under. */
-const PRICES_KEY = "price-overrides";
+export const PRICES_KEY = "price-overrides";
 
 /**
  * A price the owner set for one provider's model, in micro-dollars per
@@ -26,7 +26,7 @@ export interface PriceOverride extends TokenPrice {
 const PRICE = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
 /** The owner's prices as stored, parsed again whenever read. */
-const STORED_PRICES: z.ZodType<PriceOverride[]> = z
+export const STORED_PRICES: z.ZodType<PriceOverride[]> = z
   .array(
     z.strictObject({
       provider: z.string().min(1).max(40),

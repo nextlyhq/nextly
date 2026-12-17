@@ -6,7 +6,7 @@ import { NO_BUDGETS, STORED_BUDGETS, TASK_NAMED, type Budgets } from "./rules";
 import { readSetting, writeSetting } from "./settings-row";
 
 /** The settings row the budgets are saved under. */
-const BUDGETS_KEY = "budgets";
+export const BUDGETS_KEY = "budgets";
 
 /**
  * The budgets saved in the AI settings (none on a site that never saved

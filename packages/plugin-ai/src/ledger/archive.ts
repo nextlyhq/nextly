@@ -8,6 +8,8 @@ import {
 import { asc, gt, inArray } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
+import { settings } from "../schema/tables";
+
 import { MONTH } from "./month";
 import { usageMonthlyTable, usageTable } from "./tables";
 
@@ -65,9 +67,9 @@ const ARCHIVED_TOTAL = z.object({
  * `page.limit` of them: keyset paging, so a table that changes between pages
  * neither skips nor repeats a row. The cursor is null after a short page.
  */
-async function pageById(
+export async function pageById(
   ctx: PluginContext,
-  table: typeof usageTable | typeof usageMonthlyTable,
+  table: typeof usageTable | typeof usageMonthlyTable | typeof settings,
   page: PluginArchivePage
 ): Promise<PluginArchiveRows> {
   const columns = ctx.db.table(table);

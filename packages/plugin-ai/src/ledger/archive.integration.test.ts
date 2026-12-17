@@ -1,11 +1,12 @@
 /**
- * The ledger in a backup, on each dialect: its rows and monthly totals
- * carried, a page at a time, in this site's own backup and never in an
- * export to another site; restored into a database that holds no ledger,
- * twice over to no other effect; and the spend counters made again from
- * what was restored when core ends the restore.
+ * The ledger in a backup, on each dialect: its rows and monthly totals,
+ * and the budgets and model prices, carried, a page at a time, in this
+ * site's own backup and never in an export to another site; restored into
+ * a database that holds none of them, twice over to no other effect; and
+ * the spend counters made again from what was restored when core ends the
+ * restore. The other AI settings stay out of the archive, as before.
  */
-import { eq } from "@nextlyhq/plugin-sdk/db";
+import { eq, inArray } from "@nextlyhq/plugin-sdk/db";
 import {
   archiveTestKit,
   getConfiguredTestDialects,
@@ -14,6 +15,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { AI_PLUGIN_NAME } from "../name";
+import { settings } from "../schema/tables";
 
 import { startLedgerSite, type LedgerTestSite } from "./__tests__/site";
 import { rollUpOldUsage } from "./rollup";
@@ -21,7 +23,18 @@ import { spendTable, usageMonthlyTable } from "./tables";
 import { wholeNumber } from "./totals";
 
 const SLOW = 300_000;
-const LEDGER = ["usage", "usage_monthly"];
+const LEDGER = ["usage", "usage_monthly", "settings"];
+const BUDGETS = {
+  site: 250,
+  perPerson: 40,
+  tasks: [{ owner: "@test/ledger", name: "describe", limitUsd: "12.5" }],
+};
+const NEVER_SEND = { fields: [{ collection: "posts", field: "title" }] };
+
+/** A package route's JSON answer, as the owner. */
+async function read(t: LedgerTestSite, path: string): Promise<unknown> {
+  return (await t.route("GET", path, t.ownerKey)).json();
+}
 
 /** What the ledger holds, in a form two databases can be compared by. */
 async function ledgerOf(t: LedgerTestSite) {
@@ -81,8 +94,15 @@ describe.each(getConfiguredTestDialects())(
         const source = await startLedgerSite(dialect);
         let carried: unknown;
         let held: Awaited<ReturnType<typeof ledgerOf>>;
+        let heldBudgets: unknown;
+        let heldPrices: unknown;
         try {
           await source.clear();
+          expect(
+            (await source.route("PUT", "budgets", source.ownerKey, BUDGETS))
+              .status
+          ).toBe(200);
+          await source.route("PUT", "never-send", source.ownerKey, NEVER_SEND);
           for (let run = 0; run < 3; run += 1) {
             expect((await source.run("describe")).code).toBeNull();
           }
@@ -99,6 +119,11 @@ describe.each(getConfiguredTestDialects())(
             new Date(Date.now() + 60_000)
           );
           held = await ledgerOf(source);
+          heldBudgets = await read(source, "budgets");
+          heldPrices = await read(source, "prices");
+          expect(
+            ((await read(source, "never-send")) as { fields: unknown[] }).fields
+          ).toHaveLength(1);
           expect(held.rows).toHaveLength(4);
           expect(held.totals).toHaveLength(1);
 
@@ -134,6 +159,18 @@ describe.each(getConfiguredTestDialects())(
         try {
           await target.clear();
           expect(await target.rows()).toEqual([]);
+          // No budgets and no prices of its own: what it has comes back.
+          const db = target.ledger().db;
+          await db
+            .delete(settings)
+            .where(
+              inArray(db.table(settings).key, ["budgets", "price-overrides"])
+            );
+          expect(await read(target, "budgets")).toEqual({
+            site: null,
+            perPerson: null,
+            tasks: [],
+          });
           const kit = archiveTestKit(target.site);
           const parts = carried as Parameters<typeof kit.importTables>[0];
           await kit.importTables(parts, { sameSite: true });
@@ -145,6 +182,10 @@ describe.each(getConfiguredTestDialects())(
           });
           expect(rebuilt.failed).toEqual([]);
           expect(await ledgerOf(target)).toEqual(held);
+          expect(await read(target, "budgets")).toEqual(heldBudgets);
+          expect(await read(target, "prices")).toEqual(heldPrices);
+          // The never-send list was never in the backup, as before.
+          expect(await read(target, "never-send")).toEqual({ fields: [] });
         } finally {
           await target.destroy();
         }
