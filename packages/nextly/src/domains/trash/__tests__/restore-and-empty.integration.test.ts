@@ -666,6 +666,52 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(await stored(t, id)).toMatchObject({ status: "draft" });
   });
 
+  it("names the releases a restore took the entry out of only to a person who may read releases", async () => {
+    const t = await boot(dialect);
+    const admin = await superAdminUser(
+      t,
+      `trashback-admin-${randomUUID().slice(0, 8)}`
+    );
+    const id = await post(t, "in-release-hidden");
+    const other = await post(t, "goes-live-hidden");
+    const release = await t.nextly.releases.create({ title: "Secret launch" });
+    for (const entryId of [id, other]) {
+      await t.nextly.releases.addMember({
+        releaseId: release.id,
+        scopeKind: "collection",
+        scopeSlug: POSTS,
+        entryId,
+        locale: null,
+        action: "publish",
+        userId: admin,
+      });
+    }
+    const repository = new ReleasesRepository(t.adapter);
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    expect(
+      await scheduleAsItStands(repository, release.id, tomorrow, "UTC")
+    ).toBe(true);
+    await t.nextly.delete({ collection: POSTS, id });
+    // May read and restore posts, and nothing about releases.
+    const restorer = await userWhoMay(t, "trashback-no-releases", "read", [
+      POSTS,
+    ]);
+    await grantTo(t, restorer, "restore", [POSTS]);
+
+    const answer = await restoreOf(t, {
+      id,
+      user: { id: restorer },
+      overrideAccess: false,
+    });
+    expect(answer).toMatchObject({ restored: true, id });
+    expect(answer).not.toHaveProperty("notPutBack");
+    // Taken out of the release all the same.
+    const members = await t.nextly.releases.listMembers({
+      releaseId: release.id,
+    });
+    expect(members.map(member => member.entryId)).toEqual([other]);
+  });
+
   it("cancels a single-document release of a restored entry, which keeps it", async () => {
     const t = await boot(dialect);
     const admin = await superAdminUser(
