@@ -391,6 +391,57 @@ describe("a Builder entry removed by hand that another still relates to", () => 
   });
 });
 
+describe("a Builder relationship to a collection a plugin taken out of the config keeps", () => {
+  // The plugin's collection stays, so a relationship to it still has its table.
+  it("is refused by neither command once the plugin is gone", async () => {
+    useDialect("sqlite");
+    await writeDefinitions({
+      collections: [
+        {
+          slug: "posts",
+          fields: [
+            { name: "author", type: "relationship", relationTo: "authors" },
+          ],
+        },
+      ],
+      singles: [],
+      components: [],
+    });
+    const authors = defineCollection({
+      slug: "authors",
+      fields: [{ name: "name", type: "text" }],
+    } as never);
+    const withPlugin = defineConfig({
+      collections: [authors],
+      plugins: [
+        {
+          name: "@test/authors",
+          version: "1.0.0",
+          nextly: ">=0.0.0",
+          contributes: { collections: [{ slug: "authors" }] },
+        },
+      ] as never,
+      db: { migrationsDir: "./migrations" },
+    });
+    expect((await create(withPlugin)).code).toBeUndefined();
+    const written = sqlFiles();
+    expect(written.length).toBe(1);
+
+    const checked = await check(EMPTY);
+    const created = await create(EMPTY, "after_the_plugin");
+
+    for (const ran of [checked, created]) {
+      expect(ran.printed.join("\n")).not.toContain(
+        "BUILDER_RELATION_TARGET_UNKNOWN"
+      );
+    }
+    // The check finds nothing; migrate:create finds nothing to write and exits 0.
+    expect(checked.code, checked.printed.join("\n")).toBeUndefined();
+    expect(created.code, created.printed.join("\n")).toBe(0);
+    expect(sqlFiles()).toEqual(written);
+  });
+});
+
 describe("a Builder entity a code-first one of its kind shadows", () => {
   const field = { name: "summary", type: "text" } as const;
   const MANIFEST = {
