@@ -109,6 +109,23 @@ Before it sends the command, the command line:
 - finds your sign-in to the site, renewing it when it is due. Without one, it stops and names `nextly login live`. A sign-in is sent only to the address it was made at: a saved site whose address and issuer name different places is refused, and nothing is sent to either.
 - uses your own sign-in only when you run the command at a terminal and no coding agent is running it. When an agent runs it (Claude Code, Cursor, Codex and others are recognised from their environment), or no terminal is attached, it asks the site for an agent pass made from your sign-in and sends only that pass. The pass lasts 4 hours and is named for the agent, or "an agent". It is kept beside your sign-in, so that agent's next commands use the same pass and count as one agent session on the site. A pass the site has revoked is replaced once. While the site's AI access is Off, no pass is issued and the command stops with the site's message.
 
+### When a run waits for approval
+
+Some runs on a live site wait for a person's yes on the site's approval page before anything changes. Such a run is held as an approval request, and the command line says so:
+
+```text
+Waiting for approval: Publish 3 posts, delete 1 post
+Approve or refuse it at https://example.com/admin/approvals/0193b1f4-…
+Request 0193b1f4-…, open until 2026-12-18T10:00:00.000Z.
+```
+
+Nothing a terminal can send approves it: no answer, flag or command. The request waits one hour.
+
+- **In your own terminal**, the command line also draws the page's address as a QR code, to open it on your phone, and opens the page in your browser. Then it waits. Once the request is decided it ends as the request did: 0 when it ran, 1 when its run failed, and 2 when it never ran (refused, withdrawn, expired, or out of date because what it would change changed meanwhile). Press Ctrl-C to stop waiting: the request stays open, and the command ends with 5.
+- **Anywhere else** (output that isn't a terminal, `--json`, `--no-wait`, CI, or a coding agent's run) it prints the summary and the link and ends at once with 5, for you or the agent to follow. Under `--json` the document's `approval` carries the request's `id`, `link`, `expiresAt`, `state` and `summary`.
+
+Only an address on the site's own origin is opened or drawn. A link to anywhere else is printed and nothing more.
+
 A command that runs only on this machine is refused with `--site`, or with `NEXTLY_SITE` set. Commands that change only files in the project, such as `nextly sites add`, ignore `NEXTLY_SITE`.
 
 `nextly whoami --site live` names who you are signed in to the site as:
