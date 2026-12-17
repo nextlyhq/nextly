@@ -222,7 +222,8 @@ export function useEditorReview({
   const state = actionStateOf(part, holds, stepReason, taker.rereading);
 
   return {
-    binding: { state, takeStep },
+    // With the part, so a surface without the status line shows its stage.
+    binding: { state, takeStep, part },
     part,
     onScreen,
     parts,

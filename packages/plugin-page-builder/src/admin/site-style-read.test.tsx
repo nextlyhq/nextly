@@ -78,6 +78,26 @@ describe("the editor's read of the stored site style", () => {
     expect(result.current.error).toBeNull();
   });
 
+  it("asks nothing as it mounts where the surface reads on demand, and reads on readFresh", async () => {
+    const { result } = renderHook(
+      () => useStoredSiteStyle({ readOnMount: false }),
+      { wrapper: wrapper() }
+    );
+    // Long enough for a read started on mount to have been asked.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+    expect(reads).toEqual([]);
+    expect(result.current.data).toBeUndefined();
+
+    await act(async () => {
+      expect(await result.current.readFresh()).toEqual(STORED);
+    });
+    expect(reads).toEqual([
+      { plugin: PAGE_BUILDER_PLUGIN_NAME, path: SITE_STYLE_ROUTE_PATH },
+    ]);
+  });
+
   it("is one read however many surfaces ask", async () => {
     const shared = wrapper();
     const { result } = renderHook(

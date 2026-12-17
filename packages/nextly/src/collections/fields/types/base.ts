@@ -349,6 +349,20 @@ export interface FieldAdminOptions {
   disabled?: boolean;
 
   /**
+   * @experimental Show the field beside the page where an editor covers the
+   * form with the page itself, such as the Page Builder's right panel: for
+   * one an author sets while looking at the page. The field stays on the form
+   * too, holding the one value. Read on the top-level fields of a collection
+   * defined in code that the form draws itself, not in a plugin's tab;
+   * nothing elsewhere. A field inside a group is not one of those, even where
+   * the group has no name. A repeater, a component, an upload, a JSON field, a
+   * field with an editor of its own, like blocks, or a group holding one stays
+   * on the form alone: two of its input at once would disagree. The Schema
+   * Builder doesn't keep it.
+   */
+  pageSettings?: boolean;
+
+  /**
    * @experimental Override the admin field editor with a plugin-registered
    * component, by string path (D24, e.g. `"@acme/plugin/admin#ColorPicker"`).
    * Takes precedence over the built-in type dispatch; rendered inside the plugin

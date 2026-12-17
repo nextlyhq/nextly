@@ -40,6 +40,8 @@ import type { JSX } from "react";
 import { useFormContext, useWatch } from "react-hook-form";
 
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
+import { BUILT_IN_FIELD_TYPES } from "@admin/lib/builder/built-in-field-types";
+import { hasComponent } from "@admin/lib/plugins/component-registry";
 import { usePluginFieldType } from "@admin/lib/plugins/plugin-field-type";
 
 import { useWithheldFields } from "../../versions/withheld-fields-context";
@@ -377,8 +379,16 @@ export function FieldRenderer({
   // Derived from the one lookup above rather than scanning the plugin list a
   // second time. Two scans of one list for one fact agree today and drift the
   // first time either changes what it matches.
+  //
+  // An override the admin's map doesn't register, on a type whose built-in
+  // field may stand in for it, draws that built-in field instead: a labelable
+  // control again.
+  const overrideFallsBack =
+    Boolean(adminOptions?.component) &&
+    !hasComponent(adminOptions?.component) &&
+    builtInStandsIn(field.type);
   const hasPluginEditor =
-    Boolean(adminOptions?.component) ||
+    (Boolean(adminOptions?.component) && !overrideFallsBack) ||
     (pluginFieldType.status === "ready" &&
       pluginFieldType.component !== undefined);
 
@@ -391,27 +401,38 @@ export function FieldRenderer({
       editorIsOpaque={hasPluginEditor}
       writesHeld={isReadOnly || isDisabled}
     >
-      {renderField()}
+      {renderEditor()}
     </FieldWrapper>
   );
+
+  /** The field's editor: its per-field override, or the type's own. */
+  function renderEditor() {
+    // D24 — a plugin/app can override the editor for a specific field via
+    // `admin.component` (a component path). Takes precedence over the built-in
+    // type dispatch; isolated by the plugin boundary inside PluginSlot (D53).
+    //
+    // One the admin's map doesn't register draws the built-in field for a
+    // built-in type, as a List view the map doesn't register draws the
+    // default list: a site's stored field may still name a component its
+    // plugin no longer has. The registry still warns the developer, so a
+    // misspelled path stays visible. A plugin's type gets no stand-in.
+    if (adminOptions?.component) {
+      return (
+        <PluginSlot
+          path={adminOptions.component}
+          props={{ ...commonProps, field }}
+          {...(builtInStandsIn(field.type) ? { fallback: renderField() } : {})}
+        />
+      );
+    }
+    return renderField();
+  }
 
   /**
    * Renders the appropriate input component based on field type.
    * Uses type narrowing to ensure type-safe prop passing.
    */
   function renderField() {
-    // D24 — a plugin/app can override the editor for a specific field via
-    // `admin.component` (a component path). Takes precedence over the built-in
-    // type dispatch; isolated by the plugin boundary inside PluginSlot (D53).
-    if (adminOptions?.component) {
-      return (
-        <PluginSlot
-          path={adminOptions.component}
-          props={{ ...commonProps, field }}
-        />
-      );
-    }
-
     // Cast to string to allow legacy "string" type which isn't in the FieldConfig union
     const fieldType = field.type as string;
     switch (fieldType) {
@@ -635,4 +656,14 @@ export function FieldRenderer({
       }
     }
   }
+}
+
+/**
+ * Whether a type's built-in field may stand in for a per-field override the
+ * admin's map doesn't register: a built-in type, but not `json`, whose raw
+ * editor would let a value its own control keeps whole (a document) be edited
+ * past that control. A plugin's type has no built-in field to stand in.
+ */
+function builtInStandsIn(type: string): boolean {
+  return type !== "json" && BUILT_IN_FIELD_TYPES.has(type);
 }

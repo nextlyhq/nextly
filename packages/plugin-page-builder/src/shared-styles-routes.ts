@@ -64,6 +64,7 @@ import {
 import { documentVersionOf, withVersionFrom } from "./document-version";
 import { titleFieldIn } from "./entries-route";
 import { entryOf, findAsCaller, singleReadableByCaller } from "./entry-reads";
+import { withDesignSystemRight } from "./fields/role-rights";
 import { chunked, ID_BATCH_SIZE } from "./id-batches";
 import {
   SHARED_STYLE_COUNT_ROUTE_PATH,
@@ -628,7 +629,7 @@ function notWholeReason(
   }
   if (counted) {
     return {
-      message: `Some pages are still being counted, so no ${noun} can be removed yet. Try again shortly, or count them now with Count now.`,
+      message: `Some pages are still being counted, so no ${noun} can be removed yet. Try again shortly.`,
       used: false,
     };
   }
@@ -651,7 +652,7 @@ export type UncoveredReasons = (
  * An index that is not whole is counted first, for at most
  * {@link REMOVAL_COUNT_MS}, and judged again: on a site no scheduler drains,
  * nothing else counts the pages that existed before the index, and every
- * removal there would otherwise be refused until someone presses Count now.
+ * removal there would otherwise be refused for good.
  * The count is the backfill's own run, which records its progress and stops
  * quietly where a newer run has taken over, so two removals counting at once
  * neither count a page twice nor leave the index wrong.
@@ -1465,7 +1466,7 @@ export function sharedStyleRoutes(setup: SharedStyleRouteSetup): {
       method: "POST",
       path: SHARED_STYLE_REMOVE_ROUTE_PATH,
       requiredPermission: siteStylePermission("update"),
-      handler: async (req, ctx) => {
+      handler: withDesignSystemRight(async (req, ctx) => {
         const nextly = await getCachedNextly();
         const readNamed = namedDocumentsReader(ctx);
         const usage = setup.usage(ctx);
@@ -1493,7 +1494,7 @@ export function sharedStyleRoutes(setup: SharedStyleRouteSetup): {
           },
           setup.defaults
         );
-      },
+      }),
     },
   ];
 }

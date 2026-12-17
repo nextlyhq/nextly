@@ -25,6 +25,8 @@ type Step = () => Promise<boolean>;
 let preview: {
   open: (before?: Step, options?: { embeddedDrafts?: boolean }) => void;
 } | null = null;
+/** Whether the editor offers to share a preview link, as a case sets it. */
+let canShare = false;
 let actions: {
   saveState: { kind: string };
   actions?: { id: string; disabledReason?: string }[];
@@ -33,6 +35,20 @@ let actions: {
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useDocumentPreview: () => preview,
+  // The editor's share: offered where a case says so, its popover a mark.
+  useCanSharePreview: () => canShare,
+  DocumentSharePreview: ({
+    open,
+    children,
+  }: {
+    open: boolean;
+    children: React.ReactNode;
+  }) => (
+    <>
+      {children}
+      {open ? <div role="dialog" aria-label="Share a preview" /> : null}
+    </>
+  ),
   // The real hook always lists the actions; where a case names none, Save is
   // offered and can run.
   useDocumentActions: () =>
@@ -68,6 +84,7 @@ function visitorView(extra: Partial<Visitor> = {}): Visitor {
 }
 
 afterEach(() => {
+  canShare = false;
   cleanup();
   preview = null;
   actions = null;
@@ -546,5 +563,33 @@ describe("the Preview menu", () => {
     ).toBe("No block on this page has conditions");
     await userEvent.click(item);
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("Share preview link… on Preview's arrow", () => {
+  it("is offered where the editor may share a link, and opens the share popover", async () => {
+    preview = { open: vi.fn() };
+    actions = { saveState: { kind: "saved" } };
+    canShare = true;
+    render(<PreviewButton visitor={visitorView()} />);
+    await openMenu();
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Share preview link…" })
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Share a preview" })
+    ).toBeTruthy();
+    // Sharing opens no preview of its own.
+    expect(preview.open).not.toHaveBeenCalled();
+  });
+
+  it("is not offered where the editor may not share one", async () => {
+    preview = { open: vi.fn() };
+    actions = { saveState: { kind: "saved" } };
+    render(<PreviewButton visitor={visitorView()} />);
+    await openMenu();
+    expect(
+      screen.queryByRole("menuitem", { name: "Share preview link…" })
+    ).toBeNull();
   });
 });

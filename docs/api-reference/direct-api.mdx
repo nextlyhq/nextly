@@ -41,7 +41,7 @@ const posts = await nextly.find({ collection: "posts", limit: 10 });
 
 ## TypeScript support
 
-Run `nextly generate:types` after defining your collections, in code or in the Visual Schema Builder, to get full type inference on every Direct API call:
+Run `nextly generate:types` after defining your collections, in code or in the Schema Builder, to get full type inference on every Direct API call:
 
 ```typescript
 const posts = await nextly.find({ collection: "posts" });
@@ -950,7 +950,7 @@ The Direct API also exposes typed namespaces for users, media, forms, field grou
 | `nextly.users`          | User records                     | `find`, `findOne`, `findByID`, `create`, `update`, `delete`                                            |
 | `nextly.media`          | Media library                    | `upload`, `find`, `findByID`, `update`, `delete`, `bulkDelete`, `folders.list`, `folders.create`       |
 | `nextly.forms`          | Form-builder forms               | `find`, `findBySlug`, `submit`, `submissions`                                                          |
-| `nextly.fieldGroups`    | Reusable field group definitions | `find`, `findBySlug`, `create`, `update`, `delete`                                                     |
+| `nextly.fieldGroups`    | Field group definitions (read)   | `find`, `findBySlug`                                                                                   |
 | `nextly.emailProviders` | Provider CRUD                    | `find`, `findByID`, `create`, `update`, `delete`, `setDefault`, `test`                                 |
 | `nextly.emailTemplates` | Template CRUD + preview + layout | `find`, `findByID`, `findBySlug`, `create`, `update`, `delete`, `preview`, `getLayout`, `updateLayout` |
 | `nextly.userFields`     | Custom user field definitions    | `find`, `findByID`, `create`, `update`, `delete`, `reorder`                                            |
@@ -972,11 +972,12 @@ The Direct API also exposes typed namespaces for users, media, forms, field grou
 
 A trusted call, one that passes `overrideAccess: true`, is not refused for access.
 
-The writes of `nextly.roles` (`create`, `update`, `delete`, `setPermissions`), `nextly.permissions` (`create`, `delete`) and `nextly.fieldGroups` (`create`, `update`, `delete`) honour `overrideAccess: false` the same way. Each asks of its `user` the permission the matching REST route asks:
+The writes of `nextly.roles` (`create`, `update`, `delete`, `setPermissions`) and `nextly.permissions` (`create`, `delete`) honour `overrideAccess: false` the same way. Each asks of its `user` the permission the matching REST route asks:
 
 - roles: `create-roles`, `update-roles` (for `setPermissions` too) or `delete-roles`;
-- permissions: `create-permissions` or `delete-permissions`, or `manage-permissions` for either. None of these is seeded, so in practice only a super admin passes until one creates them;
-- field groups: `create-settings`, `update-settings` or `delete-settings`.
+- permissions: `create-permissions` or `delete-permissions`, or `manage-permissions` for either.
+
+`nextly.fieldGroups` reads definitions only. A field group's definition is schema, as a collection's and a Single's are: change it in [`nextly.config.ts`](/docs/configuration/field-groups) or the [Schema Builder](/docs/schema-builder).
 
 A super-admin passes. An API key (`actor`) is judged by its own grants. A checked call that names no `user` is refused with `AUTH_REQUIRED`, and every refusal comes before anything is written.
 

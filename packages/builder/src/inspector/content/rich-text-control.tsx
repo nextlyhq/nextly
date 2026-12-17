@@ -20,7 +20,13 @@ import {
 import { Button } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { droppedNote } from "../../canvas/format-actions";
+import type { FormatInlineStyles } from "../../canvas/format-bar-state";
 import { richTextChanged } from "../../canvas/inline-rich-text";
+import {
+  useCustomWordColours,
+  useWordColourForms,
+} from "../../canvas/word-colours";
 import { TypingCancel } from "../../store/live-draft";
 import { joinTyping } from "../../store/typing-run";
 import { composingKey } from "../commit-on-enter";
@@ -50,10 +56,6 @@ function canvasOnlyNote(oneParagraph: boolean): string {
     ? "Text is edited on the canvas here."
     : "Rich text is edited on the canvas here.";
 }
-
-/** What a paste that lost formatting says under a one-paragraph field. */
-export const ONE_PARAGRAPH_DROPPED =
-  "Text keeps words, bold, italic and links. Use Rich text for headings and lists";
 
 /**
  * A passage as one string, to tell one stored passage from another; empty
@@ -97,18 +99,23 @@ function typedLive(
   };
 }
 
-/** Attach the shared editor, with the one-paragraph mode where there is one. */
+/**
+ * Attach the shared editor, with the one-paragraph mode where there is one and
+ * how the words' own colours are held where the site has some.
+ */
 function attachField(
   editor: Awaited<
     ReturnType<NonNullable<ContentServices["loadRichTextEditor"]>>
   >,
   element: HTMLElement,
   value: unknown,
-  mode: ParagraphMode | undefined
+  mode: ParagraphMode | undefined,
+  styles: FormatInlineStyles | undefined
 ) {
-  return mode === undefined
+  const options = styles === undefined ? mode : { ...mode, styles };
+  return options === undefined
     ? editor.attach(element, value)
-    : editor.attach(element, value, mode);
+    : editor.attach(element, value, options);
 }
 
 /**
@@ -487,7 +494,13 @@ export function RichTextField({
   refusalOf?: ((value: unknown) => PropRefusal) | undefined;
   services: ContentServices | undefined;
 }): React.JSX.Element {
-  const field = React.useRef<HTMLDivElement>(null);
+  const field = React.useRef<HTMLDivElement | null>(null);
+  // The field as state too: what is drawn in it follows the theme it sits in.
+  const [drawnField, setDrawnField] = React.useState<HTMLElement | null>(null);
+  const holdField = React.useCallback((element: HTMLDivElement | null) => {
+    field.current = element;
+    setDrawnField(element);
+  }, []);
   const session = React.useRef<RichTextSession | null>(null);
   // Whether the field still has focus, so an editor that finishes loading
   // after the author has moved on is not attached to a field nobody is in.
@@ -517,6 +530,9 @@ export function RichTextField({
   // The run of typing this attachment's writes join, one per attachment.
   const typing = React.useRef<object | null>(null);
   const [dropped, setDropped] = React.useState(false);
+  // How words given one of the site's colours are held and drawn here.
+  const colours = useWordColourForms(drawnField);
+  const custom = useCustomWordColours();
   // The keys typed while the editor loads, each new line a `\n`: kept here,
   // since the field takes no typing itself, and handed to the editor with
   // the stored passage once it attaches.
@@ -568,7 +584,8 @@ export function RichTextField({
       withTyped(passageNow.current, early, oneParagraph),
       typedLive(oneParagraph, typing.current, setDropped, next =>
         latestWrite.current(next)
-      )
+      ),
+      colours.forms
     );
     if (attachment.status === "refused") {
       // Not editable here: the typed keys go with the edit, and the field
@@ -766,8 +783,9 @@ export function RichTextField({
     <>
       <div
         id={id}
-        ref={field}
+        ref={holdField}
         className="nx-inspector__rich-text"
+        style={colours.properties}
         role="textbox"
         aria-multiline="true"
         aria-labelledby={labelledBy}
@@ -816,7 +834,7 @@ export function RichTextField({
       )}
       {dropped ? (
         <p className="nx-inspector__note" role="status">
-          {ONE_PARAGRAPH_DROPPED}
+          {droppedNote(custom)}
         </p>
       ) : null}
       {load === undefined ? (

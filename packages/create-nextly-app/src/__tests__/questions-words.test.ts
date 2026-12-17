@@ -133,7 +133,7 @@ describe("a Website run", () => {
       [
         "HOSTING AND DATA · 2/4",
         "◆ Database",
-        "› ● SQLite  great on your own machine and on a single server; on Vercel, choose PostgreSQL",
+        "› ● SQLite  works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL",
         "  ○ PostgreSQL",
         "  ○ MySQL",
         "enter Continue · esc Back · tab Skip to review",
@@ -414,7 +414,7 @@ describe("each answer to where the site runs", () => {
     expect(shown.db.split("\n").slice(1, 6)).toEqual([
       "◆ Database",
       "  On Vercel, SQLite cannot keep your data, so PostgreSQL is pre-selected.",
-      "  ○ SQLite  great on your own machine and on a single server; on Vercel, choose PostgreSQL",
+      "  ○ SQLite  works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL",
       "› ● PostgreSQL",
       "  ○ MySQL",
     ]);

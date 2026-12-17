@@ -65,6 +65,61 @@ A permission a plugin or your app declares can name the presets that may hold it
 permission), for a permission that opens private data. Singles and Nextly's own resources
 are unchanged. Both are `@experimental`.
 
+A plugin permission that narrows a power roles already hold can name those holders with
+`grantOnCreationToHoldersOf`: the boot that first creates it, on a site that upgrades, grants
+it to every role then holding one of them, once, so an upgrade takes nothing away. A holder
+is a permission by name (`{ action: "read", resource: "posts" }`) or an action on every
+collection and Single with a field of a type (`{ action: "update", fieldType: "blocks" }`).
+The role editor turns such a permission on when an admin gives a role one of its holders;
+a role made through the API or in code holds exactly what it is given. `@experimental`. The
+Page Builder's [page editor permissions](/docs/page-builder/roles) work this way.
+
+### Roles kept in step with a preset
+
+A role a plugin declares in `contributes.roles` is made once and left to your admins. One
+declared with `basedOn` is instead a narrower version of a preset role: it holds what that
+preset holds on your site, less what its `without` takes out, plus its `permissionSlugs`. Each
+development start and `nextly migrate` brings it back to that, so it reaches a collection the
+preset reaches, one opened later included:
+
+```ts
+import { definePlugin } from "@nextlyhq/plugin-sdk";
+
+export const reviewers = definePlugin({
+  name: "reviewers",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    roles: [
+      {
+        slug: "reviewer",
+        name: "Reviewer",
+        description: "Edits and publishes posts, and never deletes one.",
+        basedOn: "editor",
+        // Every action on `media`; and on posts, deleting one and emptying
+        // the trash, which deletes for good. Other collections the Editor
+        // reaches keep the Editor's actions.
+        without: [
+          { resource: "media" },
+          { resource: "posts", actions: ["delete", "empty"] },
+        ],
+        // Added back after `without`: reading media.
+        permissionSlugs: ["read-media"],
+      },
+    ],
+  },
+});
+```
+
+Such a role is built in, like the presets: an admin changes it by copying it, with **Copy to
+change**. It is never given to anyone. Where your site already has a role with its slug or its
+name, that role is left exactly as it is, this one is not made, and each development start and
+`nextly migrate` says so. If its plugin is removed, it becomes an ordinary role holding what it
+held. A plugin names its own
+collections by the slugs it declares, and a rename the site gives them is followed. It may not
+use a preset's slug. `@experimental`. The Page Builder's
+[ready-made client roles](/docs/page-builder/client-roles) work this way.
+
 ### Upgrading: existing collections keep their preset grants
 
 The first time `nextly migrate`, or a development start, runs a release where new collections
@@ -672,8 +727,8 @@ such as a script's or a test's, is still checked here. A call that names no `use
   collection's rule: see [Only their own entries](#only-their-own-entries).
 - **Field-level rules are code.** The **Roles** screen assigns grants; it has no field-level
   permissions. A field's `access` is written in your config.
-- **Rules are code.** Access rules can't be set in the admin or in the Visual Schema
-  Builder, and a collection made in the Visual Schema Builder can't carry rule functions,
+- **Rules are code.** Access rules can't be set in the admin or in the Schema
+  Builder, and a collection made in the Schema Builder can't carry rule functions,
   so its access comes from grants alone.
 - **Two callers skip rules.** A super-admin is admitted before any collection or Single
   rule runs, though field rules still apply to them. A Direct API call skips collection,

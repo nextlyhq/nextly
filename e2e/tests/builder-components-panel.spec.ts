@@ -42,7 +42,11 @@ import {
 import { gotoAdmin } from "./support/admin";
 import { settleTransitions } from "./support/axe-scan.mjs";
 import { canvasBlock } from "./support/canvas-frame";
-import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+  type LimitedUser,
+} from "./support/limited-user";
 import { storedPageNodes } from "./support/stored-page";
 import { fileAccount, ownSeat, test } from "./support/test";
 
@@ -769,6 +773,7 @@ test.describe("the Components panel, for an author who may not update components
     author = await signInAsLimitedUser(browser, admin, baseURL, [
       "read-pages",
       "update-pages",
+      ...PAGE_EDITOR_PERMISSIONS,
       "read-components",
     ]);
   });

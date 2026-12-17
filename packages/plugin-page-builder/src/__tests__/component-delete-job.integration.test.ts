@@ -64,6 +64,8 @@ import { pageBuilder } from "../plugin";
 import { COMPONENT_DELETE_JOB } from "../component-delete/sweep";
 import { USAGE_BACKFILL_JOB } from "../usage-backfill-job";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const HARNESS = "@t/delete-harness";
@@ -1028,6 +1030,7 @@ describe.each(getConfiguredTestDialects())(
       const editor = await anAuthor("editor", [
         "read-components",
         "update-components",
+        ...PAGE_EDITOR_PERMISSIONS,
       ]);
 
       const plan = await dryRun(reader, cardId);
@@ -1634,6 +1637,7 @@ describe.each(getConfiguredTestDialects())(
       const editor = await anAuthor("editor", [
         "read-components",
         "update-components",
+        ...PAGE_EDITOR_PERMISSIONS,
       ]);
 
       const renamed = await postTo(cookie, ["components", cardId, "rename"], {

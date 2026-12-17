@@ -2898,32 +2898,38 @@ describe("hiding the side panels", () => {
     expect(stored(store).inspectorHidden).toBe(true);
   });
 
-  it("shows a hidden inspector for a control in the top bar that asks", () => {
-    stubContainerFits(true);
-    const store = memoryStore(
-      JSON.stringify({ ...DEFAULT_PREFERENCES, inspectorHidden: true })
-    );
-    function AsksForInspector(): React.JSX.Element {
-      const show = React.useContext(ShowInspectorContext);
-      return (
-        <button type="button" onClick={() => show?.()}>
-          Go to a setting
-        </button>
+  it.each([
+    ["in the top bar", "topBarEnd"],
+    ["above the canvas", "canvasStrip"],
+  ] as const)(
+    "shows a hidden inspector for a control %s that asks",
+    (_, slot) => {
+      stubContainerFits(true);
+      const store = memoryStore(
+        JSON.stringify({ ...DEFAULT_PREFERENCES, inspectorHidden: true })
       );
+      function AsksForInspector(): React.JSX.Element {
+        const show = React.useContext(ShowInspectorContext);
+        return (
+          <button type="button" onClick={() => show?.()}>
+            Go to a setting
+          </button>
+        );
+      }
+      render(
+        <BuilderShell
+          onExit={vi.fn()}
+          store={store}
+          inspector={<p>inspector body</p>}
+          {...{ [slot]: <AsksForInspector /> }}
+        />
+      );
+      expect(screen.queryByText("inspector body")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Go to a setting" }));
+      expect(screen.getByText("inspector body")).toBeTruthy();
+      expect(stored(store).inspectorHidden).toBe(false);
     }
-    render(
-      <BuilderShell
-        onExit={vi.fn()}
-        store={store}
-        inspector={<p>inspector body</p>}
-        topBarEnd={<AsksForInspector />}
-      />
-    );
-    expect(screen.queryByText("inspector body")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Go to a setting" }));
-    expect(screen.getByText("inspector body")).toBeTruthy();
-    expect(stored(store).inspectorHidden).toBe(false);
-  });
+  );
 
   it("restores a hidden inspector when nothing else differs from the defaults", () => {
     sidesShell({ inspectorHidden: true });

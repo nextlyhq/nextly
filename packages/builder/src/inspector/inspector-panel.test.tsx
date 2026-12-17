@@ -457,6 +457,8 @@ describe("the picture the canvas draws, carried to the focal point", () => {
     );
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    const size = screen.getByRole("button", { name: /^Size/ });
+    if (size.getAttribute("aria-expanded") !== "true") fireEvent.click(size);
 
     const backdrop = document.querySelector(
       ".nx-focal__picture"

@@ -56,20 +56,17 @@ export function ShellRegions({
   availablePanels,
   children,
   inspector,
-  title,
-  topBar,
-  topBarCenter,
-  topBarEnd,
   breadcrumb,
   details,
   checklist,
   canvasStrip,
-  onExit,
-  exitLabel,
+  readOnly = false,
   preferences,
   update,
   active,
   loadCount,
+  // The host's own parts of the top bar, handed to it whole.
+  ...host
 }: Omit<BuilderShellProps, "store"> & {
   /** The zoom picker, or absent where the host wired none. */
   onZoomPick: ((next: CanvasZoom) => void) | undefined;
@@ -121,9 +118,10 @@ export function ShellRegions({
   // Whether the host can fill a panel: see `panelAvailability`. One function
   // while the host's panels are the same, since the memoised rail reads it
   // as it draws and a new one each render would draw it again.
+  // Nothing for a document the person may only read: its panels edit it.
   const isAvailable = React.useMemo(
-    () => panelAvailability(availablePanels),
-    [availablePanels]
+    () => panelAvailability(availablePanels, readOnly),
+    [availablePanels, readOnly]
   );
 
   /**
@@ -151,11 +149,12 @@ export function ShellRegions({
     isAvailable,
     canvasActive,
     claimsKeys,
-    regionRefs
+    regionRefs,
+    readOnly
   );
   const mountedTopology = panelTopology(openPanel, inspectorShown);
-  // For a control in the top bar that opens a block's setting: the setting
-  // opens in the inspector, so a hidden one is shown.
+  // For a control in the top bar, or above the canvas, that opens a setting:
+  // the setting opens in the inspector, so a hidden one is shown.
   const showInspector = React.useCallback(
     () =>
       update(current =>
@@ -188,12 +187,7 @@ export function ShellRegions({
             headerRef={element => {
               regionRefs.current.header = element;
             }}
-            onExit={onExit}
-            exitLabel={exitLabel}
-            title={title}
-            topBar={topBar}
-            topBarCenter={topBarCenter}
-            topBarEnd={topBarEnd}
+            {...hostTopBar(host)}
             zoom={preferences.zoom}
             appliedScale={appliedScale}
             onZoomPick={onZoomPick}
@@ -207,6 +201,8 @@ export function ShellRegions({
 
       <div {...canvasSideProps(detailsShown)}>
         <RailAndDialogs
+          // None for a document the person may only read.
+          hidden={readOnly}
           active={active}
           renderSettings={renderSettings}
           railRef={element => {
@@ -315,15 +311,18 @@ export function ShellRegions({
           ) : null}
 
           <ResizablePanel id="canvas" minSize={MIN_CANVAS_PANEL_WIDTH}>
-            <CanvasPanelBody
-              canvasStrip={canvasStrip}
-              checklist={checklist}
-              regionRef={element => {
-                regionRefs.current.canvas = element;
-              }}
-            >
-              {children}
-            </CanvasPanelBody>
+            {/* The strip above the canvas sends the author there too. */}
+            <ShowInspectorContext.Provider value={showInspector}>
+              <CanvasPanelBody
+                canvasStrip={canvasStrip}
+                checklist={checklist}
+                regionRef={element => {
+                  regionRefs.current.canvas = element;
+                }}
+              >
+                {children}
+              </CanvasPanelBody>
+            </ShowInspectorContext.Provider>
           </ResizablePanel>
 
           {inspectorShown ? (
@@ -367,6 +366,18 @@ export function ShellRegions({
       <ShellFooter hidden={detailsShown}>{breadcrumb}</ShellFooter>
     </div>
   );
+}
+
+/** What the host puts in the top bar: the exit, the title and its three columns. */
+type HostTopBar = Pick<
+  BuilderShellProps,
+  "onExit" | "exitLabel" | "title" | "topBar" | "topBarCenter" | "topBarEnd"
+>;
+
+/** The host's parts of the top bar, from the props the shell was handed. */
+function hostTopBar(props: HostTopBar): HostTopBar {
+  const { onExit, exitLabel, title, topBar, topBarCenter, topBarEnd } = props;
+  return { onExit, exitLabel, title, topBar, topBarCenter, topBarEnd };
 }
 
 /**

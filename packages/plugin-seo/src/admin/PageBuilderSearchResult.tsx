@@ -1,15 +1,15 @@
 /**
  * What the Page Builder shows of a page's search result, drawn by the SEO
  * plugin wherever it is installed: in Page settings' General, and in the
- * right panel's page settings. The builder's own plain preview stands in
- * only where no plugin draws one.
+ * right panel's page settings, under the builder's "Search results" heading.
+ * The builder's own stands in only where no plugin draws one.
  *
  * - **Where the plugin edits SEO for the page's type** (the page's edit page
  *   draws its SEO tab, asked of the admin as the builder's SEO tab asks it):
  *   General shows nothing, since the SEO tab beside it is the page's one SEO
- *   panel; the right panel shows the page's result on Google, worked out by
- *   the same answer and drawn by the same part as the tab's preview, so the
- *   two can never disagree.
+ *   panel; the right panel says in one line what the page gives a search
+ *   result, by the same answer as the tab's preview, so the two can never
+ *   disagree, and opens the tab.
  * - **Where it does not**: that SEO is turned off for the type, with the way
  *   to the SEO settings for someone who may change them, and no preview.
  * - **A design** states its pages' rule in its SEO tab, so nothing here.
@@ -19,6 +19,7 @@
 import {
   humanizeFieldName,
   useContributionApplies,
+  useDocumentDetails,
   usePluginRoute,
   type PlaceContributionProps,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -27,6 +28,7 @@ import { useMemo, type ReactNode } from "react";
 import type { Control, FieldValues } from "react-hook-form";
 
 import { SEO_TAB_ID } from "../problems/contract";
+import type { SeoAnswer } from "../resolver/order";
 import {
   SEO_PLUGIN_NAME,
   SETTINGS_DOCUMENT_ROUTE_PATH,
@@ -36,7 +38,6 @@ import {
 import { SEO_GROUP } from "../tab/typed";
 
 import type { PageBuilderSettingsBlockProps } from "./page-builder-place";
-import { SearchResult } from "./previews";
 import { AdminLink } from "./section";
 import { useTypedDocument } from "./SeoTab";
 import { useTabDocument } from "./tab-document";
@@ -122,9 +123,28 @@ function SeoTurnedOff({ plural }: { plural: string }): ReactNode {
 }
 
 /**
- * The page's result on Google in the right panel: the SEO tab's own answer
- * for the page as typed (its levels read from the plugin's route, the typed
- * values on top), drawn by the tab's own result.
+ * What the page gives a search result, in a few words: whether search engines
+ * may list it at all, then whether it has a title and a description, its own
+ * or one a rule gives it.
+ */
+function searchLine(answer: SeoAnswer): string {
+  if (!answer.robots.value.index) return "Hidden from search";
+  if (answer.title === undefined) {
+    return answer.description === undefined
+      ? "No title or description yet"
+      : "No title yet";
+  }
+  return answer.description === undefined
+    ? "No description yet"
+    : "Title and description set";
+}
+
+/**
+ * The page's search result in one line in the right panel: the SEO tab's own
+ * answer for the page as typed (its levels read from the plugin's route, the
+ * typed values on top), and "Open SEO", which shows the page's fields at that
+ * tab. Where the builder has no such view of the fields, the line stands
+ * alone.
  */
 function PanelSearchResult({
   context,
@@ -153,23 +173,30 @@ function PanelSearchResult({
     () => panelAnswers(levels, values, undefined)?.answer,
     [levels, values]
   );
+  const details = useDocumentDetails();
   return (
-    <section aria-label="Search result" className="nx-inspector__field">
-      <p className="nx-inspector__field-name" aria-hidden="true">
-        Search result
-      </p>
-      <div className="min-w-0 rounded-md border border-border px-2.5 py-2">
-        {answer === undefined || levels === undefined ? (
-          <p className="m-0 text-xs text-muted-foreground">
-            {status === "failed"
-              ? "This page's search result could not be read just now."
-              : "Reading this page's search result…"}
-          </p>
-        ) : (
-          <SearchResult answer={answer} site={levels.site} />
-        )}
-      </div>
-      <p className="nx-inspector__note">From the SEO plugin, as on its tab.</p>
-    </section>
+    <p className="m-0 text-sm text-muted-foreground">
+      <span data-testid="seo-search-line">
+        {answer === undefined
+          ? status === "failed"
+            ? "This page's search result could not be read just now."
+            : "Reading this page's search result…"
+          : searchLine(answer)}
+      </span>
+      {details === null ? null : (
+        <>
+          {" · "}
+          <button
+            type="button"
+            // In the text colour, underlined, for the reason the settings
+            // link above is.
+            className="font-medium text-foreground underline underline-offset-4"
+            onClick={() => details.show(true, { tab: SEO_TAB_ID })}
+          >
+            Open SEO
+          </button>
+        </>
+      )}
+    </p>
   );
 }

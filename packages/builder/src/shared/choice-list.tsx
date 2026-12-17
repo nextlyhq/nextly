@@ -401,7 +401,10 @@ export function ChoiceList<C extends ListedChoice>({
           // does is its description, drawn outside the list.
           aria-describedby={foldHintId(row)}
           className="nx-font-pick__option nx-choice-fold"
-          title={`Show ${row.group.heading}`}
+          // A group with no heading is named by its row's own words.
+          title={
+            row.group.heading === "" ? fold?.label : `Show ${row.group.heading}`
+          }
           onMouseMove={() => moveTo(shown.indexOf(row))}
           onClick={() => press(row)}
         >

@@ -95,7 +95,9 @@ function appliesTo(
 }
 
 /** A style edited on its own, holding these values. */
-const style = (values: Record<string, unknown> = {}): StyleInspectionOptions => ({
+const style = (
+  values: Record<string, unknown> = {}
+): StyleInspectionOptions => ({
   styles: { base: { [BASE_BREAKPOINT]: values } } as NodeStyles,
 });
 
@@ -117,7 +119,11 @@ describe("a block style, judged by its block type", () => {
   });
 
   it("still shows a picture's fit the style holds, where it has no effect", () => {
-    const row = inspectStyle(standIn("acme/box"), "s", style({ objectFit: "cover" }))
+    const row = inspectStyle(
+      standIn("acme/box"),
+      "s",
+      style({ objectFit: "cover" })
+    )
       ?.sections.flatMap(section => section.properties)
       .find(each => each.property === "objectFit");
     expect(row?.applies).toBe(false);
@@ -126,13 +132,19 @@ describe("a block style, judged by its block type", () => {
   });
 
   it("judges a type whose blocks can't rearrange themselves by its base styles' arrangement", () => {
-    // A gap the style holds: shown either way, and said to have an effect
-    // only where the type lays its children out in a row.
-    expect(appliesTo("acme/flow", "gap", style({ gap: "8px" }))).toBe(false);
-    expect(appliesTo("acme/row", "gap", style({ gap: "8px" }))).toBe(true);
+    // A spread the style holds: shown either way, and said to have an effect
+    // only where the type lays its children out in a row. (A gap applies in
+    // block flow too, where it is the space above each block after the first.)
+    const spread = { justifyContent: "space-between" };
+    expect(appliesTo("acme/flow", "justifyContent", style(spread))).toBe(false);
+    expect(appliesTo("acme/row", "justifyContent", style(spread))).toBe(true);
     // The style's own display over the type's.
     expect(
-      appliesTo("acme/flow", "gap", style({ gap: "8px", display: "flex" }))
+      appliesTo(
+        "acme/flow",
+        "justifyContent",
+        style({ ...spread, display: "flex" })
+      )
     ).toBe(true);
   });
 

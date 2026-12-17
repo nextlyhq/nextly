@@ -66,7 +66,9 @@
   color: var(--nx-builder-text-muted);
 }
 
-.nx-pb-top-bar__kind {
+/* A small, quiet word beside the title: the set's kind, and "View only". */
+.nx-pb-top-bar__kind,
+.nx-pb-view-only {
   flex-shrink: 0;
   font-size: var(--text-xs);
   line-height: var(--text-xs--line-height);
@@ -80,6 +82,28 @@
 .nx-pb-top-bar__status {
   display: flex;
   flex-shrink: 0;
+}
+
+/*
+ * "View only", on a page the person may only look at: a quiet outlined chip
+ * in the bar's own ink, so it reads as the page's state and not as a control
+ * or a warning.
+ */
+.nx-pb-view-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.5rem;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--nx-builder-border, var(--nx-border));
+  border-radius: 9999px;
+  font-weight: 500;
+  cursor: default;
+}
+
+.nx-pb-view-only__icon {
+  width: 0.875rem;
+  height: 0.875rem;
 }
 
 /* A square button holding only its icon. */

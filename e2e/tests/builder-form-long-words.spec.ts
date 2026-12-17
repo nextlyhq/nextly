@@ -14,6 +14,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { openPanelSection } from "./support/builder-chrome";
 import { canvasBlock } from "./support/canvas-frame";
 import { test } from "./support/test";
 
@@ -128,6 +129,7 @@ test.describe("one long unbroken word in a Form", () => {
     await canvasBlock(page, "form").click();
     await page.getByRole("tab", { name: "Content" }).click();
     const content = page.getByRole("tabpanel", { name: "Content" });
+    await openPanelSection(page, "Content", "Fields");
     const list = content.getByRole("list", { name: "Fields" });
     await expect(list).toBeVisible();
 

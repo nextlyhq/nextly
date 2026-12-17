@@ -8,7 +8,9 @@
  *
  * - a size field shows a ◇ with how many saved values fit it ("◇ 4", named
  *   "Saved spacing: 4"), and only where some do; it opens the list below the
- *   field, ending with "Manage in Design › Spacing" ({@link VariableChoice});
+ *   field, a gap's ending with the way to the spacing values for other uses
+ *   ("Show all spacing values…"), then "Manage in Design › Spacing"
+ *   ({@link VariableChoice});
  * - a list of options that takes variables too (a font weight) lists them
  *   first in its own menu ({@link VariableSelectItems});
  * - a field holding a variable shows it as a green chip
@@ -51,9 +53,13 @@ import { ChevronDown, Unlink2 } from "lucide-react";
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { EDITOR_WORDS, SAVED_VALUES_WORDS } from "../../glossary/editor-words";
+import {
+  EDITOR_WORDS,
+  SAVED_VALUES_WORDS,
+  PURPOSE_WORDS,
+} from "../../glossary/editor-words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
-import { ChoiceList } from "../../shared/choice-list";
+import { ChoiceList, type ChoiceGroup } from "../../shared/choice-list";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import {
   isContentWidth,
@@ -64,7 +70,7 @@ import {
 } from "../../styles/style-colour";
 import { measurementOfText } from "../../styles/style-numeric";
 import {
-  suitsField,
+  valuesForField,
   variableSample,
   variableValueText,
   variableValueTitle,
@@ -363,11 +369,13 @@ export function VariableChoice({
   // while no pick is waiting for the list to close.
   const pickedFrom = React.useRef<readonly Element[] | null>(null);
   if (offered.length === 0) return null;
+  const { fitting, rest } = valuesForField(offered, leaf.cssProperty, current);
+  // Where none is made for the field, every one is listed at once: a list
+  // with nothing in it but the way to the rest would be no help.
+  const first = fitting.length === 0 ? offered : fitting;
+  const more = fitting.length === 0 ? [] : rest;
   // The saved values that fit the field, as a ◇ and their count beside it.
-  const savedName = SAVED_VALUES_WORDS.name(
-    savedKindOf(offered),
-    offered.length
-  );
+  const savedName = SAVED_VALUES_WORDS.name(savedKindOf(offered), first.length);
   const manageTab = designTabOf(offered);
   const button =
     named === undefined ? (
@@ -383,7 +391,7 @@ export function VariableChoice({
         {/* The count alone is its text, which its name holds ("Saved
             spacing: 4"); the ◇ before it is drawn by its style, a mark
             that is not read. */}
-        {String(offered.length)}
+        {String(first.length)}
       </button>
     ) : (
       <button
@@ -427,9 +435,9 @@ export function VariableChoice({
           }}
         >
           <VariableList
-            offered={offered}
+            listed={first}
+            more={more}
             current={current}
-            cssProperty={leaf.cssProperty}
             onPick={identity => {
               pickedFrom.current = ancestorsOf(trigger.current);
               onPick(identity);
@@ -546,63 +554,74 @@ export function VariableSelectItems({
   );
 }
 
-/** The groups a list split by what suits the field is drawn under. */
-const SUGGESTED_GROUP = "suggested";
-const MORE_GROUP = "more";
+/** The two parts of a list that leaves some values out until asked. */
+const LISTED_PART = "listed";
+const MORE_PART = "more";
+
+/**
+ * Those parts as the list draws them: no headings, and what is left out
+ * folded into one last row, "Show all spacing values…", which the arrow keys
+ * reach, which adds them in place, and which a search looks past.
+ */
+const PARTS: readonly ChoiceGroup[] = [
+  { group: LISTED_PART, heading: "" },
+  {
+    group: MORE_PART,
+    heading: "",
+    fold: {
+      heading: "",
+      label: PURPOSE_WORDS.showAll,
+      hint: PURPOSE_WORDS.showAllHint,
+    },
+  },
+];
 
 /** One variable as the list holds it. */
 interface VariableEntry {
   readonly key: string;
   readonly label: string;
-  /** A Design group, or the suggested/more split of one family. */
-  readonly group: VariableGroup | typeof SUGGESTED_GROUP | typeof MORE_GROUP;
+  /** A Design group, or the part of a list that leaves some out. */
+  readonly group: VariableGroup | typeof LISTED_PART | typeof MORE_PART;
   readonly variable: SiteVariable;
 }
 
 /**
  * The variables by name, each with its value and a sample of it, grouped as
- * the Design panel groups them when more than one group is present.
+ * the Design panel groups them when more than one group is present. Those
+ * for another use are added by the list's last row, and only where some are.
  */
 function VariableList({
-  offered,
+  listed,
+  more,
   current,
-  cssProperty,
   onPick,
 }: {
-  offered: readonly SiteVariable[];
+  listed: readonly SiteVariable[];
+  /** Spacing values for another use, left out until asked for. */
+  more: readonly SiteVariable[];
   current: string | undefined;
-  /** The property the field writes, whose own values are listed first. */
-  cssProperty?: string;
   onPick: (identity: string) => void;
 }): React.JSX.Element {
-  // The values made for this field (a gap's on a gap) first, under
-  // "Suggested", and the rest of their family under "More", where some are
-  // and some are not.
-  const suits = (variable: SiteVariable): boolean =>
-    cssProperty !== undefined && suitsField(variable, cssProperty);
-  const suited = offered.filter(suits).length;
-  const split = suited > 0 && suited < offered.length;
-  const entries: VariableEntry[] = offered.map(variable => ({
+  const offered = [...listed, ...more];
+  const split = more.length > 0;
+  const entries: VariableEntry[] = offered.map((variable, index) => ({
     // The identity, which a rename leaves alone, so a renamed row keeps its
     // place and its key never collides with a new variable's.
     key: variable.identity,
     // Qualified only where two listed variables share a name.
     label: variableLabel(variable, offered),
-    group: split
-      ? suits(variable)
-        ? SUGGESTED_GROUP
-        : MORE_GROUP
-      : variableGroupOf(variable),
+    group: !split
+      ? variableGroupOf(variable)
+      : index < listed.length
+        ? LISTED_PART
+        : MORE_PART,
     variable,
   }));
   const present = new Set(entries.map(entry => entry.group));
   // Headings only where they tell groups apart: one group under its own
   // heading is a heading saying nothing.
   const groups = split
-    ? [
-        { group: SUGGESTED_GROUP, heading: SAVED_VALUES_WORDS.suggested },
-        { group: MORE_GROUP, heading: SAVED_VALUES_WORDS.more },
-      ]
+    ? PARTS
     : present.size > 1
       ? variableGroupHeadings().filter(({ group }) => present.has(group))
       : undefined;

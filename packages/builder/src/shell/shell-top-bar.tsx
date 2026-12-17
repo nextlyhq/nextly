@@ -59,7 +59,7 @@ export function ShellTopBar(props: TopBarProps): React.JSX.Element {
   const headerRef = useLatestCallback(props.headerRef);
   const onExit = useLatestOptionalCallback(props.onExit);
   const onLeft = useLatestOptionalCallback(props.onLeft);
-  const onInspector = useLatestCallback(props.onInspector);
+  const onInspector = useLatestOptionalCallback(props.onInspector);
   return (
     <KeptTopBar
       {...props}
@@ -84,7 +84,8 @@ type TopBarProps = Pick<
   inspectorShown: boolean;
   /** Absent when the host offers no left panel, so there is nothing to show. */
   onLeft: (() => void) | undefined;
-  onInspector: () => void;
+  /** Absent when the shell draws no right panel (a read-only document). */
+  onInspector: (() => void) | undefined;
 };
 
 /**
@@ -347,7 +348,7 @@ function SidePanelToggles({
   leftShown: boolean;
   inspectorShown: boolean;
   onLeft: (() => void) | undefined;
-  onInspector: () => void;
+  onInspector: (() => void) | undefined;
 }): React.JSX.Element {
   // Stepped aside with the canvas while the host's second view shows:
   // invisible and inert, keeping their width, so nothing else in the bar
@@ -372,14 +373,16 @@ function SidePanelToggles({
           OpenIcon={PanelLeftOpen}
         />
       )}
-      <PanelToggleButton
-        label={PANEL_TOGGLE_WORDS.rightPanel}
-        side="right"
-        shown={inspectorShown}
-        onClick={onInspector}
-        CloseIcon={PanelRightClose}
-        OpenIcon={PanelRightOpen}
-      />
+      {onInspector === undefined ? null : (
+        <PanelToggleButton
+          label={PANEL_TOGGLE_WORDS.rightPanel}
+          side="right"
+          shown={inspectorShown}
+          onClick={onInspector}
+          CloseIcon={PanelRightClose}
+          OpenIcon={PanelRightOpen}
+        />
+      )}
     </div>
   );
 }

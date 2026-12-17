@@ -27,7 +27,10 @@ import {
 import { block, canvasRoot, openEditorWith } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
-import { signInAsLimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { THEME_STORAGE_KEY } from "./support/theme.mjs";
 import { test } from "./support/test";
@@ -492,6 +495,7 @@ test.describe("the style guide", () => {
     const reader = await signInAsLimitedUser(browser, page.request, baseURL, [
       "read-pages",
       "update-pages",
+      ...PAGE_EDITOR_PERMISSIONS,
       "read-components",
       "read-site-style",
     ]);
