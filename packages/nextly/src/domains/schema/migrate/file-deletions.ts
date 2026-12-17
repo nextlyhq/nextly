@@ -65,7 +65,6 @@ import {
   readForeignKeyTargets,
   readReferencingKeys,
   readUserFunctions,
-  requirePgRelation,
   type HiddenCode,
   type RelationRef,
 } from "../pipeline/live-table-facts";
@@ -78,6 +77,7 @@ import {
 } from "../pipeline/sql-templates/mysql-live-restate";
 
 import type { Deletion } from "./data-loss-consent";
+import { reachedName, relationKey, walkStart } from "./key-walk-names";
 import { columnChangeDeletion, outranks } from "./made-not-null";
 import type { QuotedToken } from "./split-sql";
 import { cursorOf, StatementCursor } from "./statement-cursor";
@@ -3272,32 +3272,6 @@ async function settle<T>(read: () => Promise<T>): Promise<T | undefined> {
 interface Reached {
   rows: string[];
   nulled: NulledColumn[];
-}
-
-/** A relation's identity, for telling two same-named tables apart. */
-function relationKey(ref: RelationRef): string {
-  return (
-    "regclass" in ref ? ref.regclass : `${ref.schema ?? ""}.${ref.table}`
-  ).toLowerCase();
-}
-
-/**
- * Where a walk of the keys reaching `root` starts. On PostgreSQL the root as its keys name the
- * tables they are on (its regclass text), so a key back into the root is known as the root's, and
- * the root is not counted among the tables reached. Regclass text on MySQL is refused by the read.
- */
-async function walkStart(
-  db: unknown,
-  dialect: "postgresql" | "mysql",
-  root: PgRelationName
-): Promise<RelationRef> {
-  if (dialect === "postgresql") return requirePgRelation(db, root);
-  return typeof root === "string" ? { table: root } : root;
-}
-
-/** The name `ref` goes by among the tables a walk reaches, lower-cased as they are. */
-function reachedName(ref: RelationRef): string {
-  return ("regclass" in ref ? ref.regclass : ref.table).toLowerCase();
 }
 
 /**

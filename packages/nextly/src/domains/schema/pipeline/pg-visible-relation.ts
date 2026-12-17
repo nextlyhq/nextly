@@ -51,7 +51,10 @@
  *
  * @module domains/schema/pipeline/pg-visible-relation
  */
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { sql, type SQL } from "drizzle-orm";
+
+import { NextlyError } from "../../../errors/nextly-error";
 
 /**
  * A table's own name as the catalog stores it: unquoted, unqualified, exact in
@@ -88,6 +91,31 @@ export function pgRelationOf(name: PgRelationName): SQL {
  */
 export function pgRelationOfStored(name: SQL): SQL {
   return sql`to_regclass(quote_ident(${name}))`;
+}
+
+/**
+ * Refuses regclass text on MySQL or SQLite: it names a PostgreSQL relation only, so it is never
+ * read there as a table name it is not.
+ */
+export function refuseRegclassOn(
+  dialect: SupportedDialect,
+  name: PgRegclassText
+): never {
+  throw NextlyError.internal({
+    logContext: {
+      reason: "regclass text names a PostgreSQL relation only",
+      dialect,
+      relation: name.regclass,
+    },
+  });
+}
+
+/** `name` as the stored name the MySQL and SQLite reads take (`refuseRegclassOn`). */
+export function storedNameOn(
+  dialect: SupportedDialect,
+  name: PgRelationName
+): StoredTableName {
+  return typeof name === "string" ? name : refuseRegclassOn(dialect, name);
 }
 
 /**

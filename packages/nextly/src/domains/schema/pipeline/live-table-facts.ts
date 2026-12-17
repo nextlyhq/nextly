@@ -32,6 +32,8 @@ import {
 import { queryLiveColumnTypes } from "./live-column-types";
 import {
   pgRelationOf,
+  refuseRegclassOn,
+  storedNameOn,
   type PgRegclassText,
   type PgRelationName,
   type StoredTableName,
@@ -468,31 +470,6 @@ export async function requirePgRelation(
     });
   }
   return { regclass };
-}
-
-/**
- * Refuses regclass text on MySQL or SQLite: it names a PostgreSQL relation only, so it is never
- * read there as a table name it is not.
- */
-function refuseRegclassOn(
-  dialect: SupportedDialect,
-  name: PgRegclassText
-): never {
-  throw NextlyError.internal({
-    logContext: {
-      reason: "regclass text names a PostgreSQL relation only",
-      dialect,
-      relation: name.regclass,
-    },
-  });
-}
-
-/** `name` as the stored name the MySQL and SQLite reads take (`refuseRegclassOn`). */
-function storedNameOn(
-  dialect: SupportedDialect,
-  name: PgRelationName
-): StoredTableName {
-  return typeof name === "string" ? name : refuseRegclassOn(dialect, name);
 }
 
 /** `ref` as a PostgreSQL read names it: no database is named on PostgreSQL. */
