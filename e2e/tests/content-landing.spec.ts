@@ -120,20 +120,39 @@ test("Content opens the list last opened from its panel, and so do its three old
 
 /**
  * Answer the Content menu's read with no collection, no Single and no heading,
- * the rest of the real answer kept.
+ * and the admin's metadata with no plugin (whose menu items the panel places
+ * under those headings too), the rest of each real answer kept.
  */
 async function nothingInTheMenu(page: Page): Promise<void> {
-  await page.route("**/admin/api/admin-meta/content-menu*", async route => {
-    const response = await route.fetch();
-    const body = (await response.json()) as Record<string, unknown>;
-    const menu = (
-      body.data !== null && typeof body.data === "object" ? body.data : body
-    ) as Record<string, unknown>;
+  await emptyTheAnswer(page, "/admin/api/admin-meta/content-menu", menu => {
     menu.collections = [];
     menu.singles = [];
     menu.groups = [];
-    await route.fulfill({ response, json: body });
   });
+  await emptyTheAnswer(page, "/admin/api/admin-meta", meta => {
+    meta.plugins = [];
+  });
+}
+
+/** Answer reads of `path` with the real answer, changed by `change`. */
+async function emptyTheAnswer(
+  page: Page,
+  path: string,
+  change: (answer: Record<string, unknown>) => void
+): Promise<void> {
+  await page.route(
+    url => url.pathname === path,
+    async route => {
+      const response = await route.fetch();
+      const body = (await response.json()) as Record<string, unknown>;
+      change(
+        (body.data !== null && typeof body.data === "object"
+          ? body.data
+          : body) as Record<string, unknown>
+      );
+      await route.fulfill({ response, json: body });
+    }
+  );
 }
 
 test("a reader with nothing to open is told so at all three addresses, with no empty column", async ({
