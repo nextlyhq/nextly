@@ -82,7 +82,9 @@ const as = (id: string) =>
 async function heldDraft(t: TestNextly, collection: string): Promise<string> {
   const created = await t.nextly.create({
     collection,
-    data: { body: "live", team: "public", status: "published" },
+    // A title too: publishing is refused by the title's required rule since
+    // an untitled draft stays untitled (#6010).
+    data: { title: "live", body: "live", team: "public", status: "published" },
   });
   const id = String((created.item as { id: string | number }).id);
   await as(EDITOR).update({
