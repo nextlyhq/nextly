@@ -45,7 +45,10 @@ import {
   companionHistoryKey,
   readCompanionHistory,
 } from "../../i18n/migration/companion-history";
-import { uniqueTranslatedColumns } from "../../i18n/migration/companion-unique-indexes";
+import {
+  type UniqueFieldLike,
+  uniqueTranslatedColumns,
+} from "../../i18n/migration/companion-unique-indexes";
 import {
   companionSpecShell,
   deriveCompanionSpec,
@@ -2915,8 +2918,13 @@ function planTranslatedTypeChanges(
     const builtBy = columnOriginOf(c, kind);
     const fields = fieldsTranslatedThrough({
       previousTable: previousSnapshot.tables.find(t => t.name === c.tableName),
-      recorded: previousEntities[SETTINGS_KEY[kind]][c.slug]?.settings.fields,
-      next: c.fields,
+      // Both sides read the fields a row holds: a translated field inside a group with no name
+      // is retyped like a top-level one, its translations column widened by the file.
+      recorded: fieldsStoredOnRow(
+        (previousEntities[SETTINGS_KEY[kind]][c.slug]?.settings.fields ??
+          []) as unknown as UniqueFieldLike[]
+      ),
+      next: fieldsStoredOnRow(c.fields),
       translatedAfter: to => isFieldLocalized(to, true),
       dialect,
       builtBy,
