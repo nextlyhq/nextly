@@ -57,6 +57,7 @@ import {
 import { DynamicCollectionRegistryService } from "../../dynamic-collections/services/dynamic-collection-registry-service";
 import {
   createReviewState,
+  readReviewState,
   type ReviewStatesDb,
 } from "../../workflows/review-state-repository";
 import { captureDeletedWith } from "../capture-deleted-with";
@@ -81,6 +82,7 @@ const HOME_LINK = "trashgrp_home_link";
 const DESKS = "trashgrp_desks";
 const DRAFTS = "trashgrp_drafts";
 const BLOCKERS = "trashgrp_blockers";
+const DRAFTS_RENAMED = "trashgrp_notes_in_draft";
 
 const SILENT = {
   debug: () => {},
@@ -293,7 +295,7 @@ async function hostWithGuide(
  */
 async function deskWithDraftInReview(
   t: TestNextly
-): Promise<{ desk: string; states: () => Promise<number> }> {
+): Promise<{ desk: string; draft: string; states: () => Promise<number> }> {
   await builderCollection(DESKS, [{ name: "name", type: "text" }]);
   await builderCollection(
     DRAFTS,
@@ -321,7 +323,7 @@ async function deskWithDraftInReview(
       "review"
     );
   }
-  return { desk, states };
+  return { desk, draft, states };
 }
 
 async function ownerWithFavouritePet(
@@ -885,6 +887,27 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(refusalOf(refused)).toMatchObject({ status: 409 });
       expect(refusalOf(described)).toEqual(refusalOf(refused));
+    });
+
+    it("finds the review state of an entry it took under its collection's slug, renamed since the delete", async () => {
+      const t = await boot(dialect);
+      const { desk, draft } = await deskWithDraftInReview(t);
+      await t.nextly.delete({ collection: DESKS, id: desk });
+      await new DynamicCollectionRegistryService(
+        t.adapter,
+        SILENT
+      ).updateCollectionMetadata(DRAFTS, { slug: DRAFTS_RENAMED });
+
+      await t.nextly.trash.restore({ id: desk });
+      // Found by the key its readers make from the slug it has now.
+      expect(
+        await readReviewState(t.adapter as unknown as ReviewStatesDb, {
+          scopeKind: "collection",
+          scopeSlug: DRAFTS_RENAMED,
+          entryId: draft,
+          part: null,
+        })
+      ).not.toBeNull();
     });
 
     it("restores an entry of a collection renamed since the delete", async () => {

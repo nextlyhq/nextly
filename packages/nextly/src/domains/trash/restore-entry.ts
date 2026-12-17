@@ -33,8 +33,10 @@ import {
 } from "../../schemas/trash";
 import { VERSION_VIEWS_TABLE } from "../../schemas/version-views";
 import { VERSIONS_TABLE } from "../../schemas/versions/types";
+import { toCamelCase, toSnakeCase } from "../../shared/lib/case-conversion";
 import { reopenEndedLife } from "../content-events/reopen-life";
 import { recordWriteEvent } from "../content-events/write-event";
+import { SLUG_COLUMNS } from "../entity-rename/slug-columns";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 import { isTextKind } from "../i18n/migration/companion-unique-indexes";
 import { fieldToLocalizedColumnSpec } from "../i18n/migration/field-to-column-spec";
@@ -532,7 +534,7 @@ function rowToPutBack(
   } else if (table === companion) {
     asDraft(row, "_status", collection.lifecycle);
   } else if (table.startsWith("nextly_")) {
-    underSlug(row, collection.slug);
+    underSlug(table, row, collection.slug);
   }
   return row;
 }
@@ -765,12 +767,44 @@ function asDraft(
 
 /**
  * A record kept about the entry names its collection by the slug it has now,
- * which a rename since moved the trash record to.
+ * which a rename since moved the trash record to. A key made from the slug (a
+ * digest of the row's identity, such as a review state's `part_key`) is made
+ * again under it, by the function a rename itself uses (`SLUG_COLUMNS`), so
+ * the row is found by the key its readers look it up by.
  */
-function underSlug(row: Record<string, unknown>, slug: string): void {
-  for (const column of ["scopeSlug", "targetSlug", "subjectSlug"]) {
+function underSlug(
+  table: string,
+  row: Record<string, unknown>,
+  slug: string
+): void {
+  const columns = ["scopeSlug", "targetSlug", "subjectSlug"];
+  const from = columns.map(column => row[column]).find(isText);
+  for (const column of columns) {
     if (column in row) row[column] = slug;
   }
+  if (from === undefined || from === slug) return;
+  const derived = SLUG_COLUMNS.find(
+    each => each.table === table && "derived" in each
+  );
+  if (derived === undefined || !("derived" in derived) || !derived.derived) {
+    return;
+  }
+  // The kept row's keys are its fields' names; the rename reads columns.
+  const view: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    view[key] = value;
+    view[toSnakeCase(key)] = value;
+  }
+  for (const [column, value] of Object.entries(
+    derived.derived.derive(view, slug, from)
+  )) {
+    row[toCamelCase(column) in row ? toCamelCase(column) : column] = value;
+  }
+}
+
+/** A value that is non-empty text. */
+function isText(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
 }
 
 /**
