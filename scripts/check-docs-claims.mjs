@@ -31,6 +31,7 @@ import { basename, extname, join, relative, sep } from "node:path";
 import { compile } from "@mdx-js/mdx";
 
 import { splitFrontmatter } from "./check-docs-compile.mjs";
+import { reachableDocsPages } from "./docs-menu.mjs";
 import {
   RETIRED_CATEGORY,
   RETIRED_CATEGORY_TAG,
@@ -949,33 +950,24 @@ export function digestLine(line) {
 }
 
 /**
- * Every docs page is reachable from the docs menu, judged by the menu nextly-site builds.
- *
- * The site builds its menu with fumadocs' `loader` from these same `meta.json` files and walks
- * the result with `flattenTree`; its `/llms-full.txt` build refuses any page that walk does not
- * reach, so an unreachable page fails every site build. This builds the same tree, with the same
- * fumadocs version the site pins, from the tracked files, and reports each page the walk misses.
- *
- * Reading the menu with fumadocs itself, rather than with rules written here, is the point: a
- * page is reachable only through every folder above it (the root `meta.json` must list the
- * folder, or include it with `...`), and a reading that looks only at a page's own folder passed
- * a page whose folder the root menu never named.
+ * Every docs page is reachable from the docs menu, read from the root `meta.json` down the way
+ * nextly-site's fumadocs builds it (`scripts/docs-menu.mjs`). The site's `/llms-full.txt` build
+ * refuses any page that menu does not reach, so an unreachable page fails every site build; a
+ * page listed in its own folder's `meta.json` is still unreachable when no folder above names
+ * that folder.
  */
-async function metaReachability(repoRoot, tracked, findings) {
-  const { loader } = await import("fumadocs-core/source");
-  const { flattenTree } = await import("fumadocs-core/page-tree");
-  const files = [];
+function metaReachability(repoRoot, tracked, findings) {
+  const pages = [];
+  const metas = new Map();
   for (const rel of tracked) {
     const [top, ...rest] = rel.split("/");
     if (top !== "docs" || rest.length === 0) continue;
-    // Paths relative to docs/, with forward slashes, as the site's content folder holds them.
-    const path = rest.join("/");
     if (basename(rel) === "meta.json") {
       // Navigation files are consulted only when git tracks them: an untracked meta.json in a
       // working tree would change the menu locally and be absent from the clone the site builds.
       try {
-        const data = JSON.parse(readFileSync(join(repoRoot, rel), "utf-8"));
-        files.push({ type: "meta", path, data });
+        const folder = rest.slice(0, -1).join("/");
+        metas.set(folder, JSON.parse(readFileSync(join(repoRoot, rel), "utf-8")));
       } catch (error) {
         // Unreadable navigation metadata is a deploy failure waiting to happen: the docs site
         // parses this file to build its sidebar. Skipping it would report success on a tree that
@@ -988,17 +980,15 @@ async function metaReachability(repoRoot, tracked, findings) {
         });
       }
     } else if (extname(rel) === ".mdx") {
-      // The menu is built from paths and meta.json alone, so the title is a placeholder.
-      files.push({ type: "page", path, data: { title: path } });
+      pages.push(rest.join("/").slice(0, -".mdx".length));
     }
   }
-  const source = loader({ baseUrl: "/docs", source: { files } });
-  const reached = new Set(flattenTree(source.getPageTree().children).map(item => item.url));
-  for (const page of source.getPages()) {
-    if (reached.has(page.url)) continue;
+  const reached = reachableDocsPages({ pages, metas });
+  for (const page of pages) {
+    if (reached.has(page)) continue;
     findings.push({
       check: "meta-reachable",
-      file: `docs/${page.path}`,
+      file: `docs/${page}.mdx`,
       line: null,
       message:
         "not reachable from the docs menu: list it, and every folder above it, in the meta.json " +
@@ -2446,7 +2436,7 @@ export async function runChecks({
   );
   await internalLinks(repoRoot, tracked, findings);
   pluginRouteMount(repoRoot, tracked, findings, exemption("plugin-route-mount"));
-  await metaReachability(repoRoot, tracked, findings);
+  metaReachability(repoRoot, tracked, findings);
   refusedClaims(repoRoot, tracked, packages, findings, exemption("refused-claim"));
 
   return { findings, unverifiable };
