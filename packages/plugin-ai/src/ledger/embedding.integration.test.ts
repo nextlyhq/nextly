@@ -10,7 +10,15 @@ import {
   getConfiguredTestDialects,
   type TestDialect,
 } from "@nextlyhq/plugin-sdk/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { AI_PLUGIN_NAME } from "../name";
 
@@ -116,6 +124,35 @@ describe.each(getConfiguredTestDialects())(
         expect(
           await monthSpends(t.ledger().db, month(), [{ kind: "site" }])
         ).toEqual([EMBED_TOKENS * 3_000]);
+      },
+      SLOW
+    );
+
+    it(
+      "asks the model the embedding was checked against, though the role is saved again before the call",
+      async () => {
+        const runtime = t.runtime();
+        const real = runtime.role.bind(runtime);
+        let asked = 0;
+        // From the second look on, the role names another model, as a save
+        // between the budget check and the call would leave it.
+        const role = vi
+          .spyOn(runtime, "role")
+          .mockImplementation(async name => {
+            asked += 1;
+            const resolved = await real(name);
+            return asked === 1 ? resolved : { ...resolved, model: "unchecked" };
+          });
+        const sentBefore = t.models.requests.length;
+        try {
+          expect((await t.embed(["a red bicycle"])).code).toBeNull();
+        } finally {
+          role.mockRestore();
+        }
+        expect(
+          t.models.requests.slice(sentBefore).map(each => each.body.model)
+        ).toEqual(["vectors"]);
+        expect((await t.rows()).map(row => row.model)).toEqual(["vectors"]);
       },
       SLOW
     );

@@ -115,6 +115,8 @@ export function pipelineRunner(
     stream: request => pending.stream(request),
     // Held to the budgets and recorded in the ledger as a run is.
     embed: request =>
-      meteredEmbed(runtime, request, next => embedAnswered(runtime, next)),
+      meteredEmbed(runtime, request, (next, role) =>
+        embedAnswered(runtime, next, role)
+      ),
   };
 }

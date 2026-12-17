@@ -18,6 +18,7 @@ import {
 
 import { AI_PERMISSION_REFS } from "./permissions";
 import { SDK_TELEMETRY_OFF } from "./providers/sdk-telemetry";
+import type { ResolvedRole } from "./roles/resolve";
 import type { AIRunner, AIRuntime, RoleTarget } from "./runtime";
 
 /** Retries a provider call gets after its first attempt fails. */
@@ -142,20 +143,25 @@ async function* streamedFrom(
  */
 export async function embedAnswered(
   runtime: AIRuntime,
-  request: AIProviderEmbedRequest
+  request: AIProviderEmbedRequest,
+  // The embedding role as the caller resolved and checked it, when it did.
+  role?: ResolvedRole
 ): Promise<{
   outcome: AIProviderEmbedOutcome;
   answeredBy: { readonly provider: string; readonly model: string };
 }> {
-  const { result, answeredBy } = await runtime.call("embedding", target =>
-    calling(target, () =>
-      embedMany({
-        model: target.source.embeddingModel(target.model),
-        values: [...request.texts],
-        maxRetries: MAX_RETRIES,
-        telemetry: SDK_TELEMETRY_OFF,
-      })
-    )
+  const { result, answeredBy } = await runtime.call(
+    "embedding",
+    target =>
+      calling(target, () =>
+        embedMany({
+          model: target.source.embeddingModel(target.model),
+          values: [...request.texts],
+          maxRetries: MAX_RETRIES,
+          telemetry: SDK_TELEMETRY_OFF,
+        })
+      ),
+    role
   );
   return {
     outcome: {

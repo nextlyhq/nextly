@@ -7,6 +7,7 @@ import type {
 import { checkSpend } from "../budgets/check";
 import { AI_PLUGIN_NAME } from "../name";
 import { recordSpend } from "../pipeline/steps/usage";
+import type { ResolvedRole } from "../roles/resolve";
 import type { AIRuntime } from "../runtime";
 
 import { monthOf } from "./month";
@@ -118,7 +119,11 @@ async function recordEmbedding(
 export async function meteredEmbed(
   runtime: AIRuntime,
   request: AIProviderEmbedRequest,
-  embed: (request: AIProviderEmbedRequest) => Promise<EmbeddingAnswered>
+  // Handed the role the embedding was checked against, to ask that model.
+  embed: (
+    request: AIProviderEmbedRequest,
+    role?: ResolvedRole
+  ) => Promise<EmbeddingAnswered>
 ): Promise<AIProviderEmbedOutcome> {
   const ledger = ledgerOf(runtime);
   if (ledger === undefined) return (await embed(request)).outcome;
@@ -136,7 +141,7 @@ export async function meteredEmbed(
   );
   let answered: EmbeddingAnswered;
   try {
-    answered = await embed(request);
+    answered = await embed(request, role);
   } catch (error) {
     await recordEmbedding(ledger, runtime, request, role, "failed", {
       model: role.model,
