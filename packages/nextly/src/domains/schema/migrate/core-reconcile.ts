@@ -48,6 +48,7 @@ import type {
   ContributedElements,
   NextlySchemaSnapshot,
   Operation,
+  TableSpec,
 } from "../pipeline/diff/types";
 import {
   freshPushSchema,
@@ -63,11 +64,11 @@ import { coreTableWithLiveContributions } from "../services/core-table-contribut
 
 import {
   bundleCarryingRetiredColumns,
+  carriedColumnBuilders,
   CORE_UPGRADE_STEPPING_STONE,
   coreDeletionOf,
   isCoreDrop,
   retiredCoreColumns,
-  type RetiredCoreColumn,
 } from "./core-retired-columns";
 import {
   consentToCover,
@@ -711,15 +712,25 @@ async function diffCore(deps: ReconcileCoreDeps) {
   // no drop of it and pairs nothing against a column this table gains, which
   // is what made drizzle-kit crash or add nothing (#387). Nextly drops it
   // itself, under consent (`executeCoreDrops`).
+  // A plugin taken out of the config keeps what it added the same way: each core table it added to
+  // is built with those elements as the database holds them, indexes and checks included, so the
+  // push neither drops one nor leaves one out of a SQLite rebuild.
+  const keptLive = keptLiveElements(kept, introspected);
   const bundle = bundleCarryingRetiredColumns(
     pushBundleWithLiveContributions(
       getDialectTablesForPush(dialect, coreOptions),
       contributed,
       introspected,
       contributions,
-      dialect
+      dialect,
+      keptLive
     ),
-    [...retiredCoreColumns(ops, live), ...keptLiveColumns(kept, introspected)],
+    [
+      ...retiredCoreColumns(ops, live),
+      ...[...keptLive].flatMap(([table, spec]) =>
+        spec.columns.map(column => ({ table, column }))
+      ),
+    ],
     dialect
   );
   return { ops, bundle };
@@ -1105,22 +1116,55 @@ function bundleTableWithLiveContributions(
   table: unknown,
   contributed: ReturnType<typeof coreContributions>,
   liveByName: ReadonlyMap<string, NextlySchemaSnapshot["tables"][number]>,
-  source: EntityContributionSource,
-  dialect: Dialect
+  source: EntityContributionSource | undefined,
+  dialect: Dialect,
+  kept: ReadonlyMap<string, TableSpec>
 ): unknown {
   if (!isTable(table)) return table;
   const name = getTableName(table);
-  const entry = contributed.get(name);
+  const entry = source === undefined ? undefined : contributed.get(name);
+  const keptHere = kept.get(name);
   const liveTable = liveByName.get(name);
-  if (entry === undefined || liveTable === undefined) return table;
+  if (liveTable === undefined) return table;
+  if (entry === undefined && keptHere === undefined) return table;
+  const elements = withKeptElements(
+    entry === undefined ? undefined : liveContributedElements(entry, liveTable),
+    keptHere,
+    name
+  );
   return (
     coreTableWithLiveContributions(
       name,
-      liveContributedElements(entry, liveTable),
-      source.entityColumns.get(name) ?? [],
-      dialect
+      elements,
+      entry === undefined ? [] : (source?.entityColumns.get(name) ?? []),
+      dialect,
+      carriedColumnBuilders(keptHere?.columns ?? [], dialect)
     ) ?? table
   );
+}
+
+/** A table's live contributed elements and its kept ones, as one table to build. */
+function withKeptElements(
+  contributed: TableSpec | undefined,
+  kept: TableSpec | undefined,
+  name: string
+): TableSpec {
+  const empty: TableSpec = {
+    name,
+    columns: [],
+    indexes: [],
+    foreignKeys: [],
+    checks: [],
+  };
+  const a = contributed ?? empty;
+  const b = kept ?? empty;
+  return {
+    name,
+    columns: [...a.columns, ...b.columns],
+    indexes: [...(a.indexes ?? []), ...(b.indexes ?? [])],
+    foreignKeys: [],
+    checks: [...(a.checks ?? []), ...(b.checks ?? [])],
+  };
 }
 
 /**
@@ -1136,9 +1180,11 @@ function pushBundleWithLiveContributions(
   contributed: ReturnType<typeof coreContributions>,
   live: NextlySchemaSnapshot,
   source: EntityContributionSource | undefined,
-  dialect: Dialect
+  dialect: Dialect,
+  kept: ReadonlyMap<string, TableSpec>
 ): Record<string, unknown> {
-  if (contributed.size === 0 || source === undefined) return bundle;
+  const anyContributed = contributed.size > 0 && source !== undefined;
+  if (!anyContributed && kept.size === 0) return bundle;
   const liveByName = new Map(live.tables.map(table => [table.name, table]));
   const out: Record<string, unknown> = {};
   for (const [key, table] of Object.entries(bundle)) {
@@ -1147,7 +1193,8 @@ function pushBundleWithLiveContributions(
       contributed,
       liveByName,
       source,
-      dialect
+      dialect,
+      kept
     );
   }
   return out;
@@ -1199,17 +1246,19 @@ function withKeptNames(
   };
 }
 
-/** Each kept column the database has, as the live table has it, for the push to carry. */
-function keptLiveColumns(
+/**
+ * The kept elements the database has, by table, as the live table has them (`onlyElements`):
+ * columns, indexes and checks, for the push to carry.
+ */
+function keptLiveElements(
   kept: ReadonlyMap<string, ContributedElements>,
   introspected: NextlySchemaSnapshot
-): RetiredCoreColumn[] {
-  const out: RetiredCoreColumn[] = [];
+): Map<string, TableSpec> {
+  const out = new Map<string, TableSpec>();
   for (const table of introspected.tables) {
-    const names = kept.get(table.name)?.columns ?? [];
-    for (const column of table.columns) {
-      if (names.includes(column.name)) out.push({ table: table.name, column });
-    }
+    const names = kept.get(table.name);
+    if (names === undefined) continue;
+    out.set(table.name, onlyElements(table, { ...names, foreignKeys: [] }));
   }
   return out;
 }

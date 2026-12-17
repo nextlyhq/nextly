@@ -55,6 +55,7 @@ import { CollectionRegistryService } from "../../../domains/collections/services
 import { FieldGroupRegistryService } from "../../../domains/field-groups/services/field-group-registry-service";
 import { SchemaEventsRepository } from "../../../domains/schema/events/schema-events-repository";
 import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
+import { introspectLiveSnapshot } from "../../../domains/schema/pipeline/diff/introspect-live";
 import { assertBootPluginsInstalled } from "../../../domains/schema/ownership/plugin-install-gate";
 import { readPluginLifecycle } from "../../../domains/schema/ownership/plugin-lifecycle-state";
 import { SchemaOwnersRepository } from "../../../domains/schema/ownership/schema-owners-repository";
@@ -524,6 +525,57 @@ for (const dialect of getConfiguredTestDialects()) {
           `SELECT dpk_note FROM users WHERE id = 'dpk-user'`
         )
       ).toEqual([{ dpk_note: "Kept" }]);
+    }, 300_000);
+
+    // The same for an index the plugin put on its column. A core index missing from the table
+    // makes the upgrade change it, so the push reaches the table: an index the push's target
+    // leaves out is dropped with it, and on SQLite a rebuild copies only what the target holds.
+    it("nextly migrate's core upgrade keeps an index the plugin added to a core table, while it changes that table", async () => {
+      mkdirSync(join(dir, "migrations"));
+      loaded.config = onMigrations(withoutPlugin());
+      await migrateCreate("app");
+      await migrate();
+      await adapter.executeQuery(
+        `ALTER TABLE users ADD COLUMN dpk_note VARCHAR(255)`
+      );
+      await adapter.executeQuery(
+        `CREATE INDEX dpk_note_idx ON users (dpk_note)`
+      );
+      await adapter.executeQuery(
+        dialect === "mysql"
+          ? `DROP INDEX users_created_at_idx ON users`
+          : `DROP INDEX users_created_at_idx`
+      );
+      const owned = (elementKind: "column" | "index", elementName: string) => ({
+        tableName: "users",
+        elementKind,
+        elementName,
+        ownerKind: "plugin" as const,
+        ownerId: PLUGIN,
+        migratedBy: "app" as const,
+        ownerVersion: null,
+        schemaVersion: null,
+        state: "active" as const,
+      });
+      await new SchemaOwnersRepository(adapter.getDrizzle(), dialect).upsert([
+        owned("column", "dpk_note"),
+        owned("index", "dpk_note_idx"),
+      ]);
+
+      await command(() =>
+        runMigrate(
+          { cwd: dir, throwOnFailure: true, acceptDataLoss: true } as never,
+          context()
+        )
+      );
+
+      const [users] = (
+        await introspectLiveSnapshot(adapter.getDrizzle(), dialect, ["users"])
+      ).tables;
+      const indexes = (users?.indexes ?? []).map(index => index.name);
+      expect(indexes).toContain("users_created_at_idx");
+      expect(indexes).toContain("dpk_note_idx");
+      expect(users?.columns.map(column => column.name)).toContain("dpk_note");
     }, 300_000);
 
     it("a development start's push, the plugin gone: kept, and no state recorded", async () => {

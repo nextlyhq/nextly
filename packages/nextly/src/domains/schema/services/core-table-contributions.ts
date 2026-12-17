@@ -176,12 +176,18 @@ interface NamedColumn {
  * The contributed columns are built through `addContributedDrizzleColumns`,
  * the builder every other runtime table takes a contribution through, so the
  * type and default the kit compares are the ones the migration created.
+ *
+ * `carried` holds builders, keyed by column name, for live columns no
+ * definition declares any more, as a plugin taken out of the configuration
+ * leaves them: they are added as given, so an index or check of `live` on one
+ * of them has its column.
  */
 export function coreTableWithLiveContributions(
   name: string,
   live: TableSpec,
   contributed: readonly ExtensionColumn[],
-  dialect: SupportedDialect
+  dialect: SupportedDialect,
+  carried: Readonly<Record<string, unknown>> = {}
 ): unknown {
   const factories = extendableCoreTableFactories(dialect)[name];
   if (factories === undefined) return undefined;
@@ -193,6 +199,11 @@ export function coreTableWithLiveContributions(
     contributed.filter(column => liveColumns.has(column.name)),
     dialect
   );
+  for (const [column, builder] of Object.entries(carried)) {
+    if (!(column in columns)) {
+      columns[column] = builder;
+    }
+  }
 
   const extraConfig = (table: Record<string, unknown>): unknown[] => {
     const byName = (column: string): unknown =>
