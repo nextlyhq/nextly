@@ -185,14 +185,13 @@
     "count": 1,
     "digests": ["736602a7e7e37941"]
   },
-  "packages/nextly/src/di/register.ts": {
-    "count": 4,
-    "digests": [
-      "7e5c57aa1fbd7a0f",
-      "c37909a17b34d363",
-      "c4704b07cd3f3890",
-      "ee95597826b5b80e"
-    ]
+  "packages/nextly/src/di/boot/boot-schema.ts": {
+    "count": 1,
+    "digests": ["ee95597826b5b80e"]
+  },
+  "packages/nextly/src/di/boot/register-services-once.ts": {
+    "count": 3,
+    "digests": ["7e5c57aa1fbd7a0f", "c37909a17b34d363", "c4704b07cd3f3890"]
   },
   "packages/nextly/src/di/registrations/register-collections.ts": {
     "count": 2,

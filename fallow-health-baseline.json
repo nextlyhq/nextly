@@ -1980,24 +1980,57 @@
         "count": 1
       }
     },
-    "packages/nextly/src/di/register.ts": {
-      "complexity_critical": {
-        "count": 2
-      },
-      "complexity_high": {
-        "count": 2
-      },
+    "packages/nextly/src/di/boot/boot-schema.ts": {
+      "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/di/boot/builder-targets.ts": {
       "complexity_moderate": {
         "count": 1
       },
-      "crap_critical": {
-        "count": 2
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/di/boot/code-first-collections.ts": {
+      "complexity_critical": {
+        "count": 1
       },
-      "crap_high": {
-        "count": 2
+      "crap_critical": {
+        "count": 1
       },
       "crap_moderate": {
-        "count": 4
+        "count": 1
+      }
+    },
+    "packages/nextly/src/di/boot/code-first-components.ts": {
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/di/boot/code-first-table-work.ts": {
+      "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/di/boot/plugin-init.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/di/boot/register-services-once.ts": {
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
       }
     },
     "packages/nextly/src/direct-api/namespaces/email.ts": {
