@@ -940,6 +940,17 @@ describe.each(getConfiguredTestDialects())(
     const everyOf = (t: TestNextly) =>
       holding(t, ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[]));
 
+    it("clears a parent whose hidden child holds nothing to refuse", async () => {
+      const t = await boot();
+      const every = await everyOf(t);
+      const id = await made(t, {
+        framed: { inset: { caption: "c", body: page("c") } },
+      });
+      // The child's placement hides it, but nothing it held is withheld: no
+      // rule refused the drop, so nothing is told, and the clear saves.
+      expect(await save(t, every, id, { framed: null })).toBe("saved");
+    });
+
     it("names nothing of a child component the parent's placement hides", async () => {
       const t = await boot();
       const every = await everyOf(t);

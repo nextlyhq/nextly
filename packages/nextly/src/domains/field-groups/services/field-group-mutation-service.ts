@@ -4028,12 +4028,16 @@ export class FieldGroupMutationService extends BaseService {
       // The placements the instance hangs by, entry root first: each level of
       // the write it sits in, then each ancestor it was stored beneath, its
       // placement field last. One the writer may not read collapses what the
-      // instance held, as its own fields' rules collapse what they hold.
-      issues.push(
-        ...((await this.placementsReadable(host, ancestors))
-          ? told
-          : [UNREADABLE_FIELD_ISSUE])
-      );
+      // instance held, as its own fields' rules collapse what they hold —
+      // where it held anything a rule withheld: nothing withheld is nothing
+      // told, and an allowed removal passes without an issue of its own.
+      if (told.length > 0) {
+        issues.push(
+          ...((await this.placementsReadable(host, ancestors))
+            ? told
+            : [UNREADABLE_FIELD_ISSUE])
+        );
+      }
     }
     return issues;
   }
