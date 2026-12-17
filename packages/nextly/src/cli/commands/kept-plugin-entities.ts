@@ -46,6 +46,8 @@ export function reportKeptPluginEntities(
   declared: readonly { slug: string }[],
   report: {
     logger: Pick<CommandContext["logger"], "newline" | "info" | "item">;
+    /** The command the line says leaves them as they are; `--remove-orphaned` where absent. */
+    leftBy?: string;
   }
 ): void {
   const slugs = new Set(declared.map(entity => entity.slug));
@@ -65,7 +67,7 @@ export function reportKeptPluginEntities(
   );
   for (const { slug, plugin } of kept) logger.item(`${slug} (${plugin})`, 1);
   logger.info(
-    "--remove-orphaned leaves them as they are, and no other command removes them. To remove a plugin's data, add the plugin back to your config, then run:"
+    `${report.leftBy ?? "--remove-orphaned"} leaves them as they are, and no other command removes them. To remove a plugin's data, add the plugin back to your config, then run:`
   );
   for (const plugin of [...new Set(kept.map(entry => entry.plugin))].sort()) {
     logger.item(`"${removePluginDataCommand(plugin)}"`, 1);

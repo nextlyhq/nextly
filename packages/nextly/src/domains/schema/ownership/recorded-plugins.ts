@@ -98,6 +98,28 @@ export function pluginsRemovedFromCode(
   return [...recorded.keys()].filter(name => !configured.has(name)).sort();
 }
 
+/**
+ * Every plugin taken out of the configuration whose data the database keeps, by name: each
+ * recorded removed from code (`removed-from-code`), and each the database records as present
+ * (`recordedPlugins`) that `configured` no longer lists, which no `nextly migrate` has recorded
+ * yet, as on a site without migration files. An uninstalled plugin is not among them: its own
+ * uninstall decided what became of its data.
+ */
+export function departedPlugins(
+  sources: RecordedPluginSources,
+  configured: ReadonlySet<string>
+): Set<string> {
+  const out = new Set(
+    pluginsRemovedFromCode(recordedPlugins(sources), configured)
+  );
+  for (const [name, record] of sources.lifecycle) {
+    if (record.state === "removed-from-code" && !configured.has(name)) {
+      out.add(name);
+    }
+  }
+  return out;
+}
+
 /** The parts of an adapter the database reads below need. */
 export interface RecordedPluginsAdapter {
   getDrizzle<T = unknown>(): T;
@@ -172,6 +194,21 @@ export async function recordPluginsRemovedFromCode(args: {
     await recordPluginLifecycle(events, name, { state: "removed-from-code" });
   }
   return removed;
+}
+
+/**
+ * The departed plugins (`departedPlugins`), read from the database. `undefined` where the records
+ * cannot be read, so a caller keeps every plugin's data rather than take none for departed.
+ */
+export async function readDepartedPlugins(args: {
+  adapter: RecordedPluginsAdapter;
+  dialect: SupportedDialect;
+  configured: ReadonlySet<string>;
+}): Promise<Set<string> | undefined> {
+  const sources = await readRecordedPluginSources(args.adapter, args.dialect);
+  return sources === undefined
+    ? undefined
+    : departedPlugins(sources, args.configured);
 }
 
 /** An element an owner row records on another owner's table, for a plugin no longer listed. */

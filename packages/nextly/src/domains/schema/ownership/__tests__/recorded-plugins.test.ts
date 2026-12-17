@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import type { OwnerRecord } from "../owner-registry";
 import type { PluginLifecycleRecord } from "../plugin-lifecycle-state";
 import {
+  departedPlugins,
   pluginsRemovedFromCode,
   recordedPlugins,
   type RecordedPluginSources,
@@ -107,5 +108,28 @@ describe("pluginsRemovedFromCode", () => {
       "@a/gone",
       "@z/gone",
     ]);
+  });
+});
+
+describe("departedPlugins", () => {
+  it("names each plugin recorded removed from code, and each recorded one no longer listed, never an uninstalled one", () => {
+    const departed = departedPlugins(
+      sources({
+        states: {
+          "@a/recorded": { state: "removed-from-code" },
+          "@a/back": { state: "removed-from-code" },
+          "@a/uninstalled": { state: "uninstalled" },
+          "@a/orphaned": { state: "orphaned" },
+        },
+        owners: [owner("@a/uninstalled")],
+        registrySources: [
+          "plugin:@a/not-yet",
+          "plugin:@a/orphaned",
+          "plugin:@a/listed",
+        ],
+      }),
+      new Set(["@a/back", "@a/listed"])
+    );
+    expect([...departed].sort()).toEqual(["@a/not-yet", "@a/recorded"]);
   });
 });

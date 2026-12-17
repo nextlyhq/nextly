@@ -21,6 +21,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,6 +82,7 @@ import { runMigrate } from "../migrate";
 import { runMigrateCheck } from "../migrate-check";
 import { runMigrateCreate } from "../migrate-create";
 import { runPluginInstallAll } from "../plugin-lifecycle-runner";
+import { runPruneCommand } from "../prune";
 
 const PLUGIN = "@test/dpk";
 const PLUGIN_SOURCE = `plugin:${PLUGIN}`;
@@ -497,6 +499,37 @@ for (const dialect of getConfiguredTestDialects()) {
       );
     }, 300_000);
 
+    // A history written before snapshots recorded each entity's plugin: the database's registry
+    // rows are what name the plugin, for migrate:check as for migrate:create.
+    it("on a history whose snapshots predate the plugin record: migrate:check finds nothing unwritten, and migrate:create nothing to write", async () => {
+      await migratedWithPlugin();
+      const meta = join(dir, "migrations", "meta");
+      for (const name of readdirSync(meta).filter(f =>
+        f.endsWith(".snapshot.json")
+      )) {
+        const file = JSON.parse(readFileSync(join(meta, name), "utf8")) as {
+          entities?: Record<string, Record<string, { plugin?: unknown }>>;
+        };
+        for (const kind of Object.values(file.entities ?? {})) {
+          for (const entry of Object.values(kind)) delete entry.plugin;
+        }
+        writeFileSync(join(meta, name), JSON.stringify(file, null, 2));
+      }
+      expect(
+        readFileSync(join(meta, readdirSync(meta)[0] ?? ""), "utf8")
+      ).not.toContain(`"plugin"`);
+      const before = migrationSql();
+
+      loaded.config = onMigrations(withoutPlugin());
+      // Exits 0, or not at all, where the configuration and its migrations agree.
+      await command(() =>
+        runMigrateCheck({ cwd: dir, dialect } as never, context())
+      );
+      await migrateCreate("without_plugin");
+
+      expect(migrationSql()).toBe(before);
+    }, 300_000);
+
     it("a deploy, the build's nextly migrate then plugins install --all: kept, and recorded removed from code", async () => {
       await migratedWithPlugin();
       await installAll();
@@ -656,6 +689,50 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(said).toContain(`nextly plugins uninstall ${PLUGIN}`);
       expect(said).not.toContain("plugins remove");
       expect(said).not.toContain("migrate:create");
+    }, 300_000);
+
+    /** `nextly prune --accept-data-loss` of `config`, answering what it said. */
+    async function prune(config: unknown): Promise<string> {
+      loaded.config = config;
+      const said: string[] = [];
+      const say = (message: string) => {
+        said.push(message);
+      };
+      const base = context();
+      await command(() =>
+        runPruneCommand({ cwd: dir, acceptDataLoss: true } as never, {
+          ...base,
+          logger: { ...base.logger, info: say, warn: say, item: say },
+        })
+      );
+      return said.join("\n");
+    }
+
+    // `nextly prune` takes what the app removed from its code, never what a plugin taken out of
+    // the config left: it names the plugin's collection, kept, and the way to remove its data.
+    it("nextly prune with consent, once nextly migrate recorded the plugin removed from code: kept, naming its uninstall", async () => {
+      await migratedWithPlugin();
+      loaded.config = onMigrations(withoutPlugin());
+      await migrate();
+      expect(await state()).toBe("removed-from-code");
+
+      const said = await prune(onMigrations(withoutPlugin()));
+
+      await expectKept();
+      expect(said).toContain(`${EVENTS.slug} (${PLUGIN})`);
+      expect(said).toContain("add the plugin back to your config");
+      expect(said).toContain(`nextly plugins uninstall ${PLUGIN}`);
+    }, 300_000);
+
+    it("nextly prune with consent, on a site with no migration files: kept, naming its uninstall", async () => {
+      await dbSync(withPlugin());
+      await writeData();
+
+      const said = await prune(withoutPlugin());
+
+      await expectKept();
+      expect(said).toContain(`${EVENTS.slug} (${PLUGIN})`);
+      expect(said).toContain(`nextly plugins uninstall ${PLUGIN}`);
     }, 300_000);
 
     it("a configuration reload: kept", async () => {

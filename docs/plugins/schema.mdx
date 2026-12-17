@@ -340,22 +340,16 @@ When you remove a plugin from `defineConfig({ plugins })`, its contributed table
 Nextly does **not** auto-drop them (your data is never deleted behind your back). Its
 collections and Singles can still be read, but every write to them is refused until the
 plugin is added back, because the access rules, hooks and validation that guarded them
-left with the plugin. Use the
-`prune` CLI to review and remove them:
+left with the plugin. To remove them, add the plugin back to your config and uninstall it,
+as described below; `nextly prune` keeps them.
 
-```bash
-nextly prune                      # dry run — lists orphaned plugin:* tables/columns/permissions
-nextly prune --accept-data-loss   # actually drops them (and their data + seeded permissions)
-```
-
-`prune` only ever targets `plugin:<name>` provenance. Code-first (`code`) and
-Builder (`ui`) entities are **always retained** — they're yours, not the plugin's. This
-is why declaring everything through `contributes` (rather than creating tables yourself
-with raw SQL through `ctx.db.raw`) matters: it's what lets uninstall be clean and reversible.
+Code-first (`code`) and Builder (`ui`) entities are yours, not the plugin's. This is why
+declaring everything through `contributes` (rather than creating tables yourself with raw
+SQL through `ctx.db.raw`) matters: it's what lets uninstall be clean and reversible.
 
 A departed plugin's Singles and field groups stay too: `nextly db:sync`, with
-`--remove-orphaned` as well, keeps them and names each with its plugin. `prune` takes
-collections only. Such a Single is read as before and takes no writes until the plugin is back.
+`--remove-orphaned` as well, keeps them and names each with its plugin. Such a Single is
+read as before and takes no writes until the plugin is back.
 
 Taking a plugin out of your config never deletes its data, whichever road the change takes: a
 development start or configuration reload, `nextly db:sync` (`--remove-orphaned` included),
@@ -366,19 +360,25 @@ Singles and field groups keep their tables, rows and registry rows, and its sett
 keeps a column, index or check the plugin added to one of Nextly's own tables where the site's
 records name the plugin as its owner and no app migration wrote it.
 
+Each migration records which plugin contributes each entity. On a history written before that
+record, `migrate:create` and `migrate:check` read the plugin from the database `DATABASE_URL`
+reaches, read-only. With no database reachable, `migrate:check` reports the plugin's entities
+as removals waiting for a migration, so run it where the database can be read.
+
 What an app migration wrote for the plugin, on its own collections or on Nextly's tables (for
 example a column or index added through a schema hook), is not kept yet. `nextly migrate`
 refuses with changes no migration records rather than dropping it, and only
 `migrate:create --accept-data-loss`, which names the loss, writes its removal.
 
 On a site that keeps migration files, `nextly migrate` records such a plugin as **removed from
-code, data kept**. Added back, it is treated as after `plugins uninstall --keep-data`: the start
-refuses it until `nextly plugins install <name>` reinstates it, which a deploy's build runs for
+code, data kept**. Added back, it is treated as after `plugins uninstall --keep-data`: it is
+refused at start until `nextly plugins install <name>` reinstates it, which a deploy's build runs for
 each configured plugin, and it then finds its data where it left it.
 
 Removing the data is a choice of its own: add the plugin back to your config, then run
 `nextly plugins uninstall <name>`, which drops its tables once you accept the data loss.
-`nextly db:sync` names that command for each plugin it finds. Tables a development push made,
+`nextly db:sync` and `nextly prune` name that command for each plugin they find, and neither
+drops a departed plugin's collections, `--accept-data-loss` given or not. Tables a development push made,
 with no applied plugin module to undo them, are refused
 ([`PLUGIN_UNINSTALL_IRREVERSIBLE`](/docs/cli/errors/plugin-uninstall-irreversible)).
 
