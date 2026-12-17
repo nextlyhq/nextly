@@ -1,6 +1,9 @@
 <p align="center">
   <a href="https://nextlyhq.com">
-    <img alt="Nextly: open-source Next.js CMS with a visual page builder" src="./.github/assets/banner.png" width="100%">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/nextly-github-banner-dark.webp">
+      <img alt="Nextly: an open-source Next.js CMS with a visual page builder that runs inside your Next.js app." src="./.github/assets/nextly-github-banner-light.webp" width="100%">
+    </picture>
   </a>
 </p>
 
