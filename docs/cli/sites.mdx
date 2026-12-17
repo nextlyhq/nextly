@@ -122,7 +122,7 @@ Request 0193b1f4-…, open until 2026-12-18T10:00:00.000Z.
 Nothing a terminal can send approves it: no answer, flag or command. The request waits one hour.
 
 - **In your own terminal**, the command line also draws the page's address as a QR code, to open it on your phone, and opens the page in your browser. Then it waits. Once the request is decided it ends as the request did: 0 when it ran, 1 when its run failed, and 2 when it never ran (refused, withdrawn, expired, or out of date because what it would change changed meanwhile). Press Ctrl-C to stop waiting: the request stays open, and the command ends with 5.
-- **Anywhere else** (output that isn't a terminal, `--json`, `--no-wait`, CI, or a coding agent's run) it prints the summary and the link and ends at once with 5, for you or the agent to follow. Under `--json` the document's `approval` carries the request's `id`, `link`, `expiresAt`, `state` and `summary`.
+- **Anywhere else** (output that isn't a terminal, `--json` or `NEXTLY_OUTPUT=json`, `--no-wait`, CI, an agent pass, or a coding agent's run, even in a terminal) it prints the summary and the link and ends at once with 5, for you or the agent to follow. An agent is never kept waiting on a person. Under `--json` the document's `approval` carries the request's `id`, `link`, `expiresAt`, `state` and `summary`.
 
 Only an address on the site's own origin is opened or drawn. A link to anywhere else is printed and nothing more.
 
