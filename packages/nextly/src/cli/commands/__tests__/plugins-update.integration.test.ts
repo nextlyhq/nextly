@@ -31,6 +31,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -879,6 +880,43 @@ describe.each(DIALECTS)("nextly plugins update (%s)", dialect => {
       }
     },
     NEXTLY_RUN_TIMEOUT * 5
+  );
+});
+
+describe("nextly plugins update run from another folder", () => {
+  it(
+    "leaves the database to the build when the environment files are another folder's",
+    async () => {
+      const at = await site("sqlite");
+      try {
+        await added(at, `${NOTES}@1.0.0`);
+        const tablesBefore = await at.tables();
+        // Started in the folder above the project, so the environment files
+        // read are that folder's, and the project is named with --cwd.
+        // Both by their real paths, as a process sees its own folder, so the
+        // two differ only by the folder and not by a link in a temp path.
+        const project = realpathSync(at.cwd);
+        const elsewhere = dirname(project);
+        const run = await runNextly(
+          ["plugins", "update", NOTES, "--yes", "--cwd", project],
+          elsewhere,
+          at.env,
+          NEXTLY_RUN_TIMEOUT,
+          "closed"
+        );
+        const said = run.stdout + run.stderr;
+        expect(run.status, said).toBe(0);
+        expect(run.stdout).toMatch(
+          /→ database .*the environment files were read from .*, not this project/
+        );
+        expect(installedVersion(at.cwd, NOTES)).toBe("2.0.0");
+        // The add run for the newer version opened no database.
+        expect(await at.tables()).toEqual(tablesBefore);
+      } finally {
+        await at.drop();
+      }
+    },
+    NEXTLY_RUN_TIMEOUT * 4
   );
 });
 
