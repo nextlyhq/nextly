@@ -1,0 +1,98 @@
+---
+title: AI usage, budgets and prices
+description: The usage ledger @nextlyhq/plugin-ai keeps of every AI run, its monthly totals and CSV download, the monthly budgets you can set, and the price list their estimates come from.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** The usage and budget routes may change between alpha releases. There is no admin screen for them yet.
+
+`@nextlyhq/plugin-ai` records every AI run in a usage ledger, and can hold your site's AI spending to monthly budgets. Every amount is an **estimate**, made from a price list that ships with the package or from prices you set. Your provider's bill is the real cost.
+
+## The usage ledger
+
+When a run ends, the package records one row: when it ran, the task and its version, the provider, model and role, the tokens in and out, the estimated cost, the person it ran for, the agent where one acted, how it started, and how it ended:
+
+| Result   | When                                                                   |
+| -------- | ---------------------------------------------------------------------- |
+| `kept`   | the model answered and the answer was handed back                      |
+| `cached` | an earlier answer was used, at no cost                                 |
+| `failed` | the run failed after it was let through, with what it had used by then |
+
+A run refused before it was let through (by a permission, the target, or a budget) spends nothing and has no row. The ledger keeps **no prompt, content or answer**: only what ran, what it used and what it cost.
+
+How a run started is recorded as `agent` when an agent acted and `api` otherwise. Newer versions of Nextly say more on the run (the admin, the command line, a bulk job and its ID), and the ledger records that once they do. It is for attribution only: no permission, budget or limit depends on it.
+
+### Monthly totals
+
+Rows are kept for the current month and the 13 full months before it, by UTC month. A nightly job rolls older rows into monthly totals, by month, person, task, provider and model, adding up the runs, tokens and cost (a run with no price counts as zero), and then deletes those rows. It works in batches that fit the time a job is given, carries on where it stopped, and never counts a row twice when it runs again.
+
+### The usage routes
+
+Both ask for "Manage AI settings", and answer under `/admin/api/plugins/@nextlyhq/plugin-ai`:
+
+| Route                          | Does                                                                                                                                                                                     |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /usage?month=YYYY-MM`     | a month's usage (the current UTC month by default) as `{ items, meta }`: a line per task, person, model and provider, paged with `?page=` and `?limit=`, and the month's whole in `meta` |
+| `GET /usage/csv?month=YYYY-MM` | the same month as a CSV download: each ledger row, and each monthly total for a month already rolled up                                                                                  |
+
+Each amount is a whole number of micro-dollars (millionths of a dollar) in a field named `estimatedCostMicroUsd`, and `meta.note` says it is an estimate. For the current month, `meta.budgets` lists each budget's limit, what is used, the percentage, and which of the 80% and 100% marks it has reached.
+
+The CSV's columns are `month`, `at`, `task_owner`, `task_name`, `task_version`, `provider`, `model`, `role`, `person_id`, `agent_id`, `started_by`, `job_id`, `result`, `runs`, `tokens_in`, `tokens_out`, `estimated_cost_micro_usd` and `estimated_cost_usd`. A monthly total leaves a run's own columns empty and gives its run count. A cell that starts with `=`, `+`, `-` or `@` is written with a leading `'` so a spreadsheet opens it as text, not a formula; a task owner such as `@acme/seo` appears as `'@acme/seo`.
+
+## Budgets
+
+No budget is set on a new site. You can set three, each optional, in US dollars of estimated cost a month:
+
+- **Site**: all of the site's runs together.
+- **Per person**: each person's own runs, with the same limit for everyone. Runs made by trusted server code, for no person, don't count against it.
+- **Per task**: one task's runs, by its plugin and name, so two plugins' tasks of the same name have separate budgets.
+
+Before a run reads or sends anything, its cost is estimated and added to what the budget's runs have cost this month, from the ledger. A run that would go past a limit is refused with [`AI_BUDGET_USED_UP`](/docs/cli/errors/ai-budget-used-up), naming the budget, how much of it is used, and the day it starts again: the 1st of next month, UTC. A run that uses a budget exactly to its limit still goes ahead.
+
+The estimate is the task's tokens at the price of the role's model, and of its fallback where it has one, whichever is dearer. The tokens are the task's own cost hint (`costHint`) where Nextly passes it on, which this version doesn't yet, so every run is estimated at **2,000 tokens in and 1,000 out**: about a task's instructions, the site's and one entry's fields, and more than a short answer such as alt text needs. A run is often estimated above what it really uses, so a budget near its limit refuses a run slightly early rather than late. The ledger records what each run really used.
+
+### Alerts at 80% and 100%
+
+When a run's row takes a budget to 80% of its limit in a month, and again at 100%, everyone who holds "Manage AI settings" gets an alert in the Inbox's Alerts, once per budget, mark and month. The alerts close when the month changes, or when the budget is raised above what is used or removed.
+
+### Test my key
+
+The task that checks a provider's key (`@nextlyhq/plugin-ai/test`) runs whatever the budgets say, because a key that can't be tested can't be fixed. Its runs are recorded like any other.
+
+### The budget routes
+
+| Route          | Does                                                                                                                                                                    |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /budgets` | the budgets, each as `limitMicroUsd` and `limitUsd`, or `null` for none                                                                                                 |
+| `PUT /budgets` | replaces them, sent as `{ "site": 50, "perPerson": 5, "tasks": [{ "owner": "@acme/seo", "name": "meta-description", "limitUsd": "2.50" }] }`, with `null` for no budget |
+
+Dollar amounts may be numbers or decimal text with up to six decimal places. They are stored as whole micro-dollars, never as floating-point numbers.
+
+## Prices
+
+The package ships a dated price list: the standard-tier price per million tokens of each model its providers' pricing pages listed when they were read, on 15 December 2026. A model's price can change on a date, and the price in effect on a run's UTC day is used.
+
+| Provider  | Models and price per million tokens (in / out)                                                                                                                                                                                                                                                                          |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenAI    | `gpt-6.3-astra`, `gpt-6.2-astra` $8 / $40; `gpt-6-astra` $10 / $50; `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6-sol` $2 / $10; `gpt-6.1-terra` $1 / $5; `gpt-6-luna` $0.10 / $0.50; `text-embedding-3-small` $0.02; `text-embedding-3-large` $0.13; `gpt-image-2.6-sunburst`, `gpt-image-2.6-flare` $5 text in / $30 image out |
+| Anthropic | `claude-fable-5-2` $8 / $40; `claude-opus-5-5` $4 / $20; `claude-sonnet-5-5` $2 / $10; `claude-haiku-5-5` $0.10 / $0.50                                                                                                                                                                                                 |
+| Google    | `gemini-3.8-flash` $0.75 / $3.75 until 31 December 2026, then $1.50 / $7.50; `gemini-3.5-flash-lite` $0.30 / $2.50; `gemini-embedding-2` $0.20; `gemini-3.1-flash-image` $0.50 / $60 image out                                                                                                                          |
+| Mistral   | `mistral-large-latest` (Large 4) $0.70 / $2.10; `mistral-small-latest` (Small 4) $0.15 / $0.60; `mistral-embed` $0.10                                                                                                                                                                                                   |
+
+Azure OpenAI, Amazon Bedrock and the Vercel AI Gateway have no prices in the list: their model names are your own deployments', and their rates weren't checked. Nor does an OpenAI-compatible service, such as Ollama on your own machine. Give such a model a price yourself, zero for one you run locally.
+
+A run's cost is `ceil((tokens in × price in + tokens out × price out) / 1,000,000)`, worked in whole micro-dollars. The list doesn't model prompt caching discounts, batch rates, a long prompt's higher rate (Claude Haiku 5.5 costs $0.50 / $2.50 per million for a prompt over 100,000 tokens), or an image sent to an image model, which costs $8 per million tokens on OpenAI and is counted at the text rate. Such runs are estimated low.
+
+### Your own prices
+
+A price you set for a provider's model wins over the list's, whatever the date. Without a budget, a model with no price still runs, and its ledger row records no cost. While a budget applies to a run, a model with no price can't be estimated, so the run is refused with [`AI_MODEL_NOT_PRICED`](/docs/cli/errors/ai-model-not-priced) until you give it one.
+
+| Route         | Does                                                                                                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /prices` | the shipped price list, and your own prices                                                                                                                                     |
+| `PUT /prices` | replaces your prices, sent as `{ "overrides": [{ "provider": "ollama", "model": "llama3.2", "inUsdPerMillion": 0, "outUsdPerMillion": 0 }] }`, in US dollars per million tokens |
+
+## Known limits
+
+- **Two runs at once near a limit.** Each run is checked against what is recorded so far, so two runs that start together can each find room for themselves and both go ahead. A budget can then be passed by up to one run's cost for each run in flight at the time. The ledger records what each really cost, and the next run is refused.
+- **Estimates, not bills.** Costs come from the price list or your prices, not from your provider's invoice.
+- **Reading a month adds up its rows.** A budget check and the usage route read the month's ledger rows to add them up, so they take longer as a month's runs grow into the tens of thousands.
