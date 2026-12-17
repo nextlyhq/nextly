@@ -543,18 +543,17 @@ for (const dialect of getConfiguredTestDialects()) {
     }, 240_000);
 
     // Taking a plugin out of the config never drops its data, so neither a migration nor `nextly
-    // prune` is named as the way to remove it: only the plugin's own removal with its data, on a
-    // site with migration files and on one without alike.
-    it("names the plugin's removal with its data, and never a migration or prune, with migration files or without", async () => {
+    // prune` is named as the way to remove it: only the plugin's own uninstall, once it is back in
+    // the config, on a site with migration files and on one without alike.
+    it("names the plugin's uninstall, and never a migration or prune, with migration files or without", async () => {
       const site = (config: ReturnType<typeof defineConfig>) => ({
         ...config,
         db: { ...config.db, migrationsDir: "./migrations" },
       });
       const named = (said: string) => {
-        expect(said).toContain(
-          `nextly plugins remove ${PLUGIN} --data export-drop`
-        );
-        expect(said).toContain(`nextly plugins remove ${PLUGIN} --data drop`);
+        expect(said).toContain("add the plugin back to your config");
+        expect(said).toContain(`nextly plugins uninstall ${PLUGIN}`);
+        expect(said).not.toContain("plugins remove");
         expect(said).not.toContain("migrate:create");
         expect(said).not.toContain("prune");
         expect(said).toContain(`${SETTINGS.slug} (${PLUGIN})`);

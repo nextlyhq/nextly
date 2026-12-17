@@ -598,10 +598,9 @@ for (const dialect of getConfiguredTestDialects()) {
       });
 
       await expectKept();
-      expect(said).toContain(
-        `nextly plugins remove ${PLUGIN} --data export-drop`
-      );
-      expect(said).toContain(`nextly plugins remove ${PLUGIN} --data drop`);
+      expect(said).toContain("add the plugin back to your config");
+      expect(said).toContain(`nextly plugins uninstall ${PLUGIN}`);
+      expect(said).not.toContain("plugins remove");
       expect(said).not.toContain("migrate:create");
     }, 300_000);
 
