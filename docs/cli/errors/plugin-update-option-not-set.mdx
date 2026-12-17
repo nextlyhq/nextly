@@ -1,0 +1,24 @@
+---
+title: PLUGIN_UPDATE_OPTION_NOT_SET
+description: "`nextly plugins update` found that the newer version needs an option its entry in the configuration does not give as a plain value, so it changed nothing."
+---
+
+## Cause
+
+`nextly plugins update` found that the newer version needs an option its entry in the configuration does not give as a plain value, so it changed nothing.
+
+A plugin that takes options is listed in `nextly.config.ts` as a call, such as `notesPlugin({ color: "blue" })`. An update keeps that entry as you wrote it: it never edits the call. Before it installs anything, it reads the values the call gives and checks the newer version with them. The newer version asks for an option the call does not give, or gives as something other than a plain string (a variable or an expression), so the update can't check it with the value your site uses.
+
+## Fix
+
+- Give the option in the plugin's entry in `nextly.config.ts` as a plain string, such as `color: "blue"`.
+- Run `nextly plugins update <name>` again.
+
+## Example
+
+```text
+✗ @acme/notes 2.0.0 needs color, which the notesPlugin(...) entry in nextly.config.ts does not give as a plain value.
+  Why:  An update keeps the plugin's entry in your configuration as you wrote it, and checks the newer version with the values it gives. Nothing was changed.
+  Next: Give notesPlugin(...) in nextly.config.ts `color: "<value>"`, then run `nextly plugins update @acme/notes` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-option-not-set  (PLUGIN_UPDATE_OPTION_NOT_SET)
+```

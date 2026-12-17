@@ -30,13 +30,13 @@ import {
   type PluginUpdatePlan,
 } from "./plugins-add/plan";
 import {
-  movedImport,
   accessBeyond,
   runUpdate,
   runUpdateAll,
   type PluginUpdateEntry,
   type UpdateCommandOptions,
 } from "./plugins-update";
+import { movedImport } from "./plugins-update/graduation";
 
 const prompt = vi.hoisted(() => ({ terminal: false }));
 
@@ -50,15 +50,10 @@ vi.mock("../environment", async () => ({
   environmentFolder: () => environment.folder,
 }));
 
-/** What the person types at a question, and each command line run in a process of its own. */
+/** Each command line run in a process of its own, and what the package manager does when run. */
 const asked = vi.hoisted(() => ({
-  typed: [] as string[],
   ownRuns: [] as string[][],
-}));
-
-vi.mock("@clack/prompts", async () => ({
-  ...(await vi.importActual<typeof import("@clack/prompts")>("@clack/prompts")),
-  text: async () => asked.typed.shift() ?? "",
+  installs: undefined as (() => Promise<void>) | undefined,
 }));
 
 // The add's apply, which runs in a process of its own, is the integration
@@ -75,7 +70,10 @@ vi.mock("./plugins-add/run-install", async () => ({
   ...(await vi.importActual<typeof import("./plugins-add/run-install")>(
     "./plugins-add/run-install"
   )),
-  runInstall: async () => ({ code: 0, stopped: false }),
+  runInstall: async () => {
+    await asked.installs?.();
+    return { code: 0, stopped: false };
+  },
 }));
 
 vi.mock("../../domains/schema/migrate/can-prompt", async () => ({
@@ -182,16 +180,27 @@ const PG_V2 = version(
 /** The page both versions of the wrapping plugin copy into the project. */
 const WRAP_PAGE = { from: "templates/page.tsx", to: "app/wrap/page.tsx" };
 
+/** The env var both versions of the wrapping plugin read. */
+const WRAP_ENV = [
+  {
+    name: "WRAP_KEY",
+    description: "The key the wrap reads",
+    required: false,
+    secret: false,
+  },
+];
+
 /** A plugin whose newer version wraps the Next.js config, which the older one left alone. */
 const WRAP_V1 = version(
   "@acme/wrap",
   "1.0.0",
-  declared({ files: [WRAP_PAGE] })
+  declared({ files: [WRAP_PAGE], env: WRAP_ENV })
 );
 const WRAP_V2 = version(
   "@acme/wrap",
   "2.0.0",
   declared({
+    env: WRAP_ENV,
     files: [
       WRAP_PAGE,
       {
@@ -203,8 +212,12 @@ const WRAP_V2 = version(
   })
 );
 
-/** A plugin whose newer version is called with an option the older one did not ask for. */
-const OPTS_V1 = version("@acme/opts", "1.0.0", declared());
+/** A plugin, made by a call, whose newer version asks for an option the older one did not. */
+const OPTS_V1 = version(
+  "@acme/opts",
+  "1.0.0",
+  declared({ plugin: { export: "optsPlugin", call: true } })
+);
 const OPTS_V2 = version(
   "@acme/opts",
   "2.0.0",
@@ -250,8 +263,8 @@ beforeEach(async () => {
   cwd = await mkdtemp(join(tmpdir(), "nextly-plugins-update-"));
   prompt.terminal = false;
   environment.folder = undefined;
-  asked.typed = [];
   asked.ownRuns = [];
+  asked.installs = undefined;
 });
 
 afterEach(async () => {
@@ -466,6 +479,23 @@ describe("the plan of what changes", () => {
     );
   });
 
+  it("shows an env var the older version read where the apply adds it again, and not one that has a value", async () => {
+    await project(WRAP_V1);
+    const planned = async () =>
+      planOf(
+        (
+          await update("@acme/wrap", { plan: true }, { "@acme/wrap": "1.0.0" })
+            .run
+        ).result.plugins
+      ).env;
+    // Taken out of the env files since it was added: the apply adds it again.
+    expect(await planned()).toEqual([
+      expect.objectContaining({ name: "WRAP_KEY", change: "add" }),
+    ]);
+    await writeFile(join(cwd, ".env"), "WRAP_KEY=set\n");
+    expect(await planned()).toEqual([]);
+  });
+
   it("plans the version asked for", async () => {
     await project(V1);
     const { run } = update("@acme/notes@2.0.0", { plan: true });
@@ -545,10 +575,18 @@ describe("the plan of what changes", () => {
 });
 
 describe("an option the newer version asks for", () => {
-  it("is asked for at a terminal once approved, and passed to the add's apply", async () => {
+  /** A project that has added the plugin, listed in its config as `entry`. */
+  async function listedAs(entry: string): Promise<void> {
     await project(OPTS_V1, "optsPlugin");
-    prompt.terminal = true;
-    asked.typed = ["blue"];
+    await writeFile(
+      join(cwd, "nextly.config.ts"),
+      `import { defineConfig } from "nextly/config";\nimport { optsPlugin } from "@acme/opts";\n\nexport default defineConfig({\n  plugins: [${entry}],\n});\n`
+    );
+  }
+
+  it("is checked with the value the plugin's entry in the config gives, and passed to the add's apply", async () => {
+    await listedAs('optsPlugin({ color: "blue" })');
+    const before = await files();
     const { run } = update(
       "@acme/opts",
       { yes: true },
@@ -556,37 +594,62 @@ describe("an option the newer version asks for", () => {
     );
     const outcome = await run;
     expect(outcome.error).toBeUndefined();
-    expect(asked.typed).toEqual([]);
     expect(asked.ownRuns).toHaveLength(1);
     const [args] = asked.ownRuns;
     expect(args?.slice(0, 3)).toEqual(["plugins", "add", "@acme/opts"]);
     expect(args?.join(" ")).toContain("--option color=blue");
-  });
-
-  it("is passed on as given, with nothing asked", async () => {
-    await project(OPTS_V1, "optsPlugin");
-    prompt.terminal = true;
-    const { run } = update(
-      "@acme/opts",
-      { yes: true, option: ["color=red"] },
-      { "@acme/opts": "1.0.0" }
+    // The entry is the person's: the update never edits it.
+    expect((await files())["nextly.config.ts"]).toBe(
+      before["nextly.config.ts"]
     );
-    await run;
-    expect(asked.ownRuns[0]?.join(" ")).toContain("--option color=red");
-    expect(asked.ownRuns[0]?.filter(arg => arg === "--option")).toHaveLength(1);
   });
 
-  it("is refused before anything changes with no one to ask", async () => {
-    await project(OPTS_V1, "optsPlugin");
-    const before = await files();
+  for (const [what, entry] of [
+    ["does not give it", "optsPlugin()"],
+    ["gives it as an expression", "optsPlugin({ color: process.env.COLOR })"],
+  ] as const) {
+    it(`refuses, before anything changes, where the entry ${what}`, async () => {
+      await listedAs(entry);
+      const before = await files();
+      const { run } = update(
+        "@acme/opts",
+        { yes: true },
+        { "@acme/opts": "1.0.0" }
+      );
+      await expect(run).rejects.toMatchObject({
+        code: "PLUGIN_UPDATE_OPTION_NOT_SET",
+        what: "@acme/opts 2.0.0 needs color, which the optsPlugin(...) entry in nextly.config.ts does not give as a plain value.",
+      });
+      expect(asked.ownRuns).toEqual([]);
+      expect(await files()).toEqual(before);
+    });
+  }
+});
+
+describe("a newer version installed with a declaration that can't be read", () => {
+  it("is refused at the install, before the add's apply loads any of its code", async () => {
+    await project(SAME_V1);
+    const dir = join(cwd, "node_modules", "@acme", "same");
+    // The package manager installs a package.json in a format this Nextly does not read.
+    asked.installs = async () => {
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({
+          ...SAME_V2,
+          nextly: { ...SAME_V2.nextly, format: 99 },
+        })
+      );
+    };
     const { run } = update(
-      "@acme/opts",
+      "@acme/same",
       { yes: true },
-      { "@acme/opts": "1.0.0" }
+      { "@acme/same": "1.0.0" }
     );
-    await expect(run).rejects.toMatchObject({ code: "PLUGIN_OPTION_MISSING" });
+    const outcome = await run;
+    expect(outcome.result.plugins[0]?.outcome).toBe("failed");
+    expect(planOf(outcome.result.plugins).applied?.failedStep).toBe("install");
+    expect(outcome.error?.code).toBe("PLUGIN_DECLARATION_FORMAT_NEWER");
     expect(asked.ownRuns).toEqual([]);
-    expect(await files()).toEqual(before);
   });
 });
 
@@ -654,6 +717,36 @@ describe("moving a config's import to another package", () => {
         'import { other } from "@acme/other";',
         "export default defineConfig({ plugins: [notesPlugin] });",
       ].join("\n")
+    );
+  });
+
+  it("binds the Official package's named export where the Labs one was the default, keeping the local name", () => {
+    expect(
+      movedImport({
+        text: 'import notes from "@nextly-labs/notes";\nexport default defineConfig({ plugins: [notes] });',
+        parser: parse,
+        from: "@nextly-labs/notes",
+        to: "@nextlyhq/plugin-notes",
+        fromExport: "default",
+        toExport: "officialNotes",
+      })
+    ).toBe(
+      'import { officialNotes as notes } from "@nextlyhq/plugin-notes";\nexport default defineConfig({ plugins: [notes] });'
+    );
+  });
+
+  it("binds the Official package's default export where the Labs one was named, keeping other imports", () => {
+    expect(
+      movedImport({
+        text: "import { notesPlugin, helper } from '@nextly-labs/notes';\nexport default defineConfig({ plugins: [notesPlugin] });",
+        parser: parse,
+        from: "@nextly-labs/notes",
+        to: "@nextlyhq/plugin-notes",
+        fromExport: "notesPlugin",
+        toExport: "default",
+      })
+    ).toBe(
+      "import notesPlugin, { helper } from '@nextlyhq/plugin-notes';\nexport default defineConfig({ plugins: [notesPlugin] });"
     );
   });
 
@@ -825,6 +918,36 @@ describe("--all", () => {
       )
     ).rejects.toMatchObject({ code: "PLUGIN_ADD_ON_SITE" });
     expect(asked).toEqual([]);
+  });
+
+  it("updates only the plugins the config imports, not every package that names nextly as a peer", async () => {
+    await project(V1);
+    // A package the site lists that is not a plugin, as the admin is.
+    const admin = join(cwd, "node_modules", "@nextlyhq", "admin");
+    await mkdir(admin, { recursive: true });
+    await writeFile(
+      join(admin, "package.json"),
+      JSON.stringify({
+        name: "@nextlyhq/admin",
+        version: "1.0.0",
+        peerDependencies: { nextly: "*" },
+      })
+    );
+    const manifest = JSON.parse(
+      await readFile(join(cwd, "package.json"), "utf8")
+    ) as { dependencies: Record<string, string> };
+    manifest.dependencies["@nextlyhq/admin"] = "1.0.0";
+    await writeFile(join(cwd, "package.json"), JSON.stringify(manifest));
+    const asked: string[] = [];
+    await runUpdateAll(
+      { cwd },
+      createContext({ noColor: true, quiet: true }),
+      async name => {
+        asked.push(name);
+        return { result: { plugins: [] }, exitCode: 0 };
+      }
+    );
+    expect(asked).toEqual(["@acme/notes"]);
   });
 
   it("reads the plugins from the project's packages, never by loading its config", async () => {

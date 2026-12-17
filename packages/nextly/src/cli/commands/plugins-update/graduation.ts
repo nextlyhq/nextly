@@ -1,0 +1,295 @@
+/**
+ * What `nextly plugins update` does for a Labs plugin that graduated: the
+ * config's import moved from the Labs package to the Official one, binding
+ * the Official export to the same local name, and the Labs package taken
+ * out once the Official one is in.
+ *
+ * @module cli/commands/plugins-update/graduation
+ */
+import { readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+
+import { NextlyError } from "../../../errors/nextly-error";
+import { projectPath } from "../../dry-run";
+import { pluginConfigNotEditable } from "../../errors/areas/plugins";
+import { findNextlyConfig } from "../../utils/config-loader";
+import type { ResolvedAddOptions } from "../add";
+import { nameOf } from "../generate-widget/bindings";
+import { readProgram } from "../generate-widget/config-edit";
+import { ApplyStopped, type StepDone } from "../plugins-add/apply";
+import type { PackageManifest } from "../plugins-add/installed-package";
+import { lineDiff, type PluginUpdatePlan } from "../plugins-add/plan";
+import { readDeclaration } from "../plugins-add/registration";
+import { runInstall } from "../plugins-add/run-install";
+import {
+  detectPackageManager,
+  type PackageManager,
+} from "../upgrade-packages/package-manager";
+
+/** The export a manifest's registration names, or nothing where it declares none. */
+export function exportNameOf(manifest: PackageManifest): string | undefined {
+  const declared = readDeclaration(manifest);
+  return declared.kind === "declared"
+    ? declared.registration.exportName
+    : undefined;
+}
+
+/** One replacement in a text: the range it takes the place of, and what goes there. */
+interface TextEdit {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** What moving an import names: the two packages, and the export each gives the plugin as. */
+export interface ImportMove {
+  from: string;
+  to: string;
+  fromExport: string | undefined;
+  toExport: string | undefined;
+}
+
+type ProgramImport = Extract<
+  Exclude<ReturnType<typeof readProgram>, { unread: string }>["body"][number],
+  { type: "ImportDeclaration" }
+>;
+
+/** Whether the move binds another export: both are known and differ. */
+function renamesExport(move: ImportMove): move is ImportMove & {
+  fromExport: string;
+  toExport: string;
+} {
+  return (
+    move.fromExport !== undefined &&
+    move.toExport !== undefined &&
+    move.fromExport !== move.toExport
+  );
+}
+
+/** Whether `binding` is the plugin's: the default import, or the named one, as the Labs package gives it. */
+function isPluginBinding(
+  binding: ProgramImport["specifiers"][number],
+  fromExport: string
+): boolean {
+  return binding.type === "ImportDefaultSpecifier"
+    ? fromExport === "default"
+    : binding.type === "ImportSpecifier" &&
+        nameOf(binding.imported) === fromExport;
+}
+
+/**
+ * The import clause with the plugin bound from the other export under the
+ * same local name: a default import becomes `{ toExport as local }`, a named
+ * one `toExport as local`, or the default import where the Official package
+ * gives the plugin as its default. Nothing for a clause it can't rewrite: a
+ * namespace import, or a default the file already imports beside it.
+ */
+function movedClause(
+  node: ProgramImport,
+  text: string,
+  move: ImportMove & { fromExport: string; toExport: string }
+): string | undefined {
+  if (node.specifiers.some(each => each.type === "ImportNamespaceSpecifier")) {
+    return undefined;
+  }
+  const others = node.specifiers.filter(
+    each => !isPluginBinding(each, move.fromExport)
+  );
+  const plugin = node.specifiers.find(each =>
+    isPluginBinding(each, move.fromExport)
+  );
+  const otherDefault = others.find(
+    each => each.type === "ImportDefaultSpecifier"
+  );
+  const named = others
+    .filter(each => each.type === "ImportSpecifier")
+    .map(each => text.slice(each.start ?? 0, each.end ?? 0));
+  const local = plugin?.local.name;
+  const toDefault = move.toExport === "default";
+  if (local !== undefined && toDefault && otherDefault !== undefined) {
+    return undefined;
+  }
+  const defaultName =
+    local !== undefined && toDefault ? local : otherDefault?.local.name;
+  if (local !== undefined && !toDefault) {
+    named.unshift(`${move.toExport} as ${local}`);
+  }
+  return [
+    ...(defaultName === undefined ? [] : [defaultName]),
+    ...(named.length === 0 ? [] : [`{ ${named.join(", ")} }`]),
+  ].join(", ");
+}
+
+/**
+ * The edits that move one import: its source, and, where the two packages
+ * give the plugin as different exports, its clause, so it binds the Official
+ * export to the same local name and the `plugins` entry stays as it is.
+ */
+function importEdits(
+  node: ProgramImport,
+  text: string,
+  move: ImportMove
+): TextEdit[] {
+  const quote = text[node.source.start ?? 0] === "'" ? "'" : '"';
+  const to = `${quote}${move.to}${quote}`;
+  const source = {
+    start: node.source.start ?? 0,
+    end: node.source.end ?? 0,
+    text: to,
+  };
+  if (!renamesExport(move)) return [source];
+  const clause = movedClause(node, text, move);
+  if (clause === undefined) return [source];
+  return [
+    {
+      start: node.start ?? 0,
+      end: node.source.end ?? 0,
+      text: `import ${clause} from ${to}`,
+    },
+  ];
+}
+
+/**
+ * The config with every value import from `from` moved to `to`, the export
+ * renamed where the two packages name it differently and the local name
+ * kept, so the `plugins` entry stays as it is. Nothing where the file
+ * imports nothing from `from`, or can't be read.
+ */
+export function movedImport(
+  input: ImportMove & {
+    text: string;
+    parser: Parameters<typeof readProgram>[1];
+  }
+): string | undefined {
+  const program = readProgram(input.text, input.parser);
+  if ("unread" in program) return undefined;
+  const imports = program.body.filter(
+    (node): node is ProgramImport =>
+      node.type === "ImportDeclaration" &&
+      node.source.value === input.from &&
+      node.importKind !== "type"
+  );
+  if (imports.length === 0) return undefined;
+  const edits = imports
+    .flatMap(node => importEdits(node, input.text, input))
+    .sort((a, b) => b.start - a.start);
+  return edits.reduce(
+    (text, edit) =>
+      `${text.slice(0, edit.start)}${edit.text}${text.slice(edit.end)}`,
+    input.text
+  );
+}
+
+/** The config file the run edits: the one `--config` names, or the project's. */
+export function configFileOf(cwd: string, options: ResolvedAddOptions) {
+  return options.config === undefined
+    ? findNextlyConfig(cwd)
+    : resolve(cwd, options.config);
+}
+
+/** The import line a person writes in place of the Labs one, for a config the edit can't read. */
+function movedImportLines(to: string, toExport: string | undefined): string[] {
+  const binding =
+    toExport === undefined || toExport === "default"
+      ? "plugin"
+      : `{ ${toExport} }`;
+  return [`import ${binding} from "${to}";`];
+}
+
+/** What the run knows of a graduation: the Labs and Official packages and their exports. */
+export type Graduation = ImportMove;
+
+/** The project's config as it is, and as the graduation's import move leaves it. */
+async function movedConfig(
+  graduation: Graduation,
+  cwd: string,
+  options: ResolvedAddOptions
+): Promise<{
+  file: string | undefined;
+  text: string | undefined;
+  after: string | undefined;
+}> {
+  const file = configFileOf(cwd, options);
+  const text =
+    file === undefined
+      ? undefined
+      : await readFile(file, "utf8").catch(() => undefined);
+  const { parse } = await import("@babel/parser");
+  const after =
+    text === undefined
+      ? undefined
+      : movedImport({ text, parser: parse, ...graduation });
+  return { file, text, after };
+}
+
+/** The config section of a graduation's plan: the import moving, as a diff, or the lines by hand. */
+export async function graduationConfig(
+  graduation: Graduation,
+  cwd: string,
+  options: ResolvedAddOptions
+): Promise<PluginUpdatePlan["config"]> {
+  const { file, text, after } = await movedConfig(graduation, cwd, options);
+  const shown = file === undefined ? null : projectPath(cwd, file);
+  if (text === undefined || after === undefined) {
+    return {
+      file: shown,
+      change: "by-hand",
+      entry: null,
+      diff: [],
+      byHand: movedImportLines(graduation.to, graduation.toExport),
+      reason: `${shown ?? "nextly.config.ts"} has no import from ${graduation.from} the edit can read`,
+    };
+  }
+  return {
+    file: shown,
+    change: "move",
+    entry: null,
+    diff: lineDiff(text, after),
+    byHand: [],
+    reason: null,
+  };
+}
+
+/** The arguments that take `name` out of the project with `pm`. */
+function removeArgs(pm: PackageManager, name: string): string[] {
+  return [pm === "npm" ? "uninstall" : "remove", name];
+}
+
+/** Takes the Labs package out of the project, once the Official one is in. */
+export async function takeOut(
+  name: string,
+  cwd: string,
+  ran: { install: boolean }
+): Promise<void> {
+  const pm = detectPackageManager(cwd).manager;
+  ran.install = true;
+  const run = await runInstall(pm, removeArgs(pm, name), cwd);
+  if (run.stopped) throw new ApplyStopped();
+  if (run.code !== 0) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message: `${pm} could not take ${name} out (exit code ${run.code}).`,
+    });
+  }
+}
+
+/** A graduation's config step: the plugin's import moved to the Official package. */
+export async function moveImport(
+  graduation: Graduation,
+  cwd: string,
+  options: ResolvedAddOptions
+): Promise<StepDone> {
+  const { file, after } = await movedConfig(graduation, cwd, options);
+  if (file === undefined || after === undefined) {
+    throw pluginConfigNotEditable(
+      `No import from ${graduation.from} could be read`,
+      movedImportLines(graduation.to, graduation.toExport),
+      graduation.to
+    );
+  }
+  await writeFile(file, after);
+  return {
+    outcome: "done",
+    detail: `${projectPath(cwd, file)} imports the plugin from ${graduation.to}`,
+  };
+}

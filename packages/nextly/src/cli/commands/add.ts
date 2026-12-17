@@ -248,7 +248,7 @@ export interface AddOutcome {
 }
 
 /** Asks for an option the plugin needs at the terminal, checking it as it is typed. */
-export const askInTerminal: AskOption = async (name, option) =>
+const askInTerminal: AskOption = async (name, option) =>
   answered(
     await clack.text({
       message: `${option.description} (${name})`,
@@ -803,6 +803,8 @@ export interface AddHooks {
   readonly update?: boolean;
   /** The command that applies the plan without a question, from the pinned name. */
   readonly applyCommand?: (pinned: string) => string;
+  /** The options to check the package with, from its package.json, in place of `--option`. */
+  readonly options?: (manifest: PackageManifest) => string[];
 }
 
 /** The plan, and what the run needs of it to go on. */
@@ -858,7 +860,16 @@ export async function planAdd(
     found: read.found,
   });
   const planOnly = options.plan === true || options.dryRun === true;
-  const config = await configSection(read, site, cwd, options, planOnly, notes);
+  const config = await configSection(
+    read,
+    site,
+    cwd,
+    hooks.options
+      ? { ...options, option: hooks.options(read.manifest) }
+      : options,
+    planOnly,
+    notes
+  );
   // The env vars and project files as the project has them now.
   const declared: Partial<PluginPackageDeclaration> =
     check.reading.kind === "declared" ? check.reading.declaration : {};

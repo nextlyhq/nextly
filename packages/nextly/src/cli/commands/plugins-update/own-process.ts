@@ -8,11 +8,14 @@
  * The process is stopped with the command: a request to end, a closed
  * terminal or a Ctrl+C that reaches only this one is passed on, and its end
  * is waited for, so it changes nothing after the command has put its files
- * back or ended.
+ * back or ended. One the command puts back after (the add's apply) is ended
+ * if it has not stopped in time; one that puts its own work back and has
+ * nothing after it to do so (an update of `--all`) is waited for however
+ * long that takes, each signal passed on for it to answer.
  *
  * @module cli/commands/plugins-update/own-process
  */
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 
 import { stopWithCommand } from "../../utils/stop-with-command";
 
@@ -33,6 +36,30 @@ export interface OwnRun<Result> {
   stopped: boolean;
 }
 
+/** The signals that stop a run. */
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/**
+ * Passes each stop signal to `child`, which shares this process's group, and
+ * says whether one came; it never ends the child itself. A Ctrl+C at a
+ * terminal reaches the child by itself, so that one is not passed again.
+ */
+function passStops(child: ChildProcess): { ended(): Promise<boolean> } {
+  let stopped = false;
+  const onSignal = (signal: NodeJS.Signals): void => {
+    stopped = true;
+    if (signal === "SIGINT" && process.stdin.isTTY) return;
+    child.kill(signal);
+  };
+  for (const signal of STOP_SIGNALS) process.on(signal, onSignal);
+  return {
+    ended() {
+      for (const signal of STOP_SIGNALS) process.off(signal, onSignal);
+      return Promise.resolve(stopped);
+    },
+  };
+}
+
 /** How this process was started, before its own arguments: node's flags and the CLI's entry. */
 const THIS_COMMAND: readonly string[] = [
   ...process.execArgv,
@@ -43,22 +70,29 @@ const THIS_COMMAND: readonly string[] = [
  * Runs this command line again, as `nextly <args>`, in a process of its own,
  * started as this one was (or as `command` says, for a test). With `json`,
  * the run asks nothing, writes its progress to standard error and its
- * document is read back; otherwise it shares the terminal.
+ * document is read back; otherwise it shares the terminal. `patient` waits
+ * for a stopped run however long it takes, for one that puts its own work
+ * back.
  */
 export function inItsOwnProcess<Result>(
   args: readonly string[],
   json: boolean,
-  command: readonly string[] = THIS_COMMAND
+  how: { command?: readonly string[]; patient?: boolean } = {}
 ): Promise<OwnRun<Result>> {
   return new Promise((done, failed) => {
-    const child = spawn(process.execPath, [...command, ...args], {
-      stdio: json ? ["ignore", "pipe", "inherit"] : "inherit",
-    });
+    const child = spawn(
+      process.execPath,
+      [...(how.command ?? THIS_COMMAND), ...args],
+      { stdio: json ? ["ignore", "pipe", "inherit"] : "inherit" }
+    );
     // It shares this process's group, so a signal is passed to it alone.
-    const watched = stopWithCommand(child, {
-      name: "the run in its own process",
-      group: false,
-    });
+    const watched =
+      how.patient === true
+        ? passStops(child)
+        : stopWithCommand(child, {
+            name: "the run in its own process",
+            group: false,
+          });
     let output = "";
     child.stdout?.on("data", chunk => (output += String(chunk)));
     child.on("error", error => {

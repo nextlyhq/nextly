@@ -32,12 +32,6 @@ export function registerPluginsCommand(program: Command): void {
         )
     )
       .option("--all", "Update every plugin the project has added", false)
-      .option(
-        "--option <name=value>",
-        "A value the newer version asks for; repeat for each",
-        (value: string, previous: string[]) => [...previous, value],
-        []
-      )
       .option("--plan", "Show the plan; change nothing", false)
       .option(
         "--json",

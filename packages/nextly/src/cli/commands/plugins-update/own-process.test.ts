@@ -59,7 +59,9 @@ fs.writeFileSync(${JSON.stringify(ready)}, "ready");
 setTimeout(() => process.exit(1), 15_000);
 `;
       const before = process.listeners("SIGTERM");
-      const run = inItsOwnProcess<{ said: string }>([], true, ["-e", script]);
+      const run = inItsOwnProcess<{ said: string }>([], true, {
+        command: ["-e", script],
+      });
       await until(ready, 10_000);
       const added = process
         .listeners("SIGTERM")
@@ -78,12 +80,54 @@ setTimeout(() => process.exit(1), 15_000);
       expect(process.listeners("SIGTERM")).toEqual(before);
     }, 20_000);
 
+    it("waits, when patient, for a run that takes its time to stop, passing a second signal on without ending it", async () => {
+      const ready = join(dir, "ready");
+      const stopped = join(dir, "stopped");
+      // On the first SIGTERM it puts its work back for 1.5 seconds, as an
+      // update does, and a second is passed to it to answer as it will.
+      const script = `
+const fs = require("node:fs");
+let stopping = false;
+process.on("SIGTERM", () => {
+  if (stopping) return;
+  stopping = true;
+  setTimeout(() => {
+    fs.writeFileSync(${JSON.stringify(stopped)}, "stopped");
+    process.exit(130);
+  }, 1500);
+});
+fs.writeFileSync(${JSON.stringify(ready)}, "ready");
+setTimeout(() => process.exit(1), 15_000);
+`;
+      const before = process.listeners("SIGTERM");
+      const run = inItsOwnProcess([], false, {
+        command: ["-e", script],
+        patient: true,
+      });
+      await until(ready, 10_000);
+      const added = process
+        .listeners("SIGTERM")
+        .filter(listener => !before.includes(listener));
+      expect(added).toHaveLength(1);
+      const signal = added[0] as (signal: string) => void;
+      signal("SIGTERM");
+      await new Promise(resolve => setTimeout(resolve, 700));
+      signal("SIGTERM");
+
+      const ended = await run;
+      expect(existsSync(stopped)).toBe(true);
+      expect(ended).toMatchObject({ exitCode: 130, stopped: true });
+      expect(process.listeners("SIGTERM")).toEqual(before);
+    }, 20_000);
+
     it("ends as not stopped when nobody asked it to stop", async () => {
       const before = process.listeners("SIGTERM");
-      const ended = await inItsOwnProcess<{ said: string }>([], true, [
-        "-e",
-        `process.stdout.write(JSON.stringify({ result: { said: "done" }, errors: [] }))`,
-      ]);
+      const ended = await inItsOwnProcess<{ said: string }>([], true, {
+        command: [
+          "-e",
+          `process.stdout.write(JSON.stringify({ result: { said: "done" }, errors: [] }))`,
+        ],
+      });
       expect(ended).toMatchObject({
         exitCode: 0,
         stopped: false,

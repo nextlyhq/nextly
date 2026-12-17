@@ -28,9 +28,13 @@ export const PLUGIN_UPDATE_CODES = defineCodes({
     cause:
       "`nextly plugins update` found that the newer version asks for access the approved record does not hold, and no one at a terminal approved it, so it changed nothing.",
   },
+  PLUGIN_UPDATE_OPTION_NOT_SET: {
+    cause:
+      "`nextly plugins update` found that the newer version needs an option its entry in the configuration does not give as a plain value, so it changed nothing.",
+  },
   PLUGIN_UPDATE_FAILED: {
     cause:
-      "A step of `nextly plugins update` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile, back at the version the site had.",
+      "A step of `nextly plugins update` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile, or the error says why not.",
   },
 });
 
@@ -97,26 +101,56 @@ export function pluginUpdateNewAccess(
   });
 }
 
-/** A step of the update failed: the files were put back, and the step and its reason named. */
+/**
+ * The newer version needs options its entry in the configuration does not
+ * give as plain values. An update keeps the entry as the person wrote it and
+ * checks the newer version with the values it gives, so the person sets them.
+ */
+export function pluginUpdateOptionNotSet(args: {
+  name: string;
+  version: string;
+  file: string;
+  local: string;
+  options: readonly string[];
+}): CliError {
+  const list = args.options.join(", ");
+  return new CliError("PLUGIN_UPDATE_OPTION_NOT_SET", {
+    what: `${args.name} ${args.version} needs ${list}, which the ${args.local}(...) entry in ${args.file} does not give as a plain value.`,
+    why: "An update keeps the plugin's entry in your configuration as you wrote it, and checks the newer version with the values it gives. Nothing was changed.",
+    next: `Give ${args.local}(...) in ${args.file} ${args.options.map(option => `\`${option}: "<value>"\``).join(", ")}, then run \`nextly plugins update ${args.name}\` again.`,
+  });
+}
+
+/**
+ * A step of the update failed: the files were put back, and the step and its
+ * reason named. `packages` says whether node_modules went back to the
+ * restored lockfile: where its install could not run, the newer version may
+ * still be installed, and the person runs the install.
+ */
 export function pluginUpdateFailed(args: {
   name: string;
   from: string;
   step: string;
   reason: string;
   restored: readonly string[];
-  reinstalled: boolean;
+  packages: "reinstalled" | "not-needed" | "not-reinstalled";
 }): CliError {
   const put =
     args.restored.length === 0
       ? "No project file had changed."
       : `Put back as they were: ${args.restored.join(", ")}.`;
+  const back = args.packages !== "not-reinstalled";
   return new CliError("PLUGIN_UPDATE_FAILED", {
-    what: `Updating ${args.name} failed at its ${args.step} step; the site keeps ${args.from}.`,
+    what: back
+      ? `Updating ${args.name} failed at its ${args.step} step; the site keeps ${args.from}.`
+      : `Updating ${args.name} failed at its ${args.step} step, and node_modules could not be put back at ${args.from}.`,
     why: `${closed(args.reason)} ${put}${
-      args.reinstalled
+      args.packages === "reinstalled"
         ? " node_modules was installed again from the restored lockfile."
         : ""
     }`,
-    next: "Fix what the reason names, then run the command again.",
+    next: back
+      ? "Fix what the reason names, then run the command again."
+      : "Run your package manager's install, so node_modules matches the restored lockfile, then fix what the reason names and run the command again.",
   });
 }

@@ -358,7 +358,9 @@ definition and your `nextly.config.ts` alone.
 
 `nextly plugins update <name>` moves a plugin you've added to a newer version, with the same plan
 and the same way back as `nextly plugins add`. `nextly plugins update --all` updates every plugin
-your project has added, one after another, and stops at the first that fails or is refused.
+your `nextly.config.ts` imports, one after another, each with its own plan and question. Answering
+No to one leaves it as it is and goes on to the next; the run stops at the first that fails or is
+refused.
 
 ```bash
 nextly plugins update @acme/notes            # the plan of what changes, then one question
@@ -373,6 +375,11 @@ nextly plugins update --all
 - **The plan shows what changes**: the version it moves from and to, config changes, new env vars
   and project files, new tables with their migrations (back up your database first), the commands
   and agent tools it adds, and any access the record in `nextly.plugins.json` doesn't hold.
+- **Your config entry stays as you wrote it.** A plugin that takes options keeps its entry, such as
+  `notesPlugin({ color: "blue" })`, and the newer version is checked with the values it gives. If
+  the newer version needs an option the entry doesn't give as a plain value, the update is refused
+  before anything is installed and names what to set
+  ([`PLUGIN_UPDATE_OPTION_NOT_SET`](/docs/cli/errors/plugin-update-option-not-set)).
 - **New access is asked about again.** If the newer version may access something you haven't
   approved, such as a new outside host, a new secret, direct database access or deciding who is
   signed in, the plan marks it as new and the command asks you at a terminal. `--yes` doesn't

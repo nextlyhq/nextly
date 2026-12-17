@@ -44,7 +44,7 @@
  * nextly plugins update --all
  * ```
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import * as clack from "@clack/prompts";
@@ -71,13 +71,12 @@ import {
 import type { PluginPackageDeclaration } from "../../plugins/declaration/format";
 import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
 import type { CommandContext } from "../context";
-import { projectPath } from "../dry-run";
 import { exitWithError } from "../errors";
 import type { CliErrorCode } from "../errors";
 import {
   pluginAddNeedsConsent,
   pluginAddOnSite,
-  pluginConfigNotEditable,
+  pluginDeclarationInvalid,
   pluginNameUnreadable,
   pluginNotOnRegistry,
   pluginRegistryUnreachable,
@@ -95,12 +94,10 @@ import type { OutputMode } from "../render/output-mode";
 import { runRendered } from "../render/run-rendered";
 import { exitRun } from "../usage-data/exit";
 import { environmentDialect } from "../utils/adapter";
-import { findNextlyConfig } from "../utils/config-loader";
 import { answered } from "../utils/prompt-cancelled";
 
 import {
   actionOptions,
-  askInTerminal,
   exitCodeOf,
   installedPackages,
   installStep,
@@ -114,8 +111,6 @@ import {
   type Planned,
   type ResolvedAddOptions,
 } from "./add";
-import { nameOf } from "./generate-widget/bindings";
-import { readProgram } from "./generate-widget/config-edit";
 import { accessDifferences, type DeclaredAccess } from "./plugins-add/access";
 import {
   readAccessRecords,
@@ -125,8 +120,8 @@ import {
   ApplyStopped,
   applyPlan,
   checkInstalledAccess,
+  reinstallFailedReason,
   type ApplyOutcome,
-  type StepDone,
 } from "./plugins-add/apply";
 import {
   isNextlyPluginManifest,
@@ -137,7 +132,6 @@ import {
   type PackageManifest,
 } from "./plugins-add/installed-package";
 import {
-  lineDiff,
   PLUGIN_ADD_APPLY_STEPS,
   pluginAddResultText,
   type PluginAddApplied,
@@ -148,19 +142,27 @@ import {
   type PluginUpdatePlan,
 } from "./plugins-add/plan";
 import { pluginRecordFile } from "./plugins-add/project-files";
-import { readDeclaration, settleOptions } from "./plugins-add/registration";
+import { readDeclaration } from "./plugins-add/registration";
 import {
   pluginRegistry,
   versionsNewestFirst,
   type PluginRegistry,
   type RegistryPackage,
 } from "./plugins-add/registry-read";
-import { runInstall } from "./plugins-add/run-install";
-import { inItsOwnProcess, type OwnRun } from "./plugins-update/own-process";
 import {
-  detectPackageManager,
-  type PackageManager,
-} from "./upgrade-packages/package-manager";
+  configFileOf,
+  exportNameOf,
+  graduationConfig,
+  moveImport,
+  takeOut,
+  type Graduation,
+} from "./plugins-update/graduation";
+import {
+  importedPackages,
+  listedOptionsIn,
+  optionsToCheckWith,
+} from "./plugins-update/listed-options";
+import { inItsOwnProcess, type OwnRun } from "./plugins-update/own-process";
 
 export interface UpdateCommandOptions {
   /** Update every plugin the project has added. @default false */
@@ -173,8 +175,6 @@ export interface UpdateCommandOptions {
   json?: boolean;
   /** A saved site the command was aimed at, which it refuses. */
   site?: string;
-  /** The options the newer version asks for, each as `<name>=<value>`. */
-  option?: string[];
   /** Apply the plan without asking; needed with no terminal or with `--json`. @default false */
   yes?: boolean;
 }
@@ -367,222 +367,6 @@ function declarationOf(
   return reading.kind === "declared" ? reading.declaration : undefined;
 }
 
-// ── A graduation: the import moves to the Official package ─────────────────
-
-/** The export a manifest's registration names, or nothing where it declares none. */
-function exportNameOf(manifest: PackageManifest): string | undefined {
-  const declared = readDeclaration(manifest);
-  return declared.kind === "declared"
-    ? declared.registration.exportName
-    : undefined;
-}
-
-/** One replacement in a text: the range it takes the place of, and what goes there. */
-interface TextEdit {
-  start: number;
-  end: number;
-  text: string;
-}
-
-/** What moving an import names: the two packages, and the export each gives the plugin as. */
-interface ImportMove {
-  from: string;
-  to: string;
-  fromExport: string | undefined;
-  toExport: string | undefined;
-}
-
-type ProgramImport = Extract<
-  Exclude<ReturnType<typeof readProgram>, { unread: string }>["body"][number],
-  { type: "ImportDeclaration" }
->;
-
-/** Whether the export is renamed in the move: both are known, differ, and the old one is named. */
-function renamesExport(move: ImportMove): move is ImportMove & {
-  fromExport: string;
-  toExport: string;
-} {
-  return (
-    move.fromExport !== undefined &&
-    move.toExport !== undefined &&
-    move.fromExport !== move.toExport &&
-    move.fromExport !== "default"
-  );
-}
-
-/** The edits that move one import: its source, and the renamed export bound to the same local name. */
-function importEdits(
-  node: ProgramImport,
-  text: string,
-  move: ImportMove
-): TextEdit[] {
-  const quote = text[node.source.start ?? 0] === "'" ? "'" : '"';
-  const source = {
-    start: node.source.start ?? 0,
-    end: node.source.end ?? 0,
-    text: `${quote}${move.to}${quote}`,
-  };
-  if (!renamesExport(move)) return [source];
-  const renamed = node.specifiers.flatMap(binding =>
-    binding.type === "ImportSpecifier" &&
-    nameOf(binding.imported) === move.fromExport
-      ? [
-          {
-            start: binding.start ?? 0,
-            end: binding.end ?? 0,
-            text: `${move.toExport} as ${binding.local.name}`,
-          },
-        ]
-      : []
-  );
-  return [source, ...renamed];
-}
-
-/**
- * The config with every value import from `from` moved to `to`, the export
- * renamed where the two packages name it differently and the local name
- * kept, so the `plugins` entry stays as it is. Nothing where the file
- * imports nothing from `from`, or can't be read.
- */
-export function movedImport(
-  input: ImportMove & {
-    text: string;
-    parser: Parameters<typeof readProgram>[1];
-  }
-): string | undefined {
-  const program = readProgram(input.text, input.parser);
-  if ("unread" in program) return undefined;
-  const imports = program.body.filter(
-    (node): node is ProgramImport =>
-      node.type === "ImportDeclaration" &&
-      node.source.value === input.from &&
-      node.importKind !== "type"
-  );
-  if (imports.length === 0) return undefined;
-  const edits = imports
-    .flatMap(node => importEdits(node, input.text, input))
-    .sort((a, b) => b.start - a.start);
-  return edits.reduce(
-    (text, edit) =>
-      `${text.slice(0, edit.start)}${edit.text}${text.slice(edit.end)}`,
-    input.text
-  );
-}
-
-/** The config file the run edits: the one `--config` names, or the project's. */
-function configFileOf(cwd: string, options: ResolvedUpdateOptions) {
-  return options.config === undefined
-    ? findNextlyConfig(cwd)
-    : resolve(cwd, options.config);
-}
-
-/** The import line a person writes in place of the Labs one, for a config the edit can't read. */
-function movedImportLines(to: string, toExport: string | undefined): string[] {
-  const binding =
-    toExport === undefined || toExport === "default"
-      ? "plugin"
-      : `{ ${toExport} }`;
-  return [`import ${binding} from "${to}";`];
-}
-
-/** What the run knows of a graduation: the Labs and Official packages and their exports. */
-type Graduation = ImportMove;
-
-/** The project's config as it is, and as the graduation's import move leaves it. */
-async function movedConfig(
-  graduation: Graduation,
-  cwd: string,
-  options: ResolvedUpdateOptions
-): Promise<{
-  file: string | undefined;
-  text: string | undefined;
-  after: string | undefined;
-}> {
-  const file = configFileOf(cwd, options);
-  const text =
-    file === undefined
-      ? undefined
-      : await readFile(file, "utf8").catch(() => undefined);
-  const { parse } = await import("@babel/parser");
-  const after =
-    text === undefined
-      ? undefined
-      : movedImport({ text, parser: parse, ...graduation });
-  return { file, text, after };
-}
-
-/** The config section of a graduation's plan: the import moving, as a diff, or the lines by hand. */
-async function graduationConfig(
-  graduation: Graduation,
-  cwd: string,
-  options: ResolvedUpdateOptions
-): Promise<PluginUpdatePlan["config"]> {
-  const { file, text, after } = await movedConfig(graduation, cwd, options);
-  const shown = file === undefined ? null : projectPath(cwd, file);
-  if (text === undefined || after === undefined) {
-    return {
-      file: shown,
-      change: "by-hand",
-      entry: null,
-      diff: [],
-      byHand: movedImportLines(graduation.to, graduation.toExport),
-      reason: `${shown ?? "nextly.config.ts"} has no import from ${graduation.from} the edit can read`,
-    };
-  }
-  return {
-    file: shown,
-    change: "move",
-    entry: null,
-    diff: lineDiff(text, after),
-    byHand: [],
-    reason: null,
-  };
-}
-
-/** The arguments that take `name` out of the project with `pm`. */
-function removeArgs(pm: PackageManager, name: string): string[] {
-  return [pm === "npm" ? "uninstall" : "remove", name];
-}
-
-/** Takes the Labs package out of the project, once the Official one is in. */
-async function takeOut(
-  name: string,
-  cwd: string,
-  ran: { install: boolean }
-): Promise<void> {
-  const pm = detectPackageManager(cwd).manager;
-  ran.install = true;
-  const run = await runInstall(pm, removeArgs(pm, name), cwd);
-  if (run.stopped) throw new ApplyStopped();
-  if (run.code !== 0) {
-    throw NextlyError.conflict({
-      reason: "state",
-      message: `${pm} could not take ${name} out (exit code ${run.code}).`,
-    });
-  }
-}
-
-/** A graduation's config step: the plugin's import moved to the Official package. */
-async function moveImport(
-  graduation: Graduation,
-  cwd: string,
-  options: ResolvedUpdateOptions
-): Promise<StepDone> {
-  const { file, after } = await movedConfig(graduation, cwd, options);
-  if (file === undefined || after === undefined) {
-    throw pluginConfigNotEditable(
-      `No import from ${graduation.from} could be read`,
-      movedImportLines(graduation.to, graduation.toExport),
-      graduation.to
-    );
-  }
-  await writeFile(file, after);
-  return {
-    outcome: "done",
-    detail: `${projectPath(cwd, file)} imports the plugin from ${graduation.to}`,
-  };
-}
-
 // ── What access is new ─────────────────────────────────────────────────────
 
 /** The access a record approved, as a declaration names it; nothing where none was recorded. */
@@ -618,6 +402,24 @@ export function accessBeyond(
     );
 }
 
+/**
+ * Refuses the installed package where its declaration can't be read: a
+ * format this Nextly does not know, or one that does not parse. The add's
+ * apply loads the config, and with it the package's code, before it reads
+ * the declaration itself, so this is read here, from package.json, first.
+ */
+async function checkInstalledDeclaration(
+  cwd: string,
+  name: string
+): Promise<void> {
+  const installed = await findInstalledPackage(cwd, name);
+  if (installed === undefined) return;
+  const declared = readDeclaration(installed.manifest);
+  if (declared.kind === "invalid") {
+    throw pluginDeclarationInvalid(name, declared.problem);
+  }
+}
+
 // ── Planning, approving and applying one plugin ────────────────────────────
 
 /** The command that applies the update without a question, as the person ran it plus `--yes`. */
@@ -638,6 +440,8 @@ interface UpdatePlanned {
   graduation: Graduation | undefined;
   /** The access the record approved, null for a package that declared none, or undefined where none was recorded. */
   approved: PluginAccessRecord["declared"] | undefined;
+  /** The options the newer version is checked with, as its entry in the config gives them. */
+  options: string[];
 }
 
 /** What one plugin comes to before a plan: nothing to do, or the plan. */
@@ -733,7 +537,13 @@ async function updatePlanned(
         },
     changes
   );
-  return { planned: { ...planned, plan }, plan, graduation: moved, approved };
+  return {
+    planned: { ...planned, plan },
+    plan,
+    graduation: moved,
+    approved,
+    options: [],
+  };
 }
 
 /**
@@ -759,7 +569,9 @@ async function planUpdate(
   }
   const added = await addedPackage(cwd, target.package);
   if (added === undefined) throw pluginNotAdded(target.package);
-  const read = await (sources.site ?? (() => installedSiteFacts(cwd)))();
+  const read = await (
+    sources.site ?? (() => installedSiteFacts(cwd, configFileOf(cwd, options)))
+  )();
   // The version is chosen against the site as the project has it; the add's
   // plan reads the same facts as read, so its own notes say what was left
   // unchecked, such as a database named by another folder's files.
@@ -773,6 +585,15 @@ async function planUpdate(
     sources.catalogue ?? PLUGIN_CATALOGUE
   );
   if (to.kind === "done") return to;
+  // The newer version is checked with the options the plugin's entry in the
+  // config gives, which the update keeps as it is.
+  const file = configFileOf(cwd, options);
+  const listed = await listedOptionsIn({
+    file,
+    packageName: target.package,
+    exportName: exportNameOf(added.manifest),
+  });
+  let checkedWith: string[] = [];
   const planned = await planAdd(
     to.given,
     cwd,
@@ -785,19 +606,59 @@ async function planUpdate(
           to.graduation === undefined ? pinned : target.package,
           options
         ),
+      options: manifest => {
+        checkedWith = optionsToCheckWith({
+          listed,
+          manifest,
+          cwd,
+          file,
+          name: target.package,
+        });
+        return checkedWith;
+      },
     }
   );
   return {
     kind: "plan",
-    planned: await updatePlanned(
-      planned,
-      added,
-      target.package,
-      to.graduation,
-      cwd,
-      options
-    ),
+    planned: {
+      ...(await updatePlanned(
+        planned,
+        added,
+        target.package,
+        to.graduation,
+        cwd,
+        options
+      )),
+      options: checkedWith,
+    },
   };
+}
+
+/**
+ * Whether the person at a terminal approves the access the newer version
+ * asks for beyond the record, and the update with it; with no one to ask,
+ * the run is refused.
+ */
+async function approvedNewAccess(
+  update: PluginUpdatePlan["update"],
+  ask: boolean,
+  options: ResolvedUpdateOptions
+): Promise<boolean> {
+  if (!ask) {
+    throw pluginUpdateNewAccess(
+      update.from.package,
+      update.to.version ?? "",
+      update.access.added,
+      options.json === true ? "json" : "no-terminal"
+    );
+  }
+  const answer = await answered(
+    await clack.confirm({
+      message: `Approve the new access and apply this update? ${update.to.package} ${update.to.version ?? ""} would now ${update.access.added.join("; ")}.`,
+      initialValue: false,
+    })
+  );
+  return answer === true;
 }
 
 /**
@@ -814,21 +675,7 @@ async function approvedUpdate(
   // Access the record does not hold is asked about again, `--yes` or not:
   // only a person at a terminal approves it.
   if (update.access.added.length > 0) {
-    if (!ask) {
-      throw pluginUpdateNewAccess(
-        update.from.package,
-        update.to.version ?? "",
-        update.access.added,
-        options.json === true ? "json" : "no-terminal"
-      );
-    }
-    const answer = await answered(
-      await clack.confirm({
-        message: `Approve the new access and apply this update? ${update.to.package} ${update.to.version ?? ""} would now ${update.access.added.join("; ")}.`,
-        initialValue: false,
-      })
-    );
-    return answer === true;
+    return approvedNewAccess(update, ask, options);
   }
   if (options.yes === true) return true;
   if (!ask) {
@@ -847,7 +694,7 @@ async function approvedUpdate(
   return answer === true;
 }
 
-/** The flags a run in its own process repeats: the project, the config and the plugin's options. */
+/** The flags a run in its own process repeats: the project and the config. */
 function projectFlags(options: ResolvedUpdateOptions): string[] {
   const cwd = resolve(options.cwd ?? process.cwd());
   return [
@@ -856,7 +703,6 @@ function projectFlags(options: ResolvedUpdateOptions): string[] {
     ...(options.config === undefined
       ? []
       : ["--config", resolve(cwd, options.config)]),
-    ...(options.option ?? []).flatMap(value => ["--option", value]),
   ];
 }
 
@@ -868,7 +714,8 @@ function projectFlags(options: ResolvedUpdateOptions): string[] {
  */
 function addInItsOwnProcess(
   name: string,
-  options: ResolvedUpdateOptions
+  options: ResolvedUpdateOptions,
+  pluginOptions: readonly string[]
 ): Promise<OwnRun<PluginAddPlan>> {
   return inItsOwnProcess(
     [
@@ -879,20 +726,26 @@ function addInItsOwnProcess(
       "--yes",
       "--json",
       ...projectFlags(options),
+      ...pluginOptions.flatMap(value => ["--option", value]),
     ],
     true
   );
 }
 
+/** Whether `node_modules` was installed again after a failure: ran, could not be, or was not needed. */
+type PackagesBack = "ran" | "failed" | "not-needed";
+
 /**
  * What the update did, in the add's steps: the install and a graduation's
  * config move as this process made them, every other step as the add in its
- * own process ran it, and how that run ended.
+ * own process ran it, and how that run ended. Its reason is the add's, with
+ * what to do where this process could not install `node_modules` again.
  */
 function mergedApplied(
   outcome: ApplyOutcome["applied"],
   run: OwnRun<PluginAddPlan> | undefined,
-  graduation: Graduation | undefined
+  graduation: Graduation | undefined,
+  packagesBack: PackagesBack
 ): PluginAddApplied {
   const ours = new Set<string>(
     graduation === undefined ? ["install"] : ["install", "config"]
@@ -919,13 +772,28 @@ function mergedApplied(
         )
     ),
     failedStep: done ? null : (theirs.failedStep ?? outcome.failedStep),
-    reason: done ? null : (theirs.reason ?? outcome.reason),
+    reason: done
+      ? null
+      : theirs.reason === null
+        ? outcome.reason
+        : packagesBack === "failed"
+          ? reinstallFailedReason(theirs.reason)
+          : theirs.reason,
     health: theirs.health,
     differences: theirs.differences,
     next: theirs.next,
     remove: theirs.remove,
   };
 }
+
+/** How the failure's error words where `node_modules` stands. */
+const PACKAGES_BACK: Readonly<
+  Record<PackagesBack, "reinstalled" | "not-reinstalled" | "not-needed">
+> = {
+  ran: "reinstalled",
+  failed: "not-reinstalled",
+  "not-needed": "not-needed",
+};
 
 /**
  * Applies an approved update as one step, with the add's way back: the copy
@@ -944,6 +812,7 @@ async function applyUpdate(
   const { planned, plan, graduation } = update;
   const ran = { install: false };
   let run: OwnRun<PluginAddPlan> | undefined;
+  let packagesBack: PackagesBack = "not-needed";
   const outcome = await applyPlan({
     cwd,
     touches: await touchedPaths(cwd, options, plan),
@@ -968,6 +837,7 @@ async function applyUpdate(
             packageName: planned.read.name,
             planned: declarationOf(planned.read.manifest),
           });
+          await checkInstalledDeclaration(cwd, planned.read.name);
           return done;
         },
       },
@@ -982,7 +852,11 @@ async function applyUpdate(
       {
         step: "declaration",
         run: async () => {
-          run = await addInItsOwnProcess(planned.read.name, options);
+          run = await addInItsOwnProcess(
+            planned.read.name,
+            options,
+            update.options
+          );
           if (run.stopped || run.exitCode === 130) throw new ApplyStopped();
           if (run.exitCode !== 0) {
             throw NextlyError.conflict({
@@ -997,11 +871,13 @@ async function applyUpdate(
         },
       },
     ],
-    reinstall: async () =>
-      ran.install ? reinstall(cwd, context) : "not-needed",
+    reinstall: async () => {
+      packagesBack = ran.install ? await reinstall(cwd, context) : "not-needed";
+      return packagesBack;
+    },
     installedPackages: () => installedPackages(plan, cwd),
   });
-  const applied = mergedApplied(outcome.applied, run, graduation);
+  const applied = mergedApplied(outcome.applied, run, graduation, packagesBack);
   const done = { ...plan, applied };
   if (applied.status === "done") {
     return {
@@ -1024,7 +900,7 @@ async function applyUpdate(
           step: applied.failedStep ?? "install",
           reason: applied.reason ?? "it did not finish",
           restored: applied.restored,
-          reinstalled: applied.reinstalled,
+          packages: PACKAGES_BACK[packagesBack],
         });
   return {
     entry: { package: plan.update.from.package, outcome: "failed", plan: done },
@@ -1061,26 +937,23 @@ function doneLines(entry: PluginUpdateEntry): string[] {
 }
 
 /**
- * The options the newer version asks for, each as `<name>=<value>`: as
- * given with `--option`, and any left out asked for at a terminal. The add's
- * apply runs in a process of its own under `--json`, where nothing is asked,
- * so they are settled here and passed to it. With no one to ask, the plan
- * has refused one left out already.
+ * What the update comes to before anything changes: approved or not, or the
+ * refusal that ends it. Access only the app's own config grants is never
+ * granted here: refused before any question, with the line to add.
  */
-async function optionsToPassOn(
-  manifest: PackageManifest,
+async function decided(
+  plan: PluginUpdatePlan,
   options: ResolvedUpdateOptions
-): Promise<string[]> {
-  const declared = readDeclaration(manifest);
-  const given = options.option ?? [];
-  if (declared.kind !== "declared") return [...given];
-  const values = await settleOptions(
-    String(manifest.name),
-    declared.registration.options,
-    given,
-    canPrompt() && options.json !== true ? askInTerminal : undefined
-  );
-  return Object.entries(values).map(([name, value]) => `${name}=${value}`);
+): Promise<boolean | CliError> {
+  try {
+    if (plan.consent.length > 0) {
+      throw pluginAddNeedsConsent(plan.plugin.package, plan.consent);
+    }
+    return await approvedUpdate(plan, options);
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    return error;
+  }
 }
 
 /**
@@ -1106,27 +979,12 @@ async function updateOne(
   if (options.plan === true || options.dryRun === true) {
     return { entry: { package: from, outcome: "planned", plan }, exitCode: 0 };
   }
-  let approval: boolean;
-  let option: string[] = [];
-  try {
-    // Access only the app's own config grants is never granted here: refused
-    // before any question, with the line for the person to add.
-    if (plan.consent.length > 0) {
-      throw pluginAddNeedsConsent(plan.plugin.package, plan.consent);
-    }
-    approval = await approvedUpdate(plan, options);
-    if (approval) {
-      option = await optionsToPassOn(
-        step.planned.planned.read.manifest,
-        options
-      );
-    }
-  } catch (error) {
-    if (!(error instanceof CliError)) throw error;
+  const approval = await decided(plan, options);
+  if (approval instanceof CliError) {
     return {
       entry: { package: from, outcome: "refused", plan },
-      exitCode: updateExitCodeOf(error),
-      error,
+      exitCode: updateExitCodeOf(approval),
+      error: approval,
     };
   }
   if (!approval) {
@@ -1136,12 +994,7 @@ async function updateOne(
       exitCode: 0,
     };
   }
-  const outcome = await applyUpdate(
-    step.planned,
-    cwd,
-    { ...options, option },
-    context
-  );
+  const outcome = await applyUpdate(step.planned, cwd, options, context);
   if (
     outcome.entry.outcome === "applied" ||
     outcome.entry.outcome === "failed"
@@ -1154,15 +1007,22 @@ async function updateOne(
 
 /**
  * The site as the update reads it: this Nextly, the database the environment
- * names, and each Nextly plugin the project's package.json lists, at the
- * version installed. Read from package files alone, never by loading the
- * config: a process keeps the code of a plugin it has loaded, so a plugin
- * loaded before its newer version is installed would stay the older one for
- * every step after the install, its migrations included.
+ * names, and each Nextly plugin the project's package.json lists and its
+ * config imports, at the version installed. Read from package files and the
+ * config's text, never by loading the config: a process keeps the code of a
+ * plugin it has loaded, so a plugin loaded before its newer version is
+ * installed would stay the older one for every step after the install, its
+ * migrations included. A config that can't be read leaves every listed
+ * plugin in.
  */
-async function installedSiteFacts(cwd: string): Promise<PluginSiteFacts> {
+async function installedSiteFacts(
+  cwd: string,
+  configFile: string | undefined
+): Promise<PluginSiteFacts> {
   const plugins: Record<string, string> = {};
+  const imported = await importedPackages(configFile);
   for (const name of await listedPackages(cwd)) {
+    if (imported !== undefined && !imported.has(name)) continue;
     const installed = await findInstalledPackage(cwd, name);
     const version = installed?.manifest.version;
     if (
@@ -1236,7 +1096,9 @@ export async function runUpdateAll(
 ): Promise<UpdateOutcome> {
   const cwd = resolve(options.cwd ?? process.cwd());
   if (options.site !== undefined) throw pluginAddOnSite(options.site, "update");
-  const site = await (sources.site ?? (() => installedSiteFacts(cwd)))();
+  const site = await (
+    sources.site ?? (() => installedSiteFacts(cwd, configFileOf(cwd, options)))
+  )();
   const names = Object.keys(site.plugins);
   if (names.length === 0) {
     context.logger.header("Update a plugin");
@@ -1275,9 +1137,12 @@ function updateInItsOwnProcess(
     ...(json ? ["--json"] : []),
   ];
   return async name => {
+    // Each update puts its own work back when stopped, and nothing here
+    // would after it, so it is waited for however long that takes.
     const run = await inItsOwnProcess<PluginUpdateResult>(
       ["plugins", "update", name, ...flags],
-      json
+      json,
+      { patient: true }
     );
     const { problem } = run;
     return {

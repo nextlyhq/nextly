@@ -1118,9 +1118,18 @@ const FILE_CHANGES_ALWAYS_SHOWN: ReadonlySet<PlannedFile["change"]> = new Set([
 ]);
 
 /**
+ * The env var changes an update shows whatever version declared the
+ * variable, by the same rule: one the apply adds and one left to the person.
+ * One with a value already (`set`) is shown only where it is new.
+ */
+const ENV_CHANGES_ALWAYS_SHOWN: ReadonlySet<
+  PluginAddPlan["env"][number]["change"]
+> = new Set(["add", "by-hand"]);
+
+/**
  * @experimental The plan of an update: `plan`, made for the newer version as
- * `nextly plugins add` makes it, with its env vars narrowed to the ones the
- * update adds, its files to the ones it changes or adds, and `changes`. A
+ * `nextly plugins add` makes it, with its env vars and files narrowed to the
+ * ones the apply writes or leaves to the person, and `changes`. A
  * file is kept by the path the add resolved for it, which may differ from
  * the one declared (`next.config.mjs` for `next.config.ts`), so every file
  * the apply writes is in the plan and in the copy it puts back.
@@ -1131,7 +1140,11 @@ export function pluginUpdatePlan(
 ): PluginUpdatePlan {
   return {
     ...plan,
-    env: plan.env.filter(variable => changes.env.includes(variable.name)),
+    env: plan.env.filter(
+      variable =>
+        ENV_CHANGES_ALWAYS_SHOWN.has(variable.change) ||
+        changes.env.includes(variable.name)
+    ),
     files: plan.files.filter(
       file =>
         FILE_CHANGES_ALWAYS_SHOWN.has(file.change) ||

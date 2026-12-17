@@ -54,6 +54,7 @@ import {
 import {
   pluginNotAdded,
   pluginUpdateFailed,
+  pluginUpdateOptionNotSet,
   pluginUpdateNeedsApproval,
   pluginUpdateNewAccess,
   updateTargetUnclear,
@@ -263,7 +264,15 @@ export const PLUGIN_CASES = {
       step: "database",
       reason: 'relation "missing" does not exist',
       restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
-      reinstalled: true,
+      packages: "reinstalled",
+    }),
+  PLUGIN_UPDATE_OPTION_NOT_SET: () =>
+    pluginUpdateOptionNotSet({
+      name: "@acme/notes",
+      version: "2.0.0",
+      file: "nextly.config.ts",
+      local: "notesPlugin",
+      options: ["color"],
     }),
   PLUGIN_DECLARATION_MALFORMED: () =>
     pluginDeclarationMalformed(PLUGIN, [

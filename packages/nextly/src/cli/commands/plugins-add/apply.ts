@@ -198,6 +198,11 @@ function holdRun(): ApplyGuard {
   };
 }
 
+/** A failure's reason, with what the person does when `node_modules` could not be installed again. */
+export function reinstallFailedReason(reason: string): string {
+  return `${reason} node_modules could not be installed again from the restored lockfile: run your package manager's install.`;
+}
+
 /** A failure's reason, in words. */
 function reasonOf(error: unknown): string {
   if (error instanceof Error && "what" in error) {
@@ -379,7 +384,7 @@ async function finish(
       failedStep: failure.step,
       reason:
         reinstall === "failed"
-          ? `${failure.reason} node_modules could not be installed again from the restored lockfile: run your package manager's install.`
+          ? reinstallFailedReason(failure.reason)
           : failure.reason,
       packages: [],
       health,
