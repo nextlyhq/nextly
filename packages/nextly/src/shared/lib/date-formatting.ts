@@ -29,9 +29,17 @@ export const HAS_EXPLICIT_TIMEZONE_REGEX = /(?:Z|[+-]\d{2}:\d{2})$/i;
 export const SKIP_TIMEZONE_FORMAT_HEADER = "x-nextly-skip-timezone-format";
 
 // Restrict normalization to known timestamp-like keys to avoid mutating
-// user content fields that merely look like dates.
+// user content fields that merely look like dates. A key is a timestamp when
+// a listed word sits at its start or after a `_` (the snake_case names),
+// or when the key is camelCase ending in "At" — the way the system names
+// an instant wherever no separator does (`uploadedAt`, `exportedAt`).
 export const TIMESTAMP_KEY_REGEX =
   /(?:^|_)(createdAt|updatedAt|created_at|updated_at|publishedAt|published_at|deletedAt|deleted_at|lastLoginAt|last_login_at|expires|expiresAt|expires_at|date|time|timestamp|at|on)$/i;
+
+// The camelCase arm of the same rule: a key whose name ends in "At" with the
+// letter before it lowercase. Judged exactly, so a word that merely ends in
+// "at" (`format`, `cat`) and an uppercase one (`UPLOADAT`) stay out.
+export const CAMEL_CASE_AT_KEY_REGEX = /[a-z]At$/;
 
 // ============================================================================
 // Utility Functions
@@ -51,7 +59,7 @@ export function debugTimezone(
 
 export function isTimestampFieldKey(key: string | undefined): boolean {
   if (!key) return false;
-  return TIMESTAMP_KEY_REGEX.test(key);
+  return TIMESTAMP_KEY_REGEX.test(key) || CAMEL_CASE_AT_KEY_REGEX.test(key);
 }
 
 /**
