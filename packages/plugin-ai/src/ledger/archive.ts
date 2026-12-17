@@ -1,0 +1,188 @@
+import {
+  NextlyError,
+  type PluginArchivePage,
+  type PluginArchiveRows,
+  type PluginArchiveTable,
+  type PluginContext,
+} from "@nextlyhq/plugin-sdk";
+import { asc, gt, inArray } from "@nextlyhq/plugin-sdk/db";
+import { z } from "zod";
+
+import { MONTH } from "./month";
+import { usageMonthlyTable, usageTable } from "./tables";
+
+/**
+ * How the ledger and its monthly totals go into an archive: in this site's
+ * own backups, so a restore brings back the site's usage and the spend
+ * counters made again from it; never in an export to another site, whose
+ * spend is its own. Every column is labelled `runtime`, the site's own
+ * working record, and the tables are kept in backups.
+ */
+
+/** A whole number as an archive holds it: a number, or the text a database gave a big one as. */
+const WHOLE = z
+  .union([z.number().int().nonnegative(), z.string().regex(/^\d+$/)])
+  .transform(Number);
+
+/** A ledger row as an archive holds it, read as any outside input. */
+const ARCHIVED_ROW = z.object({
+  id: z.string().min(1).max(36),
+  at: z.coerce.date(),
+  month: z.string().regex(MONTH),
+  taskOwner: z.string().min(1).max(214),
+  taskName: z.string().min(1).max(100),
+  taskVersion: z.number().int().nullable(),
+  provider: z.string().max(40).nullable(),
+  model: z.string().max(200).nullable(),
+  role: z.string().min(1).max(20),
+  tokensIn: WHOLE,
+  tokensOut: WHOLE,
+  costMicroUsd: WHOLE.nullable(),
+  personId: z.string().max(36).nullable(),
+  agentId: z.string().max(64).nullable(),
+  startedBy: z.string().min(1).max(20),
+  jobId: z.string().max(64).nullable(),
+  result: z.string().min(1).max(20),
+});
+
+/** A monthly total as an archive holds it. */
+const ARCHIVED_TOTAL = z.object({
+  id: z.string().min(1).max(36),
+  month: z.string().regex(MONTH),
+  personId: z.string().max(36).nullable(),
+  taskOwner: z.string().min(1).max(214),
+  taskName: z.string().min(1).max(100),
+  provider: z.string().max(40).nullable(),
+  model: z.string().max(200).nullable(),
+  runs: WHOLE,
+  tokensIn: WHOLE,
+  tokensOut: WHOLE,
+  costMicroUsd: WHOLE,
+});
+
+/**
+ * One page of `table`'s rows by id, after the page before's last id, at most
+ * `page.limit` of them: keyset paging, so a table that changes between pages
+ * neither skips nor repeats a row. The cursor is null after a short page.
+ */
+async function pageById(
+  ctx: PluginContext,
+  table: typeof usageTable | typeof usageMonthlyTable,
+  page: PluginArchivePage
+): Promise<PluginArchiveRows> {
+  const columns = ctx.db.table(table);
+  const query = ctx.db.select(table).orderBy(asc(columns.id)).limit(page.limit);
+  const rows = await (
+    typeof page.cursor === "string"
+      ? query.where(gt(columns.id, page.cursor))
+      : query
+  ).all();
+  const last = rows.at(-1);
+  return {
+    rows,
+    cursor: rows.length === page.limit && last !== undefined ? last.id : null,
+  };
+}
+
+/** `rows` parsed by `shape`, refused naming the table when one isn't a row of it. */
+function parsedRows<TShape extends z.ZodType>(
+  table: string,
+  shape: TShape,
+  rows: readonly unknown[]
+): z.infer<TShape>[] {
+  return rows.map(row => {
+    const parsed = shape.safeParse(row);
+    if (!parsed.success) {
+      throw NextlyError.invalidInput({
+        message: `A row of the AI package's "${table}" table in the archive isn't one it can restore.`,
+        logContext: { reason: "ai-archive-row-invalid", table },
+      });
+    }
+    return parsed.data;
+  });
+}
+
+/** Every column of a table, labelled the site's own working record. */
+function runtimeLabels(columns: readonly string[]): Record<string, "runtime"> {
+  return Object.fromEntries(columns.map(column => [column, "runtime"]));
+}
+
+/** The ledger: one row per run, a page at a time by id. */
+export const usageArchiveTable: PluginArchiveTable = {
+  labels: runtimeLabels(Object.keys(ARCHIVED_ROW.shape)),
+  keptInBackups: true,
+  export: (ctx, page) => pageById(ctx, usageTable, page),
+  // A batch handed again (a run that stopped part-way) writes what it wrote
+  // the first time: each row is matched by its id, updated where it is, and
+  // added where it isn't.
+  import: async (ctx, batch) => {
+    const rows = parsedRows("usage", ARCHIVED_ROW, batch.rows);
+    await writeById(rows, {
+      held: ids => {
+        const columns = ctx.db.table(usageTable);
+        return ctx.db.select(usageTable).where(inArray(columns.id, ids)).all();
+      },
+      update: async row => {
+        const columns = ctx.db.table(usageTable);
+        await ctx.db
+          .update(usageTable, row)
+          .where(inArray(columns.id, [row.id]));
+      },
+      insert: rowsToAdd => ctx.db.insert(usageTable, rowsToAdd),
+    });
+  },
+};
+
+/** The monthly totals older rows were rolled into, a page at a time by id. */
+export const usageMonthlyArchiveTable: PluginArchiveTable = {
+  labels: runtimeLabels(Object.keys(ARCHIVED_TOTAL.shape)),
+  keptInBackups: true,
+  export: (ctx, page) => pageById(ctx, usageMonthlyTable, page),
+  import: async (ctx, batch) => {
+    const rows = parsedRows("usage_monthly", ARCHIVED_TOTAL, batch.rows);
+    await writeById(rows, {
+      held: ids => {
+        const columns = ctx.db.table(usageMonthlyTable);
+        return ctx.db
+          .select(usageMonthlyTable)
+          .where(inArray(columns.id, ids))
+          .all();
+      },
+      update: async row => {
+        const columns = ctx.db.table(usageMonthlyTable);
+        await ctx.db
+          .update(usageMonthlyTable, row)
+          .where(inArray(columns.id, [row.id]));
+      },
+      insert: rowsToAdd => ctx.db.insert(usageMonthlyTable, rowsToAdd),
+    });
+  },
+};
+
+/** How one table's rows are read, replaced and added by id. */
+interface ById<TRow extends { readonly id: string }> {
+  readonly held: (ids: string[]) => Promise<readonly { readonly id: string }[]>;
+  readonly update: (row: TRow) => Promise<void>;
+  readonly insert: (rows: TRow[]) => Promise<void>;
+}
+
+/**
+ * `rows` written by their ids: the ones already here replaced, the others
+ * added in one statement. Read first rather than inserted and caught, as a
+ * failed insert ends a PostgreSQL transaction, and an update that changes
+ * nothing counts no rows on MySQL.
+ */
+async function writeById<TRow extends { readonly id: string }>(
+  rows: readonly TRow[],
+  table: ById<TRow>
+): Promise<void> {
+  if (rows.length === 0) return;
+  const here = new Set(
+    (await table.held(rows.map(row => row.id))).map(row => row.id)
+  );
+  for (const row of rows.filter(each => here.has(each.id))) {
+    await table.update(row);
+  }
+  const added = rows.filter(each => !here.has(each.id));
+  if (added.length > 0) await table.insert(added);
+}

@@ -1,5 +1,6 @@
 import type { FolderRegister } from "../plugin-builder";
 
+import { usageArchiveTable, usageMonthlyArchiveTable } from "./archive";
 import { USAGE_ROLLUP_SCHEDULE, usageRollupJob } from "./rollup";
 import { usageRoutes } from "./routes";
 import { rebuildSpend } from "./spend";
@@ -11,10 +12,12 @@ import { startLedger } from "./started";
  * the months kept into monthly totals, and its schedule; at start, keeps the
  * plugin's database, Inbox, jobs and logger for the run's steps.
  *
- * The spend counters are declared derived: no export, backup or copy to
- * another site carries them, and once an import or restore ends, core calls
- * `rebuild`, which makes every month's counters again from this site's
- * ledger, so they never hold another site's sums or miss rows the run wrote.
+ * The ledger and its monthly totals go into this site's own backups, and
+ * never into an export to another site. The spend counters are declared
+ * derived: no archive carries them, and once an import or restore ends, core
+ * calls `rebuild`, which makes every month's counters again from the ledger
+ * then on the site, a restored one included, so they never hold another
+ * site's sums or miss rows the run wrote.
  */
 export const registerLedger: FolderRegister = (builder, runtime) => {
   builder.contribute({
@@ -22,6 +25,10 @@ export const registerLedger: FolderRegister = (builder, runtime) => {
     jobs: [usageRollupJob(runtime)],
     schedules: [USAGE_ROLLUP_SCHEDULE],
     archive: {
+      tables: {
+        usage: usageArchiveTable,
+        usage_monthly: usageMonthlyArchiveTable,
+      },
       derived: { tables: ["spend"] },
       rebuild: ctx => rebuildSpend(ctx.db),
     },
