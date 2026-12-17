@@ -31,7 +31,7 @@ export default defineConfig({
 });
 ```
 
-With both `collections` and `singles` left out, as here, SEO goes to every collection and Single the site defines, in code or in the Schema Builder, including types made later, and to Page Builder's `pages`. Users, media and other plugins' collections never get it. Leave a type out with `exclude` (experimental), for example `seoPlugin({ exclude: ["audit-log"] })`.
+With both `collections` and `singles` left out, as here, SEO goes to every collection and Single the site defines, in code or in the Schema Builder, including types made later, and to Page Builder's `pages`. Users and media never get it, and neither does a plugin's collection unless its plugin marks it as the site's content (`siteContent: true`). Leave a type out with `exclude` (experimental), for example `seoPlugin({ exclude: ["audit-log"] })`.
 
 To give SEO only to some types, name them. Then only the named types get it, and every other type is untouched:
 

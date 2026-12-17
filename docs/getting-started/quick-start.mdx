@@ -34,7 +34,7 @@ bun create nextly-app@alpha my-app -y && cd my-app && bun run dev
 
 ## Create the project
 
-The CLI writes the project from the Blank template and installs its packages. Then it adds Page Builder, SEO and Forms, each through the project's own `nextly plugins add`, so they are set up exactly as if you added them later: each plugin's package, its line in `nextly.config.ts` (`plugins: [pageBuilder(), seoPlugin(), formBuilderPlugin]`) and its tables. It writes the types and the first migration and, when the folder is not already inside a git repository, makes a git repository with a first commit.
+The CLI writes the project from the Blank template and installs its packages. Then it adds Page Builder, SEO and Forms, each through the project's own `nextly plugins add`, so each is added the way you would add it later: the plugin's package and its line in `nextly.config.ts` (`plugins: [pageBuilder(), seoPlugin(), formBuilderPlugin]`). The new database is not migrated yet, so the installer makes no tables: the plugins' tables come later, with the rest of the schema. It writes the types and the first migration and, when the folder is not already inside a git repository, makes a git repository with a first commit.
 
 It also writes the skills for coding agents in `.agents/skills/` and `.claude/skills/`, and a `.env`, which it adds to `.gitignore`. Every new Nextly project also ships with an AGENTS.md and CLAUDE.md written for coding agents.
 
