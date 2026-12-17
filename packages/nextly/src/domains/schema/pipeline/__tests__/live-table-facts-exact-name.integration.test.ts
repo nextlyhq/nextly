@@ -26,6 +26,9 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../../plugins/test-nextly";
+import { companionUniqueIndexName } from "../../../i18n/migration/companion-unique-indexes";
+import { ensureCompanionTable } from "../../../i18n/runtime/companion-io";
+import { reconcileCompanionUniqueIndexes } from "../../../i18n/runtime/companion-unique-reconcile";
 import { DrizzleStatementExecutor } from "../../services/drizzle-statement-executor";
 import { introspectLiveSnapshot } from "../diff/introspect-live";
 import { applyDesiredSchema } from "../index";
@@ -161,6 +164,8 @@ describeEachDialect(
     });
 
     it("removes a field whose column nothing else stands on, keeping the plugin's index", async () => {
+      // The check for keys pointing into the table resolves it by its exact name: folded, it finds
+      // no relation and refuses every column removal on the table as unreadable.
       const instance = await boot(dialect);
       vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", `${TABLE}.note`);
 
@@ -173,6 +178,116 @@ describeEachDialect(
       const after = await shapeOf(instance, dialect);
       expect(after.columns).not.toContain("note");
       expect(after.indexes).toContain("code");
+    });
+  }
+);
+
+/** A translated collection whose table is named with capitals, and its translations table. */
+const ARTICLES = "xn_articles";
+const ARTICLES_TABLE = "dc_XnCase_Articles";
+const ARTICLES_COMPANION = `${ARTICLES_TABLE}_locales`;
+const HANDLE_INDEX = companionUniqueIndexName(ARTICLES_COMPANION, "handle");
+
+describeEachDialect(
+  "a translated unique field of a collection whose table is named with capitals",
+  dialect => {
+    /** The translated collection, `handle` kept per language. */
+    async function bootArticles(): Promise<TestNextly> {
+      handle = await createTestNextly({
+        dialect,
+        collections: [
+          defineCollection({
+            slug: ARTICLES,
+            dbName: "XnCase_Articles",
+            localized: true,
+            fields: [text({ name: "handle" })],
+          }),
+        ],
+        localization: { locales: ["en", "fr"], defaultLocale: "en" },
+      });
+      // The translations table, as a start makes it where it is missing.
+      await ensureCompanionTable(handle.adapter, {
+        builtBy: "codeFirst",
+        slug: ARTICLES,
+        tableName: ARTICLES_TABLE,
+        fields: [{ name: "handle", type: "text" }],
+        dialect,
+      });
+      return handle;
+    }
+
+    /**
+     * One sync of the translations table's unique indexes for `handle`, as `db:sync` and the
+     * development reload run it, with the statements it ran and what it reported.
+     */
+    async function sync(instance: TestNextly, unique: boolean) {
+      const executed = vi.spyOn(instance.adapter, "executeQuery");
+      const reported: string[] = [];
+      try {
+        await reconcileCompanionUniqueIndexes(
+          instance.adapter,
+          {
+            builtBy: "codeFirst",
+            tableName: ARTICLES_TABLE,
+            fields: [{ name: "handle", type: "text", unique }],
+          },
+          error =>
+            reported.push(
+              error instanceof Error ? error.message : String(error)
+            )
+        );
+        return {
+          reported,
+          ran: executed.mock.calls.map(([statement]) => statement),
+        };
+      } finally {
+        executed.mockRestore();
+      }
+    }
+
+    /** The names of the translations table's indexes, from the live snapshot. */
+    async function companionIndexes(instance: TestNextly): Promise<string[]> {
+      const snapshot = await introspectLiveSnapshot(
+        instance.adapter.getDrizzle(),
+        dialect,
+        [ARTICLES_COMPANION]
+      );
+      return (
+        snapshot.tables.find(t => t.name === ARTICLES_COMPANION)?.indexes ?? []
+      ).map(index => index.name);
+    }
+
+    async function write(instance: TestNextly, value: string) {
+      return instance.nextly.create({
+        collection: ARTICLES,
+        data: { handle: value },
+        locale: "en",
+        overrideAccess: true,
+      });
+    }
+
+    it("drops the per-language index when the field stops being unique, and plans nothing on a second run", async () => {
+      const instance = await bootArticles();
+      expect((await sync(instance, true)).reported).toEqual([]);
+      // The fixture's control: the index is there, and refuses a value twice in one language.
+      expect(await companionIndexes(instance)).toContain(HANDLE_INDEX);
+      await write(instance, "about");
+      await expect(write(instance, "about")).rejects.toThrow();
+
+      // Soft, so a second run that plans the index again does not hide what turning it off does.
+      const again = await sync(instance, true);
+      expect
+        .soft(again.ran.filter(statement => /INDEX/i.test(statement)))
+        .toEqual([]);
+
+      const off = await sync(instance, false);
+
+      expect(off.reported).toEqual([]);
+      expect(
+        await companionIndexes(instance),
+        JSON.stringify({ statementsRun: off.ran })
+      ).not.toContain(HANDLE_INDEX);
+      expect(await write(instance, "about")).toBeTruthy();
     });
   }
 );
