@@ -28,6 +28,9 @@ function withLeftOut(usage: AIRunUsage, leftOut: number): AIRunUsage {
   };
 }
 
+/** The run's span attribute naming its ledger row: an id, never content. */
+const RUN_ID = "nextly.ai.run.id";
+
 /** The code a failed run's record and span carry: its error's own, when it has one. */
 function codeOf(error: unknown): string {
   return NextlyError.is(error) ? String(error.code) : "INTERNAL_ERROR";
@@ -78,6 +81,11 @@ export async function runPipeline(
   // `afterFailure`: the run already failed, and its own failure is what its
   // caller must see, so a record that can't be written as well is noted on
   // the span rather than thrown over it.
+  //
+  // What the record made of the run comes back here: the cost its ledger
+  // row was given goes on the usage core is handed, so core's usage event
+  // and the ledger give the run one cost, and the row's id goes on the
+  // run's span, so a trace leads to the run's row.
   const record = async (
     result: RunEnd,
     code: string | null,
@@ -101,7 +109,9 @@ export async function runPipeline(
       agentId: run.request.agent?.id ?? null,
     };
     try {
-      await steps.usage(ended);
+      const kept = await steps.usage(ended);
+      usage = { ...usage, estimatedCostMicroUsd: kept.estimatedCostMicroUsd };
+      if (kept.runId !== null) span.setAttribute(RUN_ID, kept.runId);
     } catch (error) {
       if (!afterFailure) throw error;
       span.addEvent("nextly.ai.record_failed");

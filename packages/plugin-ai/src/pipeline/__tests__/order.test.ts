@@ -18,6 +18,7 @@ import type {
 } from "../types";
 
 import { altTextTask, noTracer, requestFor } from "./fixtures";
+import { NOTHING_RECORDED } from "../steps/usage";
 
 const TASK = altTextTask({ version: 3 });
 
@@ -77,7 +78,7 @@ function recording(overrides: Partial<PipelineSteps> = {}): {
     result: (_run, handed) => Promise.resolve(handed.answer),
     usage: record => {
       records.push(record);
-      return Promise.resolve();
+      return Promise.resolve(NOTHING_RECORDED);
     },
   };
   const merged = { ...base, ...overrides };

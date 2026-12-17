@@ -10,6 +10,7 @@ import {
   getConfiguredTestDialects,
   type TestDialect,
 } from "@nextlyhq/plugin-sdk/testing";
+import type { AIUsageEvent } from "nextly/ai-contract";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
@@ -51,9 +52,9 @@ describe.each(getConfiguredTestDialects())(
         expect((await t.run("unusable")).code).not.toBeNull();
         // Refused before it was admitted, by a budget of nothing.
         const zero = { site: 0, perPerson: null, tasks: [] };
-        expect(
-          (await t.route("PUT", "budgets", t.ownerKey, zero)).status
-        ).toBe(200);
+        expect((await t.route("PUT", "budgets", t.ownerKey, zero)).status).toBe(
+          200
+        );
         expect((await t.run("describe")).code).toBe("AI_BUDGET_USED_UP");
         expect(
           (
@@ -99,6 +100,27 @@ describe.each(getConfiguredTestDialects())(
           personId: t.ownerId,
           jobId: null,
         });
+      },
+      SLOW
+    );
+
+    it(
+      "gives core's usage event the cost the run's row was given",
+      async () => {
+        const events: AIUsageEvent[] = [];
+        const stop = t.site.nextly.ai.onUsage(event => {
+          events.push(event);
+        });
+        try {
+          expect((await t.run("describe")).code).toBeNull();
+        } finally {
+          stop();
+        }
+        const [row] = await t.rows();
+        expect(wholeNumber(row?.costMicroUsd)).toBe(ROW_COST);
+        expect(events.map(event => event.estimatedCostMicroUsd)).toEqual([
+          ROW_COST,
+        ]);
       },
       SLOW
     );
