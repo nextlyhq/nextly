@@ -17,7 +17,10 @@ import { AI_TABLES } from "../schema/tables";
  */
 
 /** A column's kind and whether it may be empty, as the definition resolves it. */
-type ColumnShape = readonly [kind: "varchar" | "timestamp" | "integer" | "bigint", nullable: boolean];
+type ColumnShape = readonly [
+  kind: "varchar" | "timestamp" | "integer" | "bigint",
+  nullable: boolean,
+];
 
 /** What a column of `kind` holds, as `ctx.db` reads and writes it. */
 type ValueOfKind<TKind> = TKind extends "timestamp"

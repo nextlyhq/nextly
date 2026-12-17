@@ -61,7 +61,14 @@ export function budgetRoutes(runtime: AIRuntime): PluginRoute[] {
           const people = (await monthTotals(ctx.db, month)).byPerson.flatMap(
             line => (line.personId === null ? [] : [line.personId])
           );
-          await alertBudgetsSaved(ledger, runtime, month, before, after, people);
+          await alertBudgetsSaved(
+            ledger,
+            runtime,
+            month,
+            before,
+            after,
+            people
+          );
         }
         return respondMutation("The AI budgets are saved.", budgetsView(after));
       },

@@ -2,7 +2,7 @@ import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
 import { microToUsd, usdToMicro } from "./money";
-import { NO_BUDGETS, STORED_BUDGETS, type Budgets } from "./rules";
+import { NO_BUDGETS, STORED_BUDGETS, TASK_NAMED, type Budgets } from "./rules";
 import { readSetting, writeSetting } from "./settings-row";
 
 /** The settings row the budgets are saved under. */
@@ -53,13 +53,7 @@ const BUDGETS_BODY = z.strictObject({
   site: USD_AMOUNT.nullable(),
   perPerson: USD_AMOUNT.nullable(),
   tasks: z
-    .array(
-      z.strictObject({
-        owner: z.string().min(1).max(214),
-        name: z.string().min(1).max(100),
-        limitUsd: USD_AMOUNT,
-      })
-    )
+    .array(z.strictObject({ ...TASK_NAMED, limitUsd: USD_AMOUNT }))
     .max(500),
 });
 
@@ -85,7 +79,9 @@ export async function saveBudgets(
     name: task.name,
     limitMicroUsd: task.limitUsd,
   }));
-  const named = new Set(tasks.map(task => JSON.stringify([task.owner, task.name])));
+  const named = new Set(
+    tasks.map(task => JSON.stringify([task.owner, task.name]))
+  );
   if (named.size !== tasks.length) {
     throw NextlyError.invalidInput({
       message: "Give each task one budget: a task is named twice.",

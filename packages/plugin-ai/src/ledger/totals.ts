@@ -1,9 +1,6 @@
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
 import { and, asc, eq, gt } from "@nextlyhq/plugin-sdk/db";
-import type {
-  InferRow,
-  PluginTransaction,
-} from "@nextlyhq/plugin-sdk/schema";
+import type { InferRow, PluginTransaction } from "@nextlyhq/plugin-sdk/schema";
 
 import { usageMonthlyTable, usageTable } from "./tables";
 

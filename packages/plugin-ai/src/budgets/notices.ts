@@ -129,14 +129,22 @@ async function fixedOf(
   const month = monthOf(new Date());
   const budgets = await readBudgets(ledger.db);
   const fixed = new Set<string>();
-  const standing: { subjectId: string; mark: BudgetMark; budget: AppliedBudget }[] = [];
+  const standing: {
+    subjectId: string;
+    mark: BudgetMark;
+    budget: AppliedBudget;
+  }[] = [];
   for (const subjectId of subjectIds) {
     const [subjectMonth, mark, ...key] = subjectId.split("|");
     const budget = budgetsInMonth(budgets, personOf(key.join("|"))).find(
       each => scopeKey(each.scope) === key.join("|")
     );
     const reached = BUDGET_MARKS.find(each => String(each) === mark);
-    if (subjectMonth !== month || budget === undefined || reached === undefined) {
+    if (
+      subjectMonth !== month ||
+      budget === undefined ||
+      reached === undefined
+    ) {
       fixed.add(subjectId);
     } else {
       standing.push({ subjectId, mark: reached, budget });

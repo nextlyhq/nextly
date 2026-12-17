@@ -1,0 +1,271 @@
+/**
+ * Monthly budgets on a started site, on each dialect: none by default; a run
+ * whose estimate would take the site's, its person's or its task's budget
+ * past its limit refused before anything is sent, one that just fits let
+ * through; a model with no price refused while a budget applies; the Inbox
+ * told once at 80% and once at 100%, and the alerts closed when the budget
+ * is raised; and "Test my key" run and recorded whatever the budgets say.
+ */
+import {
+  getConfiguredTestDialects,
+  type TestDialect,
+} from "@nextlyhq/plugin-sdk/testing";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  ESTIMATE,
+  OWNER,
+  PRICE,
+  ROW_COST,
+  startLedgerSite,
+  type LedgerTestSite,
+} from "../ledger/__tests__/site";
+import { startsAgainOn } from "../ledger/month";
+import { AI_PLUGIN_NAME } from "../name";
+
+import { BUDGET_NOTICE_KEY } from "./notices";
+
+const SLOW = 180_000;
+const NONE = { site: null, perPerson: null, tasks: [] };
+/** What this month's runs have spent before each edge: $40. */
+const SPENT = 40_000_000;
+
+describe.each(getConfiguredTestDialects())(
+  "AI budgets on %s",
+  (dialect: TestDialect) => {
+    let t: LedgerTestSite;
+    const month = () => new Date().toISOString().slice(0, 7);
+
+    beforeAll(async () => {
+      t = await startLedgerSite(dialect);
+    }, SLOW);
+
+    afterAll(async () => {
+      await t?.destroy();
+    });
+
+    beforeEach(async () => {
+      await t.clear();
+    });
+
+    /** Saves `budgets` through the AI settings' route, as the owner. */
+    async function setBudgets(budgets: unknown): Promise<void> {
+      const saved = await t.route("PUT", "budgets", t.ownerKey, budgets);
+      expect(saved.status).toBe(200);
+    }
+
+    it(
+      "sets no budget on a new site, and takes budgets only from those who manage the AI settings",
+      async () => {
+        const read = await t.route("GET", "budgets", t.ownerKey);
+        expect(read.status).toBe(200);
+        expect(await read.json()).toEqual(NONE);
+        // With no budget, a run goes ahead whatever the month has spent.
+        await t.seed({ costMicroUsd: 999_000_000 });
+        expect((await t.run("describe")).code).toBeNull();
+
+        expect(
+          (await t.route("PUT", "budgets", t.strangerKey, { ...NONE, site: 1 }))
+            .status
+        ).toBe(403);
+        expect((await t.route("GET", "budgets", t.strangerKey)).status).toBe(
+          403
+        );
+        expect(
+          await (await t.route("GET", "budgets", t.ownerKey)).json()
+        ).toEqual(NONE);
+      },
+      SLOW
+    );
+
+    // Each budget at its edge: this month's spend and the run's estimate
+    // reaching the limit exactly goes ahead; a micro-dollar less refuses.
+    const edges = [
+      {
+        budget: "site",
+        words: "the site's monthly AI budget",
+        set: (limitUsd: string) => ({ ...NONE, site: limitUsd }),
+        // Every run counts against the site's.
+        others: [] as {
+          taskOwner?: string;
+          taskName?: string;
+          personId?: string;
+        }[],
+      },
+      {
+        budget: "person",
+        words: "your monthly AI budget",
+        set: (limitUsd: string) => ({ ...NONE, perPerson: limitUsd }),
+        // Another person's spend is theirs, not the owner's.
+        others: [{ personId: "someone-else" }],
+      },
+      {
+        budget: "task",
+        words: "this task's monthly AI budget",
+        set: (limitUsd: string) => ({
+          ...NONE,
+          tasks: [{ owner: OWNER, name: "describe", limitUsd }],
+        }),
+        // Another plugin's task is another task.
+        others: [{ taskOwner: "@test/media", taskName: "alt-text" }],
+      },
+    ];
+    for (const edge of edges) {
+      it(
+        `holds a run to ${edge.words}: just over is refused before anything is sent, just within goes ahead`,
+        async () => {
+          try {
+            await t.seed({ costMicroUsd: SPENT });
+            for (const other of edge.others) {
+              await t.seed({ ...other, costMicroUsd: 100_000_000 });
+            }
+            const rowsBefore = (await t.rows()).length;
+            const sentBefore = t.models.requests.length;
+
+            await setBudgets(edge.set("43.999999"));
+            const refused = await t.run("describe");
+            expect(refused.code).toBe("AI_BUDGET_USED_UP");
+            expect(refused.message).toContain(edge.words);
+            expect(refused.message).toContain(
+              "$40.00 of $44.00 is used this month (estimated)"
+            );
+            expect(refused.message).toContain(
+              `starts again on ${startsAgainOn(month())} (UTC)`
+            );
+            // Refused before anything was sent, and spent nothing.
+            expect(t.models.requests.length).toBe(sentBefore);
+            expect(await t.rows()).toHaveLength(rowsBefore);
+
+            await setBudgets(edge.set(String((SPENT + ESTIMATE) / 1_000_000)));
+            expect((await t.run("describe")).code).toBeNull();
+            expect(t.models.requests.length).toBe(sentBefore + 1);
+            expect(await t.rows()).toHaveLength(rowsBefore + 1);
+          } finally {
+            await setBudgets(NONE);
+          }
+        },
+        SLOW
+      );
+    }
+
+    it(
+      "refuses a run a budget applies to while its model has no price, and runs it once priced at zero",
+      async () => {
+        try {
+          await setBudgets({ ...NONE, site: 1_000 });
+          const unpriced = await t.route("PUT", "prices", t.ownerKey, {
+            overrides: [],
+          });
+          expect(unpriced.status).toBe(200);
+          const sentBefore = t.models.requests.length;
+          const refused = await t.run("describe");
+          expect(refused.code).toBe("AI_MODEL_NOT_PRICED");
+          expect(refused.message).toContain(
+            "a local model can be given a price of zero"
+          );
+          expect(t.models.requests.length).toBe(sentBefore);
+          expect(await t.rows()).toHaveLength(0);
+
+          await t.route("PUT", "prices", t.ownerKey, {
+            overrides: [
+              {
+                provider: "stub",
+                model: "small",
+                inUsdPerMillion: 0,
+                outUsdPerMillion: 0,
+              },
+            ],
+          });
+          expect((await t.run("describe")).code).toBeNull();
+          expect((await t.rows()).map(row => Number(row.costMicroUsd))).toEqual(
+            [0]
+          );
+        } finally {
+          await t.route("PUT", "prices", t.ownerKey, PRICE);
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
+
+    it(
+      "tells those who manage the AI settings once at 80% and once at 100%, lets Test my key run past the limit, and closes the alerts when the budget is raised",
+      async () => {
+        const alerts = async (open?: boolean) =>
+          (
+            await t.site.nextly.notices.find({
+              userId: t.ownerId,
+              tab: "alerts",
+              kind: BUDGET_NOTICE_KEY,
+              ...(open === undefined ? {} : { open }),
+            })
+          ).items;
+        /** The site budget's alerts, open or fixed. */
+        const siteAlerts = async () =>
+          (await alerts()).filter(each =>
+            each.title.startsWith("The site's monthly AI budget")
+          );
+        try {
+          // The alerts earlier cases raised were fixed when their budgets
+          // were removed.
+          expect(await alerts(true)).toEqual([]);
+
+          // A $100 budget with $79.995 spent: the next run's row crosses 80%.
+          await setBudgets({ ...NONE, site: 100 });
+          await t.seed({ costMicroUsd: 79_995_000 });
+          expect((await t.run("describe")).code).toBeNull();
+          expect((await alerts(true)).map(each => each.title)).toEqual([
+            "The site's monthly AI budget is 80% used",
+          ]);
+          // Recorded again by the next run: still one alert, the one the
+          // site's earlier budget raised, open again for this limit.
+          expect((await t.run("describe")).code).toBeNull();
+          expect(await siteAlerts()).toHaveLength(1);
+
+          // $99.995 spent: a run's estimate no longer fits, so it is refused.
+          await t.seed({
+            costMicroUsd: 99_995_000 - 79_995_000 - 2 * ROW_COST,
+          });
+          expect((await t.run("describe")).code).toBe("AI_BUDGET_USED_UP");
+          // "Test my key" runs whatever the budgets say, and is recorded,
+          // taking the month past its limit.
+          expect(
+            (await t.run("test", { owner: AI_PLUGIN_NAME })).code
+          ).toBeNull();
+          const tested = (await t.rows()).filter(
+            row => row.taskOwner === AI_PLUGIN_NAME && row.taskName === "test"
+          );
+          expect(tested.map(row => row.result)).toEqual(["kept"]);
+
+          const open = await alerts(true);
+          expect(open.map(each => each.title).sort()).toEqual([
+            "The site's monthly AI budget is 100% used",
+            "The site's monthly AI budget is 80% used",
+          ]);
+          const usage = (await (
+            await t.route("GET", "usage", t.ownerKey)
+          ).json()) as {
+            meta: { budgets: Record<string, unknown>[] };
+          };
+          expect(usage.meta.budgets).toEqual([
+            {
+              budget: "site",
+              limitMicroUsd: 100_000_000,
+              estimatedUsedMicroUsd: 99_995_000 + ROW_COST,
+              percent: 100,
+              marksReached: [80, 100],
+            },
+          ]);
+
+          // Raised above what is used: both alerts are fixed.
+          await setBudgets({ ...NONE, site: 500 });
+          expect(await alerts(true)).toEqual([]);
+          expect(await siteAlerts()).toHaveLength(2);
+        } finally {
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
+  }
+);

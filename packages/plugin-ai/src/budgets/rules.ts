@@ -31,18 +31,25 @@ export const NO_BUDGETS: Budgets = { site: null, perPerson: null, tasks: [] };
 /** A limit in micro-dollars: a whole number, zero (nothing may be spent) or more. */
 const LIMIT = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
+/**
+ * How a task's budget names its task, as stored and as sent: the plugin's
+ * package name (at most npm's 214 characters) and the task's name. One
+ * shape for both, so what may be saved is what is read back.
+ */
+export const TASK_NAMED: {
+  readonly owner: z.ZodString;
+  readonly name: z.ZodString;
+} = {
+  owner: z.string().min(1).max(214),
+  name: z.string().min(1).max(100),
+};
+
 /** The budgets as stored in the AI settings, parsed again whenever read. */
 export const STORED_BUDGETS: z.ZodType<Budgets> = z.strictObject({
   site: LIMIT.nullable(),
   perPerson: LIMIT.nullable(),
   tasks: z
-    .array(
-      z.strictObject({
-        owner: z.string().min(1).max(214),
-        name: z.string().min(1).max(100),
-        limitMicroUsd: LIMIT,
-      })
-    )
+    .array(z.strictObject({ ...TASK_NAMED, limitMicroUsd: LIMIT }))
     .max(500),
 });
 
@@ -119,8 +126,10 @@ export function firstOverLimit(
  * near its limit refuses one a little early rather than late; the ledger
  * records what it really used.
  */
-export const DEFAULT_ESTIMATE: Readonly<{ tokensIn: number; tokensOut: number }> =
-  { tokensIn: 2_000, tokensOut: 1_000 };
+export const DEFAULT_ESTIMATE: Readonly<{
+  tokensIn: number;
+  tokensOut: number;
+}> = { tokensIn: 2_000, tokensOut: 1_000 };
 
 /** A task's estimate of one run, as a task may declare it. */
 const COST_HINT = z.object({
@@ -131,7 +140,9 @@ const COST_HINT = z.object({
 /**
  * The tokens a run of a task is estimated at: the task's own cost hint where
  * the declaration Nextly hands the run carries one, else
- * {@link DEFAULT_ESTIMATE}. A hint that doesn't parse is ignored for the
+ * {@link DEFAULT_ESTIMATE}. The declaration this version of Nextly hands over
+ * leaves a task's `costHint` out, so until one that carries it, every run is
+ * estimated at the default. A hint that doesn't parse is ignored for the
  * default, as one a task never gave.
  */
 export function estimatedTokens(

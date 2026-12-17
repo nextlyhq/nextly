@@ -1,0 +1,373 @@
+/**
+ * The usage ledger on a started site, on each dialect: one row per admitted
+ * run, however it ended, none for a refused one, and no content in any of
+ * them; a waiting run's result settled later; rows older than the months
+ * kept rolled into monthly totals, once; and the usage route's totals and
+ * CSV, for those who manage the AI settings only.
+ */
+import { eq } from "@nextlyhq/plugin-sdk/db";
+import {
+  getConfiguredTestDialects,
+  type TestDialect,
+} from "@nextlyhq/plugin-sdk/testing";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  OWNER,
+  PHRASE,
+  ROW_COST,
+  startLedgerSite,
+  type LedgerTestSite,
+} from "./__tests__/site";
+import { updateRunResult } from "./record";
+import { rollUpOldUsage } from "./rollup";
+import { usageMonthlyTable, usageTable } from "./tables";
+import { wholeNumber } from "./totals";
+
+const SLOW = 180_000;
+
+describe.each(getConfiguredTestDialects())(
+  "the AI usage ledger on %s",
+  (dialect: TestDialect) => {
+    let t: LedgerTestSite;
+
+    beforeAll(async () => {
+      t = await startLedgerSite(dialect);
+    }, SLOW);
+
+    afterAll(async () => {
+      await t?.destroy();
+    });
+
+    beforeEach(async () => {
+      await t.clear();
+    });
+
+    it(
+      "records one row per run: kept when answered, cached from the cache, failed, and none when refused",
+      async () => {
+        expect((await t.run("describe")).code).toBeNull();
+        expect((await t.run("remembered")).code).toBeNull();
+        expect((await t.run("unusable")).code).not.toBeNull();
+        // Refused before it was admitted, by a budget of nothing.
+        const zero = { site: 0, perPerson: null, tasks: [] };
+        expect(
+          (await t.route("PUT", "budgets", t.ownerKey, zero)).status
+        ).toBe(200);
+        expect((await t.run("describe")).code).toBe("AI_BUDGET_USED_UP");
+        expect(
+          (
+            await t.route("PUT", "budgets", t.ownerKey, {
+              ...zero,
+              site: null,
+            })
+          ).status
+        ).toBe(200);
+        expect(
+          (await t.run("describe", { agent: { id: "agent-7" } })).code
+        ).toBeNull();
+
+        const rows = (await t.rows()).sort((a, b) =>
+          String(a.id) < String(b.id) ? -1 : 1
+        );
+        expect(
+          rows.map(row => [
+            row.taskName,
+            row.result,
+            wholeNumber(row.tokensIn),
+            wholeNumber(row.tokensOut),
+            row.costMicroUsd === null ? null : wholeNumber(row.costMicroUsd),
+            row.startedBy,
+            row.agentId,
+          ])
+        ).toEqual([
+          ["describe", "kept", 5, 3, ROW_COST, "api", null],
+          // The cache answered: no tokens, so no cost.
+          ["remembered", "cached", 0, 0, 0, "api", null],
+          // The model answered off the task's shape: it still cost.
+          ["unusable", "failed", 5, 3, ROW_COST, "api", null],
+          ["describe", "kept", 5, 3, ROW_COST, "agent", "agent-7"],
+        ]);
+        const [first] = rows;
+        expect(first).toMatchObject({
+          month: new Date().toISOString().slice(0, 7),
+          taskOwner: OWNER,
+          taskVersion: 1,
+          provider: "stub",
+          model: "small",
+          role: "fast",
+          personId: t.ownerId,
+          jobId: null,
+        });
+      },
+      SLOW
+    );
+
+    it(
+      "keeps no prompt, content or answer in the ledger or its totals",
+      async () => {
+        const sentBefore = t.models.requests.length;
+        const ran = await t.run("describe");
+        // The control: the phrase was in the content and the input sent, and
+        // in the answer handed back, so a scan that misses it reads truly.
+        expect(JSON.stringify(t.models.requests.slice(sentBefore))).toContain(
+          PHRASE
+        );
+        expect(JSON.stringify(ran.output)).toContain(PHRASE);
+        const rowsBefore = await t.rows();
+        expect(rowsBefore).toHaveLength(1);
+        // Rolled into a monthly total, as it is once 13 full months have
+        // passed, so the totals hold the run too.
+        const later = new Date(Date.now() + 450 * 86_400_000);
+        await rollUpOldUsage(
+          t.ledger().db,
+          later,
+          new Date(Date.now() + 60_000)
+        );
+        const rows = await t.rows();
+        const totals = await t.ledger().db.select(usageMonthlyTable).all();
+        expect(rows).toHaveLength(0);
+        expect(totals.map(total => wholeNumber(total.runs))).toEqual([1]);
+        expect(JSON.stringify(rowsBefore)).not.toContain(PHRASE);
+        expect(JSON.stringify({ rows, totals })).not.toContain(PHRASE);
+      },
+      SLOW
+    );
+
+    it(
+      "settles a waiting run's result once, to kept or discarded, by its row's id",
+      async () => {
+        const waiting = await t.seed({ costMicroUsd: 500, result: "waiting" });
+        const kept = await t.seed({ costMicroUsd: 500, result: "kept" });
+        const db = t.ledger().db;
+        const resultOf = async (id: string) =>
+          (
+            await db
+              .select(usageTable)
+              .where(eq(db.table(usageTable).id, id))
+              .first()
+          )?.result;
+
+        expect(await updateRunResult(db, waiting, "discarded")).toBe(true);
+        expect(await resultOf(waiting)).toBe("discarded");
+        // Decided once: a second decision, or one for a run that never
+        // waited, changes nothing.
+        expect(await updateRunResult(db, waiting, "kept")).toBe(false);
+        expect(await resultOf(waiting)).toBe("discarded");
+        expect(await updateRunResult(db, kept, "discarded")).toBe(false);
+        expect(await resultOf(kept)).toBe("kept");
+      },
+      SLOW
+    );
+
+    it(
+      "rolls rows older than 13 full months into monthly totals in batches, once, and keeps the rest",
+      async () => {
+        const db = t.ledger().db;
+        const now = new Date("2026-12-17T12:00:00.000Z");
+        const old = (day: string) => ({
+          month: "2025-10",
+          at: new Date(`2025-10-${day}T09:00:00.000Z`),
+        });
+        // Person and task A: three runs, one unpriced, counted as nothing.
+        await t.seed({ ...old("01"), costMicroUsd: 100, tokensIn: 10 });
+        await t.seed({ ...old("02"), costMicroUsd: null, tokensIn: 20 });
+        await t.seed({ ...old("03"), costMicroUsd: 50, tokensIn: 30 });
+        // Trusted server code's run of another task.
+        await t.seed({
+          ...old("04"),
+          personId: null,
+          taskName: "unusable",
+          costMicroUsd: 7,
+        });
+        // November 2025 is the oldest month kept on 17 December 2026.
+        const keptId = await t.seed({
+          month: "2025-11",
+          at: new Date("2025-11-01T00:00:00.000Z"),
+          costMicroUsd: 9,
+        });
+        // A total of A's for October already there, which the roll-up adds to.
+        await db.insert(usageMonthlyTable, {
+          month: "2025-10",
+          personId: t.ownerId,
+          taskOwner: OWNER,
+          taskName: "describe",
+          provider: "stub",
+          model: "small",
+          runs: 2,
+          tokensIn: 1_000,
+          tokensOut: 6,
+          costMicroUsd: 1_000,
+        });
+
+        const totals = async () =>
+          (await db.select(usageMonthlyTable).all())
+            .map(total => ({
+              month: total.month,
+              personId: total.personId,
+              taskName: total.taskName,
+              runs: wholeNumber(total.runs),
+              tokensIn: wholeNumber(total.tokensIn),
+              tokensOut: wholeNumber(total.tokensOut),
+              costMicroUsd: wholeNumber(total.costMicroUsd),
+            }))
+            .sort((a, b) => (a.taskName < b.taskName ? -1 : 1));
+
+        // A pass with no time left rolls nothing and says there is more.
+        expect(await rollUpOldUsage(db, now, new Date(0))).toBe("more");
+        expect(await t.rows()).toHaveLength(5);
+
+        // Batches of two, so A's rows are rolled across two batches.
+        const deadline = new Date(Date.now() + 60_000);
+        expect(await rollUpOldUsage(db, now, deadline, 2)).toBe("done");
+        const rolled = await totals();
+        expect(rolled).toEqual([
+          {
+            month: "2025-10",
+            personId: t.ownerId,
+            taskName: "describe",
+            runs: 5,
+            tokensIn: 1_060,
+            tokensOut: 15,
+            costMicroUsd: 1_150,
+          },
+          {
+            month: "2025-10",
+            personId: null,
+            taskName: "unusable",
+            runs: 1,
+            tokensIn: 5,
+            tokensOut: 3,
+            costMicroUsd: 7,
+          },
+        ]);
+        expect((await t.rows()).map(row => row.id)).toEqual([keptId]);
+
+        // Run again: nothing is left to roll, and no total changes.
+        expect(await rollUpOldUsage(db, now, deadline, 2)).toBe("done");
+        expect(await totals()).toEqual(rolled);
+        expect((await t.rows()).map(row => row.id)).toEqual([keptId]);
+
+        // The month reads the same from its totals on the usage route.
+        const answer = await t.route("GET", "usage?month=2025-10", t.ownerKey);
+        expect(answer.status).toBe(200);
+        const body = (await answer.json()) as {
+          meta: { monthTotal: Record<string, number> };
+        };
+        expect(body.meta.monthTotal).toEqual({
+          runs: 6,
+          tokensIn: 1_065,
+          tokensOut: 18,
+          estimatedCostMicroUsd: 1_157,
+        });
+      },
+      SLOW
+    );
+
+    it(
+      "totals a month by task, person, model and provider, all labelled estimated, for those who manage the AI settings",
+      async () => {
+        const june = (day: string) => ({
+          month: "2026-06",
+          at: new Date(`2026-06-${day}T10:00:00.000Z`),
+        });
+        await t.seed({ ...june("01"), costMicroUsd: 1_000 });
+        await t.seed({ ...june("02"), costMicroUsd: 2_500 });
+        await t.seed({
+          ...june("03"),
+          taskOwner: "@test/media",
+          taskName: "alt-text",
+          provider: "openai",
+          model: "gpt-6-luna",
+          personId: "someone-else",
+          costMicroUsd: null,
+        });
+        // Another month's run, which June's totals leave out.
+        await t.seed({ costMicroUsd: 99_999 });
+
+        const answer = await t.route("GET", "usage?month=2026-06", t.ownerKey);
+        expect(answer.status).toBe(200);
+        const body = (await answer.json()) as {
+          items: Record<string, unknown>[];
+          meta: Record<string, unknown>;
+        };
+        expect(body.meta).toMatchObject({
+          month: "2026-06",
+          monthTotal: {
+            runs: 3,
+            tokensIn: 15,
+            tokensOut: 9,
+            estimatedCostMicroUsd: 3_500,
+          },
+          // Two tasks, two people, two models and two providers.
+          total: 8,
+        });
+        expect(String(body.meta["note"])).toMatch(/estimated/i);
+        const line = (by: string, key: Record<string, unknown>) =>
+          body.items.find(
+            item =>
+              item["by"] === by &&
+              Object.entries(key).every(([name, value]) => item[name] === value)
+          );
+        expect(
+          line("task", { taskOwner: OWNER, taskName: "describe" })
+        ).toMatchObject({ runs: 2, estimatedCostMicroUsd: 3_500 });
+        expect(line("person", { personId: "someone-else" })).toMatchObject({
+          runs: 1,
+          estimatedCostMicroUsd: 0,
+        });
+        expect(
+          line("model", { provider: "openai", model: "gpt-6-luna" })
+        ).toMatchObject({ runs: 1 });
+        expect(line("provider", { provider: "stub" })).toMatchObject({
+          runs: 2,
+          tokensIn: 10,
+          estimatedCostMicroUsd: 3_500,
+        });
+
+        // With no month asked for, the current UTC month.
+        const current = (await (
+          await t.route("GET", "usage", t.ownerKey)
+        ).json()) as { meta: { month: string; monthTotal: { runs: number } } };
+        expect(current.meta.month).toBe(new Date().toISOString().slice(0, 7));
+        expect(current.meta.monthTotal.runs).toBe(1);
+
+        const csv = await t.route("GET", "usage/csv?month=2026-06", t.ownerKey);
+        expect(csv.status).toBe(200);
+        expect(csv.headers.get("content-type")).toMatch(/^text\/csv/);
+        const lines = (await csv.text()).split("\r\n").filter(Boolean);
+        expect(lines[0]).toBe(
+          "month,at,task_owner,task_name,task_version,provider,model,role,person_id,agent_id,started_by,job_id,result,runs,tokens_in,tokens_out,estimated_cost_micro_usd,estimated_cost_usd"
+        );
+        expect(lines).toHaveLength(4);
+        // A task owner starts with "@", which a spreadsheet would run.
+        expect(lines.slice(1).every(each => each.includes(",'@test/"))).toBe(
+          true
+        );
+        expect(lines.find(each => each.includes("gpt-6-luna"))).toMatch(
+          /,1,5,3,,$/
+        );
+
+        // Anyone else is refused, by core, before the route reads anything.
+        for (const path of ["usage", "usage/csv"]) {
+          expect((await t.route("GET", path, t.strangerKey)).status).toBe(403);
+        }
+      },
+      SLOW
+    );
+
+    it(
+      "records a run of one plugin's alt-text under its own owner, and none under the other's",
+      async () => {
+        expect(
+          (await t.run("alt-text", { owner: "@test/media" })).code
+        ).toBeNull();
+        const rows = await t.rows();
+        expect(rows.map(row => [row.taskOwner, row.taskName])).toEqual([
+          ["@test/media", "alt-text"],
+        ]);
+      },
+      SLOW
+    );
+  }
+);

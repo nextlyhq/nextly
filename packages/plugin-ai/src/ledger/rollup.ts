@@ -35,7 +35,7 @@ import {
 export const KEEP_MONTHS = 13;
 
 /** The clean-up's job, and the schedule that runs it each night. */
-export const USAGE_ROLLUP_JOB = "ai:usage-rollup";
+const USAGE_ROLLUP_JOB = "ai:usage-rollup";
 export const USAGE_ROLLUP_SCHEDULE: PluginSchedule = {
   slug: "ai-usage-rollup-nightly",
   cron: "@daily",
@@ -132,7 +132,9 @@ function rolledElsewhere(error: unknown): boolean {
  */
 async function rollGroup(tx: PluginTransaction, group: Group): Promise<void> {
   const rows = tx.table(usageTable);
-  const deleted = await tx.delete(usageTable).where(inArray(rows.id, group.ids));
+  const deleted = await tx
+    .delete(usageTable)
+    .where(inArray(rows.id, group.ids));
   if (deleted !== group.ids.length) {
     throw NextlyError.conflict({
       reason: "state",
@@ -234,7 +236,11 @@ export function usageRollupJob(runtime: AIRuntime): JobDefinition {
           logContext: { reason: "ai-ledger-not-started" },
         });
       }
-      const left = await rollUpOldUsage(ledger.db, context.now, context.deadline);
+      const left = await rollUpOldUsage(
+        ledger.db,
+        context.now,
+        context.deadline
+      );
       if (left === "more") {
         await ledger.jobs.queue({ task: USAGE_ROLLUP_JOB, input: null });
       }

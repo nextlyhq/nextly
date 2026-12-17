@@ -15,7 +15,7 @@ import { allOf } from "./totals";
  * waits for a person's review, waiting, then kept or discarded once they
  * decide. A run refused before it was admitted spent nothing and has no row.
  */
-export type LedgerResult = "kept" | "cached" | "failed" | "waiting" | "discarded";
+type LedgerResult = "kept" | "cached" | "failed" | "waiting" | "discarded";
 
 /** The row's result for each way an admitted run ends. */
 const RESULT_OF: Readonly<Record<Exclude<RunEnd, "refused">, LedgerResult>> = {
@@ -79,7 +79,7 @@ export async function writeLedgerRow(
 export async function updateRunResult(
   db: PluginContext["db"],
   runId: string,
-  result: "kept" | "discarded"
+  result: Extract<LedgerResult, "kept" | "discarded">
 ): Promise<boolean> {
   const table = db.table(usageTable);
   const changed = await db

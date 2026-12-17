@@ -31,7 +31,9 @@ const COLUMNS = [
   "estimated_cost_usd",
 ] as const;
 
-type CsvLine = Partial<Record<(typeof COLUMNS)[number], string | number | null>>;
+type CsvLine = Partial<
+  Record<(typeof COLUMNS)[number], string | number | null>
+>;
 
 /** The characters a spreadsheet reads a cell starting with as a formula. */
 const FORMULA_START = /^[=+\-@\t\r]/;
