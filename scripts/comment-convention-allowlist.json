@@ -833,8 +833,16 @@
     "digests": ["75133300085c5b1d"]
   },
   "packages/nextly/src/route-handler/route-parser.ts": {
-    "count": 3,
-    "digests": ["618413b00a8fa802", "d1938ae75e12cb5f", "f5ffbbe2b158e4dd"]
+    "count": 1,
+    "digests": ["618413b00a8fa802"]
+  },
+  "packages/nextly/src/route-handler/routes/collections.ts": {
+    "count": 1,
+    "digests": ["f5ffbbe2b158e4dd"]
+  },
+  "packages/nextly/src/route-handler/routes/schema.ts": {
+    "count": 1,
+    "digests": ["d1938ae75e12cb5f"]
   },
   "packages/nextly/src/routeHandler.ts": {
     "count": 2,

@@ -17,7 +17,7 @@
         "$TURBO_ROOT$/packages/plugin-sdk/STABILITY.md",
         "$TURBO_ROOT$/packages/plugin-sdk/package.json",
         "$TURBO_ROOT$/packages/plugin-sdk/src/**/*.ts",
-        "$TURBO_ROOT$/packages/nextly/src/plugins/plugin-context.ts"
+        "$TURBO_ROOT$/packages/nextly/src/plugins/context/surface.ts"
       ]
     }
   }
