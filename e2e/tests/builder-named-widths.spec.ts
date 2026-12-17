@@ -119,7 +119,10 @@ async function storedText(
   page: Page,
   id: string
 ): Promise<{ content: unknown; styles: Record<string, unknown> }> {
-  const response = await page.request.get(`${ENTRIES}/${id}`);
+  // A page never published, so read as a draft.
+  const response = await page.request.get(
+    `${ENTRIES}/${id}?draft=true&status=all`
+  );
   expect(response.ok(), `reading the page: ${response.status()}`).toBe(true);
   const body = (await response.json()) as Record<string, unknown>;
   const item = (body.item ?? body) as {
@@ -217,7 +220,10 @@ test("Design › Spacing lists Content width as the site default, then Reading w
     await widths.getByRole("button", { name: "Add width" }).click();
     const form = page.getByRole("dialog", { name: "New width" });
     await form.getByLabel("Name", { exact: true }).fill("Wide");
-    await form.getByLabel("Value", { exact: true }).fill("1400");
+    // The field, beside the Fixed or Fluid choice of the same name.
+    await form
+      .getByRole("textbox", { name: "Value", exact: true })
+      .fill("1400");
     const saved = page.waitForResponse(
       response =>
         new URL(response.url()).pathname === SITE_STYLE &&
