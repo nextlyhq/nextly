@@ -377,6 +377,42 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "stops a roll-up pass between two groups of one batch once its deadline passes, and leaves the rest for the next",
+      async () => {
+        const db = t.ledger().db;
+        const now = new Date("2026-12-17T12:00:00.000Z");
+        const old = {
+          month: "2025-10",
+          at: new Date("2025-10-05T09:00:00.000Z"),
+        };
+        // Three groups in one batch: three tasks of one person.
+        for (const taskName of ["describe", "remembered", "unusable"]) {
+          await t.seed({ ...old, taskName, costMicroUsd: 10 });
+        }
+        // The time is before the deadline for the batch and its first group,
+        // and past it after.
+        let read = 0;
+        const deadline = new Date(1_000);
+        const clock = () => {
+          read += 1;
+          return read <= 2 ? 0 : 2_000;
+        };
+        expect(await rollUpOldUsage(db, now, deadline, 500, clock)).toBe(
+          "more"
+        );
+        expect(await db.select(usageMonthlyTable).all()).toHaveLength(1);
+        expect(await t.rows()).toHaveLength(2);
+        // The next pass carries on from what is left.
+        expect(
+          await rollUpOldUsage(db, now, new Date(Date.now() + 60_000))
+        ).toBe("done");
+        expect(await t.rows()).toHaveLength(0);
+        expect(await db.select(usageMonthlyTable).all()).toHaveLength(3);
+      },
+      SLOW
+    );
+
+    it(
       "totals a month by task, person, model and provider, all labelled estimated, for those who manage the AI settings",
       async () => {
         const june = (day: string) => ({

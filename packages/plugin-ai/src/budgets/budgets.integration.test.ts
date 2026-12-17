@@ -6,6 +6,7 @@
  * told once at 80% and once at 100%, and the alerts closed when the budget
  * is raised; and "Test my key" run and recorded whatever the budgets say.
  */
+import { eq } from "@nextlyhq/plugin-sdk/db";
 import {
   getConfiguredTestDialects,
   type TestDialect,
@@ -29,6 +30,9 @@ import {
   type LedgerTestSite,
 } from "../ledger/__tests__/site";
 import { secondsUntilNextMonth, startsAgainOn } from "../ledger/month";
+import { nightlyPass } from "../ledger/nightly";
+import { spendTable } from "../ledger/tables";
+import { settings } from "../schema/tables";
 import { AI_PLUGIN_NAME } from "../name";
 
 import { BUDGET_NOTICE_KEY } from "./notices";
@@ -414,6 +418,101 @@ describe.each(getConfiguredTestDialects())(
           await setBudgets({ ...NONE, perPerson: 100 });
           expect(await openAlerts()).toEqual([
             `The monthly AI budget of the person ${t.ownerId} is 80% used`,
+          ]);
+        } finally {
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
+
+    it(
+      "replaces budgets it can't read on a save, while runs are refused until then",
+      async () => {
+        const db = t.ledger().db;
+        try {
+          await setBudgets({ ...NONE, site: 100 });
+          await db
+            .update(settings, { value: { not: "budgets" } })
+            .where(eq(db.table(settings).key, "budgets"));
+          // Fail-closed: a run with budgets that can't be read is refused.
+          const refused = await t.run("describe");
+          expect(refused.status).toBe(503);
+          expect((await t.route("GET", "budgets", t.ownerKey)).status).toBe(
+            503
+          );
+
+          // A save is how they are mended: each limit set afresh.
+          await setBudgets({ ...NONE, site: 50 });
+          const saved = (await (
+            await t.route("GET", "budgets", t.ownerKey)
+          ).json()) as { site: { limitMicroUsd: number } | null };
+          expect(saved.site?.limitMicroUsd).toBe(50_000_000);
+          expect((await t.run("describe")).code).toBeNull();
+        } finally {
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
+
+    it(
+      "keeps a save that went through when its alerts' catch-up can't read the month's people",
+      async () => {
+        const db = t.ledger().db;
+        const real = db.select.bind(db);
+        const select = vi.spyOn(db, "select").mockImplementation(table => {
+          if (table === spendTable) throw new Error("the counters are away");
+          return real(table);
+        });
+        try {
+          const saved = await t.route("PUT", "budgets", t.ownerKey, {
+            ...NONE,
+            site: 100,
+          });
+          expect(saved.status).toBe(200);
+        } finally {
+          select.mockRestore();
+        }
+        expect(
+          await (await t.route("GET", "budgets", t.ownerKey)).json()
+        ).toEqual({
+          site: { limitMicroUsd: 100_000_000, limitUsd: "100" },
+          perPerson: null,
+          tasks: [],
+        });
+        await setBudgets(NONE);
+      },
+      SLOW
+    );
+
+    it(
+      "records, in the nightly pass, a mark a run crossed whose alert couldn't be written",
+      async () => {
+        const notices = t.ledger().notices;
+        if (notices === undefined) throw new Error("the Inbox isn't reachable");
+        try {
+          await setBudgets({ ...NONE, site: 100 });
+          await t.seed({ costMicroUsd: 79_995_000 });
+          const record = vi
+            .spyOn(notices, "record")
+            .mockRejectedValueOnce(new Error("the Inbox is away"));
+          // The run crosses 80%; its alert can't be written, the run stands.
+          expect((await t.run("describe")).code).toBeNull();
+          record.mockRestore();
+          expect(await openAlerts()).toEqual([]);
+          // Later runs don't cross the mark again, so none records it.
+          expect((await t.run("describe")).code).toBeNull();
+          expect(await openAlerts()).toEqual([]);
+
+          await nightlyPass(
+            t.ledger(),
+            t.runtime(),
+            new Date(),
+            new Date(Date.now() + 60_000)
+          );
+          expect(await openAlerts()).toEqual([
+            "The site's monthly AI budget is 80% used",
           ]);
         } finally {
           await setBudgets(NONE);

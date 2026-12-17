@@ -1,7 +1,5 @@
 import {
-  defineJob,
   NextlyError,
-  type JobDefinition,
   type PluginContext,
   type PluginSchedule,
 } from "@nextlyhq/plugin-sdk";
@@ -15,10 +13,7 @@ import {
 } from "@nextlyhq/plugin-sdk/db";
 import type { PluginTransaction } from "@nextlyhq/plugin-sdk/schema";
 
-import type { AIRuntime } from "../runtime";
-
 import { monthOf, shiftMonth } from "./month";
-import { ledgerOf } from "./started";
 import { usageMonthlyTable, usageTable } from "./tables";
 import {
   allOf,
@@ -35,7 +30,7 @@ import {
 export const KEEP_MONTHS = 13;
 
 /** The clean-up's job, and the schedule that runs it each night. */
-const USAGE_ROLLUP_JOB = "ai:usage-rollup";
+export const USAGE_ROLLUP_JOB = "ai:usage-rollup";
 export const USAGE_ROLLUP_SCHEDULE: PluginSchedule = {
   slug: "ai-usage-rollup-nightly",
   cron: "@daily",
@@ -189,18 +184,22 @@ async function rollGroup(tx: PluginTransaction, group: Group): Promise<void> {
  * time, until none is left ("done") or `deadline` passes ("more"). Each group
  * is rolled in a transaction of its own ({@link rollGroup}), so the pass can
  * stop anywhere and the next carries on from what is left, and a re-run adds
- * nothing for rows already rolled, which are gone.
+ * nothing for rows already rolled, which are gone. The deadline is read
+ * before each group as well as each batch, so a batch of many groups never
+ * runs past it; `clock` answers the time, the wall clock's unless given.
  */
 export async function rollUpOldUsage(
   db: PluginContext["db"],
   now: Date,
   deadline: Date,
-  batch: number = BATCH
+  batch: number = BATCH,
+  clock: () => number = Date.now
 ): Promise<"done" | "more"> {
   const rows = db.table(usageTable);
   const before = oldestKeptMonth(now);
+  const late = () => clock() >= deadline.getTime();
   for (;;) {
-    if (Date.now() >= deadline.getTime()) return "more";
+    if (late()) return "more";
     const page = await db
       .select(usageTable)
       .where(lt(rows.month, before))
@@ -208,42 +207,27 @@ export async function rollUpOldUsage(
       .limit(batch)
       .all();
     if (page.length === 0) return "done";
-    for (const group of groupsOf(page)) {
-      try {
-        await db.transaction(tx => rollGroup(tx, group));
-      } catch (error) {
-        // Another pass rolled these rows: the next batch reads what is left.
-        if (!rolledElsewhere(error)) throw error;
-      }
-    }
+    if ((await rollBatch(db, page, late)) === "more") return "more";
   }
 }
 
 /**
- * The clean-up as a job: each night's pass rolls up what it can before the
- * deadline its run gives it, and queues the next pass for the rest, which
- * carries on from what is left. Refused before the plugin has started, so a
- * pass that couldn't run fails and is retried rather than read as done.
+ * Rolls one batch's groups, each in a transaction of its own, the deadline
+ * read before each: "more" when it passed with groups left, else "done".
  */
-export function usageRollupJob(runtime: AIRuntime): JobDefinition {
-  return defineJob({
-    slug: USAGE_ROLLUP_JOB,
-    handler: async (_input, context) => {
-      const ledger = ledgerOf(runtime);
-      if (ledger === undefined) {
-        throw NextlyError.serviceUnavailable({
-          publicMessage: "AI isn't ready yet: the AI plugin hasn't started.",
-          logContext: { reason: "ai-ledger-not-started" },
-        });
-      }
-      const left = await rollUpOldUsage(
-        ledger.db,
-        context.now,
-        context.deadline
-      );
-      if (left === "more") {
-        await ledger.jobs.queue({ task: USAGE_ROLLUP_JOB, input: null });
-      }
-    },
-  });
+async function rollBatch(
+  db: PluginContext["db"],
+  page: readonly LedgerRowRead[],
+  late: () => boolean
+): Promise<"done" | "more"> {
+  for (const group of groupsOf(page)) {
+    if (late()) return "more";
+    try {
+      await db.transaction(tx => rollGroup(tx, group));
+    } catch (error) {
+      // Another pass rolled these rows: the next batch reads what is left.
+      if (!rolledElsewhere(error)) throw error;
+    }
+  }
+  return "done";
 }

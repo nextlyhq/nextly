@@ -9,22 +9,42 @@ import { readSetting, writeSetting } from "./settings-row";
 const BUDGETS_KEY = "budgets";
 
 /**
+ * The budgets saved in the AI settings (none on a site that never saved
+ * any), or null when what is saved no longer parses (edited by hand).
+ */
+async function storedBudgets(db: PluginContext["db"]): Promise<Budgets | null> {
+  const saved = await readSetting(db, BUDGETS_KEY);
+  if (saved === undefined) return NO_BUDGETS;
+  const parsed = STORED_BUDGETS.safeParse(saved);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * The budgets a save replaces: those saved, or none where what is saved no
+ * longer parses, so the owner can always save budgets over a row edited by
+ * hand. Each limit the save then sends is set afresh.
+ */
+export async function budgetsToReplace(
+  db: PluginContext["db"]
+): Promise<Budgets> {
+  return (await storedBudgets(db)) ?? NO_BUDGETS;
+}
+
+/**
  * The budgets saved in the AI settings; none on a site that never saved any.
  * Budgets that no longer parse (edited by hand) are refused rather than read
  * as none, since a run would then spend past limits the owner set.
  */
 export async function readBudgets(db: PluginContext["db"]): Promise<Budgets> {
-  const saved = await readSetting(db, BUDGETS_KEY);
-  if (saved === undefined) return NO_BUDGETS;
-  const parsed = STORED_BUDGETS.safeParse(saved);
-  if (!parsed.success) {
+  const budgets = await storedBudgets(db);
+  if (budgets === null) {
     throw NextlyError.serviceUnavailable({
       publicMessage:
         "The AI budgets can't be read, so no AI task was run. Save the budgets again in the AI settings.",
       logContext: { reason: "ai-budgets-unreadable" },
     });
   }
-  return parsed.data;
+  return budgets;
 }
 
 /**

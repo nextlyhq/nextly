@@ -6,7 +6,7 @@ import {
 import { z } from "zod";
 
 import { monthName, monthOf, MONTH, startsAgainOn } from "../ledger/month";
-import { scopeKey } from "../ledger/spend";
+import { personIdsOf, scopeKey } from "../ledger/spend";
 import { ledgerOf, type LedgerSite } from "../ledger/started";
 import type { SpendScope } from "../ledger/totals";
 import { AI_PLUGIN_NAME } from "../name";
@@ -281,30 +281,52 @@ export async function alertMarksCrossed(
 }
 
 /**
+ * Brings this month's alerts of `budgets` in line with what is used, for the
+ * site, each task, and each person who used AI in `month` (read from their
+ * spend counters, the only people a per-person budget can have alerts for).
+ * Answers those people. What a budgets save and the nightly catch-up both
+ * do, so the two can't differ.
+ */
+async function monthInLine(
+  ledger: LedgerSite,
+  runtime: AIRuntime,
+  month: string,
+  budgets: Budgets
+): Promise<readonly string[]> {
+  const personIds = await personIdsOf(ledger.db, month);
+  await bringAlertsInLine(
+    ledger,
+    runtime,
+    month,
+    budgetsInMonth(budgets, personIds)
+  );
+  return personIds;
+}
+
+/**
  * After the budgets are saved: this month's alerts for the budgets before and
  * after, in line with the new limits. A budget raised past what is used, or
  * removed, has its alerts fixed; one lowered to a mark already used gets its
- * alert. `personIds` are the people who used AI this month, the only ones a
- * per-person budget can have alerts for. Never throws: the budgets are saved
- * whether or not their alerts could be brought in line.
+ * alert. Never throws: the budgets are saved whether or not their alerts,
+ * or the people they are for, could be read and brought in line.
  */
 export async function alertBudgetsSaved(
   ledger: LedgerSite,
   runtime: AIRuntime,
   month: string,
   before: Budgets,
-  after: Budgets,
-  personIds: readonly string[]
+  after: Budgets
 ): Promise<void> {
   try {
-    const now = budgetsInMonth(after, personIds);
-    const kept = new Set(now.map(budget => scopeKey(budget.scope)));
+    const personIds = await monthInLine(ledger, runtime, month, after);
+    const kept = new Set(
+      budgetsInMonth(after, personIds).map(budget => scopeKey(budget.scope))
+    );
     // A budget gone from the settings holds nothing back any more, so each
     // of its marks is fixed.
     const gone = budgetsInMonth(before, personIds).filter(
       budget => !kept.has(scopeKey(budget.scope))
     );
-    await bringAlertsInLine(ledger, runtime, month, now);
     const notices = ledger.notices;
     if (notices === undefined) return;
     const kind = budgetNoticeKind(runtime);
@@ -317,9 +339,33 @@ export async function alertBudgetsSaved(
     }
   } catch (error) {
     // The budgets are saved either way; their alerts catch up at the next
-    // save, or when the Inbox next reads them.
+    // save, the nightly catch-up, or when the Inbox next reads them.
     ledger.logger.warn("The AI budget alerts could not be brought up to date", {
       kind: "ai-budget-alerts-not-updated",
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
+ * The nightly catch-up: `month`'s alerts brought in line with what is used,
+ * as a budgets save brings them. A run records an alert only for a mark it
+ * crossed, so one whose alert couldn't be written leaves that mark without
+ * one; this records it within a day. A mark's alert that already stands is
+ * recorded again unchanged, which leaves it as it is. Never throws: it is
+ * the job's side work, and a failure is logged and tried again the next
+ * night.
+ */
+export async function catchUpAlerts(
+  ledger: LedgerSite,
+  runtime: AIRuntime,
+  month: string
+): Promise<void> {
+  try {
+    await monthInLine(ledger, runtime, month, await readBudgets(ledger.db));
+  } catch (error) {
+    ledger.logger.warn("The AI budget alerts could not be caught up", {
+      kind: "ai-budget-alerts-not-caught-up",
       error: error instanceof Error ? error.message : String(error),
     });
   }

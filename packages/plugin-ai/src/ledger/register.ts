@@ -1,7 +1,8 @@
 import type { FolderRegister } from "../plugin-builder";
 
 import { usageArchiveTable, usageMonthlyArchiveTable } from "./archive";
-import { USAGE_ROLLUP_SCHEDULE, usageRollupJob } from "./rollup";
+import { usageRollupJob } from "./nightly";
+import { USAGE_ROLLUP_SCHEDULE } from "./rollup";
 import { usageRoutes } from "./routes";
 import { rebuildSpend } from "./spend";
 import { startLedger } from "./started";

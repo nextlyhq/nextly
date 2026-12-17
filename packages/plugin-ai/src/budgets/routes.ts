@@ -6,7 +6,6 @@ import {
 
 import { changeBy, jsonBody, MANAGE_AI_SETTINGS } from "../keys/routes";
 import { monthOf } from "../ledger/month";
-import { personIdsOf } from "../ledger/spend";
 import { ledgerOf } from "../ledger/started";
 import type { AIRuntime } from "../runtime";
 
@@ -17,7 +16,12 @@ import {
   savePriceOverrides,
 } from "./price-store";
 import { PRICE_LIST } from "./prices";
-import { budgetsView, readBudgets, saveBudgets } from "./store";
+import {
+  budgetsToReplace,
+  budgetsView,
+  readBudgets,
+  saveBudgets,
+} from "./store";
 
 /** The answers of these routes are the settings', for those who manage them. */
 const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
@@ -49,7 +53,8 @@ export function budgetRoutes(runtime: AIRuntime): PluginRoute[] {
       requiredPermission: MANAGE_AI_SETTINGS,
       handler: async (req, ctx) => {
         const body = await jsonBody(req);
-        const before = await readBudgets(ctx.db);
+        // Readable or not: a save is how unreadable budgets are mended.
+        const before = await budgetsToReplace(ctx.db);
         const after = await saveBudgets(
           ctx.db,
           body,
@@ -59,16 +64,8 @@ export function budgetRoutes(runtime: AIRuntime): PluginRoute[] {
         const ledger = ledgerOf(runtime);
         if (ledger !== undefined) {
           const month = monthOf(new Date());
-          // The people who used AI this month, from their spend counters:
-          // the only ones a per-person budget can have alerts for.
-          await alertBudgetsSaved(
-            ledger,
-            runtime,
-            month,
-            before,
-            after,
-            await personIdsOf(ctx.db, month)
-          );
+          // Best-effort: the save stands whatever its alerts' catch-up meets.
+          await alertBudgetsSaved(ledger, runtime, month, before, after);
         }
         return respondMutation("The AI budgets are saved.", budgetsView(after));
       },
