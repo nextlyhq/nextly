@@ -162,10 +162,14 @@ function stillAsking(answers: {
  */
 function settledOrAsking(
   landing: ContentLanding,
-  permissionsError: Error | null,
+  permissionList: { isFetching: boolean; error: Error | null },
   retry: () => void
 ): ContentLandingState {
   if (landing.kind !== "unknown") return { status: "settled", landing };
+  // A failure kept while the list is asked again is not yet the answer.
+  const permissionsError = permissionList.isFetching
+    ? null
+    : permissionList.error;
   // The pins are read just after the first render: waited for, never failed.
   if (landing.on === "pins" || permissionsError === null) {
     return { status: "pending" };
@@ -180,6 +184,21 @@ function settledOrAsking(
       retry,
     },
   };
+}
+
+/** Whether both kinds' stored pins have been read. */
+function pinsRead(
+  collectionPins: ReturnType<typeof useSidebarCollectionPins>,
+  singles: ReturnType<typeof useSidebarSingleList>
+): boolean {
+  return collectionPins.isLoaded && singles.pinsLoaded;
+}
+
+/** Whether "Waiting for my review" is offered to this reader. */
+function reviewsOfferedIn(
+  waiting: ReturnType<typeof useWaitingScope>
+): boolean {
+  return waiting.data?.reviews === true;
 }
 
 /**
@@ -257,8 +276,8 @@ export function useContentLanding({
     retry,
     hasPermission,
     hasAnswer: permissionsAnswered,
-    isFetching: permissionsAsked,
-    error: permissionsError,
+    isFetching,
+    error,
   } = useCurrentUserPermissions();
   const branding = useBranding();
   // Where a Single opens, by the rule its link in the panel is drawn with.
@@ -293,16 +312,15 @@ export function useContentLanding({
       lists: { collections: collections.items, singles: singles.items },
       // The lists are already narrowed to what the reader may read.
       available: { collections: true, singles: true },
-      reviewsOffered: waiting.data?.reviews === true,
+      reviewsOffered: reviewsOfferedIn(waiting),
       isPinned: pinnedIn(collectionPins, singles),
       leaving,
       singleHref: singleAddress(addressOf, singles),
       pluginItemHrefs: pluginMenuHrefs(branding?.plugins, hasPermission),
       pluginItemsKnown: permissionsAnswered,
-      pinsKnown: collectionPins.isLoaded && singles.pinsLoaded,
+      pinsKnown: pinsRead(collectionPins, singles),
     }),
-    // A failure kept while the list is asked again is not yet the answer.
-    permissionsAsked ? null : permissionsError,
+    { isFetching, error },
     retry
   );
 }

@@ -209,7 +209,7 @@ interface ContentLists {
  * A Content menu item as the panel keys its rows and the person's last list
  * is kept: `collection:<slug>` or `single:<slug>`.
  */
-export function contentItemKey(item: ContentMenuItem): string {
+function contentItemKey(item: ContentMenuItem): string {
   return `${item.kind}:${item.slug}`;
 }
 
