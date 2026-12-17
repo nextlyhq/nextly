@@ -4518,11 +4518,15 @@ async function leftoverTranslationsOf(
     }
   ).tableExists("nextly_schema_events");
   if (!hasLedger) return [];
-  const events = new SchemaEventsRepository(target.db, target.dialect);
+  // One read of the ledger answers every snapshot's file (`appliedFileReader`).
+  const isApplied = new SchemaEventsRepository(
+    target.db,
+    target.dialect
+  ).appliedFileReader();
   const source = await readRegistrySource({
     migrationsDir: target.migrationsDir,
     isApplied: async filename =>
-      runFiles.has(filename) || (await events.isFileApplied(filename)),
+      runFiles.has(filename) || (await isApplied(filename)),
   });
   if (source.kind !== "snapshot") return [];
   return leftoverTranslationsTables({
@@ -5510,11 +5514,16 @@ async function withApplied(
   files: readonly ParsedMigration[],
   repo: SchemaEventsRepository
 ): Promise<{ file: ParsedMigration; applied: boolean }[]> {
+  // No files, nothing to look up: the ledger is not read at all.
+  if (files.length === 0) return [];
+  // One read of the ledger answers every file (`appliedFileReader`): nothing is recorded between
+  // these questions, and asking per file cost a round trip per migration on every pass.
+  const isApplied = repo.appliedFileReader();
   const listed: { file: ParsedMigration; applied: boolean }[] = [];
   for (const file of files) {
     listed.push({
       file,
-      applied: await repo.isFileApplied(`${file.name}.sql`),
+      applied: await isApplied(`${file.name}.sql`),
     });
   }
   return listed;

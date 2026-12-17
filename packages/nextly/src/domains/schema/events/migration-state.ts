@@ -213,6 +213,25 @@ export function standingsByFilename<T extends LedgerRecord>(
 }
 
 /**
+ * Whether a file is applied, as `SchemaEventsRepository.isFileApplied` answers it (its standing,
+ * `standingOf`, over its `file_apply` rows), for any number of files from ONE read of those rows:
+ * `read` runs at the first question and every later question is answered from what it returned.
+ *
+ * For a pass that asks about each migration of a folder and records nothing in between. Asked one
+ * file at a time, such a pass read the ledger once per migration, so every pass of a run cost as
+ * many round trips as the folder has files. A failed read fails every question asked of it.
+ */
+export function appliedFromOneRead(
+  read: () => Promise<readonly SchemaEventRow[]>
+): (filename: string) => Promise<boolean> {
+  let standings: Promise<Map<string, MigrationStanding>> | undefined;
+  return async filename => {
+    standings ??= read().then(rows => standingsByFilename(rows));
+    return (await standings).get(filename)?.state === "applied";
+  };
+}
+
+/**
  * The app migrations whose file's removal `migrate:resolve --removed` recorded
  * for the outcome they stand at now: applied, with a removal recorded after
  * that applied outcome. A removal is about one applied outcome, so a

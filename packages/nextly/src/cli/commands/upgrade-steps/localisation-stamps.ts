@@ -31,6 +31,35 @@ interface ToDate {
 }
 
 /**
+ * Which of `tables` keep stamps (`_updated_at`), from one read of the catalog: this changes no
+ * table, so the read holds for each of them, where reading table by table cost a round trip per
+ * entity.
+ */
+async function stampedTables(
+  adapter: DrizzleAdapter,
+  tables: readonly string[]
+): Promise<Set<string>> {
+  const { tables: live } = await introspectLiveColumns(
+    adapter.getDrizzle(),
+    adapter.dialect,
+    [...tables]
+  );
+  // A MySQL server may fold table names, and answer a name in its own case.
+  const key = (name: string) =>
+    adapter.dialect === "mysql" ? name.toLowerCase() : name;
+  const stamped = new Set(
+    live
+      .filter(table =>
+        table.columns.some(
+          column => column.name === COMPANION_UPDATED_AT_COLUMN
+        )
+      )
+      .map(table => key(table.name))
+  );
+  return new Set(tables.filter(table => stamped.has(key(table))));
+}
+
+/**
  * Each collection and Single whose translations table keeps stamps and holds a row with none
  * that a durable version in its language can date.
  */
@@ -39,19 +68,19 @@ async function entitiesToDate(context: UpgradeStepContext): Promise<ToDate[]> {
   const found: ToDate[] = [];
   // No version history, nothing to date a translation from.
   if (!(await adapter.tableExists(VERSIONS_TABLE))) return found;
+  const standing: { entity: LaidOutEntity; table: string }[] = [];
   for (const entity of await siteEntities(context)) {
     if (entity.kind === "component") continue;
     const table = `${entity.tableName}_locales`;
     if (!(await adapter.tableExists(table))) continue;
-    const { tables } = await introspectLiveColumns(
-      adapter.getDrizzle(),
-      adapter.dialect,
-      [table]
-    );
-    const stamped = (tables[0]?.columns ?? []).some(
-      column => column.name === COMPANION_UPDATED_AT_COLUMN
-    );
-    if (!stamped) continue;
+    standing.push({ entity, table });
+  }
+  const stamped = await stampedTables(
+    adapter,
+    standing.map(({ table }) => table)
+  );
+  for (const { entity, table } of standing) {
+    if (!stamped.has(table)) continue;
     const rows = await adapter.queryStatement<{ found: unknown }>(
       sql`SELECT 1 AS ${sql.identifier("found")} FROM ${sql.identifier(table)} ${sql.identifier("c")}
         WHERE ${sql.identifier("c")}.${sql.identifier(COMPANION_UPDATED_AT_COLUMN)} IS NULL
