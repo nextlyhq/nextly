@@ -8,7 +8,8 @@
  * - a request of another person, or of another of the same person's sign-ins, reads as not
  *   found, and can't be taken back, even at AI access Full by a super-admin;
  * - `approvals reject` takes back a waiting request; one already decided, or already withdrawn,
- *   is a conflict naming its state, and nothing changes;
+ *   is a conflict naming its state as its caller reads it (a running one as approved), and
+ *   nothing changes;
  * - an API key is refused by name, before anything is read; a site's discovery document lists
  *   the operations, which it offers on the site door alone.
  *
@@ -423,6 +424,19 @@ for (const dialect of getConfiguredTestDialects()) {
         message: "The approval request is approved, so it can't be withdrawn.",
       });
       expect((await requests.get(decided))?.state).toBe("approved");
+
+      // Running, it still reads as approved, as everywhere its caller reads it.
+      expect(await requests.claim(decided)).toBe(true);
+      const running = await run(
+        "approvals.reject",
+        { id: decided },
+        tokens["ada-pass"]
+      );
+      expect(running.status).toBe(409);
+      expect(failureOf(running).message).toBe(
+        "The approval request is approved, so it can't be withdrawn."
+      );
+      expect((await requests.get(decided))?.state).toBe("running");
     });
 
     it("refuses an API key by name before anything is read, and lists the operations in the site's discovery document", async () => {
