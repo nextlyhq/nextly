@@ -408,6 +408,60 @@ for (const dialect of getConfiguredTestDialects()) {
       }
     }, 60_000);
 
+    // A plugin recorded removed from code keeps its permissions as an installed one does: a later
+    // `nextly migrate` that applies a migration of the app's own leaves them unmarked.
+    it("a later nextly migrate of an unrelated change leaves the plugin's permissions unmarked", async () => {
+      const PERMISSION = "export-dpk-events";
+      const withPermission = defineConfig({
+        collections: [NOTES, EVENTS],
+        singles: [SETTINGS],
+        fieldGroups: [HERO],
+        plugins: [
+          {
+            ...THE_PLUGIN,
+            contributes: {
+              ...THE_PLUGIN.contributes,
+              permissions: [{ action: "export", resource: "dpk-events" }],
+            },
+          },
+        ] as never,
+      });
+      const marked = async (): Promise<boolean | undefined> => {
+        const q = dialect === "mysql" ? "`" : '"';
+        const rows = await adapter.executeQuery<Record<string, unknown>>(
+          `SELECT ${q}orphaned_at${q} AS orphaned FROM ${q}permissions${q} WHERE ${q}slug${q} = '${PERMISSION}'`
+        );
+        return rows[0] === undefined ? undefined : rows[0].orphaned != null;
+      };
+      mkdirSync(join(dir, "migrations"));
+      loaded.config = onMigrations(withPermission);
+      await migrateCreate("with_plugin");
+      await migrate();
+      expect(await marked()).toBe(false);
+
+      loaded.config = onMigrations(withoutPlugin());
+      await migrate();
+      expect(await state()).toBe("removed-from-code");
+      expect(await marked()).toBe(false);
+
+      // A change of the app's own, written and applied once the plugin is recorded removed.
+      loaded.config = onMigrations(
+        defineConfig({
+          collections: [
+            NOTES,
+            defineCollection({
+              slug: "dpk_later",
+              fields: [text({ name: "title" })],
+            }),
+          ],
+        })
+      );
+      await migrateCreate("later");
+      await migrate();
+
+      expect(await marked()).toBe(false);
+    }, 300_000);
+
     it("an edit by hand, then nextly migrate: kept, and recorded removed from code", async () => {
       await migratedWithPlugin();
 

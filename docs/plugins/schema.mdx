@@ -362,11 +362,14 @@ development start or configuration reload, `nextly db:sync` (`--remove-orphaned`
 `nextly migrate:create`, `nextly migrate`, `nextly migrate:check` or a deploy. Its collections,
 Singles and field groups keep their tables, rows and registry rows, and its settings stay.
 `migrate:create` writes no migration that drops them, and `nextly migrate` and
-`migrate:check` do not count them as changes waiting for one. A column, index or check the
-plugin added to one of Nextly's own tables stays too, where the site's records name the plugin
-as its owner. A column or index the plugin added to its own collection through a schema hook is
-not kept yet: `migrate:create` writes its removal only with `--accept-data-loss`, which names
-it.
+`migrate:check` do not count them as changes waiting for one. `nextly migrate`'s core upgrade
+keeps a column, index or check the plugin added to one of Nextly's own tables where the site's
+records name the plugin as its owner and no app migration wrote it.
+
+What an app migration wrote for the plugin, on its own collections or on Nextly's tables (for
+example a column or index added through a schema hook), is not kept yet. `nextly migrate`
+refuses with changes no migration records rather than dropping it, and only
+`migrate:create --accept-data-loss`, which names the loss, writes its removal.
 
 On a site that keeps migration files, `nextly migrate` records such a plugin as **removed from
 code, data kept**. Added back, it is treated as after `plugins uninstall --keep-data`: the start
@@ -375,7 +378,9 @@ each configured plugin, and it then finds its data where it left it.
 
 Removing the data is a choice of its own: add the plugin back to your config, then run
 `nextly plugins uninstall <name>`, which drops its tables once you accept the data loss.
-`nextly db:sync` names that command for each plugin it finds.
+`nextly db:sync` names that command for each plugin it finds. Tables a development push made,
+with no applied plugin module to undo them, are refused
+([`PLUGIN_UNINSTALL_IRREVERSIBLE`](/docs/cli/errors/plugin-uninstall-irreversible)).
 
 Releases up to 0.0.2-alpha.81 recorded a plugin's Singles and field groups, and collections
 under its legacy top-level `collections` key, as the app's own. A development start, a
