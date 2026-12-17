@@ -36,7 +36,9 @@ function errorName(error: unknown): string {
   if (!(error instanceof Error)) return typeof error;
   const fields: Record<string, unknown> = { ...error };
   const code = fields["code"];
-  return code === undefined ? error.name : `${error.name} ${String(code)}`;
+  return typeof code === "string" || typeof code === "number"
+    ? `${error.name} ${code}`
+    : error.name;
 }
 
 /**

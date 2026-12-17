@@ -91,7 +91,8 @@ export function isLockConflict(error: unknown): boolean {
     if (
       fields["kind"] === "deadlock" ||
       fields["kind"] === "serialization-failure" ||
-      LOCK_CONFLICT_CODES.has(String(fields["code"] ?? "")) ||
+      (typeof fields["code"] === "string" &&
+        LOCK_CONFLICT_CODES.has(fields["code"])) ||
       fields["errno"] === 1213
     ) {
       return true;

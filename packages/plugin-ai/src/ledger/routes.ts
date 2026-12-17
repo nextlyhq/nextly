@@ -133,7 +133,9 @@ export function usageRoutes(): PluginRoute[] {
       method: "GET",
       path: "/usage/csv",
       requiredPermission: MANAGE_AI_SETTINGS,
-      handler: async (req, ctx) => {
+      // Nothing awaited here: the download is read a page at a time as it is
+      // streamed, after the handler has answered.
+      handler: (req, ctx) => {
         const month = usageQuery(req).month ?? monthOf(new Date());
         return new Response(usageCsv(ctx.db, month), {
           headers: {
