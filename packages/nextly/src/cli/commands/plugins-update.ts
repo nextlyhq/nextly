@@ -758,11 +758,11 @@ async function planUpdate(
   }
   const added = await addedPackage(cwd, target.package);
   if (added === undefined) throw pluginNotAdded(target.package);
-  const site = await projectSite(
-    await (sources.site ?? (() => installedSiteFacts(cwd)))(),
-    cwd,
-    []
-  );
+  const read = await (sources.site ?? (() => installedSiteFacts(cwd)))();
+  // The version is chosen against the site as the project has it; the add's
+  // plan reads the same facts as read, so its own notes say what was left
+  // unchecked, such as a database named by another folder's files.
+  const site = await projectSite(read, cwd, []);
   const registry = sources.registry ?? pluginRegistry({ cwd });
   const to = await updateTo(
     target,
@@ -776,7 +776,7 @@ async function planUpdate(
     to.given,
     cwd,
     options,
-    { ...sources, registry, site: () => Promise.resolve(site) },
+    { ...sources, registry, site: () => Promise.resolve(read) },
     {
       update: true,
       applyCommand: pinned =>

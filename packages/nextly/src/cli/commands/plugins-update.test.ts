@@ -40,6 +40,16 @@ import {
 
 const prompt = vi.hoisted(() => ({ terminal: false }));
 
+/** The folder the run's environment files were read from, or none loaded. */
+const environment = vi.hoisted(() => ({
+  folder: undefined as string | undefined,
+}));
+
+vi.mock("../environment", async () => ({
+  ...(await vi.importActual<typeof import("../environment")>("../environment")),
+  environmentFolder: () => environment.folder,
+}));
+
 vi.mock("../../domains/schema/migrate/can-prompt", async () => ({
   ...(await vi.importActual<
     typeof import("../../domains/schema/migrate/can-prompt")
@@ -133,7 +143,16 @@ const SAME_V2 = version(
   declared({ access: { outbound: ["a.example"] } })
 );
 
+/** A plugin whose newer version runs on PostgreSQL alone. */
+const PG_V1 = version("@acme/pg", "1.0.0", declared());
+const PG_V2 = version(
+  "@acme/pg",
+  "2.0.0",
+  declared({ databases: ["postgresql"] })
+);
+
 const PACKAGES = {
+  "@acme/pg": entry("@acme/pg", [PG_V1, PG_V2]),
   "@acme/same": entry("@acme/same", [SAME_V1, SAME_V2]),
   "@acme/notes": entry("@acme/notes", [V1, V2, V3]),
   "@acme/fixed": entry("@acme/fixed", [
@@ -162,6 +181,7 @@ let cwd: string;
 beforeEach(async () => {
   cwd = await mkdtemp(join(tmpdir(), "nextly-plugins-update-"));
   prompt.terminal = false;
+  environment.folder = undefined;
 });
 
 afterEach(async () => {
@@ -364,6 +384,31 @@ describe("the plan of what changes", () => {
     const { run } = update("@acme/notes@3.0.0", { plan: true });
     await expect(run).rejects.toMatchObject({ code: "PLUGIN_DOES_NOT_FIT" });
     expect(await files()).toEqual(before);
+  });
+
+  it("leaves the database unchecked, and the plan says so, when the environment files are another folder's", async () => {
+    await project(PG_V1);
+    environment.folder = join(cwd, "elsewhere");
+    const { run } = update("@acme/pg", { plan: true }, { "@acme/pg": "1.0.0" });
+    const plan = planOf((await run).result.plugins);
+    // The site's database is SQLite, which the newer version does not run on,
+    // but it was named by another folder's files, so it is not this project's.
+    expect(plan.update.to.version).toBe("2.0.0");
+    expect(plan.fit).toMatchObject({ fits: true, database: null });
+    expect(plan.notes.join("\n")).toMatch(
+      /environment files were read from .*elsewhere.*database was not checked/
+    );
+  });
+
+  it("checks the database when the environment files are the project's own", async () => {
+    await project(PG_V1);
+    environment.folder = cwd;
+    const { run } = update("@acme/pg", { plan: true }, { "@acme/pg": "1.0.0" });
+    expect((await run).result.plugins[0]).toMatchObject({
+      outcome: "up-to-date",
+      version: "1.0.0",
+      newer: { version: "2.0.0" },
+    });
   });
 
   it("without --yes and with no terminal, refuses with the command that applies it, changing nothing", async () => {
