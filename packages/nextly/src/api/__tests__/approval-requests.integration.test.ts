@@ -184,20 +184,25 @@ const DEFAULT_TITLE = "The default post";
 /**
  * A critical star of the post with a title, whose input has a default: a call
  * that sends none stars the post titled {@link DEFAULT_TITLE}. The default
- * applies to a missing input only, never to `null`.
+ * applies to a missing input only: a call may send `null`, which reaches the
+ * run as `null` (and stars the same post), so the run's input tells the two
+ * apart.
  */
 const starTitled = writeOperation({
   id: `${FIXTURE_POSTS}.star-titled`,
   command: [FIXTURE_POSTS, "star-titled"],
   level: "critical",
-  input: z.object({ title: z.string() }).default({ title: DEFAULT_TITLE }),
+  input: z
+    .object({ title: z.string() })
+    .nullable()
+    .default({ title: DEFAULT_TITLE }),
   output: z.object({ state: z.unknown() }),
   examples: [
     { summary: "Star the default post", input: { title: DEFAULT_TITLE } },
   ],
   permission: { kind: "permission", name: `update-${FIXTURE_POSTS}` },
   plan: async (context: OperationContext, input: unknown) => {
-    const { title } = input as { title: string };
+    const title = (input as { title: string } | null)?.title ?? DEFAULT_TITLE;
     const found = await nextlyOf(context).find({
       collection: FIXTURE_POSTS,
       where: { title: { equals: title } },
@@ -218,7 +223,7 @@ const starTitled = writeOperation({
     };
   },
   run: vi.fn(async (context: OperationRunContext, input: unknown) => {
-    const { title } = input as { title: string };
+    const title = (input as { title: string } | null)?.title ?? DEFAULT_TITLE;
     const found = await nextlyOf(context).find({
       collection: FIXTURE_POSTS,
       where: { title: { equals: title } },
@@ -1130,7 +1135,22 @@ for (const dialect of getConfiguredTestDialects()) {
 
       expect(ran).toMatchObject({ state: "ran", errorCode: null });
       expect(starTitled.run).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(starTitled.run).mock.calls[0]?.[1]).toEqual({
+        title: DEFAULT_TITLE,
+      });
       expect(await stateOf(postId)).toBe("starred");
+
+      // A call that sends `null` is held, and asked again, with `null`.
+      const sentNull = await serve(
+        { operation: starTitled.id, input: null },
+        tokens.ada
+      );
+      expect(sentNull.status).toBe(202);
+      const nullId = (sentNull.body.approval as { id: string }).id;
+      expect((await requests.get(nullId))?.items[0]?.input).toBeNull();
+      await approve(nullId);
+      expect((await runApproved(deps, nullId))?.state).toBe("ran");
+      expect(vi.mocked(starTitled.run).mock.calls[1]?.[1]).toBeNull();
     });
 
     it("ends a request whose caller's standing cannot be read once it is taken up, rather than leaving it running", async () => {
