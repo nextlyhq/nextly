@@ -501,8 +501,8 @@ for (const dialect of getConfiguredTestDialects()) {
 
     // A history written before snapshots recorded each entity's plugin: the database's registry
     // rows are what name the plugin, for migrate:check as for migrate:create.
-    it("on a history whose snapshots predate the plugin record: migrate:check finds nothing unwritten, and migrate:create nothing to write", async () => {
-      await migratedWithPlugin();
+    /** Every snapshot as one written before snapshots recorded each entity's plugin. */
+    function asOlderHistory(): void {
       const meta = join(dir, "migrations", "meta");
       for (const name of readdirSync(meta).filter(f =>
         f.endsWith(".snapshot.json")
@@ -518,6 +518,11 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(
         readFileSync(join(meta, readdirSync(meta)[0] ?? ""), "utf8")
       ).not.toContain(`"plugin"`);
+    }
+
+    it("on a history whose snapshots predate the plugin record: migrate:check finds nothing unwritten, and migrate:create nothing to write", async () => {
+      await migratedWithPlugin();
+      asOlderHistory();
       const before = migrationSql();
 
       loaded.config = onMigrations(withoutPlugin());
@@ -528,6 +533,38 @@ for (const dialect of getConfiguredTestDialects()) {
       await migrateCreate("without_plugin");
 
       expect(migrationSql()).toBe(before);
+    }, 300_000);
+
+    // A Schema Builder relationship to the plugin's collection, on such a history: the collection
+    // stays, so migrate:check judges the relationship as migrate:create does.
+    it("on a history whose snapshots predate the plugin record: migrate:check accepts a Builder relationship to the plugin's collection", async () => {
+      writeFileSync(
+        join(dir, "ui-schema.json"),
+        JSON.stringify({
+          collections: [
+            {
+              slug: "dpk_posts",
+              fields: [
+                {
+                  name: "event",
+                  type: "relationship",
+                  relationTo: EVENTS.slug,
+                },
+              ],
+            },
+          ],
+          singles: [],
+          components: [],
+        })
+      );
+      await migratedWithPlugin();
+      asOlderHistory();
+
+      loaded.config = onMigrations(withoutPlugin());
+      // Exits 0, or not at all, where the configuration and its migrations agree.
+      await command(() =>
+        runMigrateCheck({ cwd: dir, dialect } as never, context())
+      );
     }, 300_000);
 
     it("a deploy, the build's nextly migrate then plugins install --all: kept, and recorded removed from code", async () => {
