@@ -109,9 +109,51 @@ async function eachPage<TRow extends { readonly id: string }>(
   for (let after: string | null = null; ; ) {
     const page = await read(after);
     for (const row of page) visit(row);
-    if (page.length < PAGE) return;
+    if (!pageIsFull(page)) return;
     after = page[page.length - 1]?.id ?? null;
   }
+}
+
+/** What a page is read through: the plugin's database, or a transaction on it. */
+type Reader = Pick<PluginTransaction, "select" | "table">;
+
+/** One page of `month`'s ledger rows in `scope`, by id, after the row `after`. */
+export function rowsPage(
+  reader: Reader,
+  month: string,
+  scope: SpendScope,
+  after: string | null
+): Promise<LedgerRowRead[]> {
+  const rows = reader.table(usageTable);
+  const where = scopeWhere(rows, month, scope);
+  return reader
+    .select(usageTable)
+    .where(after === null ? where : allOf(where, gt(rows.id, after)))
+    .orderBy(asc(rows.id))
+    .limit(PAGE)
+    .all();
+}
+
+/** One page of `month`'s monthly totals in `scope`, by id, after the total `after`. */
+export function totalsPage(
+  reader: Reader,
+  month: string,
+  scope: SpendScope,
+  after: string | null
+): Promise<MonthlyRowRead[]> {
+  const totals = reader.table(usageMonthlyTable);
+  const where = scopeWhere(totals, month, scope);
+  return reader
+    .select(usageMonthlyTable)
+    .where(after === null ? where : allOf(where, gt(totals.id, after)))
+    .orderBy(asc(totals.id))
+    .limit(PAGE)
+    .all();
+}
+
+/** Whether a page came back full, so another may follow it. */
+export function pageIsFull(page: readonly unknown[]): boolean {
+  return page.length >= PAGE;
 }
 
 /**
@@ -125,36 +167,8 @@ export async function readMonthIn(
   scope: SpendScope,
   visit: MonthVisitor
 ): Promise<void> {
-  const rows = tx.table(usageTable);
-  const rowsWhere = scopeWhere(rows, month, scope);
-  await eachPage(
-    after =>
-      tx
-        .select(usageTable)
-        .where(
-          after === null ? rowsWhere : allOf(rowsWhere, gt(rows.id, after))
-        )
-        .orderBy(asc(rows.id))
-        .limit(PAGE)
-        .all(),
-    visit.row
-  );
-  const totals = tx.table(usageMonthlyTable);
-  const totalsWhere = scopeWhere(totals, month, scope);
-  await eachPage(
-    after =>
-      tx
-        .select(usageMonthlyTable)
-        .where(
-          after === null
-            ? totalsWhere
-            : allOf(totalsWhere, gt(totals.id, after))
-        )
-        .orderBy(asc(totals.id))
-        .limit(PAGE)
-        .all(),
-    visit.total
-  );
+  await eachPage(after => rowsPage(tx, month, scope, after), visit.row);
+  await eachPage(after => totalsPage(tx, month, scope, after), visit.total);
 }
 
 /** What a set of runs used and cost. Every cost is an estimate. */

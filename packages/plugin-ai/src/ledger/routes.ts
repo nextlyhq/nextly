@@ -135,7 +135,7 @@ export function usageRoutes(): PluginRoute[] {
       requiredPermission: MANAGE_AI_SETTINGS,
       handler: async (req, ctx) => {
         const month = usageQuery(req).month ?? monthOf(new Date());
-        return new Response(await usageCsv(ctx.db, month), {
+        return new Response(usageCsv(ctx.db, month), {
           headers: {
             "Content-Type": "text/csv; charset=utf-8",
             "Content-Disposition": `attachment; filename="ai-usage-${month}.csv"`,
