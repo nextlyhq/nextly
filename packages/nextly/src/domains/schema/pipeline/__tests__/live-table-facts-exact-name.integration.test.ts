@@ -34,7 +34,6 @@ import {
   type TestNextly,
 } from "../../../../plugins/test-nextly";
 import { companionUniqueIndexName } from "../../../i18n/migration/companion-unique-indexes";
-import { ensureCompanionTable } from "../../../i18n/runtime/companion-io";
 import { reconcileCompanionUniqueIndexes } from "../../../i18n/runtime/companion-unique-reconcile";
 import { DrizzleStatementExecutor } from "../../services/drizzle-statement-executor";
 import { liveKeysInto } from "../../ownership/removed-elements";
@@ -227,14 +226,6 @@ describeEachDialect(
           }),
         ],
         localization: { locales: ["en", "fr"], defaultLocale: "en" },
-      });
-      // The translations table, as a start makes it where it is missing.
-      await ensureCompanionTable(handle.adapter, {
-        builtBy: "codeFirst",
-        slug: ARTICLES,
-        tableName: ARTICLES_TABLE,
-        fields: [{ name: "handle", type: "text" }],
-        dialect,
       });
       return handle;
     }
