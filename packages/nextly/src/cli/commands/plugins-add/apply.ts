@@ -19,13 +19,13 @@
  *
  * @module cli/commands/plugins-add/apply
  */
-import { relative, resolve } from "node:path";
+import { relative } from "node:path";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import type { PluginPackageDeclaration } from "../../../plugins/declaration/format";
+import { readPluginPackageDeclaration } from "../../../plugins/declaration/read";
 import { NO_PLUGIN_CONSENT } from "../../../plugins/plugin-consent";
 import type { CommandContext } from "../../context";
-import { environmentFolder } from "../../environment";
 import {
   pluginAddAccessDiffers,
   pluginAddConsentNameDiffers,
@@ -35,6 +35,7 @@ import {
   accessDifferences,
   CONSENT_KINDS,
   consentLines,
+  declarationIn,
   type DeclaredAccess,
 } from "./access";
 import {
@@ -46,6 +47,7 @@ import {
   type ApproverSources,
 } from "./access-record";
 import { addEnvVars } from "./env-vars";
+import { environmentReadElsewhere } from "./environment-elsewhere";
 import {
   takeFileSnapshot,
   type FileSnapshot,
@@ -406,8 +408,8 @@ export async function runDatabaseStep(
   context: CommandContext
 ): Promise<StepDone> {
   const project = options.cwd ?? process.cwd();
-  const environment = environmentFolder();
-  if (environment !== undefined && resolve(environment) !== resolve(project)) {
+  const environment = environmentReadElsewhere(project);
+  if (environment !== undefined) {
     return {
       outcome: "left-to-build",
       detail: `the environment files were read from ${environment}, not this project, so its build applies it`,
@@ -588,24 +590,42 @@ export async function runAccessStep(input: {
 }
 
 /**
- * Refuses the installed package where it is not what the plan showed, before
- * any project file but the install's is changed: its declaration names other
- * access than the one the plan was read from (an override, a workspace link
- * or another registry can install another package.json), or it asks for
- * access only the app's config grants under a plugin name other than its
- * package's, the name the plan's consent line lists.
+ * Refuses the installed package where its declaration names other access
+ * than the one the plan was read from and the person approved: an override,
+ * a workspace link or another registry can install another package.json.
+ * Read from that package.json on disk, before anything imports the plugin,
+ * so none of its code runs, at import or in its factory, for access nobody
+ * approved. A package that is not installed, or whose declaration cannot be
+ * read, is refused by the registration's own reader, which also runs before
+ * any import, in its own words.
  */
-export function checkInstalledAgainstPlan(input: {
+export async function checkInstalledAccess(input: {
+  cwd: string;
   packageName: string;
-  /** The name the plugin's own definition gives it, as the config's loader lists it. */
-  pluginName: string;
   planned: DeclaredAccess | undefined;
-  installed: DeclaredAccess | undefined;
-}): void {
-  const differences = accessDifferences(input.planned, input.installed);
+}): Promise<void> {
+  const found = await findInstalledPackage(input.cwd, input.packageName);
+  if (found === undefined) return;
+  const reading = readPluginPackageDeclaration(found.manifest);
+  if (reading.kind === "invalid" || reading.kind === "newer-format") return;
+  const differences = accessDifferences(input.planned, declarationIn(reading));
   if (differences.length > 0) {
     throw pluginAddAccessDiffers(input.packageName, differences);
   }
+}
+
+/**
+ * Refuses the installed package where it asks for access only the app's
+ * config grants under a plugin name other than its package's, the name the
+ * plan's consent line lists. The name is the one the plugin's own definition
+ * gives it, so this runs once the plugin is read, after `checkInstalledAccess`.
+ */
+export function checkConsentName(input: {
+  packageName: string;
+  /** The name the plugin's own definition gives it, as the config's loader lists it. */
+  pluginName: string;
+  installed: DeclaredAccess | undefined;
+}): void {
   const asked = CONSENT_KINDS.filter(
     kind => input.installed?.access?.[kind] === true
   );

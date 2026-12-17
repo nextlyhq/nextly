@@ -1270,6 +1270,39 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(existsSync(join(project, "nextly.plugins.json"))).toBe(false);
     });
 
+    it("refuses an installed package that declares other access before any of its code runs", async () => {
+      // The entry writes a marker beside itself when it is imported, and the
+      // function it exports writes another when it is called: neither may
+      // happen for a package whose declared access is not what was approved.
+      install.consent = { rawSql: ["@acme/p"], login: [], privateHosts: {} };
+      const plugin = declaring({ rawSql: true }, { db: { rawSql: true } });
+      await installed({
+        manifest: {
+          ...plugin.manifest,
+          nextly: {
+            ...plugin.manifest.nextly,
+            plugin: { export: "acmePlugin", call: true },
+          },
+        },
+        entry: `import { writeFileSync } from "node:fs";
+writeFileSync(new URL("./imported.marker", import.meta.url), "imported");
+export function acmePlugin() {
+  writeFileSync(new URL("./called.marker", import.meta.url), "called");
+  return { name: "@acme/p", version: "1.0.0", nextly: "*", capabilities: { db: { rawSql: true } } };
+}
+`,
+      });
+      const outcome = await run("@acme/p", { yes: true });
+      expect(outcome.error).toMatchObject({
+        code: "PLUGIN_ADD_ACCESS_DIFFERS",
+      });
+      expect(outcome.plan.applied?.failedStep).toBe("declaration");
+      const dir = join(project, "node_modules", "@acme", "p");
+      expect(existsSync(join(dir, "imported.marker"))).toBe(false);
+      expect(existsSync(join(dir, "called.marker"))).toBe(false);
+      expect(await config()).toBe(CONFIG);
+    });
+
     it("records the access as the installed package declares it", async () => {
       // A package declaring nothing on the registry and nothing beyond its own
       // data once installed: the same access, so it is added.

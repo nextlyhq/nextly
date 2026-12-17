@@ -25,9 +25,10 @@
  * ```
  *
  * Who approved it is the person the command line acts as on this project's
- * database (`nextly whoami`), or, where the database has no one yet, the git
- * user. Where a coding agent ran the command for them, the record names it
- * too: "agent X for person Y". The agent is recorded only: nothing reads it
+ * database (`nextly whoami`), or, where the database has no one yet or the
+ * environment files were read from another project, the git user. Where a
+ * coding agent ran the command for them, the record names it too: "agent X
+ * for person Y". The agent is recorded only: nothing reads it
  * to decide what a run may do.
  *
  * @module cli/commands/plugins-add/access-record
@@ -43,6 +44,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { schemaDatabaseUrl } from "../../../shared/lib/database-url";
 
 import { accessWords, type DeclaredAccess } from "./access";
+import { environmentReadElsewhere } from "./environment-elsewhere";
 
 /** The record file's name, as the files step writes it. */
 const RECORD_FILE_NAME = "nextly.plugins.json";
@@ -297,6 +299,10 @@ async function localOwnerOnThisMachine(
   // The project the command was aimed at (`--cwd`), whatever folder it was
   // started from: its choice of person, and its own SQLite file.
   const folder = resolve(place.cwd);
+  // Environment files read from another folder name another project's
+  // database, whose administrator did not approve this project's plugin:
+  // none is opened, and the project's git user is asked instead.
+  if (environmentReadElsewhere(folder) !== undefined) return undefined;
   const database = databaseIn(folder);
   if (!heldOnThisMachine(database, schemaDatabaseUrl(process.env)?.url)) {
     return undefined;
