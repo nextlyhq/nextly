@@ -17,6 +17,7 @@ stored and who can change it.
 | | |
 |---|---|
 | Built in | Created through the Visual Schema Builder at `/admin/builder/collections` |
+| Where | Outside production only: the Builder is off in production, and a collection made with it reaches production as a migration ([Production migrations](/docs/guides/production-migrations)) |
 | Permission | Creating and editing schema is an admin capability, separate from editing content |
 
 ## Which to use
@@ -24,8 +25,8 @@ stored and who can change it.
 | Use code-first when | Use the Schema Builder when |
 |---|---|
 | The shape is part of your application's logic | The shape is part of the site's content |
-| You want it reviewed in a pull request | You want a non-developer to add a field without a deploy |
-| It ships with your repository | It differs between environments, or is created by a client |
+| You want it reviewed in a pull request | You want a non-developer to add a field in the admin while the site is built |
+| It ships with your repository | You want to shape it by clicking, then ship it as a migration |
 
 The two coexist. A project can define `posts` in code and let an editor add a `testimonials`
 collection in the admin, and nothing about either changes because the other exists.

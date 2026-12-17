@@ -59,5 +59,5 @@ belongs there. Replace them with real code as you build.
 - **Configure storage / email** — see
   [`nextlyhq.com/docs`](https://nextlyhq.com/docs) for adapter setup.
 
-See [`templates/blog/README.md`](../blog/README.md) for a fully
-populated example showing all of the above wired up.
+See [Build your front end in code](https://nextlyhq.com/docs/guides/build-your-front-end-in-code)
+for a blog's pages written this way: lists, details, images, drafts and a feed.

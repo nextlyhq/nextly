@@ -207,8 +207,8 @@ npx skills add nextlyhq/nextly
 
 ## Examples
 
-- [**Blog template**](./templates/blog): production-quality blog with seeded content, RSS, sitemap, search
 - [**Blank template**](./templates/blank): minimal starter for building from scratch
+- [**Build your front end in code**](https://nextlyhq.com/docs/guides/build-your-front-end-in-code): a blog's list, detail, images, drafts and feed, written in a Blank project
 
 ## How Nextly compares
 

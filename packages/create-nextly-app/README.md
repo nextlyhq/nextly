@@ -30,16 +30,17 @@ bun create nextly-app@alpha my-app
 The CLI walks you through:
 
 1. Project name (or `.` to install in the current directory)
-2. Template (`blank`, `blog` or `plugin`)
-3. Schema approach (`code-first` or `visual`), only for templates that support both
-4. Database (`sqlite`, `postgresql`, or `mysql`)
-5. Database connection string (skipped for SQLite)
+2. How to start (`website`, the default; `blank`; or `plugin`)
+3. Where the site will run (not sure yet, Vercel, or your own server or Docker)
+4. Database (`sqlite`, `postgres` or `mysql`), then its connection string (skipped for SQLite)
+5. Features (Page Builder, SEO, Forms, more than one language) and where uploaded images are kept
+6. Coding tools (Claude Code, Cursor, Codex) and whether they get their permission rules
 
 ### Which release a project gets
 
 A project gets the release of Nextly its CLI belongs to: `create-nextly-app@<version>` declares `nextly` and every `@nextlyhq/*` package at exactly `<version>`, so the templates, the agent guide and the skills it writes match what is installed. To start on another release, run that release's CLI; to upgrade later, move every Nextly package to the new version together.
 
-Adding Nextly to an app that already has a Nextly package at another version, or declared as a range, stops before changing anything and says what to set. With `--branch` or `--local-template`, the packages come from the `alpha` tag, the active release line, and `--use-yalc` links local builds.
+Adding Nextly to an app that already has a Nextly package at another version, or declared as a range, stops before changing anything and says what to set. With `--local-template`, the packages come from the `alpha` tag, the active release line, and `--use-yalc` links local builds.
 
 After scaffolding, `pnpm dev` runs the project. Visit [http://localhost:3000/admin/setup](http://localhost:3000/admin/setup) to create the first admin user.
 
@@ -131,7 +132,7 @@ A new project is finished in this order once its packages are installed: each fe
 
 A preset is a JSON file of answers with a format version, `{ "version": 1, "answers": { "start": "blank" } }`, and never holds the project name or a connection string; a key it doesn't know is refused. Saved presets live in `presets/` in your Nextly settings folder. Its JSON Schema is published as `create-nextly-app/preset.schema.json`.
 
-The old flags keep working for a few releases and print their new spelling once: `-t`/`--template blank|plugin` is `--start`, `-d`/`--database` is `--db` (`postgresql` is accepted for `postgres`), and `--no-skills` is `--agents none`. `-a`/`--approach` changes nothing now, since code and the Schema Builder mix freely; the Blog template (`-t blog`) still reads it.
+The old flags keep working for a few releases and print their new spelling once: `-t`/`--template blank|plugin` is `--start`, `-d`/`--database` is `--db` (`postgresql` is accepted for `postgres`), and `--no-skills` is `--agents none`. `-a`/`--approach` changes nothing now, since code and the Schema Builder mix freely. `-t blog` is refused before anything is written: the Blog template was removed.
 
 Run `pnpm create nextly-app@alpha --help` for the inline reference.
 
