@@ -9,6 +9,7 @@
  * @module cli/errors/registry
  */
 
+import { AI_CODES } from "./areas/ai";
 import { COMMAND_CODES } from "./areas/commands";
 import { CONFIG_CODES } from "./areas/config";
 import { DATABASE_CODES } from "./areas/database";
@@ -42,6 +43,7 @@ export const CLI_ERROR_AREAS = [
   OPERATION_CODES,
   SIGN_IN_CODES,
   SITE_CODES,
+  AI_CODES,
   GENERAL_CODES,
 ] as const;
 
@@ -60,6 +62,7 @@ export const CLI_ERROR_CODES = {
   ...OPERATION_CODES,
   ...SIGN_IN_CODES,
   ...SITE_CODES,
+  ...AI_CODES,
   ...GENERAL_CODES,
 } as const satisfies Record<string, CliCodeDefinition>;
 

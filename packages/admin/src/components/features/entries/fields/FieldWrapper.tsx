@@ -14,7 +14,7 @@ import { Label } from "@nextlyhq/ui";
 import { Globe, Lock } from "lucide-react";
 import { isFieldLocalized, type FieldConfig } from "nextly/config";
 import type { JSX, ReactNode } from "react";
-import { useId } from "react";
+import { useContext, useId } from "react";
 import { useFormContext } from "react-hook-form";
 
 import { fieldLabel } from "@admin/lib/field-label";
@@ -30,7 +30,7 @@ import {
 import { useEntryLocale } from "../EntryLocaleContext";
 import { UseSourceButton } from "../TranslationMode/UseSourceButton";
 
-import { useFieldElementId } from "./field-id-scope";
+import { FieldIdScopeContext, useFieldElementId } from "./field-id-scope";
 
 // ============================================================
 // Types
@@ -267,6 +267,11 @@ export function FieldWrapper({
   // Scoped for the same reason the controls are: two renderings of one
   // document on a page would otherwise aim both labels at the first one.
   const fieldId = useFieldElementId(fieldPath || fieldName || generatedId);
+  // The name the form finds a field by, to bring it into view. A scoped
+  // drawing is never the form's own, so it carries none: the form would stop
+  // at whichever of the two came first, even one that is hidden.
+  const isFormsOwn = useContext(FieldIdScopeContext) === "";
+  const jumpName = isFormsOwn ? fieldName : undefined;
   const errorId = `${fieldId}-error`;
   const descriptionId = `${fieldId}-description`;
   // Names the group when the field has no single control to point a label at.
@@ -430,7 +435,7 @@ export function FieldWrapper({
           className
         )}
         style={fieldWithCommonProps.admin?.style}
-        data-field={fieldName}
+        data-field={jumpName}
         data-field-type={field.type}
         // Render the field right-to-left when a translatable field is edited in an RTL language.
         {...(rtlField ? { dir: "rtl" as const } : {})}
@@ -497,7 +502,7 @@ export function FieldWrapper({
         className
       )}
       style={fieldWithCommonProps.admin?.style}
-      data-field={fieldName}
+      data-field={jumpName}
       data-field-type={field.type}
       // Render the field right-to-left when a translatable field is edited in an RTL
       // language (Arabic, Hebrew, …). Shared / non-localized editors are unaffected.

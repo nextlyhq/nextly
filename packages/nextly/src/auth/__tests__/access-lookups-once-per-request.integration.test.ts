@@ -45,6 +45,7 @@ import {
   isSuperAdmin,
   listEffectiveGrants,
   listEffectivePermissions,
+  listEveryGrant,
   listRoleSlugsForUser,
   resolveUserRoles,
 } from "../../services/lib/permissions";
@@ -390,6 +391,28 @@ describe.each(getConfiguredTestDialects())(
       expect(one.access.length).toBeGreaterThan(0);
       expect(any.access).toEqual(one.access);
       expect(none.access).toEqual(one.access);
+    });
+
+    it("reads the catalog of every permission once per request", async () => {
+      // Every field-rule pass for a super-admin is handed the catalog
+      // (`listEveryGrant`), and a populated read asks it per row: the read is
+      // the request's, as the grants read is, so two passes cost one read of
+      // the `permissions` table, not one apiece.
+      const one = await inOneRequest(() => listEveryGrant());
+      const passes = await inOneRequest(async () => [
+        await listEveryGrant(),
+        await listEveryGrant(),
+      ]);
+      // POPULATION CONTROL: the catalog was read whole and each pass was
+      // handed it, so the counted read below is a real answer's.
+      expect(one.result.length).toBeGreaterThan(0);
+      expect(one.result.map(grant => grant.slug)).toContain("read-notes");
+      expect(passes.result[0]).toEqual(one.result);
+      expect(passes.result[1]).toEqual(one.result);
+      expect(one.access).toEqual(["permissions"]);
+      expect(
+        passes.access.filter(table => table === "permissions")
+      ).toHaveLength(1);
     });
 
     it("sees a role the same request assigns", async () => {

@@ -337,6 +337,12 @@ describe("a site's growing H1 to H3", () => {
         name: "Add the starter spacing and radius",
       })
     );
+    // What it would add is shown first; confirming it adds them.
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: `Add ${String(STARTER_DESIGN_VALUES.length)} values`,
+      })
+    );
 
     await waitFor(() => expect(saved.calls.length).toBeGreaterThan(0));
     const stored = lastSaved();

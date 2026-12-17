@@ -39,13 +39,10 @@ import {
   FONTS_PAGE_COMPONENT,
   SETTINGS_PAGE_COMPONENT,
   HOMEPAGE_BADGE_CELL_COMPONENT,
-  LAYOUT_LIST_TOOLS_COMPONENT,
   NEW_COMPONENT_MENU_COMPONENT,
   NEW_PAGE_DIALOG_COMPONENT,
   SINGLE_SHOWN_ON_SECTION_COMPONENT,
   OVERVIEW_PAGE_COMPONENT,
-  REMOVE_LAYOUT_ACTION_COMPONENT,
-  SET_BUILDER_VIEW_COMPONENT,
   SET_HOMEPAGE_ROW_ACTION_COMPONENT,
   SITE_DEFAULT_MARK_CELL_COMPONENT,
   TEMPLATE_DELETE_COMPONENT,
@@ -69,7 +66,6 @@ import type {
   ComponentStoreDeleteHost as ComponentStoreDeleteHostPart,
   DeleteComponentReplacement as DeleteComponentReplacementPart,
 } from "./DeleteComponentAction";
-import type { SetBuilderView as SetBuilderViewPart } from "./editor/header-footer/set-builder-view";
 import type { PageBuilderView as PageBuilderViewPart } from "./editor/PageBuilderView";
 import type { DesignChangesOffer as DesignChangesOfferPart } from "./editor/top-bar/design-changes-offer";
 import { registerEntryDesignColumn } from "./entry-design-column";
@@ -79,19 +75,16 @@ import type {
   HomepageBadgeCell as HomepageBadgeCellPart,
   SetHomepageRowAction as SetHomepageRowActionPart,
 } from "./home-page-list";
-import type { LayoutAreasField as LayoutAreasFieldPart } from "./layout-areas-field";
 import { lazyPart, preloadPart, withEditorStylesheet } from "./lazy-part";
 import { registerUsedOnColumnPlace } from "./library-lists/used-on-column-place";
 import type {
   ComponentUsedOnCell as ComponentUsedOnCellPart,
   TemplateUsedOnCell as TemplateUsedOnCellPart,
 } from "./library-lists/UsedOnCell";
-import type { LayoutListTools as LayoutListToolsPart } from "./make-default-action";
 import type { NewPageCreateDialog as NewPageCreateDialogPart } from "./new-page/new-page-dialog";
 import type { PageBuilderOverview as PageBuilderOverviewPart } from "./overview/PageBuilderOverview";
 import { PublishOfferCompanion } from "./publish-offer-companion";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
-import type { RemoveLayoutToolbarSlot as RemoveLayoutToolbarSlotPart } from "./RemoveLayoutAction";
 import type {
   CopyMarkCell as CopyMarkCellPart,
   LinkedMarkCell as LinkedMarkCellPart,
@@ -148,9 +141,6 @@ const DeleteComponentReplacement: typeof DeleteComponentReplacementPart =
   lazyPart(() =>
     import("./DeleteComponentAction").then(m => m.DeleteComponentReplacement)
   );
-const LayoutListTools: typeof LayoutListToolsPart = lazyPart(() =>
-  import("./make-default-action").then(m => m.LayoutListTools)
-);
 const EntryDesignSection: typeof EntryDesignSectionPart = lazyPart(() =>
   import("./EntryDesignSection").then(m => m.EntryDesignSection)
 );
@@ -186,20 +176,6 @@ const PageBuilderOverview: typeof PageBuilderOverviewPart = lazyPart(() =>
 const PageBuilderView: typeof PageBuilderViewPart = lazyPart(() =>
   withEditorStylesheet(import("./editor/PageBuilderView")).then(
     m => m.PageBuilderView
-  )
-);
-const SetBuilderView: typeof SetBuilderViewPart = lazyPart(() =>
-  withEditorStylesheet(import("./editor/header-footer/set-builder-view")).then(
-    m => m.SetBuilderView
-  )
-);
-const RemoveLayoutToolbarSlot: typeof RemoveLayoutToolbarSlotPart = lazyPart(
-  () => import("./RemoveLayoutAction").then(m => m.RemoveLayoutToolbarSlot)
-);
-// The pickers draw the builder's picture menu, so its stylesheet comes too.
-const LayoutAreasField: typeof LayoutAreasFieldPart = lazyPart(() =>
-  withEditorStylesheet(import("./layout-areas-field")).then(
-    m => m.LayoutAreasField
   )
 );
 const SavedSectionSizeField: typeof SavedSectionSizeFieldPart = lazyPart(() =>
@@ -286,13 +262,6 @@ const TEMPLATE_ADDRESS_FIELD_PATH =
   "@nextlyhq/plugin-page-builder/admin#TemplateAddressField";
 
 /**
- * A header & footer form's Header and Footer pickers. Must match
- * `LAYOUT_AREAS_FIELD_COMPONENT`, for the reason `BLOCKS_FIELD_PATH` gives.
- */
-const LAYOUT_AREAS_FIELD_PATH =
-  "@nextlyhq/plugin-page-builder/admin#LayoutAreasField";
-
-/**
  * A saved section's size in its admin form. Must match
  * `SAVED_SECTION_SIZE_FIELD_COMPONENT`, for the reason `BLOCKS_FIELD_PATH`
  * gives.
@@ -320,14 +289,9 @@ const COMPONENTS = {
   // The editor itself, drawn by the admin as a view of the document at the
   // address the blocks field's card links to.
   [BUILDER_VIEW_COMPONENT]: PageBuilderView,
-  // A header & footer set in the builder: its header and footer around a
-  // placeholder for the page, with its settings beside them.
-  [SET_BUILDER_VIEW_COMPONENT]: SetBuilderView,
   // The New page dialog's body, opened from "+ New" on a list whose
   // entries open in the builder.
   [NEW_PAGE_DIALOG_COMPONENT]: NewPageCreateDialog,
-  // "Remove Layout…" in a Layout's document bar.
-  [REMOVE_LAYOUT_ACTION_COMPONENT]: RemoveLayoutToolbarSlot,
   // The overview the rail item opens.
   [OVERVIEW_PAGE_COMPONENT]: PageBuilderOverview,
   // The "Bindings to fix" page and its dashboard card.
@@ -341,9 +305,6 @@ const COMPONENTS = {
   // Delete component dialog; for a host's component store, the same tools
   // drawn through the header slot.
   [COMPONENT_LIST_TOOLS_COMPONENT]: ComponentListTools,
-  // Above the Header & footer list: Import from file, and the rows' "Make
-  // site default".
-  [LAYOUT_LIST_TOOLS_COMPONENT]: LayoutListTools,
   [COMPONENT_STORE_DELETE_HOST_COMPONENT]: ComponentStoreDeleteHost,
   // The component store's own Delete, opening Delete component instead.
   [DELETE_COMPONENT_REPLACEMENT_COMPONENT]: DeleteComponentReplacement,
@@ -357,8 +318,6 @@ const COMPONENTS = {
   [TEMPLATE_DELETE_COMPONENT]: TemplateDeleteAction,
   // The template's address, editable under the routing permission.
   [TEMPLATE_ADDRESS_FIELD_PATH]: TemplateAddressField,
-  // A header & footer's Header and Footer pickers, over its stored rows.
-  [LAYOUT_AREAS_FIELD_PATH]: LayoutAreasField,
   // A saved section's size, by the save dialog's names.
   [SAVED_SECTION_SIZE_FIELD_PATH]: SavedSectionSizeField,
   // The template's collection, by its name.
@@ -423,17 +382,13 @@ export {
   EntryDesignSection,
   FontsPage,
   HomepageBadgeCell,
-  LayoutAreasField,
-  LayoutListTools,
   LinkedMarkCell,
   NewComponentMenu,
   NewPageCreateDialog,
   PageBuilderOverview,
   PageBuilderSettingsPage,
   PageBuilderView,
-  RemoveLayoutToolbarSlot,
   SavedSectionSizeField,
-  SetBuilderView,
   SetHomepageRowAction,
   ShownOnSection,
   SiteDefaultMark,

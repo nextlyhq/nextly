@@ -39,6 +39,7 @@ import {
 import { NO_COLOUR, colourFieldState, isColour } from "./colour-field-state";
 import { ColourLargeSwatch, useLightDraft } from "./colour-large-swatch";
 import type { FluidHook } from "./fluid-popover";
+import { PurposeForToken } from "./purpose-field";
 import { useRecentColours } from "./recent-colours";
 import { siteTextUseWords } from "./site-text-rows";
 import {
@@ -223,6 +224,14 @@ export function VariableEditor({
           refused={refused}
         />
       )}
+      <PurposeForToken
+        tokens={tokens}
+        at={row.at}
+        name={name}
+        isNew={isNew}
+        readOnly={readOnly}
+        onChange={onChange}
+      />
       <EditorDetails
         entry={entry}
         token={token}
@@ -337,7 +346,7 @@ function codeNameOf(
  * fields holding a refused value, and a note about what a write changed
  * beyond its own field. Also the fields' preview, judged as the write is.
  */
-function useValueWrites(
+export function useValueWrites(
   tokens: SiteTokenSet,
   onChange: (tokens: SiteTokenSet) => void
 ): {
@@ -515,7 +524,7 @@ interface Refused {
 }
 
 /** The marking a field takes while it holds a refused value, or none. */
-function refusalAt(
+export function refusalAt(
   refused: Refused,
   at: number,
   mode: TokenMode
@@ -811,7 +820,7 @@ function HalfInput({
  * Nothing for any other kind, or for a line height kept as a length, which
  * is a line height all the same.
  */
-function sizeHookOf({
+export function sizeHookOf({
   token,
   tokens,
   at,
@@ -1003,6 +1012,9 @@ export function ColourValue({
     setShown(null);
     setText(colour);
     setPicking(false);
+    // Said as shown first: a box emptied before it shows a colour again, even
+    // where the one picked is the colour already held, which writes nothing.
+    onPreview?.(colour);
     commit(colour);
     remember(colour);
   };

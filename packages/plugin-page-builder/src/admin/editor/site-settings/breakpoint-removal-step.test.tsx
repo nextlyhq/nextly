@@ -276,10 +276,7 @@ const sent = (kind: "dryRun" | "confirmRemoval") =>
 beforeEach(() => {
   siteRead = {
     mayManageSite: true,
-    mayChooseDefaultLayout: true,
-    defaultLayout: null,
     breakpoints: SET,
-    layouts: [],
     removals: [],
   };
   writes.length = 0;

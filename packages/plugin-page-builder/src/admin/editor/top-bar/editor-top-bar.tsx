@@ -11,11 +11,11 @@
 import type { PageCheck, PageFacts } from "@nextlyhq/builder";
 import {
   BreakpointSwitcher,
-  PageChecksChip,
   useDocumentView,
   useLatestCallback,
   useLatestOptionalCallback,
   type EditorDocumentView,
+  type PageChecksChip,
 } from "@nextlyhq/builder/shell";
 import {
   DocumentLanguages,
@@ -29,6 +29,7 @@ import { DocumentStatusPill } from "../../DocumentStatusPill";
 import { OwnDesignsChip } from "../../TemplateOwnDesigns";
 import { CanvasModeSwitch } from "../canvas/canvas-preview-mode";
 import { siteStyleStatus } from "../design/site-style-studios";
+import type { EditorReadOnly } from "../editor-read-only";
 import type { EditorView } from "../editor-view";
 import { RegionSaveAndPublish } from "../header-footer/region-done-dialog";
 import {
@@ -39,8 +40,11 @@ import {
 import { EditorMoreMenu } from "./editor-more-menu";
 import { SearchButton } from "./editor-search";
 import { HistoryButtons } from "./history-buttons";
+import { HistoryToggle } from "./history-toggle";
+import { PageChecksControl } from "./page-checks-control";
 import { PageTitleSwitcher } from "./page-title-switcher";
 import { PreviewButton, type VisitorPreview } from "./preview-button";
+import { ViewOnlyMark } from "./view-only-mark";
 import { ViewSwitch } from "./view-switch";
 
 /**
@@ -97,8 +101,7 @@ export interface EditorTopBar {
 /**
  * What the editor puts in the shell's top bar, by column: the document's
  * history and state at the start, the devices in the centre, and Preview and
- * the document's actions at the end. On a header & footer set's own screen,
- * the set's (`SetBarStart`, `SetBarEnd`).
+ * the document's actions at the end.
  *
  * Nothing in the bar shows the selected block, so a selection draws none of
  * it again. The bar reads the editor through its view without the selection
@@ -126,10 +129,9 @@ export function useEditorTopBar(
   // Offered exactly where the editor has a way to the form.
   const openAsForm = useLatestOptionalCallback(page.openAsForm);
 
-  const isSet = view.set !== undefined;
   const { title, field, location, canvas, pageData, visitor } = page;
   const { pageChecks, pageFacts } = page;
-  const { userId, documentDirty, previewMode } = view;
+  const { userId, documentDirty, previewMode, readOnly } = view;
   // The open inline edit as Undo and Redo read it: the canvas's inline
   // editing is a new object on every render, its commit among it, while
   // what the buttons show changes only as an edit opens or closes.
@@ -176,37 +178,34 @@ export function useEditorTopBar(
             The admin's own mark; on local and staging its strip above the
             window says it, and this is empty. */}
         <EnvironmentBarMark />
-        {isSet ? (
-          <SetBarStart title={title} history={edited} inline={inline} />
-        ) : (
-          <PageBarStart
-            title={title ?? ""}
-            current={current}
-            userId={userId}
-            unsavedWork={documentDirty}
-            onAllPages={onAllPages}
-            location={location}
-            pageEditor={pageEditor}
-            field={field}
-            canvas={canvas}
-            // Kept by the panels as one function.
-            requestPanel={requestPanel}
-            history={edited}
-            inline={inline}
-            pageData={pageData}
-            // A page's own fields are its second view; a component's or a
-            // design's stay in their Settings. Read from the page, not from
-            // what is edited, so a header edited in place keeps the switch.
-            views={pageEditor.document.kind === "page"}
-            // Details waits while a header or footer is edited in place:
-            // its Save, Publish and Done are the canvas's.
-            detailsHeld={regionBar !== undefined}
-          />
-        )}
+        <PageBarStart
+          title={title ?? ""}
+          current={current}
+          userId={userId}
+          unsavedWork={documentDirty}
+          onAllPages={onAllPages}
+          location={location}
+          pageEditor={pageEditor}
+          field={field}
+          canvas={canvas}
+          // Kept by the panels as one function.
+          requestPanel={requestPanel}
+          history={edited}
+          inline={inline}
+          pageData={pageData}
+          // A page's own fields are its second view; a component's or a
+          // design's stay in their Settings. Read from the page, not from
+          // what is edited, so a header edited in place keeps the switch.
+          views={pageEditor.document.kind === "page"}
+          // Details waits while a header or footer is edited in place:
+          // its Save, Publish and Done are the canvas's.
+          detailsHeld={regionBar !== undefined}
+          readOnly={readOnly}
+        />
       </>
     ),
     [
-      isSet,
+      readOnly,
       title,
       edited,
       inline,
@@ -246,27 +245,34 @@ export function useEditorTopBar(
     ]
   );
   const topBarEnd = React.useMemo(
-    () =>
-      isSet ? (
-        <SetBarEnd regionBar={regionBar} openAsForm={openAsForm} />
-      ) : (
-        <PageBarEnd
-          onSearch={onSearch}
-          visitor={visitor}
-          editor={edited}
-          canvas={canvas}
-          checks={pageChecks}
-          facts={pageFacts}
-          onOpenSettingsTab={openSettingsTab}
-          regions={canvasRegions}
-          drawnWith={drawnWith}
-          regionBar={regionBar}
-          regionPreview={regionPreview}
-          openAsForm={openAsForm}
-        />
-      ),
+    () => (
+      <PageBarEnd
+        // The page's own ⋯, on a page: read from the page, not from what is
+        // edited, so a header edited in place keeps it.
+        page={
+          pageEditor.document.kind === "page"
+            ? { title: title ?? "" }
+            : undefined
+        }
+        onSearch={onSearch}
+        visitor={visitor}
+        editor={edited}
+        canvas={canvas}
+        checks={pageChecks}
+        facts={pageFacts}
+        onOpenSettingsTab={openSettingsTab}
+        regions={canvasRegions}
+        drawnWith={drawnWith}
+        regionBar={regionBar}
+        regionPreview={regionPreview}
+        openAsForm={openAsForm}
+        readOnly={readOnly}
+      />
+    ),
     [
-      isSet,
+      readOnly,
+      pageEditor,
+      title,
       regionBar,
       regionPreview,
       openAsForm,
@@ -332,6 +338,7 @@ const PageBarStart = React.memo(function PageBarStart({
   pageData,
   views,
   detailsHeld,
+  readOnly,
 }: {
   title: string;
   current: React.ComponentProps<typeof PageTitleSwitcher>["current"];
@@ -350,6 +357,8 @@ const PageBarStart = React.memo(function PageBarStart({
   views: boolean;
   /** Whether Details waits for a header or footer edited in place. */
   detailsHeld: boolean;
+  /** Why the page may only be looked at, where it may. */
+  readOnly: EditorReadOnly | undefined;
 }): React.JSX.Element {
   return (
     <>
@@ -359,22 +368,21 @@ const PageBarStart = React.memo(function PageBarStart({
         userId={userId}
         // "+ New page…" asks about it before leaving the page.
         unsavedWork={unsavedWork}
-        onAllPages={onAllPages}
+        // The Pages panel, where the editor draws panels.
+        onAllPages={editingOnly(readOnly, onAllPages)}
       />
       {location === undefined ? null : <FieldLocation location={location} />}
       <DocumentStatusPill stepsAside />
-      {/* The page's bindings that no longer fit, beside its status: shown
-          only when it has one. */}
-      <BindingsToFixChip
-        editor={pageEditor}
-        field={field}
-        canvas={canvas}
-        requestPanel={requestPanel}
-      />
+      {bindingsOrViewOnly(readOnly, {
+        editor: pageEditor,
+        field,
+        canvas,
+        requestPanel,
+      })}
       {/* On a collection's template, how many of its entries have their
           own design, opening the list; nothing on any other document. */}
       <OwnDesignsChip />
-      <HistoryButtons editor={history} inline={inline} />
+      {undoRedo(readOnly, { editor: history, inline })}
       {/* Beside the page's history, as the editor's header has it: the
           page's languages, on a translated page of a site with more than
           one; nothing otherwise. */}
@@ -390,6 +398,38 @@ const PageBarStart = React.memo(function PageBarStart({
     </>
   );
 });
+
+/**
+ * The page's bindings that no longer fit, beside its status: shown only when
+ * it has one. Not to someone who may only look at the page, since it leads to
+ * fixing them: in its place, why nothing here edits the page.
+ */
+function bindingsOrViewOnly(
+  readOnly: EditorReadOnly | undefined,
+  bindings: React.ComponentProps<typeof BindingsToFixChip>
+): React.JSX.Element {
+  return readOnly === undefined ? (
+    <BindingsToFixChip {...bindings} />
+  ) : (
+    <ViewOnlyMark because={readOnly} />
+  );
+}
+
+/** `action` for an editor that edits, nothing on a page that may only be looked at. */
+function editingOnly<Action>(
+  readOnly: EditorReadOnly | undefined,
+  action: Action
+): Action | undefined {
+  return readOnly === undefined ? action : undefined;
+}
+
+/** Undo and redo, but nothing to take back on a page that may only be looked at. */
+function undoRedo(
+  readOnly: EditorReadOnly | undefined,
+  history: HistoryProps
+): React.JSX.Element | null {
+  return readOnly === undefined ? <HistoryButtons {...history} /> : null;
+}
 
 /**
  * The centre of the bar, a page's or a set's.
@@ -458,6 +498,7 @@ function SaveAndPublish({
 
 /** The end of a page's bar: search, Preview, the checks, Save and Publish and ⋯. */
 const PageBarEnd = React.memo(function PageBarEnd({
+  page,
   onSearch,
   visitor,
   editor,
@@ -470,7 +511,10 @@ const PageBarEnd = React.memo(function PageBarEnd({
   regionBar,
   regionPreview,
   openAsForm,
+  readOnly,
 }: {
+  /** The page being edited, where the document is one, for its own ⋯. */
+  page: { title: string } | undefined;
   onSearch: () => void;
   visitor: VisitorPreview;
   editor: EditorDocumentView;
@@ -483,18 +527,23 @@ const PageBarEnd = React.memo(function PageBarEnd({
   regionBar: EditorView["regionEditing"]["topBar"];
   regionPreview: EditorView["regionEditing"]["preview"];
   openAsForm: (() => void) | undefined;
+  /** Why the page may only be looked at, where it may. */
+  readOnly: EditorReadOnly | undefined;
 }): React.JSX.Element {
+  // Search adds, moves and deletes blocks, and the checks lead to fixes:
+  // neither for someone who may only look at the page.
+  const edits = readOnly === undefined;
   return (
     <>
       {/* First in the group, as the agreed bar has it: one search for
           blocks, the page, other pages and commands, also on ⌘K. */}
-      <SearchButton onOpen={onSearch} />
+      {edits ? <SearchButton onOpen={onSearch} /> : null}
       <PreviewButton visitor={visitor} region={regionPreview} />
-      {/* Beside Publish, on a page: how many of the draft's checks need
-          attention, opening the list. Never a reason to hold Save or
-          Publish back, which read nothing of it. */}
-      {editor.document.kind === "page" ? (
-        <PageChecksChip
+      {/* Beside Publish, on a page: how many of the draft's checks hold
+          publishing back and how many are suggestions, opening the list.
+          Holds are what Publish itself refuses; the control holds nothing. */}
+      {edits && editor.document.kind === "page" ? (
+        <PageChecksControl
           editor={editor}
           canvas={canvas}
           // The builder's checks and other plugins', in their own groups.
@@ -507,66 +556,16 @@ const PageBarEnd = React.memo(function PageBarEnd({
           {...drawnWith}
         />
       ) : null}
+      {/* The page's saved versions, in both views, before Save. */}
+      {editor.document.kind === "page" ? <HistoryToggle /> : null}
       {/* Last, at the bar's far end where the header kept them. Publish's
           arrow keeps the other ways to publish, which the builder's taking
           the window would otherwise leave reachable only from the
           keyboard. */}
       <SaveAndPublish regionBar={regionBar} />
-      {/* After them, as the entry page's own ⋯ follows its Publish: the
-          form and the pin, which a page that opens here would otherwise
-          leave out of reach. */}
-      <EditorMoreMenu onOpenAsForm={openAsForm} />
-    </>
-  );
-});
-
-/**
- * The start of a header & footer set's own bar: the set's name and state
- * with its history. Nothing of a page's: no page switcher, checks, data
- * meter or preview, since the set has no page of its own.
- */
-const SetBarStart = React.memo(function SetBarStart({
-  title,
-  history,
-  inline,
-}: {
-  title: string | undefined;
-  history: HistoryProps["editor"];
-  inline: HistoryProps["inline"];
-}): React.JSX.Element {
-  const shown =
-    title === undefined || title === "" ? "Untitled header & footer" : title;
-  return (
-    <>
-      <span
-        title={shown}
-        className="nx-pb-top-bar__name"
-        data-testid="builder-set-title"
-      >
-        {shown}
-      </span>
-      <span className="nx-pb-top-bar__kind">Header & footer</span>
-      <DocumentStatusPill stepsAside />
-      <HistoryButtons editor={history} inline={inline} />
-    </>
-  );
-});
-
-/**
- * The end of a set's own bar: Save and Publish, which store the set (or,
- * while its header or footer is edited in place, that), and ⋯.
- */
-const SetBarEnd = React.memo(function SetBarEnd({
-  regionBar,
-  openAsForm,
-}: {
-  regionBar: EditorView["regionEditing"]["topBar"];
-  openAsForm: (() => void) | undefined;
-}): React.JSX.Element {
-  return (
-    <>
-      <SaveAndPublish regionBar={regionBar} />
-      <EditorMoreMenu onOpenAsForm={openAsForm} />
+      {/* After them, as the entry page's own ⋯ follows its Publish: on a
+          page, the entry form's own rows; elsewhere the form and the pin. */}
+      <EditorMoreMenu onOpenAsForm={openAsForm} page={page} />
     </>
   );
 });

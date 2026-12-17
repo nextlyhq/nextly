@@ -244,6 +244,7 @@ type PluginMenuItemNumber =
        */
       count?: PluginItemCount;
       badge?: never;
+      hidesAtZero?: never;
     }
   | {
       /**
@@ -252,6 +253,15 @@ type PluginMenuItemNumber =
        * standalone panel, on a top-level item.
        */
       badge?: PluginItemCount;
+      /**
+       * @experimental Leave the whole item out of the panel while its badge
+       * reads 0: an item that is only worth a visit while something needs
+       * doing, such as a list of problems to fix. Shown while the number is
+       * still being read, or could not be read, so a slow or failed count
+       * never hides a way in. Absent, the item is always shown, as before.
+       * Taken only with `badge`.
+       */
+      hidesAtZero?: boolean;
       count?: never;
     };
 
@@ -305,8 +315,13 @@ export interface PluginMenuItemFields {
   icon?: string;
   /** Sort order within the plugin's items; lower = higher. Default 100. */
   order?: number;
-  /** Hide the item unless the current user holds this permission (client-gated, D36). */
-  requiredPermission?: PermissionSlug;
+  /**
+   * Hide the item unless the current user holds this permission, or any one
+   * of them where a list is given (client-gated, D36). An empty list or an
+   * empty text stops the start: leave the field out for an item everyone may
+   * see.
+   */
+  requiredPermission?: PermissionSlug | readonly PermissionSlug[];
   /**
    * @experimental The place this item is drawn in (`PluginNavSection`),
    * chosen per item. Defers to the plugin's own `placement` when omitted. A
@@ -335,8 +350,12 @@ export interface PluginAdminPage {
   path: string;
   /** Component rendered for this page. */
   component: ComponentPath;
-  /** Required permission to view the page (route-level RBAC, D36). */
-  requiredPermission?: PermissionSlug;
+  /**
+   * Required permission to view the page (route-level RBAC, D36): one, or a
+   * list of which any one opens it. An empty list or an empty text stops the
+   * start: leave the field out for a page every signed-in user may open.
+   */
+  requiredPermission?: PermissionSlug | readonly PermissionSlug[];
   /**
    * @experimental Which sidebar section is selected while this page is open.
    * When omitted, the page takes the place of a menu item linking to it, and
@@ -573,6 +592,17 @@ export interface PluginDocumentView {
    * else. Refused at boot when it names no component.
    */
   createDialog?: ComponentPath;
+  /**
+   * @experimental `true`: the view draws a document read-only for someone who
+   * may read it but not change it, so the admin opens it for them as it
+   * does for everyone else, rather than the form. The view is then handed
+   * `readOnly` with `readOnlyBecause: "access"` for as long as it is open, and
+   * no lock is claimed for them. Without it, such a reader opens the form.
+   * Who may change the document is still decided on the server, which refuses
+   * a reader's write whatever a view draws. Refused at boot when it is not
+   * `true` or `false`.
+   */
+  opensForReaders?: boolean;
 }
 
 /**
@@ -607,8 +637,9 @@ export interface PluginFieldTypeDocumentView extends PluginDocumentView {
    *
    * Allowed only on a view scoped to a field type, and on one such view per
    * field type; boot refuses anything else. The admin still opens the form
-   * for a reader who may not update the entry, and for an entry opened in a
-   * language other than the default.
+   * for a reader who may not update the entry, unless the view also declares
+   * `opensForReaders`, and for an entry opened in a language other than the
+   * default.
    */
   opensFirst?: "mainField";
 }

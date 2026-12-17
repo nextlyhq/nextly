@@ -565,7 +565,7 @@ function Contributions({ plugin }: { plugin: PluginMetadata }) {
       items: (plugin.pages ?? []).map(page => ({
         primary: page.path,
         secondary: page.requiredPermission
-          ? `requires ${page.requiredPermission}`
+          ? `requires ${[page.requiredPermission].flat().join(" or ")}`
           : undefined,
       })),
     },

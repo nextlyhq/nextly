@@ -31,6 +31,8 @@ import type { EntryDesignsResponse } from "../templates/entry-designs-contract";
 import { statementsOf } from "./count-statements";
 import { call, holding, person, post } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /**
  * Suite-local slug: the suite runs on the worker's shared database, so its
  * own collection's table is named for it alone.
@@ -42,6 +44,7 @@ const DESIGNER = [
   "read-templates",
   "create-templates",
   "update-templates",
+  ...PAGE_EDITOR_PERMISSIONS,
   "publish-templates",
   `read-${HOST}`,
   `update-${HOST}`,

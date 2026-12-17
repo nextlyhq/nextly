@@ -76,3 +76,12 @@ export type {
   RegisterOptions,
   SupportDefinition,
 } from "../registry";
+// What a block starts as when it is placed, as the Add panel places it: the
+// inserter, the inspector and the server's judgement of a page write read it.
+export {
+  insertionProps,
+  insertionPropSets,
+  insertVariations,
+  variationProps,
+} from "../block-insertion";
+export type { PlacedBlockDefinition } from "../block-insertion";

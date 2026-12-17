@@ -84,6 +84,50 @@
   color: var(--nx-muted-foreground);
 }
 
+/*
+ * The chosen option in a closed menu ("Section — a themed part of the page"
+ * and <section>). The value is the short, exact part, so it always shows
+ * whole. The words show beside it, cut with an ellipsis, while at least 6em
+ * of them fit; with less room they are dropped rather than cut to a couple
+ * of letters, and the value shows alone. The words read whole in the open
+ * list, and the field's text, which a screen reader reads, keeps both.
+ *
+ * How: the two wrap as flex items in a box one line tall. The value is laid
+ * out first (`order`) and drawn after the words (`row-reverse`), so where the
+ * words' 6em does not fit beside it, the words wrap onto the hidden second
+ * line. No box runs past the field: a box laid out beyond its clipped end is
+ * hidden but still past the panel's edge.
+ */
+[data-slot="select-value"] > .nx-inspector__option {
+  display: flex;
+  flex-flow: row-reverse wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  height: 1lh;
+  min-width: 0;
+  overflow: hidden;
+}
+
+[data-slot="select-value"] .nx-inspector__option-words {
+  flex: 1 1 6em;
+  min-width: min(6em, 100%);
+  max-width: max-content;
+  padding-inline-end: 0.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-slot="select-value"] .nx-inspector__option-value {
+  order: -1;
+  flex: none;
+  max-width: 100%;
+  margin-inline-start: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The control, and a held row's reason under it, in the row's second column. */
 .nx-inspector__exposed {
   display: flex;
@@ -1105,7 +1149,7 @@
 }
 
 /*
- * "Find a setting" and "Only changed", under the tabs on every tab: the field
+ * "Find a setting" and "Set here", under the tabs on every tab: the field
  * takes the row, the toggle keeps its words, and both fit at 280px.
  */
 .nx-settings-search {

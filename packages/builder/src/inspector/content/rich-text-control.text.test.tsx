@@ -18,9 +18,11 @@ import { TEXT_FORMAT, toOneParagraph } from "@nextlyhq/blocks-engine";
 
 import { heading } from "@nextlyhq/blocks-react/blocks";
 
+import { formatBar } from "../../canvas/format-bar-state";
+
 import { contentControlFor } from "./content-controls";
 import type { ContentServices } from "./content-services";
-import { ONE_PARAGRAPH_DROPPED, RichTextField } from "./rich-text-control";
+import { RichTextField } from "./rich-text-control";
 import type { EditableProp } from "../inspector";
 import { typingRunNow } from "../../store/typing-run";
 
@@ -140,10 +142,34 @@ describe("a Text's field in the panel", () => {
     expect(runs.at(-1)).toBe(runs[0]);
   });
 
+  it("opens words in a fixed colour with it, and writes them with it once edited", async () => {
+    const red = (text: string) =>
+      one({ type: "text", text, format: 0, style: "color: #ff0000;" });
+    const written: unknown[] = [];
+    const { box, calls } = await openField(
+      red("Hi"),
+      next => written.push(next),
+      () => red("Hi there")
+    );
+    expect(calls[0]?.value).toEqual(red("Hi"));
+    await act(async () => {
+      fireEvent.blur(box);
+    });
+    expect(written).toEqual([red("Hi there")]);
+  });
+
   it("says under the field what a paste lost", async () => {
     const { calls } = await openField("", () => undefined);
     act(() => calls[0]?.options?.paragraph?.onDropped?.());
-    expect(screen.getByRole("status").textContent).toBe(ONE_PARAGRAPH_DROPPED);
+    expect(screen.getByRole("status").textContent).toBe(
+      "Text keeps words, bold, italic, links and site colors; use Rich text for headings and lists"
+    );
+    // While the site allows custom ones, a paste keeps those picked here too.
+    act(() => formatBar.setCustomColours(true));
+    expect(screen.getByRole("status").textContent).toBe(
+      "Text keeps words, bold, italic, links and colors picked in the editor; use Rich text for headings and lists"
+    );
+    act(() => formatBar.setCustomColours(false));
   });
 });
 
@@ -292,6 +318,19 @@ describe("a heading's words in the panel", () => {
     expect(committed.mock.calls[0]?.[0]).toEqual(
       one({ type: "text", text: "Hi there", format: 0 })
     );
+  });
+
+  it("writes a heading's words in the fixed colour they have once they change", async () => {
+    const red = (text: string) =>
+      one({ type: "text", text, format: 0, style: "color: #ff0000;" });
+    const { box, committed } = await openHeadingField(
+      () => red("Hi there"),
+      red("Hi")
+    );
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(committed.mock.calls[0]?.[0]).toEqual(red("Hi there"));
   });
 
   it("leaves the Enter that confirms an input method's word to the editor", async () => {

@@ -21,10 +21,7 @@ import {
   NEW_COMPONENT_MENU_COMPONENT,
   NEW_PAGE_DIALOG_COMPONENT,
   OPEN_IN_BUILDER,
-  REMOVE_LAYOUT_ACTION_COMPONENT,
   SET_HOMEPAGE_ROW_ACTION_COMPONENT,
-  SET_BUILDER_VIEW_COMPONENT,
-  SET_BUILDER_VIEW_PATH,
   SINGLE_SHOWN_ON_SECTION_COMPONENT,
   SITE_DEFAULT_MARK_CELL_COMPONENT,
   TEMPLATE_DELETE_COMPONENT,
@@ -33,7 +30,6 @@ import {
   TEMPLATE_USED_ON_CELL_COMPONENT,
 } from "../builder-view";
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { BLOCKS_TYPE } from "../fields/blocksField";
@@ -147,6 +143,10 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         component: BUILDER_VIEW_COMPONENT,
         label: "Page Builder",
         opensFirst: "mainField",
+        // Someone who may read a page but not change it opens it here too,
+        // as everyone else does, in the editor marked "View only": the same
+        // screen with no tool that edits, rather than a different one.
+        opensForReaders: true,
         openLabel: OPEN_IN_BUILDER,
         // "+ New" on such a list opens the New page dialog: only a title,
         // then straight into the builder on the saved draft, with no form to
@@ -156,11 +156,6 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         createDialog: NEW_PAGE_DIALOG_COMPONENT,
       },
     ],
-    // "Remove Layout…" in a Layout's document bar, beside History: the one
-    // way an author deletes or unpublishes a Layout, since the form's own
-    // delete and unpublish are refused. The slot is offered to every entry
-    // form; the component draws only on a saved Layout's own.
-    entryFormToolbarSlot: REMOVE_LAYOUT_ACTION_COMPONENT,
     // The editor's Settings dialog, where other plugins may add a tab
     // beside the page's or the design's own settings, and a block drawn
     // where the builder shows the page's search result.
@@ -293,21 +288,6 @@ export function adminContributions(def: Definition): PluginAdminContributions {
     // template, or an own design, does to the site before it happens.
     views: {
       ...deleteComponentViews(componentStoreOf(opts)),
-      // A header & footer set in the builder: its header and footer around
-      // a placeholder for the page, with its settings beside them, under the
-      // admin's own form, lock, recovery and leave guard for the set. Its
-      // list and its form offer it as "Open in builder"; the builder's Pages
-      // panel opens it from a set's row.
-      [LAYOUTS_SLUG]: {
-        documentViews: [
-          {
-            path: SET_BUILDER_VIEW_PATH,
-            component: SET_BUILDER_VIEW_COMPONENT,
-            label: "Page Builder",
-            openLabel: OPEN_IN_BUILDER,
-          },
-        ],
-      },
       [TEMPLATES_SLUG]: {
         documentActions: {
           delete: { component: TEMPLATE_DELETE_COMPONENT },

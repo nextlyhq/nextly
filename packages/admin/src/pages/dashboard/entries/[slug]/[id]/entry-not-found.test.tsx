@@ -149,8 +149,8 @@ describe("an entry the server cannot find", () => {
 
   it("names the kind as the admin's other sentences do, keeping a label written in capitals", () => {
     // One rule for a label inside a sentence (`labelInSentence`), shared with
-    // the create dialog and the review note, so the admin never reads one
-    // label two ways.
+    // the create dialog and the note on an entry whose stage was removed, so
+    // the admin never reads one label two ways.
     for (const singular of ["Blog Post", "Page", "FAQ", "iPhone guide"]) {
       page.collection = { ...PAGES, labels: { singular, plural: "Items" } };
       page.entryError = answered(404, "NOT_FOUND", "Not found.");

@@ -4,11 +4,11 @@
  * install`, is done, so a deployed site starts counted.
  *
  * A production start writes nothing, and a site no scheduler drains has no
- * other moment the backfill runs: until a person pressed Count now, or a
- * removal counted for itself, every count read as "not counted yet". The
+ * other moment the backfill runs: until a removal counted for itself, every
+ * count read as "not counted yet". The
  * migrate a deploy runs is that moment, bounded so a large site does not hold
  * the deploy: what is not counted in {@link MIGRATE_COUNT_MS} is counted by the
- * next run, a removal or Count now, the backfill's progress being durable.
+ * next run or a removal, the backfill's progress being durable.
  *
  * Safe twice at once, as `onMigrate` must be (it runs after migrate's lock is
  * released): the backfill is a sweep with one row, which one runner holds, so
@@ -36,7 +36,7 @@ export type MigrateCountOutcome =
   | { kind: "whole" }
   /** Another runner holds the count; it, or the next pass, finishes it. */
   | { kind: "held-elsewhere" }
-  /** The time ran out; the next run, a removal or Count now goes on. */
+  /** The time ran out; the next run or a removal goes on. */
   | { kind: "unfinished" }
   /**
    * The backfill has nothing left to do and the index is still not whole:
@@ -88,7 +88,7 @@ function migrateCountMessage(outcome: MigrateCountOutcome): string {
     case "held-elsewhere":
       return "The pages are being counted by another run, which finishes the count.";
     case "unfinished":
-      return "Some pages are still to count; the next run of nextly migrate, a removal or Count now goes on from here.";
+      return "Some pages are still to count; the next run of nextly migrate, or a removal, goes on from here.";
     case "incomplete":
       return `Coverage remains incomplete: ${coverageGapWords(outcome.gap)}.`;
   }

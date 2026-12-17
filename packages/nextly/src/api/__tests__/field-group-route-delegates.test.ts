@@ -7,7 +7,7 @@
 // The half this file proves is the DELEGATION. The other half — that the service actually
 // provisions the table on a real engine — is proved against live databases in
 // `domains/field-groups/__tests__/field-group-create-transports.integration.test.ts`, through the
-// two transports the harness can reach without a session. This route is permission-gated and the
+// dispatcher, which the harness can reach without a session. This route is permission-gated and the
 // harness cannot authenticate a request, so proving it there would mean faking a session and
 // testing the fake. Split deliberately, and neither half stands alone: delegation without
 // provisioning proves nothing, and provisioning without delegation would leave this route still
