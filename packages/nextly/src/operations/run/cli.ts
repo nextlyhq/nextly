@@ -44,7 +44,9 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { detectIsCi } from "@nextlyhq/telemetry/ci";
 import type { Command } from "commander";
 
-import { withoutControls } from "../../cli/commands/login-site";
+import { heldLines } from "../../cli/approval-wait";
+import { followHeldRun } from "../../cli/approval-wait/follow-on-site";
+import { withoutControls, type SiteFetch } from "../../cli/commands/login-site";
 import { withBootedPlugins } from "../../cli/commands/plugin-hook-boot";
 import { createContext, type GlobalOptions } from "../../cli/context";
 import { databaseText } from "../../cli/database-target";
@@ -55,7 +57,9 @@ import {
   runOnSite,
   savedEnvironmentNotice,
   siteRefusalExitCode,
+  type ReachedSite,
   type SiteReport,
+  type SiteRunAnswer,
 } from "../../cli/door-client/site-run";
 import { runTargetOf } from "../../cli/door-client/target";
 import { DRY_RUN_DONE } from "../../cli/dry-run";
@@ -87,6 +91,7 @@ import { targetLine } from "../../cli/render/environment-mark";
 import { commandInput } from "../../cli/render/input-flags";
 import type {
   DocumentActor,
+  DocumentApproval,
   DocumentJob,
   DocumentPlan,
   DocumentTarget,
@@ -98,6 +103,7 @@ import {
   type TextRun,
   type TextStyle,
 } from "../../cli/render/run-operation";
+import { agentIn } from "../../cli/render/terminal";
 import {
   detachedLines,
   DETACHED_EXIT_CODE,
@@ -725,6 +731,70 @@ async function projectOutcome(
 }
 
 /**
+ * Whether a run held for a person's approval is followed here until it is decided: in a terminal
+ * a person can answer at (standard input and output both one), outside CI, and not asked for one
+ * JSON document (`--json`) or to end at once (`--no-wait`). Anywhere else the run ends with 5 and
+ * the request's link, for its caller to follow.
+ */
+function followsApproval(command: Command): boolean {
+  const opts = command.opts<{ json?: boolean; wait?: boolean }>();
+  return (
+    process.stdout.isTTY === true &&
+    process.stdin.isTTY === true &&
+    opts.json !== true &&
+    opts.wait !== false &&
+    !detectIsCi(process.env)
+  );
+}
+
+/**
+ * How a run on a saved site ends with its approval request: as the door answered, or, for a run
+ * held for a person's approval in a terminal (`followsApproval`), as the request ended once it was
+ * followed here (`cli/approval-wait`).
+ */
+async function heldEnding(
+  command: Command,
+  site: ReachedSite,
+  answer: SiteRunAnswer,
+  fetch: SiteFetch
+): Promise<{
+  exitCode: number;
+  errors: unknown[];
+  approval?: DocumentApproval;
+}> {
+  if (answer.approval === undefined || !followsApproval(command)) {
+    return {
+      exitCode: answer.exitCode,
+      errors: [],
+      ...(answer.approval === undefined
+        ? {}
+        : { approval: { ...answer.approval } }),
+    };
+  }
+  const followed = await followHeldRun(
+    site,
+    answer.approval,
+    answer.plan === undefined ? [] : planLines(answer.plan),
+    {
+      fetch,
+      // On standard error, so `--json` stays one document, and whatever `--quiet` says: the
+      // person waiting needs the page. In no color and with no control character, as everything
+      // a site sends is written.
+      write: line => {
+        process.stderr.write(`${withoutControls(line)}\n`);
+      },
+      person:
+        site.caller.agent === null && (await agentIn(process.env)) === null,
+    }
+  );
+  return {
+    exitCode: followed.exitCode,
+    errors: [...followed.errors],
+    approval: { ...answer.approval, state: followed.state },
+  };
+}
+
+/**
  * Runs `operation` for the parsed `command` on the saved site `name`, through its command door
  * (`cli/door-client/site-run`), the project in `projectFolder` naming it. Nothing of this machine's
  * database is named, read or opened, whatever `DATABASE_URL` says. Before the operation is sent,
@@ -792,10 +862,11 @@ async function savedSiteOutcome(
       deps.fetch
     );
     if (answer.plan !== undefined) keepPlan(answer.plan);
+    const ending = await heldEnding(command, site, answer, deps.fetch);
     return {
-      exitCode: answer.exitCode,
+      exitCode: ending.exitCode,
       result: answer.status === "done" ? (answer.result ?? null) : null,
-      errors: [],
+      errors: ending.errors,
       target,
       actor,
       environment: report.environment,
@@ -803,9 +874,7 @@ async function savedSiteOutcome(
       ...(answer.plan === undefined
         ? {}
         : { plan: documentPlanOf(answer.plan) }),
-      ...(answer.approval === undefined
-        ? {}
-        : { approval: { ...answer.approval } }),
+      ...(ending.approval === undefined ? {} : { approval: ending.approval }),
       // A long operation's run started on the site: its ID, to follow it there.
       ...(answer.job === undefined ? {} : { job: documentJobOf(answer.job) }),
       // A list's page, as the same command on this machine hands it on.
@@ -930,8 +999,10 @@ function outcomeText(
     }
     const plan = planOf();
     if (outcome.approval !== undefined) {
+      // Followed until it was decided: what it ended as was written as it happened.
+      if (outcome.approval.state !== "waiting") return [];
       return [
-        `Waiting for approval: ${outcome.approval.link} (request ${outcome.approval.id}, until ${outcome.approval.expiresAt}).`,
+        ...heldLines(outcome.approval),
         ...(plan === undefined ? [] : planLines(plan)),
       ];
     }

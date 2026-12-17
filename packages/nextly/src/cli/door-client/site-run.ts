@@ -323,8 +323,10 @@ function errorCodeOf(answer: SiteAnswer): string | null {
  * site's with its own code and message. A 404 here is the site's own (an
  * entry the operation could not find): only the discovery document's 404
  * says the door is shut (`readDiscovery`).
+ *
+ * @internal
  */
-function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
+export function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   if (answer.status === 401) {
     return siteNotSignedIn(saved.name, saved.url, true);
   }
@@ -524,6 +526,8 @@ const RunAnswerSchema = z
         link: z.string().max(2048),
         expiresAt: z.string().max(64),
         state: z.literal("waiting"),
+        // What it asks in one line; a site before it sent one sends none.
+        summary: z.string().max(500).optional(),
       })
       .optional(),
     job: SiteJobSchema.optional(),

@@ -481,7 +481,8 @@ function isApprovalRequest(value: unknown): value is ApprovalRequestRef {
     typeof request.id === "string" &&
     typeof request.link === "string" &&
     typeof request.expiresAt === "string" &&
-    request.state === "waiting"
+    request.state === "waiting" &&
+    (request.summary === undefined || typeof request.summary === "string")
   );
 }
 

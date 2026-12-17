@@ -1,0 +1,284 @@
+/**
+ * A run held for a person's approval, as the command line shows and follows
+ * it: what it prints, the QR code, the exit code each ending has, and the
+ * following itself, read from a fake site through the real door client, so
+ * the request's route, its answer's parsing and the loop are the real ones.
+ */
+import { describe, expect, it, vi } from "vitest";
+
+import type { SiteFetch } from "../../commands/login-site";
+import type { ReachedSite } from "../../door-client/site-run";
+import type { ApprovalState } from "../../render/json-document";
+import { followHeldRun } from "../follow-on-site";
+import { decidedExitCode, followApproval, heldLines, qrLines } from "../index";
+
+const SITE = "https://shop.example.com";
+const LINK = `${SITE}/admin/approvals/req-1`;
+
+const HELD = {
+  id: "req-1",
+  link: LINK,
+  expiresAt: "2026-12-18T10:00:00.000Z",
+  summary: "Publish 3 posts, delete 1 post",
+};
+
+/** The site the run reached, as the door client hands it on. */
+const site = {
+  saved: { name: "shop", url: SITE, issuer: SITE },
+  token: "ncc_token",
+} as unknown as ReachedSite;
+
+/** The request as the caller's route answers it, at `state`. */
+function view(state: ApprovalState, extra: Record<string, unknown> = {}) {
+  return {
+    id: "req-1",
+    state,
+    link: LINK,
+    expiresAt: HELD.expiresAt,
+    summary: { title: HELD.summary },
+    errorCode: null,
+    result: null,
+    ...extra,
+  };
+}
+
+/** A site whose caller route answers each read with the next of `answers`, the last one after. */
+function siteAnswering(answers: readonly unknown[]): {
+  fetch: SiteFetch;
+  urls: string[];
+} {
+  const urls: string[] = [];
+  let next = 0;
+  const fetch: SiteFetch = (url, init) => {
+    urls.push(`${init.method} ${url}`);
+    const answer = answers[Math.min(next, answers.length - 1)];
+    next += 1;
+    if (answer instanceof Error) return Promise.reject(answer);
+    return Promise.resolve({
+      status: 200,
+      json: () => Promise.resolve(answer),
+    });
+  };
+  return { fetch, urls };
+}
+
+/** No waiting between reads. */
+const noPause = () => Promise.resolve();
+
+describe("a held run's text", () => {
+  it("says what the request asks, where to answer it and until when", () => {
+    expect(heldLines(HELD)).toEqual([
+      "Waiting for approval: Publish 3 posts, delete 1 post",
+      `Approve or refuse it at ${LINK}`,
+      `Request req-1, open until ${HELD.expiresAt}.`,
+    ]);
+  });
+
+  it("still names the page for a site that sends no summary", () => {
+    expect(heldLines({ ...HELD, summary: undefined })[0]).toBe(
+      "Waiting for approval."
+    );
+  });
+
+  it("draws the link as a QR code in block characters, with no escape sequence", async () => {
+    const lines = await qrLines(new URL(LINK));
+    expect(lines.length).toBeGreaterThan(10);
+    expect(lines.join("")).toMatch(/^[ █▀▄]+$/u);
+    // Every row of the code is as wide as the first.
+    expect(new Set(lines.map(line => [...line].length)).size).toBe(1);
+  });
+});
+
+describe("the exit code a followed request ends with", () => {
+  it.each([
+    ["ran", 0],
+    ["failed", 1],
+    ["out of date", 2],
+    ["refused", 2],
+    ["withdrawn", 2],
+    ["expired", 2],
+  ] as const)("%s ends with %i", (state, code) => {
+    expect(decidedExitCode(state)).toBe(code);
+  });
+});
+
+describe("following a request", () => {
+  it("reads it until it is decided, telling each state it moves to", async () => {
+    const { fetch, urls } = siteAnswering([
+      view("waiting"),
+      view("approved"),
+      view("ran"),
+    ]);
+    const moved: string[] = [];
+    const { approvalOnSite } = await import(
+      "../../door-client/approval-on-site"
+    );
+
+    const followed = await followApproval({
+      read: () => approvalOnSite(site, "req-1", fetch),
+      pause: noPause,
+      signal: new AbortController().signal,
+      moved: now => moved.push(now.state),
+    });
+
+    expect(followed).toMatchObject({
+      kind: "decided",
+      approval: { state: "ran" },
+    });
+    expect(moved).toEqual(["approved", "ran"]);
+    expect(urls).toEqual(
+      Array(3).fill(`GET ${SITE}/admin/api/command/approvals/req-1`)
+    );
+  });
+
+  it("goes on past a read that failed, and stops after three in a row", async () => {
+    const { approvalOnSite } = await import(
+      "../../door-client/approval-on-site"
+    );
+    const lost = new Error("offline");
+
+    const recovered = siteAnswering([lost, lost, view("refused")]);
+    expect(
+      await followApproval({
+        read: () => approvalOnSite(site, "req-1", recovered.fetch),
+        pause: noPause,
+        signal: new AbortController().signal,
+      })
+    ).toMatchObject({ kind: "decided", approval: { state: "refused" } });
+
+    const gone = siteAnswering([lost]);
+    expect(
+      await followApproval({
+        read: () => approvalOnSite(site, "req-1", gone.fetch),
+        pause: noPause,
+        signal: new AbortController().signal,
+      })
+    ).toMatchObject({ kind: "lost" });
+    expect(gone.urls).toHaveLength(3);
+  });
+
+  it("stops once the person stops waiting, reading nothing more", async () => {
+    const stop = new AbortController();
+    const read = vi.fn(() => {
+      stop.abort();
+      return Promise.resolve({
+        id: "req-1",
+        state: "waiting" as const,
+        link: LINK,
+        expiresAt: HELD.expiresAt,
+        summary: null,
+        errorCode: null,
+        result: null,
+      });
+    });
+
+    const followed = await followApproval({
+      read,
+      pause: noPause,
+      signal: stop.signal,
+    });
+
+    expect(followed).toEqual({ kind: "stopped" });
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("following a held run in a terminal", () => {
+  function follow(
+    answers: readonly unknown[],
+    options: { person?: boolean; link?: string; signal?: AbortSignal } = {}
+  ) {
+    const lines: string[] = [];
+    const open = vi.fn(() => Promise.resolve(true));
+    const qr = vi.fn(() => Promise.resolve(["▀▄"]));
+    const { fetch } = siteAnswering(answers);
+    const run = followHeldRun(
+      site,
+      { ...HELD, link: options.link ?? LINK },
+      ["  Publishes 3 posts"],
+      {
+        fetch,
+        write: line => lines.push(line),
+        person: options.person ?? true,
+        open,
+        qr,
+        pause: noPause,
+        signal: options.signal ?? new AbortController().signal,
+      }
+    );
+    return { run, lines, open, qr };
+  }
+
+  it("prints the plan and request, shows the QR code, opens a person's browser, and ends as the request did", async () => {
+    const { run, lines, open, qr } = follow([view("approved"), view("ran")]);
+
+    expect(await run).toEqual({ exitCode: 0, state: "ran", errors: [] });
+    expect(lines).toEqual([
+      "  Publishes 3 posts",
+      ...heldLines(HELD),
+      "▀▄",
+      "Opened the approval page in your browser.",
+      "Waiting for the decision. Press Ctrl-C to stop waiting; the request stays open.",
+      "Approved. Running it now.",
+      "Approved, and it ran.",
+    ]);
+    expect(open).toHaveBeenCalledWith(new URL(LINK));
+    expect(qr).toHaveBeenCalledWith(new URL(LINK));
+  });
+
+  it("never opens an agent's browser", async () => {
+    const { run, open, qr } = follow([view("refused")], { person: false });
+
+    expect(await run).toMatchObject({ exitCode: 2, state: "refused" });
+    expect(open).not.toHaveBeenCalled();
+    expect(qr).toHaveBeenCalledTimes(1);
+  });
+
+  it("neither opens nor draws a link the site sent to another origin", async () => {
+    const { run, lines, open, qr } = follow([view("expired")], {
+      link: "https://elsewhere.example.net/approve",
+    });
+
+    expect(await run).toMatchObject({ exitCode: 2, state: "expired" });
+    expect(open).not.toHaveBeenCalled();
+    expect(qr).not.toHaveBeenCalled();
+    expect(lines).toContain(
+      "Approve or refuse it at https://elsewhere.example.net/approve"
+    );
+  });
+
+  it("ends with 5, the request still open, when the person stops waiting", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    const { run, lines } = follow([view("waiting")], { signal: stop.signal });
+
+    expect(await run).toEqual({ exitCode: 5, state: "waiting", errors: [] });
+    expect(lines.at(-1)).toBe(
+      `Stopped waiting. The request is still open: ${LINK}`
+    );
+  });
+
+  it("names each operation's end when the approved run failed", async () => {
+    const { run, lines } = follow([
+      view("failed", {
+        errorCode: "OPERATION_FAILED",
+        result: [
+          { operation: "posts.publish", status: "done", exitCode: 0 },
+          {
+            operation: "posts.delete",
+            status: "failed",
+            exitCode: 1,
+            error: { code: "OPERATION_FAILED", message: "The post is locked." },
+          },
+        ],
+      }),
+    ]);
+
+    expect(await run).toMatchObject({ exitCode: 1, state: "failed" });
+    expect(lines.slice(-3)).toEqual([
+      "Approved, but its run failed (OPERATION_FAILED).",
+      "  posts.publish: done",
+      "  posts.delete: failed: The post is locked.",
+    ]);
+  });
+});
