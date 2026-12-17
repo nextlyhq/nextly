@@ -139,7 +139,8 @@ function importEdits(
   };
   if (!renamesExport(move)) return [source];
   const clause = movedClause(node, text, move);
-  if (clause === undefined) return [source];
+  // A side-effect import (`import "pkg"`) binds nothing: its source alone moves.
+  if (clause === undefined || clause === "") return [source];
   return [
     {
       start: node.start ?? 0,

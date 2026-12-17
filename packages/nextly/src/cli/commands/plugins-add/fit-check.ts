@@ -39,7 +39,7 @@ import type { PackageManifest } from "./installed-package";
 import { versionsNewestFirst, type RegistryPackage } from "./registry-read";
 
 /** The keyword a package lists to say it is a Nextly plugin. */
-const PLUGIN_KEYWORD = "nextly-plugin";
+export const PLUGIN_KEYWORD = "nextly-plugin";
 
 /**
  * Whether `manifest` says it is a Nextly plugin: the `nextly-plugin` keyword,

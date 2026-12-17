@@ -33,6 +33,7 @@ import {
   accessBeyond,
   runUpdate,
   runUpdateAll,
+  updateInItsOwnProcess,
   type PluginUpdateEntry,
   type UpdateCommandOptions,
 } from "./plugins-update";
@@ -54,6 +55,15 @@ vi.mock("../environment", async () => ({
 const asked = vi.hoisted(() => ({
   ownRuns: [] as string[][],
   installs: undefined as (() => Promise<void>) | undefined,
+  /** What the run in its own process does, as the add's apply would. */
+  onOwnRun: undefined as ((args: string[]) => Promise<void>) | undefined,
+  /** The answer the person gives at a question. */
+  confirms: true,
+}));
+
+vi.mock("@clack/prompts", async () => ({
+  ...(await vi.importActual<typeof import("@clack/prompts")>("@clack/prompts")),
+  confirm: async () => asked.confirms,
 }));
 
 // The add's apply, which runs in a process of its own, is the integration
@@ -61,6 +71,7 @@ const asked = vi.hoisted(() => ({
 vi.mock("./plugins-update/own-process", () => ({
   inItsOwnProcess: async (args: string[]) => {
     asked.ownRuns.push(args);
+    await asked.onOwnRun?.(args);
     return { exitCode: 0, result: null, problem: undefined, stopped: false };
   },
 }));
@@ -265,6 +276,8 @@ beforeEach(async () => {
   environment.folder = undefined;
   asked.ownRuns = [];
   asked.installs = undefined;
+  asked.onOwnRun = undefined;
+  asked.confirms = true;
 });
 
 afterEach(async () => {
@@ -626,6 +639,39 @@ describe("an option the newer version asks for", () => {
   }
 });
 
+describe("the access record of an applied update", () => {
+  it("says the person answered at the terminal, though the add's apply ran with --yes", async () => {
+    await project(V1);
+    prompt.terminal = true;
+    const dir = join(cwd, "node_modules", "@acme", "notes");
+    asked.installs = async () => {
+      await writeFile(join(dir, "package.json"), JSON.stringify(V2));
+    };
+    // The add's apply writes the record as a run with --yes and no terminal does.
+    asked.onOwnRun = async () => {
+      await writeAccessRecord(
+        join(cwd, "nextly.plugins.json"),
+        "@acme/notes",
+        accessRecordOf("2.0.0", V2.nextly as DeclaredAccess, {
+          ...APPROVER,
+          how: "--yes, no terminal",
+        })
+      );
+    };
+    const outcome = await update("@acme/notes", {}).run;
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.result.plugins[0]?.outcome).toBe("applied");
+    const record = JSON.parse(
+      await readFile(join(cwd, "nextly.plugins.json"), "utf8")
+    ) as {
+      plugins: Record<string, { access: { approvedBy: { how: string } } }>;
+    };
+    expect(record.plugins["@acme/notes"]?.access.approvedBy.how).toBe(
+      "answered at the terminal"
+    );
+  });
+});
+
 describe("a newer version installed with a declaration that can't be read", () => {
   it("is refused at the install, before the add's apply loads any of its code", async () => {
     await project(SAME_V1);
@@ -747,6 +793,21 @@ describe("moving a config's import to another package", () => {
       })
     ).toBe(
       "import notesPlugin, { helper } from '@nextlyhq/plugin-notes';\nexport default defineConfig({ plugins: [notesPlugin] });"
+    );
+  });
+
+  it("moves a side-effect import by its source alone", () => {
+    expect(
+      movedImport({
+        text: 'import "@nextly-labs/notes";\nimport notes from "@nextly-labs/notes";',
+        parser: parse,
+        from: "@nextly-labs/notes",
+        to: "@nextlyhq/plugin-notes",
+        fromExport: "default",
+        toExport: "officialNotes",
+      })
+    ).toBe(
+      'import "@nextlyhq/plugin-notes";\nimport { officialNotes as notes } from "@nextlyhq/plugin-notes";'
     );
   });
 
@@ -948,6 +1009,35 @@ describe("--all", () => {
       }
     );
     expect(asked).toEqual(["@acme/notes"]);
+  });
+
+  it("keeps a plugin that declares itself, though the config imports it through a file of its own", async () => {
+    await project(V1);
+    await writeFile(
+      join(cwd, "nextly.config.ts"),
+      `import { defineConfig } from "nextly/config";\nimport { plugins } from "./plugins";\n\nexport default defineConfig({ plugins });\n`
+    );
+    const asked: string[] = [];
+    await runUpdateAll(
+      { cwd },
+      createContext({ noColor: true, quiet: true }),
+      async name => {
+        asked.push(name);
+        return { result: { plugins: [] }, exitCode: 0 };
+      }
+    );
+    expect(asked).toEqual(["@acme/notes"]);
+  });
+
+  it("passes no question on to each plugin's run where this one may ask none", async () => {
+    await project(V1);
+    await updateInItsOwnProcess({ cwd }, "text")("@acme/notes");
+    expect(asked.ownRuns[0]?.slice(0, 4)).toEqual([
+      "--non-interactive",
+      "plugins",
+      "update",
+      "@acme/notes",
+    ]);
   });
 
   it("reads the plugins from the project's packages, never by loading its config", async () => {

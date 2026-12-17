@@ -113,7 +113,10 @@ import {
 } from "./add";
 import { accessDifferences, type DeclaredAccess } from "./plugins-add/access";
 import {
+  approvalWay,
   readAccessRecords,
+  writeAccessRecord,
+  type ApprovalWay,
   type PluginAccessRecord,
 } from "./plugins-add/access-record";
 import {
@@ -126,6 +129,7 @@ import {
 import {
   isNextlyPluginManifest,
   newerFittingVersion,
+  PLUGIN_KEYWORD,
 } from "./plugins-add/fit-check";
 import {
   findInstalledPackage,
@@ -786,6 +790,23 @@ function mergedApplied(
   };
 }
 
+/**
+ * Records how the person approved the update in the access record the add's
+ * apply wrote for `name`, which ran with `--yes` in a process of its own.
+ */
+async function recordApprovalWay(
+  file: string,
+  name: string,
+  how: ApprovalWay
+): Promise<void> {
+  const record = (await readAccessRecords(file))[name];
+  if (record === undefined) return;
+  await writeAccessRecord(file, name, {
+    ...record,
+    approvedBy: { ...record.approvedBy, how },
+  });
+}
+
 /** How the failure's error words where `node_modules` stands. */
 const PACKAGES_BACK: Readonly<
   Record<PackagesBack, "reinstalled" | "not-reinstalled" | "not-needed">
@@ -807,7 +828,8 @@ async function applyUpdate(
   update: UpdatePlanned,
   cwd: string,
   options: ResolvedUpdateOptions,
-  context: CommandContext
+  context: CommandContext,
+  how: ApprovalWay
 ): Promise<{ entry: PluginUpdateEntry; exitCode: number; error?: CliError }> {
   const { planned, plan, graduation } = update;
   const ran = { install: false };
@@ -867,6 +889,13 @@ async function applyUpdate(
                 `It ended with exit code ${run.exitCode}.`,
             });
           }
+          // The add's apply ran with --yes; the record says how the person
+          // approved this update.
+          await recordApprovalWay(
+            pluginRecordFile(cwd, configFileOf(cwd, options)),
+            planned.read.name,
+            how
+          );
           return { outcome: "done" };
         },
       },
@@ -994,7 +1023,13 @@ async function updateOne(
       exitCode: 0,
     };
   }
-  const outcome = await applyUpdate(step.planned, cwd, options, context);
+  // Approved at a terminal where a question was asked: new access always
+  // asks, and so does a run without --yes.
+  const how: ApprovalWay =
+    plan.update.access.added.length > 0 || options.yes !== true
+      ? "answered at the terminal"
+      : approvalWay(true, canPrompt());
+  const outcome = await applyUpdate(step.planned, cwd, options, context, how);
   if (
     outcome.entry.outcome === "applied" ||
     outcome.entry.outcome === "failed"
@@ -1007,13 +1042,15 @@ async function updateOne(
 
 /**
  * The site as the update reads it: this Nextly, the database the environment
- * names, and each Nextly plugin the project's package.json lists and its
- * config imports, at the version installed. Read from package files and the
- * config's text, never by loading the config: a process keeps the code of a
- * plugin it has loaded, so a plugin loaded before its newer version is
- * installed would stay the older one for every step after the install, its
- * migrations included. A config that can't be read leaves every listed
- * plugin in.
+ * names, and each Nextly plugin the project's package.json lists, at the
+ * version installed. A package that only names `nextly` as a peer (such as
+ * the admin) counts where the config imports it; one that declares itself a
+ * plugin counts wherever it is imported from, a file of the project's own
+ * included. Read from package files and the config's text, never by loading
+ * the config: a process keeps the code of a plugin it has loaded, so a
+ * plugin loaded before its newer version is installed would stay the older
+ * one for every step after the install, its migrations included. A config
+ * that can't be read leaves every listed plugin in.
  */
 async function installedSiteFacts(
   cwd: string,
@@ -1022,8 +1059,15 @@ async function installedSiteFacts(
   const plugins: Record<string, string> = {};
   const imported = await importedPackages(configFile);
   for (const name of await listedPackages(cwd)) {
-    if (imported !== undefined && !imported.has(name)) continue;
     const installed = await findInstalledPackage(cwd, name);
+    if (
+      installed !== undefined &&
+      imported !== undefined &&
+      !imported.has(name) &&
+      !declaresPlugin(installed.manifest)
+    ) {
+      continue;
+    }
     const version = installed?.manifest.version;
     if (
       installed !== undefined &&
@@ -1039,6 +1083,15 @@ async function installedSiteFacts(
     database: "dialect" in named ? named.dialect : undefined,
     plugins,
   };
+}
+
+/** Whether a package says it is a plugin: the plugin keyword, or a `nextly` declaration. */
+function declaresPlugin(manifest: PackageManifest): boolean {
+  const keywords = manifest.keywords;
+  return (
+    (Array.isArray(keywords) && keywords.includes(PLUGIN_KEYWORD)) ||
+    readPluginPackageDeclaration(manifest).kind !== "none"
+  );
 }
 
 /** The lines a run prints as text, and none under `--json`. */
@@ -1123,11 +1176,14 @@ export async function runUpdateAll(
  * is loaded yet. As text the run shares the terminal, its question included;
  * under `--json` its document is read back for its entries and its error.
  */
-function updateInItsOwnProcess(
+export function updateInItsOwnProcess(
   options: ResolvedUpdateOptions,
   mode: OutputMode
 ): UpdateOneRun {
   const json = mode === "json";
+  // A run that may ask nothing here asks nothing there: `--non-interactive`
+  // is this process's own, and a run that shares the terminal would ask.
+  const noQuestions = canPrompt() ? [] : ["--non-interactive"];
   const flags = [
     ...projectFlags(options),
     ...(options.yes === true ? ["--yes"] : []),
@@ -1140,7 +1196,7 @@ function updateInItsOwnProcess(
     // Each update puts its own work back when stopped, and nothing here
     // would after it, so it is waited for however long that takes.
     const run = await inItsOwnProcess<PluginUpdateResult>(
-      ["plugins", "update", name, ...flags],
+      [...noQuestions, "plugins", "update", name, ...flags],
       json,
       { patient: true }
     );
