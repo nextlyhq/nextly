@@ -4648,7 +4648,9 @@ async function coreRunDeletions(deps: MigrateCoreDeps): Promise<Deletion[]> {
 /**
  * What a plugin the configuration no longer lists added to other owners' tables, as the owner
  * rows record it (`readKeptPluginElements`): what the core upgrade sets aside and keeps. None where
- * the caller does not know which plugins the configuration lists, as before.
+ * the caller does not know which plugins the configuration lists, as before. A record that cannot
+ * be read refuses the run as the other readers of that record do (`readingOthersElements`): what
+ * the upgrade would then drop is unknown.
  */
 async function keptPluginElementsOf(
   db: unknown,
@@ -4659,7 +4661,9 @@ async function keptPluginElementsOf(
   const { readKeptPluginElements } = await import(
     "../../domains/schema/ownership/recorded-plugins"
   );
-  return readKeptPluginElements(db, dialect, configured);
+  return readingOthersElements("The database", () =>
+    readKeptPluginElements(db, dialect, configured)
+  );
 }
 
 /**
