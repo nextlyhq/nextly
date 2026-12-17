@@ -17,7 +17,8 @@
  *   settings, other than picking a named value for one; a prop on its Style
  *   tab; hiding it on a device;
  * - `customValues`: a value typed in place of a named one, wherever the
- *   property offers named values (a length, a color); never a keyword;
+ *   property offers named values (a length, a color); never a keyword. A
+ *   color of their own on words is one too, where no words on the page had it;
  * - `code`: a block's HTML id, hand-typed classes and attributes. Custom CSS
  *   and a page's code are judged by checks of their own, which know what a
  *   saved section or a copied entry brings, so they are not counted here.
@@ -52,6 +53,8 @@ import {
   type UnionShape,
 } from "./style/catalog-types";
 import { CSS_WIDE_KEYWORDS } from "./style/css-value-vocabulary";
+import { inlineStylesIn } from "./style/inline-styles-in";
+import { siteColourId, styleColours } from "./style/site-colour";
 import { styleUnionVariant } from "./style/validate-style-value";
 
 /** The kinds of change, in the order a refusal names them. */
@@ -263,12 +266,69 @@ function kindsAgainst(
   const before = placements(baseline?.nodes ?? []);
   const after = placements(written?.nodes ?? []);
   const copied = placementKinds(before, after, copies, kinds);
+  const held = wordColoursHeldIn(before);
   for (const [id, { node }] of after) {
     if (copied.has(id)) continue;
-    nodeKinds(before.get(id)?.node, node, definitions, kinds);
+    const old = before.get(id)?.node;
+    nodeKinds(old, node, definitions, kinds);
+    if (kinds.has("customValues")) continue;
+    if (choosesWordColour(old, node, held, definitions)) {
+      kinds.add("customValues");
+    }
   }
   documentKinds(baseline, written, kinds);
   return kinds;
+}
+
+/**
+ * The colours of their own the page's words have. Asked of the page rather
+ * than of one block, so typing in coloured words, splitting them into two
+ * blocks or joining them to another never reads as choosing their colour.
+ * Read once, and only when asked: for a write whose words have such a colour.
+ */
+function wordColoursHeldIn(
+  before: ReadonlyMap<string, Placed>
+): () => ReadonlySet<string> {
+  let held: ReadonlySet<string> | undefined;
+  return () =>
+    (held ??= ownWordColours(
+      [...before.values()].map(({ node }) => [node.props, node.bindings])
+    ));
+}
+
+/**
+ * Whether a block's words take a colour of their own that no words on the page
+ * had; a new block (`old` absent) also starts with what it is placed with.
+ */
+function choosesWordColour(
+  old: BlockNode | undefined,
+  node: BlockNode,
+  held: () => ReadonlySet<string>,
+  definitions: PageEditDefinitions
+): boolean {
+  const colours = [...ownWordColours([node.props, node.bindings])];
+  if (colours.length === 0) return false;
+  const placedWith =
+    old === undefined
+      ? ownWordColours(startingProps(node, definitions))
+      : new Set<string>();
+  return colours.some(colour => !held().has(colour) && !placedWith.has(colour));
+}
+
+/**
+ * The colours of their own the words in a value take, each with the property
+ * it is on: not the site's, and not a keyword such as `inherit`.
+ */
+function ownWordColours(values: unknown): Set<string> {
+  const found = new Set<string>();
+  for (const style of inlineStylesIn(values)) {
+    for (const { property, value } of styleColours(style)) {
+      const colour = value.toLowerCase();
+      if (siteColourId(value) !== undefined) continue;
+      if (!CSS_WIDE_KEYWORDS.has(colour)) found.add(`${property}:${colour}`);
+    }
+  }
+  return found;
 }
 
 /**

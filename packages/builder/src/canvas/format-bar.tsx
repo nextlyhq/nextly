@@ -1,26 +1,32 @@
 "use client";
 
 /**
- * The text buttons: bold, italic, a link and Clear formatting for the words
- * of a passage being edited on the canvas, drawn in the block's own toolbar
- * while the passage is open (`block-toolbar.tsx`), so an author meets one bar
- * while typing rather than a second one fighting the first for room over the
- * words.
+ * The text buttons: bold, italic, a link, the site's colours and Clear
+ * formatting for the words of a passage being edited on the canvas, drawn in
+ * the block's own toolbar while the passage is open (`block-toolbar.tsx`), so
+ * an author meets one bar while typing rather than a second one fighting the
+ * first for room over the words.
  *
  * ## Configured per block
  *
  * It draws the actions the passage it serves was opened with
- * ({@link FormatTarget.actions}): a Text is offered "B", "I", "Link", Clear
- * formatting and "Turn into"; a Rich text adds "H2", "H3", bullets, numbers
- * and quote, each making the caret's block that one and, pressed again, a
- * paragraph. The verbs are the editor's own — the same ⌘B and ⌘I the keys
- * press — so a button and its shortcut cannot disagree.
+ * ({@link FormatTarget.actions}): a Text is offered "B", "I", "Link", a text
+ * color, a highlight, Clear formatting and "Turn into"; a Rich text adds "H2",
+ * "H3", bullets, numbers and quote, each making the caret's block that one
+ * and, pressed again, a paragraph. The verbs are the editor's own — the same
+ * ⌘B and ⌘I the keys press — so a button and its shortcut cannot disagree.
  *
  * ## "Turn into" opens its choices in the bar
  *
  * The types the block can become, each with what it would remove, or dimmed
  * with why not, read from the same offer the block menu reads. Choosing one
  * finishes the edit, so the words typed are what is turned.
+ *
+ * ## A colour opens the site's colours in the bar
+ *
+ * The same list for the text color and the highlight, by name and in the
+ * site's order, with the way back to none first (`word-colours.tsx`).
+ * Choosing one gives it to the selected words and goes back to them.
  *
  * ## It never takes the caret away by pointer
  *
@@ -48,19 +54,30 @@ import {
   BLOCK_BUTTON_FACES,
   blockIsOn,
   CLEAR_BUTTON_FACE,
+  droppedNote,
   FORMAT_BAR_WORDS,
   linkTo,
+  WORD_COLOUR_BUTTONS,
+  wordColourIsOn,
 } from "./format-actions";
 import {
   formatBar,
   isBlockAction,
+  isWordColourAction,
   type FormatAction,
   type FormatBarSnapshot,
   type FormatBlockAction,
   type FormatTarget,
+  type WordColourAction,
 } from "./format-bar-state";
 import { canvasContentRect, overlaySpaceOf } from "./geometry-dom";
+import { useCanvasTokenModeAt } from "./prefers-dark";
 import { TURN_INTO_TARGETS, type TurnIntoOffer } from "./turn-into-verb";
+import {
+  useCustomWordColours,
+  useOffersWordColours,
+  WordColourChoices,
+} from "./word-colours";
 
 // The bar's words, where the tests and the bar's users have always read them.
 export { FORMAT_BAR_WORDS } from "./format-actions";
@@ -122,12 +139,14 @@ function useTurnInto(target: FormatTarget | null): TurnIntoAt | undefined {
 
 /**
  * The text buttons, in order, for the passage served: "Turn into" where the
- * block can be turned, and the block buttons where the editor can change a
- * block. None while no passage is served.
+ * block can be turned, the block buttons where the editor can change a
+ * block, and the colour buttons where it can set one and the site has some.
+ * None while no passage is served.
  */
 function drawnActions(
   target: FormatTarget | null,
-  turnInto: TurnIntoAt | undefined
+  turnInto: TurnIntoAt | undefined,
+  offersColours: boolean
 ): readonly FormatAction[] {
   if (target === null) return [];
   return target.actions.filter(action => {
@@ -135,6 +154,9 @@ function drawnActions(
     // Each drawn only where pressing it does something: the editor has the
     // verb behind it.
     if (action === "clear") return target.session.clearFormatting !== undefined;
+    if (isWordColourAction(action)) {
+      return offersColours && target.session.setStyle !== undefined;
+    }
     return !isBlockAction(action) || target.session.block !== undefined;
   });
 }
@@ -152,7 +174,7 @@ export interface TextActions {
  */
 export function useTextActions(target: FormatTarget | null): TextActions {
   const turnInto = useTurnInto(target);
-  const actions = drawnActions(target, turnInto);
+  const actions = drawnActions(target, turnInto, useOffersWordColours());
   return React.useMemo(() => ({ actions, turnInto }), [actions, turnInto]);
 }
 
@@ -369,6 +391,48 @@ function LinkField({
   );
 }
 
+/**
+ * One colour's choices, in place of the buttons: choosing one gives it to the
+ * selected words; that and Escape both go back to them.
+ */
+function WordColours({
+  action,
+  state,
+  target,
+}: {
+  action: WordColourAction;
+  state: FormatBarSnapshot;
+  target: FormatTarget;
+}): React.JSX.Element {
+  // Before paint, so ahead of the list taking the focus as it opens: the
+  // words' blur has to find the bar holding the focus, or it ends the edit.
+  React.useLayoutEffect(() => formatBar.setHoldsFocus(true), []);
+  const { property } = WORD_COLOUR_BUTTONS[action];
+  // The swatches show the light or dark the words' own block is drawn in.
+  const mode = useCanvasTokenModeAt(
+    target.element.closest("[data-nx-node]")?.getAttribute("data-nx-node") ??
+      null
+  );
+  const close = (): void => {
+    formatBar.setColouring(null);
+    backToWords(target);
+  };
+  return (
+    <WordColourChoices
+      action={action}
+      custom={state.customColours}
+      held={state.selection?.styles?.[property]}
+      mode={mode}
+      className={`${FORMAT_BAR_CLASS}__choices`}
+      onChoose={value => {
+        target.session.setStyle?.(property, value);
+        close();
+      }}
+      onClose={close}
+    />
+  );
+}
+
 /** What every button of the bar shares. */
 interface ButtonProps {
   readonly action: FormatAction;
@@ -463,6 +527,28 @@ function BlockButton(
   );
 }
 
+/**
+ * Text color or Highlight: opens the site's colours, said on while any of the
+ * selected words has one.
+ */
+function ColourButton(
+  props: ButtonProps & { readonly colour: WordColourAction }
+): React.JSX.Element {
+  const { colour, state } = props;
+  const { face, name } = WORD_COLOUR_BUTTONS[colour];
+  return (
+    <button
+      {...commonOf(props)}
+      aria-label={name}
+      aria-pressed={wordColourIsOn(state.selection, colour)}
+      aria-expanded={state.colouring === colour}
+      onClick={() => formatBar.setColouring(colour)}
+    >
+      {face}
+    </button>
+  );
+}
+
 /** One button of the bar. */
 function ActionButton(props: ButtonProps): React.JSX.Element {
   const { action } = props;
@@ -470,6 +556,9 @@ function ActionButton(props: ButtonProps): React.JSX.Element {
     return <MarkButton {...props} mark={action} />;
   }
   if (action === "link") return <LinkButton {...props} />;
+  if (isWordColourAction(action)) {
+    return <ColourButton {...props} colour={action} />;
+  }
   if (action === "clear") return <ClearButton {...props} />;
   if (isBlockAction(action)) return <BlockButton {...props} block={action} />;
   return (
@@ -494,6 +583,7 @@ function DroppedNotice({
   target: FormatTarget;
 }): React.JSX.Element {
   const turnInto = useTurnInto(target);
+  const custom = useCustomWordColours();
   return (
     <div
       className={FORMAT_NOTICE_CLASS}
@@ -501,7 +591,7 @@ function DroppedNotice({
       {...{ [CHROME_ATTRIBUTE]: "" }}
       onMouseDown={keepFocus}
     >
-      <span>{FORMAT_BAR_WORDS.dropped}</span>
+      <span>{droppedNote(custom)}</span>
       {turnInto === undefined ? null : (
         <button
           type="button"
@@ -642,10 +732,10 @@ export type TextStop = (index: number) => {
 
 /**
  * The text half of the block toolbar while a passage is edited: its buttons,
- * or the address field while a link is being made, or the "Turn into"
- * choices while they are open, each in place of the buttons. Drawn inside the
- * toolbar, which keeps one tab stop for all its buttons (`stopAt`). While
- * drawn it tells the store so (`FormatBarStore.drawn`).
+ * or the address field while a link is being made, or the "Turn into" choices
+ * or a colour's while they are open, each in place of the buttons. Drawn
+ * inside the toolbar, which keeps one tab stop for all its buttons (`stopAt`).
+ * While drawn it tells the store so (`FormatBarStore.drawn`).
  */
 export function TextControls({
   state,
@@ -664,6 +754,11 @@ export function TextControls({
   if (state.linking) return <LinkField state={state} target={target} />;
   if (state.turning && text.turnInto !== undefined) {
     return <TurnChoices target={target} turnInto={text.turnInto} />;
+  }
+  if (state.colouring !== null) {
+    return (
+      <WordColours action={state.colouring} state={state} target={target} />
+    );
   }
   return (
     <>
