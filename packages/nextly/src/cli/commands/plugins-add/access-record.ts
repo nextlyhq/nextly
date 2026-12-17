@@ -25,9 +25,10 @@
  * ```
  *
  * Who approved it is the person the command line acts as on this project's
- * database (`nextly whoami`), or, where the database has no one yet, the git
- * user. Where a coding agent ran the command for them, the record names it
- * too: "agent X for person Y". The agent is recorded only: nothing reads it
+ * database (`nextly whoami`), or, where the database has no one yet or the
+ * environment files were read from another project, the git user. Where a
+ * coding agent ran the command for them, the record names it too: "agent X
+ * for person Y". The agent is recorded only: nothing reads it
  * to decide what a run may do.
  *
  * @module cli/commands/plugins-add/access-record
@@ -43,6 +44,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { schemaDatabaseUrl } from "../../../shared/lib/database-url";
 
 import { accessWords, type DeclaredAccess } from "./access";
+import { environmentReadElsewhere } from "./environment-elsewhere";
 
 /** The record file's name, as the files step writes it. */
 const RECORD_FILE_NAME = "nextly.plugins.json";
@@ -116,15 +118,17 @@ const ACCESS_RECORD = z.object({
 export type PluginAccessRecord = z.infer<typeof ACCESS_RECORD>;
 
 /**
- * The record file as this module reads it: each plugin's entry, its `access`
- * where one was recorded. Every other key is kept as it is, the files step's
- * `files` included.
+ * The record file as it is kept: each plugin's entry, with every key in it
+ * and in its `access` kept as written, the files step's `files` and keys a
+ * later release adds included, so rewriting the file for one plugin changes
+ * nothing of another's. Each `access` is read through `ACCESS_RECORD`
+ * separately (`accessIn`), which would drop the keys it does not know.
  */
 const RECORD_FILE = z.looseObject({
   format: z.literal(RECORD_FORMAT),
   plugins: z.record(
     z.string(),
-    z.looseObject({ access: ACCESS_RECORD.optional() })
+    z.looseObject({ access: z.unknown().optional() })
   ),
 });
 
@@ -163,7 +167,20 @@ function unreadable(): NextlyError {
   });
 }
 
-/** The record file as it holds it, or undefined where there is none. */
+/** One entry's access as this release reads it; undefined where none was recorded. */
+function accessIn(
+  entry: RecordFile["plugins"][string]
+): PluginAccessRecord | undefined {
+  if (entry.access === undefined) return undefined;
+  const access = ACCESS_RECORD.safeParse(entry.access);
+  if (!access.success) throw unreadable();
+  return access.data;
+}
+
+/**
+ * The record file as it holds it, or undefined where there is none; refused
+ * where it, or any plugin's access in it, can't be read as this format.
+ */
 async function readRecordFile(file: string): Promise<RecordFile | undefined> {
   const text = await readFile(file, "utf8").catch(() => undefined);
   if (text === undefined) return undefined;
@@ -175,6 +192,7 @@ async function readRecordFile(file: string): Promise<RecordFile | undefined> {
   }
   const record = RECORD_FILE.safeParse(parsed);
   if (!record.success) throw unreadable();
+  for (const entry of Object.values(record.data.plugins)) accessIn(entry);
   return record.data;
 }
 
@@ -190,7 +208,8 @@ export async function readAccessRecords(
   const record = await readRecordFile(file);
   const found: Record<string, PluginAccessRecord> = {};
   for (const [name, entry] of Object.entries(record?.plugins ?? {})) {
-    if (entry.access !== undefined) found[name] = entry.access;
+    const access = accessIn(entry);
+    if (access !== undefined) found[name] = access;
   }
   return found;
 }
@@ -297,6 +316,10 @@ async function localOwnerOnThisMachine(
   // The project the command was aimed at (`--cwd`), whatever folder it was
   // started from: its choice of person, and its own SQLite file.
   const folder = resolve(place.cwd);
+  // Environment files read from another folder name another project's
+  // database, whose administrator did not approve this project's plugin:
+  // none is opened, and the project's git user is asked instead.
+  if (environmentReadElsewhere(folder) !== undefined) return undefined;
   const database = databaseIn(folder);
   if (!heldOnThisMachine(database, schemaDatabaseUrl(process.env)?.url)) {
     return undefined;

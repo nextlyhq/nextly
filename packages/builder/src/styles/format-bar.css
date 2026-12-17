@@ -143,6 +143,29 @@
   opacity: 0.8;
 }
 
+/*
+ * The site's colours, in place of the buttons: the rows a block's own colour
+ * picker draws, so on that picker's surface rather than the bar's ink. Its
+ * names, headings and swatches are then as readable here as there, in light
+ * and dark, and a colour is judged against the same ground in both.
+ */
+.nx-format-bar__choices > .nx-style-inspector__variables {
+  /* With the picker open under the list, the two scroll as one, on screen. */
+  max-height: min(32rem, 70vh);
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  background: var(--nx-popover);
+  color: var(--nx-popover-foreground);
+  font-size: var(--text-sm);
+  white-space: normal;
+}
+
+/* Inside the list's edge, which the bar's own edge would cut it at. */
+.nx-format-bar__choices .nx-font-pick__list:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: -2px;
+}
+
 /* The paste notice: one line under the words, in the builder's own colours. */
 .nx-format-notice__place {
   position: absolute;

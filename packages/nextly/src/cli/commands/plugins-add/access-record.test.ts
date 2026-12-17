@@ -131,6 +131,42 @@ describe("writeAccessRecord and readAccessRecords", () => {
     });
   });
 
+  it("keeps keys it does not know inside another plugin's access record", async () => {
+    // A record a later release wrote, with details this one does not read.
+    const later = {
+      ...accessRecordOf("1.0.0", SEO_LIKE, ADA),
+      reviewed: "2027-01-01",
+      declared: { access: SEO_LIKE.access, adminPages: [], scopes: ["x"] },
+      approvedBy: { ...ADA, team: "web" },
+    };
+    const before = {
+      format: 1,
+      plugins: { "@acme/seo": { files: [], access: later } },
+    };
+    await writeFile(file, `${JSON.stringify(before, null, 2)}\n`);
+    await writeAccessRecord(
+      file,
+      "@acme/other",
+      accessRecordOf("2.0.0", undefined, ADA)
+    );
+    const written = JSON.parse(await readFile(file, "utf8")) as {
+      plugins: Record<string, unknown>;
+    };
+    expect(written.plugins["@acme/seo"]).toEqual(before.plugins["@acme/seo"]);
+  });
+
+  it("refuses to write beside an access record it can't read, and leaves the file as it is", async () => {
+    const text = JSON.stringify({
+      format: 1,
+      plugins: { "@acme/seo": { files: [], access: { version: 3 } } },
+    });
+    await writeFile(file, text);
+    await expect(
+      writeAccessRecord(file, "@acme/other", accessRecordOf("1.0.0", {}, ADA))
+    ).rejects.toThrow(/nextly\.plugins\.json can't be read/);
+    expect(await readFile(file, "utf8")).toBe(text);
+  });
+
   it("replaces the access an earlier add recorded for the same plugin", async () => {
     await writeAccessRecord(
       file,

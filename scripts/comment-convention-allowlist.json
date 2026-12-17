@@ -126,10 +126,6 @@
     "count": 1,
     "digests": ["a532c6cee9e6e280"]
   },
-  "packages/nextly/src/cli/commands/migrate-check.ts": {
-    "count": 3,
-    "digests": ["1e69da4e9a7faed6", "ac4363b1f74caedb", "b0fd26dbfaf30d0a"]
-  },
   "packages/nextly/src/cli/commands/migrate-create.ts": {
     "count": 4,
     "digests": [
@@ -448,13 +444,8 @@
     "digests": ["f119f5f1b50b086c"]
   },
   "packages/nextly/src/domains/schema/migrate-create/snapshot-io.ts": {
-    "count": 4,
-    "digests": [
-      "2efafc2b94078bed",
-      "55a4447fc144eb06",
-      "6554d7afacf900de",
-      "8a5e7bbe26fd9ddf"
-    ]
+    "count": 3,
+    "digests": ["2efafc2b94078bed", "6554d7afacf900de", "8a5e7bbe26fd9ddf"]
   },
   "packages/nextly/src/domains/schema/migrate/core-reconcile.test.ts": {
     "count": 1,
@@ -842,8 +833,16 @@
     "digests": ["75133300085c5b1d"]
   },
   "packages/nextly/src/route-handler/route-parser.ts": {
-    "count": 3,
-    "digests": ["618413b00a8fa802", "d1938ae75e12cb5f", "f5ffbbe2b158e4dd"]
+    "count": 1,
+    "digests": ["618413b00a8fa802"]
+  },
+  "packages/nextly/src/route-handler/routes/collections.ts": {
+    "count": 1,
+    "digests": ["f5ffbbe2b158e4dd"]
+  },
+  "packages/nextly/src/route-handler/routes/schema.ts": {
+    "count": 1,
+    "digests": ["d1938ae75e12cb5f"]
   },
   "packages/nextly/src/routeHandler.ts": {
     "count": 2,

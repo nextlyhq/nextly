@@ -20,6 +20,8 @@ const calls = vi.hoisted(() => ({
   order: [] as string[],
   data: undefined as unknown,
   readFails: false,
+  /** How each surface asked to read the site style. */
+  readOptions: [] as unknown[],
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
@@ -29,17 +31,24 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
     calls.order.push("write");
     return {};
   }),
+  // The page's Publish registers its question here; nothing publishes in
+  // these cases.
+  useBeforeDocumentAction: () => {},
+  usePluginClientConfig: () => undefined,
 }));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({ useCan: () => true }));
 vi.mock("../../site-style-read", () => ({
-  useStoredSiteStyle: () => ({
-    data: calls.data,
-    refetch: async () => {
-      calls.order.push("refetch");
-      return { isError: calls.readFails };
-    },
-    readFresh: async () => calls.data,
-  }),
+  useStoredSiteStyle: (options?: unknown) => {
+    calls.readOptions.push(options);
+    return {
+      data: calls.data,
+      refetch: async () => {
+        calls.order.push("refetch");
+        return { isError: calls.readFails };
+      },
+      readFresh: async () => calls.data,
+    };
+  },
 }));
 
 const { SiteStyleHistoryContext } = await import("../../site-style-client");
@@ -56,6 +65,7 @@ afterEach(() => {
   cleanup();
   calls.writes.length = 0;
   calls.order.length = 0;
+  calls.readOptions.length = 0;
 });
 
 const brand = (light: string) => ({
@@ -280,5 +290,27 @@ describe("a discard whose read back fails", () => {
     } finally {
       calls.readFails = false;
     }
+  });
+});
+
+describe("when the site style is read", () => {
+  it("is read as the Design panel's list mounts, and only on demand for the page's Publish", async () => {
+    calls.data = waiting();
+    renderHook(() => useDesignChanges(undefined));
+    expect(calls.readOptions.at(-1)).toEqual({ readOnMount: true });
+
+    calls.readOptions.length = 0;
+    const { DesignChangesOffer } = await import(
+      "../top-bar/design-changes-offer"
+    );
+    render(createElement(DesignChangesOffer));
+    expect(calls.readOptions.length).toBeGreaterThan(0);
+    expect(
+      calls.readOptions.every(
+        options =>
+          (options as { readOnMount?: boolean } | undefined)?.readOnMount ===
+          false
+      )
+    ).toBe(true);
   });
 });

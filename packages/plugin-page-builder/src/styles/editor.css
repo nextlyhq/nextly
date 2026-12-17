@@ -147,7 +147,18 @@
   flex-direction: column;
   min-height: 0;
 }
+/* While its tabs show, the panel is as tall as the side it sits in, and only
+   the open tab's content scrolls: the title, the tabs and the search stay
+   where they are however far down a tab the author is. The Fonts screen,
+   drawn in the same place without the tabs, scrolls with the side itself. */
+.nx-pb-design--tabs {
+  height: 100%;
+}
+.nx-pb-design__tabs-root {
+  flex: 1 1 auto;
+}
 .nx-pb-design__head {
+  flex: none;
   display: grid;
   gap: 8px;
   padding: 10px 12px 8px;
@@ -201,8 +212,40 @@
   outline-offset: 1px;
 }
 .nx-pb-design__body.nx-pb-design__body {
+  --nx-pb-design-group-head: 2.5rem;
+  flex: 1 1 auto;
   margin-top: 0;
   min-height: 0;
+  overflow-y: auto;
+  /* The scrollbar's room is kept whether a tab scrolls or not, so the rows
+     keep their width from tab to tab. */
+  scrollbar-gutter: stable;
+  /* A row brought into view stops clear of the heading held over it. */
+  scroll-padding-top: var(--nx-pb-design-group-head);
+}
+/* Clear of what the Colors tab pins under its list, too. */
+.nx-pb-design__body:has(.nx-colours-foot, .nx-colour-selection) {
+  scroll-padding-bottom: 8rem;
+}
+/* The one scroller is the tab's: a list inside it that scrolled on its own
+   would hold its headings to itself rather than to the panel. */
+.nx-pb-design__body .nx-vars__body {
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+/* The heading of the group being read is held under the panel's head while
+   its rows pass under it, until the next group's takes its place. On the
+   panel's own surface, above the rows and what they draw over themselves. */
+.nx-pb-design__body .nx-vars__group-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--nx-builder-surface);
+}
+/* A group brought into view starts at the top, its own heading the one held
+   there, so it takes none of the room kept above a row. */
+.nx-pb-design__body [data-group] {
+  scroll-margin-top: calc(-1 * var(--nx-pb-design-group-head));
 }
 
 /* ------------------------------------------------------------ generic btn */

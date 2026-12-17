@@ -15,7 +15,12 @@
 import { ChevronRight, ExternalLink } from "lucide-react";
 import * as React from "react";
 
-import type { PageCheckGroupView, PageFinding } from "./page-checks";
+import {
+  pageCheckCounts,
+  type PageCheckCounts,
+  type PageCheckGroupView,
+  type PageFinding,
+} from "./page-checks";
 
 export interface PageChecksListProps {
   /** The groups to draw, in order, from `pageCheckGroups`. */
@@ -24,14 +29,38 @@ export interface PageChecksListProps {
   readonly notRun: readonly string[];
   /** Take the author to an item's fix. */
   readonly onFix: (finding: PageFinding) => void;
+  /**
+   * Whether the editor knows what would hold publishing back, so the list
+   * may say that nothing does. False by default.
+   */
+  readonly holdsKnown?: boolean;
 }
 
-/** How many items need attention, in words. */
-function attentionWords(count: number): string {
-  if (count === 0) return "Nothing needs attention";
-  return count === 1
-    ? "1 item needs attention"
-    : `${String(count)} items need attention`;
+/**
+ * How many items hold publishing back and how many are suggestions, in
+ * words: "1 holds back publishing · 4 suggestions". That nothing holds it is
+ * said only where the editor knows what would (`holdsKnown`).
+ */
+export function checkCountWords(
+  { holds, suggestions }: PageCheckCounts,
+  holdsKnown: boolean
+): string {
+  if (holds === 0 && suggestions === 0) {
+    return holdsKnown
+      ? "Nothing holds back publishing · No suggestions"
+      : "Nothing needs attention";
+  }
+  const held =
+    holds === 0
+      ? holdsKnown
+        ? "Nothing holds back publishing"
+        : null
+      : `${String(holds)} ${holds === 1 ? "holds" : "hold"} back publishing`;
+  const suggested =
+    suggestions === 0
+      ? "No suggestions"
+      : `${String(suggestions)} ${suggestions === 1 ? "suggestion" : "suggestions"}`;
+  return held === null ? suggested : `${held} · ${suggested}`;
 }
 
 /** Up, Down, Home and End move between the list's items, as one list. */
@@ -173,13 +202,16 @@ export function PageChecksList({
   groups,
   notRun,
   onFix,
+  holdsKnown = false,
 }: PageChecksListProps): React.JSX.Element {
-  const count = groups.reduce((sum, group) => sum + group.findings.length, 0);
+  const counts = pageCheckCounts(groups.flatMap(group => group.findings));
   return (
     <div className="nx-page-checks">
       <div className="nx-page-checks__head">
         <h2 className="nx-page-checks__heading">Page checks</h2>
-        <p className="nx-page-checks__count">{attentionWords(count)}</p>
+        <p className="nx-page-checks__count">
+          {checkCountWords(counts, holdsKnown)}
+        </p>
       </div>
       <div className="nx-page-checks__groups" onKeyDown={moveBetweenItems}>
         {groups.map(group => (

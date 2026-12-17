@@ -216,6 +216,8 @@ describe("a heading opened on the canvas", () => {
       "bold",
       "italic",
       "link",
+      "colour",
+      "highlight",
       "clear",
       "turnInto",
     ]);

@@ -1,9 +1,9 @@
 ---
-title: Visual Schema Builder
-description: Design Collections, Singles, and Field Groups visually with drag-and-drop instead of writing code.
+title: Schema Builder
+description: Create content types in the admin on your development instance. Collections, Singles and Field Groups made here are the same kind of entity as those defined in code.
 ---
 
-The **Visual Schema Builder** is Nextly's drag-and-drop schema designer. It produces the same registered Collections, Singles, and Field Groups that the code-first approach produces. It writes no TypeScript itself: `nextly generate:types` and `nextly build` read the entities made here from the UI-schema manifest and type them beside your code-first ones, so a Direct API call naming one is checked like any other. Every entity it saves is also written into the UI-schema manifest (`db.uiSchemaFile`, default `./ui-schema.json`), which you commit — that is what `nextly migrate:create` reads. Every save, of any of the three kinds, also writes its change as a migration in `db.migrationsDir` (see [What a Builder save writes](#what-a-builder-save-writes)). See [Persistence](#persistence) and [Builder entities and production](/docs/guides/production-migrations#builder-entities-and-production). You can switch between the Visual Schema Builder and code-first definitions at any time — they are interchangeable per entity.
+The **Schema Builder** is where you create content types in the admin, on your development instance; you add fields with **Add field** and drag them to reorder. It produces the same registered Collections, Singles, and Field Groups that the code-first approach produces. It writes no TypeScript itself: `nextly generate:types` and `nextly build` read the entities made here from the UI-schema manifest and type them beside your code-first ones, so a Direct API call naming one is checked like any other. Every entity it saves is also written into the UI-schema manifest (`db.uiSchemaFile`, default `./ui-schema.json`), which you commit — that is what `nextly migrate:create` reads. Every save, of any of the three kinds, also writes its change as a migration in `db.migrationsDir` (see [What a Builder save writes](#what-a-builder-save-writes)). See [Persistence](#persistence) and [Builder entities and production](/docs/guides/production-migrations#builder-entities-and-production). You can switch between the Schema Builder and code-first definitions at any time — they are interchangeable per entity.
 
 The Schema Builder has three variants that share the same canvas, palette, and field editor:
 
@@ -65,7 +65,7 @@ The reverse, a value every language shares inside a group or repeater, such as a
 
 ### Settings dialog
 
-The toolbar's Settings button opens a Basics / Advanced modal that edits entity-level metadata: name, slug, description, sidebar icon, admin group (Collections) or category (Components), sort order, and an `i18n` flag. Hooks written as functions belong to collections defined in code, in the `hooks` object on `defineCollection()`, with an array of functions per phase, such as `hooks: { beforeChange: [...] }`: a function cannot be stored with a collection made here. A collection made here can carry Nextly's pre-built hooks (auto-slug, audit fields and unique validation) as stored settings, and they run on every write, but the Visual Schema Builder has no editor for them today.
+The toolbar's Settings button opens a Basics / Advanced modal that edits entity-level metadata: name, slug, description, sidebar icon, category (Components), and an `i18n` flag. Hooks written as functions belong to collections defined in code, in the `hooks` object on `defineCollection()`, with an array of functions per phase, such as `hooks: { beforeChange: [...] }`: a function cannot be stored with a collection made here. A collection made here can carry Nextly's pre-built hooks (auto-slug, audit fields and unique validation) as stored settings, and they run on every write, but the Schema Builder has no editor for them today.
 
 ## Field types
 
@@ -185,7 +185,7 @@ Applied migrations are not re-run: `nextly migrate` records a `file_apply` event
 
 ## Permissions and visibility
 
-The Visual Schema Builder is reached through the Builders top-level icon.
+The Schema Builder is reached through the Builders top-level icon.
 
 - In development and test it is on, unless `admin.branding.showBuilder` is `false` in `nextly.config.ts`.
 - In production it is off, whatever `showBuilder` says. Its pages, and every schema save, preview, repair and delete, are refused with `BUILDER_DISABLED`. Make the change in development and deploy it as a migration (see [Production migrations](/docs/guides/production-migrations)). Entry editing is unaffected.
@@ -196,7 +196,7 @@ See [Branding > Schema Builder visibility](/docs/admin/branding#schema-builder-v
 
 Both approaches produce the same registered entities. Pick by workflow:
 
-| Aspect             | Visual Schema Builder                                       | Code-first                               |
+| Aspect             | Schema Builder                                       | Code-first                               |
 | ------------------ | ----------------------------------------------------------- | ---------------------------------------- |
 | Speed to prototype | Drag-and-drop                                               | Write config, run `nextly db:sync`       |
 | Source of truth    | The registry row, and the migrations each save writes       | Hand-written TypeScript file             |

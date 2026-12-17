@@ -51,7 +51,10 @@ import {
   DOCKED_PANEL_ROW,
 } from "@admin/components/features/entries/EntryForm/document-panel-mode";
 import { useRailCollapsed } from "@admin/components/features/entries/EntryForm/useRailCollapsed";
-import { keptMediaViewMode } from "@admin/components/features/media-library/media-library-view";
+import {
+  type MediaViewMode,
+  outlinedMediaView,
+} from "@admin/components/features/media-library/media-library-view";
 import { MediaListLoading } from "@admin/components/features/media-library/MediaListView/MediaListLoading";
 import {
   HISTORY_COLUMN,
@@ -679,35 +682,60 @@ export function FormOutline({
 }
 
 /**
- * The media library: its head, then the view the person keeps on this device
- * (a grid of square tiles, or the list's own loading rows), so someone who chose the list
- * never sees a grid while Media loads. Read once, as the outline mounts.
+ * Media's items while their view is not known yet: the grid's square tiles, or
+ * the list's own loading rows, in the shape of `view`, and for no view a
+ * neutral box that is neither. Drawn by Media's loading outline, and by Media
+ * itself while it waits for the person's view, in the same view's shape. Media
+ * draws the grid's in its own card and padding, where its grid stands, as the
+ * outline's grid tiles have always stood a little apart from Media's. Each is
+ * marked `data-media-outline`, telling it from a view drawn.
+ */
+export function MediaItemsOutline({
+  view,
+}: {
+  view: MediaViewMode | undefined;
+}): JSX.Element {
+  if (view === "list") {
+    return (
+      <div data-media-outline="list">
+        <MediaListLoading />
+      </div>
+    );
+  }
+  if (view === "grid") {
+    return (
+      // The media grid's own classes, so each tile stands where a real one
+      // lands.
+      <div className={MEDIA_GRID_CLASSES} data-media-outline="grid">
+        {Array.from({ length: DEFAULT_MEDIA_SKELETON_COUNT }, (_, tile) => (
+          <OutlineBar key={tile} className="aspect-square w-full rounded-lg" />
+        ))}
+      </div>
+    );
+  }
+  return <div className="min-h-64" data-media-outline="neutral" />;
+}
+
+/**
+ * The media library: its head, then its items in the shape of the person's
+ * view where this device knows it (`outlinedMediaView`): a grid of square
+ * tiles, or the list's own loading rows in the list's own card, so the view's
+ * shape stays when Media takes over the wait. Where the device knows no
+ * view, the neutral outline, so nobody sees a grid before their list. Read
+ * once, as the outline mounts.
  */
 export function MediaOutline(): JSX.Element {
-  const [view] = useState(keptMediaViewMode);
+  const [view] = useState(outlinedMediaView);
   return (
     <ScreenOutline>
       <PageContainer>
         <div className="flex flex-col gap-8">
           <PageHeadOutline title="Media" actions={[112]} />
-          {view === "list" ? (
-            // The list's own loading rows, in the list's own card, so nothing
-            // changes shape when Media takes over the wait.
-            <div className="overflow-hidden rounded-lg border border-border bg-card">
-              <MediaListLoading />
-            </div>
+          {view === "grid" ? (
+            <MediaItemsOutline view={view} />
           ) : (
-            /* The media grid's own classes, so each tile stands where a real one lands. */
-            <div className={MEDIA_GRID_CLASSES} data-media-outline="grid">
-              {Array.from(
-                { length: DEFAULT_MEDIA_SKELETON_COUNT },
-                (_, tile) => (
-                  <OutlineBar
-                    key={tile}
-                    className="aspect-square w-full rounded-lg"
-                  />
-                )
-              )}
+            <div className="overflow-hidden rounded-lg border border-border bg-card">
+              <MediaItemsOutline view={view} />
             </div>
           )}
         </div>

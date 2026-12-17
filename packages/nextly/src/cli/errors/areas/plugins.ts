@@ -1020,6 +1020,19 @@ export function pluginNotFound(name: string): CliError {
   });
 }
 
+/**
+ * `nextly migrate:status --check --plugin <name>` named a plugin the configuration does not list,
+ * and the database records no migration of it: the check has nothing to compare, and a misspelt
+ * name would otherwise read as in step.
+ */
+export function pluginNotListedForCheck(name: string): CliError {
+  return new CliError("PLUGIN_NOT_FOUND", {
+    what: `Plugin "${name}" is not among the plugins the configuration lists, and this database records no migration of it.`,
+    why: "So there is nothing of it to check, and the check cannot say it is in step.",
+    next: "Name a plugin the configuration lists: `nextly plugins list` shows them.",
+  });
+}
+
 /** `nextly plugins install` given a name with `--all`, or neither. */
 export function installTargetUnclear(name: string | undefined): CliError {
   return new CliError("PLUGIN_INSTALL_TARGET_UNCLEAR", {

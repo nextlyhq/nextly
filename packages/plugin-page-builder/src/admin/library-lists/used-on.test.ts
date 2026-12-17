@@ -13,7 +13,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { USED_ON_MAX_IDS } from "../../library-lists-contract";
 
-import { batchedReader, entriesUsedOnWords, pagesUsedOnWords } from "./used-on";
+import {
+  batchedReader,
+  entriesUsedOnWords,
+  pagesUsedOnNote,
+  pagesUsedOnWords,
+} from "./used-on";
 
 describe("the Used on words", () => {
   it("says the pages a component is used on", () => {
@@ -26,6 +31,18 @@ describe("the Used on words", () => {
     expect(pagesUsedOnWords({ pages: 500, floor: true })).toBe(
       "At least 500 pages"
     );
+  });
+
+  it("says a count that found none but could not check every page as none found, with why", () => {
+    // Not "Not used": the pages it could not check may use it. Not "At least
+    // 0 pages" either, which says nothing.
+    expect(pagesUsedOnWords({ pages: 0, floor: true })).toBe("None found");
+    expect(pagesUsedOnNote({ pages: 0, floor: true })).toBe(
+      "Some pages couldn't be checked"
+    );
+    // Only that case: a found count keeps its own words, with no note.
+    expect(pagesUsedOnNote({ pages: 500, floor: true })).toBeUndefined();
+    expect(pagesUsedOnNote({ pages: 0, floor: false })).toBeUndefined();
   });
 
   it("says the entries a template draws", () => {

@@ -38,9 +38,12 @@ import { pageBuilder } from "../plugin";
 
 import { created, holding, person, post, unique } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const AUTHOR = [
   "read-pages",
   "update-pages",
+  ...PAGE_EDITOR_PERMISSIONS,
   "read-lq_articles",
   "update-lq_articles",
 ];

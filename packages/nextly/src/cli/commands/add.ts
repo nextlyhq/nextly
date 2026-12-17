@@ -90,7 +90,6 @@ import {
   type GlobalOptions,
 } from "../context";
 import { projectPath } from "../dry-run";
-import { environmentFolder } from "../environment";
 import { exitWithError } from "../errors";
 import { packageInstallFailed } from "../errors/areas/commands";
 import {
@@ -124,7 +123,8 @@ import { approvalWay, type ApprovalWay } from "./plugins-add/access-record";
 import {
   ApplyStopped,
   applyPlan,
-  checkInstalledAgainstPlan,
+  checkConsentName,
+  checkInstalledAccess,
   HealthCheckFailed,
   runAccessStep,
   runDatabaseStep,
@@ -138,6 +138,7 @@ import {
   pluginRegistrationEdit,
 } from "./plugins-add/config-registration";
 import { plannedEnvVars } from "./plugins-add/env-vars";
+import { environmentReadElsewhere } from "./plugins-add/environment-elsewhere";
 import type { SnapshotPaths } from "./plugins-add/file-snapshot";
 import {
   checkPluginFits,
@@ -728,9 +729,8 @@ export async function projectSite(
   notes: string[]
 ): Promise<PluginSiteFacts> {
   const installed = await siteNextlyVersion(cwd);
-  const environment = environmentFolder();
-  const elsewhere =
-    environment !== undefined && resolve(environment) !== resolve(cwd);
+  const environment = environmentReadElsewhere(cwd);
+  const elsewhere = environment !== undefined;
   if (elsewhere && site.database !== undefined) {
     notes.push(
       `The environment files were read from ${environment}, not from ${resolve(cwd)}, so the database was not checked.`
@@ -1404,12 +1404,17 @@ async function apply(
         // It may wait at a prompt for an option, and starts nothing.
         stopsAtOnce: true,
         run: async () => {
+          // The installed package must declare the access the plan showed and
+          // the person approved, checked before its code is imported.
+          await checkInstalledAccess({
+            cwd,
+            packageName: name,
+            planned: declarationIn(reading),
+          });
           registered = await planRegistration(name, cwd, options);
-          // The installed package must be the one the plan showed and the person approved.
-          checkInstalledAgainstPlan({
+          checkConsentName({
             packageName: name,
             pluginName: registered.plugin.name,
-            planned: declarationIn(reading),
             installed: registered.declaration,
           });
           return {

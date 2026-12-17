@@ -42,6 +42,8 @@ import {
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 import { USAGE_BACKFILL_JOB } from "../usage-backfill-job";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 /** Where the class usage index's rows live. */
@@ -306,7 +308,11 @@ describe.each(getConfiguredTestDialects())(
     }
 
     const lockedCard = { ...card, locked: true };
-    const DESIGN = ["read-site-style", "update-site-style"];
+    const DESIGN = [
+      "read-site-style",
+      "update-site-style",
+      ...PAGE_EDITOR_PERMISSIONS,
+    ];
 
     it("holds a locked style against a Design manager without the lock permission", async () => {
       const { t } = await boot();
@@ -723,6 +729,38 @@ describe.each(getConfiguredTestDialects())(
 
       const unused = await remove(["c-spare"]);
       expect(unused.status).toBe(200);
+      expect((await stored(t)).map(entry => entry.id)).toEqual([
+        "c-card",
+        "c-hero",
+      ]);
+    });
+
+    it("removes an unused style on a site with no scheduler, counting the pages first, and keeps a used one", async () => {
+      // No `tick`: only the removal itself can count the page.
+      const { t } = await boot();
+      await t.nextly.create({
+        collection: "pages",
+        data: { title: "Gated", slug: "gated", content: gatedUse("c-hero") },
+        overrideAccess: true,
+      });
+      const designer = await holding(t, ...DESIGN);
+      const usage = () =>
+        call("GET", `${route("usage")}?id=c-hero`, designer).then(
+          answer => answer.body
+        );
+      // CONTROL: nothing has counted the page yet.
+      expect(await usage()).toMatchObject({ whole: false, counting: true });
+
+      const unused = await call("POST", route("remove"), designer, {
+        ids: ["c-spare"],
+      });
+      expect(unused.status).toBe(200);
+      expect(await usage()).toMatchObject({ whole: true });
+
+      const used = await call("POST", route("remove"), designer, {
+        ids: ["c-hero"],
+      });
+      expect(used.status).toBe(400);
       expect((await stored(t)).map(entry => entry.id)).toEqual([
         "c-card",
         "c-hero",

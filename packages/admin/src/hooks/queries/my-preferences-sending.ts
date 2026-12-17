@@ -21,6 +21,7 @@ import {
   type MyPreferences,
   type MyPreferencesChange,
   noteAnswerDrawn,
+  notePreferencesUnread,
   stillTheirs,
 } from "./useMyPreferences";
 
@@ -95,7 +96,10 @@ export function sendDrawnChange(
           noteAnswerDrawn(queryClient, session);
         })
         .catch(() => {
-          // Not read either: the drawn change stands for the page.
+          // Not read either: the drawn change stands for the page, and the
+          // query says the preferences could not be read, so a screen
+          // waiting for the person's own answer stops waiting.
+          notePreferencesUnread(queryClient, mine, session);
         });
     });
 }

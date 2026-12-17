@@ -124,7 +124,7 @@ import {
 import {
   ApplyStopped,
   applyPlan,
-  checkInstalledAgainstPlan,
+  checkInstalledAccess,
   type ApplyOutcome,
   type StepDone,
 } from "./plugins-add/apply";
@@ -617,29 +617,6 @@ export function accessBeyond(
     );
 }
 
-/**
- * Checks the installed package against the plan, as the add does, before
- * anything it declares is applied: a declaration other than the one the plan
- * was read from is refused (`PLUGIN_ADD_ACCESS_DIFFERS`), so the access it
- * may have beyond the record is what the plan showed and was approved.
- */
-async function checkInstalledAccess(
-  update: UpdatePlanned,
-  cwd: string
-): Promise<void> {
-  const name = update.planned.read.name;
-  const installed = await findInstalledPackage(cwd, name);
-  checkInstalledAgainstPlan({
-    packageName: name,
-    // The plugin's own name is read where its code runs: by the add, in its
-    // own process, which checks the consent lines by it.
-    pluginName: name,
-    planned: declarationOf(update.planned.read.manifest),
-    installed:
-      installed === undefined ? undefined : declarationOf(installed.manifest),
-  });
-}
-
 // ── Planning, approving and applying one plugin ────────────────────────────
 
 /** The command that applies the update without a question, as the person ran it plus `--yes`. */
@@ -1038,7 +1015,13 @@ async function applyUpdate(
           );
           if (graduation !== undefined)
             await takeOut(graduation.from, cwd, ran);
-          await checkInstalledAccess(update, cwd);
+          // The installed package must declare the access the plan showed,
+          // checked from its package.json before any of its code is loaded.
+          await checkInstalledAccess({
+            cwd,
+            packageName: planned.read.name,
+            planned: declarationOf(planned.read.manifest),
+          });
           return done;
         },
       },

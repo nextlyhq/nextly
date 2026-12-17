@@ -4,7 +4,7 @@
  *
  * Paste colors, moving several colors to a group, removing them, importing
  * colors into a chosen group, a new block style made from another, and the
- * starter spacing and radius added in one click each end in a write the
+ * starter spacing and radius added as one change each end in a write the
  * panel hides from such a role. Hiding a control is not the guard: the
  * server is. So each write is sent here to the endpoint the panel writes
  * through, the site style's section save, with a body of the shape that
@@ -37,6 +37,7 @@ import type { PluginDefinition } from "@nextlyhq/plugin-sdk";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { roleRightSlug } from "../fields/role-rights";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import { STARTER_DESIGN_VALUES } from "../site-style-starter";
@@ -50,8 +51,12 @@ const CSRF = "c".repeat(64);
 const SINGLE = `singles/${SITE_STYLE_SLUG}`;
 const VARIABLES = `plugins/${PAGE_BUILDER_PLUGIN_NAME}/variables`;
 
-/** May change the site's design. */
-const DESIGN = ["read-site-style", "update-site-style"];
+/**
+ * May change the site's design: the Single's permissions and the role's
+ * "Edit the design system" switch, which narrows them.
+ */
+const DESIGN_WITHOUT_SWITCH = ["read-site-style", "update-site-style"];
+const DESIGN = [...DESIGN_WITHOUT_SWITCH, roleRightSlug("designSystem")];
 /** Edits pages and reads the design, but may not change it. */
 const AUTHOR = [
   "read-pages",
@@ -318,6 +323,25 @@ describe.each(getConfiguredTestDialects())(
         tokens: { tokens: { name: string }[] };
       };
       expect(left.tokens.tokens.map(each => each.name)).toEqual([TARGET.name]);
+    });
+
+    it("refuses a Design manager without the design switch each Design write, on the Single and the removal routes alike", async () => {
+      const t = await boot();
+      await countPages();
+      const manager = (await holding(t, DESIGN_WITHOUT_SWITCH)).cookie;
+      const before = await stored(t);
+      const [, body] = WRITES[0];
+      expect((await call("PATCH", SINGLE, manager, body)).status).toBe(403);
+      const chosen = SOURCE.map(each => each.name);
+      expect(
+        (await call("POST", `${VARIABLES}/remove`, manager, { ids: chosen }))
+          .status
+      ).toBe(403);
+      expect(
+        (await call("POST", `${VARIABLES}/clean-up`, manager, { ids: chosen }))
+          .status
+      ).toBe(403);
+      expect(await stored(t)).toBe(before);
     });
 
     it("still lets that author read the site style, so the panel shows it read-only", async () => {

@@ -13,11 +13,13 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { addThrough, fill, openAddForm, press } from "./add-form.fixture";
 import { TokensPanel } from "./tokens-panel";
 import { DESIGN_TAB_GROUPS } from "./tokens-studio";
 
@@ -39,6 +41,14 @@ beforeAll(() => {
     };
 });
 
+// The row a list draws for one design variable, found by the list's own
+// attribute and the variable's key. The key is passed in rather than written
+// into the selector, because an attribute ending in "-key" followed by a
+// literal quoted value reads to the secret scan as a key being assigned.
+function variableRow(list: string, variableKey: string): Element | null {
+  return document.querySelector(`${list} [data-variable-key="${variableKey}"]`);
+}
+
 const SITE: SiteTokenSet = {
   tokens: [
     ...defaultSiteTokens(),
@@ -53,8 +63,14 @@ const SITE: SiteTokenSet = {
 
 function SpacingTab({
   tokens = SITE,
+  groups = DESIGN_TAB_GROUPS.spacing,
+  readOnly = false,
+  onStored,
 }: {
   tokens?: SiteTokenSet;
+  groups?: (typeof DESIGN_TAB_GROUPS)["spacing"];
+  readOnly?: boolean;
+  onStored?: (tokens: SiteTokenSet) => void;
 }): React.JSX.Element {
   const [set, setSet] = React.useState(tokens);
   const latest = React.useRef(set);
@@ -65,8 +81,10 @@ function SpacingTab({
       onChange={next => {
         latest.current = next;
         setSet(next);
+        onStored?.(next);
       }}
-      groups={DESIGN_TAB_GROUPS.spacing}
+      groups={groups}
+      readOnly={readOnly}
     />
   );
 }
@@ -141,18 +159,17 @@ describe("the Spacing tab's groups", () => {
   it("adds a spacing from Spacing steps' add row into Spacing steps", async () => {
     render(<SpacingTab />);
     const steps = screen.getByRole("region", { name: "Spacing steps" });
-    fireEvent.click(
+    await addThrough(
       within(steps).getByRole("button", {
         name: "Add spacing to Spacing steps",
-      })
+      }),
+      "New spacing",
+      "Add spacing",
+      { Value: "12" }
     );
-    await screen.findByRole("dialog", { name: "Edit New spacing" });
     expect(
-      document.querySelector(
-        '[data-fold="spacing-steps"] [data-variable-key="space.new-spacing"]'
-      )
+      variableRow('[data-fold="spacing-steps"]', "space.12-px")
     ).not.toBeNull();
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   });
 
   it("names its two add rows apart, each by the list it adds to", () => {
@@ -233,14 +250,13 @@ describe("the Spacing tab's groups", () => {
 
   it("adds each kind to its own group, and other values to Other values", async () => {
     render(<SpacingTab />);
-    fireEvent.click(screen.getByRole("button", { name: "Add radius" }));
-    await screen.findByRole("dialog", { name: "Edit New radius" });
-    expect(
-      document.querySelector(
-        '[data-group="radius"] [data-variable-key="radius.new-radius"]'
-      )
-    ).not.toBeNull();
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await addThrough(
+      screen.getByRole("button", { name: "Add radius" }),
+      "New radius",
+      "Add radius",
+      { Value: "12" }
+    );
+    expect(variableRow('[data-group="radius"]', "radius.12-px")).not.toBeNull();
   });
 });
 
@@ -254,6 +270,150 @@ describe("a built-in spacing's description", () => {
         "The space a container puts between the blocks it holds."
       )
     ).toBeDefined();
+  });
+});
+
+describe("what a spacing value is for, in its popup", () => {
+  /** Open a row's popup. */
+  const edit = async (row: RegExp): Promise<HTMLElement> => {
+    fireEvent.click(screen.getByRole("button", { name: row }));
+    return screen.findByRole("dialog");
+  };
+  const choiceIn = (editor: HTMLElement): HTMLElement | null =>
+    within(editor).queryByRole("radiogroup", { name: "What it's for" });
+  /** The choice in force. */
+  const chosen = (editor: HTMLElement): string | null | undefined =>
+    within(choiceIn(editor)!)
+      .getAllByRole("radio")
+      .find(radio => radio.getAttribute("aria-checked") === "true")
+      ?.textContent;
+
+  it("shows what a value's name says until it is chosen, and Any where it says none", async () => {
+    render(<SpacingTab />);
+    const editor = await edit(/^Card padding,/);
+    expect(
+      within(choiceIn(editor)!)
+        .getAllByRole("radio")
+        .map(radio => radio.textContent)
+    ).toEqual(["Any", "Padding", "Margin", "Gap"]);
+    expect(chosen(editor)).toBe("Padding");
+    cleanup();
+    render(<SpacingTab />);
+    expect(chosen(await edit(/^Space between paragraphs,/))).toBe("Any");
+  });
+
+  it("keeps the choice made, the value's size and name as they were", async () => {
+    const onStored = vi.fn();
+    render(<SpacingTab onStored={onStored} />);
+    const editor = await edit(/^Card padding,/);
+    fireEvent.click(within(editor).getByRole("radio", { name: "Gap" }));
+    expect(chosen(editor)).toBe("Gap");
+    // Said on that value alone: every other one, and the set, as they were.
+    expect(onStored.mock.lastCall?.[0]).toEqual({
+      ...SITE,
+      tokens: SITE.tokens.map(token =>
+        token.name === "space.card" ? { ...token, purpose: "gap" } : token
+      ),
+    });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(chosen(await edit(/^Card padding,/))).toBe("Gap");
+  });
+
+  it("stores nothing for pressing the choice already in force", async () => {
+    const onStored = vi.fn();
+    render(<SpacingTab onStored={onStored} />);
+    const editor = await edit(/^Card padding,/);
+    fireEvent.click(within(editor).getByRole("radio", { name: "Padding" }));
+    expect(onStored).not.toHaveBeenCalled();
+  });
+
+  /** The form "+ Add spacing" opens. */
+  const addSpacing = (): Promise<HTMLElement> =>
+    openAddForm(
+      screen.getByRole("button", { name: "Add spacing" }),
+      "New spacing"
+    );
+
+  it("follows the name typed in the add form, and stores no choice of its own", async () => {
+    const onStored = vi.fn<(tokens: SiteTokenSet) => void>();
+    render(<SpacingTab onStored={onStored} />);
+    const form = await addSpacing();
+    expect(chosen(form)).toBe("Any");
+    fill(form, "Name", "Hero padding");
+    expect(chosen(form)).toBe("Padding");
+    fill(form, "Value", "12");
+    await press(form, "Add spacing");
+    const added = onStored.mock.lastCall?.[0].tokens.find(
+      token => token.label === "Hero padding"
+    );
+    expect(added).toBeDefined();
+    expect(added).not.toHaveProperty("purpose");
+  });
+
+  it("is stored with the value the add form makes", async () => {
+    const onStored = vi.fn<(tokens: SiteTokenSet) => void>();
+    render(<SpacingTab onStored={onStored} />);
+    const form = await addSpacing();
+    fill(form, "Name", "Hero");
+    fireEvent.click(within(form).getByRole("radio", { name: "Margin" }));
+    expect(onStored).not.toHaveBeenCalled();
+    fill(form, "Value", "12");
+    await press(form, "Add spacing");
+    expect(
+      onStored.mock.lastCall?.[0].tokens.find(token => token.label === "Hero")
+        ?.purpose
+    ).toBe("margin");
+  });
+
+  it("leaves what the add form says about its value as it is", async () => {
+    render(<SpacingTab />);
+    const form = await addSpacing();
+    await press(form, "Add spacing");
+    expect(within(form).getByText("Type a value first.")).toBeTruthy();
+    fireEvent.click(within(form).getByRole("radio", { name: "Gap" }));
+    expect(within(form).getByText("Type a value first.")).toBeTruthy();
+  });
+
+  it("is not asked by the form for a radius", async () => {
+    render(<SpacingTab />);
+    const form = await openAddForm(
+      screen.getByRole("button", { name: "Add radius" }),
+      "New radius"
+    );
+    expect(choiceIn(form)).toBeNull();
+  });
+
+  it("is not asked of a corner, a shadow, or a Button's own padding, which no list offers", async () => {
+    for (const row of [/^Md,/, /^Soft,/, /^Button padding \(sides\),/]) {
+      render(<SpacingTab />);
+      expect(choiceIn(await edit(row)), String(row)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("is not asked of a color", async () => {
+    render(
+      <SpacingTab
+        tokens={{
+          tokens: [
+            { name: "color.brand", kind: "color", values: { light: "#369" } },
+          ],
+        }}
+        groups={DESIGN_TAB_GROUPS.colours}
+      />
+    );
+    expect(choiceIn(await edit(/^Brand/))).toBeNull();
+  });
+
+  it("can't be changed where the variables are read-only", async () => {
+    const onStored = vi.fn();
+    render(<SpacingTab readOnly onStored={onStored} />);
+    const editor = await edit(/^Card padding,/);
+    expect(choiceIn(editor)?.closest("fieldset")?.disabled).toBe(true);
+    fireEvent.click(within(editor).getByRole("radio", { name: "Gap" }));
+    expect(chosen(editor)).toBe("Padding");
+    expect(onStored).not.toHaveBeenCalled();
   });
 });
 

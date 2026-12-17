@@ -5,6 +5,7 @@
  * project's file. The database and the person's lookup are stood in for, so
  * what the lookup was asked is what this observes.
  */
+import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -14,6 +15,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const asked = vi.hoisted(() => ({
   projectFolder: undefined as string | undefined,
   databaseUrl: undefined as string | undefined,
+  // The folder the run's environment files were read from, if any.
+  environment: undefined as string | undefined,
+}));
+
+vi.mock("../../environment", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../environment")>()),
+  environmentFolder: () => asked.environment,
 }));
 
 vi.mock("../../local-owner/acting-person", () => ({
@@ -56,6 +64,7 @@ beforeEach(async () => {
   vi.stubEnv("DATABASE_URL", "file:./data/nextly.db");
   asked.projectFolder = undefined;
   asked.databaseUrl = undefined;
+  asked.environment = undefined;
 });
 
 afterEach(async () => {
@@ -76,5 +85,30 @@ describe("whoApproves, from a run aimed at another folder", () => {
     expect(asked.databaseUrl).toBe(
       `file:${join(project, "data", "nextly.db")}`
     );
+  });
+});
+
+describe("whoApproves, with the environment files of another project", () => {
+  it("opens no database and names the project's git user", async () => {
+    // Run from project A (its environment loaded, naming its own local
+    // PostgreSQL database) with --cwd naming project B, which has a git user.
+    asked.environment = join(project, "..", "project-a");
+    vi.stubEnv("DB_DIALECT", "postgresql");
+    vi.stubEnv("DATABASE_URL", "postgres://nextly@localhost:5432/project_a");
+    execFileSync("git", ["init", "-q"], { cwd: project });
+    execFileSync("git", ["config", "user.name", "Bea Project"], {
+      cwd: project,
+    });
+    execFileSync("git", ["config", "user.email", "bea@b.example"], {
+      cwd: project,
+    });
+    const by = await whoApproves({ cwd: project });
+    expect(by).toMatchObject({
+      person: "Bea Project <bea@b.example>",
+      from: "git",
+    });
+    // A's database was never opened, so A's administrator could not be named.
+    expect(asked.databaseUrl).toBeUndefined();
+    expect(asked.projectFolder).toBeUndefined();
   });
 });

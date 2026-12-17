@@ -289,6 +289,25 @@ describe("reading a stored row", () => {
     expect(row.placements.map(p => p.widgetId)).toEqual(["core/team"]);
   });
 
+  it("drops the retired Content card, its neighbours keeping their order", () => {
+    // Every collection and Single is in the Content menu, so the card is
+    // retired by id. A row saved while it existed reads without it.
+    const row = readRow(
+      JSON.stringify({
+        schemaVersion: LAYOUT_SCHEMA_VERSION,
+        placements: [
+          card("continue", "core/continue"),
+          card("content", "core/content-table"),
+          card("team", "core/team"),
+        ],
+      })
+    );
+    expect(row.placements.map(p => p.widgetId)).toEqual([
+      "core/continue",
+      "core/team",
+    ]);
+  });
+
   it("lets a dropped card claim no placement id", () => {
     // A retired card sharing an id with a live one would otherwise rekey the
     // live card's repeat, for a card nobody can be shown.
