@@ -968,9 +968,9 @@ function tableGoneRefusal(table: string): NextlyError {
  */
 async function refuseTablesGoneSince(
   deps: Pick<RestoreDeps, "adapter">,
-  record: TrashRecord
+  stored: Pick<TrashRecord["stored"], "tables">
 ): Promise<void> {
-  for (const kept of record.stored.tables) {
+  for (const kept of stored.tables) {
     if (kept.rows.length === 0 || kept.table.startsWith("nextly_")) continue;
     if (!(await deps.adapter.tableExists(kept.table))) {
       throw tableGoneRefusal(kept.table);
@@ -1225,10 +1225,12 @@ export async function restorePreflight(
   );
   const groups = await deps.fieldGroups();
   refuseGroupRowsPlacedElsewhere(first, collection, groups, trashId);
-  await refuseTablesGoneSince(deps, first);
+  await refuseTablesGoneSince(deps, first.stored);
   const members = await membersOf(deps.collectionOf, first, groups, trashId);
-  // Each entry the deletion took with it is refused as the entry's own is.
+  // Each entry the deletion took with it is refused as the entry's own is,
+  // before the restore's transaction, so a preview answers the same.
   for (const member of members) {
+    await refuseTablesGoneSince(deps, member.kept.stored);
     refusePublishedWithPendingEdits(
       member.kept.stored,
       member.collection,

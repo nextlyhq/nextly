@@ -60,6 +60,7 @@ import {
   type ReviewStatesDb,
 } from "../../workflows/review-state-repository";
 import { captureDeletedWith } from "../capture-deleted-with";
+import { keepRow } from "../kept-values";
 
 perLanguageStorageSuite();
 
@@ -818,6 +819,48 @@ describe.each(getConfiguredTestDialects())(
 
       await t.nextly.trash.restore({ id: author });
       expect(await uses()).toBe(1);
+    });
+
+    it("previews a restore refused for a table an entry it took held rows in, gone since, as the restore is refused", async () => {
+      const t = await boot(dialect);
+      const { author } = await authorWithBook(t);
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      // The book kept rows in a table dropped since the delete.
+      const [record] = await t.adapter.select<{ id: string; stored: unknown }>(
+        "nextly_trash",
+        { columns: ["id", "stored"] }
+      );
+      const stored = (
+        typeof record.stored === "string"
+          ? JSON.parse(record.stored)
+          : record.stored
+      ) as { deletedWith: { stored: { tables: unknown[] } }[] };
+      stored.deletedWith[0].stored.tables.push({
+        table: `dc_${BOOKS}_gone`,
+        rows: [keepRow({ id: "gone-row" })],
+      });
+      await t.adapter.update(
+        "nextly_trash",
+        { stored },
+        { and: [{ column: "id", op: "=", value: record.id }] }
+      );
+      const refusalOf = (error: unknown) =>
+        NextlyError.is(error)
+          ? { status: error.statusCode, message: error.publicMessage }
+          : error;
+
+      const described = await t.nextly.trash
+        .restore({ id: author, describe: true })
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+      const refused = await t.nextly.trash.restore({ id: author }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      expect(refusalOf(refused)).toMatchObject({ status: 409 });
+      expect(refusalOf(described)).toEqual(refusalOf(refused));
     });
 
     it("restores an entry of a collection renamed since the delete", async () => {
