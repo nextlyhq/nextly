@@ -120,8 +120,9 @@ test("Content opens the list last opened from its panel, and so do its three old
 
 /**
  * Answer the Content menu's read with no collection, no Single and no heading,
- * and the admin's metadata with no plugin (whose menu items the panel places
- * under those headings too), the rest of each real answer kept.
+ * and the admin's workspace metadata, which lists the plugins, with none
+ * (the panel places plugins' menu items under those headings too), the rest
+ * of each real answer kept.
  */
 async function nothingInTheMenu(page: Page): Promise<void> {
   await emptyTheAnswer(page, "/admin/api/admin-meta/content-menu", menu => {
@@ -129,7 +130,7 @@ async function nothingInTheMenu(page: Page): Promise<void> {
     menu.singles = [];
     menu.groups = [];
   });
-  await emptyTheAnswer(page, "/admin/api/admin-meta", meta => {
+  await emptyTheAnswer(page, "/admin/api/admin-meta/workspace", meta => {
     meta.plugins = [];
   });
 }
