@@ -458,6 +458,24 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual(new Set(["person", "startedBy", "stripped"]));
     });
 
+    it("carries whether words may have colors that are not the site's, turned off as well as on", async () => {
+      const { t, db } = await boot(dialect);
+      const kit = archiveTestKit(t);
+      for (const value of ["on", "off"]) {
+        await putOption(db, "custom-word-colours", value);
+        const exported = await kit.export(
+          { kind: "export", includePersonal: false },
+          { limit: 2 }
+        );
+        expect(
+          tableRows(exported.parts, "site_options").map(row => [
+            row.name,
+            row.value,
+          ])
+        ).toEqual([["custom-word-colours", value]]);
+      }
+    });
+
     it("expires the pages that drew the site CSS once an import has written it", async () => {
       const site = await boot(dialect);
       const save = async (css: string) =>

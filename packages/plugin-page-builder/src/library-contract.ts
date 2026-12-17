@@ -486,6 +486,15 @@ export interface PatternCapabilityResponse {
    * is published. Absent from an older server.
    */
   readonly mayUpdatePattern?: boolean;
+  /**
+   * Whether this caller may give selected words a colour that is not one of
+   * the site's own: a role that may use custom values, once someone who
+   * manages the site allows it.
+   * Absent from an older server, which offers no such colour.
+   *
+   * @experimental
+   */
+  readonly mayUseCustomWordColours?: boolean;
 }
 
 /**
@@ -919,6 +928,24 @@ export interface SitePartsRequest {
 
 /** Where Settings' Site tab reads what it shows and what this caller may change. */
 export const SITE_SETTINGS_ROUTE_PATH = "/site/settings";
+
+/**
+ * Where Settings reads whether words may have colours that are not the site's,
+ * and saves it with a `PUT`.
+ */
+export const WORD_COLOURS_ROUTE_PATH = "/site/settings/word-colours";
+
+/**
+ * Whether words may have colours that are not the site's, as Settings reads
+ * and saves it, under the site permission. What an author may do is the
+ * capability read's answer
+ * ({@link PatternCapabilityResponse.mayUseCustomWordColours}).
+ *
+ * @experimental
+ */
+export interface SiteWordColours {
+  readonly customWordColours: boolean;
+}
 
 /**
  * What Settings' Site tab shows, and what this caller may change there, each

@@ -560,3 +560,59 @@ describe("INLINE_STYLE_PROPERTIES", () => {
     expect(isInlineStyleProperty(undefined)).toBe(false);
   });
 });
+
+describe("a site colour on words", () => {
+  it("draws as the variable it names, on text and on a highlight", () => {
+    expect(
+      read("color: site-color(color.brand); background-color: site-color(sun)")
+    ).toEqual({
+      color: "var(--site-color-brand)",
+      "background-color": "var(--site-sun)",
+    });
+  });
+
+  it("draws an identity the site has no variable for the same way", () => {
+    // Nothing here knows the site's table, so a removed colour stays a `var()`
+    // and draws as the text's own colour, as it does on a block.
+    expect(read("color: site-color(gone.long-ago)")).toEqual({
+      color: "var(--site-gone-long-ago)",
+    });
+  });
+
+  it("is written under the site's own prefix", () => {
+    const options = { tokenPrefix: "--acme-" };
+    expect(
+      readInlineStyle("color: site-color(color.brand)", 0, options).get("color")
+    ).toBe("var(--acme-color-brand)");
+    expect(
+      sanitizeInlineStyle("color: site-color(color.brand)", 0, options)
+    ).toBe("color:var(--acme-color-brand)");
+  });
+
+  it.each([
+    "site-color(x;y)",
+    "site-color(var(--x))",
+    "site-color(a) red",
+    "site-color(a, red)",
+    "var(--site-a, site-color(a))",
+  ])("drops %s", value => {
+    expect(read(`color: ${value}`)).toEqual({});
+  });
+
+  it("drops one on a property words take no site colour in", () => {
+    expect(read("text-decoration-color: site-color(a)")).toEqual({});
+    expect(read("font-size: site-color(a)")["font-size"]).not.toBe(
+      "var(--site-a)"
+    );
+  });
+
+  it("takes its place among the other declarations", () => {
+    expect(read("color: red; color: site-color(a)")).toEqual({
+      color: "var(--site-a)",
+    });
+    expect(read("color: site-color(a); color: red")).toEqual({ color: "red" });
+    expect(read("color: red !important; color: site-color(a)")).toEqual({
+      color: "red",
+    });
+  });
+});

@@ -126,6 +126,7 @@ import {
 import {
   movesRefusedFirst,
   readableFieldOwners,
+  refuseHeldFieldGroupMoves,
 } from "../helpers/readable-field-owners";
 import { readRequestLocalized } from "../helpers/request-localized";
 import { readRequestedMoves } from "../helpers/request-moves";
@@ -621,6 +622,20 @@ export const COMPONENTS_METHODS: Record<
         recordedFields: recordedFieldsOf(component),
       };
 
+      // A field moved while a group or repeater holds this field group's values is refused in the
+      // review, as the save refuses it.
+      const moves = readRequestedMoves(body);
+      await refuseHeldFieldGroupMoves(
+        adapter,
+        {
+          slug,
+          before: currentFields,
+          after: fields as FieldDefinition[],
+          moves,
+        },
+        cause => placementsUnreadable(slug, cause)
+      );
+
       const preview = await builderSchemaPreviewBody({
         desired,
         db,
@@ -644,7 +659,7 @@ export const COMPONENTS_METHODS: Record<
         stored: fieldGroupEntity(component),
         fields: fields as FieldDefinition[],
         // Each move checked as the save checks it, and what its column does not carry named.
-        moves: readRequestedMoves(body),
+        moves,
         localized:
           readRequestLocalized(body) ??
           (component as { localized?: boolean }).localized === true,
@@ -895,6 +910,19 @@ export const COMPONENTS_METHODS: Record<
               renames: renamedFieldsOf(renameResolutions ?? []),
               moved: moves,
             }));
+          // A group or repeater holding this field group keeps its values in its own JSON, which no
+          // road of this save carries a move in, so it is refused first, before any is judged and
+          // before the preflights below write anything.
+          await refuseHeldFieldGroupMoves(
+            adapter,
+            {
+              slug,
+              before: (component.fields ?? []) as unknown as FieldDefinition[],
+              after: fields as unknown as FieldDefinition[],
+              moves,
+            },
+            cause => placementsUnreadable(slug, cause)
+          );
           await refuseMovesOffTheFile({
             moves,
             writes: builderSave !== undefined,

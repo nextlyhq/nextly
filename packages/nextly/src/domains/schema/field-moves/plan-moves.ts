@@ -593,7 +593,8 @@ function refuseUnplaceable(
   }
 }
 
-const samePath = (a: readonly string[], b: readonly string[]): boolean =>
+/** Whether a move keeps its field's path, as written: into or out of a group with no name. */
+export const samePath = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((segment, at) => segment === b[at]);
 
 /** Whether `outer` is `inner` or a group above it. */

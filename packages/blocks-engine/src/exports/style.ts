@@ -91,6 +91,7 @@ export {
   collectStyleTokens,
   documentTokenUsage,
   forEachStyleValues,
+  nodeWordVariables,
   onlySiteProperties,
   onlyVariableIdentities,
   styleEnvelopeProperties,
@@ -98,6 +99,7 @@ export {
   styleSitePropertiesIn,
   styleVariablesIn,
   type TokenUsage,
+  variantWordVariables,
 } from "../style/document-token-usage";
 export type {
   CssValueRejection,
@@ -267,11 +269,8 @@ export type { ContrastLevel, ContrastResult, Rgb } from "../style/contrast";
 // The one CSS-colour policy. Both surfaces that put a stored colour on a page
 // read it from here: the React renderer, which may not import the CMS, and the
 // CMS's own serializer, which lives where the renderer cannot reach.
-export {
-  cssColor,
-  hasCssInjection,
-  normalizeCssValue,
-} from "../style/css-color";
+export { cssColor } from "../style/css-color";
+export { hasCssInjection, normalizeCssValue } from "../style/css-injection";
 // One reading of a rich-text inline style. The CMS serializer, the React
 // renderer and the versions differ all ask this module rather than each other.
 export {
@@ -281,6 +280,21 @@ export {
   readInlineStyle,
   sanitizeInlineStyle,
 } from "../style/inline-style";
+export type { InlineStyleOptions } from "../style/inline-style";
+// Colours on a run of words: the form rich text stores the site's in, what a
+// style says in colours alone, and the form an editor draws. @experimental
+export {
+  type ColoursOnly,
+  siteColourId,
+  siteColourReference,
+  siteColoursOnly,
+  wordColoursOnly,
+} from "../style/site-colour";
+export {
+  drawSiteColours,
+  siteColourVar,
+  storeSiteColours,
+} from "../style/site-colour-css";
 export type {
   CompiledPageCss,
   // A host's checker for author-written CSS, which the compile asks before it
@@ -355,7 +369,11 @@ export {
 export type { CompiledDeclarations, Declaration } from "../style/declarations";
 // Pointing an imported file's `$token` and `var()` references at the site
 // importing it: the one remap a design token file and a transfer file share.
-export { cssTextProperties, remapTokenReferences } from "../style/token-remap";
+export {
+  cssTextProperties,
+  remapTokenReferences,
+  remapWordColours,
+} from "../style/token-remap";
 export type { TokenRemap } from "../style/token-remap";
 
 // What an order the site can store is: the stored site style and a design

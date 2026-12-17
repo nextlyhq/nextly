@@ -171,7 +171,7 @@ function displayStatus(
 
     // F11: dropped Batch column (forward-only model has no batches);
     // added Duration so operators can spot slow migrations at a glance.
-    const headers = ["Migration", "Status", "Applied At", "Duration"];
+    const headers = ["Migration", "Status", "Applied At (UTC)", "Duration"];
     const rows: (string | number | boolean)[][] = migrations.map(m => {
       const statusDisplay = `${formatStatusForDisplay(m.status)}${
         m.outsideTransaction ? " (no transaction)" : ""
@@ -179,7 +179,7 @@ function displayStatus(
       return [
         m.filename,
         statusDisplay,
-        m.appliedAt ? formatDate(m.appliedAt) : "-",
+        m.appliedAt ? utcTime(m.appliedAt) : "-",
         m.durationMs !== null ? `${m.durationMs}ms` : "-",
       ];
     });
@@ -312,15 +312,12 @@ function formatStatusForDisplay(status: MigrationStatus["status"]): string {
   }
 }
 
-function formatDate(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  const seconds = String(date.getSeconds()).padStart(2, "0");
-
-  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+/**
+ * `date` in UTC, to the second, as `2026-07-09 21:04:05`: a listing reads the same on every machine,
+ * and beside a migration's name, which is stamped in UTC. What prints it says it is UTC.
+ */
+function utcTime(date: Date): string {
+  return date.toISOString().slice(0, 19).replace("T", " ");
 }
 
 /** Warns about each applied migration whose rollback failed. */
@@ -329,12 +326,12 @@ function displayFailedRollbacks(
   context: CommandContext
 ): void {
   for (const failure of failures) {
-    const failed = `${failure.filename}: a rollback failed at ${formatDate(failure.failedAt)}`;
+    const failed = `${failure.filename}: a rollback failed at ${utcTime(failure.failedAt)} UTC`;
     const compare =
       "It is still recorded as applied; compare the schema with the migration before running migrate or migrate:down again.";
     context.logger.warn(
       failure.stopped
-        ? `${failure.filename}: a rollback started at ${formatDate(failure.failedAt)} recorded no outcome: the process running it stopped, or is still running, and part of its DOWN may have committed. ${compare}`
+        ? `${failure.filename}: a rollback started at ${utcTime(failure.failedAt)} UTC recorded no outcome: the process running it stopped, or is still running, and part of its DOWN may have committed. ${compare}`
         : failure.outsideTransaction
           ? `${failed}. Its DOWN ran outside a transaction, so the statements before the failing one stayed applied. ${compare}`
           : failure.possiblyPartial
