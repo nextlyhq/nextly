@@ -55,7 +55,7 @@ import {
  * had while it also kept the header & footer sets, so a run a site has queued
  * under it still finds its task.
  */
-export const DEFAULT_LAYOUT_JOB = "page-builder:default-layout";
+const DEFAULT_LAYOUT_JOB = "page-builder:default-layout";
 
 /** What the seed needs: the Direct API, the resolved slugs and a log. */
 export interface EnsureDefaultDeps {

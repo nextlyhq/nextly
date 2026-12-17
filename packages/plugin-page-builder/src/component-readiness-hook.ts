@@ -62,7 +62,7 @@ const PUBLISHING_PHASES = ["afterCreate", "afterUpdate"] as const;
 export const COMPONENTS_NOT_PUBLISHED_CODE = "COMPONENTS_NOT_PUBLISHED";
 
 /** The reads this notice makes on its own behalf. */
-export interface ReadinessDirectApi {
+interface ReadinessDirectApi {
   find(args: {
     collection: string;
     where?: Record<string, unknown>;

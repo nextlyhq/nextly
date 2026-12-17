@@ -456,7 +456,7 @@ export async function readPageLayoutRows(
  * Rows read a page at a time under `bound`, and whether that is every row:
  * a read that is still answering more after its last allowed page is not.
  */
-export async function boundedRows(
+async function boundedRows(
   read: (
     page: number,
     limit: number
