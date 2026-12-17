@@ -291,7 +291,10 @@ describe("the allowlist", () => {
   // longer exists, and its entry went with it.
   // 189 -> 188: the three recorded offences in `cli/commands/migrate-check.ts`
   // now describe the code, and its entry went with them.
-  const EXPECTED_ENTRIES = 188;
+  // 188 -> 190: `route-parser.ts` was split into `route-handler/routes/`; its
+  // three recorded offences stayed as they were, now under the three files that
+  // hold them, so the total does not move.
+  const EXPECTED_ENTRIES = 190;
   // 503 -> 498: recorded offences in `services/users.ts`, the Direct API auth
   // namespace and its test, and `auth-service.ts` no longer exist, so the list
   // shrank by five digests. Each entry itself remains, which is why the count
