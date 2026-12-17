@@ -324,6 +324,64 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "leaves a standing alert as it is when a save changes only another budget",
+      async () => {
+        const notices = t.ledger().notices;
+        if (notices === undefined) throw new Error("the Inbox isn't reachable");
+        const record = vi.spyOn(notices, "record");
+        try {
+          await t.seed({ costMicroUsd: 85_000_000 });
+          await setBudgets({ ...NONE, site: 100 });
+          const siteAlert = async () =>
+            (
+              await t.site.nextly.notices.find({
+                userId: t.ownerId,
+                tab: "alerts",
+                kind: BUDGET_NOTICE_KEY,
+              })
+            ).items.find(each =>
+              each.title.startsWith("The site's monthly AI budget")
+            );
+          const standing = await siteAlert();
+          expect(standing?.resolvedAt).toBeNull();
+          await t.site.nextly.notices.markRead({
+            userId: t.ownerId,
+            all: true,
+            tab: "alerts",
+          });
+          const read = await siteAlert();
+          expect(read?.readAt).not.toBeNull();
+          const siteData = record.mock.calls.at(-1)?.[1].data;
+          record.mockClear();
+
+          // Only a task's budget is added; the site's is left as it was.
+          await setBudgets({
+            ...NONE,
+            site: 100,
+            tasks: [{ owner: OWNER, name: "describe", limitUsd: 500 }],
+          });
+
+          // Whatever the save recorded for the site's alert is the same
+          // snapshot, so the alert stands as it was: read, not moved.
+          for (const [, input] of record.mock.calls) {
+            if (input.subjectId === standing?.subject.id) {
+              expect(input.data).toEqual(siteData);
+            }
+          }
+          const after = await siteAlert();
+          expect(after?.id).toBe(read?.id);
+          expect(after?.readAt).toEqual(read?.readAt);
+          expect(after?.updatedAt).toEqual(read?.updatedAt);
+          expect(after?.resolvedAt).toBeNull();
+        } finally {
+          record.mockRestore();
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
+
+    it(
       "opens an alert again when a raised budget is lowered back to the limit it was raised from",
       async () => {
         try {

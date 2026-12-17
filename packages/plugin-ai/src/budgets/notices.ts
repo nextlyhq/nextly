@@ -31,11 +31,13 @@ export const BUDGET_NOTICE_KEY: string = `${pluginAdminSlug(AI_PLUGIN_NAME)}.bud
 
 /**
  * What a budget alert records: which budget (the site's, one person's, one
- * task's), the month, the mark it reached, the limit then, and when the
- * budgets it was raised under were saved. Never what was run or sent. The
- * time of the save is what reopens an alert fixed by a raise once a later
- * save lowers the budget to the same limit again: core reopens an alert
- * whose snapshot changed, and only that.
+ * task's), the month, the mark it reached, the limit then, and when that
+ * budget's limit was set. Never what was run or sent. The time the limit was
+ * set is what reopens an alert fixed by a raise once a later save lowers the
+ * budget to the same limit again: core reopens an alert whose snapshot
+ * changed, and only that. A save that leaves a budget's limit alone leaves
+ * its time alone too, so that budget's standing alerts are recorded again
+ * unchanged, and core leaves them as they are, read or not.
  */
 interface BudgetNoticeData {
   scope: "site" | "person" | "task";
@@ -45,7 +47,7 @@ interface BudgetNoticeData {
   month: string;
   mark: BudgetMark;
   limitMicroUsd: number;
-  budgetsSavedAt: string | null;
+  limitSetAt: string | null;
 }
 
 // Typed by the interface above, so the declaration names the data without
@@ -58,7 +60,7 @@ const BUDGET_NOTICE_DATA: z.ZodType<BudgetNoticeData> = z.object({
   month: z.string().regex(MONTH),
   mark: z.union([z.literal(80), z.literal(100)]),
   limitMicroUsd: z.number().int().nonnegative(),
-  budgetsSavedAt: z.string().nullable(),
+  limitSetAt: z.string().nullable(),
 });
 
 /** The budget alerts' kind, as the plugin declares it. */
@@ -179,12 +181,11 @@ export function budgetNoticeKind(runtime: AIRuntime): BudgetNoticeKind {
   return kind;
 }
 
-/** An alert's snapshot for `budget` reaching `mark` in `month`, under budgets saved at `savedAt`. */
+/** An alert's snapshot for `budget` reaching `mark` in `month`. */
 function dataOf(
   budget: AppliedBudget,
   month: string,
-  mark: BudgetMark,
-  savedAt: string | null
+  mark: BudgetMark
 ): BudgetNoticeData {
   const { scope } = budget;
   return {
@@ -195,7 +196,7 @@ function dataOf(
     month,
     mark,
     limitMicroUsd: budget.limitMicroUsd,
-    budgetsSavedAt: savedAt,
+    limitSetAt: budget.limitSetAt,
   };
 }
 
@@ -209,7 +210,6 @@ async function bringAlertsInLine(
   ledger: LedgerSite,
   runtime: AIRuntime,
   month: string,
-  budgets: Budgets,
   applied: readonly AppliedBudget[]
 ): Promise<void> {
   const notices = ledger.notices;
@@ -222,7 +222,7 @@ async function bringAlertsInLine(
         await notices.record(kind, {
           subjectId,
           occurrence: "reached",
-          data: dataOf(status.budget, month, mark, budgets.savedAt),
+          data: dataOf(status.budget, month, mark),
         });
       } else {
         await notices.resolve(kind, { subjectId });
@@ -268,7 +268,7 @@ export async function alertMarksCrossed(
         await notices.record(kind, {
           subjectId: subjectOf(month, mark, budget.scope),
           occurrence: "reached",
-          data: dataOf(budget, month, mark, budgets.savedAt),
+          data: dataOf(budget, month, mark),
         });
       }
     }
@@ -304,7 +304,7 @@ export async function alertBudgetsSaved(
     const gone = budgetsInMonth(before, personIds).filter(
       budget => !kept.has(scopeKey(budget.scope))
     );
-    await bringAlertsInLine(ledger, runtime, month, after, now);
+    await bringAlertsInLine(ledger, runtime, month, now);
     const notices = ledger.notices;
     if (notices === undefined) return;
     const kind = budgetNoticeKind(runtime);

@@ -17,10 +17,13 @@ export interface Budgets {
   readonly perPerson: number | null;
   readonly tasks: readonly TaskBudget[];
   /**
-   * When they were last saved (ISO 8601), or null for a site that never
-   * saved any: what tells one save's budget alerts from another's.
+   * When the site's limit was last set (ISO 8601), and the per-person one:
+   * null where none is set, or where it was set before this was kept. A
+   * budget's alerts carry it, so a save that changes that limit reports
+   * them anew and one that leaves it alone doesn't touch them.
    */
-  readonly savedAt: string | null;
+  readonly siteSetAt: string | null;
+  readonly perPersonSetAt: string | null;
 }
 
 /** A task's monthly budget, by the task's owner and name. */
@@ -28,6 +31,8 @@ export interface TaskBudget {
   readonly owner: string;
   readonly name: string;
   readonly limitMicroUsd: number;
+  /** When its limit was last set (ISO 8601), as {@link Budgets.siteSetAt}. */
+  readonly limitSetAt: string | null;
 }
 
 /** A site with no budget set: what a new site has, and every run may spend. */
@@ -35,7 +40,8 @@ export const NO_BUDGETS: Budgets = {
   site: null,
   perPerson: null,
   tasks: [],
-  savedAt: null,
+  siteSetAt: null,
+  perPersonSetAt: null,
 };
 
 /** A limit in micro-dollars: a whole number, zero (nothing may be spent) or more. */
@@ -54,25 +60,45 @@ export const TASK_NAMED: {
   name: z.string().min(1).max(100),
 };
 
-/** The budgets as stored in the AI settings, parsed again whenever read. */
-export const STORED_BUDGETS: z.ZodType<Budgets> = z.strictObject({
-  site: LIMIT.nullable(),
-  perPerson: LIMIT.nullable(),
-  tasks: z
-    .array(z.strictObject({ ...TASK_NAMED, limitMicroUsd: LIMIT }))
-    .max(500),
-  // Absent from budgets saved before it was kept, which read as never saved.
-  savedAt: z
-    .string()
-    .nullable()
-    .optional()
-    .transform(value => value ?? null),
-});
+/**
+ * When a limit was set, as stored: absent from budgets saved before it was
+ * kept, which read as not known (null).
+ */
+const SET_AT = z
+  .string()
+  .nullable()
+  .optional()
+  .transform(value => value ?? null);
 
-/** A budget that applies to one run: what it is for, and its limit. */
+/**
+ * The budgets as stored in the AI settings, parsed again whenever read. A
+ * `savedAt`, which budgets saved by an earlier build of this version carry
+ * in place of each limit's own time, is read and left out.
+ */
+export const STORED_BUDGETS: z.ZodType<Budgets> = z
+  .strictObject({
+    site: LIMIT.nullable(),
+    perPerson: LIMIT.nullable(),
+    tasks: z
+      .array(
+        z.strictObject({
+          ...TASK_NAMED,
+          limitMicroUsd: LIMIT,
+          limitSetAt: SET_AT,
+        })
+      )
+      .max(500),
+    siteSetAt: SET_AT,
+    perPersonSetAt: SET_AT,
+    savedAt: z.string().nullable().optional(),
+  })
+  .transform(({ savedAt: _left, ...budgets }) => budgets);
+
+/** A budget that applies to one run: what it is for, its limit, and when that was set. */
 export interface AppliedBudget {
   readonly scope: SpendScope;
   readonly limitMicroUsd: number;
+  readonly limitSetAt: string | null;
 }
 
 /** What a budget is checked for: the run's person and task. */
@@ -93,12 +119,17 @@ export function budgetsFor(
 ): AppliedBudget[] {
   const applied: AppliedBudget[] = [];
   if (budgets.site !== null) {
-    applied.push({ scope: { kind: "site" }, limitMicroUsd: budgets.site });
+    applied.push({
+      scope: { kind: "site" },
+      limitMicroUsd: budgets.site,
+      limitSetAt: budgets.siteSetAt,
+    });
   }
   if (budgets.perPerson !== null && subject.personId !== null) {
     applied.push({
       scope: { kind: "person", personId: subject.personId },
       limitMicroUsd: budgets.perPerson,
+      limitSetAt: budgets.perPersonSetAt,
     });
   }
   const task = budgets.tasks.find(
@@ -108,6 +139,7 @@ export function budgetsFor(
     applied.push({
       scope: { kind: "task", owner: task.owner, name: task.name },
       limitMicroUsd: task.limitMicroUsd,
+      limitSetAt: task.limitSetAt,
     });
   }
   return applied;

@@ -31,13 +31,18 @@ export function budgetsInMonth(
 ): AppliedBudget[] {
   const applied: AppliedBudget[] = [];
   if (budgets.site !== null) {
-    applied.push({ scope: { kind: "site" }, limitMicroUsd: budgets.site });
+    applied.push({
+      scope: { kind: "site" },
+      limitMicroUsd: budgets.site,
+      limitSetAt: budgets.siteSetAt,
+    });
   }
   if (budgets.perPerson !== null) {
     for (const personId of personIds) {
       applied.push({
         scope: { kind: "person", personId },
         limitMicroUsd: budgets.perPerson,
+        limitSetAt: budgets.perPersonSetAt,
       });
     }
   }
@@ -45,6 +50,7 @@ export function budgetsInMonth(
     applied.push({
       scope: { kind: "task", owner: task.owner, name: task.name },
       limitMicroUsd: task.limitMicroUsd,
+      limitSetAt: task.limitSetAt,
     });
   }
   return applied;

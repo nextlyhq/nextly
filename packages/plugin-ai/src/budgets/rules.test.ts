@@ -17,6 +17,7 @@ import {
   marksReached,
   NO_BUDGETS,
   percentUsed,
+  STORED_BUDGETS,
   TEST_MY_KEY_TASK,
   type Budgets,
 } from "./rules";
@@ -28,10 +29,21 @@ const ALL: Budgets = {
   site: 50_000_000,
   perPerson: 5_000_000,
   tasks: [
-    { owner: "@acme/seo", name: "meta", limitMicroUsd: 2_000_000 },
-    { owner: "@acme/seo", name: "other", limitMicroUsd: 9_000_000 },
+    {
+      owner: "@acme/seo",
+      name: "meta",
+      limitMicroUsd: 2_000_000,
+      limitSetAt: "2026-12-17T10:02:00.000Z",
+    },
+    {
+      owner: "@acme/seo",
+      name: "other",
+      limitMicroUsd: 9_000_000,
+      limitSetAt: null,
+    },
   ],
-  savedAt: "2026-12-17T10:00:00.000Z",
+  siteSetAt: "2026-12-17T10:00:00.000Z",
+  perPersonSetAt: "2026-12-17T10:01:00.000Z",
 };
 
 describe("a new site's budgets", () => {
@@ -40,7 +52,8 @@ describe("a new site's budgets", () => {
       site: null,
       perPerson: null,
       tasks: [],
-      savedAt: null,
+      siteSetAt: null,
+      perPersonSetAt: null,
     });
     // Read from a site whose settings hold nothing, as a new one's do.
     expect(await readBudgets(startContext(undefined).db)).toEqual(NO_BUDGETS);
@@ -51,16 +64,60 @@ describe("a new site's budgets", () => {
 describe("the budgets that apply to a run", () => {
   it("are the site's, the person's own and the run's task's, in that order", () => {
     expect(budgetsFor(ALL, SUBJECT)).toEqual([
-      { scope: { kind: "site" }, limitMicroUsd: 50_000_000 },
+      {
+        scope: { kind: "site" },
+        limitMicroUsd: 50_000_000,
+        limitSetAt: "2026-12-17T10:00:00.000Z",
+      },
       {
         scope: { kind: "person", personId: "person-1" },
         limitMicroUsd: 5_000_000,
+        limitSetAt: "2026-12-17T10:01:00.000Z",
       },
       {
         scope: { kind: "task", owner: "@acme/seo", name: "meta" },
         limitMicroUsd: 2_000_000,
+        limitSetAt: "2026-12-17T10:02:00.000Z",
       },
     ]);
+  });
+
+  it("read budgets stored before each limit's time was kept as set at no known time", () => {
+    expect(
+      STORED_BUDGETS.parse({
+        site: 1_000,
+        perPerson: null,
+        tasks: [{ owner: "@acme/seo", name: "meta", limitMicroUsd: 5 }],
+      })
+    ).toEqual({
+      site: 1_000,
+      perPerson: null,
+      tasks: [
+        {
+          owner: "@acme/seo",
+          name: "meta",
+          limitMicroUsd: 5,
+          limitSetAt: null,
+        },
+      ],
+      siteSetAt: null,
+      perPersonSetAt: null,
+    });
+    // An earlier build's time of the whole save is read and left out.
+    expect(
+      STORED_BUDGETS.parse({
+        site: 1_000,
+        perPerson: null,
+        tasks: [],
+        savedAt: "2026-12-17T10:00:00.000Z",
+      })
+    ).toEqual({
+      site: 1_000,
+      perPerson: null,
+      tasks: [],
+      siteSetAt: null,
+      perPersonSetAt: null,
+    });
   });
 
   it("leave out the per-person budget for trusted server code, which acts for no one", () => {
@@ -82,10 +139,15 @@ describe("the budgets that apply to a run", () => {
 });
 
 describe("a run's estimate against a budget", () => {
-  const site = { scope: { kind: "site" as const }, limitMicroUsd: 1_000 };
+  const site = {
+    scope: { kind: "site" as const },
+    limitMicroUsd: 1_000,
+    limitSetAt: null,
+  };
   const task = {
     scope: { kind: "task" as const, owner: "@acme/seo", name: "meta" },
     limitMicroUsd: 500,
+    limitSetAt: null,
   };
 
   it("passes when this month's spend and the estimate reach the limit exactly", () => {

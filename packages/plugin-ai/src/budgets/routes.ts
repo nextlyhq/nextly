@@ -53,7 +53,8 @@ export function budgetRoutes(runtime: AIRuntime): PluginRoute[] {
         const after = await saveBudgets(
           ctx.db,
           body,
-          changeBy(ctx, req).actorUserId
+          changeBy(ctx, req).actorUserId,
+          before
         );
         const ledger = ledgerOf(runtime);
         if (ledger !== undefined) {

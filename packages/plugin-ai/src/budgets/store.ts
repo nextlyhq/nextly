@@ -58,13 +58,42 @@ const BUDGETS_BODY = z.strictObject({
 });
 
 /**
- * Saves the budgets sent in `body`, replacing the last, by `actorUserId`.
- * Refuses a body that isn't budgets, or names one task twice.
+ * A time for a limit set now, as ISO 8601: now, or a millisecond after
+ * `previous` where the clock hasn't passed it, so a limit set again always
+ * reads as set later than before.
+ */
+function setNow(previous: string | null): string {
+  const after = previous === null ? Number.NaN : Date.parse(previous) + 1;
+  const now = Date.now();
+  return new Date(
+    Number.isNaN(after) ? now : Math.max(now, after)
+  ).toISOString();
+}
+
+/**
+ * When a limit saved as `next` was set: none for no limit; the time it was
+ * set before (`previousAt`) where the save leaves it as it was (`previous`);
+ * now where the save adds or changes it.
+ */
+function setAtOf(
+  next: number | null,
+  previous: number | null | undefined,
+  previousAt: string | null
+): string | null {
+  if (next === null) return null;
+  return next === previous ? previousAt : setNow(previousAt);
+}
+
+/**
+ * Saves the budgets sent in `body` over `before`, replacing them, by
+ * `actorUserId`. Each limit keeps the time it was set unless this save adds
+ * or changes it. Refuses a body that isn't budgets, or names one task twice.
  */
 export async function saveBudgets(
   db: PluginContext["db"],
   body: unknown,
-  actorUserId: string | null
+  actorUserId: string | null,
+  before: Budgets
 ): Promise<Budgets> {
   const parsed = BUDGETS_BODY.safeParse(body);
   if (!parsed.success) {
@@ -74,11 +103,21 @@ export async function saveBudgets(
       logContext: { reason: "ai-budgets-invalid" },
     });
   }
-  const tasks = parsed.data.tasks.map(task => ({
-    owner: task.owner,
-    name: task.name,
-    limitMicroUsd: task.limitUsd,
-  }));
+  const tasks = parsed.data.tasks.map(task => {
+    const kept = before.tasks.find(
+      each => each.owner === task.owner && each.name === task.name
+    );
+    return {
+      owner: task.owner,
+      name: task.name,
+      limitMicroUsd: task.limitUsd,
+      limitSetAt: setAtOf(
+        task.limitUsd,
+        kept?.limitMicroUsd,
+        kept?.limitSetAt ?? null
+      ),
+    };
+  });
   const named = new Set(
     tasks.map(task => JSON.stringify([task.owner, task.name]))
   );
@@ -92,7 +131,12 @@ export async function saveBudgets(
     site: parsed.data.site,
     perPerson: parsed.data.perPerson,
     tasks,
-    savedAt: new Date().toISOString(),
+    siteSetAt: setAtOf(parsed.data.site, before.site, before.siteSetAt),
+    perPersonSetAt: setAtOf(
+      parsed.data.perPerson,
+      before.perPerson,
+      before.perPersonSetAt
+    ),
   };
   await writeSetting(db, BUDGETS_KEY, budgets, actorUserId);
   return budgets;
