@@ -4118,26 +4118,58 @@ export class FieldGroupMutationService extends BaseService {
         tx?.getDrizzle()
       );
       const fields = meta.fields;
-      const rows =
-        tx === undefined
-          ? await this.getExistingInstances(
-              meta.tableName,
-              parent.parentId,
-              parent.parentTable,
-              field.name
-            )
-          : await this.getExistingInstancesInTx(
-              tx,
-              meta.tableName,
-              parent.parentId,
-              parent.parentTable,
-              field.name
-            );
+      const rows = await this.heldInstancesRows(
+        meta.tableName,
+        parent,
+        field.name,
+        tx
+      );
       for (const row of rows) {
         held.push({ slug, fields, row, tableName: meta.tableName });
       }
     }
     return held;
+  }
+
+  /**
+   * The rows of one component table a clearing reads, for its removal to be
+   * judged from: read strictly, so a read that fails refuses the clear rather
+   * than passing it as a removal of nothing — what could not be read cannot
+   * be judged, and the clear would delete it. A table that was moved still
+   * holds its instances, so it is refused as well. The pairing reads'
+   * tolerance of a missing table is not shared here: taken for empty there,
+   * a write judges an update a create; taken for empty here, it deletes what
+   * it never saw.
+   */
+  private async heldInstancesRows(
+    tableName: string,
+    parent: { parentId: string; parentTable: string },
+    fieldName: string,
+    tx: TransactionContext | undefined
+  ): Promise<ComponentRow[]> {
+    const read =
+      tx === undefined
+        ? this.adapter
+        : writeScope.getStore()?.exact === true
+          ? lockingReads(tx, this.adapter.dialect)
+          : tx;
+    try {
+      return rememberStored(
+        await read.select<ComponentRow>(tableName, {
+          where: this.whereAnd(
+            instanceKey(parent.parentId, parent.parentTable, fieldName)
+          ),
+          orderBy: INSTANCE_ORDER,
+        })
+      );
+    } catch (error) {
+      await raiseIfMoved({
+        adapter: this.adapter,
+        error,
+        ...(tx === undefined ? {} : { executor: tx.getDrizzle() }),
+      });
+      throw error;
+    }
   }
 
   /**
