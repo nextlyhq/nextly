@@ -61,6 +61,8 @@ vi.mock("../../init/seed-permissions", async importOriginal => ({
   seedPermissionsAndRolePresets,
 }));
 vi.mock("../../di/register", () => ({
+  // Nothing is held for a development apply here, so nothing waits to run.
+  readyPluginsAfterBootApply: vi.fn(async () => {}),
   registerServices,
   shutdownServices: vi.fn(async () => {
     registered = false;
