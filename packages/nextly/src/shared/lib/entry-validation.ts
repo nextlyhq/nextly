@@ -1874,11 +1874,15 @@ export async function validateDroppedFields(
     }
   }
   if (stored !== undefined) {
+    // One context for the whole check: the redaction groups by it, so every
+    // issue of this read shares one group, and the stored document is copied
+    // once for them, not once per issue.
+    const context = {
+      stored,
+      ...(language === undefined ? {} : { language }),
+    };
     for (const issue of issues) {
-      rememberDroppedContext(issue, {
-        stored,
-        ...(language === undefined ? {} : { language }),
-      });
+      rememberDroppedContext(issue, context);
     }
   }
   return issues;
