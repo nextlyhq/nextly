@@ -44,7 +44,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { detectIsCi } from "@nextlyhq/telemetry/ci";
 import type { Command } from "commander";
 
-import { heldLines } from "../../cli/approval-wait";
+import { followsHeldRun, heldLines } from "../../cli/approval-wait";
 import { followHeldRun } from "../../cli/approval-wait/follow-on-site";
 import { withoutControls, type SiteFetch } from "../../cli/commands/login-site";
 import { withBootedPlugins } from "../../cli/commands/plugin-hook-boot";
@@ -98,6 +98,7 @@ import type {
   RunOutcome,
 } from "../../cli/render/json-document";
 import { documentTargetOf } from "../../cli/render/json-document";
+import { outputModeOf } from "../../cli/render/output-mode";
 import {
   runOperationCommand,
   type TextRun,
@@ -731,25 +732,28 @@ async function projectOutcome(
 }
 
 /**
- * Whether a run held for a person's approval is followed here until it is decided: in a terminal
- * a person can answer at (standard input and output both one), outside CI, and not asked for one
- * JSON document (`--json`) or to end at once (`--no-wait`). Anywhere else the run ends with 5 and
- * the request's link, for its caller to follow.
+ * Whether a run held on `site` is followed here (`followsHeldRun`), from this process's terminal,
+ * output mode, CI and agent, and the agent the site names the run's credential for.
  */
-function followsApproval(command: Command): boolean {
+async function followsHere(
+  command: Command,
+  site: ReachedSite
+): Promise<boolean> {
   const opts = command.opts<{ json?: boolean; wait?: boolean }>();
-  return (
-    process.stdout.isTTY === true &&
-    process.stdin.isTTY === true &&
-    opts.json !== true &&
-    opts.wait !== false &&
-    !detectIsCi(process.env)
-  );
+  return followsHeldRun({
+    stdinIsTerminal: process.stdin.isTTY === true,
+    stdoutIsTerminal: process.stdout.isTTY === true,
+    outputMode: outputModeOf(opts, process.env),
+    wait: opts.wait !== false,
+    ci: detectIsCi(process.env),
+    siteAgent: site.caller.agent,
+    localAgent: await agentIn(process.env),
+  });
 }
 
 /**
  * How a run on a saved site ends with its approval request: as the door answered, or, for a run
- * held for a person's approval in a terminal (`followsApproval`), as the request ended once it was
+ * held for a person's approval in their own terminal (`followsHere`), as the request ended once it was
  * followed here (`cli/approval-wait`).
  */
 async function heldEnding(
@@ -762,7 +766,7 @@ async function heldEnding(
   errors: unknown[];
   approval?: DocumentApproval;
 }> {
-  if (answer.approval === undefined || !followsApproval(command)) {
+  if (answer.approval === undefined || !(await followsHere(command, site))) {
     return {
       exitCode: answer.exitCode,
       errors: [],
@@ -783,8 +787,6 @@ async function heldEnding(
       write: line => {
         process.stderr.write(`${withoutControls(line)}\n`);
       },
-      person:
-        site.caller.agent === null && (await agentIn(process.env)) === null,
     }
   );
   return {

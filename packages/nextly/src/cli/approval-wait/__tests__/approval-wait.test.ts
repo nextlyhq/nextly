@@ -10,7 +10,14 @@ import type { SiteFetch } from "../../commands/login-site";
 import type { ReachedSite } from "../../door-client/site-run";
 import type { ApprovalState } from "../../render/json-document";
 import { followHeldRun } from "../follow-on-site";
-import { decidedExitCode, followApproval, heldLines, qrLines } from "../index";
+import {
+  decidedExitCode,
+  followApproval,
+  followsHeldRun,
+  heldLines,
+  qrLines,
+  type FollowFacts,
+} from "../index";
 
 const SITE = "https://shop.example.com";
 const LINK = `${SITE}/admin/approvals/req-1`;
@@ -181,12 +188,92 @@ describe("following a request", () => {
     expect(followed).toEqual({ kind: "stopped" });
     expect(read).toHaveBeenCalledTimes(1);
   });
+
+  it("ends a read in flight when the person stops waiting, rather than waiting for it", async () => {
+    const stop = new AbortController();
+    const { approvalOnSite } = await import(
+      "../../door-client/approval-on-site"
+    );
+    // A site that never answers until the call is ended.
+    const hanging: SiteFetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => reject(init.signal.reason));
+      });
+    const following = followApproval({
+      read: signal => approvalOnSite(site, "req-1", hanging, signal),
+      pause: noPause,
+      signal: stop.signal,
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const started = Date.now();
+    stop.abort();
+
+    expect(await following).toEqual({ kind: "stopped" });
+    // Ended at once, well inside the read's own time limit.
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("ends stopped when the person stops during a read that then says the request ran", async () => {
+    const stop = new AbortController();
+    const followed = await followApproval({
+      read: () => {
+        stop.abort();
+        return Promise.resolve({
+          id: "req-1",
+          state: "ran" as const,
+          link: LINK,
+          expiresAt: HELD.expiresAt,
+          summary: null,
+          errorCode: null,
+          result: null,
+        });
+      },
+      pause: noPause,
+      signal: stop.signal,
+    });
+
+    expect(followed).toEqual({ kind: "stopped" });
+  });
+});
+
+describe("whether a held run is followed here", () => {
+  const person: FollowFacts = {
+    stdinIsTerminal: true,
+    stdoutIsTerminal: true,
+    outputMode: "text",
+    wait: true,
+    ci: false,
+    siteAgent: null,
+    localAgent: null,
+  };
+
+  it("follows a person's own run in their terminal", () => {
+    expect(followsHeldRun(person)).toBe(true);
+  });
+
+  it.each([
+    ["an agent pass, even in a terminal", { siteAgent: "Build agent" }],
+    [
+      "a coding agent running the command line in a terminal",
+      { localAgent: "claude-code" },
+    ],
+    [
+      "JSON output, by --json or NEXTLY_OUTPUT",
+      { outputMode: "json" as const },
+    ],
+    ["--no-wait", { wait: false }],
+    ["CI", { ci: true }],
+    ["output that isn't a terminal", { stdoutIsTerminal: false }],
+    ["input that isn't a terminal", { stdinIsTerminal: false }],
+  ])("ends at once with 5 for %s", (_label, change) => {
+    expect(followsHeldRun({ ...person, ...change })).toBe(false);
+  });
 });
 
 describe("following a held run in a terminal", () => {
   function follow(
     answers: readonly unknown[],
-    options: { person?: boolean; link?: string; signal?: AbortSignal } = {}
+    options: { link?: string; signal?: AbortSignal } = {}
   ) {
     const lines: string[] = [];
     const open = vi.fn(() => Promise.resolve(true));
@@ -199,7 +286,6 @@ describe("following a held run in a terminal", () => {
       {
         fetch,
         write: line => lines.push(line),
-        person: options.person ?? true,
         open,
         qr,
         pause: noPause,
@@ -224,14 +310,6 @@ describe("following a held run in a terminal", () => {
     ]);
     expect(open).toHaveBeenCalledWith(new URL(LINK));
     expect(qr).toHaveBeenCalledWith(new URL(LINK));
-  });
-
-  it("never opens an agent's browser", async () => {
-    const { run, open, qr } = follow([view("refused")], { person: false });
-
-    expect(await run).toMatchObject({ exitCode: 2, state: "refused" });
-    expect(open).not.toHaveBeenCalled();
-    expect(qr).toHaveBeenCalledTimes(1);
   });
 
   it("neither opens nor draws a link the site sent to another origin", async () => {

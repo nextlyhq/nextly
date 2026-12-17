@@ -70,7 +70,7 @@ export interface SiteApproval {
 }
 
 /**
- * Reads the approval request `id` from `site`, as its caller.
+ * Reads the approval request `id` from `site`, as its caller, ended early by `signal`.
  *
  * @throws CliError naming why the site refused the read, or why it failed.
  * @experimental
@@ -78,13 +78,20 @@ export interface SiteApproval {
 export async function approvalOnSite(
   site: ReachedSite,
   id: string,
-  fetcher: SiteFetch
+  fetcher: SiteFetch,
+  signal?: AbortSignal
 ): Promise<SiteApproval> {
   const answer = await callSite(
     fetcher,
     site.saved.url,
     `/command/approvals/${encodeURIComponent(id)}`,
-    { method: "GET", bearer: site.token, headers: doorHeaders() }
+    {
+      method: "GET",
+      bearer: site.token,
+      headers: doorHeaders(),
+      // A person who stops waiting ends the read in flight too.
+      ...(signal === undefined ? {} : { signal }),
+    }
   );
   if (answer === null) {
     throw siteCallFailed(site.saved.url, null, { code: null, message: null });

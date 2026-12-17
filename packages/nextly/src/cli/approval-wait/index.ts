@@ -30,6 +30,42 @@ const DECIDED: ReadonlySet<ApprovalState> = new Set<ApprovalState>([
   "expired",
 ]);
 
+/** What decides whether a held run is followed here. */
+export interface FollowFacts {
+  readonly stdinIsTerminal: boolean;
+  readonly stdoutIsTerminal: boolean;
+  /** The output mode resolved as the renderer resolves it (`--json` or `NEXTLY_OUTPUT`). */
+  readonly outputMode: "text" | "json";
+  /** False under `--no-wait`. */
+  readonly wait: boolean;
+  readonly ci: boolean;
+  /** The agent the site names the run's credential for (an agent pass), or null. */
+  readonly siteAgent: string | null;
+  /** The coding agent detected running the command line, or null. */
+  readonly localAgent: string | null;
+}
+
+/**
+ * Whether a held run is followed here until it is decided: only a person's own run (no agent
+ * pass, no coding agent detected) in a terminal they can answer at (standard input and output
+ * both one), outside CI, with text output and without `--no-wait`. Anywhere else the run ends
+ * with 5 and the request's link, for its caller to follow: an agent is never kept waiting on a
+ * person, even in a terminal.
+ *
+ * @experimental
+ */
+export function followsHeldRun(facts: FollowFacts): boolean {
+  return (
+    facts.stdinIsTerminal &&
+    facts.stdoutIsTerminal &&
+    facts.outputMode === "text" &&
+    facts.wait &&
+    !facts.ci &&
+    facts.siteAgent === null &&
+    facts.localAgent === null
+  );
+}
+
 /** A request as the held run's answer names it. */
 export interface HeldApproval {
   readonly id: string;
@@ -118,7 +154,8 @@ export function decidedLines(approval: SiteApproval): string[] {
 
 /** What following a request needs: reading it, waiting between reads, and being told to stop. */
 export interface FollowDeps {
-  read(): Promise<SiteApproval>;
+  /** Reads the request, ended early once `signal` is aborted. */
+  read(signal: AbortSignal): Promise<SiteApproval>;
   /** Resolves after `ms`, or early once `signal` is aborted. */
   pause(ms: number, signal: AbortSignal): Promise<void>;
   /** Aborted when the person stops following (Ctrl-C): the request still waits. */
@@ -133,6 +170,35 @@ export type Followed =
   | { readonly kind: "stopped" }
   | { readonly kind: "lost"; readonly error: unknown };
 
+/** One turn's read: the request, or that following ends (stopped or lost), or that it goes on. */
+type Turn =
+  | { readonly kind: "read"; readonly approval: SiteApproval }
+  | { readonly kind: "again" }
+  | Exclude<Followed, { kind: "decided" }>;
+
+/**
+ * One turn of following: a pause, then a read. A read the person's stop ended, or one that came
+ * back after it, ends as stopped; a failed read goes on unless it was the last of
+ * {@link READS_THAT_MAY_FAIL} in a row.
+ */
+async function turn(deps: FollowDeps, failures: number): Promise<Turn> {
+  await deps.pause(APPROVAL_POLL_MS, deps.signal);
+  if (deps.signal.aborted) return { kind: "stopped" };
+  try {
+    const approval = await deps.read(deps.signal);
+    // Stopped while the read was in flight: stopped, whatever the read said.
+    return deps.signal.aborted
+      ? { kind: "stopped" }
+      : { kind: "read", approval };
+  } catch (error) {
+    // A read ended by the person stopping is their stop, not a lost request.
+    if (deps.signal.aborted) return { kind: "stopped" };
+    return failures + 1 >= READS_THAT_MAY_FAIL
+      ? { kind: "lost", error }
+      : { kind: "again" };
+  }
+}
+
 /**
  * Follows a request until it is decided, the person stops following, or it
  * can no longer be read. A read that fails is tried again on the next turn,
@@ -144,21 +210,19 @@ export async function followApproval(deps: FollowDeps): Promise<Followed> {
   let last: ApprovalState = "waiting";
   let failures = 0;
   for (;;) {
-    await deps.pause(APPROVAL_POLL_MS, deps.signal);
-    if (deps.signal.aborted) return { kind: "stopped" };
-    let approval: SiteApproval;
-    try {
-      approval = await deps.read();
-      failures = 0;
-    } catch (error) {
+    const read = await turn(deps, failures);
+    if (read.kind === "stopped" || read.kind === "lost") return read;
+    if (read.kind === "again") {
       failures += 1;
-      if (failures >= READS_THAT_MAY_FAIL) return { kind: "lost", error };
       continue;
     }
-    if (approval.state !== last) {
-      last = approval.state;
-      deps.moved?.(approval);
+    failures = 0;
+    if (read.approval.state !== last) {
+      last = read.approval.state;
+      deps.moved?.(read.approval);
     }
-    if (DECIDED.has(approval.state)) return { kind: "decided", approval };
+    if (DECIDED.has(read.approval.state)) {
+      return { kind: "decided", approval: read.approval };
+    }
   }
 }

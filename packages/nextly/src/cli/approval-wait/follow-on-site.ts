@@ -31,8 +31,6 @@ export interface FollowOnSiteDeps {
   readonly fetch: SiteFetch;
   /** Writes one line for the person, on standard error. */
   readonly write: (line: string) => void;
-  /** Whether the run is a person's own (not an agent's), whose browser may be opened. */
-  readonly person: boolean;
   readonly open?: (address: URL) => Promise<boolean>;
   readonly qr?: (address: URL) => Promise<string[]>;
   /** Aborted when the person stops waiting. Defaults to Ctrl-C. */
@@ -79,7 +77,8 @@ async function announceHeld(
   const address = addressToOpen(approval.link, { site: site.saved.url });
   if (address === null) return;
   for (const line of await (deps.qr ?? qrLines)(address)) deps.write(line);
-  if (deps.person && (await (deps.open ?? openInBrowser)(address))) {
+  // Followed only for a person's own run (`followsHeldRun`), so their browser is the one opened.
+  if (await (deps.open ?? openInBrowser)(address)) {
     deps.write("Opened the approval page in your browser.");
   }
 }
@@ -129,7 +128,7 @@ export async function followHeldRun(
     deps.signal ?? interrupt?.signal ?? new AbortController().signal;
   try {
     const followed = await followApproval({
-      read: () => approvalOnSite(site, approval.id, deps.fetch),
+      read: stop => approvalOnSite(site, approval.id, deps.fetch, stop),
       pause: deps.pause ?? pauseFor,
       signal,
       moved: now => {
