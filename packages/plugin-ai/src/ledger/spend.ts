@@ -1,8 +1,18 @@
+import { createHash } from "node:crypto";
+
 import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
-import { asc, desc, eq, increment, inArray } from "@nextlyhq/plugin-sdk/db";
+import {
+  asc,
+  desc,
+  eq,
+  increment,
+  inArray,
+  like,
+} from "@nextlyhq/plugin-sdk/db";
 import type { PluginTransaction } from "@nextlyhq/plugin-sdk/schema";
 
 import { shiftMonth } from "./month";
+import { oldestKeptMonth } from "./rollup";
 import { spendTable, usageMonthlyTable, usageTable } from "./tables";
 import {
   allOf,
@@ -25,15 +35,25 @@ import {
 
 type Db = PluginContext["db"];
 
-/** A counter's scope as stored: `site`, `person:<id>` or `task:<owner>/<name>`. */
+/** What a person's counter's scope starts with, before the person's id. */
+const PERSON = "person:";
+
+/**
+ * A counter's scope as stored: `site`, `person:<id>`, or `task:` and a
+ * SHA-256 of the task's owner and name as a JSON pair. Hashed, so a name
+ * holding a "/" (or anything else) can't spell another task's scope, and
+ * every task's scope has one length, which the column fits.
+ */
 export function scopeKey(scope: SpendScope): string {
   switch (scope.kind) {
     case "site":
       return "site";
     case "person":
-      return `person:${scope.personId}`;
+      return `${PERSON}${scope.personId}`;
     case "task":
-      return `task:${scope.owner}/${scope.name}`;
+      return `task:${createHash("sha256")
+        .update(JSON.stringify([scope.owner, scope.name]))
+        .digest("hex")}`;
   }
 }
 
@@ -109,15 +129,22 @@ export async function ensureCounters(
  * ({@link ensureCounters}), so each update changes one row; one that changes
  * none is refused, rolling the row back with it, rather than a run counted
  * nowhere.
+ *
+ * The counters are taken in the order of their scopes, the order the
+ * rebuild locks them in too, so two transactions never each hold a counter
+ * the other waits for. Answers each counter's cost after this run's add,
+ * read under the lock the add took: runs at once see one another's adds in
+ * turn, so exactly one of them sees a mark crossed.
  */
 export async function addToCounters(
   tx: PluginTransaction,
   month: string,
   keys: readonly string[],
   costMicroUsd: number
-): Promise<void> {
+): Promise<Map<string, number>> {
   const table = tx.table(spendTable);
-  for (const scope of keys) {
+  const after = new Map<string, number>();
+  for (const scope of [...keys].sort()) {
     const changed = await tx
       .update(spendTable, {
         runs: increment(1),
@@ -129,7 +156,27 @@ export async function addToCounters(
         logContext: { reason: "ai-spend-counter-missing", month },
       });
     }
+    const held = await tx
+      .select(spendTable)
+      .where(allOf(eq(table.month, month), eq(table.scope, scope)))
+      .lock("update")
+      .first();
+    after.set(scope, wholeNumber(held?.costMicroUsd));
   }
+  return after;
+}
+
+/**
+ * The people with a counter in `month`, by id, read from the person
+ * counters: who a per-person budget can have alerts for that month.
+ */
+export async function personIdsOf(db: Db, month: string): Promise<string[]> {
+  const table = db.table(spendTable);
+  const rows = await db
+    .select(spendTable)
+    .where(allOf(eq(table.month, month), like(table.scope, `${PERSON}%`)))
+    .all();
+  return rows.map(row => row.scope.slice(PERSON.length));
 }
 
 /**
@@ -192,28 +239,27 @@ function sumsInto(sums: Map<string, CounterValue>): MonthVisitor {
 }
 
 /**
- * Makes `month`'s counters again from its ledger rows and the monthly
- * totals older rows were rolled into. The counters to set are made first,
- * then, in one transaction, locked and set from a read of the ledger made
- * after the lock: a run that commits before the lock is in the read, and
- * one still writing waits for the lock and adds to the value set. A counter
- * no run of the month counts towards any more is set to zero.
+ * Sets every counter of `month` held, in one transaction, locked in the
+ * order of their scopes (the order a run's add takes them in), to what
+ * `sums` answers for it, read with the lock held; a counter no run of the
+ * month counts towards any more is set to zero.
  */
-async function rebuildMonthSpend(db: Db, month: string): Promise<void> {
-  const seen = new Map<string, CounterValue>();
-  await readMonth(db, month, { kind: "site" }, sumsInto(seen));
-  await ensureCounters(db, month, [...seen.keys()]);
+async function setCounters(
+  db: Db,
+  month: string,
+  sums: (tx: PluginTransaction) => Promise<Map<string, CounterValue>>
+): Promise<void> {
   await db.transaction(async tx => {
     const table = tx.table(spendTable);
     const counters = await tx
       .select(spendTable)
       .where(eq(table.month, month))
+      .orderBy(asc(table.scope))
       .lock("update")
       .all();
-    const sums = new Map<string, CounterValue>();
-    await readMonthIn(tx, month, { kind: "site" }, sumsInto(sums));
+    const values = await sums(tx);
     for (const counter of counters) {
-      const value = sums.get(counter.scope) ?? { runs: 0, costMicroUsd: 0 };
+      const value = values.get(counter.scope) ?? { runs: 0, costMicroUsd: 0 };
       await tx
         .update(spendTable, {
           runs: value.runs,
@@ -221,6 +267,38 @@ async function rebuildMonthSpend(db: Db, month: string): Promise<void> {
         })
         .where(eq(table.id, counter.id));
     }
+  });
+}
+
+/**
+ * Makes `month`'s counters again from its ledger rows and the monthly
+ * totals older rows were rolled into; `now` says which months are kept.
+ *
+ * A month still kept is one runs write to and the roll-up never touches: its
+ * counters are locked, then the ledger read after the lock, in the same
+ * transaction, so a run that committed before the lock is in the read and
+ * one still writing waits for the lock and adds to the value set. A month
+ * older than the months kept is one no run writes to, and the roll-up may be
+ * moving its rows into totals: it is read in one snapshot, rows and totals
+ * together, so a row is counted once whether it has moved or not, and then
+ * set.
+ */
+async function rebuildMonthSpend(
+  db: Db,
+  month: string,
+  now: Date
+): Promise<void> {
+  const snapshot = new Map<string, CounterValue>();
+  await readMonth(db, month, { kind: "site" }, sumsInto(snapshot));
+  await ensureCounters(db, month, [...snapshot.keys()]);
+  if (month < oldestKeptMonth(now)) {
+    await setCounters(db, month, () => Promise.resolve(snapshot));
+    return;
+  }
+  await setCounters(db, month, async tx => {
+    const sums = new Map<string, CounterValue>();
+    await readMonthIn(tx, month, { kind: "site" }, sumsInto(sums));
+    return sums;
   });
 }
 
@@ -251,14 +329,18 @@ async function monthsHeld(
  * after a site's data is imported or restored, which writes no run through
  * the ledger, or by hand.
  */
-export async function rebuildSpend(db: Db, month?: string): Promise<void> {
+export async function rebuildSpend(
+  db: Db,
+  month?: string,
+  now: Date = new Date()
+): Promise<void> {
   if (month !== undefined) {
-    await rebuildMonthSpend(db, month);
+    await rebuildMonthSpend(db, month, now);
     return;
   }
   const held = await monthsHeld(db);
   if (held === null) return;
   for (let each = held.first; each <= held.last; each = shiftMonth(each, 1)) {
-    await rebuildMonthSpend(db, each);
+    await rebuildMonthSpend(db, each, now);
   }
 }

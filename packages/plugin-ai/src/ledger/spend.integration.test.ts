@@ -37,7 +37,7 @@ import {
 } from "./__tests__/site";
 import { updateRunResult } from "./record";
 import { rollUpOldUsage } from "./rollup";
-import { monthSpends, rebuildSpend } from "./spend";
+import { monthSpends, rebuildSpend, scopeKey } from "./spend";
 import { spendTable, usageMonthlyTable, usageTable } from "./tables";
 import { wholeNumber } from "./totals";
 
@@ -103,7 +103,7 @@ describe.each(getConfiguredTestDialects())(
         const keys = [
           "site",
           ...(run.personId === null ? [] : [`person:${run.personId}`]),
-          `task:${run.taskOwner}/${run.taskName}`,
+          scopeKey({ kind: "task", owner: run.taskOwner, name: run.taskName }),
         ];
         for (const key of keys) {
           const value = (counted[key] ??= { runs: 0, cost: 0 });
@@ -203,8 +203,48 @@ describe.each(getConfiguredTestDialects())(
         expect(spends).toEqual([
           expected["site"]?.cost,
           expected[`person:${t.ownerId}`]?.cost,
-          expected[`task:${OWNER}/describe`]?.cost,
+          expected[scopeKey({ kind: "task", owner: OWNER, name: "describe" })]
+            ?.cost,
         ]);
+      },
+      SLOW
+    );
+
+    it(
+      "rebuilds the month while runs write to it, with no deadlock, and ends equal to the ledger",
+      async () => {
+        const month = thisMonth();
+        const db = t.ledger().db;
+        // The counters exist first, so every rebuild has some to lock.
+        expect((await t.run("describe")).code).toBeNull();
+        for (let round = 0; round < 4; round += 1) {
+          const settled = await Promise.allSettled([
+            ...Array.from({ length: 6 }, () => t.run("describe")),
+            ...Array.from({ length: 6 }, (_, index) =>
+              t.seed({
+                personId: index % 2 === 0 ? t.ownerId : "person-b",
+                costMicroUsd: 100 + index,
+              })
+            ),
+            rebuildSpend(db, month),
+            rebuildSpend(db, month),
+          ]);
+          const failed = settled.flatMap(each =>
+            each.status === "rejected" ? [String(each.reason)] : []
+          );
+          expect(failed).toEqual([]);
+          for (const each of settled) {
+            if (
+              each.status === "fulfilled" &&
+              typeof each.value === "object" &&
+              each.value !== null &&
+              "code" in each.value
+            ) {
+              expect(each.value.code).toBeNull();
+            }
+          }
+        }
+        expect(await counters(month)).toEqual(await fromLedger(month));
       },
       SLOW
     );

@@ -29,12 +29,11 @@ import { aiPlugin } from "../../plugin";
 import { pipelineSiteOf } from "../../pipeline/register";
 import { pipelineRunner } from "../../pipeline/runner";
 import type { AIRuntime } from "../../runtime";
-import {
-  startStubModelServer,
-  type StubModelServer,
-} from "../../test-support/stub-model-server";
+
 import { writeLedgerRow, type LedgerRow } from "../record";
 import { ledgerOf, type LedgerSite } from "../started";
+
+import { startLedgerModels, type LedgerModels } from "./model-server";
 import { spendTable, usageMonthlyTable, usageTable } from "../tables";
 import type { LedgerRowRead } from "../totals";
 
@@ -62,6 +61,13 @@ export const PRICE: {
       model: "small",
       inUsdPerMillion: 1_000,
       outUsdPerMillion: 2_000,
+    },
+    // An embedding is priced by what it sends: 6 tokens cost 6,000.
+    {
+      provider: "stub",
+      model: "vectors",
+      inUsdPerMillion: 1_000,
+      outUsdPerMillion: 0,
     },
   ],
 };
@@ -101,10 +107,39 @@ function taskPlugin(
   });
 }
 
+/**
+ * What a run or an embedding answered: its output and usage, or its error's
+ * code, message, status and the seconds its caller is asked to wait.
+ */
+export interface Answered {
+  readonly output: unknown;
+  readonly usage: { readonly estimatedCostMicroUsd: number | null } | null;
+  readonly code: string | null;
+  readonly message: string | null;
+  readonly status: number | null;
+  readonly retryAfterSeconds: number | null;
+}
+
+/** An error as {@link Answered} gives it. */
+function refusal(error: unknown): Answered {
+  if (!NextlyError.is(error)) {
+    return { ...answered(null, null), code: String(error) };
+  }
+  const data: Record<string, unknown> = { ...(error.publicData ?? {}) };
+  const wait = data["retryAfterSeconds"];
+  return {
+    ...answered(null, null),
+    code: String(error.code),
+    message: error.publicMessage,
+    status: error.statusCode,
+    retryAfterSeconds: typeof wait === "number" ? wait : null,
+  };
+}
+
 /** What a suite reaches on its started site. */
 export interface LedgerTestSite {
   readonly site: TestNextly;
-  readonly models: StubModelServer;
+  readonly models: LedgerModels;
   /** The ledger as the package's steps reach it. */
   readonly ledger: () => LedgerSite;
   /** The site's first account, its super admin, and its full-access key. */
@@ -123,7 +158,9 @@ export interface LedgerTestSite {
       startedBy?: "admin" | "cli" | "bulk" | "api";
       jobId?: string;
     }
-  ): Promise<{ output: unknown; code: string | null; message: string | null }>;
+  ): Promise<Answered>;
+  /** Texts embedded through core as the owner: what core answered, or its error. */
+  embed(texts: readonly string[]): Promise<Answered>;
   /** A package route through core's handler, as `bearer`. */
   route(
     method: "GET" | "PUT",
@@ -142,12 +179,27 @@ export interface LedgerTestSite {
   destroy(): Promise<void>;
 }
 
+/** What a run or an embedding that went through answered. */
+function answered(
+  output: unknown,
+  usage: { readonly estimatedCostMicroUsd: number | null } | null
+): Answered {
+  return {
+    output,
+    usage,
+    code: null,
+    message: null,
+    status: null,
+    retryAfterSeconds: null,
+  };
+}
+
 /** Boots the site on `dialect`, with the stub model priced through the AI settings' route. */
 export async function startLedgerSite(
   dialect: TestDialect
 ): Promise<LedgerTestSite> {
   vi.stubEnv("AI_STUB_KEY", "sk-stub-ledger");
-  const models = await startStubModelServer({ alt: ANSWER });
+  const models = await startLedgerModels({ alt: ANSWER });
   let runtime: AIRuntime | undefined;
   const ai = aiPlugin(
     {
@@ -159,7 +211,10 @@ export async function startLedgerSite(
           apiKeyEnv: "AI_STUB_KEY",
         },
       ],
-      roles: { fast: { provider: "stub", model: "small" } },
+      roles: {
+        fast: { provider: "stub", model: "small" },
+        embedding: { provider: "stub", model: "vectors" },
+      },
     },
     started => {
       runtime = started;
@@ -281,35 +336,34 @@ export async function startLedgerSite(
           input: { hint: `for the ${PHRASE} gallery` },
           target: { collection: "posts", id: postId },
         })
-        .then(
-          result => ({ output: result.output, code: null, message: null }),
-          (error: unknown) => ({
-            output: null,
-            code: NextlyError.is(error) ? String(error.code) : String(error),
-            message: NextlyError.is(error) ? error.publicMessage : null,
-          })
-        ),
+        .then(result => answered(result.output, result.usage), refusal),
+    embed: texts =>
+      site.nextly.ai
+        .embed({ user: { id: ownerId }, texts: [...texts] })
+        .then(result => answered(result.vectors, result.usage), refusal),
     route,
     rows: () => ledger().db.select(usageTable).all(),
     seed: async row =>
-      writeLedgerRow(ledger().db, {
-        at: new Date(),
-        month: new Date().toISOString().slice(0, 7),
-        taskOwner: OWNER,
-        taskName: "describe",
-        taskVersion: 1,
-        provider: "stub",
-        model: "small",
-        role: "fast",
-        tokensIn: 5,
-        tokensOut: 3,
-        personId: ownerId,
-        agentId: null,
-        startedBy: "api",
-        jobId: null,
-        result: "kept",
-        ...row,
-      }),
+      (
+        await writeLedgerRow(ledger().db, {
+          at: new Date(),
+          month: new Date().toISOString().slice(0, 7),
+          taskOwner: OWNER,
+          taskName: "describe",
+          taskVersion: 1,
+          provider: "stub",
+          model: "small",
+          role: "fast",
+          tokensIn: 5,
+          tokensOut: 3,
+          personId: ownerId,
+          agentId: null,
+          startedBy: "api",
+          jobId: null,
+          result: "kept",
+          ...row,
+        })
+      ).id,
     clear: async () => {
       const db = ledger().db;
       await db.delete(usageTable).where(isNotNull(db.table(usageTable).id));
