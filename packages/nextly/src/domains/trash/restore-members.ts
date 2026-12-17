@@ -514,7 +514,8 @@ export async function putBackMembers(
         adapter,
         links,
         step.id,
-        context.targetTables.get(links.targetSlug)
+        context.targetTables.get(links.targetSlug),
+        context.fold
       );
     }
   }

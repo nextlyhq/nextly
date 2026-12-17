@@ -610,6 +610,30 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
+    it.runIf(dialect === "mysql")(
+      "puts back an entry's own link held in another spelling of its target's id",
+      async () => {
+        const t = await boot(dialect);
+        const { author } = await authorWithBook(t);
+        const stayed = await make(t, BOOKS, { title: "Other" });
+        await t.nextly.update({
+          collection: AUTHORS,
+          id: author,
+          data: { shelf: [stayed.toUpperCase()], _overwrite: true },
+        });
+        await t.nextly.delete({ collection: AUTHORS, id: author });
+
+        const restored = (await t.nextly.trash.restore({ id: author })).item;
+        expect(restored).not.toHaveProperty("notPutBack");
+        const shelf = (await read(t, AUTHORS, author))?.shelf;
+        expect(
+          (Array.isArray(shelf) ? shelf : []).map(each =>
+            String(idOf(each)).toLowerCase()
+          )
+        ).toEqual([stayed.toLowerCase()]);
+      }
+    );
+
     it("is refused, deleting nothing, where entries it would take each require another of them", async () => {
       const t = await boot(dialect);
       const { owner, pet } = await ownerWithFavouritePet(t);

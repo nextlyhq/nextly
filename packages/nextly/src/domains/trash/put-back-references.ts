@@ -102,7 +102,8 @@ export async function putBackLinks(
   db: ReferencesDb,
   links: KeptLinks,
   entryId: string,
-  targetTable: string | undefined
+  targetTable: string | undefined,
+  fold: IdFold
 ): Promise<number> {
   if (
     targetTable === undefined ||
@@ -110,9 +111,17 @@ export async function putBackLinks(
   ) {
     return links.targetIds.length;
   }
-  const present = await idsPresent(tx, targetTable, links.targetIds);
+  // The database answers each target in its own spelling; on MySQL a link
+  // kept in another spelling of the same id still names it.
+  const present = new Set(
+    [...(await idsPresent(tx, targetTable, links.targetIds))].map(fold)
+  );
+  let missing = 0;
   for (const targetId of links.targetIds) {
-    if (!present.has(targetId)) continue;
+    if (!present.has(fold(targetId))) {
+      missing += 1;
+      continue;
+    }
     await insertLink(tx, db, {
       table: links.table,
       sourceColumn: links.sourceColumn,
@@ -121,7 +130,7 @@ export async function putBackLinks(
       targetId,
     });
   }
-  return links.targetIds.length - present.size;
+  return missing;
 }
 
 /**
