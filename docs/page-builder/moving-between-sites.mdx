@@ -24,7 +24,8 @@ The file holds:
 
 - the item itself, in the form visitors get, or as its draft if it was never published;
 - the components it places, and the ones those place;
-- the shared styles its blocks wear and the variables their styles and custom CSS use;
+- the shared styles its blocks wear and the variables their styles, custom CSS
+  and words use;
 - the breakpoints its styles and per-device hide settings name;
 - the images and other uploads it shows, with their bytes;
 - the list of block types it uses.
@@ -68,6 +69,9 @@ renames takes a new name. The import points every such name at the variable as t
 writes it, so `var(--acme-color-brand)` from a site using `--acme-` reads
 `var(--site-color-brand)` here. A `var()` naming something that isn't one of the file's
 variables is left as written.
+
+Words that take one of your site's colors bring that color with them, and keep following
+it here, under its new name where the import renames it.
 
 When the site changes between the preview and the import (a breakpoint's width, say),
 the import is not applied: the preview is shown again for you to confirm.

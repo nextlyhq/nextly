@@ -16,7 +16,11 @@
  * drawn change. A change made before the read answered builds on that copy.
  * It is read here as stored, not through the hook's own lenient reader.
  */
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  isCancelledError,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
@@ -44,21 +48,31 @@ vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
 import {
   applyPreferencesChange,
   DEFAULT_PREFERENCES,
+  MY_PREFERENCES_KEY,
   MY_PREFERENCES_PATH,
   type MyPreferences,
+  onAnswerDrawn,
   preferencesAnsweredOnDevice,
+  preferencesFromStartup,
   useChangeMyPreferences,
   useDrawnPreferences,
   useKeepLastListOf,
   useMyPreferences,
 } from "../useMyPreferences";
 import { lastListOfHref } from "../my-preferences-sending";
+import { authSessionKey } from "../useAuthSession";
+import {
+  beginStartupRequest,
+  resetStartupRequestForTests,
+  startupResponseHeaders,
+} from "@admin/lib/api/startup-request";
 
 /** What the server answers the read with. */
 const SERVER: MyPreferences = {
   contentFolds: ["singles"],
   contentLastList: null,
   editorPanel: "open",
+  mediaView: "grid",
 };
 
 /** The person each test is signed in as, unless it says otherwise. */
@@ -158,6 +172,7 @@ describe("applyPreferencesChange", () => {
       contentFolds: ["collections", "singles", "group:shop"],
       contentLastList: null,
       editorPanel: "open",
+      mediaView: "grid",
     };
 
     const next = applyPreferencesChange(current, {
@@ -194,7 +209,28 @@ describe("applyPreferencesChange", () => {
       contentFolds: ["singles"],
       contentLastList: "single:home",
       editorPanel: "folded",
+      mediaView: "grid",
     });
+  });
+
+  it("sets Media's view and leaves the other preferences as they are", () => {
+    const current: MyPreferences = {
+      contentFolds: ["singles"],
+      contentLastList: "single:home",
+      editorPanel: "folded",
+      mediaView: "grid",
+    };
+    expect(applyPreferencesChange(current, { mediaView: "list" })).toEqual({
+      ...current,
+      mediaView: "list",
+    });
+    // A change naming other preferences leaves the view alone.
+    expect(
+      applyPreferencesChange(
+        { ...current, mediaView: "list" },
+        { editorPanel: "open" }
+      ).mediaView
+    ).toBe("list");
   });
 
   it("keeps a fold named like an inherited property when the change does not name it", () => {
@@ -206,6 +242,31 @@ describe("applyPreferencesChange", () => {
     // Fails against a lookup with `in`, which finds `constructor` on every
     // object's prototype and so drops a fold the change never named.
     expect(next.contentFolds).toEqual(["constructor", "group:a", "group:b"]);
+  });
+});
+
+describe("the answer kept on the device", () => {
+  it("reads Media's view the server answered", () => {
+    keepOnDevice({ ...SERVER, mediaView: "list" });
+    expect(preferencesAnsweredOnDevice()?.mediaView).toBe("list");
+  });
+
+  it.each([
+    // Kept before Media's view was one of the preferences.
+    [
+      "no view",
+      { contentFolds: [], contentLastList: null, editorPanel: "folded" },
+    ],
+    [
+      "a value that is no view",
+      { ...SERVER, editorPanel: "folded", mediaView: "tiles" },
+    ],
+  ])("reads %s as the grid, keeping the rest", (_label, kept) => {
+    window.localStorage.setItem(answeredKey(), JSON.stringify(kept));
+    expect(preferencesAnsweredOnDevice()).toMatchObject({
+      editorPanel: "folded",
+      mediaView: "grid",
+    });
   });
 });
 
@@ -348,6 +409,7 @@ describe("a change", () => {
       contentFolds: ["group:kept-elsewhere"],
       contentLastList: "collection:posts",
       editorPanel: "open",
+      mediaView: "grid",
     };
     api.get.mockReturnValueOnce(firstRead.promise).mockResolvedValueOnce(fresh);
     api.patch
@@ -396,7 +458,6 @@ describe("a change", () => {
     // Sent before the sign-out, so it is its answer that arrives after.
     await settle();
     expect(api.patch).toHaveBeenCalledTimes(1);
-    const drawnAtSignOut = result.current.drawn();
     forgetPerson();
 
     await act(async () => {
@@ -408,8 +469,9 @@ describe("a change", () => {
     await settle();
     // Fails against keeping every answer of the latest change: the person who
     // left would be drawn and kept on the device for whoever signs in next.
+    // The sign-out took what was drawn for them; the answer draws nothing.
     expect(keptOnDevice()).toBeNull();
-    expect(result.current.drawn()).toEqual(drawnAtSignOut);
+    expect(result.current.drawn()).toBeUndefined();
   });
 
   it("stays drawn when the server refuses it, throws nowhere, and is not sent again", async () => {
@@ -526,6 +588,7 @@ describe("a change", () => {
       contentFolds: ["singles", "collections"],
       contentLastList: null,
       editorPanel: "folded",
+      mediaView: "grid",
     };
     await act(async () => {
       second.resolve({ item: secondAnswer });
@@ -542,6 +605,7 @@ describe("another person confirmed with no sign-out between", () => {
     contentFolds: ["group:shop"],
     contentLastList: "collection:posts",
     editorPanel: "folded",
+    mediaView: "list",
   };
 
   it("draws the next person's first change on the defaults, not the last person's copy", async () => {
@@ -590,6 +654,9 @@ describe("another person confirmed with no sign-out between", () => {
     await settle();
     expect(api.patch).toHaveBeenCalledTimes(1);
 
+    // The next person's own read, which a screen still drawing sends at once.
+    const theirs: MyPreferences = { ...SERVER, contentFolds: ["users"] };
+    api.get.mockResolvedValue(theirs);
     confirmLabels(labelsFor("user-b"));
     await act(async () => {
       first.resolve({ item: { ...SERVER, editorPanel: "folded" } });
@@ -599,9 +666,10 @@ describe("another person confirmed with no sign-out between", () => {
     // Fails against a confirm that leaves the session as it was: the waiting
     // change would go with the next person's cookies, and change theirs.
     expect(api.patch).toHaveBeenCalledTimes(1);
-    // The answer asked for the last person is kept for neither.
+    // The answer asked for the last person is kept for neither: the next
+    // person keeps only their own read's.
     expect(keptOnDevice("user-a")).toEqual(SERVER);
-    expect(keptOnDevice("user-b")).toBeNull();
+    expect(keptOnDevice("user-b")).toEqual(theirs);
   });
 
   it("keeps no list the last person clicked while what sends it was loading", async () => {
@@ -657,6 +725,39 @@ describe("a change made while the first read is on its way", () => {
     return view;
   }
 
+  it("settles the preferences in error when neither its answer nor a read since came, until a later answer", async () => {
+    api.get
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockRejectedValueOnce(new Error("500"));
+    api.patch
+      .mockRejectedValueOnce(new Error("500"))
+      .mockResolvedValueOnce({ item: { ...SERVER, editorPanel: "open" } });
+    const { result } = await renderBeforeRead();
+
+    act(() => {
+      result.current.change({ editorPanel: "folded" });
+    });
+    // The change refused, the read after it refused: never read. Not the
+    // let-go read's own cancellation, which says nothing of a failure.
+    await waitFor(() => {
+      expect(result.current.preferences.isError).toBe(true);
+      expect(isCancelledError(result.current.preferences.error)).toBe(false);
+    });
+    // What was drawn is still drawn: only the answer's absence is said.
+    expect(result.current.drawn()).toEqual({
+      ...DEFAULT_PREFERENCES,
+      editorPanel: "folded",
+    });
+    expect(result.current.preferences.fetchStatus).toBe("idle");
+
+    // A later change, whose answer comes, settles it again.
+    act(() => {
+      result.current.change({ editorPanel: "open" });
+    });
+    await waitFor(() => expect(result.current.preferences.isError).toBe(false));
+    expect(result.current.drawn()).toEqual({ ...SERVER, editorPanel: "open" });
+  });
+
   it("is not drawn away when that read answers after it", async () => {
     const device: MyPreferences = {
       ...DEFAULT_PREFERENCES,
@@ -703,6 +804,7 @@ describe("a change made while the first read is on its way", () => {
       contentFolds: ["singles"],
       contentLastList: "collection:posts",
       editorPanel: "folded",
+      mediaView: "grid",
     };
     keepOnDevice({ ...DEFAULT_PREFERENCES, contentFolds: ["group:shop"] });
     api.get.mockReturnValueOnce(read.promise).mockResolvedValueOnce(fresh);
@@ -749,6 +851,7 @@ describe("a change made while the first read is on its way", () => {
       contentFolds: ["group:shop"],
       contentLastList: "collection:posts",
       editorPanel: "folded",
+      mediaView: "list",
     };
     keepOnDevice(device);
     api.get.mockReturnValueOnce(new Promise(() => {}));
@@ -769,5 +872,184 @@ describe("a change made while the first read is on its way", () => {
     ]);
     // The drawn change is not kept; the device keeps the server's answer.
     expect(keptOnDevice()).toEqual(device);
+  });
+});
+
+describe("the preferences the startup request answered", () => {
+  const startupFetch = vi.fn();
+
+  /**
+   * A startup request whose session names `email`, carrying `preferences`, or
+   * no preferences part for `null`.
+   */
+  async function startupAnswered(
+    email: string,
+    preferences: unknown = { ...SERVER, mediaView: "list" }
+  ) {
+    startupFetch.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          parts: [
+            {
+              path: "/auth/session",
+              status: 200,
+              body: { data: { user: { id: "u1", email } } },
+            },
+            ...(preferences === null
+              ? []
+              : [
+                  { path: MY_PREFERENCES_PATH, status: 200, body: preferences },
+                ]),
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    beginStartupRequest("http://localhost/admin/api", [
+      "/auth/session",
+      MY_PREFERENCES_PATH,
+    ]);
+    await startupResponseHeaders();
+  }
+
+  /** A page whose confirmed session is `email`'s, or signed out. */
+  function pageConfirmedAs(email: string | null) {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(authSessionKey, {
+      isSetup: true,
+      isAuthenticated: email !== null,
+      hasRole: email !== null,
+      email,
+    });
+    return queryClient;
+  }
+
+  beforeEach(() => {
+    resetStartupRequestForTests();
+    startupFetch.mockReset();
+    vi.stubGlobal("fetch", startupFetch);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetStartupRequestForTests();
+  });
+
+  it("are read for the person the page confirmed, without a request of their own", async () => {
+    await startupAnswered("a@example.com");
+
+    expect(preferencesFromStartup(pageConfirmedAs("a@example.com"))).toEqual({
+      ...SERVER,
+      mediaView: "list",
+    });
+    // The startup request alone; the read sent nothing.
+    expect(startupFetch).toHaveBeenCalledTimes(1);
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it("are never read for another person the page confirmed since", async () => {
+    await startupAnswered("a@example.com");
+
+    expect(
+      preferencesFromStartup(pageConfirmedAs("b@example.com"))
+    ).toBeUndefined();
+  });
+
+  it("are not read once the page is signed out", async () => {
+    await startupAnswered("a@example.com");
+
+    expect(preferencesFromStartup(pageConfirmedAs(null))).toBeUndefined();
+  });
+
+  it("are none where the startup request did not carry them", async () => {
+    await startupAnswered("a@example.com", null);
+
+    expect(
+      preferencesFromStartup(pageConfirmedAs("a@example.com"))
+    ).toBeUndefined();
+  });
+});
+
+describe("the person's session ending or passing to someone else", () => {
+  it("takes the preferences read with it, and reads nothing while signed out", async () => {
+    const { result } = await renderPreferences();
+    expect(result.current.drawn()).toEqual(SERVER);
+
+    act(() => {
+      forgetPerson();
+    });
+
+    expect(result.current.drawn()).toBeUndefined();
+    await settle();
+    expect(api.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves nothing of a read still on its way as the session ends", async () => {
+    const read = deferred<MyPreferences>();
+    api.get.mockReturnValueOnce(read.promise);
+    const { result } = renderHook(
+      () => ({ preferences: useMyPreferences(), drawn: useDrawnPreferences() }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      forgetPerson();
+    });
+    await act(async () => {
+      read.resolve(SERVER);
+      await read.promise;
+    });
+    await settle();
+
+    expect(result.current.drawn()).toBeUndefined();
+    expect(keptOnDevice()).toBeNull();
+  });
+
+  it("reads the next person's at once where a screen still draws them", async () => {
+    const { result } = await renderPreferences();
+    const theirs: MyPreferences = { ...SERVER, contentFolds: ["users"] };
+    api.get.mockResolvedValue(theirs);
+
+    act(() => {
+      confirmLabels(labelsFor("user-b"));
+    });
+
+    expect(result.current.drawn()).not.toEqual(SERVER);
+    await waitFor(() => expect(result.current.drawn()).toEqual(theirs));
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("an answer of the server's read", () => {
+  it("is stored before whoever waits for the server's word is told", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const read = deferred<MyPreferences>();
+    api.get.mockReturnValueOnce(read.promise);
+    renderHook(() => useMyPreferences(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    // Drawn ahead of the answer, as a change made before it would be.
+    client.setQueryData(MY_PREFERENCES_KEY, {
+      ...DEFAULT_PREFERENCES,
+      mediaView: "list",
+    });
+    const seen: unknown[] = [];
+    const stop = onAnswerDrawn(() => {
+      seen.push(client.getQueryData(MY_PREFERENCES_KEY));
+    });
+
+    await act(async () => {
+      read.resolve(SERVER);
+      await read.promise;
+    });
+    stop();
+
+    expect(seen).toEqual([SERVER]);
   });
 });

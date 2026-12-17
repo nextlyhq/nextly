@@ -59,6 +59,12 @@ export const SITE_PART_WORDS = {
 /** The choice of no header (or footer) at all. */
 export const SITE_PART_NONE = "None";
 
+/** The General tab's switch for colours on words that are not the site's. */
+export const WORD_COLOURS_WORDS = {
+  label: "Custom colors for words",
+  help: "Let selected words take any color, not only your site's colors. A custom color doesn't change when your site's colors do.",
+} as const;
+
 /** General's one way to save, and to put the saved values back. */
 export const GENERAL_SAVE = "Save";
 export const GENERAL_DISCARD = "Discard changes";

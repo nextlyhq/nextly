@@ -803,6 +803,8 @@ export function PageRenderer({
   // property names from the same styles the page is compiled with.
   const siteInput = siteStyles === false ? undefined : siteStyles;
   const shared = sharedStyleInputs(styleContext, siteInput);
+  const tokenPrefix = shared.tokenPrefix ?? undefined;
+  const blockPolicy = tokenPrefix ? { ...hostPolicy, tokenPrefix } : hostPolicy;
   const { bindingRun, stages } = rendererReading(
     {
       document,
@@ -1214,7 +1216,7 @@ export function PageRenderer({
         blocks={resolver}
         classes={classes}
         fallback={blockFallback}
-        {...(hostPolicy === undefined ? {} : { hostPolicy })}
+        {...(blockPolicy === undefined ? {} : { hostPolicy: blockPolicy })}
         {...(nodeAttribute === undefined ? {} : { nodeAttribute })}
         {...(keepAsyncOutputs === true ? { keepAsyncOutputs } : {})}
         {...(boundaryBindings === undefined
