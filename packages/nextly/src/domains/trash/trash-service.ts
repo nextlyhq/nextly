@@ -31,10 +31,8 @@ import { NextlyError } from "../../errors";
 import { getEventBus } from "../../events/event-bus";
 import {
   buildEntryRevalidationIntent,
-  buildSingleRevalidationIntent,
   readRevalidateConfig,
 } from "../../revalidation/intent-builders";
-import type { RevalidationIntent } from "../../revalidation/types";
 import { permissionSlug } from "../../schemas/_zod/rbac";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import {
@@ -62,6 +60,7 @@ import { sensitiveFieldPaths } from "../webhooks/sensitive-fields";
 
 import { keptValueAnswerable } from "./field-read-rule";
 import { TRASH_LABEL_FIELDS } from "./move-to-trash";
+import { referrerIntents } from "./referrers";
 import {
   restorePreflight,
   restoreTrashedEntry,
@@ -479,105 +478,6 @@ async function addressOfRestored(
   };
 }
 
-/** An entity a restore may have written a reference back into. */
-interface TouchedSource {
-  kind: "collection" | "single";
-  slug: string;
-  ids: string[];
-}
-
-/**
- * The entry a field-group row of `table` belongs to: its parent row, walked
- * up through any enclosing group to the collection's or Single's own table.
- */
-async function entriesHoldingGroupRows(
-  table: string,
-  ids: readonly string[],
-  owners: ReadonlyMap<string, { kind: "collection" | "single"; slug: string }>
-): Promise<TouchedSource[]> {
-  const found: TouchedSource[] = [];
-  // Up to the entity's own row, however deep the groups go; a row seen
-  // twice ends the walk, so a malformed chain cannot loop.
-  const seen = new Set<string>();
-  let level = [{ table, ids: [...ids] }];
-  while (level.length > 0) {
-    const next: { table: string; ids: string[] }[] = [];
-    for (const parent of await parentsOf(level)) {
-      const key = `${parent.table}\u0000${parent.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const owner = owners.get(parent.table);
-      if (owner !== undefined) found.push({ ...owner, ids: [parent.id] });
-      else if (parent.table !== "") {
-        next.push({ table: parent.table, ids: [parent.id] });
-      }
-    }
-    level = next;
-  }
-  return found;
-}
-
-/** The parent row of each field-group row named, by its table and id. */
-async function parentsOf(
-  rows: readonly { table: string; ids: string[] }[]
-): Promise<{ table: string; id: string }[]> {
-  const parents: { table: string; id: string }[] = [];
-  for (const { table, ids } of rows) {
-    if (ids.length === 0) continue;
-    const found = await adapter().select<{
-      _parent_table?: unknown;
-      _parent_id?: unknown;
-    }>(table, {
-      columns: ["_parent_table", "_parent_id"],
-      where: { and: [{ column: "id", op: "IN", value: ids }] },
-    });
-    for (const row of found) {
-      parents.push({
-        table: typeof row._parent_table === "string" ? row._parent_table : "",
-        id: typeof row._parent_id === "string" ? row._parent_id : "",
-      });
-    }
-  }
-  return parents;
-}
-
-/**
- * The other entries whose relation to the restored entry a restore may have
- * written back, from what its trash record kept: each collection entry and
- * Single that held it, and for a field group's row, the entry that holds the
- * row. A reference kept before its source was recorded is passed over.
- */
-async function touchedSources(
-  incoming: readonly KeptIncoming[],
-  sources: SourceLookup
-): Promise<TouchedSource[]> {
-  const touched: TouchedSource[] = [];
-  let owners:
-    | Map<string, { kind: "collection" | "single"; slug: string }>
-    | undefined;
-  for (const kept of incoming) {
-    const source = kept.source;
-    if (source === undefined) continue;
-    const ids =
-      kept.kind === "links"
-        ? [...kept.sourceIds]
-        : [...kept.ids, ...(kept.languageRows ?? []).map(row => row.parent)];
-    if (source.kind !== "fieldGroup") {
-      // Under the slug it has now: a rename since the delete moved its
-      // cached reads to the new name, which the restore found it by.
-      touched.push({
-        kind: source.kind,
-        slug: await sources.slugOf(source),
-        ids,
-      });
-      continue;
-    }
-    owners ??= await entityTables();
-    touched.push(...(await entriesHoldingGroupRows(kept.table, ids, owners)));
-  }
-  return touched;
-}
-
 /** Every collection's and Single's own table, with what it belongs to. */
 async function entityTables(): Promise<
   Map<string, { kind: "collection" | "single"; slug: string }>
@@ -615,10 +515,22 @@ async function invalidateTouchedSources(
   sources: SourceLookup
 ): Promise<void> {
   try {
-    const intents: RevalidationIntent[] = [];
-    for (const source of await touchedSources(incoming, sources)) {
-      intents.push(...(await intentsOf(source)));
-    }
+    const intents = await referrerIntents(adapter(), incoming, {
+      owners: entityTables,
+      slugOf: source => sources.slugOf(source),
+      revalidateOf: async entity =>
+        entity.kind === "single"
+          ? (
+              await getService("singleRegistryService").getSingleBySlug(
+                entity.slug
+              )
+            )?.revalidate
+          : (
+              await getService("collectionRegistryService").getCollectionBySlug(
+                entity.slug
+              )
+            )?.revalidate,
+    });
     if (intents.length === 0) return;
     await getService("collectionsHandler")
       .getEntryService()
@@ -626,32 +538,6 @@ async function invalidateTouchedSources(
   } catch {
     // Best-effort, as the restored entry's own invalidation is.
   }
-}
-
-/**
- * The invalidations of one entity a restore wrote a reference back into, as
- * its own write would make them: a Single as a whole, a collection's entries
- * each by id. None where it opted out of revalidation.
- */
-async function intentsOf(source: TouchedSource): Promise<RevalidationIntent[]> {
-  if (source.kind === "single") {
-    const record = await getService("singleRegistryService").getSingleBySlug(
-      source.slug
-    );
-    const intent = buildSingleRevalidationIntent(
-      source.slug,
-      readRevalidateConfig(record ?? {})
-    );
-    return intent === undefined ? [] : [intent];
-  }
-  const record = await getService(
-    "collectionRegistryService"
-  ).getCollectionBySlug(source.slug);
-  const config = readRevalidateConfig(record ?? {});
-  return [...new Set(source.ids)].flatMap(id => {
-    const intent = buildEntryRevalidationIntent(source.slug, config, { id });
-    return intent === undefined ? [] : [intent];
-  });
 }
 
 /**

@@ -18,6 +18,7 @@ import { lockingReads } from "../../database/locking-reads";
 import { getService } from "../../di/service-access";
 import type { RevalidationIntent } from "../../revalidation/types";
 import { TRASH_TABLE, type KeptRow } from "../../schemas/trash";
+import { mergeIntents } from "../data/held-effects/held-writes";
 import type { FieldGroupRegistryService } from "../field-groups/services/field-group-registry-service";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
 import { sanitizedChange } from "../webhooks/envelope";
@@ -31,6 +32,7 @@ import { captureEntry, type CapturedField } from "./capture-entry";
 import { fieldHasReadRule } from "./field-read-rule";
 import { keptColumn } from "./kept-values";
 import { requiredTargets } from "./put-back-order";
+import { referrerIntents, registryLookup } from "./referrers";
 import { idHeld, relationColumnsOf } from "./restore-relations";
 import { trashActorColumns } from "./trash-actor";
 
@@ -202,6 +204,18 @@ export async function moveEntryToTrash(
       dialect: db.getCapabilities().dialect,
     }
   );
+  // Every other entry whose reference to the entry, or to one deleted with
+  // it, the delete clears or removes: its cached reads drop with the
+  // delete's, once it commits. Read through the delete's own transaction.
+  const referrers = await referrerIntents(
+    tx,
+    [
+      ...(captured.incoming ?? []),
+      ...deletedWith.flatMap(member => member.stored.incoming ?? []),
+    ],
+    await registryLookup(tx)
+  );
+  const dropped = mergeIntents([revalidation, ...referrers]);
   const trashedAt = input.now ?? new Date();
   const trashId = randomUUID();
   // Hidden and password values left out, as every delivery leaves them out:
@@ -238,9 +252,7 @@ export async function moveEntryToTrash(
   return {
     trashed: true,
     trashId,
-    ...(revalidation === undefined
-      ? {}
-      : { deletedWithRevalidation: revalidation }),
+    ...(dropped === undefined ? {} : { deletedWithRevalidation: dropped }),
   };
 }
 

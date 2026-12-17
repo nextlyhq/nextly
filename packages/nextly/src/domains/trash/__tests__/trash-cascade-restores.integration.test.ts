@@ -728,6 +728,36 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
+    it.each([
+      { way: "a delete", many: false },
+      { way: "a bulk delete", many: true },
+    ])(
+      "drops the cached reads of a surviving entry whose relation $way empties",
+      async ({ many }) => {
+        const t = await boot(dialect);
+        const { author, book } = await authorWithBook(t);
+        const note = await make(t, NOTES, { body: "About", aboutBook: book });
+        const revalidator = container.get<CacheRevalidator>("cacheRevalidator");
+        const flush = vi.spyOn(revalidator, "flush");
+
+        try {
+          if (many) {
+            await t.nextly.bulkDelete({ collection: AUTHORS, ids: [author] });
+          } else {
+            await t.nextly.delete({ collection: AUTHORS, id: author });
+          }
+          const tags = flush.mock.calls.flatMap(call =>
+            (call[0] as { tags: string[] }[]).flatMap(intent => intent.tags)
+          );
+          // The note stays, its relation to the book the cascade took emptied.
+          expect(idOf((await read(t, NOTES, note))?.aboutBook)).toBeNull();
+          expect(tags).toContain(`nextly:${NOTES}:id:${note}`);
+        } finally {
+          flush.mockRestore();
+        }
+      }
+    );
+
     it("drops each language's cached reads of an entry a restore puts back", async () => {
       const { t, host, guide } = await hostWithGuide(dialect);
       await t.nextly.delete({ collection: HOSTS, id: host });
