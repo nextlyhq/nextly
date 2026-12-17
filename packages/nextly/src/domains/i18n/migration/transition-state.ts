@@ -702,6 +702,12 @@ export async function forgetI18nTransition(
 export interface I18nSeedPending {
   sourceLocale: string;
   columns: readonly string[];
+  /**
+   * Set once the seed has run. A record without it is a copy still owed; with it, the copy is
+   * in place and the record is only waiting to be cleared — so a later deliberate `null` save
+   * must not be read as unfinished and re-copied from main.
+   */
+  seeded?: true;
 }
 
 /** The key for one entity's pending columns, beside the transition marker's key. */
@@ -771,7 +777,29 @@ export async function readI18nSeedPending(
     columns: entry.value.columns.filter(
       (c): c is string => typeof c === "string"
     ),
+    ...(entry.value.seeded === true ? { seeded: true as const } : {}),
   };
+}
+
+/**
+ * Mark the entity's pending columns as seeded: the copy has run, and only the clearing of the
+ * record is left. A crash between the two leaves a record that says the companion's default
+ * language's values are in place — which the next boot takes as done rather than re-copying.
+ */
+export async function markI18nSeedPendingSeeded(
+  store: TransitionStateStore,
+  kind: I18nTransitionKind,
+  slug: string
+): Promise<void> {
+  const key = seedPendingKey(kind, slug);
+  const entry = await store.getEntry<I18nSeedPending>(key);
+  if (!entry.present || !entry.value || !isRecord(entry.value)) return;
+  const stored = entry.value as I18nSeedPending;
+  await store.set(key, {
+    sourceLocale: stored.sourceLocale,
+    columns: Array.isArray(stored.columns) ? stored.columns : [],
+    seeded: true,
+  });
 }
 
 /** Take `columns` off the pending record, deleting it when nothing is pending any more. */

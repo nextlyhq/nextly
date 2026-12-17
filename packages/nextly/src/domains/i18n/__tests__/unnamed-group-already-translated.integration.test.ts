@@ -41,6 +41,7 @@ import {
 import { buildOverlaySeedStatements } from "../migration/generate-up";
 import { resolveTransitionStore } from "../migration/transition-recorder";
 import {
+  markI18nSeedPendingSeeded,
   readI18nSeedPending,
   recordI18nSeedPending,
 } from "../migration/transition-state";
@@ -505,6 +506,41 @@ describeEachDialect(
       // A start still drops nothing.
       expect(await onMain(layout)).toBe("Kept");
       // The seed the record owed was given, and the record says so.
+      expect(
+        await readI18nSeedPending(transitionStore, "collection", "posts")
+      ).toBeUndefined();
+    });
+
+    // The copy ran and only the clearing of its record was cut short. The record then says the
+    // companion's values are in place — so a later deliberate `null` save is a write to keep,
+    // not an unfilled copy to re-run: re-issuing the seed over it would copy main's stale value
+    // back over what the author cleared.
+    it("a collection: a later deliberate null survives a record that only waits to be cleared", async () => {
+      const layout = await seedCollection();
+      // The copy ran; the record it left behind says so.
+      await developmentStart(layout);
+      const transitionStore = await resolveTransitionStore(
+        adapter() as unknown as Parameters<typeof resolveTransitionStore>[0]
+      );
+      await recordI18nSeedPending(
+        transitionStore,
+        "collection",
+        "posts",
+        ["subtitle"],
+        "en"
+      );
+      await markI18nSeedPendingSeeded(transitionStore, "collection", "posts");
+      // The author clears the field, after the copy.
+      await query(
+        `UPDATE ${q("dc_posts_locales")} SET ${q("subtitle")} = NULL WHERE ${q("_parent")} = '${layout.row}' AND ${q("_locale")} = 'en'`
+      );
+
+      await developmentStart(layout);
+
+      // The null was written, not owed: it survives, and the record is gone.
+      expect(await translated(`${layout.main}_locales`, layout.row)).toEqual({
+        en: null,
+      });
       expect(
         await readI18nSeedPending(transitionStore, "collection", "posts")
       ).toBeUndefined();

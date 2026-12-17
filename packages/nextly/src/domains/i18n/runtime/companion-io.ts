@@ -60,10 +60,12 @@ import {
 import {
   claimGuardCondition,
   clearI18nSeedPending,
+  markI18nSeedPendingSeeded,
   readI18nSeedPending,
   recordI18nSeedPending,
 } from "../migration/transition-state";
 import type {
+  I18nSeedPending,
   I18nTransitionKind,
   TransitionStateStore,
 } from "../migration/transition-state";
@@ -1125,19 +1127,73 @@ export async function reconcileCompanionColumns(
     // A copy a crash interrupted is finished here, ahead of the in-step check below: a column
     // whose ADD landed and whose seed never ran is present, so the check would otherwise leave
     // it unseeded for good. The seed is re-issued with `keepWritten`, the same guard the
-    // original seed had — a value written or deliberately cleared since the add is kept, and
-    // only what the interrupted copy still owed is filled. The locale comes from the record,
-    // never from today's configuration.
-    const pending =
-      args.transitionStore && args.kind
-        ? await readI18nSeedPending(args.transitionStore, args.kind, args.slug)
-        : undefined;
+    // original seed had — a value written since the add is kept, and only what the interrupted
+    // copy still owed is filled. The locale comes from the record, never from today's
+    // configuration.
+    //
+    // A record marked `seeded` is the copy that RAN and whose clearing a crash cut short. Its
+    // values are already in place, so it is only cleared: re-issuing the seed over it would read
+    // a later deliberate `null` save as an unfilled copy and copy main's stale value back over
+    // it. A record without the mark is the copy still owed, and is seeded.
+    // The record's read and the main columns' read are the recovery's own inputs, and a failure
+    // of either is reported rather than left to the catch below: that catch takes the columns'
+    // presence as success, so a run whose recovery could not even see what was owed would end
+    // reporting success over a seed it never ran.
+    let pending: I18nSeedPending | undefined;
+    let liveMain: readonly ColumnSpec[] = [];
+    try {
+      pending =
+        args.transitionStore && args.kind
+          ? await readI18nSeedPending(
+              args.transitionStore,
+              args.kind,
+              args.slug
+            )
+          : undefined;
+      liveMain = await liveColumnsOf(adapter, args.tableName);
+    } catch (error) {
+      fail(error);
+      return !failed;
+    }
     if (
       (pending?.columns ?? []).length > 0 &&
       args.defaultLocale !== undefined
     ) {
-      const liveMain = await liveColumnsOf(adapter, args.tableName);
+      if (pending?.seeded === true) {
+        if (args.transitionStore && args.kind) {
+          await clearI18nSeedPending(
+            args.transitionStore,
+            args.kind,
+            args.slug,
+            pending.columns
+          );
+        }
+        return !failed;
+      }
       const onMainNow = new Set(liveMain.map(c => c.name));
+      // A pending column the main table no longer holds was moved by the apply's own join step,
+      // which copies the value as it drops the column: nothing is owed for it, and a record that
+      // names only such columns is cleared rather than left to linger.
+      const moved = (pending?.columns ?? []).filter(
+        column =>
+          present.has(column) &&
+          !onMainNow.has(column) &&
+          desired.some(f => toColumn(f.name) === column)
+      );
+      if (
+        moved.length > 0 &&
+        args.transitionStore &&
+        args.kind &&
+        moved.length === (pending?.columns ?? []).length
+      ) {
+        await clearI18nSeedPending(
+          args.transitionStore,
+          args.kind,
+          args.slug,
+          moved
+        );
+        return !failed;
+      }
       const interrupted = (pending?.columns ?? []).filter(
         column =>
           present.has(column) &&
@@ -1165,6 +1221,14 @@ export async function reconcileCompanionColumns(
             await adapter.executeQuery(stmt);
           }
           if (args.transitionStore && args.kind) {
+            // The copy has run; the record now says so, and the next boot only clears it. A
+            // crash before this write leaves the record unmarked, and the next boot re-issues
+            // the seed — which keeps what was written in between.
+            await markI18nSeedPendingSeeded(
+              args.transitionStore,
+              args.kind,
+              args.slug
+            );
             await clearI18nSeedPending(
               args.transitionStore,
               args.kind,
@@ -1261,6 +1325,13 @@ export async function reconcileCompanionColumns(
             await adapter.executeQuery(stmt);
           }
           if (args.transitionStore && args.kind) {
+            // The copy has run; the record says so before it is cleared, so a crash in between
+            // leaves a record the next boot clears without re-copying.
+            await markI18nSeedPendingSeeded(
+              args.transitionStore,
+              args.kind,
+              args.slug
+            );
             await clearI18nSeedPending(
               args.transitionStore,
               args.kind,
