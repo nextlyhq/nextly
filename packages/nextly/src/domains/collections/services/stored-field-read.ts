@@ -76,6 +76,7 @@ import {
   cachedCompanionReadiness,
   resolveCompanionSchemaReadiness,
 } from "../../i18n/runtime/companion-readiness";
+import { withComponentShapes } from "../../i18n/runtime/component-shapes";
 import {
   assembleSharedStructure,
   splitStoredValue,
@@ -550,7 +551,13 @@ async function readStoredRows(
   const records = options.records ?? registryRecords(connection);
   const fields = [...new Set(target.fields)];
   const entity = await storedEntity(connection, records, target, scope);
-  const placed = placedFields(entity, target, scope, fields);
+  const placed =
+    options.wholeInLanguage === true
+      ? await shapedPlacements(
+          placedFields(entity, target, scope, fields),
+          connection.executor
+        )
+      : placedFields(entity, target, scope, fields);
   const locale = target.locale ?? connection.defaultLocale ?? null;
   const state =
     options.askState === true
@@ -636,6 +643,45 @@ interface PlacedField {
    * overlay column, which holds the language's text inside it.
    */
   readonly perLanguage: CompanionField | undefined;
+}
+
+/**
+ * `placed` with each container placing a component carrying the shape the
+ * component's fields give it, read on `executor`, the caller's transaction
+ * handle where it holds one (`withComponentShapes`); the others as they are.
+ * The companion ref's own shape is what the container translates of itself,
+ * so assembling a whole read by it would leave a translated value inside the
+ * component out, and a drop judged from that read would never be refused for
+ * it. Only the whole read asks here; every other reader keeps the base
+ * shape, as it always was.
+ */
+async function shapedPlacements(
+  placed: readonly PlacedField[],
+  executor: unknown
+): Promise<PlacedField[]> {
+  const kept = placed.filter(
+    (at): at is PlacedField & { perLanguage: CompanionField } =>
+      at.perLanguage !== undefined
+  );
+  if (kept.length === 0) return [...placed];
+  const upgraded = await withComponentShapes(
+    kept.map(at => at.perLanguage.field),
+    executor
+  );
+  const shaped = new Map(
+    kept.map((at, at2) => [at.field, upgraded[at2] ?? at.perLanguage.field])
+  );
+  return placed.map(at => {
+    const field = shaped.get(at.field);
+    if (
+      field === undefined ||
+      at.perLanguage === undefined ||
+      field === at.perLanguage.field
+    ) {
+      return at;
+    }
+    return { ...at, perLanguage: { ...at.perLanguage, field } };
+  });
 }
 
 /**

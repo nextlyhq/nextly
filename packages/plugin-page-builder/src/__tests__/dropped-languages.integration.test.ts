@@ -97,6 +97,13 @@ describe.each(getConfiguredTestDialects())(
             fields: [
               { name: "title", type: "text" },
               sharedRows("shared"),
+              {
+                // A shared repeater whose rows hold a component: its text is
+                // keyed by the row's id, and its shape is the component's.
+                name: "rows",
+                type: "repeater",
+                fields: [fieldGroup({ name: "tile", component: "tile" })],
+              },
               fieldGroup({
                 name: "tiles",
                 component: "tile",
@@ -214,6 +221,36 @@ describe.each(getConfiguredTestDialects())(
       expect(kept!.id).toBe(row.id);
       expect(JSON.stringify((await read(t, id, "de")).shared)).toContain(
         "German plan"
+      );
+    });
+
+    it("judges a translated judging field a shared row holds in a component", async () => {
+      const t = await boot();
+      const builder = await builderOf(t);
+      const id = await made(t, {
+        rows: [{ tile: { caption: "tile", body: page("en") } }],
+      });
+      const [row] = (await read(t, id)).rows as Values[];
+      // German's text sits inside the component the shared row holds, keyed
+      // by the row's id.
+      await t.nextly.update({
+        collection: SLUG,
+        id,
+        locale: "de",
+        data: {
+          rows: [
+            {
+              id: row!.id,
+              tile: { caption: "Kachel", body: locked("German tile lock") },
+            },
+          ],
+          _overwrite: true,
+        },
+        overrideAccess: true,
+      } as never);
+      // Every switch, so only the drop of the German lock could refuse it.
+      expect(await save(t, builder, id, { rows: [] }, "en")).toContain(
+        "is locked in Layers"
       );
     });
 
