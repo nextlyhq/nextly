@@ -30,8 +30,11 @@ import { BLOCKS_TYPE } from "../fields/blocks-type";
 import { LAYERS_LOCK_CHANGED } from "../fields/layers-lock-wording";
 import { ROLE_RIGHTS, roleRightSlug } from "../fields/role-rights";
 import { pageBuilder } from "../plugin";
+import { checkbox } from "nextly/config";
 
 import { grant, person, sessionOf } from "./transfer-harness";
+
+type Values = Record<string, unknown>;
 
 const SLUG = "row-drop-stories";
 const ORIGIN = "http://localhost";
@@ -278,6 +281,130 @@ describe.each(getConfiguredTestDialects())(
         await save(t, everything, id, { sections: [before.sections[1]] })
       ).toContain(LAYERS_LOCK_CHANGED);
       expect(await stored(t, id)).toEqual(before);
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a drop's refusal judged by the sibling as stored (%s)",
+  (dialect: TestDialect) => {
+    let current: TestNextly | undefined;
+
+    afterEach(async () => {
+      await current?.destroy();
+      current = undefined;
+    });
+
+    async function boot(): Promise<TestNextly> {
+      current = await createTestNextly({
+        dialect,
+        plugins: [pageBuilder()],
+        seedPublic: true,
+        collections: [
+          {
+            slug: SLUG,
+            fields: [
+              { name: "title", type: "text" },
+              checkbox({ name: "public" }),
+              {
+                name: "sections",
+                type: "group",
+                fields: [{ name: "body", type: BLOCKS_TYPE } as never],
+                // Readable only while the entry's own checkbox says so: a
+                // rule on a top-level sibling.
+                access: {
+                  read: ({ data }: { data?: Record<string, unknown> }) =>
+                    data?.public === true,
+                },
+              } as never,
+            ],
+          } as never,
+        ],
+      });
+      await current.nextly.users.create({
+        email: "owner@example.com",
+        password: "Password123!",
+        data: { name: "Owner", isActive: true },
+      });
+      return current;
+    }
+
+    const save = (t: TestNextly, who: string, id: string, data: Values) =>
+      t.nextly
+        .update({
+          collection: SLUG,
+          id,
+          data: { ...data, _overwrite: true },
+          user: { id: who },
+          overrideAccess: false,
+        } as never)
+        .then(
+          () => "saved",
+          (error: unknown) => JSON.stringify(error)
+        );
+
+    async function made(t: TestNextly, extra: Values): Promise<string> {
+      const created = (await t.nextly.create({
+        collection: SLUG,
+        data: { title: "A story", ...extra },
+        overrideAccess: true,
+      })) as unknown as { item: { id: string } };
+      return String(created.item.id);
+    }
+
+    async function holding(
+      t: TestNextly,
+      ...rights: (keyof typeof ROLE_RIGHTS)[]
+    ): Promise<string> {
+      const id = await person(t, "writer");
+      await grant(t, id, [
+        `read-${SLUG}`,
+        `update-${SLUG}`,
+        ...rights.map(roleRightSlug),
+      ]);
+      return id;
+    }
+
+    /** A page holding one block locked in Layers, named `name`. */
+    const sealedPage = (name: string) => ({
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        {
+          id: "s",
+          type: "core/text",
+          version: 1,
+          props: { text: "s" },
+          name,
+          locked: true,
+        },
+      ],
+    });
+
+    it("keeps a hidden group's content and names nothing of it when its clear is softened", async () => {
+      const t = await boot();
+      const every = await holding(
+        t,
+        ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[])
+      );
+      const id = await made(t, {
+        public: false,
+        sections: { body: sealedPage("Private plan") },
+      });
+      // The writer may flip the checkbox and send the group empty, but the
+      // body they were never shown is kept: the save is judged with the
+      // group's content restored, nothing of it is dropped, and nothing of
+      // it is named — whatever the checkbox they sent would have allowed.
+      const said = await save(t, every, id, { public: true, sections: {} });
+      expect(said).toBe("saved");
+      const after = await t.nextly.findByID({
+        collection: SLUG,
+        id,
+        overrideAccess: true,
+        depth: 0,
+      } as never);
+      expect(JSON.stringify(after.sections)).toContain("Private plan");
+      expect(said).not.toContain("Private plan");
     });
   }
 );
