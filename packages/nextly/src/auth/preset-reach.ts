@@ -82,7 +82,7 @@ export interface PresetDeclarations {
 }
 
 /** The key a declared permission is matched by, as the seeder matches rows. */
-export function permissionKey(action: string, resource: string): string {
+function permissionKey(action: string, resource: string): string {
   return `${action.toLowerCase()}:${resource.toLowerCase()}`;
 }
 
