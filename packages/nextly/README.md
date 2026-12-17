@@ -33,7 +33,7 @@ npm install --save-exact @nextlyhq/adapter-mysql@alpha mysql2           # MySQL
 npm install --save-exact @nextlyhq/adapter-sqlite@alpha better-sqlite3  # SQLite
 ```
 
-SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
+SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.
 
 The [installation guide](https://nextlyhq.com/docs/getting-started/installation) covers the rest: the admin routes, environment variables and the first migration.
 

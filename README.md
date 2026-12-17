@@ -60,7 +60,7 @@ pnpm, yarn and bun work too, and Nextly can be added to an existing Next.js app:
 - **Languages.** Translate collections, singles and components, with a fallback language when a translation is missing.
 - **Roles and permissions.** Role-based permissions for each collection and action, plus field-level read and write rules in code.
 - **Media.** A media library, stored on local disk by default, or on S3 and S3-compatible services (such as Cloudflare R2) or Vercel Blob.
-- **Your database.** PostgreSQL 15 or later, MySQL 8 or later, or SQLite 3.38 or later. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
+- **Your database.** PostgreSQL 15 or later, MySQL 8 or later, or SQLite 3.38 or later. SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.
 - **Connect the rest of your stack.** Signed webhooks with retries and a delivery log, background jobs run by calling one endpoint from your scheduler, and sign-in for your team with email and password, sessions and API keys.
 
 ### Official plugins
