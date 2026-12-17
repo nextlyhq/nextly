@@ -3605,7 +3605,10 @@ async function companionRenameDecisions(
           return column == null ? [] : [[column.name, { field: f, column }]];
         })
     );
-    const now = [...described.keys()];
+    // A column the main table held is a field JOINING translation, whose column the join adds:
+    // its name is no rename's target, or a removed companion column is renamed onto it and the
+    // two statements create one column twice.
+    const now = [...described.keys()].filter(column => !onMain.has(column));
     // The overlay columns, apart: one is paired only with another, never with a text's column.
     const recordedOverlays = previousTable.overlayColumns ?? [];
     const overlaysNow = containers;

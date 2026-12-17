@@ -113,6 +113,34 @@ describe.each(["sqlite", "postgresql", "mysql"] as const)(
       expect(up).not.toMatch(/RENAME COLUMN/);
     });
 
+    // A removed companion column and a JOINING field that takes its name: the join adds the
+    // column, so a rename onto the same name would create it twice. A joining field's column is
+    // one the main table held, which is what keeps it out of the rename targets.
+    it("does not rename a removed companion column onto a joining field's name", async () => {
+      const beforeJoin = translated([
+        { name: "headline", type: "text", localized: true },
+        { name: "subtitle", type: "text", localized: false },
+        VIEWS,
+      ]);
+      const afterJoin = translated([
+        VIEWS,
+        {
+          type: "group",
+          fields: [{ name: "subtitle", type: "text", localized: true }],
+        },
+      ] as MinimalConfigEntity["fields"]);
+
+      const { up } = await secondRun(dialect, beforeJoin, afterJoin, true);
+
+      expect(up).not.toMatch(
+        new RegExp(
+          `RENAME COLUMN ${escape(q("headline"))} TO ${escape(q("subtitle"))}`
+        )
+      );
+      // The join itself still adds the column.
+      expect(up).toMatch(new RegExp(`ADD COLUMN ${escape(q("subtitle"))}`));
+    });
+
     // A repeater keeping its text inside: the structure on the main table, each language's text
     // in its overlay column on the translations table. Renamed, both columns follow, or every
     // language's text stays under the old name, where no read finds it.
