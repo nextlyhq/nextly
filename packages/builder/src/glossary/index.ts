@@ -51,6 +51,7 @@ export {
   SIZE_WORDS,
   VARIABLE_WORDS,
   VERB_WORDS,
+  WORD_COLOUR_WORDS,
   changeForThis,
   connectedTo,
   connectionNoLongerFits,
