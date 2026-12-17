@@ -7,18 +7,18 @@ description: "An AI task's estimated cost would have taken a monthly AI budget (
 
 An AI task's estimated cost would have taken a monthly AI budget (the site's, the person's own or the task's) past its limit, so it was refused before anything was read or sent to a model.
 
-The owner of a site can give `@nextlyhq/plugin-ai` monthly budgets in US dollars of estimated cost: one for the whole site, one that applies to each person on their own, and one per task. Before a run reads or sends anything, its cost is estimated from the model's price and the task's size, and added to what the budget's runs have cost this month. A run that would go past a limit is refused, and costs nothing. The message names the budget, how much of it is used, and the day it starts again: the 1st of next month, UTC. Every amount is an estimate, not the provider's bill.
+The owner of a site can give `@nextlyhq/plugin-ai` monthly budgets in US dollars of estimated cost: one for the whole site, one that applies to each person on their own, and one per task. Before a run reads or sends anything, its cost is estimated from the model's price and a default size of 2,000 tokens in and 1,000 out (tasks don't carry a size of their own yet), and added to what the budget's runs have cost this month. A run that would go past a limit is refused, and costs nothing. The message names the budget, how much of it is used, and the day it starts again: the 1st of next month, UTC. Every amount is an estimate, not the provider's bill.
 
 ## Fix
 
-- Wait for the budget to start again on the 1st of next month (UTC).
+- Wait for the budget to start again on the 1st of next month (UTC). Over the API, the refusal's `Retry-After` header gives the seconds until then.
 - Or raise the budget, or remove it, through the AI settings' `PUT /budgets` route. See [AI usage, budgets and prices](/docs/ai/usage).
 
 ## Example
 
 ```text
 ✗ The AI task "@acme/seo/meta-description" wasn't run: it would take the site's monthly AI budget past its limit. $49.99 of $50.00 is used this month (estimated), and the budget starts again on 1 January 2027 (UTC). Nothing was read or sent to a model.
-  Why:  Before a run reads or sends anything, its cost is estimated from the model's price and the task's size, and added to what the budget's runs have cost this month. A run that would go past the limit is refused; the budget starts again on the 1st of next month (UTC). Every amount is an estimate.
+  Why:  Before a run reads or sends anything, its cost is estimated from the model's price and a default size of 2,000 tokens in and 1,000 out (tasks don't carry a size of their own yet), and added to what the budget's runs have cost this month. A run that would go past the limit is refused; the budget starts again on the 1st of next month (UTC). Every amount is an estimate.
   Next: Wait for the budget to start again, or raise it in Settings › AI.
   Docs: https://nextlyhq.com/docs/cli/errors/ai-budget-used-up  (AI_BUDGET_USED_UP)
 ```
