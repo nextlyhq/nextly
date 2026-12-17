@@ -84,6 +84,21 @@ describe.each(getConfiguredTestDialects())(
         localization: { locales: ["en", "de"], defaultLocale: "en" },
         fieldGroups: [
           defineFieldGroup({
+            slug: "deckl",
+            fields: [
+              {
+                // A shared repeater holding a translated field: the
+                // structure on the component's own row, each language's text
+                // keyed by row id on its companion.
+                name: "slides",
+                type: "repeater",
+                fields: [
+                  { name: "body", type: BLOCKS_TYPE, localized: true } as never,
+                ],
+              },
+            ],
+          }),
+          defineFieldGroup({
             slug: "tile",
             fields: [
               { name: "caption", type: "text", localized: true },
@@ -109,6 +124,7 @@ describe.each(getConfiguredTestDialects())(
                 component: "tile",
                 repeatable: true,
               }),
+              fieldGroup({ name: "deck", component: "deckl" }),
             ],
           } as never,
         ],
@@ -251,6 +267,37 @@ describe.each(getConfiguredTestDialects())(
       // Every switch, so only the drop of the German lock could refuse it.
       expect(await save(t, builder, id, { rows: [] }, "en")).toContain(
         "is locked in Layers"
+      );
+    });
+
+    it("keeps a resent slide's German when it is sent back without its id", async () => {
+      const t = await boot();
+      const builder = await builderOf(t);
+      const id = await made(t, {
+        deck: { slides: [{ body: page("en") }] },
+      });
+      const deck = (await read(t, id)).deck as Values;
+      const [slide] = deck.slides as Values[];
+      await t.nextly.update({
+        collection: SLUG,
+        id,
+        locale: "de",
+        data: {
+          deck: {
+            slides: [{ id: slide!.id, body: locked("German deck lock") }],
+          },
+          _overwrite: true,
+        },
+        overrideAccess: true,
+      } as never);
+      // The slide is sent back unchanged, without its id: the write pairs it
+      // with the stored slide and keeps it, its German text with it.
+      const { id: _kept, ...sentBack } = slide!;
+      expect(
+        await save(t, builder, id, { deck: { slides: [sentBack] } }, "en")
+      ).toBe("saved");
+      expect(JSON.stringify(await read(t, id, "de"))).toContain(
+        "German deck lock"
       );
     });
 

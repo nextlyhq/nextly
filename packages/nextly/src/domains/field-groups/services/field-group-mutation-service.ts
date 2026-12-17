@@ -2742,6 +2742,7 @@ export class FieldGroupMutationService extends BaseService {
         const { meta, componentFields, instanceId, existingEntry } = prepared;
         const nested = {
           tableName: meta.tableName,
+          slug: componentType,
           fields: componentFields,
           data: instance,
         };
@@ -3291,6 +3292,12 @@ export class FieldGroupMutationService extends BaseService {
     // update left out of a container keeps its stored hash, whoever writes.
     // The same stored containers are what its repeater rows keep their ids
     // against, below; read once, and only where either step can use them.
+    // They are read as a read of the instance in this language serves them —
+    // the assembled form validation judged the write against — so a row
+    // validation kept, persistence keeps, its translations with it: paired
+    // against the raw structure instead, a slide whose text another language
+    // holds is minted a fresh id, and the overlays of the slide it replaces
+    // are pruned with it.
     const keep = new Set(restoredHashes);
     const reach = reachOf(nested);
     const carriesPasswords = reachesPasswordField(componentFields, reach);
@@ -3299,11 +3306,7 @@ export class FieldGroupMutationService extends BaseService {
       slug !== undefined &&
       judgedStoredId !== undefined &&
       (carriesPasswords || reachesRepeaterField(componentFields, reach))
-        ? await this.storedContainerValues(
-            slug,
-            judgedStoredId,
-            componentFields
-          )
+        ? await this.storedInstance(slug, judgedStoredId, componentFields)
         : undefined;
     if (carriesPasswords && stored) {
       const carried = carryStoredPasswords(
@@ -3487,7 +3490,7 @@ export class FieldGroupMutationService extends BaseService {
       });
     const stored =
       mode === "update" && storedId !== undefined
-        ? await this.storedContainerValues(slug, storedId, componentFields)
+        ? await this.storedInstance(slug, storedId, componentFields)
         : undefined;
     if (!stored || storedId === undefined) {
       await judge(instance);
@@ -3516,34 +3519,15 @@ export class FieldGroupMutationService extends BaseService {
   }
 
   /**
-   * What a stored instance's container fields hold, by field name: from its
-   * own row, and, for a translated container, from its companion row in the
-   * write's language, since that is the value the write replaces whole.
-   */
-  private async storedContainerValues(
-    slug: string,
-    instanceId: string,
-    componentFields: readonly FieldConfig[]
-  ): Promise<Record<string, unknown> | undefined> {
-    const scope = writeScope.getStore();
-    const own = storedContainers(
-      scope?.stored.get(instanceId),
-      componentFields
-    );
-    const translated = await this.translatedContainers(
-      slug,
-      instanceId,
-      componentFields
-    );
-    return own || translated ? { ...own, ...translated } : undefined;
-  }
-
-  /**
    * Every value a stored instance holds, by field name, as a read of it in the
    * write's language serves it: its own row, with each translated field put
    * together from its companion row in that language as a read puts it
    * (`fillCompanionFields`), a container's structure with that language's text
-   * laid over it.
+   * laid over it. The same values validation judges an instance's write
+   * against, and what its repeater rows keep their ids against: paired
+   * against anything rawer, a slide whose text another language holds is
+   * minted a fresh id, and the overlays of the slide it replaces are pruned
+   * with it.
    */
   private async storedInstance(
     slug: string,
