@@ -628,12 +628,31 @@ export function configWithLeavingFieldsTranslated<C extends ReloadConfig>(
   entries: readonly FieldsLeavingOnReload[]
 ): C {
   return withLeavingEntities(config, entries, (_kind, entity, entry) => {
-    const recorded = new Map(entry.oldFields.map(f => [f.name, f]));
+    // The fields a row holds, recorded ones among them: a group with no name's child is restored
+    // where it sits, not at the top level.
+    const recorded = new Map(
+      fieldsStoredOnRow(entry.oldFields).map(f => [f.name, f])
+    );
     return {
       ...entity,
-      fields: entity.fields.map(f =>
-        entry.leaving.has(f.name) ? (recorded.get(f.name) ?? f) : f
-      ),
+      fields: entity.fields.map(f => {
+        if (entry.leaving.has(f.name)) return recorded.get(f.name) ?? f;
+        // A group with no name is layout only: a leaving child of its is put back translated
+        // in place, inside the group, so the retry finds it leaving again.
+        const children = (f as { fields?: unknown }).fields;
+        if (
+          (f as { name?: unknown }).name !== undefined ||
+          !Array.isArray(children)
+        ) {
+          return f;
+        }
+        const restored = (children as LeavingFieldLike[]).map(c =>
+          entry.leaving.has(c.name) ? (recorded.get(c.name) ?? c) : c
+        );
+        return restored.some((c, i) => c !== children[i])
+          ? ({ ...f, fields: restored } as typeof f)
+          : f;
+      }),
     };
   });
 }
