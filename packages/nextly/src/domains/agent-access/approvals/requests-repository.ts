@@ -18,6 +18,7 @@
  * @module domains/agent-access/approvals/requests-repository
  */
 import type { WhereClause } from "@nextlyhq/adapter-drizzle/types";
+import { z } from "zod";
 
 import { storedNumber } from "../../../auth/cli-sign-in/database-store";
 import { APPROVAL_REQUESTS_TABLE } from "../../../schemas/approval-requests/table-name";
@@ -113,45 +114,46 @@ function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function isState(value: unknown): value is ApprovalRequestState {
-  return (
-    typeof value === "string" &&
-    (APPROVAL_REQUEST_STATES as readonly string[]).includes(value)
-  );
-}
+/** A stored time: a number, whatever form the driver hands it back in. */
+const STORED_TIME = z.unknown().transform(storedNumber).pipe(z.number());
+
+/**
+ * The values a request cannot be trusted without. A row missing one, or in
+ * a state this version does not know, fails the parse and is never acted on.
+ * Declared as one schema rather than a chain of checks, so each value's rule
+ * sits beside its name.
+ */
+const REQUIRED = z.object({
+  id: z.string(),
+  state: z.enum(APPROVAL_REQUEST_STATES),
+  personId: z.string(),
+  credentialId: z.string(),
+  credentialFamilyId: z.string(),
+  createdAt: STORED_TIME,
+  endsAt: STORED_TIME,
+  items: z.unknown().transform(storedJson).pipe(z.array(z.unknown())),
+  summary: z
+    .unknown()
+    .transform(storedJson)
+    .pipe(z.record(z.string(), z.unknown())),
+});
 
 /**
  * A row as the service reads it, or null for one it cannot trust (an
  * unknown state, a required value missing), which is then never acted on.
  */
 function rowFrom(raw: Record<string, unknown>): ApprovalRequestRow | null {
-  const createdAt = storedNumber(raw.createdAt);
-  const endsAt = storedNumber(raw.endsAt);
-  const updatedAt = storedNumber(raw.updatedAt);
-  const items = storedJson(raw.items);
-  const summary = storedJson(raw.summary);
-  if (
-    typeof raw.id !== "string" ||
-    !isState(raw.state) ||
-    typeof raw.personId !== "string" ||
-    typeof raw.credentialId !== "string" ||
-    typeof raw.credentialFamilyId !== "string" ||
-    createdAt === null ||
-    endsAt === null ||
-    !Array.isArray(items) ||
-    typeof summary !== "object" ||
-    summary === null
-  ) {
-    return null;
-  }
+  const required = REQUIRED.safeParse(raw);
+  if (!required.success) return null;
+  const { createdAt, endsAt, items, summary } = required.data;
   const result = storedJson(raw.result);
   return {
-    id: raw.id,
-    state: raw.state,
-    personId: raw.personId,
+    id: required.data.id,
+    state: required.data.state,
+    personId: required.data.personId,
     callerKind: raw.callerKind as ApprovalRequestRow["callerKind"],
-    credentialId: raw.credentialId,
-    credentialFamilyId: raw.credentialFamilyId,
+    credentialId: required.data.credentialId,
+    credentialFamilyId: required.data.credentialFamilyId,
     agentName: text(raw.agentName),
     door: raw.door as ApprovalRequestRow["door"],
     machine: text(raw.machine),
@@ -172,7 +174,7 @@ function rowFrom(raw: Record<string, unknown>): ApprovalRequestRow | null {
     errorCode: text(raw.errorCode),
     ranAt: storedNumber(raw.ranAt),
     inputsClearedAt: storedNumber(raw.inputsClearedAt),
-    updatedAt: updatedAt ?? createdAt,
+    updatedAt: storedNumber(raw.updatedAt) ?? createdAt,
   };
 }
 
