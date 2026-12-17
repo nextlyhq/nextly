@@ -17,7 +17,7 @@ import type { RequestActor } from "../../auth/request-actor";
 import { lockingReads } from "../../database/locking-reads";
 import { getService } from "../../di/service-access";
 import type { RevalidationIntent } from "../../revalidation/types";
-import { TRASH_TABLE } from "../../schemas/trash";
+import { TRASH_TABLE, type KeptRow } from "../../schemas/trash";
 import type { FieldGroupRegistryService } from "../field-groups/services/field-group-registry-service";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
 import { sanitizedChange } from "../webhooks/envelope";
@@ -29,8 +29,9 @@ import {
 import { captureDeletedWith } from "./capture-deleted-with";
 import { captureEntry, type CapturedField } from "./capture-entry";
 import { fieldHasReadRule } from "./field-read-rule";
+import { keptColumn } from "./kept-values";
 import { requiredFieldsOf, requiredTargets } from "./put-back-order";
-import { relationColumnsOf } from "./restore-relations";
+import { idHeld, relationColumnsOf } from "./restore-relations";
 import { trashActorColumns } from "./trash-actor";
 
 /** How long an item stays in the trash before it leaves for good. */
@@ -170,17 +171,24 @@ export async function moveEntryToTrash(
   // deletes with their target, kept whole beside it, so one restore brings
   // them all back. Read before anything is removed; refused, before then,
   // where it is more than the trash keeps whole.
+  const own = captured.tables.find(kept => kept.table === input.tableName);
+  // The id as the row stores it, not as the delete was asked: where the
+  // database compares ids without case (MySQL), the walk finds rows by their
+  // stored spelling and would otherwise take the entry for one of the entries
+  // deleted with it, and a restore would not know a relation to it for one
+  // to the group.
+  const entryId = storedId(own) ?? input.entryId;
   const { members: deletedWith, revalidation } = await captureDeletedWith(
     tx,
     reads,
     {
       tableName: input.tableName,
-      entryId: input.entryId,
+      entryId,
       slug: input.collection,
       // What the entry's own required relations name, which a restore puts
       // back before it.
       needs: requiredTargets(
-        captured.tables.find(kept => kept.table === input.tableName),
+        own,
         relationColumnsOf(
           { tableName: input.tableName, fields: input.fields },
           []
@@ -209,7 +217,7 @@ export async function moveEntryToTrash(
     kind: "entry",
     scopeSlug: input.collection,
     collectionId: input.collectionId ?? null,
-    itemId: input.entryId,
+    itemId: entryId,
     label: labelled?.label ?? null,
     stored: {
       ...captured,
@@ -235,6 +243,14 @@ export async function moveEntryToTrash(
       ? {}
       : { deletedWithRevalidation: revalidation }),
   };
+}
+
+/** The id an entry's own kept row stores, as text. */
+function storedId(
+  own: { rows: readonly KeptRow[] } | undefined
+): string | undefined {
+  const row = own?.rows.at(0);
+  return row === undefined ? undefined : idHeld(keptColumn(row, "id"));
 }
 
 /**

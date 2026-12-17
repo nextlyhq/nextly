@@ -12,6 +12,7 @@
  * @module domains/trash/put-back-order
  */
 import type { KeptRow } from "../../schemas/trash";
+import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
 
 import { keptColumn } from "./kept-values";
 import { idHeld, targetKey, type RelationColumns } from "./restore-relations";
@@ -26,12 +27,17 @@ export interface PutBackNode<T> {
 /** The order, or, where none puts every entry after what it requires, the entries no order can place. */
 export type PutBackOrder<T> = { order: T[] } | { cycle: T[] };
 
-/** The names of `fields` that must hold a value. */
+/**
+ * The names of the fields on an entry's own row that must hold a value: read
+ * through the same walk its columns are built from (`fieldsStoredOnRow`), so
+ * a required field inside a group with no name, stored on the row, counts as
+ * its relation column does.
+ */
 export function requiredFieldsOf(
   fields: readonly { name?: unknown; required?: unknown }[]
 ): ReadonlySet<string> {
   return new Set(
-    fields.flatMap(field =>
+    fieldsStoredOnRow(fields).flatMap(field =>
       field.required === true && typeof field.name === "string"
         ? [field.name]
         : []

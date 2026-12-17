@@ -432,6 +432,22 @@ describe.each(getConfiguredTestDialects())(
       expect(idOf((await read(t, PETS, pet))?.owner)).toBe(owner);
     });
 
+    // MySQL alone compares ids without case, so only there does a delete
+    // asked by another spelling of the id find the entry.
+    it.runIf(dialect === "mysql")(
+      "keeps the entry once, deleted by its id in other case, where a relation leads back to it",
+      async () => {
+        const t = await boot(dialect);
+        const { owner, pet } = await ownerWithFavouritePet(t);
+        await t.nextly.delete({ collection: OWNERS, id: owner.toUpperCase() });
+
+        const restored = (await t.nextly.trash.restore({ id: owner })).item;
+        expect(restored).not.toHaveProperty("notPutBack");
+        expect(idOf((await read(t, OWNERS, owner))?.favourite)).toBe(pet);
+        expect(idOf((await read(t, PETS, pet))?.owner)).toBe(owner);
+      }
+    );
+
     it("is refused, deleting nothing, where entries it would take each require another of them", async () => {
       const t = await boot(dialect);
       const { owner, pet } = await ownerWithFavouritePet(t);

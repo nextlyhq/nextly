@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import { keepRow } from "../kept-values";
 import {
   putBackOrder,
+  requiredFieldsOf,
   requiredTargets,
   type PutBackNode,
 } from "../put-back-order";
@@ -122,5 +123,24 @@ describe("putBackOrder", () => {
         node(CHAPTERS, "c1", { next: "c1" }, ["next"]),
       ])
     ).toEqual(["r1", "c1"]);
+  });
+});
+
+describe("requiredFieldsOf", () => {
+  it("counts a required field inside a group with no name, which the row stores, and not one inside a named group", () => {
+    const fields = [
+      { name: "title", type: "text", required: true },
+      { name: "note", type: "text" },
+      {
+        type: "group",
+        fields: [{ name: "owner", type: "relationship", required: true }],
+      },
+      {
+        name: "details",
+        type: "group",
+        fields: [{ name: "inner", type: "text", required: true }],
+      },
+    ];
+    expect([...requiredFieldsOf(fields)]).toEqual(["title", "owner"]);
   });
 });
