@@ -559,6 +559,13 @@ exports[`each code, as a command ends with it > AI_ANSWER_UNUSABLE 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/ai-answer-unusable  (AI_ANSWER_UNUSABLE)"
 `;
 
+exports[`each code, as a command ends with it > AI_BUDGET_USED_UP 1`] = `
+"✗ The AI task "@acme/seo/meta-description" wasn't run: it would take the site's monthly AI budget past its limit. $49.99 of $50.00 is used this month (estimated), and the budget starts again on 1 January 2027 (UTC). Nothing was read or sent to a model.
+  Why:  Before a run reads or sends anything, its cost is estimated from the model's price and the task's size, and added to what the budget's runs have cost this month. A run that would go past the limit is refused; the budget starts again on the 1st of next month (UTC). Every amount is an estimate.
+  Next: Wait for the budget to start again, or raise it in Settings › AI.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-budget-used-up  (AI_BUDGET_USED_UP)"
+`;
+
 exports[`each code, as a command ends with it > AI_CALLER_NO_LONGER_STANDS 1`] = `
 "✗ The AI task "@acme/seo/meta-description" stopped: whoever it runs for may no longer use it (their API key revoked, expired or changed, or their account no longer active). Nothing more was sent to a model.
   Why:  Before each model call, the first try, each retry and a fallback, the AI package asks Nextly again whether whoever the run is for still stands. They didn't, so the run stopped there, whatever it had done before.
@@ -578,6 +585,13 @@ exports[`each code, as a command ends with it > AI_IMAGE_INPUT_UNAVAILABLE 1`] =
   Why:  Every request this version of the AI package builds is text, so a model asked about an image would answer about one it never saw. A task that declares it needs image input is refused before its content is read or sent, so the run costs nothing.
   Next: Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again.
   Docs: https://nextlyhq.com/docs/cli/errors/ai-image-input-unavailable  (AI_IMAGE_INPUT_UNAVAILABLE)"
+`;
+
+exports[`each code, as a command ends with it > AI_MODEL_NOT_PRICED 1`] = `
+"✗ The AI task "@acme/seo/meta-description" wasn't run: a monthly AI budget applies to it, and the model "llama3.2" on the AI provider "ollama" has no price, so its cost can't be estimated. Give the model a price in the AI settings (a local model can be given a price of zero). Nothing was read or sent to a model.
+  Why:  A budget is checked against each run's estimated cost, which needs the model's price per million tokens. The AI package ships prices for the models of OpenAI, Anthropic, Google and Mistral it lists; a model it doesn't list, a deployment's own name, or a model run locally has none until the owner gives it one.
+  Next: Give the model a price in Settings › AI (a local model can be given a price of zero), then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-model-not-priced  (AI_MODEL_NOT_PRICED)"
 `;
 
 exports[`each code, as a command ends with it > AI_PROVIDER_FAILED 1`] = `
