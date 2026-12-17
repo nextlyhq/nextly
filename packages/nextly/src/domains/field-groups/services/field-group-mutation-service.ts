@@ -58,7 +58,9 @@ import {
   applyFieldWriteAccess,
   attachFieldValidators,
   callerAccessGrants,
+  fieldRuleTarget,
   getFieldFunctions,
+  readableWithoutEntry,
   type CallerGrants,
   type VisitorGrantsLoader,
 } from "../../../shared/lib/field-level-registry";
@@ -81,7 +83,10 @@ import {
   assignRepeaterRowIds,
   reachesRepeaterField,
 } from "../../../shared/lib/repeater-row-ids";
-import { issuesTheReaderMaySee } from "../../../shared/lib/unreadable-field-issues";
+import {
+  issuesTheReaderMaySee,
+  UNREADABLE_FIELD_ISSUE,
+} from "../../../shared/lib/unreadable-field-issues";
 import type { Logger } from "../../../shared/types";
 import { isUuid } from "../../collections/services/collection-id";
 import { changedPaths } from "../../data/restore-write/changed-paths";
@@ -387,6 +392,13 @@ interface WriteScope {
   ) => Promise<Record<string, unknown>[]>;
   /** A restore's write: see {@link SaveComponentDataParams.exact}. */
   exact?: boolean;
+  /**
+   * The field-group placements this write sits under, the entry's field first
+   * and each level's field after it. A removal asks the entry's field's read
+   * rule, so a refusal about what the write removes names nothing of a
+   * placement the writer may not read (`refuseRemovedInstances`).
+   */
+  placements: string[];
 }
 
 const writeScope = new AsyncLocalStorage<WriteScope>();
@@ -504,6 +516,7 @@ function newWriteScope(
     access: { ...access, grants },
     nested: new Map(),
     stored: new Map(),
+    placements: [],
     ...connection,
   };
 }
@@ -1195,12 +1208,20 @@ export class FieldGroupMutationService extends BaseService {
       const fieldData = data[f.name];
 
       if (fieldData === undefined) continue;
-      // On update, null means "clear this field" — delete existing instances
-      if (fieldData === null) {
-        await handlers.clear(f);
-        continue;
+      // The placement is on the chain for as long as its write runs, so a
+      // removal it asks about knows where it sits (`refuseRemovedInstances`).
+      const scope = writeScope.getStore();
+      scope?.placements.push(f.name);
+      try {
+        // On update, null means "clear this field" — delete existing instances
+        if (fieldData === null) {
+          await handlers.clear(f);
+          continue;
+        }
+        await handlers.save(f, fieldData);
+      } finally {
+        scope?.placements.pop();
       }
-      await handlers.save(f, fieldData);
     }
   }
 
@@ -3730,7 +3751,48 @@ export class FieldGroupMutationService extends BaseService {
       return;
     }
     const issues = await this.removalIssues(host, removed, req ?? {}, tx);
-    if (issues.length > 0) throw NextlyError.validation({ errors: issues });
+    if (issues.length > 0) {
+      throw NextlyError.validation({
+        errors: await this.removalIssuesTheWriterMaySee(issues, host),
+      });
+    }
+  }
+
+  /**
+   * The removal's issues, where the writer may read what the write removes: a
+   * placement field the entry's read rules hide from them is asked before the
+   * issues are told, so a refusal about what it held names nothing of it. A
+   * rule that needs the entry to decide holds here too, as on a query
+   * (`readableWithoutEntry`).
+   */
+  private async removalIssuesTheWriterMaySee(
+    issues: ValidationIssue[],
+    host: EntryWriteContext
+  ): Promise<ValidationIssue[]> {
+    const scope = writeScope.getStore();
+    if (scope === undefined || scope.access.overrideAccess === true) {
+      return issues;
+    }
+    // The entry's own field is the only placement a read asks a rule of: a
+    // component's fields carry none its reads enforce, so the levels below
+    // contribute nothing to ask.
+    const root = scope.placements[0];
+    if (root === undefined) return issues;
+    const field = getFieldFunctions(host.kind, host.slug)?.[root];
+    if (field === undefined) return issues;
+    const readable = await readableWithoutEntry(field, {
+      ...(scope.access.user === undefined ? {} : { user: scope.access.user }),
+      grants:
+        scope.access.grants ??
+        callerAccessGrants(
+          scope.access.user,
+          scope.access.authenticatedScope,
+          scope.executor,
+          scope.access.visitor
+        ),
+      target: fieldRuleTarget(host.kind, host.slug),
+    });
+    return readable ? issues : [UNREADABLE_FIELD_ISSUE];
   }
 
   /**

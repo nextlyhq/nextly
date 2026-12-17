@@ -39,6 +39,22 @@ const page = (id: string) => ({
   nodes: [{ id, type: "core/text", version: 1, props: { text: id } }],
 });
 
+/** A page whose one block is locked and named, so a refusal that names it is told apart. */
+const lockedPage = (name: string) => ({
+  formatVersion: 1,
+  kind: "page",
+  nodes: [
+    {
+      id: "k",
+      type: "core/text",
+      version: 1,
+      props: { text: "k" },
+      name,
+      locked: true,
+    },
+  ],
+});
+
 type Values = Record<string, unknown>;
 
 describe.each(getConfiguredTestDialects())(
@@ -92,6 +108,13 @@ describe.each(getConfiguredTestDialects())(
                 repeatable: true,
               }),
               fieldGroup({ name: "deck", component: "deck" }),
+              {
+                // The entry's own field hides it from a reader its read rule
+                // refuses, while its update stays open to one.
+                ...fieldGroup({ name: "veiled", component: "card" }),
+                access: { read: () => false },
+              } as never,
+              fieldGroup({ name: "unveiled", component: "card" }),
             ],
           } as never,
         ],
@@ -116,7 +139,7 @@ describe.each(getConfiguredTestDialects())(
       return current;
     }
 
-    async function made(t: TestNextly): Promise<string> {
+    async function made(t: TestNextly, extra: Values = {}): Promise<string> {
       const created = (await t.nextly.create({
         collection: SLUG,
         data: {
@@ -131,6 +154,7 @@ describe.each(getConfiguredTestDialects())(
             { caption: "second", body: page("c2") },
           ],
           deck: { slides: [{ body: page("d1") }, { body: page("d2") }] },
+          ...extra,
         },
         overrideAccess: true,
       })) as unknown as { item: { id: string } };
@@ -210,6 +234,39 @@ describe.each(getConfiguredTestDialects())(
 
     it("refuses clearing a component placed on the entry", async () => {
       await refusedForWords(() => ({ hero: null }));
+    });
+
+    it("names nothing of a placement the entry's read rules hide", async () => {
+      const t = await boot();
+      // Every switch, so only a drop of the stored locked block could refuse.
+      const every = await holding(
+        t,
+        ON_STORIES,
+        ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[])
+      );
+      const id = await made(t, {
+        veiled: { caption: "v", body: lockedPage("Hidden plan") },
+      });
+      const before = await stored(t, id);
+      const said = await save(t, every, id, { veiled: null });
+      expect(said).not.toBe("saved");
+      expect(said).not.toContain("Hidden plan");
+      expect(await stored(t, id)).toEqual(before);
+    });
+
+    it("still names the locked block of a placement the reader may read", async () => {
+      const t = await boot();
+      const every = await holding(
+        t,
+        ON_STORIES,
+        ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[])
+      );
+      const id = await made(t, {
+        unveiled: { caption: "u", body: lockedPage("Shown plan") },
+      });
+      const said = await save(t, every, id, { unveiled: null });
+      expect(said).not.toBe("saved");
+      expect(said).toContain("Shown plan");
     });
 
     /** An instance as kept, its Page Builder field left untouched. */
