@@ -1,0 +1,23 @@
+---
+title: SIGN_IN_TIMED_OUT
+description: "Nobody approved the sign-in in the ten minutes the command line waits."
+---
+
+## Cause
+
+Nobody approved the sign-in in the ten minutes the command line waits.
+
+A sign-in waits ten minutes for someone signed in to the site's admin to approve it, then ends. Nothing was signed in.
+
+## Fix
+
+- Run `nextly login` again, and approve it on the page within ten minutes.
+
+## Example
+
+```text
+✗ The sign-in to https://example.com was not approved in time.
+  Why:  A sign-in waits ten minutes for its approval.
+  Next: Run `nextly login` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-timed-out  (SIGN_IN_TIMED_OUT)
+```

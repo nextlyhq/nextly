@@ -31,6 +31,7 @@ const ECHOED = "evg_echoed";
 const GATED = "evg_gated";
 const LANGUAGE_GATED = "evg_language_gated";
 const LANGUAGES_GATED = "evg_languages_gated";
+const LANGUAGES_GATED_ENTRIES = "evg_languages_gated_entries";
 const SITE = "evg_site";
 
 /** What collection-level read hooks were shown beside each row. */
@@ -96,6 +97,17 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         // Readable in any language but Spanish, judged on the one language.
         access: {
           read: ({ locale }: { locale?: string }) => locale !== "es",
+        },
+        fields: [text({ name: "title" })],
+      }),
+      defineCollection({
+        slug: LANGUAGES_GATED_ENTRIES,
+        localized: true,
+        status: true,
+        // Refuses a read that involves Spanish at all.
+        access: {
+          read: ({ locales }: { locales?: readonly string[] }) =>
+            !(locales ?? []).includes("es"),
         },
         fields: [text({ name: "title" })],
       }),
@@ -299,6 +311,88 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(read.status).not.toBe(200);
       expect(JSON.stringify(read.json)).not.toContain("Sitio");
+    }, 90_000);
+
+    // An entry's read rule judging every language involved refuses a read
+    // that carries one it refuses, as a Single's does.
+    it("refuses an entry's read carrying a language its rule refuses", async () => {
+      const t = await boot(dialect);
+      const id = await entryInBoth(
+        t,
+        LANGUAGES_GATED_ENTRIES,
+        { title: "Harbour" },
+        { title: "Puerto" }
+      );
+      const path = ["collections", LANGUAGES_GATED_ENTRIES, "entries", id];
+      // English alone is readable, so the refusal below is Spanish's doing.
+      const english = await restGet(path, "?locale=en");
+      expect(english.status, JSON.stringify(english.json)).toBe(200);
+      for (const query of [
+        "?locale=en&translations=all",
+        "?locale=en&translations=all&translation-status=1",
+        "?locale=all",
+      ]) {
+        const read = await restGet(path, query);
+        expect(read.status, query).not.toBe(200);
+        expect(JSON.stringify(read.json), query).not.toContain("Puerto");
+      }
+    }, 90_000);
+
+    // A language a read rule refuses is withheld from the translation state
+    // beside the document too: whether it is translated or published is that
+    // language's to tell. Broken by withholding its values and not its state.
+    it("withholds the translation state of a language the read rule refuses", async () => {
+      const t = await boot(dialect);
+      await singleInBoth(t, GATED, { title: "Site" }, { title: "Sitio" });
+      const id = await entryInBoth(
+        t,
+        LANGUAGE_GATED,
+        { title: "Harbour" },
+        { title: "Puerto" }
+      );
+      for (const path of [
+        ["singles", GATED],
+        ["collections", LANGUAGE_GATED, "entries", id],
+      ]) {
+        const read = await restGet(
+          path,
+          "?locale=en&translations=all&translation-status=1"
+        );
+        expect(read.status, JSON.stringify(read.json)).toBe(200);
+        // Present, so the state was asked for and attached.
+        expect(read.json._translations, path.join("/")).toHaveProperty("en");
+        expect(read.json._translations, path.join("/")).not.toHaveProperty(
+          "es"
+        );
+      }
+      // The control: a trusted read, which asks no rule, is told Spanish's.
+      const trusted = {
+        locale: "en",
+        translations: "all",
+        translationStatus: true,
+        overrideAccess: true,
+      };
+      const singles = t.getService("singleEntryService") as unknown as {
+        get(
+          slug: string,
+          options: Record<string, unknown>
+        ): Promise<{ data?: Record<string, unknown> | null }>;
+      };
+      const entries = t.getService("collectionsHandler") as unknown as {
+        getEntry(
+          args: Record<string, unknown>
+        ): Promise<{ data?: Record<string, unknown> | null }>;
+      };
+      for (const read of [
+        await singles.get(GATED, trusted),
+        await entries.getEntry({
+          collectionName: LANGUAGE_GATED,
+          entryId: id,
+          ...trusted,
+        }),
+      ]) {
+        expect(read.data?._translations).toHaveProperty("es");
+      }
     }, 90_000);
 
     // A read the route has already admitted, as the dispatcher reads it

@@ -17,10 +17,15 @@ import {
   type FieldValues,
 } from "react-hook-form";
 
+import {
+  personFilters,
+  useActivityLogShortcut,
+} from "@admin/components/features/activity-log/activity-log-shortcuts";
 import { AvatarUploader } from "@admin/components/features/user-management/avatar-uploader";
 import { UserBreadcrumbs } from "@admin/components/features/user-management/breadcrumbs";
 import { UserFormFields } from "@admin/components/features/user-management/form-fields";
 import { UserCustomFields } from "@admin/components/features/users/UserCustomFields";
+import { Activity } from "@admin/components/icons";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
@@ -108,6 +113,9 @@ export default function EditUserPage(): ReactElement {
   // The tab names the user being edited: their name, or their email when they
   // have none, as the page shows them.
   useDocumentTitle(user?.name || user?.email);
+  // The Activity log filtered to what this person did, the agents acting for
+  // them included; undefined for a reader who may not open it.
+  const activityHref = useActivityLogShortcut(personFilters(userId ?? ""));
 
   // TanStack Query: Fetch roles list
   const {
@@ -420,7 +428,7 @@ export default function EditUserPage(): ReactElement {
               content: (
                 <div className="bg-card  border border-border rounded-lg p-6  ">
                   {/* Avatar Section */}
-                  <div className="flex items-center gap-4 mb-8 pb-8  border-b border-border">
+                  <div className="flex flex-wrap items-center gap-4 mb-8 pb-8  border-b border-border">
                     <AvatarUploader
                       value={watchedAvatar ?? ""}
                       onChange={url =>
@@ -448,6 +456,21 @@ export default function EditUserPage(): ReactElement {
                         User ID: {user.id}
                       </p>
                     </div>
+                    {activityHref ? (
+                      // Wraps under the name on a phone rather than running
+                      // past the card's edge.
+                      <Button
+                        asChild
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0 gap-2"
+                      >
+                        <Link href={activityHref}>
+                          <Activity className="h-4 w-4" aria-hidden="true" />
+                          View activity
+                        </Link>
+                      </Button>
+                    ) : null}
                   </div>
 
                   {/* Form */}

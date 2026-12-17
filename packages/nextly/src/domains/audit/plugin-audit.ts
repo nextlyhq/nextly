@@ -26,6 +26,8 @@ import { principalRefOf } from "../../plugins/principals/ref";
 import { getPrincipalKind } from "../../plugins/principals/registry";
 import type { PrincipalRef } from "../../plugins/principals/types";
 
+import { reportDroppedFacts } from "./activity-types";
+
 /** One audit event a plugin asks to record. */
 export interface PluginAuditEvent {
   kind: string;
@@ -89,6 +91,41 @@ function storableMetadataValue(
   return value;
 }
 
+/** How one plugin's events are projected. */
+export interface ProjectionOptions {
+  /**
+   * Report a kind's undeclared facts once per process rather than on every
+   * write. For a plugin on the older contract, whose undeclared keys were
+   * dropped silently before they were reported: one that habitually passes
+   * such a key would otherwise log on every write it makes.
+   */
+  reportUndeclaredOnce?: boolean;
+}
+
+/**
+ * The kinds whose undeclared facts were already reported, per plugin. Keyed
+ * by the plugin's own map of declared kinds, which is built once for the
+ * plugin's `ctx.audit` and lives as long as it does.
+ */
+const reportedUndeclared = new WeakMap<Map<string, Set<string>>, Set<string>>();
+
+/** Whether this write's undeclared facts are reported: always, or once per kind. */
+function shouldReportUndeclared(
+  kinds: Map<string, Set<string>>,
+  kind: string,
+  options: ProjectionOptions
+): boolean {
+  if (options.reportUndeclaredOnce !== true) return true;
+  let reported = reportedUndeclared.get(kinds);
+  if (!reported) {
+    reported = new Set();
+    reportedUndeclared.set(kinds, reported);
+  }
+  if (reported.has(kind)) return false;
+  reported.add(kind);
+  return true;
+}
+
 /**
  * Reduce an event to what its declaration allows, or null to drop it.
  *
@@ -99,7 +136,8 @@ function storableMetadataValue(
 export function projectPluginAuditEvent(
   event: PluginAuditEvent,
   kinds: Map<string, Set<string>>,
-  pluginName: string
+  pluginName: string,
+  options: ProjectionOptions = {}
 ): PluginAuditEvent | null {
   const allowedKeys = kinds.get(event.kind);
   if (!allowedKeys) {
@@ -118,14 +156,30 @@ export function projectPluginAuditEvent(
   if (!people) return null;
 
   const metadata: Record<string, string | number | boolean> = {};
+  const undeclared: string[] = [];
   for (const [key, value] of Object.entries(event.metadata ?? {})) {
-    if (!allowedKeys.has(key)) continue;
+    if (!allowedKeys.has(key)) {
+      undeclared.push(key);
+      continue;
+    }
     const kept = storableMetadataValue(value, {
       plugin: pluginName,
       auditKind: event.kind,
       metadataKey: key,
     });
     if (kept !== undefined) metadata[key] = kept;
+  }
+  // Reported as every writer reports a fact its kind does not declare: by
+  // name, naming the kind; the row is still written without it.
+  if (
+    undeclared.length > 0 &&
+    shouldReportUndeclared(kinds, event.kind, options)
+  ) {
+    reportDroppedFacts(
+      { trail: "audit", kind: event.kind },
+      undeclared,
+      "undeclared"
+    );
   }
 
   return {

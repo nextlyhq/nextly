@@ -2,7 +2,7 @@ import type { JSX } from "react";
 
 import { Folder as FolderIcon } from "@admin/components/icons";
 import { Breadcrumbs, type BreadcrumbItem } from "@admin/components/shared";
-import { useFolderContents } from "@admin/hooks/queries/useMedia";
+import { useFolderPath } from "@admin/hooks/queries/useMedia";
 import { cn } from "@admin/lib/utils";
 
 export interface FolderBreadcrumbsProps {
@@ -28,8 +28,10 @@ export function FolderBreadcrumbs({
   className,
   showRoot = true,
 }: FolderBreadcrumbsProps): JSX.Element {
-  const { data: folderContents } = useFolderContents(activeFolderId);
-  const breadcrumbs = folderContents?.breadcrumbs ?? [];
+  // The folders down to this one, from their own records rather than the
+  // folder's contents, which would also bring a page of its files. Drawn once
+  // the whole trail is known, never a part of it.
+  const breadcrumbs = useFolderPath(activeFolderId).trail ?? [];
 
   const items: BreadcrumbItem[] = [];
 
@@ -44,7 +46,6 @@ export function FolderBreadcrumbs({
   }
 
   breadcrumbs.forEach(crumb => {
-    if (crumb.id === "root") return;
     items.push({
       label: crumb.name,
       onClick: () => onFolderSelect(crumb.id),

@@ -189,6 +189,11 @@ function shippedSources(dir: string): string[] {
  * Texts that match a rule but name something else, by file. Each says why.
  */
 const ALLOWED: Readonly<Record<string, readonly string[]>> = {
+  // The role permission over the Style tab's Layout and Spacing sections,
+  // named after them.
+  "packages/plugin-page-builder/src/fields/role-rights.ts": [
+    "Change layout and spacing",
+  ],
   // A Next.js layout file, in a message to the site's developer.
   "packages/plugin-page-builder/src/site/index.tsx": [
     "(its Cache Components version), then import it from the layout that",
@@ -207,6 +212,9 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     // in `core/gallery`), where its columns are chosen.
     "- **Layout**: **Columns** (**2**, **3** or **4**)",
   ],
+  // A button's own name in the Design panel: it adds the first spacing and
+  // radius values, not a page.
+  "docs/page-builder/design-panel.mdx": ["Add the starter spacing and radius"],
 };
 
 function findingsIn(
@@ -280,6 +288,121 @@ describe("the words an author reads", () => {
 
   it("allow nothing that no longer appears", () => {
     expect(staleAllowances([...sources, ...docs])).toEqual([]);
+  });
+});
+
+/**
+ * The retired Header & footer list's names: headers and footers are listed
+ * in Components, so the screens that once led to a list of their own (the
+ * Page Builder menu and overview, the Components list, the builder's left
+ * panels, the notices and cards that said where a header is changed) name
+ * none. Read from the same scan as above, over those screens' sources; the
+ * set-only screens still shipped until the sets' storage goes are not among
+ * them, since nothing reaches them.
+ */
+const REMOVED_LIST_NAMES: readonly RegExp[] = [/\bheaders? & footers?\b/i];
+
+/** The sources of the screens that once named the list, by path under src. */
+const SCREENS_THAT_NAMED_THE_LIST: readonly string[] = [
+  "overview/admin-panel.ts",
+  "overview/contract.ts",
+  "admin/overview/PageBuilderOverview.tsx",
+  "admin/transfer-import.tsx",
+  "admin/filled-default-notice.tsx",
+  "default-layout/fill-notice-contract.ts",
+  "admin/editor/header-footer/region-card.tsx",
+];
+
+/**
+ * Texts on those screens that name a set, not the list: drawn only for a set
+ * a site still holds while its carry-over to per-part choices has not
+ * finished, and removed with the sets' storage. Each says where.
+ */
+const SET_WORDS_UNTIL_CARRIED_OVER: Readonly<
+  Record<string, readonly string[]>
+> = {
+  // The import preview's word for a set in a file, which a file made from
+  // a set never reaches now: its header and footer import as components.
+  "packages/plugin-page-builder/src/admin/transfer-import.tsx": [
+    "header & footer",
+    "headers & footers",
+  ],
+  // A selected header's card on a page still drawing a set's header.
+  "packages/plugin-page-builder/src/admin/editor/header-footer/region-card.tsx":
+    ["From the {…} header & footer."],
+};
+
+/** The folders whose every source is such a screen. */
+const FOLDERS_THAT_NAMED_THE_LIST: readonly string[] = [
+  "admin/components-list/",
+  "admin/editor/panels/",
+];
+
+describe("the retired Header & footer list", () => {
+  const screens = shippedSources(SRC_DIR).filter(file => {
+    const path = posixPath(relative(SRC_DIR, file));
+    return (
+      SCREENS_THAT_NAMED_THE_LIST.includes(path) ||
+      FOLDERS_THAT_NAMED_THE_LIST.some(folder => path.startsWith(folder))
+    );
+  });
+
+  it("reads the screens it claims to", () => {
+    const read = screens.map(file => posixPath(relative(SRC_DIR, file)));
+    expect(read).toEqual(
+      expect.arrayContaining([...SCREENS_THAT_NAMED_THE_LIST])
+    );
+    for (const folder of FOLDERS_THAT_NAMED_THE_LIST) {
+      expect(
+        read.some(path => path.startsWith(folder)),
+        folder
+      ).toBe(true);
+    }
+  });
+
+  it("is named on none of the screens that once led to it", () => {
+    const findings = findingsIn(
+      screens,
+      file => shownTexts(readFileSync(file, "utf8"), file),
+      REMOVED_LIST_NAMES
+    );
+    expect(
+      findings.filter(
+        f => !(SET_WORDS_UNTIL_CARRIED_OVER[f.file] ?? []).includes(f.text)
+      )
+    ).toEqual([]);
+    // Each excused text still appears, so the list cannot outlive it.
+    for (const [file, texts] of Object.entries(SET_WORDS_UNTIL_CARRIED_OVER)) {
+      for (const text of texts) {
+        expect(
+          findings.some(f => f.file === file && f.text === text),
+          `${file}: ${text}`
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("is caught by the scan wherever it is named", () => {
+    expect(
+      brokenRules(
+        [
+          "Header & footer",
+          "Header & footers",
+          "New header & footer",
+          "Manage headers & footers",
+          "Change in Header & footer",
+          "Site header",
+          "Headers",
+        ],
+        REMOVED_LIST_NAMES
+      )
+    ).toEqual([
+      "Header & footer",
+      "Header & footers",
+      "New header & footer",
+      "Manage headers & footers",
+      "Change in Header & footer",
+    ]);
   });
 });
 

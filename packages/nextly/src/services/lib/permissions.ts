@@ -19,6 +19,7 @@ import { and, eq, inArray } from "drizzle-orm";
 // these aliases when this module loads in certain test orders
 // (e.g. first dispatcher-touched module in the run). Relative paths
 // are deterministic.
+import { lookupFailureThrows } from "../../auth/access/lookup-failures";
 import {
   answersHoldUntil,
   forgetRequestAccess,
@@ -616,6 +617,13 @@ let publicGrantsKept: KeptPublicGrants | undefined;
  */
 const PUBLIC_GRANTS_KEY = `role:${PUBLIC_ROLE_SLUG}`;
 
+/**
+ * The key the catalog of every permission is kept under for a request, beside
+ * each user's and the Public role's. A prefix no user id carries, so it names
+ * no user.
+ */
+const EVERY_GRANT_KEY = "catalog:every-permission";
+
 /** What reading the Public role's id needs of `nextly_meta`. */
 interface MetaReader {
   get<T>(key: string, executor?: unknown): Promise<T | null>;
@@ -804,7 +812,7 @@ export async function hasPermission(
     // grants are read once. A failure fails closed here, so a denial caused
     // by a failed read is not the answer for the request.
     return await heldThisRequest(userId, action, resource);
-  } catch {
+  } catch (error) {
     getAuthLogger()?.log?.("error", {
       category: "auth",
       op: "error",
@@ -812,6 +820,9 @@ export async function hasPermission(
       action,
       resource,
     });
+    // Inside `withLookupsThatFail`, a check that could not be read goes
+    // unanswered rather than refused, for a reader that says so.
+    if (lookupFailureThrows("grants")) throw error;
     return false;
   }
 }
@@ -883,10 +894,12 @@ export async function hasAnyPermission(
   if (!userId || !Array.isArray(checks) || checks.length === 0) return false;
   // Any one will do. A check that could not be answered refuses only itself,
   // and the next is still asked.
+  let unanswered: { error: unknown } | undefined;
   for (const { action, resource } of checks) {
     try {
       if (await heldThisRequest(userId, action, resource)) return true;
-    } catch {
+    } catch (error) {
+      unanswered ??= { error };
       getAuthLogger()?.log?.("error", {
         category: "auth",
         op: "error",
@@ -896,6 +909,9 @@ export async function hasAnyPermission(
       });
     }
   }
+  // Inside `withLookupsThatFail`, none held and one that could not be read
+  // leaves the question unanswered rather than refused.
+  if (unanswered && lookupFailureThrows("grants")) throw unanswered.error;
   return false;
 }
 
@@ -1017,20 +1033,79 @@ async function grantsOf(
     return [];
   }
 
+  const result = await grantRows(executor, dialect, roleIds);
+
+  if (process.env.DEBUG_RBAC === "1") {
+    consoleLogger.info("[permissions][dbg] listEffectiveGrants", {
+      userId,
+      roleCount: roleIds.size,
+      permissionCount: result.length,
+      permissions: result.map(grant => grant.slug),
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Every permission that exists, as {@link listEffectiveGrants} lists a person's: each slug once,
+ * sorted by slug. What a super-admin holds, whatever rows the super-admin role has: the role made
+ * by code on an empty install holds none, and a later start adds only permissions that are new.
+ * Throws on a failed read, as the grants read does.
+ *
+ * On the pool the catalog is read once per request, as a person's grants are: a super-admin's
+ * populated read hands it to every row's rules, and one read answers them all. A read that
+ * fails is kept for nobody.
+ *
+ * @param executor - Optional transaction-bound executor; see `hasPermission`.
+ */
+export async function listEveryGrant(
+  executor?: unknown
+): Promise<GrantedPermission[]> {
+  try {
+    // A caller's own database is read uncached, like every transaction-bound
+    // read: its rows are its own, and may differ from the pool's.
+    if (executor !== undefined) return await grantRows(executor);
+    // A list of its own for each caller: a rule handed it may change it.
+    return [
+      ...(await keptForRequest(EVERY_GRANT_KEY, "every-permission", () =>
+        grantRows(executor)
+      )),
+    ];
+  } catch (cause) {
+    throw unreadable(cause, { reason: "permissions-unreadable" });
+  }
+}
+
+/**
+ * The permission rows `roleIds` grant, or every permission there is when `roleIds` is left out:
+ * each slug once, sorted by slug. Throws on a failed read.
+ */
+async function grantRows(
+  executor?: unknown,
+  dialect?: string,
+  roleIds?: ReadonlySet<string>
+): Promise<GrantedPermission[]> {
   const t = dialect ? getDialectTables(dialect) : getTablesLazy();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { rolePermissions, permissions } = t as any;
-
-  // Join role_permissions with permissions to get all permissions for user's roles
-  const rows = await rbacQuery(executor)
-    .select({
-      slug: permissions.slug,
-      action: permissions.action,
-      resource: permissions.resource,
-    })
-    .from(rolePermissions)
-    .innerJoin(permissions, eq(rolePermissions.permissionId, permissions.id))
-    .where(inArray(rolePermissions.roleId, Array.from(roleIds)));
+  const columns = {
+    slug: permissions.slug,
+    action: permissions.action,
+    resource: permissions.resource,
+  };
+  const rows =
+    roleIds === undefined
+      ? await rbacQuery(executor).select(columns).from(permissions)
+      : // Join role_permissions with permissions to get every permission the roles grant
+        await rbacQuery(executor)
+          .select(columns)
+          .from(rolePermissions)
+          .innerJoin(
+            permissions,
+            eq(rolePermissions.permissionId, permissions.id)
+          )
+          .where(inArray(rolePermissions.roleId, Array.from(roleIds)));
 
   // Each slug once: two roles granting one permission name the same row. The
   // three columns are NOT NULL, so the narrowing below keeps every real row.
@@ -1045,20 +1120,9 @@ async function grantsOf(
       bySlug.set(slug, { slug, action, resource });
     }
   }
-  const result = [...bySlug.values()].sort((a, b) =>
+  return [...bySlug.values()].sort((a, b) =>
     a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0
   );
-
-  if (process.env.DEBUG_RBAC === "1") {
-    consoleLogger.info("[permissions][dbg] listEffectiveGrants", {
-      userId,
-      roleCount: roleIds.size,
-      permissionCount: result.length,
-      permissions: result.map(grant => grant.slug),
-    });
-  }
-
-  return result;
 }
 
 /**
@@ -1452,6 +1516,9 @@ export async function isSuperAdmin(
         userId,
         error: String(error),
       });
+      // Inside `withLookupsThatFail`, roles that could not be read leave the
+      // check unanswered rather than answered "not a super-admin".
+      if (lookupFailureThrows("roles")) throw error;
       return false; // fail-closed
     }
   }

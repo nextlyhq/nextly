@@ -14,7 +14,15 @@
 //   respondBulk:     bulkDeleteEntries, bulkUpdateEntries,
 //                    bulkUpdateByQuery
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  beforeAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 // A registry write's transaction, and the schema version stored in it, are
 // the integration suite's subject (`schema-version-writers.integration.test.ts`):
@@ -126,6 +134,15 @@ import { dispatchCollections } from "../collection-dispatcher";
 // container, so these tests register one rather than stubbing the guard.
 import { container } from "../../../di/container";
 import { NextlyError } from "../../../errors";
+import { loadDialectTables } from "../../../database/dialect-tables";
+
+// Each dialect's builders, which this file reaches; the unit setup loads only
+// the run's own dialect, as an app's adapter would.
+beforeAll(async () => {
+  await Promise.all(
+    ["postgresql", "mysql", "sqlite"].map(d => loadDialectTables(d))
+  );
+});
 
 // Helper: build a ServiceContainer-shaped fake whose `collections`
 // service-object methods are individually mockable via vi.fn(). The
@@ -404,9 +421,41 @@ describe("dispatchCollections, single-doc reads (respondDoc)", () => {
     const response = result as Response;
     expect(response.status).toBe(200);
     const body = await response.json();
+    // The collection as the collections handler's read gives it (which adds its workflow and
+    // fallback, `schemaReadWorkflow`), with nothing added here.
     expect(body).toEqual(fakeCollection);
     expect(body).not.toHaveProperty("data");
     expect(body).not.toHaveProperty("item");
+  });
+
+  it("getCollection answers the workflow fallback the collections handler's read names", async () => {
+    const fallback = {
+      kind: "collection" as const,
+      slug: "posts",
+      workflow: "legal",
+      reason: "missing" as const,
+      why: "the site defines no workflow named `legal`: define it in code, or name another.",
+    };
+    const container = makeContainer({
+      getCollection: vi.fn().mockResolvedValue({
+        success: true,
+        statusCode: 200,
+        message: "Collection fetched successfully",
+        data: {
+          slug: "posts",
+          name: "posts",
+          fields: [],
+          workflowFallback: fallback,
+        },
+      }),
+    });
+    const response = (await dispatchCollections(
+      container,
+      "getCollection",
+      { collectionName: "posts" },
+      undefined
+    )) as Response;
+    expect((await response.json()).workflowFallback).toEqual(fallback);
   });
 
   it("getEntry returns bare doc body", async () => {
@@ -1663,6 +1712,50 @@ describe("dispatchCollections, the removed-from-code mark", () => {
       vi.mocked(readRemovedFromCodeStates).mock.calls[0]![0].entities
     ).toEqual([{ kind: "collection", slug: "pages", tableName: "dc_pages" }]);
     expect(Object.keys(body).sort()).toEqual(["items", "meta"]);
+  });
+
+  /**
+   * A departed plugin's collection is marked with the plugin, which the admin
+   * names with the way on (adding it back), rather than with a retirement
+   * step: its data is kept until someone chooses to drop it, so no migration
+   * state is read for it.
+   */
+  it("listCollections marks a departed plugin's collection with its plugin, reading no retirement state", async () => {
+    const withPlugin = [
+      ...rows,
+      {
+        slug: "orders",
+        name: "orders",
+        source: "plugin:@acme/shop",
+        tableName: "dc_orders",
+      },
+    ];
+    const body = await bodyOf(
+      await dispatchCollections(
+        makeContainer({
+          listCollections: vi.fn().mockResolvedValue({
+            success: true,
+            statusCode: 200,
+            message: "ok",
+            data: withPlugin,
+            meta: { total: 5, page: 1, limit: 10, totalPages: 1 },
+          }),
+        }),
+        "listCollections",
+        {},
+        undefined
+      )
+    );
+    const orders = (body.items as Array<Record<string, unknown>>).find(
+      item => item.slug === "orders"
+    );
+    expect(orders).toMatchObject({
+      removedFromCode: true,
+      removedFromCodeState: { state: "plugin-removed", plugin: "@acme/shop" },
+    });
+    expect(
+      vi.mocked(readRemovedFromCodeStates).mock.calls[0]![0].entities
+    ).toEqual([{ kind: "collection", slug: "pages", tableName: "dc_pages" }]);
   });
 
   it("getCollection marks the removed collection, and leaves a declared one as it was", async () => {

@@ -53,10 +53,12 @@ function canonical(value: unknown): unknown {
   return value;
 }
 
+/** A stored value as one text, the same whatever its key order. */
+export function storedValueText(value: unknown): string {
+  return JSON.stringify(canonical(value ?? null));
+}
+
 /** Whether two stored values hold the same thing, whatever their key order. */
 export function sameStoredValue(a: unknown, b: unknown): boolean {
-  return (
-    JSON.stringify(canonical(a ?? null)) ===
-    JSON.stringify(canonical(b ?? null))
-  );
+  return storedValueText(a) === storedValueText(b);
 }

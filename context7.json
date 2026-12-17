@@ -3,7 +3,7 @@
   "url": "https://context7.com/nextlyhq/nextly",
   "public_key": "pk_n7MYk0rhRMbtSxmffxAfQ",
   "projectTitle": "Nextly",
-  "description": "Nextly is an open-source CMS and visual page builder for Next.js. Model content, build pages, localize, version and release from your own stack.",
+  "description": "Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha.",
   "folders": ["docs"],
   "excludeFolders": [],
   "excludeFiles": [

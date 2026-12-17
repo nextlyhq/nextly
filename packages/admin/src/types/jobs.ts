@@ -19,8 +19,13 @@ export {
   JOB_DISPLAY_STATUSES,
   jobNeedsAttention,
   storedStatesFor,
+  type JobActionRefusalReason,
   type JobDisplayStatus,
+  type JobPersonAction,
 } from "nextly/api/jobs-list-types";
+
+/** The two things a person can do to one job from its row. */
+export type JobAction = "retry" | "cancel";
 
 /**
  * A job as the ADMIN receives it, which is not quite what the server emits.

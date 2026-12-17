@@ -65,6 +65,18 @@ describe.each(LANES)("the $job job", ({ job, lane }) => {
     expect(stamp?.run).toContain(`ci-unit-lane.mjs stamp ${lane}`);
   });
 
+  // Stamping seeds every package with no records by running its tests again,
+  // which after a turbo replay is all of them: past the job's own limit, which
+  // then cancels a lane that had passed. The step's limit must sit inside the
+  // job's, and running out of it must not fail the job.
+  it("stamps within a limit of its own that cannot fail the job", () => {
+    const stamp = stepNamed(steps, "Stamp unit test records");
+    expect(stamp?.["continue-on-error"]).toBe(true);
+    expect(stamp?.["timeout-minutes"]).toBeGreaterThan(0);
+    expect(stamp?.["timeout-minutes"]).toBeLessThanOrEqual(5);
+    expect(workflow.jobs[job]?.["timeout-minutes"]).toBeGreaterThan(stamp?.["timeout-minutes"]);
+  });
+
   it("restores the records it narrows by, and saves under the key it restores from", () => {
     const restore = stepNamed(steps, "Restore unit test records");
     const save = stepNamed(steps, "Save unit test records");

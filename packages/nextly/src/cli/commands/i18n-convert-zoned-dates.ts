@@ -22,9 +22,9 @@ import type { Command } from "commander";
 
 import { assertNoLegacyBookkeeping } from "../../domains/schema/events/legacy-detection";
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
+import { createContext } from "../context";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
 import { failWithError } from "../errors";
-import { createContext } from "../program";
 import { openCommandAdapter } from "../utils/adapter";
 import { requireDatabaseEnv } from "../utils/command-prerequisites";
 import { askYesInTerminal } from "../utils/prompt-cancelled";

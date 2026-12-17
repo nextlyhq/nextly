@@ -478,3 +478,83 @@ export function filesProblems(collection: FilesCollection): FilesProblem[] {
       : []),
   ];
 }
+
+/**
+ * The fields a collection gains for its `files` option: every file field
+ * (`fileSystemFields`), or none without the option. The one answer
+ * `defineCollection` and a plugin's collection share.
+ *
+ * @experimental
+ */
+export function fileFieldsFor(
+  files: unknown
+): Array<FieldConfig & { name: string }> {
+  return files === undefined ? [] : fileSystemFields();
+}
+
+/**
+ * Whether a collection is hidden in the admin: as its `admin.hidden` says,
+ * else hidden when it holds files, which have no admin screen of their own
+ * yet. The one answer `defineCollection` and a plugin's collection share.
+ *
+ * @experimental
+ */
+export function filesAdminHidden(
+  files: unknown,
+  hidden: boolean | undefined
+): boolean | undefined {
+  return hidden ?? (files === undefined ? undefined : true);
+}
+
+/** A collection as `asFilesCollection` reads it: its option, fields and admin. */
+interface CollectionWithFiles extends FilesCollection {
+  fields?: FieldConfig[];
+  admin?: { hidden?: boolean };
+}
+
+/**
+ * `collection` as a collection of files, for one a plugin contributes, with
+ * the problems its option has. Without `files` it is returned as it is.
+ *
+ * A plugin's collection may be a plain object, which no `defineCollection`
+ * gave the file fields, or one `defineCollection` made, which carries them
+ * already. The plain one gains them before its own fields (`fileFieldsFor`),
+ * as `defineCollection` places them; the other keeps its own, so no field is
+ * there twice. Either way it is hidden in the admin unless it says otherwise
+ * (`filesAdminHidden`), and judged by `filesProblems`, the rule an app's
+ * collection is judged by. A field of its own taking a file field's name is
+ * a problem too: the two would answer to one name.
+ *
+ * @experimental
+ */
+export function asFilesCollection<T extends CollectionWithFiles>(
+  collection: T
+): { collection: T; problems: FilesProblem[] } {
+  if (collection.files === undefined) return { collection, problems: [] };
+  const own = Array.isArray(collection.fields) ? collection.fields : [];
+  const fileNames = new Set(fileSystemFields().map(field => field.name));
+  const taken = own
+    .map(field => (field as { name?: unknown }).name)
+    .filter((name): name is string => typeof name === "string")
+    .filter(name => fileNames.has(name));
+  const complete = taken.length === fileNames.size;
+  const fields = complete ? own : [...fileFieldsFor(collection.files), ...own];
+  const clashes: FilesProblem[] = complete
+    ? []
+    : taken.map(name => ({
+        path: "fields",
+        message: `Field '${name}' takes the name of one of the fields Nextly adds to a collection with files (${[...fileNames].join(", ")}). Rename it.`,
+      }));
+  const withFields: T = {
+    ...collection,
+    fields,
+    admin: {
+      ...collection.admin,
+      hidden: filesAdminHidden(collection.files, collection.admin?.hidden),
+    },
+  };
+  return {
+    collection: withFields,
+    problems: [...clashes, ...filesProblems(withFields)],
+  };
+}

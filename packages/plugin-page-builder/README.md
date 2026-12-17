@@ -1,128 +1,44 @@
 # @nextlyhq/plugin-page-builder
 
-A visual, block-based **page builder** for [Nextly](https://nextlyhq.com) — a minimal,
-extensible foundation in the spirit of Gutenberg/Elementor. Drag-and-drop editing in an
-iframe canvas, per-block styling with responsive overrides, a data-driven Query Loop, and
-a server-first renderer that ships zero client JS by default.
+The visual page builder for [Nextly](https://nextlyhq.com): a drag-and-drop editor your clients and marketers use in the admin to build pages.
 
 > [!IMPORTANT]
-> Nextly is in alpha. APIs may change before 1.0 — pin exact versions in production.
-> See the [plugin stability ladder](https://nextlyhq.com/docs/plugins/stability) for
-> which plugin surfaces are stable and which are experimental.
+> Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
+> The [plugin stability ladder](https://nextlyhq.com/docs/plugins/stability) says which parts are stable and which are experimental.
 
-The block model, registries, and render pipeline are stable; the editor interactions
-are still evolving.
+Pages render on the server with React, and the core blocks add no JavaScript of their own. The editor's canvas draws your page with the same React renderer that serves it. It comes with 24 blocks, and a plugin can add your own React blocks to its editor, with their own settings (experimental).
 
 ## Install
 
+A new project from `npx create-nextly-app@alpha` already has it: the default Website start adds the page builder. To add it to an existing Nextly project:
+
 ```bash
-pnpm add @nextlyhq/plugin-page-builder @nextlyhq/builder @nextlyhq/plugin-sdk react-hook-form
+npm install --save-exact @nextlyhq/plugin-page-builder@alpha @nextlyhq/blocks-react@alpha @nextlyhq/builder@alpha @nextlyhq/plugin-sdk@alpha react-hook-form
 ```
 
-Those three are **peer dependencies** that a scaffolded Nextly app does not already
-have, so install them explicitly rather than relying on your package manager to
-auto-install peers. The plugin's other peers — `@nextlyhq/admin`, `@nextlyhq/ui`,
-`@tanstack/react-query`, `lucide-react`, `nextly`, `next`, `react`, `react-dom` — come
-with the scaffold.
+Use the same version as your other Nextly packages. The plugin's other peers (`nextly`, `@nextlyhq/admin`, `@nextlyhq/ui`, `@tanstack/react-query`, `lucide-react`, `next`, `react`, `react-dom`) come with a Nextly project.
 
-Peers (provided by a Nextly app): `nextly`, `@nextlyhq/admin`, `@nextlyhq/ui`,
-`@nextlyhq/plugin-sdk`, `react`, `react-dom`, `next`, `@tanstack/react-query`,
-`react-hook-form`, `lucide-react`.
+## Usage
 
-## Quick start
-
-### 1. Register the plugin
+Register the plugin in `nextly.config.ts`. It adds a `pages` collection whose edit screen is the page builder:
 
 ```ts
-// nextly.config.ts
 import { pageBuilder } from "@nextlyhq/plugin-page-builder";
 import { defineConfig } from "nextly/config";
 
 export default defineConfig({
-  plugins: [pageBuilder()], // adds a `pages` collection with the full editor
+  plugins: [pageBuilder()],
 });
 ```
 
-This contributes a `pages` collection (title, slug, `content` block tree,
-draft/publish status) whose Edit view is the page builder.
-
-### 2. Add the public render route
-
-A plugin cannot inject Next.js routes, so the consuming app declares **one** catch-all
-route. `createBlocksPage` fills its body: it resolves the path against your collections,
-404s on a miss or a reserved path, and renders the stored document.
-
-Install the renderer in your own app rather than relying on it being present underneath
-this plugin:
+Then install it on your database and write the file that registers its screen with the admin:
 
 ```bash
-npm install @nextlyhq/blocks-react
+npx nextly plugins install @nextlyhq/plugin-page-builder
+npx nextly generate:types
 ```
 
-```tsx
-// app/(frontend)/[...slug]/page.tsx
-import { createBlocksPage } from "@nextlyhq/blocks-react/next";
-import { getNextly } from "nextly";
-import type {
-  NextlyContentReader,
-  PublicSiteSettingsSource,
-} from "nextly/runtime";
-
-import nextlyConfig from "../../../nextly.config";
-
-type NextlyInstance = Awaited<ReturnType<typeof getNextly>>;
-
-// Per call rather than once: a public page can be the first request a cold server
-// handles. `getNextly` caches, so later calls are a lookup.
-const instance = () => getNextly({ config: nextlyConfig });
-
-const reader: NextlyContentReader &
-  PublicSiteSettingsSource & {
-    media: Pick<NextlyInstance["media"], "findByID">;
-  } = {
-  find: async args => (await instance()).find(args),
-  findByID: async args => (await instance()).findByID(args),
-  // The site's name, logo and time zone a page shows, read from this instance.
-  // Omit it and pages show the process's registered instance's settings, and
-  // the route warns once.
-  publicSiteSettings: async () => (await instance()).publicSiteSettings(),
-  // Images storing a media id resolve through this; omit it and they draw nothing
-  // while images with a literal URL keep working.
-  media: {
-    findByID: async args => (await instance()).media.findByID(args),
-  },
-};
-
-const { ContentPage, generateMetadata } = createBlocksPage({
-  collections: ["pages"],
-  field: "content",
-  nextly: reader,
-  // Without a breakpoint set the renderer emits class names with no CSS behind
-  // them, and the page comes out structurally correct and visually bare.
-  styleContext: {
-    breakpoints: {
-      viewport: [
-        { id: "base", label: "Base" },
-        { id: "tablet", label: "Tablet", maxWidth: 1024 },
-        { id: "mobile", label: "Mobile", maxWidth: 640 },
-      ],
-      container: [],
-    },
-  },
-});
-
-export { generateMetadata };
-export default ContentPage;
-```
-
-`createBlocksPage` reads **access-enforced** content, so it needs no database during
-`next build`. A wholly public site calls `createPublicBlocksPage` instead, which reads
-trusted, pre-renders, and returns a `generateStaticParams` to export beside the other two.
-The posture is the factory you call; there is no option for it.
-
-## Field mount (collections **and** singles)
-
-Use the builder as a **field** alongside other fields, in any collection or single:
+To use the builder as one field of another collection or Single, use `blocks()`:
 
 ```ts
 import { blocks } from "@nextlyhq/plugin-page-builder";
@@ -138,175 +54,30 @@ export const Homepage = defineSingle({
 });
 ```
 
-`blocks()` stores a `BlockDocument` as JSON and mounts the editor through the field's
-admin component. The **host form** persists it; there is no separate save button.
+## Before you use it
 
-The field decides how an entry is edited, and nothing decides it per entry. An earlier
-release shipped a stored `editorMode` select that let each entry choose between the normal
-form and the builder. It is gone: a UI preference stored as content travelled in API
-responses and exports, both editors' columns stayed live with only one of them rendered,
-and it applied only to collections declared in code.
+- **Your site needs one route file to show the pages.** A plugin cannot add routes to a Next.js app. Add one catch-all route that calls `createPublicBlocksPage` from `@nextlyhq/blocks-react/next`; the docs give the whole file: [Render the pages](https://nextlyhq.com/docs/page-builder#render-the-pages).
+- **A configured plugin must be installed.** Without `nextly plugins install`, development only warns, and a production boot refuses to start. After upgrading, run `npx nextly migrate` before the new version starts.
+- **Design and custom CSS reach published pages only when the route passes them** (`siteStyles`, `customCss`). Custom CSS and site code are checked on the server. The site's CSS and site code need the site settings permission and a signed-in person; an API key never saves them.
+- **The editor needs a window at least 1280px wide.** Below that it shows the canvas and says where to edit instead.
 
-Render a single the same way you render a collection, reading it with
-`nextly.findSingle({ slug })` and handing the field's value to the renderer.
+## Documentation
 
-## Built-in blocks
-
-Twenty-three, from `@nextlyhq/blocks-react/blocks`:
-
-`core/accordion`, `core/accordion-item`, `core/box`, `core/button`,
-`core/collection-loop`, `core/card`, `core/column`, `core/columns`, `core/divider`,
-`core/embed`, `core/entry-content`, `core/form`, `core/gallery`, `core/heading`,
-`core/icon`, `core/image`, `core/list`, `core/quote`, `core/rich-text`, `core/section`,
-`core/spacer`, `core/table-of-contents`, `core/text`.
-
-`core/entry-content` is offered only in a collection's template, where it draws the
-entry's own blocks field (see [Editing a template](https://nextlyhq.com/docs/page-builder/editor#editing-a-template)).
-
-Each declares its props (Content tab) and which style groups it supports, and those drive
-the inspector.
-
-## Collection Loop
-
-Drop a **`core/collection-loop`**, set its collection, sort and limit, and place a template
-inside it. At render the loop fetches entries through the route's data access and renders
-the template once per item. Bind any prop on a nested block to an item field (Content tab →
-**Bind** → path, for example `title` or `author.name`). Bindings are resolved when the
-page renders: each repeated item shows its own entry's field values, and a binding with
-no value shows its fallback, or the text the block was given in the editor. A value that
-breaks a binding rule never reaches the block. A binding whose field or block changed
-after it was saved shows its fallback, or the block's own value, until it is fixed. The
-dashboard's **Needs your attention** card counts these, and **Bindings to fix**, under
-**Checks** in the Page Builder's panel, lists them. Empty, error and unconfigured states are first-class, and a per-page query budget bounds
-nested loops — depth in a document becomes multiplication in reads.
-
-## Styling, tokens & responsive
-
-Style values are **typed** (spacing as box-sides, colors, dimensions, …) and compiled to a
-single scoped `<style>` per page via a real CSS parser (never string concatenation).
-Colors may be raw values or references to the site's design tokens
-(`{ $token: "color.primary" }` → `var(--site-color-primary)`). `--site-` is the default
-prefix; a site may choose its own, but never `--nx-` (the admin's own) or `--tw-`
-(Tailwind's), which are refused. Breakpoints are desktop-first. Style a block separately for each
-breakpoint: the Style tab edits the breakpoint the canvas is sized to, and the canvas resizes
-to each breakpoint's width. The canvas is a frame of its own at that width, so `vw`/`vh` sizes
-and hand-written `@media` rules answer for the device, as they do when published. To draw the
-canvas inside your site's own layout, with your app's global stylesheet, fonts, header and
-footer, mount a route whose page is `PageBuilderCanvas` from
-`@nextlyhq/plugin-page-builder/canvas` and name its path as the `canvasPath` option. Without it,
-the canvas draws on a blank page, and your app's own CSS does not reach it.
-
-## Extending — add your own block
-
-The block registry is the extensibility seam. One `defineBlock` call describes the
-props, the editor metadata and the renderer:
-
-```tsx
-import { defineBlock } from "@nextlyhq/plugin-sdk/blocks";
-
-export const pricingTable = defineBlock({
-  name: "acme/pricing-table", // must be namespaced
-  version: 1,
-  description: "A plan comparison table.",
-  editor: {
-    label: "Pricing Table",
-    category: "content",
-    keywords: ["plan", "pricing"],
-  },
-  props: {
-    plan: { type: "text" },
-  },
-  defaultProps: { plan: "Pro" },
-  // Required. What the block looks like in the inserter, before an author has
-  // set anything.
-  example: { props: { plan: "Pro" } },
-  supports: { typography: true, color: true, spacing: true },
-  render: ({ props, className }) => (
-    <div className={className}>{String(props.plan)}</div>
-  ),
-});
-```
-
-Register it with the page builder by declaring it from a plugin, under
-`contributes.declarations["@nextlyhq/plugin-page-builder"].blocks` with an `editorEntry` so the
-editor offers it too ([Contributed blocks](../../docs/page-builder/contributed-blocks.mdx)).
-Calling the engine's `registerBlocks` yourself does not reach the site: it fills only the
-calling bundle's own registry. Once registered, every public route draws the block with nothing
-passed, even before anyone has opened the admin: a route given no `blocks` reads the blocks of
-the page builder the site runs. Each page builder holds its own blocks, and a process serving
-several sites binds each site's routes with `blocks: blocksOf(builder)`. A route that passes its
-own set draws exactly that set, so add the block to it:
-
-```ts
-blocks: createBlockResolver([...coreBlocks, pricingTable]);
-```
-
-Blocks may bump `version` and ship a pure `migrate(old, fromVersion)`, and unknown blocks
-are preserved rather than dropped. Migration runs when the **editor** loads a document, so
-where it PERSISTS depends on the mount: a field mount keeps the value the host form was
-given, and the upgrade reaches storage with the author's first real edit. The published
-page does not migrate at all — it draws the stored document as it is. So a block reads its
-props defensively whatever version wrote them, which it must do anyway for a hand-edited or
-API-authored document. Migration only ever moves a document FORWARD: a node written by a
-newer definition than this build registers is left exactly as found.
-
-## Security
-
-- Text is escaped; image/link/video URLs are scheme-validated (rejects `javascript:` /
-  `vbscript:` / `data:`, including control-char-obfuscated variants).
-- Custom CSS (the site's, a page's `settings.customCss` and a block's `customCss`)
-  reaches a page only through one checker, which the admin and the server share: it
-  refuses `@import`, any `url(…)` that isn't a path on the site, anything that would
-  end the style element and anything that can run script, naming the line. A block's
-  CSS must start every rule from `selector`, which is scoped to the block when the
-  page is compiled. A route draws custom CSS only when it passes
-  `customCss: pageBuilderCustomCss({ plugin })`; without it none is drawn. The site's
-  CSS is saved like site code: under the site settings permission, by a signed-in
-  person and never an API key, refused when someone saved it since it was read, and
-  audited by hash, never holding the CSS. It has no version history yet. A stored
-  value the checker refuses is kept and never drawn. See
-  [Custom CSS](https://nextlyhq.com/docs/page-builder/custom-css).
-- Site code (**Settings → Site → Code**) is the one place code reaches every
-  published page: a head and an end-of-body slot for analytics, tag managers and
-  verification tags. Saving it needs the site settings permission and a signed-in
-  person; an API key can never save it. Each save is judged on the server: the
-  sanitiser parses the pasted HTML as a browser would and refuses anything off its
-  list with a reason (event handlers, `javascript:` URLs, `<base>`, a meta refresh,
-  anything that breaks out of its slot), and the code is checked against the site's
-  Content Security Policy. Code the policy would block is saved only after the person
-  has seen exactly what is blocked and confirmed. It is stored as structured entries,
-  never as HTML, and judged again by the same rules when it renders. See
-  [Site code](https://nextlyhq.com/docs/page-builder/site-code).
-- Structural limits: max depth, max node count, unique ids, no move-into-descendant,
-  namespaced types, slot allow-lists.
-- The renderer's root entry imports no CMS runtime, no admin code and no `next/*`
-  (enforced by a layering test), so it is usable standalone.
-
-## Package entries
-
-- `.` — isomorphic, React-free registration surface (`pageBuilder`, `blocks`,
-  `pagesCollection`, the document types).
-- `./blocks` — the blocks this plugin contributes.
-- `./admin` — the React editor (registers its components on import).
-- `./styles/editor.css` — editor styles.
-
-Rendering lives in `@nextlyhq/blocks-react`, and the document model in
-`@nextlyhq/blocks-engine`. This package registers them rather than reimplementing them.
-
-## Environment note
-
-Two steps require a real terminal (not a headless CI sandbox): applying the plugin's DB
-table (drizzle push needs a TTY) and the `@nextlyhq/plugin-sdk` default/CJS export used by
-the dev auto-seed. Everything else — build, type-check, unit tests — runs anywhere. See
-the `e2e/` suite for the browser interaction tests (run against a live playground).
+- [Page builder](https://nextlyhq.com/docs/page-builder): install, the admin, rendering, limits
+- [The editor](https://nextlyhq.com/docs/page-builder/editor) and the [Design panel](https://nextlyhq.com/docs/page-builder/design-panel)
+- [pageBuilder() options](https://nextlyhq.com/docs/page-builder/options)
+- [Add your own blocks](https://nextlyhq.com/docs/page-builder/contributed-blocks) (experimental)
+- [Custom CSS](https://nextlyhq.com/docs/page-builder/custom-css) and [site code](https://nextlyhq.com/docs/page-builder/site-code)
 
 ## Related packages
 
-- [`@nextlyhq/blocks-engine`](../blocks-engine) — the stored document model
-- [`@nextlyhq/blocks-react`](../blocks-react) — the renderer for public pages
-- [`@nextlyhq/builder`](../builder) — the editor shell and canvas
-- [`@nextlyhq/plugin-sdk`](../plugin-sdk) — the SDK this plugin is built on
+- [`@nextlyhq/blocks-react`](https://www.npmjs.com/package/@nextlyhq/blocks-react): renders the pages with React Server Components
+- [`@nextlyhq/builder`](https://www.npmjs.com/package/@nextlyhq/builder): the editor and its canvas
+- [`@nextlyhq/blocks-engine`](https://www.npmjs.com/package/@nextlyhq/blocks-engine): the page document model
+- [`@nextlyhq/plugin-sdk`](https://www.npmjs.com/package/@nextlyhq/plugin-sdk): the SDK this plugin is built on
 
 ## License
 
-[MIT](../../LICENSE.md)
+[MIT](https://github.com/nextlyhq/nextly/blob/main/LICENSE.md). Part of
+[Nextly](https://github.com/nextlyhq/nextly): [Discussions](https://github.com/nextlyhq/nextly/discussions) ·
+[Contributing](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md)

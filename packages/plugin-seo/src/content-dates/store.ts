@@ -16,7 +16,7 @@ import { and, asc, eq, inArray, ne } from "@nextlyhq/plugin-sdk/db";
 import { isUniqueViolation } from "@nextlyhq/plugin-sdk/schema";
 
 import { sha256 } from "../address-record/rows";
-import { heldLanguages } from "../languages/versions";
+import { heldLanguages, holderKeyOf } from "../languages/versions";
 import { contentDates } from "../schema/tables";
 
 /** How many pages one read or delete names. */
@@ -27,8 +27,8 @@ export function pageDateKey(holder: AddressHolder, locale: string): string {
   return sha256(`${holder.collection}|${holder.id}|${locale}`);
 }
 
-/** A stored date, as ISO text. */
-function isoOf(value: unknown): string | undefined {
+/** A stored date, as ISO text; none where `value` is not one. */
+export function isoOf(value: unknown): string | undefined {
   const date =
     value instanceof Date
       ? value
@@ -51,21 +51,50 @@ export async function readContentDates(
   ids: readonly string[],
   locale: string
 ): Promise<Map<string, string>> {
+  const dates = await readContentDatesOf(
+    ctx,
+    ids.map(id => ({ collection, id })),
+    locale
+  );
+  return new Map(
+    ids.flatMap(id => {
+      const changed = dates.get(holderKeyOf({ collection, id }));
+      return changed === undefined ? [] : [[id, changed] as const];
+    })
+  );
+}
+
+/**
+ * When the published content of each of `holders` last changed in
+ * `locale`, by its key (`holderKeyOf`), as ISO text: one read for the
+ * batch, of one type or of several. A page with no row is missing.
+ */
+export async function readContentDatesOf(
+  ctx: PluginContext,
+  holders: readonly AddressHolder[],
+  locale: string
+): Promise<Map<string, string>> {
   const found = new Map<string, string>();
   const columns = ctx.db.table(contentDates);
-  for (let at = 0; at < ids.length; at += PAGE) {
-    const keys = ids
-      .slice(at, at + PAGE)
-      .map(id => pageDateKey({ collection, id }, locale));
+  for (let at = 0; at < holders.length; at += PAGE) {
+    const asked = holders.slice(at, at + PAGE);
+    const wanted = new Set(asked.map(holderKeyOf));
     const rows = await ctx.db
       .select(contentDates)
-      .where(inArray(columns.pageKey, keys))
+      .where(
+        inArray(
+          columns.pageKey,
+          asked.map(holder => pageDateKey(holder, locale))
+        )
+      )
       .all();
     for (const row of rows as unknown as Record<string, unknown>[]) {
       const changed = isoOf(row.changedAt);
-      if (changed !== undefined && row.holderCollection === collection) {
-        found.set(String(row.holderId), changed);
-      }
+      const key = holderKeyOf({
+        collection: String(row.holderCollection),
+        id: String(row.holderId),
+      });
+      if (changed !== undefined && wanted.has(key)) found.set(key, changed);
     }
   }
   return found;

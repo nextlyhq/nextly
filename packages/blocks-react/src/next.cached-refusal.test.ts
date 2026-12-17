@@ -18,6 +18,12 @@
  * where the clock is read, for the site's time zone deciding the year on 31
  * December, and for the editor's canvas being handed the same year.
  *
+ * A link to one of the route's own entries is the third: its address is read
+ * by the entry's slug, and every read the Direct API makes takes the time,
+ * as core's does. A Menu asks for the page's own address on every page it is
+ * on, so a public block page holding one, or a Button linking to a page, is
+ * checked for where those reads take it.
+ *
  * Driven through the real route, the real reader and the real `cachedFind`,
  * with only the Direct API, the address store and the cache below them faked.
  */
@@ -419,5 +425,128 @@ describe("the site's current year", () => {
       const nextly = siteIn(zone);
       expect(await onTheCanvas(nextly)).toBe((await published(nextly)).year);
     }
+  });
+});
+
+/** Whether `row` matches `where`, as the Direct API filters a read. */
+function matches(
+  row: Readonly<Record<string, unknown>>,
+  where: Readonly<Record<string, unknown>> | undefined
+): boolean {
+  if (where === undefined) return true;
+  return Object.entries(where).every(([key, test]) => {
+    if (key === "or" || key === "and") {
+      const parts = test as readonly Record<string, unknown>[];
+      return key === "or"
+        ? parts.some(part => matches(row, part))
+        : parts.every(part => matches(row, part));
+    }
+    const value = String(row[key]);
+    const asked = test as Record<string, unknown>;
+    if ("equals" in asked) return value === String(asked.equals);
+    if ("in" in asked) {
+      return (asked.in as readonly unknown[]).map(String).includes(value);
+    }
+    if ("less_than" in asked) return value < String(asked.less_than);
+    throw new Error(`The fake reads no ${JSON.stringify(asked)}.`);
+  });
+}
+
+/**
+ * A site of two block pages whose every read takes the time, as core's
+ * `find` does for the releases it applies: the page at `about` drawing
+ * `nodes`, and the page at `contact`.
+ */
+function linkingSite(nodes: readonly unknown[]) {
+  const rows = [
+    {
+      id: "p1",
+      slug: "about",
+      title: "About",
+      content: { formatVersion: DOCUMENT_FORMAT_VERSION, kind: "page", nodes },
+    },
+    { id: "p2", slug: "contact", title: "Contact" },
+  ];
+  return {
+    find: vi.fn(async (args: Record<string, unknown>) => {
+      // The instant core takes for each read.
+      void new Date();
+      const found =
+        args.collection === "pages"
+          ? rows.filter(row =>
+              matches(row, args.where as Record<string, unknown> | undefined)
+            )
+          : [];
+      const limit = typeof args.limit === "number" ? args.limit : found.length;
+      return {
+        items: found.slice(0, limit),
+        meta: { total: found.length, hasNext: found.length > limit },
+      };
+    }),
+    findByID: vi.fn(async () => null),
+    findSingle: vi.fn(async () => null),
+    publicSiteSettings: vi.fn(async () => ({
+      applicationName: "Acme",
+      siteUrl: null,
+      logoUrl: null,
+      timezone: null,
+    })),
+    media: { findByID: vi.fn(async () => null) },
+    plugins: {},
+  };
+}
+
+describe("a public block page linking to its route's own pages", () => {
+  /** The page at `about`, drawn while the clock is watched. */
+  async function drawnWatched(nodes: readonly unknown[]) {
+    const nextly = linkingSite(nodes);
+    const clock = watchClock();
+    clock.on = true;
+    const { markup } = await published(nextly as never);
+    clock.on = false;
+    return {
+      markup,
+      clock,
+      // As above: the structured-data step's start of an instance this
+      // process never has is the one read that is not the page's.
+      outside: clock.outside.filter(
+        stack => !stack.includes("startForProviders")
+      ),
+    };
+  }
+
+  it("reads a Menu's own-page address only inside a cached read, so the page prerenders", async () => {
+    const { markup, clock, outside } = await drawnWatched([
+      {
+        id: "menu",
+        type: "core/menu",
+        version: 1,
+        props: {
+          links: [
+            { id: "here", label: "About", href: "/about" },
+            { id: "there", label: "Contact", href: "/contact" },
+          ],
+        },
+      },
+    ]);
+    // The control: the page's own address was read, and marks its link.
+    expect(markup).toMatch(/<a[^>]*href="\/about"[^>]*aria-current="page"/);
+    expect(clock.inside).toBeGreaterThan(0);
+    expect(outside).toEqual([]);
+  });
+
+  it("reads a Button's link to another page only inside a cached read", async () => {
+    const { markup, clock, outside } = await drawnWatched([
+      {
+        id: "button",
+        type: "core/button",
+        version: 1,
+        props: { label: "Contact us", entryCollection: "pages", entryId: "p2" },
+      },
+    ]);
+    // The control: the picked page's address was read and drawn.
+    expect(markup).toContain('href="/contact"');
+    expect(clock.inside).toBeGreaterThan(0);
+    expect(outside).toEqual([]);
   });
 });

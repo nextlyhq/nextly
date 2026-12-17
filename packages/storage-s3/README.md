@@ -1,31 +1,21 @@
 # @nextlyhq/storage-s3
 
-Amazon S3 (and S3-compatible: Cloudflare R2, MinIO, DigitalOcean Spaces) storage adapter for Nextly.
-
-<p align="center">
-  <a href="https://www.npmjs.com/package/@nextlyhq/storage-s3"><img alt="npm" src="https://img.shields.io/npm/v/@nextlyhq/storage-s3?style=flat-square&label=npm&color=cb3837" /></a>
-  <a href="https://github.com/nextlyhq/nextly/blob/main/LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/nextlyhq/nextly?style=flat-square&color=blue" /></a>
-  <a href="https://nextlyhq.com/docs"><img alt="Status" src="https://img.shields.io/badge/status-alpha-orange?style=flat-square" /></a>
-</p>
+Media storage on Amazon S3 and S3-compatible services, such as Cloudflare R2, for [Nextly](https://nextlyhq.com).
 
 > [!IMPORTANT]
 > Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
 
-## What it is
-
-Stores Nextly media uploads on Amazon S3 or an S3-compatible object store. Cloudflare R2, MinIO and DigitalOcean Spaces all work via the same adapter; you do not need separate packages.
-
-> **You do not need this for development.** Nextly's default storage is local disk under `./public/uploads/`. Install this when you are ready to move uploads to a cloud object store, typically for production deployments.
-
-## Installation
+## Install
 
 ```bash
-pnpm add @nextlyhq/storage-s3
+npm install --save-exact @nextlyhq/storage-s3@alpha
 ```
 
-## Quick usage
+Keep it on the same version as your other Nextly packages. The AWS SDK comes with it.
 
-Register the storage adapter in `nextly.config.ts`:
+## Usage
+
+Add the plugin to `storage` in `nextly.config.ts`, and list the collections it stores:
 
 ```ts
 import { defineConfig } from "nextly/config";
@@ -35,7 +25,7 @@ export default defineConfig({
   storage: [
     s3Storage({
       bucket: process.env.S3_BUCKET!,
-      region: process.env.AWS_REGION!,
+      region: process.env.S3_REGION!,
       accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
       secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
       collections: { media: true },
@@ -44,18 +34,7 @@ export default defineConfig({
 });
 ```
 
-## Required environment variables
-
-| Variable                | Required?                   | Default | Notes                         |
-| ----------------------- | --------------------------- | ------- | ----------------------------- |
-| `S3_BUCKET`             | yes                         | (none)  |                               |
-| `AWS_REGION`            | yes for AWS                 | (none)  | Use `auto` for Cloudflare R2. |
-| `AWS_ACCESS_KEY_ID`     | yes (if not using IAM role) | (none)  |                               |
-| `AWS_SECRET_ACCESS_KEY` | yes (if not using IAM role) | (none)  |                               |
-
-You can also pass these explicitly to `s3Storage(...)` instead of using env vars.
-
-## Cloudflare R2
+New uploads to the `media` collection now go to the bucket. One adapter covers every S3-compatible service. Cloudflare R2 needs its endpoint and a public URL:
 
 ```ts
 s3Storage({
@@ -69,21 +48,22 @@ s3Storage({
 });
 ```
 
-## MinIO
+A server you run yourself usually needs path-style URLs too:
 
 ```ts
 s3Storage({
-  bucket: "my-bucket",
-  region: "us-east-1",
-  endpoint: "https://minio.example.com",
+  bucket: process.env.S3_BUCKET!,
+  region: process.env.S3_REGION!,
+  endpoint: process.env.S3_ENDPOINT!, // e.g. "https://s3.example.com"
   forcePathStyle: true,
-  accessKeyId: process.env.MINIO_ACCESS_KEY!,
-  secretAccessKey: process.env.MINIO_SECRET_KEY!,
+  publicUrl: process.env.S3_PUBLIC_URL, // e.g. "https://s3.example.com/my-bucket"
+  accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
+  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
   collections: { media: true },
 });
 ```
 
-## Per-collection configuration
+Each collection can take its own settings, such as a folder prefix, signed downloads or uploads straight from the browser:
 
 ```ts
 s3Storage({
@@ -101,31 +81,27 @@ s3Storage({
 });
 ```
 
-With `clientUploads`, the browser asks for a pre-signed URL with the file's name, type and exact size. Nextly checks them first (name, extension, type allowlist, size; never an SVG), and the URL binds the type and the exact size, so S3 refuses any other file. It binds the configured `cacheControl` too, so a direct upload is cached as a server upload is: send every header in the response's `headers`, as it is (a bucket CORS rule that lists its allowed headers must allow `content-type` and `cache-control`). The bytes themselves don't pass through Nextly, so their content is not checked.
+## Before you use it
 
-## Main exports
-
-- `s3Storage`: plugin factory for `defineConfig.storage`
-- `S3StorageAdapter`: the adapter class (advanced)
-- Type exports: `S3StorageConfig`, `S3CollectionConfig`
-
-## Compatibility
-
-| Tool     | Version                                           |
-| -------- | ------------------------------------------------- |
-| Node.js  | 22.12+ or 24+                                     |
-| `nextly` | 0.0.x                                             |
-| Stores   | AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces |
+- **You don't need it on your own machine.** With no storage plugin, Nextly stores uploads on local disk in `.nextly/uploads/`. That disk does not last on a serverless host, which is when this package is needed.
+- **Set `publicUrl` for anything but Amazon S3.** Without it, file URLs point at Amazon S3. Use the bucket's path-style address (`{endpoint}/{bucket}`), the server's website endpoint, or a CDN in front of either.
+- **Objects are uploaded `private` by default.** For a file's URL to load in a browser, the bucket must allow anonymous reads (a bucket policy granting `s3:GetObject`), or set `acl: "public-read"` where the bucket allows it. R2 ignores ACLs: set public access in its dashboard.
+- **`clientUploads` sends the bytes straight to the bucket.** Nextly checks the file's name, type and size before it signs the URL, and the URL binds the type, the exact size and `cacheControl`. Nextly never sees the bytes, so their content is not checked. SVGs always take the standard upload. A bucket CORS rule that lists its allowed headers must allow `content-type` and `cache-control`.
+- **Switching storage moves nothing.** Files uploaded before stay where they were, and their stored URLs still point there.
 
 ## Documentation
 
-- [**Media and storage docs**](https://nextlyhq.com/docs/guides/media-storage)
+- [Media and storage](https://nextlyhq.com/docs/guides/media-storage#s3-adapter): every option, DigitalOcean Spaces, Supabase Storage and choosing storage from environment variables
+- [Private files](https://nextlyhq.com/docs/guides/private-files)
+- [Media upload security](https://nextlyhq.com/docs/configuration/media-upload-security)
 
 ## Related packages
 
-- [`@nextlyhq/storage-vercel-blob`](../storage-vercel-blob)
-- [`@nextlyhq/storage-uploadthing`](../storage-uploadthing)
+- [`nextly`](https://www.npmjs.com/package/nextly): the CMS core
+- [`@nextlyhq/storage-vercel-blob`](https://www.npmjs.com/package/@nextlyhq/storage-vercel-blob): media storage on Vercel Blob
 
 ## License
 
-[MIT](../../LICENSE.md)
+[MIT](https://github.com/nextlyhq/nextly/blob/main/LICENSE.md). Part of
+[Nextly](https://github.com/nextlyhq/nextly): [Discussions](https://github.com/nextlyhq/nextly/discussions) ·
+[Contributing](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md)

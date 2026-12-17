@@ -171,8 +171,10 @@ function ThumbnailCopy({
     };
   }, []);
   if (copy === undefined) return null;
+  // An action under Poster, not a setting: on its own line, not as a row
+  // with a label.
   return (
-    <div className="nx-inspector__field">
+    <div className="nx-embed-thumbnail">
       <Button
         type="button"
         size="sm"

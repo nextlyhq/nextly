@@ -22,7 +22,11 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import { deletionKey, type Deletion } from "../migrate/data-loss-consent";
-import { entityOwners, type CoveredEntity } from "../migrate/entity-coverage";
+import {
+  entityOwners,
+  type CoveredEntity,
+  type EntityOwners,
+} from "../migrate/entity-coverage";
 import { coverRunDeletions } from "../migrate/entity-shared-rows";
 import { functionsDefinedBy, runDeletions } from "../migrate/file-deletions";
 import { offlineDeletionFacts } from "../migrate/offline-deletion-facts";
@@ -72,7 +76,9 @@ export interface DeletionPlan {
 
 /**
  * What a run's files delete: the main file's, for its header, every file's, for the consent, and
- * each file's own, in run order, for `refuseDeletionsBeforeReads`.
+ * each file's own, in run order, for `refuseDeletionsBeforeReads` and the report of what each
+ * file does. An entity's rows in shared tables go in the run that applies a file, not in a
+ * statement of it, so they are in `all` alone.
  */
 export interface JudgedDeletions {
   main: Deletion[];
@@ -153,34 +159,46 @@ export function judgedDeletions(args: {
   // An entity's rows in shared tables go only with an entity the config no longer declares: a
   // main table dropped while its entity stays, under a table of another name, takes none.
   const removed = args.plan.removedEntities ?? [];
-  const perFile = coverRunDeletions(
+  const run = coverRunDeletions(
     read,
-    // Read from no server: the dialect's own rule, and exact names on MySQL, whose rule is the
-    // server's setting. Exact names can only ask for more consent, never less.
-    entityOwners(args.plan.entities ?? [], {
-      identifierCase:
-        args.dialect === "mysql"
-          ? "preserve"
-          : identifierCaseRules({ dialect: args.dialect }).tables,
-    }),
+    offlineEntityOwners(args.plan.entities ?? [], args.dialect),
     entity =>
       removed.some(
         r => r.slug === entity.slug && REMOVED_KIND[r.kind] === entity.kind
       )
   ).map(deletions => deletions.map(d => withReason(d, args.plan)));
   const seen = new Set<string>();
-  const all = perFile.flat().filter(deletion => {
+  const all = run.flat().filter(deletion => {
     const key = deletionKey(deletion);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
-  // The main file's header names what the file itself deletes: an entity's rows in shared tables
-  // go in the run that applies it, not in a statement of the file.
-  const main = (perFile[args.main] ?? []).filter(
-    deletion => deletion.kind !== "rows" || deletion.of === undefined
+  // What each file itself deletes: an entity's rows in shared tables go in the run that applies
+  // it, not in a statement of the file.
+  const perFile = run.map(deletions =>
+    deletions.filter(
+      deletion => deletion.kind !== "rows" || deletion.of === undefined
+    )
   );
-  return { main, all, perFile };
+  return { main: perFile[args.main] ?? [], all, perFile };
+}
+
+/**
+ * Whose each of `entities`' tables is, read from no server: the dialect's own rule for comparing
+ * names, and exact names on MySQL, whose rule is the server's setting. Exact names can only ask
+ * for more consent, never less.
+ */
+export function offlineEntityOwners(
+  entities: readonly CoveredEntity[],
+  dialect: SupportedDialect
+): EntityOwners {
+  return entityOwners(entities, {
+    identifierCase:
+      dialect === "mysql"
+        ? "preserve"
+        : identifierCaseRules({ dialect }).tables,
+  });
 }
 
 /** The main file's UP as `nextly migrate` splits it: the statements as the file writes them. */
@@ -258,11 +276,14 @@ function reasonFor(deletion: Deletion, plan: DeletionPlan): string | undefined {
         : undefined;
     }
     case "rows": {
+      // A field kept per language has its entries' rows deleted from its translations table too.
       const emptied = (plan.resolutions ?? [])
         .filter(
           r =>
             r.kind === "delete_nonconforming" &&
-            same(r.tableName, deletion.table)
+            (same(r.tableName, deletion.table) ||
+              (r.perLanguage !== undefined &&
+                same(r.perLanguage.companionTable, deletion.table)))
         )
         .map(r => r.columnName);
       return emptied.length === 0

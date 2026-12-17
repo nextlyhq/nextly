@@ -27,7 +27,7 @@ import {
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useReleasesContaining } from "@admin/hooks/queries/useReleasesContaining";
-import { useCan } from "@admin/hooks/useCan";
+import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import type { Release, ReleaseDocumentRef } from "@admin/types/releases";
 
 import { PanelSection } from "./PanelSection";
@@ -44,7 +44,9 @@ export function PublishingSection({
   /** The document as releases address it; absent before it is saved. */
   document: ReleaseDocumentRef | undefined;
 }): JSX.Element | null {
-  const canRead = useCan("read-content-releases");
+  // The admin's one releases capability: creating or publishing a release
+  // implies reading them, as the server decides it.
+  const canRead = useCurrentUserPermissions().capabilities.canViewReleases;
   const { data, isError } = useReleasesContaining(document, canRead);
   if (!canRead || document === undefined) return null;
   const releases = data?.items ?? [];

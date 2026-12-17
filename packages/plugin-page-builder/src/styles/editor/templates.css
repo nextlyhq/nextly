@@ -1,0 +1,21 @@
+/*
+ * The template preview strip: its picker of entries to preview with, and the
+ * toast that says which one is shown. The picker's own look is the builder's
+ * `nx-preview-picker`; these set its size, as the popover's defaults would
+ * otherwise.
+ */
+
+.nx-pb-preview-picker {
+  width: 26.25rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0;
+}
+
+.nx-pb-preview-picker__search {
+  height: 2.5rem;
+}
+
+/* The entry's title, named in the toast. */
+.nx-pb-preview-toast__title {
+  font-weight: 500;
+}

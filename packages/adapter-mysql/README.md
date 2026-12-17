@@ -1,52 +1,28 @@
 # @nextlyhq/adapter-mysql
 
-MySQL database adapter for Nextly. Built on `mysql2` with connection pooling and transactions.
-
-<p align="center">
-  <a href="https://www.npmjs.com/package/@nextlyhq/adapter-mysql"><img alt="npm" src="https://img.shields.io/npm/v/@nextlyhq/adapter-mysql?style=flat-square&label=npm&color=cb3837" /></a>
-  <a href="https://github.com/nextlyhq/nextly/blob/main/LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/nextlyhq/nextly?style=flat-square&color=blue" /></a>
-  <a href="https://nextlyhq.com/docs"><img alt="Status" src="https://img.shields.io/badge/status-alpha-orange?style=flat-square" /></a>
-</p>
+The MySQL database adapter for [Nextly](https://nextlyhq.com).
 
 > [!IMPORTANT]
 > Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
 
-## What it is
-
-The MySQL adapter for Nextly. Use this if your database is MySQL or a MySQL-compatible cloud database (MariaDB, TiDB, Aurora MySQL, PlanetScale, Vitess work on best-effort).
-
-> [!NOTE]
-> **PostgreSQL is the recommended dialect for new Nextly projects.** MySQL works, but it lacks several features Nextly leans on natively in PostgreSQL. The adapter emulates or works around the gaps (see [Dialect notes](#dialect-notes) below). Choose MySQL only if you already standardize on it; choose [`@nextlyhq/adapter-postgres`](../adapter-postgres) for new builds.
-
-## Installation
+## Install
 
 ```bash
-pnpm add @nextlyhq/adapter-mysql mysql2
+npm install --save-exact @nextlyhq/adapter-mysql@alpha mysql2
 ```
 
-## Quick usage
+Add `mysql2`, the driver, to your app's dependencies as well. Keep the adapter on the same version as your other Nextly packages. `npx create-nextly-app@alpha` installs both when you choose MySQL.
 
-Nextly selects the adapter from your `.env` file. Install the package and set:
+## Usage
+
+Nextly picks the adapter from your environment, so there is no code to write. In `.env`:
 
 ```bash
 DB_DIALECT=mysql
-DATABASE_URL=mysql://user:password@localhost:3306/mydb
+DATABASE_URL=mysql://user:password@localhost:3306/nextly
 ```
 
-That is it. Nextly's runtime instantiates the adapter on boot.
-
-## Required environment variables
-
-| Variable       | Required?   | Default                  | Notes                                   |
-| -------------- | ----------- | ------------------------ | --------------------------------------- |
-| `DATABASE_URL` | yes         | (none)                   | Standard `mysql://...` URL.             |
-| `DB_DIALECT`   | recommended | (auto-detected from URL) | One of `postgresql`, `mysql`, `sqlite`. |
-
-For SSL on managed providers (PlanetScale, Aurora MySQL), include the SSL params in the URL or set `MYSQL_SSL=true`.
-
-## Programmatic usage (advanced)
-
-For custom bootstrap such as test harnesses or scripts:
+Nextly connects on its first request. For a script, a background worker or a test, create an adapter yourself:
 
 ```ts
 import { createMySqlAdapter } from "@nextlyhq/adapter-mysql";
@@ -58,47 +34,27 @@ const adapter = createMySqlAdapter({
 await adapter.connect();
 ```
 
-Most users do not need this.
+## Before you use it
 
-## Supported MySQL versions
-
-- MySQL 8.0 or newer required
-- MySQL-compatible variants (MariaDB, TiDB, Aurora MySQL, PlanetScale, Vitess) work on best-effort. The adapter detects the variant at connect time and warns when behavior may diverge.
-
-## Dialect notes
-
-MySQL lacks a few features Nextly uses natively in PostgreSQL. The adapter emulates or works around them:
-
-- **`RETURNING` clause:** emulated with an extra `SELECT` after writes.
-- **`ILIKE`:** emulated as `LOWER(...) LIKE LOWER(...)`.
-- **Savepoints:** a transaction opened inside another joins it flat, with no savepoint of its own. The transaction context still sets savepoints (`savepoint`, `rollbackToSavepoint`, `releaseSavepoint`).
-- **`JSONB`:** not available; `JSON` columns are used instead.
-
-## Main exports
-
-- `MySqlAdapter`: the adapter class
-- `createMySqlAdapter`: factory for programmatic use
-- `isMySqlAdapter`: type guard
-- Type exports: `MySqlAdapterConfig`
-
-## Compatibility
-
-| Tool     | Version       |
-| -------- | ------------- |
-| Node.js  | 22.12+ or 24+ |
-| `mysql2` | 3+            |
-| `nextly` | 0.0.x         |
+- **MySQL 8.0 or later.** The adapter refuses an older MySQL when it connects. MariaDB, TiDB, Aurora MySQL, PlanetScale and Vitess connect with a warning and are best effort: Nextly is tested against MySQL 8 only.
+- **Some PostgreSQL features are emulated.** `RETURNING` and `ILIKE` are rewritten, JSON is stored as `JSON` rather than JSONB, a transaction opened inside another joins it with no savepoint of its own, and `upsert` accepts only a table whose conflict columns are its one unique key.
+- **SSL is off unless you pass `ssl`** to the adapter.
+- **On Vercel,** the pool defaults to 3 connections. Install `@vercel/functions` in the app so idle connections close before an instance is suspended.
 
 ## Documentation
 
-- [**MySQL adapter docs**](https://nextlyhq.com/docs/database/mysql)
-- [**Database support and version policy**](https://nextlyhq.com/docs/database/support)
+- [MySQL setup](https://nextlyhq.com/docs/database/mysql): connection strings, charset, pool, SSL and the differences from PostgreSQL
+- [Database support](https://nextlyhq.com/docs/database/support): versions and MySQL-compatible variants
+- [Database connections on Vercel](https://nextlyhq.com/docs/guides/deployment#database-connections-on-vercel)
 
 ## Related packages
 
-- [`@nextlyhq/adapter-postgres`](../adapter-postgres): recommended for new projects
-- [`@nextlyhq/adapter-sqlite`](../adapter-sqlite)
+- [`nextly`](https://www.npmjs.com/package/nextly): the CMS core
+- [`@nextlyhq/adapter-postgres`](https://www.npmjs.com/package/@nextlyhq/adapter-postgres): the PostgreSQL adapter
+- [`@nextlyhq/adapter-sqlite`](https://www.npmjs.com/package/@nextlyhq/adapter-sqlite): the SQLite adapter
 
 ## License
 
-[MIT](../../LICENSE.md)
+[MIT](https://github.com/nextlyhq/nextly/blob/main/LICENSE.md). Part of
+[Nextly](https://github.com/nextlyhq/nextly): [Discussions](https://github.com/nextlyhq/nextly/discussions) ·
+[Contributing](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md)

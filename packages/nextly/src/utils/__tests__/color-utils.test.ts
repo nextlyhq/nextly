@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import {
   getBrandingCss,
   getForegroundForBackground,
+  getHoverForBackground,
   hexToCssColor,
   isValidHex,
 } from "../color-utils";
@@ -116,6 +117,109 @@ describe("getForegroundForBackground", () => {
   });
 });
 
+describe("getHoverForBackground", () => {
+  /** An emitted `hsl(H S% L%)` as the browser paints it, in hex. */
+  const hexOf = (css: string): string => {
+    const match = /^hsl\(([\d.]+) ([\d.]+)% ([\d.]+)%\)$/.exec(css);
+    if (!match) throw new Error(`not an hsl() colour: ${css}`);
+    const [h, s, l] = [
+      Number(match[1]) / 360,
+      Number(match[2]) / 100,
+      Number(match[3]) / 100,
+    ];
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    const channel = (t: number): string => {
+      const u = t < 0 ? t + 1 : t > 1 ? t - 1 : t;
+      const c =
+        u < 1 / 6
+          ? p + (q - p) * 6 * u
+          : u < 1 / 2
+            ? q
+            : u < 2 / 3
+              ? p + (q - p) * (2 / 3 - u) * 6
+              : p;
+      return Math.round(c * 255)
+        .toString(16)
+        .padStart(2, "0");
+    };
+    return `#${channel(h + 1 / 3)}${channel(h)}${channel(h - 1 / 3)}`;
+  };
+  const luminance = (hex: string): number => {
+    const channel = (offset: number) => {
+      const c = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  };
+  const ratio = (a: string, b: string): number => {
+    const la = luminance(a);
+    const lb = luminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+
+  /** Which way the hover moved the fill; "unmoved" when it did not. */
+  const direction = (fill: string, hover: string): string =>
+    luminance(hover) > luminance(fill)
+      ? "lighter"
+      : luminance(hover) < luminance(fill)
+        ? "darker"
+        : "unmoved";
+
+  it("keeps the label at 4.5:1 and moves the fill, for every brand", () => {
+    // Every 17th step of each channel: 4,096 brands from black to white.
+    const steps = Array.from({ length: 16 }, (_, i) =>
+      (i * 17).toString(16).padStart(2, "0")
+    );
+    const found: string[] = [];
+    for (const r of steps) {
+      for (const g of steps) {
+        for (const b of steps) {
+          const fill = `#${r}${g}${b}`;
+          const label = hexOf(getForegroundForBackground(fill));
+          const hover = hexOf(getHoverForBackground(fill));
+          if (ratio(hover, label) < 4.5) {
+            found.push(`${fill}: label ${ratio(hover, label).toFixed(2)}:1`);
+          }
+          if (ratio(hover, fill) < 1.03) {
+            found.push(`${fill}: hover barely moves (${hover})`);
+          }
+        }
+      }
+    }
+    expect(found).toEqual([]);
+  });
+
+  it.each([
+    // The e2e brand: its label is black, so hover lightens, away from it.
+    ["#6366f1", "lighter"],
+    // A blue under a white label darkens, away from it.
+    ["#2563eb", "darker"],
+    // A light amber under the dark label lightens.
+    ["#f59e0b", "lighter"],
+  ])("moves %s away from its label: %s", (fill, way) => {
+    const hover = hexOf(getHoverForBackground(fill));
+    const label = hexOf(getForegroundForBackground(fill));
+    expect(direction(fill, hover)).toBe(way);
+    // Away from the label, the hovered pair reads better than at rest.
+    expect(ratio(hover, label)).toBeGreaterThan(ratio(fill, label));
+  });
+
+  it.each([
+    ["#000000", "lighter"],
+    ["#ffffff", "darker"],
+  ])(
+    "moves %s, which has no room away from its label, toward it: %s",
+    (fill, way) => {
+      const hover = hexOf(getHoverForBackground(fill));
+      expect(direction(fill, hover)).toBe(way);
+      expect(
+        ratio(hover, hexOf(getForegroundForBackground(fill)))
+      ).toBeGreaterThanOrEqual(7);
+    }
+  );
+});
+
 describe("isValidHex", () => {
   it.each(["#6366f1", "#ABCDEF"])("accepts %s", v =>
     expect(isValidHex(v)).toBe(true)
@@ -153,6 +257,7 @@ describe("getBrandingCss", () => {
     for (const token of [
       "--nx-primary:",
       "--nx-primary-foreground:",
+      "--nx-primary-hover:",
       "--nx-ring:",
       "--nx-focus-ring:",
       "--nx-sidebar-ring:",

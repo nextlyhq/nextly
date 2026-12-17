@@ -61,6 +61,50 @@ const program = createProgram();
 const paths = commandPaths(program);
 
 /**
+ * The names a refusal of the unknown command `typed` suggests, in order: the one of
+ * `(Did you mean <name>?)`, or each of `(Did you mean one of <a>, <b>?)`. None where the refusal
+ * names no command typed so.
+ */
+function suggestedFor(printed: string, typed: string): string[] {
+  const found = new RegExp(
+    `error: unknown command '${typed}'\\n\\(Did you mean (?:one of )?([^?]+)\\?\\)`
+  ).exec(printed);
+  return found?.[1] === undefined ? [] : found[1].split(", ");
+}
+
+/**
+ * The names the command at `path` answers to, as a refusal may suggest them: its own and its
+ * aliases (a plural group also answers to its singular), sorted. The misspelt name is one edit
+ * from its own, so it may be as near to an alias; anything else suggested is another command.
+ */
+function namesOf(path: string[]): string[] {
+  const command = commandAt(program, path);
+  const typed = misspelt(path.at(-1) ?? "");
+  return [command.name(), ...command.aliases()]
+    .filter(name => name === command.name() || within(typed, name, 1))
+    .sort();
+}
+
+/** Whether `a` and `b` are at most `edits` single-character edits apart. */
+function within(a: string, b: string, edits: number): boolean {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let diagonal = row[0] ?? 0;
+    row[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const above = row[j] ?? 0;
+      row[j] = Math.min(
+        above + 1,
+        (row[j - 1] ?? 0) + 1,
+        diagonal + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+      diagonal = above;
+    }
+  }
+  return (row[b.length] ?? Number.POSITIVE_INFINITY) <= edits;
+}
+
+/**
  * What `path` cannot run without: a value for each required argument and
  * mandatory option. Commander refuses their absence before an unknown option,
  * so a case without them would never reach the option it misspells.
@@ -124,9 +168,7 @@ describe("a misspelt command", () => {
         misspelt(name),
       ]);
       expect(exitCode).toBe(1);
-      expect(printed).toContain(
-        `error: unknown command '${misspelt(name)}'\n(Did you mean ${name}?)`
-      );
+      expect(suggestedFor(printed, misspelt(name))).toEqual(namesOf(path));
       expect(printed).toContain(HELP_HINT);
     }
   );
@@ -147,9 +189,7 @@ describe("a misspelt command asked for its help", () => {
         "--help",
       ]);
       expect(exitCode).toBe(1);
-      expect(printed).toContain(
-        `error: unknown command '${misspelt(name)}'\n(Did you mean ${name}?)`
-      );
+      expect(suggestedFor(printed, misspelt(name))).toEqual(namesOf(path));
       // The parent's help is not printed beside the refusal.
       expect(printed).not.toContain("Usage:");
     }

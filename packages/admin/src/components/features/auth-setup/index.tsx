@@ -22,6 +22,9 @@ import { getCsrfToken } from "@admin/lib/api/csrf";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import type { ActionResponse } from "@admin/lib/api/response-types";
 
+import { HowDidYouHear } from "./HowDidYouHear";
+import { UsageDataSwitch } from "./UsageDataSwitch";
+import { useFirstAdminUsageAnswers } from "./useFirstAdminUsageAnswers";
 import { useSetupTokenRequired } from "./useSetupTokenRequired";
 
 export function Setup(): JSX.Element {
@@ -31,6 +34,7 @@ export function Setup(): JSX.Element {
   const [isLoading, setIsLoading] = useState(false);
   const tokenRequired = useSetupTokenRequired();
   const [setupToken, setSetupToken] = useState("");
+  const usage = useFirstAdminUsageAnswers();
 
   const form = useSignupForm();
   // A refused submission is shown in the form, where it stays while the
@@ -53,6 +57,7 @@ export function Setup(): JSX.Element {
         password: values.password,
         csrfToken,
         ...(tokenRequired ? { setupToken: setupToken.trim() } : {}),
+        ...usage.requestFields(),
       });
 
       // Prefer the server message; fall back to the welcome string
@@ -122,13 +127,26 @@ export function Setup(): JSX.Element {
 
           <AuthSignupFields />
 
+          <UsageDataSwitch
+            checked={usage.shareUsageData}
+            lockedBy={usage.usageLockedBy}
+            onCheckedChange={usage.onUsageChoice}
+          >
+            {usage.askHeardFrom ? (
+              <HowDidYouHear
+                answer={usage.heardFrom}
+                onAnswerChange={usage.setHeardFrom}
+              />
+            ) : null}
+          </UsageDataSwitch>
+
           <Button
             size="md"
             type="submit"
             // Until setup-status says whether the token is needed, a submit
             // could go without a field the server requires.
             disabled={isLoading || tokenRequired === undefined}
-            className="w-full h-11 rounded-md shadow-none bg-primary text-primary-foreground hover:bg-primary/90 active:scale-[0.98] transition-all duration-100 mt-2"
+            className="w-full h-11 rounded-md shadow-none active:scale-[0.98] transition-all duration-100 mt-2"
           >
             {isLoading ? (
               <Loader2 className="h-4 w-4 animate-spin ml-2" />

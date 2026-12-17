@@ -23,12 +23,12 @@ export interface RegisteredPluginPage {
   fullPath: string;
   /** Component path resolved via the component registry. */
   component: string;
-  /** Permission required to view this page (route-level RBAC, D36). */
-  requiredPermission?: string;
+  /** Permission required to view this page, or any one of several (D36). */
+  requiredPermission?: string | string[];
   /**
-   * The rail section to select while this page is open, as declared by the
-   * contributing plugin. Absent means the plugin expressed no preference and
-   * the page belongs under Plugins.
+   * The rail section to select while this page is open, from the place it
+   * belongs to (`pluginSurfaceSection`). `NO_RAIL_SECTION` for a page placed
+   * nowhere, which lights no rail entry; absent is read the same way.
    */
   section?: ActiveNavSection;
 }
@@ -63,7 +63,7 @@ export function registerPluginPage(args: {
   slug: string;
   path: string;
   component: string;
-  requiredPermission?: string;
+  requiredPermission?: string | string[];
   section?: ActiveNavSection;
 }): void {
   const fullPath = pluginPagePath(args.slug, args.path);
@@ -81,7 +81,7 @@ export function registerPluginPages(
   pages: Array<{
     path: string;
     component: string;
-    requiredPermission?: string;
+    requiredPermission?: string | string[];
     section?: ActiveNavSection;
   }>
 ): void {

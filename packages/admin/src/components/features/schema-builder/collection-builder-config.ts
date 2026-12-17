@@ -18,6 +18,8 @@ export const COLLECTION_BUILDER_CONFIG: BuilderConfig = {
   ],
   advancedFields: [
     "status",
+    // The review workflow it names, right after the Status switch it needs.
+    "workflow",
     "i18n",
     "versions",
     "revalidate",

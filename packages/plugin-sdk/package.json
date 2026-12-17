@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-sdk",
-  "version": "0.0.2-alpha.81",
+  "version": "0.0.2-alpha.92",
   "description": "Nextly Plugin SDK — the author-facing surface for building Nextly plugins; the plugin API stability boundary (see STABILITY.md).",
   "license": "MIT",
   "repository": {
@@ -91,11 +91,11 @@
     "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "dependencies": {
     "@nextlyhq/blocks-engine": "workspace:*",
-    "@nextlyhq/ui": "workspace:*"
+    "@nextlyhq/ui": "workspace:^"
   },
   "peerDependencies": {
     "@nextlyhq/admin": "workspace:*",
@@ -118,14 +118,14 @@
     "@nextlyhq/admin": "workspace:*",
     "@nextlyhq/tsconfig": "workspace:*",
     "@types/node": "^22.20.5",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "jsdom": "^27.1.0",
     "nextly": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public",

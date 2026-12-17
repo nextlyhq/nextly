@@ -19,7 +19,7 @@ import { DynamicCollectionSchemaService } from "../services/dynamic-collection-s
 describe("generateMigrationSQL — hasStatus", () => {
   describe.each(["sqlite", "postgresql", "mysql"] as const)(
     "dialect: %s",
-    (dialect) => {
+    dialect => {
       let service: DynamicCollectionSchemaService;
 
       beforeEach(() => {
@@ -45,6 +45,25 @@ describe("generateMigrationSQL — hasStatus", () => {
         expect(sql).toMatch(/DEFAULT\s+'draft'/i);
         // NOT NULL — every row has a lifecycle state
         expect(sql.toLowerCase()).toMatch(/not null/);
+      });
+
+      it("creates a required field's column nullable when hasStatus is true, and NOT NULL otherwise", () => {
+        // A draft may leave a required field empty; publishing holds it.
+        const summaryColumn = (sql: string) =>
+          sql.split("\n").find(line => /["`]summary["`]/.test(line)) ?? "";
+        const fields: FieldDefinition[] = [
+          { name: "summary", type: "text", required: true },
+        ];
+        expect(
+          summaryColumn(
+            service.generateMigrationSQL("dc_posts", fields, {
+              hasStatus: true,
+            })
+          )
+        ).not.toMatch(/not null/i);
+        expect(
+          summaryColumn(service.generateMigrationSQL("dc_posts", fields))
+        ).toMatch(/not null/i);
       });
 
       it("does NOT include a status column when hasStatus is false", () => {

@@ -32,6 +32,11 @@
 #   TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5435/nextly_test  (PG 17)
 #   TEST_MYSQL_URL=mysql://root:root@localhost:3307/nextly_test
 #   TEST_SQLITE_URL=:memory:  (or omit; sqlite tests default to in-memory)
+#
+# Opt-in, beside the PostgreSQL 17 URL (suites that need it skip without it):
+#   TEST_PGBOUNCER_URL=postgres://postgres:postgres@localhost:6435/nextly_test
+#   (PgBouncer in transaction mode in front of postgres17-test; the suites
+#   take its host, port and login from it and name their own database.)
 
 services:
   # PostgreSQL Test Database
@@ -107,6 +112,57 @@ services:
       retries: 5
       start_period: 10s
 
+  # PgBouncer in transaction mode, in front of postgres17-test
+  # Port: 6435 (mapped from container 5432)
+  # Credentials: postgres/postgres, any database postgres17-test has
+  # Why: hosts such as Neon's pooled URL, Supabase's transaction-mode pooler
+  # and self-hosted PgBouncer hand each transaction, and each statement run
+  # outside one, to whichever server connection is free. The suites that read
+  # TEST_PGBOUNCER_URL prove a feature still holds there. Two server
+  # connections, so statements from one client really do move between them.
+  # It reaches postgres17-test through the host's published port rather than
+  # by service name, so it works whichever compose project created that
+  # container. Startup parameters as a strict pooler takes them: one it does
+  # not track is refused (statement_timeout among them, so a statementTimeout
+  # the adapter is configured with fails the connect), and search_path is
+  # dropped without a word, as PgBouncer before 1.26 drops it when told to
+  # ignore `options`, so a configured schema the server never received is
+  # caught at connect.
+  # Start it after postgres17-test:
+  #   docker compose -f docker-compose.test.yml up -d pgbouncer-test
+  pgbouncer-test:
+    image: edoburu/pgbouncer:v1.26.1-p0
+    container_name: nextly-pgbouncer-test
+    environment:
+      DB_HOST: host.docker.internal
+      DB_PORT: "5435"
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      # The password kept in plain text, so PgBouncer can answer the server's
+      # SCRAM login (PostgreSQL 17's default) as well as the client's.
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      DEFAULT_POOL_SIZE: "2"
+      MAX_CLIENT_CONN: "200"
+      # Replaces the image's own default (extra_float_digits), which
+      # node-postgres never sends.
+      IGNORE_STARTUP_PARAMETERS: search_path
+      # host.docker.internal can resolve to an IPv6 address the container
+      # cannot reach as well as the IPv4 one, and PgBouncer tries them in
+      # turn. A failed connect is retried at once on the next address rather
+      # than after the default 15 seconds, which a waiting client would spend.
+      SERVER_LOGIN_RETRY: "0"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "6435:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5432"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
   # MySQL Test Database
   # Image: mysql:8.0 (explicit pin)
   # Port: 3307 (mapped from container 3306)
@@ -130,7 +186,18 @@ services:
     healthcheck:
       # With the root password: a ping without it is refused, and every refusal
       # is logged as "Access denied" every ten seconds.
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      #
+      # Over TCP (127.0.0.1), not the socket ("localhost"), as CI's MySQL
+      # services check. The suites log in from the host as root@'%' with
+      # mysql2, without TLS, and mysql2 3.26 no longer fetches the server's RSA
+      # key over a plain connection, which caching_sha2_password needs for a
+      # login its cache does not hold yet, as after every start of this tmpfs
+      # container. This ping logs in as root@'%' over TLS, so that account is
+      # cached before the container reports healthy. It also keeps a healthy
+      # report from the image's first-run server, which listens on no port.
+      # `pnpm worktree provision` logs in the same way, for a container
+      # created before this check changed.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
       interval: 10s
       timeout: 5s
       retries: 5

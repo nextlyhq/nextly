@@ -336,7 +336,11 @@ describe("spacingStart", () => {
   it("refuses a side that is set to a token", () => {
     const result = spacingStart({ $token: "space-4" }, 16);
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.reason).toMatch(/token/i);
+    if (!result.ok) {
+      expect(result.reason).toBe(
+        "This side uses a variable. Change it in the Style tab."
+      );
+    }
   });
 
   it("refuses auto, which is how a block is centred", () => {

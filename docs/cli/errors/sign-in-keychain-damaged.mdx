@@ -1,0 +1,25 @@
+---
+title: SIGN_IN_KEYCHAIN_DAMAGED
+description: "A sign-in the command line kept in the system keychain is not one it can read: it was edited, or kept by a version of the command line that kept it differently."
+---
+
+## Cause
+
+A sign-in the command line kept in the system keychain is not one it can read: it was edited, or kept by a version of the command line that kept it differently.
+
+The command line keeps each site's sign-in in the system keychain as one entry, under the service name `nextly` and the site's address. When that entry is there but is not a sign-in the command line can read, it is refused rather than taken as no sign-in: otherwise `nextly logout` would miss it and `nextly login` would write over it, leaving its sign-in live on the site with no copy here. The message names the site only; it never shows the entry's content, which holds tokens.
+
+## Fix
+
+- Remove the entry: in Keychain Access on macOS, Credential Manager on Windows, or your Secret Service's tool on Linux, delete the item whose service is `nextly` and whose account is the site's address.
+- Run `nextly login` again.
+- The sign-in the entry held stays live on the site until it ends: 90 days after it was made, or after 30 days unused.
+
+## Example
+
+```text
+✗ The sign-in kept in the system keychain for https://example.com is damaged and cannot be read.
+  Why:  It is not as the command line wrote it: it was edited, or kept by another version of the command line.
+  Next: Remove the system keychain entry named "nextly" for https://example.com, then run `nextly login` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-keychain-damaged  (SIGN_IN_KEYCHAIN_DAMAGED)
+```

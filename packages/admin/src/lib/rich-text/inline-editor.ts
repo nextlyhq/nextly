@@ -52,10 +52,52 @@
  * to prevent. The caller narrows with the engine's own predicate, which is
  * structural precisely because the value arrives as parsed JSON.
  *
+ * ## What a paste keeps
+ *
+ * Words pasted from a word processor or a web page keep their structure and
+ * lose their looks, as Google Docs, Notion and WordPress's block editor treat
+ * a paste from elsewhere: headings, lists, quotes, links, line breaks, and
+ * bold and italic words stay; fonts, sizes, colours, highlights, underlines,
+ * alignment, indents and spacing go, so pasted words take the page's own
+ * styles. Only what the host names as its own in a run's style stays
+ * ({@link InlineStyleForms.keepPasted}), so words copied within one editor keep
+ * a colour the site defines. Images and other embedded media go too (the
+ * passage holds words);
+ * a table, a code block or any other container keeps its words as
+ * paragraphs. A direction the source wrote down goes as well: each block's
+ * own words decide it, as they do for typed words.
+ *
+ * Applied to what Lexical's own clipboard import produced, at the command it
+ * hands every paste's nodes to (`SELECTION_INSERT_CLIPBOARD_NODES_COMMAND`),
+ * so HTML from anywhere and a copy from another Lexical editor are kept
+ * alike, and the insertion itself stays Lexical's. One gap is filled first:
+ * Word puts a list on the clipboard as paragraphs carrying `mso-list`, which
+ * Lexical turns into lists only in an editor built from its extensions, so
+ * those paragraphs are read as the list they are before the import runs.
+ *
  * @module lib/rich-text/inline-editor
  */
 
-import type { EditorState, LexicalNode } from "lexical";
+import type {
+  EditorState,
+  ElementNode,
+  LexicalNode,
+  RangeSelection,
+} from "lexical";
+
+import {
+  drawnJson,
+  rewriteStyles,
+  type InlineStyleForms,
+  type InlineStyleProperty,
+  type InlineStyleValue,
+} from "./inline-styles";
+
+export type {
+  InlineStyleForms,
+  InlineStyleProperty,
+  InlineStyleValue,
+} from "./inline-styles";
 
 /** One consumer's hold on the shared editor, for as long as it owns it. */
 export interface InlineRichTextSession {
@@ -69,8 +111,13 @@ export interface InlineRichTextSession {
    * a caller that knows where the author clicked must say so, or their first
    * keystroke appends to the end of the passage instead of editing the word
    * they double-clicked.
+   *
+   * `at` may also name a block and an offset into its words
+   * ({@link InlineCaretPlace}): where a character offset alone is ambiguous,
+   * as at the start of an empty paragraph after a heading, which has the
+   * same offset as the heading's end.
    */
-  focus(at?: number): void;
+  focus(at?: number | InlineCaretPlace): void;
   /**
    * The passage as it now stands, in the stored shape.
    *
@@ -111,6 +158,26 @@ export interface InlineRichTextSession {
    */
   format(mark: InlineMark): void;
   /**
+   * Take every word format off the selected words, and nothing else: the
+   * format bits (bold, italic, underline, a case, …) and the inline style
+   * (a colour, a highlight, a size) of each run the selection covers, split
+   * at its edges so the words either side keep theirs. A link stays a link,
+   * since its address is content rather than a look, and the blocks stay as
+   * they are, since a heading, a list or a quote is the passage's structure.
+   * With only a caret, the words are left and what is typed next is plain.
+   */
+  clearFormatting(): void;
+  /**
+   * Give the selected words a value for one property of their own style, as the
+   * passage stores it ({@link InlineStyleForms}), or take it off with `null`.
+   *
+   * Applied to the selection the author last made, as {@link link} is. The
+   * runs are split at its edges, so the words either side keep theirs, and
+   * runs left with equal styles join again. With only a caret, what is typed
+   * next takes it.
+   */
+  setStyle(property: InlineStyleProperty, value: string | null): void;
+  /**
    * Make the selection a link to `url`, or take the link off it with `null`.
    *
    * Applied to the selection the author last made in the passage, so a field
@@ -127,6 +194,15 @@ export interface InlineRichTextSession {
    * passage held to one paragraph, which holds no blocks but its one.
    */
   block(kind: InlineBlockKind): void;
+}
+
+/**
+ * A caret's place in a passage by its block: the passage's `block`-th
+ * top-level block, `offset` characters into its words.
+ */
+export interface InlineCaretPlace {
+  readonly block: number;
+  readonly offset: number;
 }
 
 /** A mark a toolbar turns on and off. */
@@ -152,6 +228,8 @@ export interface InlineSelectionState {
   readonly italic: boolean;
   /** The link the selection is in, if any. */
   readonly link: { readonly url: string; readonly newTab: boolean } | null;
+  /** What the selected words hold of each property a toolbar sets. */
+  readonly styles: Readonly<Record<InlineStyleProperty, InlineStyleValue>>;
   /**
    * The block the caret is in, so a toolbar says which of its blocks is on;
    * `other` for one it offers no button for (an H1, a checklist, a table).
@@ -181,6 +259,15 @@ export interface InlineParagraphMode {
   /** Told when a change lost something the passage cannot hold. */
   readonly onDropped?: () => void;
   /**
+   * Offered, before the restriction, a change that brought more than the
+   * passage can hold (a paste of headings or lists), with the whole passage
+   * as it now stands. Answering `true` takes it: the editor leaves it as it
+   * is, unrestricted and unreported, for a host about to move it somewhere
+   * that holds it (the block becoming one that keeps headings and lists).
+   * Answering `false`, or no host, restricts it as before.
+   */
+  readonly takeBlocks?: (value: unknown) => boolean;
+  /**
    * Told after every change of the words, with the restricted value, so a
    * host can write it as it is typed.
    */
@@ -191,6 +278,8 @@ export interface InlineParagraphMode {
 
 /** How a passage is attached. */
 export interface InlineAttachOptions {
+  /** How a run's style is stored and drawn; see {@link InlineStyleForms}. */
+  readonly styles?: InlineStyleForms;
   /** Restrict the passage to one paragraph; see {@link InlineParagraphMode}. */
   readonly paragraph?: InlineParagraphMode;
   /**
@@ -327,6 +416,9 @@ function loadable(value: unknown): string | null {
  */
 const DISCRETE = { discrete: true } as const;
 
+/** Asked of Lexical for a style property no run sets; no style holds it. */
+const UNSET = "(unset)";
+
 /** What a registration the passage does not need returns, to stop nothing. */
 const noop = (): void => {};
 
@@ -437,6 +529,156 @@ function unmarkRoot(element: HTMLElement, marks: RootMarks): void {
   restore(element, "autocapitalize", marks.autocapitalize);
 }
 
+/**
+ * Word's list paragraph: `mso-list:l<list> level<depth> lfo<n>` in its
+ * `style` attribute, read from the attribute itself because a browser's CSS
+ * parser drops the property, which it does not know.
+ */
+const WORD_LIST_ITEM = /mso-list:\s*l(\d+)\s+level(\d+)/i;
+
+/** The span holding a Word list item's marker ("·", "1.", "a)"). */
+const WORD_LIST_MARKER = /mso-list:\s*ignore/i;
+
+/** A marker that numbers its item, as Lexical's own Word import reads one. */
+const WORD_NUMBERED_MARKER = /^[A-Za-z0-9]+[.)]/;
+
+/** A marker's number, where it is one ("4." or "4)"). */
+const WORD_NUMBER = /^(\d+)[.)]/;
+
+/** A Word list paragraph's place: its list, its depth, and its marker. */
+interface WordListItem {
+  readonly element: Element;
+  readonly list: string;
+  readonly depth: number;
+  readonly numbered: boolean;
+  /** The marker's number, where it is one: where a copied list starts. */
+  readonly number: number | undefined;
+  /** The span holding the marker, taken out as the item becomes a `<li>`. */
+  readonly marker: Element | null;
+}
+
+/** The number a Word list marker shows, or `undefined` for none. */
+function wordNumber(marker: string): number | undefined {
+  const found = WORD_NUMBER.exec(marker);
+  return found === null ? undefined : Number(found[1]);
+}
+
+/** `element` as a Word list item, or `null` when it is not one. */
+function wordListItem(element: Element): WordListItem | null {
+  const found = WORD_LIST_ITEM.exec(element.getAttribute("style") ?? "");
+  if (found === null) return null;
+  const marker =
+    Array.from(element.querySelectorAll("span")).find(span =>
+      WORD_LIST_MARKER.test(span.getAttribute("style") ?? "")
+    ) ?? null;
+  const markerText = (marker?.textContent ?? "").replace(/\s+/g, "");
+  return {
+    element,
+    list: found[1] ?? "",
+    depth: Math.max(1, Number(found[2])),
+    numbered: WORD_NUMBERED_MARKER.test(markerText),
+    number: wordNumber(markerText),
+    marker,
+  };
+}
+
+/**
+ * Word's clipboard HTML with each run of list paragraphs written as the list
+ * it stands for (`<ul>` or `<ol>`, nested by depth), so Lexical's own HTML
+ * import reads lists; `null` when it holds no list, which leaves the paste
+ * as it came. A run ends where the next element is not a list paragraph of
+ * the same list.
+ */
+function wordListsAsLists(html: string): string | null {
+  if (!WORD_LIST_ITEM.test(html)) return null;
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  let changed = false;
+  // A static list, read in order: a paragraph already moved into a list is
+  // no longer in the page and is passed over.
+  const paragraphs: Element[] = [];
+  parsed.body.querySelectorAll("p").forEach(p => paragraphs.push(p));
+  for (const first of paragraphs) {
+    const run = first.isConnected ? wordListRun(first) : [];
+    if (run.length === 0) continue;
+    first.replaceWith(wordList(parsed, run));
+    for (const item of run) item.element.remove();
+    changed = true;
+  }
+  return changed ? parsed.documentElement.outerHTML : null;
+}
+
+/**
+ * The run of Word list paragraphs starting at `first`: it and each following
+ * paragraph of the same list. Empty when `first` is not a list paragraph.
+ */
+function wordListRun(first: Element): WordListItem[] {
+  const head = wordListItem(first);
+  if (head === null) return [];
+  const run = [head];
+  for (
+    let next = first.nextElementSibling;
+    next?.tagName === "P";
+    next = next.nextElementSibling
+  ) {
+    const item = wordListItem(next);
+    if (item?.list !== head.list) break;
+    run.push(item);
+  }
+  return run;
+}
+
+/** One run of Word list paragraphs as a list, nested by each item's depth. */
+function wordList(document: Document, run: readonly WordListItem[]): Element {
+  const open: { depth: number; list: Element; item: Element | null }[] = [];
+  let root: Element | null = null;
+  // Depths read from the shallowest item copied, so sub-points copied alone
+  // are siblings at the top; and at most one level deeper than the item
+  // before, so a copy that starts deeper than what follows, or skips a level,
+  // loses none of its items.
+  const shallowest = Math.min(...run.map(entry => entry.depth));
+  for (const entry of run) {
+    const depth = Math.min(
+      entry.depth - shallowest + 1,
+      (open.at(-1)?.depth ?? 0) + 1
+    );
+    while ((open.at(-1)?.depth ?? 0) > depth) open.pop();
+    let level = open.at(-1);
+    if (level === undefined || level.depth < depth) {
+      const list = wordListElement(document, entry);
+      (level?.item ?? level?.list)?.append(list);
+      root ??= list;
+      level = { depth, list, item: null };
+      open.push(level);
+    }
+    const item = wordListEntry(document, entry);
+    level.list.append(item);
+    level.item = item;
+  }
+  return root ?? document.createElement("ul");
+}
+
+/**
+ * The list a Word list item opens: numbered from the number its marker
+ * shows, so steps 4 and 5 copied alone stay 4 and 5.
+ */
+function wordListElement(document: Document, entry: WordListItem): Element {
+  const list = document.createElement(entry.numbered ? "ol" : "ul");
+  if (entry.number !== undefined && entry.number > 1)
+    list.setAttribute("start", String(entry.number));
+  return list;
+}
+
+/** A Word list paragraph's words as a list item, its marker left out. */
+function wordListEntry(document: Document, entry: WordListItem): Element {
+  const item = document.createElement("li");
+  entry.marker?.remove();
+  // One node at a time rather than spread into one call: a paragraph may
+  // hold more nodes than a call takes arguments.
+  while (entry.element.firstChild !== null)
+    item.append(entry.element.firstChild);
+  return item;
+}
+
 async function build(): Promise<InlineRichTextEditor> {
   const [
     lexical,
@@ -470,7 +712,11 @@ async function build(): Promise<InlineRichTextEditor> {
     $getRoot,
   } = lexical;
 
-  const { nodes, theme } = kit.richTextEditorKit();
+  // The field editor's nodes, with the theme a passage is drawn with while it
+  // is edited in place (`RICH_TEXT_INLINE_THEME`): on the canvas, the page's
+  // own styles draw it, as they draw the published page.
+  const { nodes } = kit.richTextEditorKit();
+  const theme = kit.RICH_TEXT_INLINE_THEME;
   /**
    * Whether the editor reported a problem since this was last cleared.
    *
@@ -516,9 +762,13 @@ async function build(): Promise<InlineRichTextEditor> {
    * An offset past the end simply leaves the caret wherever the walk ran out,
    * which is the end — the same place it would have gone with no offset at all.
    */
-  const placeCaret = (offset: number): void => {
+  const placeCaret = (at: number | InlineCaretPlace): void => {
+    if (typeof at !== "number") {
+      placeCaretInBlock(at);
+      return;
+    }
     editor.update(() => {
-      let remaining = offset;
+      let remaining = at;
       for (const node of $textInOrder()) {
         const size = node.getTextContentSize();
         if (remaining <= size) {
@@ -531,12 +781,38 @@ async function build(): Promise<InlineRichTextEditor> {
   };
 
   /**
+   * Puts the caret in a top-level block, `offset` characters into its words:
+   * at its start when it holds none (an empty paragraph), and at the
+   * passage's end when there is no such block.
+   */
+  const placeCaretInBlock = (at: InlineCaretPlace): void => {
+    editor.update(() => {
+      const block = $getRoot().getChildAtIndex(at.block);
+      if (!$isElementNode(block)) return;
+      let remaining = at.offset;
+      for (const node of $textInOrder(block)) {
+        const size = node.getTextContentSize();
+        if (remaining <= size) {
+          node.select(remaining, remaining);
+          return;
+        }
+        remaining -= size;
+      }
+      if (remaining === 0 || block.getTextContentSize() === 0)
+        block.selectStart();
+      else block.selectEnd();
+    });
+  };
+
+  /**
    * The passage's text nodes in reading order, inside a read or an update:
    * what a character offset into the passage is counted across, both ways.
    */
-  const $textInOrder = (): ReturnType<typeof lexical.$createTextNode>[] => {
+  const $textInOrder = (
+    within: LexicalNode = $getRoot()
+  ): ReturnType<typeof lexical.$createTextNode>[] => {
     const found: ReturnType<typeof lexical.$createTextNode>[] = [];
-    const stack: LexicalNode[] = [$getRoot()];
+    const stack: LexicalNode[] = [within];
     while (stack.length > 0) {
       const node = stack.pop();
       if (node === undefined) continue;
@@ -590,11 +866,64 @@ async function build(): Promise<InlineRichTextEditor> {
    */
   let held = false;
 
+  /** How the live passage's styles are stored and drawn, where its host says. */
+  let forms: InlineStyleForms | undefined;
+
   const detachCurrent = (): void => {
     release?.();
     release = null;
     owner = null;
     held = false;
+    forms = undefined;
+  };
+
+  /**
+   * A state in the shape the passage is stored in.
+   *
+   * Through JSON, because that is the stored shape. Lexical exports a node
+   * stored without some of its fields (no `direction`, no `indent`, a text
+   * node with only its format) with those fields `undefined`, which JSON drops
+   * — and a document op refuses a value JSON would not carry unchanged, so the
+   * edit was lost on leaving.
+   */
+  const storedValue = (state: EditorState): unknown => {
+    const value = JSON.parse(JSON.stringify(state.toJSON())) as unknown;
+    if (forms !== undefined) rewriteStyles(value, forms.store);
+    return value;
+  };
+
+  /** One property's value in the form the editor holds, or the stored one. */
+  const styleValueAs = (
+    rewrite: ((style: string) => string) | undefined,
+    property: InlineStyleProperty,
+    value: string
+  ): string =>
+    rewrite === undefined
+      ? value
+      : (lexical.getStyleObjectFromCSS(rewrite(`${property}: ${value}`))[
+          property
+        ] ?? value);
+
+  /**
+   * Inside a read: what the selection holds of one style property, as stored.
+   * A caret says what the next typed words take, as Bold's button does.
+   */
+  const $styleOf = (
+    selection: RangeSelection,
+    property: InlineStyleProperty
+  ): InlineStyleValue => {
+    const drawn = selection.isCollapsed()
+      ? (lexical.getStyleObjectFromCSS(selection.style)[property] ?? UNSET)
+      : blocks.$getSelectionStyleValueForProperty(selection, property, UNSET);
+    if (drawn === UNSET) return null;
+    // Lexical's own answer for runs that differ.
+    if (drawn === "") return "mixed";
+    // Its value alone: a stored priority ranks it among declarations and is
+    // no part of the colour a toolbar compares and shows.
+    return styleValueAs(forms?.store, property, drawn).replace(
+      /\s*!\s*important$/i,
+      ""
+    );
   };
 
   /**
@@ -625,6 +954,7 @@ async function build(): Promise<InlineRichTextEditor> {
           bold: false,
           italic: false,
           link: null,
+          styles: { color: null, "background-color": null },
           block: "paragraph",
         };
       }
@@ -639,6 +969,10 @@ async function build(): Promise<InlineRichTextEditor> {
         link: links.$isLinkNode(found)
           ? { url: found.getURL(), newTab: found.getTarget() === "_blank" }
           : null,
+        styles: {
+          color: $styleOf(selection, "color"),
+          "background-color": $styleOf(selection, "background-color"),
+        },
         block: $blockKindAt(anchor),
       };
     });
@@ -707,6 +1041,290 @@ async function build(): Promise<InlineRichTextEditor> {
   };
 
   /**
+   * Inside an update: take every word format off the selected words, as
+   * {@link InlineRichTextSession.clearFormatting} describes. `extract` splits
+   * the runs at the selection's edges first, so only the selected characters
+   * change. The selection's own format and style go too: it is what the next
+   * typed words take, and what the toolbar reads to say B and I are on.
+   */
+  const $clearWordFormats = (): void => {
+    const selection = lexical.$getSelection();
+    if (!lexical.$isRangeSelection(selection)) return;
+    if (!selection.isCollapsed()) {
+      for (const node of selection.extract()) {
+        if (!$isTextNode(node)) continue;
+        if (node.getFormat() !== 0) node.setFormat(0);
+        if (node.getStyle() !== "") node.setStyle("");
+      }
+    }
+    const after = lexical.$getSelection();
+    if (lexical.$isRangeSelection(after)) {
+      after.setFormat(0);
+      after.setStyle("");
+    }
+  };
+
+  /**
+   * Inside an update: a pasted text node as words alone, keeping only bold
+   * and italic, and of its style (font, size, colour) only what the host says
+   * a paste keeps. Every other mark goes. A code token or a tab is its words
+   * too.
+   */
+  const $keptWords = (node: ReturnType<typeof lexical.$createTextNode>) => {
+    if (lexical.$isTabNode(node)) return [lexical.$createTabNode()];
+    const text = node.getTextContent();
+    if (text === "") return [];
+    const kept = lexical.$createTextNode(text);
+    if (node.hasFormat("bold")) kept.toggleFormat("bold");
+    if (node.hasFormat("italic")) kept.toggleFormat("italic");
+    // Judged in its stored form, then drawn again, so what came from a copy of
+    // another passage is drawn as this one draws it.
+    const style = forms?.keepPasted?.(forms.store(node.getStyle())) ?? "";
+    if (forms !== undefined && style !== "") kept.setStyle(forms.draw(style));
+    return [kept];
+  };
+
+  /**
+   * Inside an update: pasted inline nodes as the passage keeps them, words,
+   * line breaks and links, with any other inline container's words taken
+   * out of it and an inline decorator (an image) dropped.
+   */
+  const $keptInlines = (nodes: readonly LexicalNode[]): LexicalNode[] => {
+    const kept: LexicalNode[] = [];
+    for (const node of nodes) {
+      if (lexical.$isLineBreakNode(node)) {
+        kept.push(lexical.$createLineBreakNode());
+      } else if ($isTextNode(node)) {
+        kept.push(...$keptWords(node));
+      } else if (links.$isLinkNode(node)) {
+        const words = $keptInlines(node.getChildren());
+        if (words.length > 0) {
+          kept.push(
+            links
+              .$createLinkNode(node.getURL(), {
+                target: node.getTarget(),
+                rel: node.getRel(),
+                title: node.getTitle(),
+              })
+              .append(...words)
+          );
+        }
+      } else if ($isElementNode(node)) {
+        kept.push(...$keptInlines(node.getChildren()));
+      }
+    }
+    return kept;
+  };
+
+  /**
+   * Inside an update: a pasted block of words made fresh, so it keeps its
+   * words and none of the alignment, indent, spacing or direction the source
+   * gave it. A block whose words were all dropped (an image's paragraph) is
+   * left out.
+   */
+  const $keptBlock = (
+    fresh: ElementNode,
+    source: ElementNode
+  ): LexicalNode[] => {
+    const words = $keptInlines(source.getChildren());
+    if (words.length === 0 && source.getChildren().length > 0) return [];
+    return [fresh.append(...words)];
+  };
+
+  /**
+   * Inside an update: a pasted list as a bulleted or numbered one (a
+   * checklist becomes bullets), each item its words and any list nested in
+   * it, and a numbered list's start kept.
+   */
+  const $keptList = (
+    node: ReturnType<typeof list.$createListNode>
+  ): ReturnType<typeof list.$createListNode> => {
+    const numbered = node.getListType() === "number";
+    const fresh = list.$createListNode(
+      numbered ? "number" : "bullet",
+      numbered ? node.getStart() : 1
+    );
+    for (const entry of node.getChildren()) {
+      const item = list.$createListItemNode();
+      const parts = $isElementNode(entry) ? entry.getChildren() : [entry];
+      for (const part of parts) {
+        if (list.$isListNode(part)) item.append($keptList(part));
+        else if ($isElementNode(part) && !part.isInline())
+          item.append(...$keptInlines(part.getChildren()));
+        else item.append(...$keptInlines([part]));
+      }
+      fresh.append(item);
+    }
+    return fresh;
+  };
+
+  /**
+   * Inside an update: pasted block nodes as the passage keeps them. A
+   * paragraph, a heading, a quote and a list are kept (made fresh); any other
+   * container (a table, a code block, a collapsible section) gives its own
+   * blocks, a run of words in it becoming a paragraph; a block decorator (an
+   * image, a video, a rule) is dropped.
+   */
+  const $keptBlocks = (nodes: readonly LexicalNode[]): LexicalNode[] => {
+    const kept: LexicalNode[] = [];
+    let run: LexicalNode[] = [];
+    const flush = (): void => {
+      const words = $keptInlines(run);
+      if (words.length > 0)
+        kept.push(lexical.$createParagraphNode().append(...words));
+      run = [];
+    };
+    for (const node of nodes) {
+      if (!$isElementNode(node) || node.isInline()) {
+        run.push(node);
+        continue;
+      }
+      flush();
+      if (lexical.$isParagraphNode(node)) {
+        kept.push(...$keptBlock(lexical.$createParagraphNode(), node));
+      } else if (richText.$isHeadingNode(node)) {
+        kept.push(
+          ...$keptBlock(richText.$createHeadingNode(node.getTag()), node)
+        );
+      } else if (richText.$isQuoteNode(node)) {
+        kept.push(...$keptBlock(richText.$createQuoteNode(), node));
+      } else if (list.$isListNode(node)) {
+        kept.push($keptList(node));
+      } else {
+        kept.push(...$keptBlocks(node.getChildren()));
+      }
+    }
+    flush();
+    return kept;
+  };
+
+  /**
+   * Inside an update: what a paste keeps of the nodes Lexical's clipboard
+   * import made (see the module), in their order. A block stays a block and
+   * a run of words stays inline, so words copied from inside a line join the
+   * line the caret is in.
+   */
+  const $keptFromPaste = (nodes: readonly LexicalNode[]): LexicalNode[] => {
+    const kept: LexicalNode[] = [];
+    let run: LexicalNode[] = [];
+    for (const node of nodes) {
+      if (!$isElementNode(node) || node.isInline()) {
+        run.push(node);
+        continue;
+      }
+      kept.push(...$keptInlines(run), ...$keptBlocks([node]));
+      run = [];
+    }
+    kept.push(...$keptInlines(run));
+    return kept;
+  };
+
+  /** Whether a pasted node is a block other than a paragraph. */
+  const $startsALine = (node: LexicalNode | undefined): boolean =>
+    $isElementNode(node) && !node.isInline() && !lexical.$isParagraphNode(node);
+
+  /**
+   * Inside an update: an empty line at the caret for pasted blocks to start
+   * on, where the caret is among words: before the block when the caret is
+   * at its start, else the words split at the caret with an empty line
+   * between their halves (or after them, at their end). The selection is
+   * left on that line. Answers whether it made one; a selection that is not
+   * a caret, or a caret in an empty line, is left as it is.
+   */
+  const $emptyLineAtCaret = (
+    selection: ReturnType<typeof lexical.$getSelection>
+  ): boolean => {
+    if (!lexical.$isRangeSelection(selection) || !selection.isCollapsed())
+      return false;
+    const anchor = selection.anchor.getNode();
+    const block = $isRootNode(anchor) ? null : anchor.getTopLevelElement();
+    if (block === null || block.getTextContentSize() === 0) return false;
+    // Not in a list: its items are lines of the one list, which the editor's
+    // own insertion keeps in place; a line of the page's own would split it.
+    if (list.$isListNode(block)) return false;
+    const first = block.getFirstDescendant();
+    const atStart =
+      selection.anchor.offset === 0 &&
+      (anchor.is(block) || first === null || anchor.is(first));
+    if (!atStart) selection.insertParagraph();
+    const now = lexical.$getSelection();
+    const line = lexical.$isRangeSelection(now)
+      ? now.anchor.getNode().getTopLevelElement()
+      : null;
+    if (line !== null && line.getTextContentSize() > 0) {
+      const empty = lexical.$createParagraphNode();
+      line.insertBefore(empty);
+      empty.select();
+    }
+    return true;
+  };
+
+  /**
+   * Registers what a paste keeps, returning what takes it off again: Word's
+   * list paragraphs read as lists before Lexical's own import runs, and the
+   * nodes that import made reduced to what a passage keeps as they are
+   * inserted (see the module).
+   *
+   * Word's lists are handed on as a paste of their own, of the same
+   * clipboard with its HTML rewritten, so the import and the insertion stay
+   * Lexical's; that paste holds no Word list and goes straight through.
+   */
+  const registerPaste = (): (() => void) => {
+    const words = editor.registerCommand(
+      lexical.SELECTION_INSERT_CLIPBOARD_NODES_COMMAND,
+      payload => {
+        const kept = $keptFromPaste(payload.nodes);
+        // A paste starting with a heading, a list or a quote starts it on a
+        // line of its own, rather than merging its words into the line the
+        // caret is in and losing what it is.
+        if ($startsALine(kept[0]) && $emptyLineAtCaret(payload.selection)) {
+          const now = lexical.$getSelection();
+          if (lexical.$isRangeSelection(now)) {
+            now.insertNodes(kept);
+            return true;
+          }
+        }
+        // Replaced where they stand, so Lexical's own insertion, and the
+        // caret it places after it, carry on with what is kept.
+        payload.nodes.splice(0, payload.nodes.length, ...kept);
+        return false;
+      },
+      lexical.COMMAND_PRIORITY_CRITICAL
+    );
+    const wordLists = editor.registerCommand(
+      lexical.PASTE_COMMAND,
+      event => {
+        const clipboard = "clipboardData" in event ? event.clipboardData : null;
+        if (clipboard === null) return false;
+        const html = clipboard.getData("text/html");
+        const rewritten = html === "" ? null : wordListsAsLists(html);
+        if (rewritten === null) return false;
+        // This paste is answered here: the browser inserts nothing of its own.
+        event.preventDefault();
+        // A paste event of its own, never dispatched, so it comes from no
+        // element; its clipboard is the original's but for the HTML.
+        const forwarded = new ClipboardEvent("paste", { cancelable: true });
+        Object.defineProperty(forwarded, "clipboardData", {
+          value: {
+            types: clipboard.types,
+            files: clipboard.files,
+            items: clipboard.items,
+            getData: (type: string) =>
+              type === "text/html" ? rewritten : clipboard.getData(type),
+          },
+        });
+        editor.dispatchCommand(lexical.PASTE_COMMAND, forwarded);
+        return true;
+      },
+      lexical.COMMAND_PRIORITY_HIGH
+    );
+    return () => {
+      words();
+      wordLists();
+    };
+  };
+
+  /**
    * Replace the passage with `value`, restricted, keeping the caret where it
    * was. As an update of its own, queued after whatever produced the change,
    * rather than by swapping the editor's state from inside the listener that
@@ -715,7 +1333,11 @@ async function build(): Promise<InlineRichTextEditor> {
    */
   const replaceWith = (value: unknown): void => {
     const caret = caretOffset();
-    const blocks = (value as { root?: { children?: unknown[] } }).root
+    // A copy, since the host's own answer is not this editor's to rewrite.
+    const drawn = JSON.parse(
+      drawnJson(JSON.stringify(value), forms)
+    ) as unknown;
+    const blocks = (drawn as { root?: { children?: unknown[] } }).root
       ?.children;
     editor.update(
       () => {
@@ -783,10 +1405,12 @@ async function build(): Promise<InlineRichTextEditor> {
             mode.onSelection?.(selectionState());
             return;
           }
-          const restricted = mode.restrict(
-            JSON.parse(JSON.stringify(editorState.toJSON())) as unknown
-          );
+          const whole = storedValue(editorState);
+          const restricted = mode.restrict(whole);
           if (restricted.dropped) {
+            // A host that takes the whole passage is moving it to where it
+            // fits, so it is neither restricted nor reported as a loss.
+            if (mode.takeBlocks?.(whole) === true) return;
             replaceWith(restricted.value);
             mode.onDropped?.();
             // The restricted state's own update reports the change.
@@ -850,7 +1474,7 @@ async function build(): Promise<InlineRichTextEditor> {
       const json = loadable(value);
       if (json === null) return { status: "refused", reason: "unsupported" };
       reportedError = false;
-      const parsed = editor.parseEditorState(json);
+      const parsed = editor.parseEditorState(drawnJson(json, options?.styles));
       if (reportedError || holdsDecorator(parsed))
         return { status: "refused", reason: "unsupported" };
 
@@ -868,11 +1492,15 @@ async function build(): Promise<InlineRichTextEditor> {
 
       const token = {};
       owner = token;
+      forms = options?.styles;
       const marks = markRoot(element);
       editor.setEditorState(parsed);
       editor.setRootElement(element);
       lastRange = null;
       const stopRichText = registerRichText(editor);
+      // What a paste keeps, for either kind of passage: a one-paragraph
+      // passage then restricts what is left, as it restricts typing.
+      const stopPaste = registerPaste();
       /*
        * A one-paragraph passage takes only what it can hold: no lists, no
        * tables, no code, and the restriction run on every change.
@@ -954,6 +1582,7 @@ async function build(): Promise<InlineRichTextEditor> {
         stopRange();
         lastRange = null;
         stopRichText();
+        stopPaste();
         stopList();
         stopCheckList();
         stopTableSelection();
@@ -976,17 +1605,7 @@ async function build(): Promise<InlineRichTextEditor> {
         read() {
           // Nothing rather than another passage's state. A superseded session
           // reading the live editor is how one block's words reach another.
-          //
-          // Through JSON, because that is the stored shape. Lexical exports a
-          // node stored without some of its fields (no `direction`, no
-          // `indent`, a text node with only its format) with those fields
-          // `undefined`, which JSON drops — and a document op refuses a value
-          // JSON would not carry unchanged, so the edit was lost on leaving.
-          return owns()
-            ? (JSON.parse(
-                JSON.stringify(editor.getEditorState().toJSON())
-              ) as unknown)
-            : undefined;
+          return owns() ? storedValue(editor.getEditorState()) : undefined;
         },
         detach() {
           if (owns()) detachCurrent();
@@ -1003,6 +1622,24 @@ async function build(): Promise<InlineRichTextEditor> {
             const selection = lexical.$getSelection();
             if (lexical.$isRangeSelection(selection))
               selection.formatText(mark);
+          }, DISCRETE);
+        },
+        clearFormatting() {
+          if (!owns()) return;
+          editor.update(() => {
+            $restoreRange();
+            $clearWordFormats();
+          }, DISCRETE);
+        },
+        setStyle(property, value) {
+          if (!owns()) return;
+          const drawn =
+            value === null ? null : styleValueAs(forms?.draw, property, value);
+          editor.update(() => {
+            $restoreRange();
+            const selection = lexical.$getSelection();
+            if (lexical.$isRangeSelection(selection))
+              blocks.$patchStyleText(selection, { [property]: drawn });
           }, DISCRETE);
         },
         link(url, linkOptions) {

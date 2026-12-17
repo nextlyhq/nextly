@@ -98,7 +98,12 @@ export function GrantRolesDialog({
         if (!open && !saving) onClose();
       }}
     >
-      <DialogContent size="md">
+      {/* Capped to the window, with the role list as the part that scrolls: a
+          site with many roles lists more than a window holds, and the dialog
+          is fixed, so anything past its edge, Save included, could not be
+          reached. The title, what else the save changes, a refusal and the
+          buttons stay in view. */}
+      <DialogContent size="md" className="max-h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle>Who takes {step.label}</DialogTitle>
           <DialogDescription>
@@ -116,37 +121,46 @@ export function GrantRolesDialog({
             permission.
           </p>
         )}
-        <fieldset className="space-y-2">
-          <legend className="sr-only">Roles that take {step.label}</legend>
-          {listed.map(role => {
-            const id = `grant-${step.name}-${role.id}`;
-            const partial = partly.has(role.id);
-            return (
-              <div key={role.id} className="flex items-start gap-2">
-                <Checkbox
-                  id={id}
-                  checked={ticked.has(role.id)}
-                  disabled={saving}
-                  onCheckedChange={checked => toggle(role.id, checked === true)}
-                  aria-describedby={partial ? `${id}-partial` : undefined}
-                />
-                <div className="space-y-0.5">
-                  <Label htmlFor={id}>{role.name}</Label>
-                  {partial && (
-                    <p
-                      id={`${id}-partial`}
-                      className="text-xs text-muted-foreground"
-                    >
-                      Holds it on some collections only. Saving without it
-                      ticked removes it from them; ticked, it is granted
-                      everywhere.
-                    </p>
-                  )}
+        {/* The scrolling part is a plain box around the fieldset, not the
+            fieldset itself: Chrome neither clips nor scrolls a fieldset's
+            rows as it does a box's. min-h-0 lets it shrink below its content
+            in the column; the inset padding keeps the checkboxes' focus rings
+            inside its clip. */}
+        <div className="-mx-1 min-h-0 overflow-y-auto px-1 py-1">
+          <fieldset className="space-y-2">
+            <legend className="sr-only">Roles that take {step.label}</legend>
+            {listed.map(role => {
+              const id = `grant-${step.name}-${role.id}`;
+              const partial = partly.has(role.id);
+              return (
+                <div key={role.id} className="flex items-start gap-2">
+                  <Checkbox
+                    id={id}
+                    checked={ticked.has(role.id)}
+                    disabled={saving}
+                    onCheckedChange={checked =>
+                      toggle(role.id, checked === true)
+                    }
+                    aria-describedby={partial ? `${id}-partial` : undefined}
+                  />
+                  <div className="space-y-0.5">
+                    <Label htmlFor={id}>{role.name}</Label>
+                    {partial && (
+                      <p
+                        id={`${id}-partial`}
+                        className="text-xs text-muted-foreground"
+                      >
+                        Holds it on some collections only. Saving without it
+                        ticked removes it from them; ticked, it is granted
+                        everywhere.
+                      </p>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </fieldset>
+              );
+            })}
+          </fieldset>
+        </div>
         {error && (
           <p className="text-sm text-danger-text" role="alert">
             {error}

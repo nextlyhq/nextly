@@ -19,8 +19,8 @@ import type {
   WorkflowSummary,
 } from "@admin/types/workflows";
 
+import { useWorkflowUsersPhrase } from "./entity-names";
 import {
-  attachmentsPhrase,
   listPhrase,
   partlyHeldPermissions,
   primaryStepOf,
@@ -50,6 +50,8 @@ export function WorkflowNotices({
   stale,
   nameOf,
 }: WorkflowNoticesProps): React.JSX.Element | null {
+  // Who uses it, named as Settings names them everywhere (`useWorkflowUsersPhrase`).
+  const users = useWorkflowUsersPhrase(workflow);
   const unheld = unheldPermissions(workflow, settings);
   const partly = partlyHeldPermissions(workflow, settings);
   if (unheld.length === 0 && stale.length === 0 && partly.length === 0) {
@@ -68,9 +70,8 @@ export function WorkflowNotices({
               <code className="rounded bg-muted px-1 text-xs">
                 {permission}
               </code>{" "}
-              on {attachmentsPhrase(workflow)}, so only super admins can take{" "}
-              {names}. Give a role &ldquo;{permission}&rdquo; under Who takes
-              each step.
+              on {users}, so only super admins can take {names}. Give a role
+              &ldquo;{permission}&rdquo; under Who takes each step.
             </AlertDescription>
           </Alert>
         );

@@ -20,7 +20,6 @@ import {
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 
-import { FONT_ROLE_WORDS } from "../../editor-words";
 import { listedWords } from "../../styles/shared-style-library";
 
 import {
@@ -129,25 +128,6 @@ function rolesWords(roles: readonly FontRole[]): string {
 }
 
 /**
- * Why a font cannot be removed while it is the Body or Headings font, and
- * what to do first; `undefined` for a font that is neither.
- *
- * @param family - The font, as first written
- * @param roles - The roles it is
- * @returns The refusal, or `undefined`
- */
-export function roleRefusal(
-  family: string,
-  roles: readonly FontRole[]
-): string | undefined {
-  if (roles.length === 0) return undefined;
-  const which = rolesWords(roles);
-  const another =
-    roles.length === 1 ? `another ${which} font` : `other ${which} fonts`;
-  return `${family} is your ${which} font. Choose ${another} first.`;
-}
-
-/**
  * What a toast says once a font is used for the roles chosen: "Inter is now
  * your headings font".
  *
@@ -210,9 +190,4 @@ function keepsItsFont(
 ): boolean {
   const font = style?.styles.base?.base?.fontFamily;
   return font !== undefined && !fontReadsRole(tokens, font, role);
-}
-
-/** The role's own name, as Design's Type tab labels it ("Body font"). */
-export function roleLabel(role: FontRole): string {
-  return FONT_ROLE_WORDS[role];
 }

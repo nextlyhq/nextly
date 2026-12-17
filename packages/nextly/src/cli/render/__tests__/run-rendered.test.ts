@@ -1,0 +1,269 @@
+/**
+ * How a run's output is laid out. Under `--json`: exactly one document on standard output and
+ * everything else on standard error, a failure still one document; standard output put back after
+ * the run, whatever it did, so a later document is never sent to standard error. As text: the
+ * command's own rendering, and standard output left alone.
+ *
+ * Writes are captured by standing in for both streams' `write`. Vitest takes `console` over in its
+ * workers, so the noise here is written straight to `process.stdout`; `console.log` and a child
+ * process are in `run-rendered-child.test.ts`, which runs in a process of its own.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { readOperation } from "../../../operations/__tests__/fixtures";
+import { CliError } from "../../errors/cli-error";
+import { documentProblemOf } from "../json-document";
+import { childStdio, runRendered, type RunOutcome } from "../run-rendered";
+
+type Write = typeof process.stdout.write;
+
+/** A stand-in `write` that keeps what it is given and calls back, as a stream's does. */
+function collector(into: string[]): Write {
+  const write = (chunk: string | Uint8Array, ...rest: unknown[]): boolean => {
+    into.push(
+      typeof chunk === "string" ? chunk : Buffer.from(chunk).toString()
+    );
+    const done = rest.find(each => typeof each === "function");
+    if (typeof done === "function") (done as () => void)();
+    return true;
+  };
+  return write as Write;
+}
+
+let out: string[];
+let err: string[];
+let realOut: Write;
+let realErr: Write;
+let outCollector: Write;
+
+beforeEach(() => {
+  out = [];
+  err = [];
+  realOut = process.stdout.write;
+  realErr = process.stderr.write;
+  outCollector = collector(out);
+  process.stdout.write = outCollector;
+  process.stderr.write = collector(err);
+});
+
+afterEach(() => {
+  process.stdout.write = realOut;
+  process.stderr.write = realErr;
+});
+
+const LIST = readOperation();
+const COMMAND = ["posts", "list"];
+
+/** Standard output as the documents written to it, each line parsed. */
+const documents = () =>
+  out
+    .join("")
+    .split("\n")
+    .filter(line => line.length > 0)
+    .map(line => JSON.parse(line) as Record<string, unknown>);
+
+const refused = new CliError("CONFIG_NOT_FOUND", {
+  what: "No nextly.config.ts was found.",
+  why: "The folder has none.",
+  next: "Run the command in your project's folder.",
+});
+
+describe("runRendered under --json", () => {
+  it("writes one document on standard output and sends the run's own output to standard error", async () => {
+    const code = await runRendered({
+      operation: LIST,
+      command: COMMAND,
+      mode: "json",
+      run: async () => {
+        process.stdout.write("Loading configuration...\n");
+        process.stdout.write("Connecting to SQLite...\n");
+        return { exitCode: 0, result: { items: [{ id: "128" }] } };
+      },
+      renderText: () => {
+        throw new Error("no text under --json");
+      },
+    });
+
+    expect(code).toBe(0);
+    expect(documents()).toEqual([
+      expect.objectContaining({
+        schema: "nextly.posts.list/1",
+        command: "posts list",
+        operation: "posts.list",
+        ok: true,
+        exitCode: 0,
+        result: { items: [{ id: "128" }] },
+        errors: [],
+      }),
+    ]);
+    expect(err.join("")).toContain("Loading configuration...");
+    expect(err.join("")).toContain("Connecting to SQLite...");
+  });
+
+  it("writes one document for a run that throws: not ok, exit 1, the error in its shape", async () => {
+    const code = await runRendered({
+      operation: LIST,
+      command: COMMAND,
+      mode: "json",
+      run: async () => {
+        process.stdout.write("Loading configuration...\n");
+        throw refused;
+      },
+      renderText: () => undefined,
+    });
+
+    expect(code).toBe(1);
+    const [document] = documents();
+    expect(documents()).toHaveLength(1);
+    expect(document).toMatchObject({
+      ok: false,
+      exitCode: 1,
+      result: null,
+      errors: [documentProblemOf(refused)],
+    });
+  });
+
+  it("puts standard output back after a run that throws, so the next document is on it", async () => {
+    await runRendered({
+      operation: LIST,
+      command: COMMAND,
+      mode: "json",
+      run: async () => {
+        throw refused;
+      },
+      renderText: () => undefined,
+    });
+
+    expect(process.stdout.write).toBe(outCollector);
+    expect(documents().map(each => each.ok)).toEqual([false]);
+    process.stdout.write("after\n");
+    expect(out.join("")).toContain("after\n");
+    expect(err.join("")).not.toContain("after");
+
+    out.length = 0;
+    await runRendered({
+      operation: LIST,
+      command: COMMAND,
+      mode: "json",
+      run: async () => ({ exitCode: 0, result: { items: [] } }),
+      renderText: () => undefined,
+    });
+    expect(documents().map(each => each.ok)).toEqual([true]);
+  });
+
+  it("puts standard output back after a run that succeeds", async () => {
+    await runRendered({
+      operation: LIST,
+      command: COMMAND,
+      mode: "json",
+      run: async () => ({ exitCode: 0, result: { items: [] } }),
+      renderText: () => undefined,
+    });
+
+    expect(process.stdout.write).toBe(outCollector);
+  });
+
+  it("ends with the run's own code: a check's findings are 2 and not ok", async () => {
+    const code = await runRendered({
+      operation: LIST,
+      command: COMMAND,
+      mode: "json",
+      run: async () => ({ exitCode: 2, result: null, errors: [refused] }),
+      renderText: () => undefined,
+    });
+
+    expect(code).toBe(2);
+    expect(documents()).toEqual([
+      expect.objectContaining({
+        ok: false,
+        exitCode: 2,
+        errors: [documentProblemOf(refused)],
+      }),
+    ]);
+  });
+
+  it("while waiting for a person's approval: exit 5 and the approval in the document", async () => {
+    const approval = {
+      id: "ap-1",
+      link: "https://example.test/admin/approvals/ap-1",
+      expiresAt: "2026-12-01T00:00:00.000Z",
+      state: "waiting",
+    } as const;
+    const code = await runRendered({
+      operation: LIST,
+      command: COMMAND,
+      mode: "json",
+      run: async () => ({ exitCode: 5, result: null, approval }),
+      renderText: () => undefined,
+    });
+
+    expect(code).toBe(5);
+    expect(documents()).toEqual([
+      expect.objectContaining({ ok: false, exitCode: 5, approval }),
+    ]);
+  });
+
+  it("hands the run the json mode and the child-process wiring that keeps standard output clean", async () => {
+    const seen = vi.fn();
+    await runRendered({
+      operation: LIST,
+      command: COMMAND,
+      mode: "json",
+      run: async io => {
+        seen(io);
+        return { exitCode: 0, result: null };
+      },
+      renderText: () => undefined,
+    });
+
+    expect(seen).toHaveBeenCalledWith({
+      mode: "json",
+      childStdio: childStdio("json"),
+    });
+  });
+});
+
+describe("runRendered as text", () => {
+  it("renders the outcome with the command's own text, writes no document, and leaves standard output alone", async () => {
+    const rendered: RunOutcome<unknown>[] = [];
+    const code = await runRendered({
+      operation: LIST,
+      command: COMMAND,
+      mode: "text",
+      run: async () => {
+        process.stdout.write("Loading configuration...\n");
+        return { exitCode: 0, result: { items: [] } };
+      },
+      renderText: outcome => {
+        rendered.push(outcome);
+      },
+    });
+
+    expect(code).toBe(0);
+    expect(rendered).toEqual([{ exitCode: 0, result: { items: [] } }]);
+    expect(out.join("")).toBe("Loading configuration...\n");
+    expect(err).toEqual([]);
+  });
+
+  it("lets a thrown error through, for the CLI's own error shape", async () => {
+    await expect(
+      runRendered({
+        operation: LIST,
+        command: COMMAND,
+        mode: "text",
+        run: async () => {
+          throw refused;
+        },
+        renderText: () => undefined,
+      })
+    ).rejects.toBe(refused);
+    expect(out).toEqual([]);
+  });
+});
+
+describe("childStdio", () => {
+  it("sends a child's standard output to standard error under --json, and shares the terminal as text", () => {
+    expect(childStdio("json")).toEqual(["inherit", 2, 2]);
+    expect(childStdio("text")).toBe("inherit");
+  });
+});

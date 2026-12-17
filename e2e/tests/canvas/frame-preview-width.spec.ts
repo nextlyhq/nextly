@@ -237,7 +237,9 @@ test("a font size changed at 900px is stored for Desktop, and none for Tablet", 
     await section.click();
   }
   const size = inspector.getByRole("textbox", { name: /^Font size\b/ });
-  await size.fill("41");
+  // With its unit: an empty Font size shows the unit of the size it inherits
+  // (a heading's text style, in rem), and a bare number is read in that unit.
+  await size.fill("41px");
   await size.press("Enter");
   await expect
     .poll(() =>
@@ -295,7 +297,7 @@ test("a device press, a page switch and a reload each show the device's own widt
   await devices(page)
     .getByRole("radio", { name: /^Tablet/ })
     .click();
-  await expect.poll(() => layoutWidth(page)).toBe(1023);
+  await expect.poll(() => layoutWidth(page)).toBe(820);
   await expect(
     page.getByRole("button", { name: "Reset", exact: true })
   ).toHaveCount(0);

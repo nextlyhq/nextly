@@ -36,7 +36,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 import type { StyleStateBinding } from "./inspector-panel-types";
 
@@ -158,6 +158,87 @@ describe("the tabs a selected block has", () => {
     const advanced = screen.getByRole("tabpanel", { name: "Advanced" });
     const html = within(advanced).getByRole("region", { name: /^HTML/ });
     expect(within(html).getByText("HTML tag")).toBeTruthy();
+  });
+});
+
+describe("the tab a block just added from Add opens on", () => {
+  const LISTED: BlockDocument = {
+    ...PAGE,
+    nodes: [...PAGE.nodes, nodeOf("list", "core/list")],
+  } as BlockDocument;
+
+  /** The panel on `id`, with the host's count of blocks added from Add. */
+  function panel(id: string, added?: number): React.JSX.Element {
+    return (
+      <InspectorPanel
+        editor={editorFor(id, LISTED)}
+        {...(added === undefined ? {} : { added })}
+      />
+    );
+  }
+
+  it("is Content, whichever tab the last block was shown on", () => {
+    const view = render(panel("button"));
+    choose("Advanced");
+    expect(shownTabName()).toBe("Advanced");
+
+    // A List added from Add: the host counts the add and selects it.
+    view.rerender(panel("list", 1));
+
+    expect(shownTabName()).toBe("Content");
+  });
+
+  it("keeps the author's tab for a block selected without being added", () => {
+    // The control: the same move with no new count keeps Advanced, as the
+    // panel keeps the chosen tab for any other selection.
+    const view = render(panel("button", 0));
+    choose("Advanced");
+
+    view.rerender(panel("list", 0));
+
+    expect(shownTabName()).toBe("Advanced");
+  });
+
+  it("is the block's first tab where it has no Content, kept as the chosen tab", () => {
+    const view = render(panel("button", 0));
+    choose("Advanced");
+
+    view.rerender(panel("section", 1));
+    expect(shownTabName()).toBe("Style");
+
+    // The tab the author saw is the one kept: the next block opens on Style
+    // too, not on a Content tab they were never shown.
+    view.rerender(panel("button", 1));
+    expect(shownTabName()).toBe("Style");
+  });
+
+  it("is no new add when the panel mounts again under the same count", () => {
+    // A panel remounted after an add (a header's card shown in between, say)
+    // opens as any panel does: here on Style, for the hover state the host
+    // restored, which is kept rather than dropped by a move to Content.
+    const onChange = vi.fn();
+    render(
+      <InspectorPanel
+        editor={editorFor("button", LISTED)}
+        styleState={{ state: "hover", onChange }}
+        added={3}
+      />
+    );
+
+    expect(shownTabName()).toBe("Style");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("moves once per add, so the author's next choice stands", () => {
+    const view = render(panel("button", 0));
+    view.rerender(panel("list", 1));
+    choose("Advanced");
+
+    // A re-render, and another block selected, under the same count.
+    view.rerender(panel("list", 1));
+    view.rerender(panel("button", 1));
+
+    expect(shownTabName()).toBe("Advanced");
   });
 });
 
@@ -460,12 +541,14 @@ describe("the shared settings in Advanced", () => {
     expect(within(visibility).getByText("Show when")).toBeTruthy();
   });
 
-  it("offer a Section's Keep out of search previews in Advanced", () => {
+  it("offer a Section's search snippets switch in Advanced", () => {
     mount("section");
     choose("Advanced");
     const advanced = screen.getByRole("tabpanel", { name: "Advanced" });
     expect(
-      within(advanced).getByText("Keep out of search previews")
+      within(advanced).getByText(
+        "Leave this text out of Google's search snippets"
+      )
     ).toBeTruthy();
   });
 

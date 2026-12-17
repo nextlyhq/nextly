@@ -17,9 +17,9 @@ import { resolve } from "node:path";
 
 import type { Command } from "commander";
 
+import { createContext } from "../context";
 import { reportDryRun } from "../dry-run";
 import { CliError, exitWithError } from "../errors";
-import { createContext } from "../program";
 
 import { upgradePackages } from "./upgrade-packages/upgrade-packages";
 
@@ -85,5 +85,3 @@ export async function upgradeAction(
     exitWithError(logger, error);
   }
 }
-
-export { registerUpgradeCommand } from "./upgrade.command";

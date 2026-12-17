@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * "Find a setting" and "Only changed" at the top of the block panel, with
+ * "Find a setting" and "Set here" at the top of the block panel, with
  * the real editor: what each tab shows while the panel is filtered, what it
  * says when nothing matches, and that clearing gives back the panel as the
  * author left it.
@@ -36,7 +36,7 @@ import {
   vi,
 } from "vitest";
 
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -170,9 +170,11 @@ describe("Find a setting", () => {
     // The panel stays on Style, and every tab says how many it holds.
     expect(tab("Style").getAttribute("data-state")).toBe("active");
     for (const name of ["Content", "Style", "Advanced"]) {
-      expect(
-        tab(name).querySelector(".nx-inspector__tab-count")
-      ).not.toBeNull();
+      const count = tab(name).querySelector(".nx-inspector__tab-count");
+      expect(count).not.toBeNull();
+      // Placed from the tab's own words, so it sits beside them.
+      expect(count?.parentElement?.className).toBe("nx-inspector__tab-label");
+      expect(count?.parentElement?.textContent).toMatch(new RegExp(`^${name}`));
     }
   });
 
@@ -181,7 +183,7 @@ describe("Find a setting", () => {
     openTab("Style");
     type("nofollow");
     expect(shownPanel().textContent).toContain("No setting matches here.");
-    // A Button's Link relationship is an HTML detail, in Advanced.
+    // A Button's Tell search engines is an HTML detail, in Advanced.
     fireEvent.click(
       within(shownPanel()).getByRole("button", { name: "1 in Advanced" })
     );
@@ -192,7 +194,7 @@ describe("Find a setting", () => {
       slot => !slot.hasAttribute("hidden") && slot.childElementCount > 0
     );
     expect(kept).toHaveLength(1);
-    expect(kept[0]?.textContent).toContain("Link relationship");
+    expect(kept[0]?.textContent).toContain("Tell search engines");
   });
 
   it("says when no tab has a match", () => {
@@ -259,9 +261,13 @@ describe("Find a setting", () => {
   });
 });
 
-describe("Only changed", () => {
+describe("Set here", () => {
   function toggle(): HTMLElement {
-    return screen.getByRole("button", { name: "Only changed" });
+    return screen.getByRole("button", { name: "Set here" });
+  }
+
+  function showAll(): HTMLElement | null {
+    return screen.queryByRole("button", { name: "Show all settings" });
   }
 
   it("is a pressed button", () => {
@@ -271,13 +277,47 @@ describe("Only changed", () => {
     expect(toggle().getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("offers Show all settings while it is on, which turns it off", () => {
+    mount();
+    openTab("Style");
+    // A section the author has open, which the filter narrows.
+    fireEvent.click(screen.getByRole("button", { name: /^Background/ }));
+    const all = shownProperties();
+    expect(all.length).toBeGreaterThan(1);
+    // Off: every setting is shown, so there is nothing to offer.
+    expect(showAll()).toBeNull();
+    fireEvent.click(toggle());
+    expect(shownProperties()).toEqual(["backgroundColor"]);
+    const back = showAll();
+    if (back === null) throw new Error("no Show all settings");
+    fireEvent.click(back);
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    // The rest of the open section's settings are back.
+    expect(shownProperties()).toEqual(all);
+    expect(showAll()).toBeNull();
+    // The line goes with the filter, so focus goes to the toggle.
+    expect(document.activeElement).toBe(toggle());
+  });
+
+  it("offers Show all settings on every tab, and leaves a typed search", () => {
+    mount();
+    fireEvent.click(toggle());
+    type("label");
+    for (const name of ["Content", "Style", "Advanced"]) {
+      openTab(name);
+      expect(showAll()).not.toBeNull();
+    }
+    fireEvent.click(showAll() as HTMLElement);
+    expect(search().value).toBe("label");
+  });
+
   it("keeps in Style what is set here, and says where else, with links", () => {
     mount();
     openTab("Style");
     fireEvent.click(toggle());
     expect(shownProperties()).toEqual(["backgroundColor"]);
-    const line = screen.getByText(/^Also changed on/);
-    expect(line.textContent).toBe("Also changed on Hover (1)");
+    const line = screen.getByText(/^Also set on/);
+    expect(line.textContent).toBe("Also set on Hover (1)");
     fireEvent.click(within(line).getByRole("button", { name: "Hover (1)" }));
     expect(onState).toHaveBeenCalledWith("hover");
   });
@@ -295,9 +335,7 @@ describe("Only changed", () => {
   it("says when a block holds nothing", () => {
     mount("spacer");
     fireEvent.click(toggle());
-    expect(shownPanel().textContent).toContain(
-      "Nothing changed on this block yet."
-    );
+    expect(shownPanel().textContent).toContain("Nothing set here yet.");
   });
 });
 
@@ -372,7 +410,7 @@ describe("Style while filtered", () => {
     if (size.getAttribute("aria-expanded") !== "true") fireEvent.click(size);
     const width = () =>
       shownPanel().querySelector<HTMLInputElement>(
-        '[data-property="width"] input'
+        '[data-property="maxWidth"] input'
       )!;
     fireEvent.change(width(), { target: { value: "wide" } });
     fireEvent.blur(width());
@@ -382,12 +420,12 @@ describe("Style while filtered", () => {
   });
 });
 
-describe("a Section's Height presets over its min height", () => {
-  it("stay shown for a search that finds them", () => {
+describe("a Section's Full screen over its min height", () => {
+  it("stays shown for a search that finds it", () => {
     mount("section");
     openTab("Style");
     type("full screen");
-    const preset = screen.getByRole("radio", { name: "Full screen" });
+    const preset = screen.getByRole("button", { name: "Full screen" });
     expect(preset.closest("[hidden]")).toBeNull();
   });
 });

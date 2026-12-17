@@ -141,6 +141,15 @@ const FEATURE_TESTED: ReadonlySet<string> = new Set([
   "animation-range",
 ]);
 
+/**
+ * The properties that act only where there is a pointer to shape: `cursor`.
+ * web-features holds it back because Safari on iOS draws no pointer, while
+ * every desktop browser has had its keywords for well over a decade. Offered,
+ * because a visitor without a pointer loses only its shape, and nothing else
+ * about the block changes.
+ */
+const POINTER_ONLY: ReadonlySet<string> = new Set(["cursor"]);
+
 function catalogOfferables(): Offerable[] {
   const seen = new Set<string>();
   const out: Offerable[] = [];
@@ -275,6 +284,7 @@ describe("the Baseline gate", () => {
     const offeredButNotWide = catalogOfferables()
       .filter(entry => !withheld(entry))
       .filter(entry => !FEATURE_TESTED.has(entry.cssProperty))
+      .filter(entry => !POINTER_ONLY.has(entry.cssProperty))
       .filter(entry => !widelyAvailable(keysOf(entry)))
       .map(describeEntry);
     expect(offeredButNotWide).toEqual([]);
@@ -287,6 +297,14 @@ describe("the Baseline gate", () => {
       widelyAvailable(keysOf({ cssProperty }))
     );
     expect(testedButWide).toEqual([]);
+  });
+
+  it("exempts as pointer-only only what is still not widely available", () => {
+    // Once the data marks it widely available, it needs no exemption.
+    const exemptButWide = [...POINTER_ONLY].filter(cssProperty =>
+      widelyAvailable(keysOf({ cssProperty }))
+    );
+    expect(exemptButWide).toEqual([]);
   });
 
   it("withholds only what is still not widely available", () => {

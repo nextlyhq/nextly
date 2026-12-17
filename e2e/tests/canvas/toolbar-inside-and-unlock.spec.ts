@@ -4,13 +4,16 @@
  *
  * - A block at the very top of a page with no header draws its toolbar inside
  *   its own top-left corner, so the block after it stays uncovered; a tall
- *   Section at the top does the same. Under a Layout header the toolbar sits
+ *   Section at the top does the same. Under a page's header the toolbar sits
  *   above the first block, over the header, and over no page block.
  * - While the author types in a block whose toolbar is inside it, the toolbar
  *   steps aside, and comes back when the pointer moves.
  * - A block locked in Layers offers "Unlock" on its toolbar, which unlocks it
  *   as one edit that undo takes back. A block inside a locked one says which
  *   block holds it, with "Select it".
+ * - A block inside a selected Section that sticks out under the bar drawn
+ *   above the Section takes a click there; one clear of the bar still leads
+ *   straight up to the bar's buttons.
  *
  * Each test makes its own page, named uniquely, so no lock is needed.
  */
@@ -23,6 +26,7 @@ import {
 
 import { gotoAdmin } from "../support/admin";
 import { canvasFrame, canvasLayer } from "../support/canvas-frame";
+import { partComponent } from "../support/site-parts";
 import { test } from "../support/test";
 
 import {
@@ -116,11 +120,14 @@ function text(id: string, words: string): Record<string, unknown> {
   return { id, type: "core/text", version: 1, props: { text: words } };
 }
 
-/** A draft page holding `nodes`, with no header or footer unless named. */
+/**
+ * A draft page holding `nodes`, with no footer, and no header unless one is
+ * named.
+ */
 async function createPage(
   request: APIRequestContext,
   nodes: readonly unknown[],
-  layout?: string
+  header?: string
 ): Promise<string> {
   const at = stamp();
   return idOf(
@@ -130,66 +137,45 @@ async function createPage(
         slug: `toolbar-${at}`,
         status: "draft",
         content: { formatVersion: 1, kind: "page", nodes },
-        ...(layout === undefined
-          ? { noHeaderFooter: true }
-          : { layout, noHeaderFooter: false }),
+        ...(header === undefined ? { noHeader: true } : { header }),
+        noFooter: true,
       },
     }),
     "creating the page"
   );
 }
 
-/** A published Layout whose header is a published component of one heading. */
-async function layoutWithHeader(request: APIRequestContext): Promise<string> {
+/** A published header component, a band of one heading, and its id. */
+async function headerComponent(request: APIRequestContext): Promise<string> {
   const at = stamp();
-  const header = await idOf(
-    await request.post(`${API}/collections/components/entries`, {
-      data: {
-        title: `Header ${at}`,
-        slug: `toolbar-header-${at}`,
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          // A header as a site draws one: a band with room in it, taller
-          // than the toolbar.
-          nodes: [
-            {
-              id: "band",
-              type: "core/section",
-              version: 1,
-              props: { as: "section", contained: true },
-              styles: {
-                base: {
-                  base: {
-                    padding: {
-                      blockStart: "32px",
-                      blockEnd: "32px",
-                      inlineStart: "24px",
-                      inlineEnd: "24px",
-                    },
-                  },
-                },
+  return partComponent(request, {
+    title: `Header ${at}`,
+    slug: `toolbar-header-${at}`,
+    area: "header",
+    // A header as a site draws one: a band with room in it, taller than the
+    // toolbar.
+    nodes: [
+      {
+        id: "band",
+        type: "core/section",
+        version: 1,
+        props: { as: "section", contained: true },
+        styles: {
+          base: {
+            base: {
+              padding: {
+                blockStart: "32px",
+                blockEnd: "32px",
+                inlineStart: "24px",
+                inlineEnd: "24px",
               },
-              slots: { children: [heading("h", `Site header ${at}`)] },
             },
-          ],
+          },
         },
-        status: "published",
+        slots: { children: [heading("h", `Site header ${at}`)] },
       },
-    }),
-    "creating the header component"
-  );
-  return idOf(
-    await request.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Toolbar layout ${at}`,
-        slug: `toolbar-layout-${at}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the Layout"
-  );
+    ],
+  });
 }
 
 async function openBuilder(page: Page, id: string, first: string) {
@@ -210,6 +196,35 @@ function toolbarControl(page: Page, name: string): Locator {
   return canvasLayer(page)
     .getByRole("toolbar", { name: "Block actions" })
     .getByRole("button", { name, exact: true });
+}
+
+/**
+ * Press a toolbar control as a mouse reaches it: straight up from block
+ * `from`, in the selection, then down and up on the control.
+ *
+ * The bar lets a pointer arriving from anywhere but the selection through to
+ * the block beneath it, so a click that jumps onto a control drawn over the
+ * block above presses that block instead. A real pointer comes from the block
+ * it just selected, and so does this one.
+ */
+async function pressFrom(
+  page: Page,
+  control: Locator,
+  from: string
+): Promise<void> {
+  const target = await control.boundingBox();
+  if (target === null) throw new Error("[e2e] the control has no box");
+  const start = await boxOf(page, from);
+  const x = target.x + target.width / 2;
+  expect(
+    x,
+    "the control is above the block it is reached from"
+  ).toBeGreaterThan(start.x);
+  expect(x).toBeLessThan(start.x + start.width);
+  await page.mouse.move(x, start.y + start.height / 2);
+  await page.mouse.move(x, target.y + target.height / 2, { steps: 12 });
+  await page.mouse.down();
+  await page.mouse.up();
 }
 
 /** Select a block with a click on its right edge, clear of the toolbar. */
@@ -344,18 +359,18 @@ test.describe("the block toolbar with no room above, and on a locked block", () 
     page,
   }) => {
     await gotoAdmin(page, "/");
-    const layout = await layoutWithHeader(page.request);
+    const header = await headerComponent(page.request);
     const id = await createPage(
       page.request,
       [
         heading(HEADING, "The first block of the page"),
         text(NEXT, "The block after it."),
       ],
-      layout
+      header
     );
     await openBuilder(page, id, HEADING);
-    const header = canvasFrame(page).locator('[data-nx-region="header"]');
-    await expect(header).toBeVisible({ timeout: 30_000 });
+    const region = canvasFrame(page).locator('[data-nx-region="header"]');
+    await expect(region).toBeVisible({ timeout: 30_000 });
     await select(page, HEADING);
 
     const bar = await barOn(page, "above");
@@ -433,7 +448,9 @@ test.describe("the block toolbar with no room above, and on a locked block", () 
     const note = canvasLayer(page).locator("[data-lock-note]");
     await expect(note).toHaveText("Locked by Hero · Select it");
     await expect(toolbarControl(page, "Unlock")).toHaveCount(0);
-    await toolbarControl(page, "Select it").click();
+    // Select it is drawn over the free heading above Hero: reached from the
+    // selected block, it is pressed, and Hero is selected, not the heading.
+    await pressFrom(page, toolbarControl(page, "Select it"), TITLE);
     await expect.poll(() => selection(page)).toEqual([HERO]);
 
     // Hero's own lock: Unlock in its toolbar, not a "Locked" note.
@@ -444,7 +461,7 @@ test.describe("the block toolbar with no room above, and on a locked block", () 
       "aria-disabled",
       "true"
     );
-    await unlock.click();
+    await pressFrom(page, unlock, HERO);
 
     await expect(toolbarControl(page, "Unlock")).toHaveCount(0);
     await expect(toolbarControl(page, "Delete")).not.toHaveAttribute(
@@ -457,5 +474,277 @@ test.describe("the block toolbar with no room above, and on a locked block", () 
     await expect(toolbarControl(page, "Unlock")).toBeVisible();
     await openLayers(page);
     await expect(layerRow(page, HERO).first()).toContainText("Locked");
+  });
+});
+
+const INTRO = "a0000000-0000-4000-8000-00000000f007";
+const BADGE = "a0000000-0000-4000-8000-00000000f008";
+const HERO_TITLE = "a0000000-0000-4000-8000-00000000f009";
+
+/** A large page title: the hero Heading a small badge sits above. */
+function heroHeading(id: string, words: string): Record<string, unknown> {
+  return { ...heading(id, words), props: { text: words, level: "h1" } };
+}
+
+test.describe("the block toolbar over a block above the selection", () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  test("fades over a small badge above a selected hero Heading, and a click there selects the badge", async ({
+    page,
+  }) => {
+    // Room above the hero, so the bar is drawn above it, over the badge.
+    const id = await createPage(page.request, [
+      roomyHeading(INTRO, "Spring at the allotment"),
+      text(BADGE, "New"),
+      heroHeading(HERO_TITLE, "Everything you need to plant this spring"),
+    ]);
+    await openBuilder(page, id, INTRO);
+    await select(page, HERO_TITLE);
+
+    const bar = await barOn(page, "above");
+    const badge = await boxOf(page, BADGE);
+    // The case this is about: the bar is drawn over the badge.
+    expect(overlaps(bar, badge)).toBe(true);
+    await expect(toolbar(page)).not.toHaveAttribute("data-faded", "");
+
+    // Pointing at the badge where the bar does not reach fades the bar.
+    await page.mouse.move(
+      badge.x + badge.width - 12,
+      badge.y + badge.height / 2
+    );
+    await expect(toolbar(page)).toHaveAttribute("data-faded", "");
+    await expect(toolbar(page)).toHaveCSS("opacity", "0");
+
+    // On into the bar, right where Duplicate is drawn over the badge: the bar
+    // stays faded, and a press there selects the badge, not Duplicate.
+    const duplicate = await toolbarControl(page, "Duplicate").boundingBox();
+    if (duplicate === null) throw new Error("[e2e] Duplicate has no box");
+    const top = Math.max(badge.y, duplicate.y);
+    const bottom = Math.min(
+      badge.y + badge.height,
+      duplicate.y + duplicate.height
+    );
+    expect(bottom, "Duplicate is drawn over the badge").toBeGreaterThan(top);
+    await page.mouse.move(
+      duplicate.x + duplicate.width / 2,
+      (top + bottom) / 2,
+      {
+        steps: 8,
+      }
+    );
+    await expect(toolbar(page)).toHaveCSS("opacity", "0");
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect.poll(() => selection(page)).toEqual([BADGE]);
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true })
+    ).toBeDisabled();
+  });
+
+  test("still reaches its buttons from the selected block, across the gap under it", async ({
+    page,
+  }) => {
+    // The control: moving up from the selected hero onto the bar must never
+    // pass over the badge on the way and lose the bar.
+    const id = await createPage(page.request, [
+      roomyHeading(INTRO, "Spring at the allotment"),
+      text(BADGE, "New"),
+      heroHeading(HERO_TITLE, "Everything you need to plant this spring"),
+    ]);
+    await openBuilder(page, id, INTRO);
+    await select(page, HERO_TITLE);
+    await barOn(page, "above");
+
+    const hero = await boxOf(page, HERO_TITLE);
+    const duplicate = await toolbarControl(page, "Duplicate").boundingBox();
+    if (duplicate === null) throw new Error("[e2e] Duplicate has no box");
+    const x = duplicate.x + duplicate.width / 2;
+    await page.mouse.move(x, hero.y + hero.height / 2);
+    await page.mouse.move(x, duplicate.y + duplicate.height / 2, { steps: 12 });
+    await expect(toolbar(page)).not.toHaveAttribute("data-faded", "");
+    await expect(toolbar(page)).toHaveCSS("opacity", "1");
+    await page.mouse.down();
+    await page.mouse.up();
+    // Duplicate ran: there is something to undo, and the hero stays selected.
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true })
+    ).toBeEnabled();
+  });
+
+  test("steps aside for a small button it covers whole, met from the heading above", async ({
+    page,
+  }) => {
+    // A small button with no padding, right above the hero: the bar, drawn
+    // above the hero, covers it whole, so no part of it can be pointed at
+    // before the bar is met.
+    const id = await createPage(page.request, [
+      roomyHeading(INTRO, "Spring at the allotment"),
+      {
+        id: BADGE,
+        type: "core/button",
+        version: 1,
+        props: { label: "New" },
+        styles: {
+          base: {
+            base: {
+              padding: {
+                blockStart: "0px",
+                blockEnd: "0px",
+                inlineStart: "0px",
+                inlineEnd: "0px",
+              },
+            },
+          },
+        },
+      },
+      heroHeading(HERO_TITLE, "Everything you need to plant this spring"),
+    ]);
+    await openBuilder(page, id, INTRO);
+    await select(page, HERO_TITLE);
+
+    const bar = await barOn(page, "above");
+    const badge = await boxOf(page, BADGE);
+    // The case this is about: nothing of the button is outside the bar and
+    // the gap under it, which belongs to the bar.
+    const hero = await boxOf(page, HERO_TITLE);
+    expect(badge.x).toBeGreaterThanOrEqual(bar.x);
+    expect(badge.x + badge.width).toBeLessThanOrEqual(bar.x + bar.width);
+    expect(badge.y).toBeGreaterThanOrEqual(bar.y);
+    expect(badge.y + badge.height).toBeLessThanOrEqual(hero.y);
+
+    // Down from the heading above onto the bar, where the button is.
+    const intro = await boxOf(page, INTRO);
+    const x = badge.x + badge.width / 2;
+    await page.mouse.move(x, intro.y + intro.height / 2);
+    await page.mouse.move(x, badge.y + badge.height / 2, { steps: 8 });
+    await expect(toolbar(page)).toHaveAttribute("data-lets-through", "");
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect.poll(() => selection(page)).toEqual([BADGE]);
+    // Nothing on the bar was pressed.
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true })
+    ).toBeDisabled();
+  });
+
+  /** A Section with `children`, its padding as given on each side. */
+  function sectionOf(
+    padding: { top: string; rest: string },
+    children: readonly Record<string, unknown>[]
+  ): Record<string, unknown> {
+    return {
+      id: SECTION,
+      type: "core/section",
+      version: 1,
+      name: "Hero section",
+      props: { as: "section", contained: true },
+      styles: {
+        base: {
+          base: {
+            padding: {
+              blockStart: padding.top,
+              blockEnd: padding.rest,
+              inlineStart: padding.rest,
+              inlineEnd: padding.rest,
+            },
+          },
+        },
+      },
+      slots: { children },
+    };
+  }
+
+  test("lets a click through to a block inside the selection that sticks out under it", async ({
+    page,
+  }) => {
+    // A badge pulled up past the top of its Section by a negative margin:
+    // with the Section selected, the bar drawn above it lies over the badge.
+    const id = await createPage(page.request, [
+      roomyHeading(INTRO, "Spring at the allotment"),
+      sectionOf({ top: "24px", rest: "24px" }, [
+        {
+          ...text(BADGE, "New"),
+          styles: { base: { base: { margin: { blockStart: "-48px" } } } },
+        },
+        heroHeading(HERO_TITLE, "Everything you need to plant this spring"),
+      ]),
+    ]);
+    await openBuilder(page, id, INTRO);
+    await select(page, SECTION);
+
+    const bar = await barOn(page, "above");
+    const badge = await boxOf(page, BADGE);
+    const section = await boxOf(page, SECTION);
+    // The case this is about: the badge sticks out of the Section, under
+    // the bar.
+    expect(badge.y).toBeLessThan(section.y);
+    expect(overlaps(bar, badge)).toBe(true);
+
+    // Pointing at the badge where the bar does not reach fades the bar.
+    await page.mouse.move(
+      badge.x + badge.width - 12,
+      badge.y + badge.height / 2
+    );
+    await expect(toolbar(page)).toHaveAttribute("data-faded", "");
+    await expect(toolbar(page)).toHaveAttribute("data-lets-through", "");
+
+    // On into the bar, right where Duplicate is drawn over the badge: a press
+    // there selects the badge, not Duplicate.
+    const duplicate = await toolbarControl(page, "Duplicate").boundingBox();
+    if (duplicate === null) throw new Error("[e2e] Duplicate has no box");
+    const top = Math.max(badge.y, duplicate.y);
+    const bottom = Math.min(
+      badge.y + badge.height,
+      duplicate.y + duplicate.height
+    );
+    expect(bottom, "Duplicate is drawn over the badge").toBeGreaterThan(top);
+    await page.mouse.move(
+      duplicate.x + duplicate.width / 2,
+      (top + bottom) / 2,
+      { steps: 8 }
+    );
+    await expect(toolbar(page)).toHaveCSS("opacity", "0");
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect.poll(() => selection(page)).toEqual([BADGE]);
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true })
+    ).toBeDisabled();
+  });
+
+  test("still reaches its buttons straight up from a block inside the selection clear of it", async ({
+    page,
+  }) => {
+    // The control: a Heading flush with the top of the selected Section is
+    // not under the bar, so moving up from it onto the bar reaches Duplicate.
+    const id = await createPage(page.request, [
+      roomyHeading(INTRO, "Spring at the allotment"),
+      sectionOf({ top: "0px", rest: "24px" }, [
+        heroHeading(HERO_TITLE, "Everything you need to plant this spring"),
+      ]),
+    ]);
+    await openBuilder(page, id, INTRO);
+    await select(page, SECTION);
+
+    const bar = await barOn(page, "above");
+    const title = await boxOf(page, HERO_TITLE);
+    expect(overlaps(bar, title)).toBe(false);
+
+    const duplicate = await toolbarControl(page, "Duplicate").boundingBox();
+    if (duplicate === null) throw new Error("[e2e] Duplicate has no box");
+    const x = duplicate.x + duplicate.width / 2;
+    expect(x).toBeGreaterThan(title.x);
+    await page.mouse.move(x, title.y + title.height / 2);
+    await expect(toolbar(page)).toHaveAttribute("data-faded", "");
+    await expect(toolbar(page)).not.toHaveAttribute("data-lets-through", "");
+    await page.mouse.move(x, duplicate.y + duplicate.height / 2, { steps: 12 });
+    await expect(toolbar(page)).not.toHaveAttribute("data-faded", "");
+    await expect(toolbar(page)).toHaveCSS("opacity", "1");
+    await page.mouse.down();
+    await page.mouse.up();
+    // Duplicate ran: there is something to undo.
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true })
+    ).toBeEnabled();
   });
 });

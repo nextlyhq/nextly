@@ -1,11 +1,12 @@
 "use client";
 
 /**
- * "Keep out of search previews" in the Advanced tab: one switch that marks a
- * container so its root element carries `data-nosnippet`, which keeps its
- * text out of search snippets, Google's AI Overviews and AI Mode among them,
- * while visitors still see it. A Page Builder setting about the block's own
- * HTML, so it works with or without an SEO plugin.
+ * "Leave this text out of Google's search snippets" in the Advanced tab: one
+ * switch that marks a container so its root element carries `data-nosnippet`,
+ * which keeps its text out of search snippets, Google's AI Overviews and AI
+ * Mode among them, while visitors still see it and the page stays in search.
+ * A Page Builder setting about the block's own HTML, so it works with or
+ * without an SEO plugin.
  *
  * Offered on every container: a block that holds other blocks and renders a
  * root element of the tag its author picks. Google reads the mark on `span`,
@@ -22,38 +23,43 @@ import { containerRootTag } from "@nextlyhq/blocks-react";
 import { Switch } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import { SEARCH_SNIPPET_WORDS } from "../glossary/words";
 import type { BuilderOp } from "../op-vocabulary";
+import type { EditorState } from "../store/editor-state";
 
 import { BUILT_IN_WRITES } from "./code-hints";
 import { CssHint } from "./css-hint";
+import { FieldRow } from "./field-row";
 
 /**
- * The containers the mark is offered on, and whether each may render a link
- * (an `<a>` root while linked).
+ * The containers the mark is offered on. Each draws its root as the tag its
+ * author picks, a linked one too, whose link is drawn inside it.
  */
-const MARKABLE: Readonly<Record<string, { linkable: boolean }>> = {
-  "core/section": { linkable: false },
-  "core/box": { linkable: true },
-  "core/card": { linkable: true },
-  "core/columns": { linkable: false },
-  "core/column": { linkable: false },
-  "core/accordion": { linkable: false },
-  "core/gallery": { linkable: false },
-};
+const MARKABLE: ReadonlySet<string> = new Set([
+  "core/section",
+  "core/box",
+  "core/card",
+  "core/columns",
+  "core/column",
+  "core/accordion",
+  "core/gallery",
+  // The two containers that draw what a query or an entry holds: a
+  // Collection list on the tag its author picks, an Entry content on a div.
+  "core/collection-loop",
+  "core/entry-content",
+]);
 
 /** The tags Google reads `data-nosnippet` on that a container may render. */
 const READ_ON: ReadonlySet<string> = new Set(["section", "div"]);
 
 /** Whether the mark is offered on `node`: a container. */
 export function offersNeverQuote(node: Pick<BlockNode, "type">): boolean {
-  return Object.hasOwn(MARKABLE, node.type);
+  return MARKABLE.has(node.type);
 }
 
 /** Whether Google reads the mark on the element `node` renders as its root. */
 function readByGoogle(node: BlockNode): boolean {
-  const linkable = MARKABLE[node.type]?.linkable ?? false;
-  return READ_ON.has(containerRootTag(node.props, linkable));
+  return READ_ON.has(containerRootTag(node.props));
 }
 
 /**
@@ -88,32 +94,31 @@ export function NeverQuote({
   const node = findNode(editor.document.nodes, nodeId);
   if (node === undefined || !offersNeverQuote(node)) return null;
   const on = node.nosnippet === true;
-  const titleId = `${id}-title`;
+  const switchId = `${id}-switch`;
   const describedBy = [
     `${id}-help`,
     ...(heldBy !== undefined && reasonId !== undefined ? [reasonId] : []),
   ].join(" ");
   return (
-    <section
-      className="nx-list-query__group nx-never-quote"
-      aria-labelledby={titleId}
+    // A row like every other: its words are a sentence too long for the
+    // label column, so above the switch, the help line under it.
+    <FieldRow
+      type="above"
+      label={SEARCH_SNIPPET_WORDS.leaveOut}
+      htmlFor={switchId}
+      className="nx-never-quote"
       data-never-quote=""
     >
-      <div className="nx-never-quote__head">
-        <h3 id={titleId} className="nx-list-query__title">
-          Keep out of search previews
-        </h3>
-        {/* What it writes: `data-nosnippet` on the block's root. */}
-        <CssHint writes={BUILT_IN_WRITES.searchPreviews}>
-          <Switch
-            aria-labelledby={titleId}
-            aria-describedby={describedBy}
-            checked={on}
-            disabled={heldBy !== undefined}
-            onCheckedChange={next => editor.apply(neverQuoteOp(nodeId, next))}
-          />
-        </CssHint>
-      </div>
+      {/* What it writes: `data-nosnippet` on the block's root. */}
+      <CssHint writes={BUILT_IN_WRITES.searchPreviews}>
+        <Switch
+          id={switchId}
+          aria-describedby={describedBy}
+          checked={on}
+          disabled={heldBy !== undefined}
+          onCheckedChange={next => editor.apply(neverQuoteOp(nodeId, next))}
+        />
+      </CssHint>
       <p className="nx-inspector__note" id={`${id}-help`}>
         Google won&apos;t show this block&apos;s text under the page&apos;s
         link, or use it as a direct source in AI Overviews and AI Mode. Visitors
@@ -129,6 +134,6 @@ export function NeverQuote({
           Google reads this only when the HTML tag is section or div.
         </p>
       ) : null}
-    </section>
+    </FieldRow>
   );
 }

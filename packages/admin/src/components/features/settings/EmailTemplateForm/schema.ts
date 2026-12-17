@@ -1,6 +1,9 @@
-import { z } from "zod";
-
 import { generateSlug } from "@admin/lib/fields";
+import {
+  optionalOrEmpty,
+  type OptionalOrEmpty,
+  z,
+} from "@admin/lib/forms/form-zod";
 import type {
   CreateEmailTemplatePayload,
   EmailTemplateRecord,
@@ -73,18 +76,32 @@ export interface TemplateFormValues {
 // Zod Schema
 // ============================================================
 
+/** An optional text the form may also hold as "". */
+type OptionalText = OptionalOrEmpty<z.ZodMiniString<string>>;
+
+/** A fresh {@link OptionalText} schema, bounded where `maxLength` is given. */
+function optionalText(maxLength?: number): OptionalText {
+  return optionalOrEmpty(
+    maxLength === undefined
+      ? z.string()
+      : z.string().check(z.maxLength(maxLength))
+  );
+}
+
 const templateVariableSchema = z.object({
   name: z
     .string()
-    .min(1, "Variable name is required")
-    .max(100)
-    .regex(
-      /^[a-zA-Z][a-zA-Z0-9_.]*$/,
-      "Must start with a letter (letters, numbers, underscores, dots allowed)"
+    .check(
+      z.minLength(1, "Variable name is required"),
+      z.maxLength(100),
+      z.regex(
+        /^[a-zA-Z][a-zA-Z0-9_.]*$/,
+        "Must start with a letter (letters, numbers, underscores, dots allowed)"
+      )
     ),
-  description: z.string().max(255).optional().or(z.literal("")),
+  description: optionalText(255),
   required: z.boolean(),
-  presentation: z.custom<EmailTemplateVariablePresentation>().optional(),
+  presentation: z.optional(z.custom<EmailTemplateVariablePresentation>()),
 });
 
 /**
@@ -105,16 +122,18 @@ function hasControlCharacter(value: string): boolean {
 }
 const copyAddress = z
   .string()
-  .refine(
-    value => !hasControlCharacter(value) && COPY_ADDRESS.test(value.trim()),
-    "Enter an address, or a name and an address in angle brackets"
+  .check(
+    z.refine(
+      value => !hasControlCharacter(value) && COPY_ADDRESS.test(value.trim()),
+      "Enter an address, or a name and an address in angle brackets"
+    )
   );
 
 const templateAttachmentSchema = z.object({
-  mediaId: z.string().min(1),
-  filename: z.string().optional(),
+  mediaId: z.string().check(z.minLength(1)),
+  filename: z.optional(z.string()),
   displayName: z.string(),
-  mimeType: z.string().optional(),
+  mimeType: z.optional(z.string()),
 });
 
 /**
@@ -127,28 +146,28 @@ const templateAttachmentSchema = z.object({
  * which kind it is editing, and a `superRefine` that reads a `kind` field the
  * form does not carry would be inventing one to interrogate.
  */
-export function templateSchemaFor(isLayoutRow: boolean): z.ZodObject<{
-  name: z.ZodString;
-  slug: z.ZodString;
-  preheader: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
-  format: z.ZodEnum<{ code: "code"; written: "written" }>;
-  blocks: z.ZodNullable<z.ZodCustom<WrittenDocument, WrittenDocument>>;
-  htmlContent: z.ZodString;
-  plainTextContent: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
-  useLayout: z.ZodBoolean;
-  isActive: z.ZodBoolean;
-  providerId: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
-  layoutId: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
-  fromOverride: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
-  replyTo: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
-  variables: z.ZodArray<
-    z.ZodObject<
+export function templateSchemaFor(isLayoutRow: boolean): z.ZodMiniObject<{
+  name: z.ZodMiniString<string>;
+  slug: z.ZodMiniString<string>;
+  preheader: OptionalText;
+  format: z.ZodMiniEnum<{ code: "code"; written: "written" }>;
+  blocks: z.ZodMiniNullable<z.ZodMiniCustom<WrittenDocument, WrittenDocument>>;
+  htmlContent: z.ZodMiniString<string>;
+  plainTextContent: OptionalText;
+  useLayout: z.ZodMiniBoolean<boolean>;
+  isActive: z.ZodMiniBoolean<boolean>;
+  providerId: OptionalText;
+  layoutId: OptionalText;
+  fromOverride: OptionalText;
+  replyTo: OptionalText;
+  variables: z.ZodMiniArray<
+    z.ZodMiniObject<
       {
-        name: z.ZodString;
-        description: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
-        required: z.ZodBoolean;
-        presentation: z.ZodOptional<
-          z.ZodCustom<
+        name: z.ZodMiniString<string>;
+        description: OptionalText;
+        required: z.ZodMiniBoolean<boolean>;
+        presentation: z.ZodMiniOptional<
+          z.ZodMiniCustom<
             EmailTemplateVariablePresentation,
             EmailTemplateVariablePresentation
           >
@@ -157,70 +176,87 @@ export function templateSchemaFor(isLayoutRow: boolean): z.ZodObject<{
       z.core.$strip
     >
   >;
-  attachments: z.ZodArray<
-    z.ZodObject<
+  attachments: z.ZodMiniArray<
+    z.ZodMiniObject<
       {
-        mediaId: z.ZodString;
-        filename: z.ZodOptional<z.ZodString>;
-        displayName: z.ZodString;
-        mimeType: z.ZodOptional<z.ZodString>;
+        mediaId: z.ZodMiniString<string>;
+        filename: z.ZodMiniOptional<z.ZodMiniString<string>>;
+        displayName: z.ZodMiniString<string>;
+        mimeType: z.ZodMiniOptional<z.ZodMiniString<string>>;
       },
       z.core.$strip
     >
   >;
-  description: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
-  cc: z.ZodArray<z.ZodString>;
-  bcc: z.ZodArray<z.ZodString>;
-  subject: z.ZodString;
+  description: OptionalText;
+  cc: z.ZodMiniArray<z.ZodMiniString<string>>;
+  bcc: z.ZodMiniArray<z.ZodMiniString<string>>;
+  subject: z.ZodMiniString<string>;
 }> {
-  return templateSchema
-    .extend({
+  return z
+    .extend(templateSchema, {
       subject: isLayoutRow
-        ? z.string().max(500)
-        : z.string().min(1, "Email subject is required").max(500),
+        ? z.string().check(z.maxLength(500))
+        : z
+            .string()
+            .check(
+              z.minLength(1, "Email subject is required"),
+              z.maxLength(500)
+            ),
     })
-    .superRefine((values, ctx) => {
-      // A coded email needs its HTML; a written one's is written from its
-      // blocks, so it has none of its own.
-      if (values.format === "code" && values.htmlContent.length === 0) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["htmlContent"],
-          message: "HTML content is required",
-        });
-      }
-    });
+    .check(
+      z.superRefine((values, ctx) => {
+        // A coded email needs its HTML; a written one's is written from its
+        // blocks, so it has none of its own.
+        if (values.format === "code" && values.htmlContent.length === 0) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["htmlContent"],
+            message: "HTML content is required",
+          });
+        }
+      })
+    );
 }
 
+/**
+ * The template form's fields. Written with `zod/mini`, as every admin schema
+ * is, so no route ships zod's chained API.
+ */
 const templateSchema = z.object({
-  name: z.string().min(1, "Template name is required").max(255),
+  name: z
+    .string()
+    .check(z.minLength(1, "Template name is required"), z.maxLength(255)),
   slug: z
     .string()
-    .min(1, "Slug is required")
-    .max(255)
-    .regex(
-      /^[a-z0-9]+(?:[-][a-z0-9]+)*$/,
-      "Must be a valid slug (lowercase letters, numbers, and hyphens)"
+    .check(
+      z.minLength(1, "Slug is required"),
+      z.maxLength(255),
+      z.regex(
+        /^[a-z0-9]+(?:[-][a-z0-9]+)*$/,
+        "Must be a valid slug (lowercase letters, numbers, and hyphens)"
+      )
     ),
-  subject: z.string().min(1, "Email subject is required").max(500),
-  preheader: z.string().max(255).optional().or(z.literal("")),
+  subject: z
+    .string()
+    .check(z.minLength(1, "Email subject is required"), z.maxLength(500)),
+  preheader: optionalText(255),
   format: z.enum(["code", "written"]),
   // Checked by the server with the rules every save applies.
-  blocks: z.custom<WrittenDocument>().nullable(),
+  blocks: z.nullable(z.custom<WrittenDocument>()),
   // Required for a coded email only: see templateSchemaFor.
   htmlContent: z.string(),
-  plainTextContent: z.string().optional().or(z.literal("")),
+  plainTextContent: optionalText(),
   useLayout: z.boolean(),
   isActive: z.boolean(),
-  providerId: z.string().optional().or(z.literal("")),
-  layoutId: z.string().optional().or(z.literal("")),
-  fromOverride: z.string().max(320).optional().or(z.literal("")),
-  replyTo: z.string().max(320).optional().or(z.literal("")),
+  providerId: optionalText(),
+  layoutId: optionalText(),
+  fromOverride: optionalText(320),
+  replyTo: optionalText(320),
   variables: z.array(templateVariableSchema),
   attachments: z.array(templateAttachmentSchema),
   // No length cap here: the description is the owner's on an owner's email,
   // where it's locked, and the server keeps the rule for it.
-  description: z.string().optional().or(z.literal("")),
+  description: optionalText(),
   cc: z.array(copyAddress),
   bcc: z.array(copyAddress),
 });

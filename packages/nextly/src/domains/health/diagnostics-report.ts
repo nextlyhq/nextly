@@ -197,7 +197,6 @@ const STORAGE_NAME: Readonly<Record<string, string>> = {
   local: "Local disk",
   s3: "S3",
   "vercel-blob": "Vercel Blob",
-  uploadthing: "UploadThing",
 };
 
 /** A storage adapter's type as people name it, or the type word itself. */
@@ -232,6 +231,36 @@ function jobsLine(jobs: SystemHealthData["jobs"]): string {
   if (jobs === null) return `Background jobs: ${UNKNOWN}`;
   const of = (n: unknown) => whole(n) ?? UNKNOWN;
   return `Background jobs: ${of(jobs.queued)} queued · ${of(jobs.running)} running · ${of(jobs.failed)} failed in 24 h`;
+}
+
+/**
+ * What each level of scheduled work is written as. Nothing to report is "OK",
+ * as the System health card says it, never "running": it is also the answer
+ * for a new site, under `next dev` and with nothing due, where no pass may
+ * ever have run. The last pass beside it says which.
+ */
+const SCHEDULED_WORK_LEVEL: Readonly<Record<string, string>> = {
+  none: "OK",
+  late: "late",
+  "not-running": "not running",
+};
+
+/**
+ * Whether scheduled work is running, when the last pass started (a minute in
+ * UTC, or never) and how many releases were missed.
+ */
+function scheduledWorkLine(work: SystemHealthData["scheduledWork"]): string {
+  if (work === null || !Object.hasOwn(SCHEDULED_WORK_LEVEL, work.level)) {
+    return `Scheduled work: ${UNKNOWN}`;
+  }
+  const last =
+    work.lastPassStartedAt === null
+      ? "never"
+      : Number.isNaN(Date.parse(work.lastPassStartedAt))
+        ? UNKNOWN
+        : utcMinute(new Date(work.lastPassStartedAt));
+  const missed = whole(work.missedReleases) ?? UNKNOWN;
+  return `Scheduled work: ${SCHEDULED_WORK_LEVEL[work.level]} · last pass ${last} · ${missed} missed releases`;
 }
 
 /** Each plugin by its package name and version, indented under a count. */
@@ -296,6 +325,7 @@ export function buildDiagnosticsReport(facts: DiagnosticsFacts): string {
     storageLine(health.storage),
     emailLine(health.email),
     jobsLine(health.jobs),
+    scheduledWorkLine(health.scheduledWork),
     ...pluginLines(health.plugins),
     contentLine(facts.content),
     errorsLine(facts.errors),

@@ -1,10 +1,13 @@
 /**
- * Retention for notices: they are kept as long as the activity log keeps its
- * records, and removed after, oldest first, in bounded batches.
+ * Retention for notices: the Inbox keeps its own windows, removed after,
+ * oldest first, in bounded batches.
  *
- * A notice is a record of something that happened to a person's work, so it
- * shares the activity log's window rather than having a second setting a site
- * would have to keep in step with the first.
+ * An item is kept 90 days after it was last recorded, a Done item a year after
+ * it was marked Done, and an open alert for as long as it is open (the
+ * condition is `deleteExpiredNotices`'s). The windows are fixed: the activity
+ * log's `audit.retention` setting governs the activity log alone, so a site
+ * that shortens or switches off that setting does not change how long its
+ * people keep their Inbox.
  *
  * @module domains/notices/prune
  */
@@ -12,13 +15,19 @@ import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import type { Logger } from "../../shared/types";
 import { warnQuietly } from "../retention/safe-log";
 
-import { deleteNoticesOlderThan, type NoticesPruneDb } from "./notices-service";
+import { deleteExpiredNotices, type NoticesPruneDb } from "./notices-service";
 
 /** Rows removed per statement: small enough to keep each delete short. */
 const NOTICE_PRUNE_BATCH = 500;
 
+/** How often a write path or the scheduled drain offers the notices pass. */
+export const NOTICES_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+
+/** Batches one pass may run, so a backlog is taken in turns. */
+export const NOTICES_MAX_BATCHES_PER_RUN = 20;
+
 /**
- * Remove notices older than `maxAgeMs`, at most `maxBatches` batches.
+ * Remove notices past the Inbox's windows, at most `maxBatches` batches.
  *
  * Never throws: a retention pass is offered by ordinary writes, and a failure
  * here must not reach the write that offered it.
@@ -35,11 +44,12 @@ export async function pruneNoticesSafely(
     /** Stop between batches once this passes: the drain's wall-clock promise. */
     deadline?: Date;
   },
-  maxAgeMs: number,
   maxBatches: number
 ): Promise<{ removed: number; started: boolean }> {
   const now = deps.now ?? (() => new Date());
-  const before = new Date(now().getTime() - maxAgeMs);
+  // One reading for the whole pass, so every batch deletes by the same
+  // cutoffs.
+  const at = now();
   let removed = 0;
   let started = false;
   try {
@@ -51,11 +61,7 @@ export async function pruneNoticesSafely(
     for (let batch = 0; batch < maxBatches; batch += 1) {
       if (deps.deadline !== undefined && now() >= deps.deadline) break;
       started = true;
-      const count = await deleteNoticesOlderThan(
-        deps.db,
-        before,
-        NOTICE_PRUNE_BATCH
-      );
+      const count = await deleteExpiredNotices(deps.db, at, NOTICE_PRUNE_BATCH);
       removed += count;
       if (count < NOTICE_PRUNE_BATCH) break;
     }

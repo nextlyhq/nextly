@@ -24,8 +24,10 @@ import {
 import {
   mayManageTemplateRouting,
   MANAGE_TEMPLATE_ROUTING_PERMISSION,
+  servedAddressOf,
   storedAddressProblem,
 } from "./template-routing";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 function setup(
   overrides: Partial<TemplateGuardSetup> = {}
@@ -39,6 +41,9 @@ function setup(
       fields: [{ name: "slug", type: "text" }],
     }),
     holderOf: async () => null,
+    templatesOf: async () => [],
+    workingDraftTitleOf: async () => null,
+    picks: noPickServices(),
     declaredAddresses: new Map([["posts", "/blog"]]),
     holdEntry: async () => true,
     entryExists: async () => false,
@@ -122,6 +127,21 @@ describe("a stored address", () => {
 
   it("accepts an address of its own", () => {
     expect(storedAddressProblem("/events", "events", judge)).toBeNull();
+  });
+});
+
+describe("where a collection is served", () => {
+  const declared = new Map([["posts", "/blog"]]);
+
+  it("is its address in code first, then the one its template stores", () => {
+    expect(servedAddressOf(declared, "posts", "/stories")).toBe("/blog");
+    expect(servedAddressOf(declared, "events", "/events")).toBe("/events");
+  });
+
+  it("is nowhere with neither, an empty stored value included", () => {
+    expect(servedAddressOf(declared, "events", null)).toBeNull();
+    expect(servedAddressOf(declared, "events", "")).toBeNull();
+    expect(servedAddressOf(declared, "events", undefined)).toBeNull();
   });
 });
 

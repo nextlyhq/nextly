@@ -20,13 +20,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { compile } from "../../../../../../scripts/tsc-cli.mjs";
 
-import { DEFAULT_TYPESCRIPT_CONFIG } from "../../../shared/types/config";
+import {
+  DEFAULT_DB_CONFIG,
+  DEFAULT_TYPESCRIPT_CONFIG,
+} from "../../../shared/types/config";
 
 const loadConfig = vi.hoisted(() => vi.fn());
 vi.mock("../../utils/config-loader", () => ({ loadConfig }));
 
-const { runGenerateTypes, registerGenerateTypesCommand } = await import(
-  "../generate-types"
+const { runGenerateTypes } = await import("../generate-types");
+const { registerGenerateTypesCommand } = await import(
+  "../generate-types.command"
 );
 const { createContext } = await import("../../program");
 
@@ -53,7 +57,7 @@ async function appWithDefaultPath(): Promise<string> {
       users: { fields: [{ name: "nickname", type: "text" }] },
       plugins: [],
       typescript: { ...DEFAULT_TYPESCRIPT_CONFIG },
-      db: { schemasDir: "./src/db/schemas/collections" },
+      db: { ...DEFAULT_DB_CONFIG, schemasDir: "./src/db/schemas/collections" },
     },
   });
   return cwd;

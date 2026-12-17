@@ -38,6 +38,9 @@ export type {
   RichTextOutputFormat,
   RichTextStyles,
 } from "../../lib/rich-text-html";
+// What a collection read's `status` may ask for, which the read API's row type
+// is decided by.
+export type { StatusOption } from "../../lib/status-filter";
 
 /**
  * Canonical Direct API list-response shape.
@@ -323,6 +326,76 @@ export type RowFromCollectionSlug<TSlug extends string> =
   RowFromCollectionSlugFrom<GeneratedTypes, TSlug>;
 
 /**
+ * Resolves the in-process type of a collection's entry as a read that can
+ * return a draft returns it: the collection's draft interface, in which every
+ * field may be empty, since a draft is saved with required fields still empty
+ * and judged only when it is published.
+ *
+ * Read from `collectionDrafts`, which `generate:types` writes only for the
+ * collections that keep drafts. Every other collection, and a project whose
+ * types predate that map, resolves to {@link RowFromCollectionSlugFrom}: no
+ * draft of those is ever saved incomplete.
+ *
+ * The key here MUST match the one `TypeGenerator` emits into `Config`. Pinned
+ * by `domains/schema/services/__tests__/draft-read-types.compile.test.ts`.
+ */
+type DraftRowFromCollectionSlugFrom<
+  TGenerated,
+  TSlug extends string,
+> = TGenerated extends { collectionDrafts: infer D }
+  ? TSlug extends keyof D
+    ? InProcessRow<D[TSlug], DateFieldsOfCollectionFrom<TGenerated, TSlug>>
+    : RowFromCollectionSlugFrom<TGenerated, TSlug>
+  : RowFromCollectionSlugFrom<TGenerated, TSlug>;
+
+/**
+ * Whether a read can return a draft, from what it asks for: `status: "draft"`
+ * or `"all"`, or `draft: true`. A read that names neither, or names
+ * `"published"`, is answered as today.
+ *
+ * Distributes, so a `status` or `draft` held in a variable whose type admits
+ * both answers gives `boolean`, and the row type the union of both rows.
+ */
+type ReadCanReturnDrafts<TStatus, TDraft = undefined> = TStatus extends
+  | "draft"
+  | "all"
+  ? true
+  : TDraft extends true
+    ? true
+    : false;
+
+/**
+ * The in-process row a collection read returns, given what it asked for: the
+ * collection's generated draft interface where the read can return a draft,
+ * and the entry row (`RowFromCollectionSlug`) otherwise.
+ *
+ * Asks whether the generated types name any draft type BEFORE it asks about the
+ * read. A project with no collection keeping drafts, or none generated, so
+ * resolves to exactly the row type reads had before, whatever the read asked
+ * for, and code that implements or stubs these reads keeps compiling.
+ */
+type CollectionReadRowFrom<
+  TGenerated,
+  TSlug extends string,
+  TStatus,
+  TDraft = undefined,
+> = TGenerated extends { collectionDrafts: infer D }
+  ? TSlug extends keyof D
+    ? ReadCanReturnDrafts<TStatus, TDraft> extends infer Drafts
+      ? Drafts extends true
+        ? DraftRowFromCollectionSlugFrom<TGenerated, TSlug>
+        : RowFromCollectionSlugFrom<TGenerated, TSlug>
+      : never
+    : RowFromCollectionSlugFrom<TGenerated, TSlug>
+  : RowFromCollectionSlugFrom<TGenerated, TSlug>;
+
+export type CollectionReadRow<
+  TSlug extends string,
+  TStatus,
+  TDraft = undefined,
+> = CollectionReadRowFrom<GeneratedTypes, TSlug, TStatus, TDraft>;
+
+/**
  * Resolves the in-process document type for a single slug.
  *
  * @typeParam TSlug - The single slug string literal
@@ -410,15 +483,17 @@ export interface RunAsPrincipal {
  *
  * @example
  * ```typescript
- * // Bypass access control (default for Direct API)
- * await nextly.find({ collection: 'posts', overrideAccess: true });
+ * // Checked, as a visitor who is not signed in (the default)
+ * await nextly.find({ collection: 'posts' });
  *
- * // Enforce access control with user context
+ * // Checked, as a person
  * await nextly.find({
  *   collection: 'posts',
- *   overrideAccess: false,
  *   user: { id: 'user-123', role: 'editor' },
  * });
+ *
+ * // Trusted: access rules skipped, asked for explicitly
+ * await nextly.find({ collection: 'posts', overrideAccess: true });
  * ```
  */
 // The language options (`locale`, `fallbackLocale`) come from `LanguageOptionsFrom`, applied to
@@ -427,10 +502,12 @@ export interface DirectAPIConfig extends LanguageOptionsFrom<GeneratedTypes> {
   /**
    * Bypass access control checks.
    *
-   * When `true` (default for Direct API), all access control is skipped.
-   * Set to `false` to enforce collection and field access rules.
+   * When `true`, all access control is skipped: trusted server work asks for
+   * it explicitly. Left out or `false`, collection and field access rules are
+   * enforced, for the `user` named or, when none is, for a site visitor who is
+   * not signed in.
    *
-   * @default true
+   * @default false
    */
   overrideAccess?: boolean;
 

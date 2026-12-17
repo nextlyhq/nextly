@@ -17,6 +17,16 @@
  */
 import { z } from "zod";
 
+import {
+  AI_CAPABILITY,
+  AI_LOCK_OFF,
+  AI_SERVICE,
+} from "../domains/ai/ai-contract";
+import {
+  forgetAILock,
+  recordAILock,
+  type AILockSources,
+} from "../domains/ai/ai-switch";
 import { SCHEMA_VERSION_SHAPE } from "../domains/schema/migrate/plugin/schema-version-shape";
 import {
   PAGE_METADATA_CAPABILITY,
@@ -30,6 +40,11 @@ import {
 import type { PluginDefinition } from "./plugin-context";
 import { resolutionError } from "./resolution-error";
 import { outboundEntry } from "./runtime/address-rules";
+import {
+  describedTimeout,
+  isOutboundTimeout,
+  MAX_TIMEOUT_SECONDS,
+} from "./runtime/outbound-timeout";
 import { isValidRange, satisfiesRange } from "./semver-range";
 
 /**
@@ -45,7 +60,14 @@ import { isValidRange, satisfiesRange } from "./semver-range";
 const MANIFEST_SHAPE = z.object({
   capabilities: z
     .strictObject({
-      net: z.strictObject({ outbound: z.array(z.string()) }).optional(),
+      // `timeoutSeconds` is judged before the shape (`assertOutboundTimeout`),
+      // so here it needs only to be a known key.
+      net: z
+        .strictObject({
+          outbound: z.array(z.string()),
+          timeoutSeconds: z.number().optional(),
+        })
+        .optional(),
       db: z.strictObject({ rawSql: z.boolean().optional() }).optional(),
       secrets: z.array(z.string().min(1)).optional(),
       auth: z.strictObject({ login: z.boolean().optional() }).optional(),
@@ -149,6 +171,36 @@ function assertOutboundHosts(plugin: PluginDefinition): void {
       );
     }
   }
+}
+
+/**
+ * Refuse an outbound time limit declared without outbound hosts, or one that
+ * is not a whole number of seconds from 1 to 300.
+ *
+ * Run before the shape check, so a limit declared without hosts is refused by
+ * its own name rather than as a missing `outbound`. Only `ctx.fetch` reads the
+ * limit, so without hosts it raises nothing and would read as reach the plugin
+ * does not have. Read through optional chaining, since the shape is not yet
+ * known to be right.
+ */
+function assertOutboundTimeout(plugin: PluginDefinition): void {
+  const declared: unknown = plugin.capabilities?.net?.timeoutSeconds;
+  if (declared === undefined) return;
+  const outbound: unknown = plugin.capabilities?.net?.outbound;
+  if (outbound === undefined) {
+    throw resolutionError(
+      "invalid-outbound-timeout",
+      `Plugin "${plugin.name}" declares capabilities.net.timeoutSeconds without capabilities.net.outbound.`,
+      { plugin: plugin.name, problem: "without-outbound" }
+    );
+  }
+  if (isOutboundTimeout(declared)) return;
+  const shown = describedTimeout(declared);
+  throw resolutionError(
+    "invalid-outbound-timeout",
+    `Plugin "${plugin.name}" declares capabilities.net.timeoutSeconds ${shown}; it must be a whole number of seconds from 1 to ${MAX_TIMEOUT_SECONDS}.`,
+    { plugin: plugin.name, problem: "out-of-range", timeoutSeconds: shown }
+  );
 }
 
 /** Whether an outbound entry is a hostname, optionally with a valid port. */
@@ -347,11 +399,13 @@ function assertSettingsIdentifiers(plugin: PluginDefinition): void {
 }
 
 /**
- * Check every plugin's own manifest: its shape (schema version included), the
- * hosts it names, the secrets it lists, and its settings identifiers.
+ * Check every plugin's own manifest: its outbound time limit, its shape
+ * (schema version included), the hosts it names, the secrets it lists, and
+ * its settings identifiers.
  */
 export function validateCapabilities(all: PluginDefinition[]): void {
   for (const plugin of plugins(all)) {
+    assertOutboundTimeout(plugin);
     assertManifestShape(plugin);
     assertOutboundHosts(plugin);
     assertSecretPaths(plugin);
@@ -672,7 +726,29 @@ interface RecordedProvider {
 
 const globalForCapabilityProviders = globalThis as unknown as {
   __nextly_capabilityProviders?: ReadonlyMap<string, RecordedProvider>;
+  __nextly_aiProviderPermissions?: ReadonlySet<string>;
 };
+
+/** One permission's key in {@link aiProviderPermissions}. */
+export function permissionKey(permission: {
+  action: string;
+  resource: string;
+}): string {
+  return `${permission.action}\u0000${permission.resource}`;
+}
+
+/** The site settings the boot records beside its providers. */
+export interface CapabilitySettings {
+  /** The config's AI setting, as written: only `"off"` locks AI off. */
+  ai?: unknown;
+  /**
+   * The lock's sources as the start copied them before any plugin's `setup`
+   * ran (`aiLockSnapshot`). Given, the lock is recorded from them, so nothing
+   * a `setup` or `init` did to the environment or the config since can lift
+   * it; without them, from `ai` and the environment as they are now.
+   */
+  aiLock?: AILockSources;
+}
 
 /**
  * Record which started plugin provides each capability, for code that acts on
@@ -691,8 +767,13 @@ const globalForCapabilityProviders = globalThis as unknown as {
  *
  * @throws NextlyError for a page-metadata provider that contributes no
  * resolver service: the route helpers would ask it for every page.
+ * @throws NextlyError for an AI provider that contributes no `ai` service:
+ * every AI run and status would ask it.
  */
-export function recordCapabilityProviders(started: PluginDefinition[]): void {
+export function recordCapabilityProviders(
+  started: PluginDefinition[],
+  settings: CapabilitySettings = {}
+): void {
   const provided = resolveProvides(started);
   const pageMetadata = provided.get(PAGE_METADATA_CAPABILITY);
   if (pageMetadata !== undefined) {
@@ -712,7 +793,42 @@ export function recordCapabilityProviders(started: PluginDefinition[]): void {
       );
     }
   }
+  const ai = provided.get(AI_CAPABILITY);
+  if (ai !== undefined) {
+    const definition = started.find(candidate => candidate.name === ai.plugin);
+    // Read, not resolved, for the reason page metadata's is: resolving runs
+    // the plugin's factory, which belongs to the first AI call.
+    if (typeof definition?.contributes?.services?.[AI_SERVICE] !== "function") {
+      throw resolutionError(
+        "ai-service-missing",
+        `Plugin "${ai.plugin}" provides "${AI_CAPABILITY}" but contributes no "${AI_SERVICE}" service to answer it.`,
+        { plugin: ai.plugin, capability: AI_CAPABILITY }
+      );
+    }
+  }
+  // The permissions the AI provider contributes, read from its definition as
+  // its service is: the permissions its service names for using AI, bulk
+  // jobs and settings must be among them, so no provider can make AI use
+  // follow a permission core or another plugin owns.
+  const aiDefinition =
+    ai === undefined
+      ? undefined
+      : started.find(candidate => candidate.name === ai.plugin);
+  globalForCapabilityProviders.__nextly_aiProviderPermissions = new Set(
+    (aiDefinition?.contributes?.permissions ?? []).map(permissionKey)
+  );
   globalForCapabilityProviders.__nextly_capabilityProviders = provided;
+  // The AI lock is decided by the same boot step, once, so the answer every
+  // AI check reads is this boot's and cannot change under a running site:
+  // from the start's copy taken before any plugin ran, when it hands one in.
+  // The config's `ai: "off"` locks it too; the environment's `off` locks it
+  // whatever the config says, and no config value lifts it.
+  recordAILock(
+    settings.aiLock ?? {
+      environment: process.env,
+      configuration: settings.ai === AI_LOCK_OFF,
+    }
+  );
 }
 
 /**
@@ -723,6 +839,18 @@ export function recordCapabilityProviders(started: PluginDefinition[]): void {
  */
 export function forgetCapabilityProviders(): void {
   globalForCapabilityProviders.__nextly_capabilityProviders = undefined;
+  globalForCapabilityProviders.__nextly_aiProviderPermissions = undefined;
+  forgetAILock();
+}
+
+/**
+ * The permissions the started AI provider contributes, as
+ * {@link permissionKey}s; empty when none is started or before a boot.
+ */
+export function aiProviderPermissions(): ReadonlySet<string> {
+  return (
+    globalForCapabilityProviders.__nextly_aiProviderPermissions ?? new Set()
+  );
 }
 
 /**

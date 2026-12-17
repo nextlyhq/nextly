@@ -14,8 +14,9 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { VARIABLE_LOSS_WORDS } from "../../editor-words";
+import { VARIABLE_LOSS_WORDS } from "../../glossary/editor-words";
 import {
+  combinedReach,
   reachTogether,
   sharedStyleSets,
   usageState,
@@ -78,12 +79,58 @@ describe("how widely a row's variable is used, in words", () => {
 
   it("is a floor while some pages are not counted yet", () => {
     expect(variableCountWords(reach(1, ["c-card"], false))).toBe(
-      "Used in at least 2 places. Some pages aren't counted yet."
+      "Used in at least 2 places. Still checking the other pages."
     );
   });
 
-  it('says "Not counted yet" for a zero that is a floor', () => {
-    expect(variableCountWords(reach(0, [], false))).toBe("Not counted yet");
+  it('says "Still checking" for a zero that is a floor', () => {
+    expect(variableCountWords(reach(0, [], false))).toBe("Still checking");
+  });
+
+  it("keeps a floor for good when variables are counted together", () => {
+    const forGood = (documents: number): VariableReach => ({
+      ...reach(documents, [], false),
+      counting: false,
+    });
+    // A type size and its line height: both floors nothing is counting.
+    expect(variableCountWords(combinedReach([forGood(2), forGood(1)])!)).toBe(
+      "Used in at least 3 places. Some pages can't be counted."
+    );
+    expect(
+      variableCountWords(
+        reachTogether([forGood(2), forGood(1)], {
+          documents: 2,
+          byKind: { ...NONE, pages: 2 },
+          complete: false,
+        })!
+      )
+    ).toBe("Used in at least 2 places. Some pages can't be counted.");
+    // One of them still counting: the pair is still counting.
+    expect(
+      combinedReach([forGood(2), { ...reach(1, [], false), counting: true }])
+        ?.counting
+    ).toBe(true);
+  });
+
+  it('says "Still checking" only while the pages are still being counted', () => {
+    const forGood = (documents: number): VariableReach => ({
+      ...reach(documents, [], false),
+      counting: false,
+    });
+    // Nothing is counting: some pages no count can cover keep it a floor.
+    expect(variableCountWords(forGood(9))).toBe(
+      "Used in at least 9 places. Some pages can't be counted."
+    );
+    expect(variableCountWords(forGood(0))).toBe(
+      "No use found in the pages that can be counted"
+    );
+    expect(variableStatus(forGood(0))).toBe(
+      "No use found in the pages that can be counted"
+    );
+    // Still counting: the floor may still grow.
+    expect(variableCountWords({ ...reach(0, [], false), counting: true })).toBe(
+      "Still checking"
+    );
   });
 });
 
@@ -158,10 +205,9 @@ describe("the editor's status line", () => {
     );
   });
 
-  it("says it is unused, or that it is not counted yet", () => {
+  it("says it is unused, or that it is still being checked", () => {
     expect(variableStatus(reach(0))).toBe("Not used anywhere");
-    // Not "counting": nothing may be.
-    expect(variableStatus(reach(0, [], false))).toBe("Not counted yet");
+    expect(variableStatus(reach(0, [], false))).toBe("Still checking");
   });
 
   it("says nothing before the usage is read", () => {
@@ -172,7 +218,7 @@ describe("the editor's status line", () => {
 describe("what the places would lose", () => {
   it("names the loss by the variable's kind", () => {
     expect(variableLossSentence(reach(14), VARIABLE_LOSS_WORDS.color)).toBe(
-      "It's used in 14 places, and they would lose this colour:"
+      "It's used in 14 places, and they would lose this color:"
     );
     expect(variableLossSentence(reach(1), VARIABLE_LOSS_WORDS.dimension)).toBe(
       "It's used in 1 place, and they would lose this size:"
@@ -184,7 +230,7 @@ describe("what the places would lose", () => {
 
   it("has a word for every kind", () => {
     expect(VARIABLE_LOSS_WORDS).toEqual({
-      color: "colour",
+      color: "color",
       dimension: "size",
       fontFamily: "font",
       fontWeight: "font weight",
@@ -219,10 +265,10 @@ describe("what a shared style sets with a variable", () => {
 
   it("names the property that names the variable, in plain words", () => {
     expect(sharedStyleSets([CARD], "c-card", "color.brand")).toBe(
-      "sets text colour"
+      "sets text color"
     );
     expect(sharedStyleSets([CARD], "c-card", "color.surface")).toBe(
-      "sets background colour"
+      "sets background color"
     );
   });
 
@@ -242,10 +288,10 @@ describe("what a shared style sets with a variable", () => {
     ];
     expect(
       sharedStyleSets(looks, "look-default", "color.brand", "core/button")
-    ).toBe("sets background colour");
+    ).toBe("sets background color");
     expect(
       sharedStyleSets(looks, "look-default", "color.brand", "core/heading")
-    ).toBe("sets text colour");
+    ).toBe("sets text color");
   });
 
   it("reads every state and a structured value's parts", () => {
@@ -267,7 +313,7 @@ describe("what a shared style sets with a variable", () => {
       },
     };
     expect(sharedStyleSets([both], "c-both", "color.brand")).toBe(
-      "sets text colour and background colour"
+      "sets text color and background color"
     );
   });
 

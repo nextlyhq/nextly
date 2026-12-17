@@ -6,9 +6,18 @@
  * and "+ Add field" below.
  *
  * Open, a field shows its label, its type, Required, a Dropdown's or a
- * Choice's options, and under Advanced the name its answer is sent under,
- * which is made from its label until the author writes one (the block's own
- * `sentNameOf`, so the name shown is the name sent).
+ * Choice's options, and under Advanced the name its answer is sent under.
+ *
+ * **A field's name is written once.** A new field is named "New field",
+ * "New field 2"… and its sent name (made from that label, unique in the
+ * form) is written as it is added. A field stored without a name gets the
+ * name it is sent under now written the first time the list is changed,
+ * before the change, so renaming, translating or moving it never changes
+ * the key its answers arrive under. The names are the block's own
+ * (`formFields`), so the name shown is the name sent.
+ *
+ * At the most fields a form draws, "+ Add field" is off and says why beside
+ * it.
  *
  * Every change writes the whole list once, as one step to undo. Text commits
  * on blur, as every inspector field does. The handle moves a field with the
@@ -16,11 +25,11 @@
  *
  * @module form-fields-control
  */
+import type { PropSchema } from "@nextlyhq/blocks-engine";
 import { FORM_MAX_FIELDS, formFields } from "@nextlyhq/blocks-react";
 import {
   Button,
   Input,
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -31,7 +40,10 @@ import {
 import { ChevronDown, GripVertical, Trash2, X } from "lucide-react";
 import * as React from "react";
 
-import { useStoredDraft } from "../../stored-draft";
+import { useStoredDraft } from "../../store/stored-draft";
+import { FieldRow } from "../field-row";
+
+import { declaredTextLimit, useLimitedField } from "./text-limit";
 
 /** One field as stored, as this control reads and writes it. */
 export interface FormFieldSpec {
@@ -46,6 +58,34 @@ export interface FormFieldSpec {
 export interface FieldTypeChoice {
   readonly value: string;
   readonly words: string;
+}
+
+/**
+ * The limits the block declares on a field's texts, read from the Fields
+ * prop's item schema: its Label and each of its Options.
+ */
+export interface FieldTextLimits {
+  readonly label?: number | undefined;
+  readonly option?: number | undefined;
+}
+
+/** A field's text limits, as the Fields prop declares them. */
+export function fieldTextLimits(
+  schema: PropSchema | undefined
+): FieldTextLimits {
+  const item = schema?.item;
+  if (typeof item !== "object" || item === null || Array.isArray(item)) {
+    return {};
+  }
+  const fields = item as Readonly<Record<string, PropSchema | undefined>>;
+  return {
+    label: declaredTextLimit(fields.label),
+    // A list of texts declares the limit each of its texts is held to.
+    option:
+      fields.options === undefined
+        ? undefined
+        : declaredTextLimit({ ...fields.options, type: "text" }),
+  };
 }
 
 /** The types that take a list of options. */
@@ -103,6 +143,35 @@ export function openAfterMove(
   return open;
 }
 
+/** The label a new field starts with: "New field", else the first free "New field N". */
+function newFieldLabel(list: readonly FormFieldSpec[]): string {
+  const taken = new Set(list.map(field => (field.label ?? "").trim()));
+  if (!taken.has(NEW_FIELD)) return NEW_FIELD;
+  let n = 2;
+  while (taken.has(`${NEW_FIELD} ${String(n)}`)) n += 1;
+  return `${NEW_FIELD} ${String(n)}`;
+}
+
+/** What a new field is called before the author names it. */
+const NEW_FIELD = "New field";
+
+/**
+ * `list` with the name each field is sent under written into it: one made
+ * from its label where it has none, and the name actually sent where the
+ * stored one is not (taken by another field, kept by the receiver, too
+ * long). Written, a field's key no longer depends on its label or its
+ * place, as the block's own upgrade writes it.
+ */
+function withNames(list: readonly FormFieldSpec[]): FormFieldSpec[] {
+  const sent = formFields({ fields: list });
+  return list.map((field, index) => {
+    const name = sent[index]?.name;
+    return name === undefined || field.name === name
+      ? field
+      : { ...field, name };
+  });
+}
+
 /** `list` with the member at `from` moved to `to`. */
 export function moved<T>(list: readonly T[], from: number, to: number): T[] {
   const next = [...list];
@@ -112,13 +181,19 @@ export function moved<T>(list: readonly T[], from: number, to: number): T[] {
   return next;
 }
 
-/** A text box that commits its draft on blur and on Enter. */
+/**
+ * A text box that commits its draft on blur and on Enter. Given a limit, it
+ * counts the draft near it and says under the box when it is over, cutting
+ * nothing: the field's own refusal, before the page's save makes it.
+ */
 function DraftInput({
   id,
   value,
   placeholder,
   disabled,
   label,
+  max,
+  name,
   onCommit,
 }: {
   id: string;
@@ -127,28 +202,43 @@ function DraftInput({
   disabled: boolean;
   /** Its accessible name, where no visible label names it. */
   label?: string;
+  /** The most characters the text may hold, when the block declares one. */
+  max?: number | undefined;
+  /** What the refusal calls the text: its visible label or its name. */
+  name?: string;
   onCommit: (next: string) => void;
 }): React.JSX.Element {
   const [draft, setDraft] = useStoredDraft(value);
+  // The field's text held to its limit, read as the panel reads a prop's.
+  const limited = useLimitedField({
+    id,
+    name: name ?? label ?? "",
+    schema: max === undefined ? undefined : { type: "text", maxLength: max },
+    text: draft,
+  });
   const send = () => {
     if (draft !== value) onCommit(draft);
   };
   return (
-    <Input
-      id={id}
-      value={draft}
-      disabled={disabled}
-      {...(placeholder === undefined ? {} : { placeholder })}
-      {...(label === undefined ? {} : { "aria-label": label })}
-      onChange={event => setDraft(event.target.value)}
-      onBlur={send}
-      onKeyDown={event => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          send();
-        }
-      }}
-    />
+    <>
+      <Input
+        id={id}
+        value={draft}
+        disabled={disabled}
+        {...(placeholder === undefined ? {} : { placeholder })}
+        {...(label === undefined ? {} : { "aria-label": label })}
+        {...limited.inputProps}
+        onChange={event => setDraft(event.target.value)}
+        onBlur={send}
+        onKeyDown={event => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            send();
+          }
+        }}
+      />
+      {limited.notes}
+    </>
   );
 }
 
@@ -157,11 +247,14 @@ function OptionsEditor({
   id,
   options,
   disabled,
+  max,
   onChange,
 }: {
   id: string;
   options: readonly string[];
   disabled: boolean;
+  /** The most characters each option may hold, when the block declares one. */
+  max: number | undefined;
   onChange: (next: string[]) => void;
 }): React.JSX.Element {
   return (
@@ -175,15 +268,21 @@ function OptionsEditor({
       </p>
       {options.map((option, index) => (
         <div key={index} className="nx-form-fields__option">
-          <DraftInput
-            id={`${id}-${index}`}
-            value={option}
-            disabled={disabled}
-            label={`Option ${index + 1}`}
-            onCommit={next =>
-              onChange(options.map((each, at) => (at === index ? next : each)))
-            }
-          />
+          {/* The box and its count stacked, beside the option's Remove. */}
+          <div className="nx-form-fields__option-text">
+            <DraftInput
+              id={`${id}-${index}`}
+              value={option}
+              disabled={disabled}
+              label={`Option ${index + 1}`}
+              max={max}
+              onCommit={next =>
+                onChange(
+                  options.map((each, at) => (at === index ? next : each))
+                )
+              }
+            />
+          </div>
           <Button
             type="button"
             size="icon-sm"
@@ -216,12 +315,14 @@ function FieldEditor({
   field,
   sentName,
   types,
+  limits,
   disabled,
   onChange,
 }: {
   id: string;
   field: FormFieldSpec;
   types: readonly FieldTypeChoice[];
+  limits: FieldTextLimits;
   /** The name its answer is sent under now, made or written. */
   sentName: string;
   disabled: boolean;
@@ -237,17 +338,17 @@ function FieldEditor({
   };
   return (
     <div className="nx-form-fields__editor">
-      <div className="nx-inspector__field">
-        <Label htmlFor={`${id}-label`}>Label</Label>
+      <FieldRow label="Label" htmlFor={`${id}-label`}>
         <DraftInput
           id={`${id}-label`}
           value={field.label ?? ""}
           disabled={disabled}
+          max={limits.label}
+          name="Label"
           onCommit={label => set({ label })}
         />
-      </div>
-      <div className="nx-inspector__field">
-        <Label htmlFor={`${id}-type`}>Field type</Label>
+      </FieldRow>
+      <FieldRow label="Field type" htmlFor={`${id}-type`}>
         <Select
           value={type}
           disabled={disabled}
@@ -272,21 +373,21 @@ function FieldEditor({
             ))}
           </SelectContent>
         </Select>
-      </div>
-      <div className="nx-inspector__field">
-        <Label htmlFor={`${id}-required`}>Required</Label>
+      </FieldRow>
+      <FieldRow label="Required" htmlFor={`${id}-required`}>
         <Switch
           id={`${id}-required`}
           checked={field.required === true}
           disabled={disabled}
           onCheckedChange={required => set({ required: required || undefined })}
         />
-      </div>
+      </FieldRow>
       {CHOICE_TYPES.has(type) ? (
         <OptionsEditor
           id={`${id}-options`}
           options={field.options ?? []}
           disabled={disabled}
+          max={limits.option}
           onChange={options => set({ options })}
         />
       ) : null}
@@ -295,8 +396,11 @@ function FieldEditor({
           <ChevronDown aria-hidden="true" />
           Advanced
         </summary>
-        <div className="nx-inspector__field nx-inspector__field--stacked">
-          <Label htmlFor={`${id}-name`}>Name sent with the form</Label>
+        <FieldRow
+          type="above"
+          label="Name sent with the form"
+          htmlFor={`${id}-name`}
+        >
           <DraftInput
             id={`${id}-name`}
             value={field.name ?? ""}
@@ -305,13 +409,10 @@ function FieldEditor({
             onCommit={name => set({ name: name.trim() })}
           />
           <p className="nx-inspector__note">
-            {field.name !== undefined &&
-            field.name !== "" &&
-            field.name !== sentName
-              ? `Sent as ${sentName}.`
-              : "Made from the label. Each field's name is its own."}
+            Answers are sent under this name. It stays the same when the label
+            changes.
           </p>
-        </div>
+        </FieldRow>
       </details>
     </div>
   );
@@ -325,6 +426,7 @@ export function FormFieldsControl({
   id,
   value,
   types,
+  limits = {},
   disabled,
   onCommit,
 }: {
@@ -332,18 +434,28 @@ export function FormFieldsControl({
   value: unknown;
   /** The field types the block offers, read from its declaration. */
   types: readonly FieldTypeChoice[];
+  /** The limits the block declares on a field's Label and Options. */
+  limits?: FieldTextLimits;
   disabled: boolean;
   onCommit: (next: FormFieldSpec[]) => void;
 }): React.JSX.Element {
-  const list = React.useMemo(
+  // As stored, which is what the rows show.
+  const stored = React.useMemo(
     () => (Array.isArray(value) ? value.map(asSpec) : []),
     [value]
   );
+  // What every change starts from: each field stored without a name given
+  // the name it is sent under now, so the change cannot move its key.
+  const list = React.useMemo(() => withNames(stored), [stored]);
+  // Every change written with each field named, a new one or one whose name
+  // was cleared given the name made from its label there and then.
+  const commit = (next: readonly FormFieldSpec[]) => onCommit(withNames(next));
   // The names each field's answer is sent under, as the block sends them.
   const names = React.useMemo(
     () => formFields({ fields: list }).map(field => field.name),
     [list]
   );
+  const full = list.length >= FORM_MAX_FIELDS;
   const [open, setOpen] = React.useState<number | null>(null);
   const [dragged, setDragged] = React.useState<number | null>(null);
   const [said, setSaid] = React.useState("");
@@ -355,7 +467,7 @@ export function FormFieldsControl({
   const move = (from: number, to: number, focus: boolean) => {
     if (to < 0 || to >= list.length || from === to) return;
     const field = list[from];
-    onCommit(moved(list, from, to));
+    commit(moved(list, from, to));
     setOpen(current => openAfterMove(current, from, to));
     setSaid(
       `${titleOf(field ?? {}, from)} moved to position ${to + 1} of ${list.length}.`
@@ -426,7 +538,14 @@ export function FormFieldsControl({
                   aria-controls={`${id}-${index}-editor`}
                   onClick={() => setOpen(isOpen ? null : index)}
                 >
-                  <span className="nx-form-fields__label">
+                  {/* Cut with "…" where the row is too narrow, whole on
+                      hover; in its own writing direction, so a label in
+                      Urdu reads right to left in a left-to-right panel. */}
+                  <span
+                    className="nx-form-fields__label"
+                    dir="auto"
+                    title={title}
+                  >
                     {title}
                     {field.required === true ? (
                       <>
@@ -441,10 +560,11 @@ export function FormFieldsControl({
                   type="button"
                   size="icon-sm"
                   variant="ghost"
+                  className="nx-form-fields__remove"
                   disabled={disabled}
                   aria-label={`Remove ${title}`}
                   onClick={() => {
-                    onCommit(list.filter((_, at) => at !== index));
+                    commit(list.filter((_, at) => at !== index));
                     setOpen(null);
                   }}
                 >
@@ -458,9 +578,10 @@ export function FormFieldsControl({
                     field={field}
                     sentName={names[index] ?? ""}
                     types={types}
+                    limits={limits}
                     disabled={disabled}
                     onChange={next =>
-                      onCommit(
+                      commit(
                         list.map((each, at) => (at === index ? next : each))
                       )
                     }
@@ -477,20 +598,28 @@ export function FormFieldsControl({
       <p className="nx-sr-only" role="status" aria-live="polite">
         {said}
       </p>
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        className="nx-form-fields__add"
-        // No field past the most a form draws.
-        disabled={disabled || list.length >= FORM_MAX_FIELDS}
-        onClick={() => {
-          onCommit([...list, { label: "New field", type: "text" }]);
-          setOpen(list.length);
-        }}
-      >
-        + Add field
-      </Button>
+      <div className="nx-form-fields__add-row">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="nx-form-fields__add"
+          // No field past the most a form draws, and the reason beside it.
+          disabled={disabled || full}
+          aria-describedby={full ? `${id}-full` : undefined}
+          onClick={() => {
+            commit([...list, { label: newFieldLabel(list), type: "text" }]);
+            setOpen(list.length);
+          }}
+        >
+          + Add field
+        </Button>
+        {full ? (
+          <p className="nx-inspector__note" id={`${id}-full`}>
+            {`A form holds up to ${String(FORM_MAX_FIELDS)} fields.`}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }

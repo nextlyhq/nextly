@@ -7,6 +7,7 @@
  * @module decoration-field.test
  */
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -23,6 +24,7 @@ import {
 } from "./decoration-field";
 import { InheritedValue } from "./inherited-value";
 import { SectionHeld } from "./section-held";
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 beforeAll(() => {
   // Radix's select and popover measure and scroll, which jsdom does not do.
@@ -187,7 +189,7 @@ describe("DecorationField", () => {
       ).toBe(true);
       expect(
         screen
-          .getByRole("textbox", { name: "Line colour" })
+          .getByRole("textbox", { name: "Line color" })
           .hasAttribute("disabled")
       ).toBe(true);
       cleanup();
@@ -230,7 +232,7 @@ describe("DecorationField", () => {
     openStyle();
     onCommit.rerender("underline 3px blue");
     const thickness = screen.getByRole("textbox", { name: "Thickness" });
-    const colour = screen.getByRole("textbox", { name: "Line colour" });
+    const colour = screen.getByRole("textbox", { name: "Line color" });
     expect((thickness as HTMLInputElement).value).toBe("3px");
     expect((colour as HTMLInputElement).value).toBe("blue");
     fireEvent.blur(thickness);
@@ -250,7 +252,7 @@ describe("DecorationField", () => {
     expect(onCommit).toHaveBeenLastCalledWith("underline 1vw");
 
     onCommit.mockClear();
-    const colour = screen.getByRole("textbox", { name: "Line colour" });
+    const colour = screen.getByRole("textbox", { name: "Line color" });
     fireEvent.change(colour, { target: { value: "inherit" } });
     fireEvent.blur(colour);
     expect(onCommit).not.toHaveBeenCalled();
@@ -273,7 +275,7 @@ describe("DecorationField", () => {
     // next part starts from what is stored, not from the queue.
     onCommit.rerender("underline wavy");
     onCommit.rerender("overline");
-    const colour = screen.getByRole("textbox", { name: "Line colour" });
+    const colour = screen.getByRole("textbox", { name: "Line color" });
     fireEvent.change(colour, { target: { value: "red" } });
     fireEvent.blur(colour);
     expect(onCommit).toHaveBeenLastCalledWith("overline red");
@@ -365,7 +367,7 @@ describe("DecorationField", () => {
     for (const control of [
       screen.getByRole("combobox", { name: "Line style" }),
       screen.getByRole("textbox", { name: "Thickness" }),
-      screen.getByRole("textbox", { name: "Line colour" }),
+      screen.getByRole("textbox", { name: "Line color" }),
       screen.getByRole("textbox", { name: "Decoration as CSS" }),
     ]) {
       expect(control.hasAttribute("disabled")).toBe(true);
@@ -392,7 +394,7 @@ describe("DecorationField", () => {
     for (const control of [
       screen.getByRole("combobox", { name: "Line style" }),
       screen.getByRole("textbox", { name: "Thickness" }),
-      screen.getByRole("textbox", { name: "Line colour" }),
+      screen.getByRole("textbox", { name: "Line color" }),
       screen.getByRole("textbox", { name: "Decoration as CSS" }),
     ]) {
       expect(control.getAttribute("aria-describedby")).toBe("decoration-error");
@@ -412,7 +414,7 @@ describe("DecorationField", () => {
     fireEvent.blur(thickness);
     expect(onCommit).toHaveBeenLastCalledWith("underline wavy 2px");
 
-    const colour = screen.getByRole("textbox", { name: "Line colour" });
+    const colour = screen.getByRole("textbox", { name: "Line color" });
     fireEvent.change(colour, { target: { value: "red" } });
     fireEvent.blur(colour);
     expect(onCommit).toHaveBeenLastCalledWith("underline wavy 2px red");
@@ -460,5 +462,40 @@ describe("spell-check in the style popover", () => {
         "false"
       );
     }
+  });
+});
+
+describe("its popover, which keeps what is typed however it closes", () => {
+  /** Open the popover, and wait the tick after which it hears a press outside. */
+  async function openAndSettle(): Promise<void> {
+    openStyle();
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  }
+
+  it("keeps a thickness still being typed when a click outside closes it", async () => {
+    const onCommit = mount("underline");
+    await openAndSettle();
+    const thickness = screen.getByRole("textbox", { name: "Thickness" });
+    act(() => thickness.focus());
+    fireEvent.input(thickness, { target: { value: "3px" } });
+    await act(async () => pressOutside());
+    expect(screen.queryByRole("textbox", { name: "Thickness" })).toBeNull();
+    expect(onCommit).toHaveBeenLastCalledWith("underline 3px");
+  });
+
+  it("puts a thickness being typed back on Escape and stays open; the next Escape closes it", async () => {
+    const onCommit = mount("underline 2px");
+    await openAndSettle();
+    const thickness = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Thickness",
+    });
+    act(() => thickness.focus());
+    fireEvent.input(thickness, { target: { value: "5px" } });
+    fireEvent.keyDown(thickness, { key: "Escape" });
+    expect(screen.getByRole("textbox", { name: "Thickness" })).toBe(thickness);
+    expect(thickness.value).toBe("2px");
+    fireEvent.keyDown(thickness, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Thickness" })).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
   });
 });

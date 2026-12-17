@@ -1,7 +1,7 @@
 {
   "name": "@nextlyhq/telemetry",
-  "version": "0.0.2-alpha.81",
-  "description": "Internal anonymous telemetry client used by create-nextly-app and the nextly CLI. Not published to npm; bundled into consumers by tsdown.",
+  "version": "0.0.2-alpha.92",
+  "description": "Internal anonymous usage-data client used by create-nextly-app, the nextly CLI and Nextly sites. Not published to npm; bundled into consumers by tsdown.",
   "license": "MIT",
   "type": "module",
   "private": true,
@@ -12,6 +12,15 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.mjs"
+    },
+    "./ci": {
+      "types": "./dist/ci.d.ts",
+      "import": "./dist/ci.mjs",
+      "default": "./dist/ci.mjs"
+    },
+    "./settings-folder": {
+      "types": "./dist/settings-folder.d.ts",
+      "import": "./dist/settings-folder.mjs"
     }
   },
   "files": [
@@ -26,21 +35,18 @@
     "clean": "rimraf dist"
   },
   "dependencies": {
-    "conf": "^13.1.0",
-    "env-paths": "^3.0.0",
-    "picocolors": "^1.1.1",
-    "posthog-node": "^5.8.0"
+    "conf": "^13.1.0"
   },
   "devDependencies": {
     "@nextlyhq/tsconfig": "workspace:*",
     "@types/node": "^22.20.5",
-    "@vitest/coverage-v8": "^5.0.5",
-    "rimraf": "^6.1.3",
+    "@vitest/coverage-v8": "^5.1.2",
+    "rimraf": "^6.1.5",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   }
 }

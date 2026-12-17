@@ -1,9 +1,14 @@
 "use client";
 
 /**
- * The Delete component dialog: what deleting a component would do, the offer
- * to turn each copy into plain blocks and then delete it, the delete while it
- * runs, and how it ended.
+ * The Delete component dialog: where a component is used, the delete of one
+ * nothing uses, the delete while it runs, and how it ended. Opened to show
+ * where a component is used (`intent: "where-used"`), it lists the same and
+ * offers no delete.
+ *
+ * A component is deleted only while nothing uses it. A used one is refused
+ * with where it is used, and nothing on those pages changes: the author
+ * removes it from them first.
  *
  * Opening it asks the route for a dry run, which writes nothing. Its states,
  * by what the route answers (`component-delete/contract.ts`):
@@ -11,36 +16,28 @@
  * - **Checking**: the dry run is on its way.
  * - **Counting**: the dry run reads the site a slice at a time, each slice
  *   answering only its own documents, so the dialog adds them up and asks
- *   for the next. The documents found so far are listed as they come, and
- *   nothing is offered until every document is read, so a component whose
- *   uses are still being found never reads as unused. A refusal found on
- *   the way is shown at once: reading more cannot undo it.
- * - **Nothing uses it**: delete it at once, or Cancel.
- * - **Used**: the documents that use it, named where the author may read
- *   them and counted where not, with "Turn each copy into plain blocks, then
- *   delete", or Cancel. Published documents with unpublished changes, and the
- *   documents the author may not be allowed to change, are said beside it.
- * - **A Layout uses it**, or **a document stops it**: why, for each, and
- *   nothing to confirm. Nothing was changed.
- * - **No permission**: the usage, and that the author may not delete
- *   components.
+ *   for the next. Nothing is offered until every document is read, so a
+ *   component whose uses are still being found never reads as unused.
+ * - **Used**: on how many pages, and the documents that use it, named where
+ *   the author may read them and counted where not; nothing to confirm. Shown
+ *   as soon as a slice finds a use: reading more cannot undo it.
+ * - **Nothing uses it**: delete it, or Cancel.
+ * - **A Layout uses it**, or **a document stops it** (the site's default
+ *   header or footer, or one that couldn't be read): why, for each, and
+ *   nothing to confirm.
+ * - **No permission**: that the author may not delete components.
  * - **Someone else's delete**: nothing to confirm until theirs is finished.
  * - **Your paused delete**: resume it.
- * - **Deleting**: each call carries the delete on by one step, while the
- *   dialog stays open; the bar counts the documents finished. Pause (or
- *   closing) takes effect between requests: the step on its way answers
- *   first ("Pausing…"), and an answer that ended the delete is shown instead.
- *   The next opening offers to resume a paused delete.
- * - **Partly done**: the documents left, each with why, so the component was
- *   kept; trying again picks up where it stopped. A delete refused part way
- *   for want of the right says what was converted before it.
+ * - **Deleting**: each call carries the delete's last check on by one step,
+ *   while the dialog stays open. Pause (or closing) takes effect between
+ *   requests: the step on its way answers first ("Pausing…"), and an answer
+ *   that ended the delete is shown instead.
  * - **Deleted**.
  * - **Error**: the refusal's own words, and Try again.
  *
- * Focus starts on Cancel, the safe choice, as every confirmation in the
- * admin does; when a state change removes the focused control, focus returns
- * to the dialog's first button. A hidden live region says each state as it
- * comes, the delete's progress included.
+ * Focus starts on the safe button, as every confirmation in the admin does;
+ * when a state change removes the focused control, focus returns to the
+ * dialog's first button. A hidden live region says each state as it comes.
  *
  * @module admin/DeleteComponentDialog
  */
@@ -55,7 +52,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   Button,
-  Progress,
   Skeleton,
   Spinner,
 } from "@nextlyhq/ui";
@@ -85,11 +81,9 @@ import {
   documentHref,
   documentTitle,
   EMPTY_TALLY,
-  progressOf,
   stepComponentDelete,
   tallyRefuses,
   tallyUses,
-  usingDocuments,
   underWay,
   type DeleteCall,
   type DeleteTally,
@@ -118,6 +112,11 @@ export interface DeleteComponentDialogProps {
    * Absent, nothing holds it (the list).
    */
   readonly mayStart?: () => boolean;
+  /**
+   * What it is opened for: to delete the component (the default), or only
+   * to show where it is used, offering no delete.
+   */
+  readonly intent?: "delete" | "where-used";
 }
 
 /** Where the dialog is. */
@@ -138,23 +137,17 @@ type View =
       /** The last step's answer; null before the first one lands. */
       readonly result: ComponentDeleteResult | null;
     }
-  /** A step that stopped the delete: refused before converting, or left. */
+  /** A step whose check found a use, or something else that stops it. */
   | { readonly kind: "stopped"; readonly result: ComponentDeleteResult }
   | { readonly kind: "deleted" }
   | { readonly kind: "someone-else"; readonly message: string }
-  /** Refused for want of the right, with what an earlier step converted. */
-  | { readonly kind: "forbidden"; readonly converted: number }
+  /** Refused for want of the right. */
+  | { readonly kind: "forbidden" }
   | {
       readonly kind: "failed";
       readonly message: string;
       /** What Try again does: check again, or start the delete again. */
       readonly retry: "check" | "delete";
-      /**
-       * How many documents earlier steps had turned into plain blocks, as the
-       * last answer counted them: a floor, since the failed step may have
-       * converted more.
-       */
-      readonly converted: number;
     };
 
 /** How long the dialog waits between two steps of the delete. */
@@ -168,6 +161,22 @@ function documents(count: number): string {
   return `${String(count)} ${count === 1 ? "document" : "documents"}`;
 }
 
+/**
+ * Where it is used, as a sentence says it: "on 3 pages" where the host
+ * counts the pages it reaches, else "in 2 documents" (a component used only
+ * in a section or in another component reaches no page yet). "At least"
+ * while documents are still to be read, or the count is a floor.
+ */
+function usageWords(tally: DeleteTally): string {
+  const pages = tally.pages;
+  if (pages !== undefined && pages.count > 0) {
+    const atLeast = pages.complete ? "" : "at least ";
+    return `on ${atLeast}${String(pages.count)} ${pages.count === 1 ? "page" : "pages"}`;
+  }
+  const atLeast = tally.complete ? "" : "at least ";
+  return `in ${atLeast}${documents(tallyUses(tally))}`;
+}
+
 /** A pause the dialog's loops take, as a promise. */
 function wait(ms: number): Promise<void> {
   return new Promise(resolve => {
@@ -177,11 +186,11 @@ function wait(ms: number): Promise<void> {
 
 /**
  * The face of the dry run as read so far, by what stops a delete first:
- * someone else's open delete, then the author's own paused one, then the
- * right to delete it, then a refusal (which reading more cannot undo), then,
- * only once every document is read, whether anything uses it. Until then it
- * is counting, so a component whose uses are still being found never reads
- * as unused.
+ * someone else's open delete, then the author's own paused one, then a use
+ * (which reading more cannot undo), then the right to delete it, then any
+ * other refusal, then, only once every document is read, nothing used. Until
+ * then it is counting, so a component whose uses are still being found never
+ * reads as unused.
  */
 type CheckedFace =
   | "counting"
@@ -200,10 +209,11 @@ export function checkedFace(
   if (result.run !== null) {
     return result.run.yours ? "resume" : "someone-else";
   }
+  if (tallyUses(tally) > 0) return "used";
   if (!result.mayDelete) return "no-permission";
   if (tallyRefuses(tally)) return "refused";
   if (!tally.complete) return "counting";
-  return tallyUses(tally) === 0 ? "none" : "used";
+  return "none";
 }
 
 /**
@@ -340,34 +350,14 @@ function LeftList({
   );
 }
 
-/** The bar and its line while the delete runs, or before it counted. */
-function DeleteProgressBar({
-  result,
-}: {
-  result: ComponentDeleteResult | null;
-}): JSX.Element {
-  const { finished, total } = progressOf(result?.progress);
-  const checking = result === null || result.status === "preflight";
-  if (checking || total === 0) {
-    return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <span aria-hidden="true" className="inline-flex">
-          <Spinner size="sm" />
-        </span>
-        <span>
-          {checking
-            ? "Checking every document before anything changes…"
-            : "Finding the copies…"}
-        </span>
-      </div>
-    );
-  }
-  const percent = Math.round((Math.min(finished, total) / total) * 100);
-  const line = `${String(Math.min(finished, total))} of ${documents(total)} done`;
+/** The line while the delete's last check runs. */
+function CheckingLine({ text }: { text: string }): JSX.Element {
   return (
-    <div className="space-y-2">
-      <Progress value={percent} aria-label={line} />
-      <p className="text-sm text-muted-foreground">{line}</p>
+    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+      <span aria-hidden="true" className="inline-flex">
+        <Spinner size="sm" />
+      </span>
+      <span>{text}</span>
     </div>
   );
 }
@@ -394,6 +384,8 @@ interface FaceArgs {
   readonly leaveRef: RefObject<HTMLButtonElement | null>;
   /** Whether Pause was asked while a step is on its way. */
   readonly pausing: boolean;
+  /** What the dialog was opened for; absent, the delete. */
+  readonly intent: DeleteComponentDialogProps["intent"];
 }
 
 /**
@@ -430,23 +422,6 @@ function SafeButton({
   );
 }
 
-/**
- * What a used component's plan says beside its list. Rights need no note
- * here: a document the author may not change is judged before anything
- * changes, and stops the delete as a refusal that names it.
- */
-function PlanNotes({ tally }: { tally: DeleteTally }): JSX.Element | null {
-  const drafts = documentCount(tally.drafts);
-  if (drafts === 0) return null;
-  return (
-    <Alert variant="warning" role="note">
-      <AlertDescription>
-        {`${documents(drafts)} ${drafts === 1 ? "has" : "have"} unpublished changes. ${drafts === 1 ? "Its copy is" : "Their copies are"} converted in those changes too, but the component is kept until they are published or discarded. Delete it again after that.`}
-      </AlertDescription>
-    </Alert>
-  );
-}
-
 /** The face of a dry run's answer. */
 function checkedFaceOf(
   result: ComponentDeleteResult,
@@ -454,58 +429,11 @@ function checkedFaceOf(
   args: FaceArgs
 ): Face {
   const { name, cancelRef } = args;
-  // Converted and held in unpublished changes alike: the one list the count
-  // is read from, so what is said and what is listed agree.
-  const using = usingDocuments(tally);
+  if (args.intent === "where-used") return whereUsedFace(tally, args);
   const count = tallyUses(tally);
-  // "At least" while documents are still to be read, or while the count is
-  // only a floor.
-  const atLeast = tally.complete && !using.floor ? "" : "at least ";
-  const list =
-    count > 0 ? (
-      <DocumentLinks list={using.list} label="Documents that use it" />
-    ) : null;
   switch (checkedFace(result, tally)) {
     case "counting":
-      return {
-        title: "Delete component",
-        sentence: (
-          <>
-            {count > 0 ? (
-              <>
-                <Named name={name} opening />
-                {` is used in at least ${documents(count)} so far. The rest of the site is still being checked, so nothing can be deleted yet.`}
-              </>
-            ) : (
-              <>
-                {"Still checking where "}
-                <Named name={name} />
-                {" is used. This can take a moment on a large site."}
-              </>
-            )}
-          </>
-        ),
-        body: (
-          <div className="space-y-3">
-            {list}
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <span aria-hidden="true" className="inline-flex">
-                <Spinner size="sm" />
-              </span>
-              <span>
-                {count > 0
-                  ? `Checking… ${documents(count)} found so far`
-                  : "Checking… none found so far"}
-              </span>
-            </div>
-          </div>
-        ),
-        announce:
-          count > 0
-            ? `Still checking. ${documents(count)} found so far.`
-            : MESSAGES.counting,
-        footer: <SafeButton label="Cancel" cancelRef={cancelRef} />,
-      };
+      return countingFace(args);
     case "someone-else":
       return someoneElseFace(SOMEONE_ELSE_IS_DELETING, args);
     case "resume":
@@ -515,9 +443,7 @@ function checkedFaceOf(
           <>
             {"You started deleting "}
             <Named name={name} />
-            {
-              ", and it was paused. Resume to finish turning its copies into plain blocks and delete it."
-            }
+            {", and it was paused before its last check. Resume to finish it."}
           </>
         ),
         body: null,
@@ -543,10 +469,10 @@ function checkedFaceOf(
           <>
             {"You don't have permission to delete "}
             <Named name={name} />
-            {count > 0 ? `. It is used in ${atLeast}${documents(count)}.` : "."}
+            {"."}
           </>
         ),
-        body: list,
+        body: null,
         announce: "You don't have permission to delete this component.",
         footer: <SafeButton label="Close" cancelRef={cancelRef} />,
       };
@@ -579,38 +505,126 @@ function checkedFaceOf(
         ),
       };
     case "used":
-      return {
-        title: "Delete component",
-        sentence: (
-          <>
-            <Named name={name} opening />
-            {` is used in ${atLeast}${documents(count)}. Deleting it turns each copy into plain blocks first, so every page keeps showing exactly what it shows now. The blocks are no longer linked to the component.`}
-          </>
-        ),
-        body: (
-          <div className="space-y-3">
-            {list}
-            <PlanNotes tally={tally} />
-          </div>
-        ),
-        announce: `It is used in ${atLeast}${documents(count)}.`,
-        footer: (
-          <>
-            <SafeButton label="Cancel" cancelRef={cancelRef} />
-            <Button
-              type="button"
-              variant="destructive"
-              // The words are long: on a phone they wrap rather than push
-              // the dialog past the screen's edge.
-              className={`h-auto min-h-9 whitespace-normal py-2 text-center ${DESTRUCTIVE_CONFIRM_CLASS}`}
-              onClick={args.onDelete}
-            >
-              Turn each copy into plain blocks, then delete
-            </Button>
-          </>
-        ),
-      };
+      return usedFace(tally, args, false, count);
   }
+}
+
+/** Still reading the site: nothing is offered yet. */
+function countingFace({
+  name,
+  cancelRef,
+}: Pick<FaceArgs, "name" | "cancelRef">): Face {
+  return {
+    title: "Delete component",
+    sentence: (
+      <>
+        {"Still checking where "}
+        <Named name={name} />
+        {" is used. This can take a moment on a large site."}
+      </>
+    ),
+    body: <CheckingLine text="Checking… none found so far" />,
+    announce: MESSAGES.counting,
+    footer: <SafeButton label="Cancel" cancelRef={cancelRef} />,
+  };
+}
+
+/**
+ * Used, so refused: on how many pages, and where, with nothing to confirm.
+ * The author removes it from those pages, then checks again. `afterStart`
+ * when the check ran as a step of a delete the author confirmed.
+ */
+function usedFace(
+  tally: DeleteTally,
+  { name, cancelRef, onCheck }: FaceArgs,
+  afterStart: boolean,
+  count: number
+): Face {
+  const where = usageWords(tally);
+  return {
+    title: "This component can't be deleted",
+    sentence: (
+      <>
+        <Named name={name} opening />
+        {` is used ${where}, so it can't be deleted. Remove it from ${count === 1 ? "that document" : "those documents"} first, then check again.`}
+        {afterStart ? " Nothing was changed." : null}
+      </>
+    ),
+    body: <WhereUsed tally={tally} />,
+    announce: `It is used ${where}, so it can't be deleted.`,
+    footer: (
+      <>
+        <SafeButton label="Close" cancelRef={cancelRef} />
+        <Button type="button" variant="outline" onClick={onCheck}>
+          Check again
+        </Button>
+      </>
+    ),
+  };
+}
+
+/** Every place the tally found it: the documents, Layouts, and the rest. */
+function WhereUsed({ tally }: { tally: DeleteTally }): JSX.Element {
+  return (
+    <div className="space-y-3">
+      <DocumentLinks list={tally.using} label="Where it's used" />
+      {documentCount(tally.layouts) > 0 ? (
+        <DocumentLinks list={tally.layouts} label="Headers & footers" />
+      ) : null}
+      <LeftDocuments
+        left={tally.left}
+        more={tally.leftMore}
+        label="Also stops the delete"
+      />
+    </div>
+  );
+}
+
+/**
+ * Opened to show where it is used: the same account, offering no delete.
+ * While the site is still being read, what was found so far is listed.
+ */
+function whereUsedFace(
+  tally: DeleteTally,
+  { name, cancelRef }: FaceArgs
+): Face {
+  const found =
+    tallyUses(tally) +
+    documentCount(tally.layouts) +
+    tally.left.length +
+    tally.leftMore;
+  if (found === 0 && !tally.complete) {
+    return {
+      ...countingFace({ name, cancelRef }),
+      title: "Where it's used",
+      footer: <SafeButton label="Close" cancelRef={cancelRef} />,
+    };
+  }
+  const where = tallyUses(tally) > 0 ? usageWords(tally) : null;
+  return {
+    title: "Where it's used",
+    sentence:
+      found === 0 ? (
+        <>
+          {"Nothing uses "}
+          <Named name={name} />
+          {"."}
+        </>
+      ) : (
+        <>
+          <Named name={name} opening />
+          {where === null ? " is used here." : ` is used ${where}.`}
+        </>
+      ),
+    body: found === 0 ? null : <WhereUsed tally={tally} />,
+    announce:
+      found === 0
+        ? MESSAGES.none
+        : where === null
+          ? "Where the component is used."
+          : `It is used ${where}.`,
+    footer: <SafeButton label="Close" cancelRef={cancelRef} />,
+  };
 }
 
 /** Someone else's delete is open: nothing to do until it is finished. */
@@ -644,13 +658,13 @@ function refusedFace(
         {layoutCount > 0 ? (
           <>
             {layoutCount === 1
-              ? "A header & footer set uses "
-              : `${String(layoutCount)} header & footer sets use `}
+              ? "A header & footer uses "
+              : `${String(layoutCount)} headers & footers use `}
             <Named name={name} />
             {". Choose a different component in "}
             {layoutCount === 1
-              ? "that header & footer set"
-              : "those header & footer sets"}
+              ? "that header & footer"
+              : "those headers & footers"}
             {" first."}
           </>
         ) : (
@@ -666,7 +680,7 @@ function refusedFace(
     body: (
       <div className="space-y-3">
         {layouts !== undefined && layoutCount > 0 ? (
-          <DocumentLinks list={layouts} label="Header & footer sets" />
+          <DocumentLinks list={layouts} label="Headers & footers" />
         ) : null}
         <LeftDocuments
           left={left}
@@ -720,16 +734,12 @@ function faceOf(view: View, args: FaceArgs): Face {
       };
     case "checked":
       return checkedFaceOf(view.result, view.tally, args);
-    case "deleting": {
-      const { finished, total } = progressOf(view.result?.progress);
+    case "deleting":
       return {
         title: "Deleting component",
-        sentence: MESSAGES.running,
-        body: <DeleteProgressBar result={view.result} />,
-        announce:
-          total === 0
-            ? "Deleting the component."
-            : `${String(Math.min(finished, total))} of ${documents(total)} done.`,
+        sentence: MESSAGES.preflight,
+        body: <CheckingLine text="Checking every document once more…" />,
+        announce: "Deleting the component.",
         footer: (
           <>
             {/* Pause waits for the step on its way: its answer may be the
@@ -750,44 +760,12 @@ function faceOf(view: View, args: FaceArgs): Face {
           </>
         ),
       };
+    case "stopped": {
+      const tally = addSlice(EMPTY_TALLY, view.result);
+      return view.result.status === "used"
+        ? usedFace(tally, args, true, tallyUses(tally))
+        : refusedFace(tally, args, true);
     }
-    case "stopped":
-      if (view.result.status === "refused") {
-        return refusedFace(addSlice(EMPTY_TALLY, view.result), args, true);
-      }
-      return {
-        title: "Component kept",
-        sentence: MESSAGES.partlyDone,
-        body: (
-          <div className="space-y-3">
-            {view.result.progress !== undefined &&
-            view.result.progress.converted > 0 ? (
-              <p className="text-sm text-muted-foreground">
-                {`${documents(view.result.progress.converted)} turned into plain blocks.`}
-              </p>
-            ) : null}
-            <LeftDocuments
-              left={view.result.left ?? []}
-              more={view.result.leftMore ?? 0}
-              label="Documents left as they are"
-            />
-          </div>
-        ),
-        announce: MESSAGES.partlyDone,
-        footer: (
-          <>
-            <SafeButton label="Close" cancelRef={cancelRef} />
-            <Button
-              type="button"
-              variant="destructive"
-              className={DESTRUCTIVE_CONFIRM_CLASS}
-              onClick={args.onDelete}
-            >
-              Try again
-            </Button>
-          </>
-        ),
-      };
     case "deleted":
       return {
         title: "Component deleted",
@@ -807,14 +785,7 @@ function faceOf(view: View, args: FaceArgs): Face {
       return {
         title: "Delete component",
         sentence: "You don't have permission to delete this component.",
-        // Refused part way: what an earlier step converted stays converted,
-        // showing what it showed, and the component is kept.
-        body:
-          view.converted > 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {`${documents(view.converted)} ${view.converted === 1 ? "was" : "were"} turned into plain blocks before that. The component was kept.`}
-            </p>
-          ) : null,
+        body: null,
         announce: "You don't have permission to delete this component.",
         footer: <SafeButton label="Close" cancelRef={cancelRef} />,
       };
@@ -826,18 +797,9 @@ function faceOf(view: View, args: FaceArgs): Face {
             ? "Something went wrong while checking where it is used."
             : "The delete stopped before it was finished. The component is still here.",
         body: (
-          <div className="space-y-3">
-            <Alert variant="destructive">
-              <AlertDescription>{view.message}</AlertDescription>
-            </Alert>
-            {/* What earlier steps converted stays converted, showing what it
-                showed: said, so Try again is not read as starting over. */}
-            {view.converted > 0 ? (
-              <p className="text-sm text-muted-foreground">
-                {`${documents(view.converted)} ${view.converted === 1 ? "was" : "were"} already turned into plain blocks.`}
-              </p>
-            ) : null}
-          </div>
+          <Alert variant="destructive">
+            <AlertDescription>{view.message}</AlertDescription>
+          </Alert>
         ),
         announce: view.message,
         footer: (
@@ -856,20 +818,122 @@ function faceOf(view: View, args: FaceArgs): Face {
   }
 }
 
+/**
+ * Whether the dry run has read enough: a delete stops once its face is
+ * decided; a look at where it is used reads on to the last document, so the
+ * list is whole.
+ */
+function readEnough(
+  intent: DeleteComponentDialogProps["intent"],
+  result: ComponentDeleteResult,
+  tally: DeleteTally
+): boolean {
+  return intent === "where-used"
+    ? tally.complete
+    : checkedFace(result, tally) !== "counting";
+}
+
+/**
+ * Read the dry run a slice at a time, showing each view as it comes. Each
+ * slice answers only its own documents: they are added up, and the next
+ * slice asked for from where this one stopped, until the plan is whole or
+ * something already read decides the face. `show` answers false once the
+ * dialog has moved on, which stops the reading.
+ */
+async function readSlices(
+  componentId: string,
+  intent: DeleteComponentDialogProps["intent"],
+  show: (view: View) => boolean
+): Promise<void> {
+  let tally = EMPTY_TALLY;
+  let after: string | null = null;
+  for (;;) {
+    const answer = await checkComponentDelete(componentId, after);
+    if (answer.kind !== "answer") {
+      show(viewOfRefusal(answer, "check"));
+      return;
+    }
+    const result = answer.result;
+    // The author's own delete already removed it.
+    if (result.run?.yours === true && result.run.step === "deleted") {
+      show({ kind: "deleted" });
+      return;
+    }
+    tally = addSlice(tally, result);
+    if (!show({ kind: "checked", result, tally })) return;
+    if (readEnough(intent, result, tally)) return;
+    after = result.plan?.next ?? null;
+    if (after === null) {
+      // Not whole, with nowhere to read on: doubt is not "unused".
+      show({
+        kind: "failed",
+        message: "Not every document could be checked. Try again.",
+        retry: "check",
+      });
+      return;
+    }
+  }
+}
+
+/**
+ * A reader's `show`: sets the view while the dialog is still on the turn it
+ * was started on. An answer for an earlier turn changes nothing, and stops
+ * the reading.
+ */
+function whileCurrent(
+  turn: RefObject<number>,
+  mine: number,
+  setView: (view: View) => void
+): (view: View) => boolean {
+  return view => {
+    if (turn.current !== mine) return false;
+    setView(view);
+    return true;
+  };
+}
+
+/**
+ * Whether Pause was asked, read between the delete's requests: then the
+ * dialog closes, the delete paused.
+ */
+function pauseTaken(
+  pauseAsked: RefObject<boolean>,
+  setPausing: (pausing: boolean) => void,
+  onClose: () => void
+): () => boolean {
+  return () => {
+    if (!pauseAsked.current) return false;
+    setPausing(false);
+    onClose();
+    return true;
+  };
+}
+
+/** The view a step's answer that ended the delete leaves the dialog in. */
+function viewOfEnd(result: ComponentDeleteResult): View {
+  if (result.status === "done") return { kind: "deleted" };
+  if (result.status === "used" || result.status === "refused") {
+    return { kind: "stopped", result };
+  }
+  return {
+    kind: "failed",
+    message: "The delete answered in a way this screen doesn't know.",
+    retry: "delete",
+  };
+}
+
 /** The view a call that is not an answer leaves the dialog in. */
 function viewOfRefusal(
   call: Exclude<DeleteCall, { kind: "answer" }>,
-  retry: "check" | "delete",
-  /** What the delete had converted when it was refused. */
-  converted = 0
+  retry: "check" | "delete"
 ): View {
   switch (call.kind) {
     case "busy":
       return { kind: "someone-else", message: call.message };
     case "forbidden":
-      return { kind: "forbidden", converted };
+      return { kind: "forbidden" };
     case "failed":
-      return { kind: "failed", message: call.message, retry, converted };
+      return { kind: "failed", message: call.message, retry };
   }
 }
 
@@ -882,7 +946,10 @@ export function DeleteComponentDialog({
   onDeleted,
   leaveLabel,
   mayStart,
+  ...opened
 }: DeleteComponentDialogProps): JSX.Element {
+  // What it was opened for; absent, the delete.
+  const intent = opened.intent;
   const [view, setView] = useState<View>({ kind: "checking" });
   // Each opening and each action, numbered: an answer that arrives for an
   // earlier one, after the author closed the dialog or moved on, changes
@@ -899,41 +966,8 @@ export function DeleteComponentDialog({
     turn.current += 1;
     const mine = turn.current;
     setView({ kind: "checking" });
-    // Each slice answers only its own documents: they are added up, and the
-    // next slice asked for from where this one stopped, until the plan is
-    // whole or something already read decides the face.
-    let tally = EMPTY_TALLY;
-    let after: string | null = null;
-    for (;;) {
-      const answer = await checkComponentDelete(componentId, after);
-      if (turn.current !== mine) return;
-      if (answer.kind !== "answer") {
-        setView(viewOfRefusal(answer, "check"));
-        return;
-      }
-      const result = answer.result;
-      // The author's own delete already removed it.
-      if (result.run?.yours === true && result.run.step === "deleted") {
-        setView({ kind: "deleted" });
-        return;
-      }
-      tally = addSlice(tally, result);
-      setView({ kind: "checked", result, tally });
-      if (checkedFace(result, tally) !== "counting") return;
-      const next = result.plan?.next ?? null;
-      if (next === null) {
-        // Not whole, with nowhere to read on: doubt is not "unused".
-        setView({
-          kind: "failed",
-          message: "Not every document could be checked. Try again.",
-          retry: "check",
-          converted: 0,
-        });
-        return;
-      }
-      after = next;
-    }
-  }, [componentId]);
+    await readSlices(componentId, intent, whileCurrent(turn, mine, setView));
+  }, [componentId, intent]);
 
   const runDelete = useCallback(async (): Promise<void> => {
     turn.current += 1;
@@ -944,14 +978,13 @@ export function DeleteComponentDialog({
         message:
           "This document's changes are on hold, so the delete didn't start. Close this and try again once it is yours to change.",
         retry: "delete",
-        converted: 0,
       });
       return;
     }
     setView({ kind: "deleting", result: null });
     pauseAsked.current = false;
     setPausing(false);
-    let last: ComponentDeleteResult | null = null;
+    const pausedNow = pauseTaken(pauseAsked, setPausing, onClose);
     for (;;) {
       const answer = await stepComponentDelete(componentId);
       // Unmounted or moved on: nothing more is sent, and the delete resumes
@@ -959,48 +992,21 @@ export function DeleteComponentDialog({
       if (turn.current !== mine) return;
       if (answer.kind !== "answer") {
         setPausing(false);
-        setView(
-          viewOfRefusal(answer, "delete", last?.progress?.converted ?? 0)
-        );
+        setView(viewOfRefusal(answer, "delete"));
         return;
       }
       const result = answer.result;
-      if (underWay(result)) {
-        last = result;
-        setView({ kind: "deleting", result });
-        // Pause takes effect here, between requests, once the step on its way
-        // has answered: an answer that ended the delete is shown instead.
-        if (pauseAsked.current) {
-          setPausing(false);
-          onClose();
-          return;
-        }
-        await wait(STEP_GAP_MS);
-        if (turn.current !== mine) return;
-        if (pauseAsked.current) {
-          setPausing(false);
-          onClose();
-          return;
-        }
-        continue;
+      if (!underWay(result)) {
+        setPausing(false);
+        setView(viewOfEnd(result));
+        return;
       }
-      setPausing(false);
-      if (result.status === "done") {
-        setView({ kind: "deleted" });
-      } else if (
-        result.status === "refused" ||
-        result.status === "partly-done"
-      ) {
-        setView({ kind: "stopped", result });
-      } else {
-        setView({
-          kind: "failed",
-          message: "The delete answered in a way this screen doesn't know.",
-          retry: "delete",
-          converted: last?.progress?.converted ?? 0,
-        });
-      }
-      return;
+      setView({ kind: "deleting", result });
+      // Pause takes effect here, between requests, once the step on its way
+      // has answered: an answer that ended the delete is shown instead.
+      if (pausedNow()) return;
+      await wait(STEP_GAP_MS);
+      if (turn.current !== mine || pausedNow()) return;
     }
   }, [componentId, mayStart, onClose]);
 
@@ -1043,6 +1049,7 @@ export function DeleteComponentDialog({
     cancelRef,
     leaveRef,
     pausing,
+    intent,
   });
 
   return (

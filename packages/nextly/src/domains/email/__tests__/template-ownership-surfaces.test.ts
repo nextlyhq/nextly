@@ -163,7 +163,7 @@ describe("Direct API", () => {
   const api = () =>
     createEmailTemplatesNamespace({
       emailTemplateService: service,
-      defaultConfig: {},
+      defaultConfig: { overrideAccess: true },
     } as unknown as NextlyContext);
 
   it("clears a description with null", async () => {

@@ -48,38 +48,63 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 
 import { useCanvasTokenModeAt } from "../../canvas/prefers-dark";
-import { HOW_TEXT_WORKS_DOCS_HREF } from "../../shell/docs-links";
 
+import { AddsContext } from "./adds-host";
+import { GroupColourAdd } from "./colour-add";
 import { ColourCleanUp, type CleanUpColours } from "./colour-cleanup";
 import {
   ColourGroupHead,
   ColourGroupHostContext,
-  NewGroupButton,
   useColourGroupDrop,
   useColourGroupHost,
 } from "./colour-group-ui";
 import { colourGroups } from "./colour-groups";
-import { ColoursTabEnd, useColoursOfView } from "./colours-of-view";
+import { ValueOrderContext, useValueListDrop } from "./colour-move-items";
 import {
+  ColourSelectionFoot,
+  ColourSelectionScope,
+} from "./colour-selection-bar";
+import { useColoursOfView } from "./colours-of-view";
+import {
+  ColoursTabFoot,
+  colourGroupFoldKey,
+  usePinnedAdd,
+} from "./colours-tab-foot";
+import {
+  GroupSummary,
   GroupToggle,
   OwnSearch,
+  sectionFold,
+  type GroupFolds,
+  type SectionFold,
   ViewBody,
   markOf,
   useListedGroups,
   useViewSearch,
 } from "./design-group-toggle";
-import { FluidRangeFields } from "./fluid-popover";
-import { ShowMore, withOpenRow } from "./panel-actions";
-import { SiteTextSection } from "./site-text-panel";
-import { useOpenVariable, type OnAddTo } from "./tokens-panel-open-variable";
+import { FluidRangeLocked } from "./fluid-popover";
 import {
-  fluidRangeOf,
-  setFluidRange,
+  FLUID_RANGE_FOLD,
+  FluidRangeBox,
+  type FluidRangeFromCode,
+} from "./fluid-range-box";
+import { ShowMore } from "./panel-actions";
+import type { ColoursShared } from "./paste-colours";
+import { SITE_TEXT_FOLD, SiteTextSection } from "./site-text-panel";
+import {
+  StarterValues,
+  StarterValuesAdd,
+  type StarterViewInputs,
+  useStarterView,
+} from "./starter-values";
+import { useOpenVariable, type FreshRow } from "./tokens-panel-open-variable";
+import { sectionsOf, type ListPart } from "./tokens-panel-sections";
+import {
   searchVariableGroups,
   type VariableEntry,
   type VariableGroup,
 } from "./tokens-studio";
-import { ADDS, AddRows, EmptyGroup, type OnAdd } from "./variable-adds";
+import { ADDS, AddRows, EmptyGroup } from "./variable-adds";
 import { VariableRow } from "./variable-row";
 import { useReachTogether } from "./variable-together-reads";
 import type { VariableReach, VariablesAccess } from "./variable-usage";
@@ -89,6 +114,9 @@ import {
 } from "./variable-usage-view";
 import { VariablePreview } from "./variable-value-controls";
 import { useVariablesTransfer } from "./variables-transfer";
+
+export { colourGroupFoldKey } from "./colours-tab-foot"; // for the style guide
+export { SPACING_STEPS_FOLD } from "./tokens-panel-sections"; // for the style guide
 
 /** A save's note to the author, and the way to read the variables again. */
 export interface TokensPanelNotice {
@@ -135,6 +163,13 @@ export interface TokensPanelProps {
    * removed: absence from the stored tier means "no override".
    */
   supplied?: SiteTokenSet;
+  /**
+   * Where the screen sizes fluid text grows between come from, when the
+   * site's code sets them: the code's range, whether a range changed here
+   * is in use in its place ("Changed here", with "Use the code value"), and
+   * whether the code locks it (shown read-only, "Set by your developer").
+   */
+  fluidRangeFromCode?: FluidRangeFromCode;
   /** What the last save said, when it failed. */
   issue?: string;
   /**
@@ -214,17 +249,14 @@ export interface TokensPanelProps {
    * @experimental Settles with the Colours tab's clean-up.
    */
   onCleanUp?: CleanUpColours;
+  /**
+   * The host's starter spacing steps and corner sizes, which the empty
+   * Radius group offers to add in one click. Absent: not offered.
+   */
+  starter?: readonly SiteToken[];
 }
 
-/**
- * Which of the Design panel's groups the author folded, by group id, and
- * the way to fold or open one. The host keeps it, so a group stays folded
- * for that author across reloads.
- */
-export interface GroupFolds {
-  readonly folded: ReadonlySet<string>;
-  readonly onFold: (group: string, folded: boolean) => void;
-}
+export type { GroupFolds } from "./design-group-toggle";
 
 /** The Design panel's header controls, and the mode its views show. */
 export interface VariablesHeader {
@@ -234,6 +266,8 @@ export interface VariablesHeader {
   readonly controls: React.JSX.Element;
   /** What an import or an export reports, and the import's preview. */
   readonly overlays: React.JSX.Element;
+  /** The group last opened, and Paste colors, for the Colours tab. */
+  readonly colours: ColoursShared;
 }
 
 /**
@@ -268,6 +302,7 @@ export function useVariablesHeader({
     mode,
     controls: <div className="nx-vars__controls">{transfer.menu}</div>,
     overlays: transfer.overlays,
+    colours: transfer.colours,
   };
 }
 
@@ -279,11 +314,16 @@ export function TokensPanel(props: TokensPanelProps): React.JSX.Element {
   // The editors draw what is typed through the host's preview.
   return (
     <VariablePreview.Provider value={props.onPreview}>
-      {header === undefined ? (
-        <OwnHeader {...props} />
-      ) : (
-        <VariablesView {...props} header={header} placed={false} />
-      )}
+      {/* A range the site's code locks: no Fluid editor here changes it. */}
+      <FluidRangeLocked.Provider
+        value={props.fluidRangeFromCode?.locked === true}
+      >
+        {header === undefined ? (
+          <OwnHeader {...props} />
+        ) : (
+          <VariablesView {...props} header={header} placed={false} />
+        )}
+      </FluidRangeLocked.Provider>
     </VariablePreview.Provider>
   );
 }
@@ -294,6 +334,9 @@ function OwnHeader(props: TokensPanelProps): React.JSX.Element {
     onChange: props.onChange,
     currentTokens: props.currentTokens,
     readOnly: props.readOnly ?? false,
+    ...(props.starter === undefined
+      ? {}
+      : { starter: { values: props.starter, usage: props.usage } }),
     ...(props.prefersDark === undefined
       ? {}
       : { prefersDark: props.prefersDark }),
@@ -329,7 +372,7 @@ function VariablesView({
     openKey,
     fresh,
     toggle,
-    add,
+    openAdded,
     duplicate,
     forget,
     commitFrom,
@@ -339,11 +382,19 @@ function VariablesView({
   // Where focus goes once a variable is removed: the host's search where it
   // keeps one, else the view's own.
   const search = hosted.searchRef ?? ownSearch;
+  // What the adds do: a list's own adds to it; the Colours tab's pinned one
+  // opens the new colour selected.
+  const pinned = usePinnedAdd(
+    hosted.folds,
+    commitFrom,
+    openAdded,
+    header.colours
+  );
 
   const groups = useListedGroups(tokens, mode, hosted.groups);
-  // A row just added stays shown while its editor is open, though the
-  // search would hide it: added where the author is, it is not lost.
-  const { shown: matched, held } = searched(groups, needle, fresh);
+  // A row just made stays shown while its editor is open, though the search
+  // would hide it: made where the author is, it is not lost.
+  const { shown: matched, held } = searched(groups, needle, fresh?.key ?? null);
   const usage = useUsageOfRows(hosted, groups, issue);
   // The Colours tab's usage filter, over what the search matched, without
   // the built-in colours the site hides.
@@ -362,7 +413,10 @@ function VariablesView({
     return <Unread absence={absence} />;
   }
 
-  return (
+  const suppliedOf = (identity: string): SiteToken | undefined =>
+    suppliedFor(supplied, identity);
+  const current = (): SiteTokenSet => currentTokens() ?? tokens;
+  const view = (
     // Typing anywhere in the panel, the editors beside the rows included
     // (React carries their events here through the portal), is activity.
     <div
@@ -379,8 +433,6 @@ function VariablesView({
             groups={groups}
             searching={searching}
             readOnly={readOnly}
-            folds={hosted.folds}
-            onAdd={add}
           />
         }
         notes={
@@ -392,9 +444,13 @@ function VariablesView({
         }
         overlays={placedOverlays(placed, header)}
       >
-        <TypeTabHelp groups={hosted.groups} />
+        {/* The Text tab's sections after its fonts and text styles, which
+            other parts draw above this view: Default text, then the screen
+            sizes fluid text grows between, then the type sizes and the
+            font and weight values. */}
         <TypeTabSiteText
           groups={hosted.groups}
+          fold={sectionFold(hosted.folds, SITE_TEXT_FOLD, searching)}
           tokens={tokens}
           onChange={onChange}
           readOnly={readOnly}
@@ -405,9 +461,11 @@ function VariablesView({
         />
         <TypeTabRange
           groups={hosted.groups}
+          fold={sectionFold(hosted.folds, FLUID_RANGE_FOLD, searching)}
           tokens={tokens}
           onChange={onChange}
           readOnly={readOnly}
+          fromCode={hosted.fluidRangeFromCode}
         />
         {colourFilter.control}
         <ColourCleanUp
@@ -419,61 +477,79 @@ function VariablesView({
           readOnly={readOnly}
           onCleanUp={hosted.onCleanUp}
         />
-        <VariableGroups
-          shown={shown}
-          searching={searching}
-          folds={hosted.folds}
-          onAdd={add}
-          rows={rowsHostOf({
-            tokens,
-            mode,
-            readOnly,
-            openKey,
-            supplied,
-            toggle,
-            commitFrom,
-            duplicate,
-            usage,
-            held,
-            fresh,
-            forget,
-            search,
-            focus,
-            hidden,
-            marksBuiltIn,
-          })}
-        />
-        <ColoursTabEnd
-          groups={groups}
+        <ColourSelectionScope
           tokens={tokens}
           readOnly={readOnly}
-          onChange={commitFrom(BUILT_IN_COLOURS_KEY)}
-        />
+          removal={{
+            usage,
+            builtIn: identity => suppliedFor(supplied, identity) !== undefined,
+            usedOnPage: hosted.usedOnPage,
+            onCleanUp: hosted.onCleanUp,
+          }}
+        >
+          <VariableGroups
+            shown={shown}
+            searching={searching}
+            folds={pinned.folds}
+            rows={rowsHostOf({
+              tokens,
+              mode,
+              readOnly,
+              openKey,
+              supplied,
+              toggle,
+              commitFrom,
+              duplicate,
+              usage,
+              held,
+              fresh,
+              added: pinned.added,
+              forget,
+              search,
+              focus,
+              hidden,
+              marksBuiltIn,
+              starter: {
+                starter: hosted.starter,
+                usedOnPage: hosted.usedOnPage,
+                currentTokens,
+                onChange,
+              },
+            })}
+            foot={
+              <ColourSelectionFoot>
+                <ColoursTabFoot
+                  groups={groups}
+                  tokens={tokens}
+                  current={current}
+                  readOnly={readOnly}
+                  searching={searching}
+                  suppliedOf={suppliedOf}
+                  colours={header.colours}
+                  onSetting={commitFrom(BUILT_IN_COLOURS_KEY)}
+                  onAdd={pinned.onPinnedAdd}
+                />
+              </ColourSelectionFoot>
+            }
+          />
+        </ColourSelectionScope>
       </ViewBody>
     </div>
   );
-}
-
-/**
- * "How text works", first where the view lists the type scale: the docs page
- * on how its parts fit together, in a new tab so the panel stays as it was.
- * Drawn as "Manage fonts…" above it is, a target at least 24px tall.
- */
-function TypeTabHelp({
-  groups,
-}: {
-  groups: readonly VariableGroup[] | undefined;
-}): React.JSX.Element | null {
-  if (groups !== undefined && !groups.includes("type")) return null;
+  // What every list's own add adds with, as the Colours tab's pinned one
+  // does.
   return (
-    <a
-      className="nx-vars__link nx-fonts-manage"
-      href={HOW_TEXT_WORKS_DOCS_HREF}
-      target="_blank"
-      rel="noreferrer"
+    <AddsContext.Provider
+      value={{
+        tokens,
+        current,
+        suppliedOf,
+        onAdd: pinned.onAdd,
+        onAddValue: pinned.onAddValue,
+      }}
     >
-      How text works
-    </a>
+      {view}
+    </AddsContext.Provider>
   );
 }
 
@@ -492,27 +568,33 @@ function TypeTabSiteText({
 }
 
 /**
- * The site's fluid range, where the view lists the type scale: the Type
- * tab, or a view of every group. Changing it remakes every size made with
- * "Fluid…", in the same edit, so it saves and undoes as one.
+ * "Fluid text range", where the view lists the type scale: the
+ * Text tab, or a view of every group. Changing a width remakes every size
+ * made fluid in an editor, in the same edit, so it saves and undoes as one.
  */
 function TypeTabRange({
   groups,
   tokens,
   onChange,
   readOnly,
+  fold,
+  fromCode,
 }: {
   groups: readonly VariableGroup[] | undefined;
   tokens: SiteTokenSet;
   onChange: (tokens: SiteTokenSet) => void;
   readOnly: boolean;
+  fold: SectionFold | undefined;
+  fromCode: FluidRangeFromCode | undefined;
 }): React.JSX.Element | null {
   if (groups !== undefined && !groups.includes("type")) return null;
   return (
-    <FluidRangeFields
-      range={fluidRangeOf(tokens)}
-      onRange={range => onChange(setFluidRange(tokens, range))}
+    <FluidRangeBox
+      tokens={tokens}
+      onChange={onChange}
       readOnly={readOnly}
+      fold={fold}
+      {...(fromCode === undefined ? {} : { fromCode })}
     />
   );
 }
@@ -570,6 +652,11 @@ function rowsHostOf({
 /** What every row of the view is drawn from, and what its editor reports to. */
 interface RowsHost {
   readonly tokens: SiteTokenSet;
+  /**
+   * What the rows take from the starter values: which built-ins are listed
+   * only while used, and the empty Radius group's add.
+   */
+  readonly starter: StarterViewInputs;
   readonly mode: TokenMode;
   readonly readOnly: boolean;
   /** The row whose editor is open. */
@@ -585,8 +672,10 @@ interface RowsHost {
   readonly duplicate: (entry: VariableEntry) => void;
   /** The new row a search would hide, shown marked "New" meanwhile. */
   readonly held: string | null;
-  /** The row just added or copied, never saved, while its editor is open. */
-  readonly fresh: string | null;
+  /** The row just added or copied, while its editor is open. */
+  readonly fresh: FreshRow | null;
+  /** The row an add form added last; see `usePinnedAdd`. */
+  readonly added: string | null;
   /** Focuses a row once it is drawn, wherever it is drawn now. */
   readonly focus: (key: string) => void;
   /** The built-in colours the site hides, left out with any group they empty. */
@@ -597,11 +686,11 @@ interface RowsHost {
 
 /** The groups a search leaves, or that none match. */
 function VariableGroups({
-  shown,
+  shown: matched,
   searching,
   folds,
-  onAdd,
   rows,
+  foot,
 }: {
   shown: readonly {
     readonly group: VariableGroup;
@@ -610,77 +699,121 @@ function VariableGroups({
   }[];
   searching: boolean;
   folds: GroupFolds | undefined;
-  onAdd: OnAddTo;
   rows: RowsHost;
+  /** What ends the view: the Colours tab's pinned foot, in the groups' host. */
+  foot: React.ReactNode;
 }): React.JSX.Element {
+  // Without the built-ins listed only while used, where nothing uses them.
+  const { listed: shown, starter } = useStarterView({
+    ...rows.starter,
+    matched,
+    usage: rows.usage,
+    open: rows.openKey,
+  });
   const colours = useColourGroupHost(
     rows.tokens,
     rows.readOnly,
     rows.commitFrom(COLOUR_GROUPS_KEY)
   );
-  if (shown.length === 0) {
-    return <p className="nx-vars__note">No variables match this search.</p>;
-  }
+  // The value being dragged, for the rows and headings of every other list.
+  const [dragging, setDragging] = React.useState<string | null>(null);
+  // The row last moved, drawn even past its list's page, so the focus that
+  // follows it finds it there and the next key moves it on.
+  const [moved, setMoved] = React.useState<string | null>(null);
+  const keepAndFocus = (key: string): void => {
+    setMoved(key);
+    rows.focus(key);
+  };
   return (
-    <ColourGroupHostContext.Provider
-      value={{
-        ...colours,
-        onMoved: (row, next) => movedInto(row, next, folds, rows.focus),
-      }}
-    >
-      {shown
-        .flatMap(group =>
-          sectionsOf(
-            group,
-            rows.tokens,
-            searching,
-            colours.pending,
-            rows.hidden
-          )
-        )
-        .map(section => (
-          <React.Fragment key={section.key}>
-            <Group
-              group={section.group}
-              heading={section.heading}
-              entries={section.entries}
-              searching={searching}
-              folds={folds}
-              readOnly={rows.readOnly}
-              openKey={rows.openKey}
-              onAdd={onAdd}
-              named={section.named}
-            >
-              {(entry: VariableEntry) => (
-                <VariableRow
-                  key={entry.row.key}
-                  entry={entry}
-                  tokens={rows.tokens}
-                  mode={rows.mode}
-                  suppliedOf={rows.suppliedOf}
+    <StarterValues.Provider value={starter}>
+      <ColourGroupHostContext.Provider
+        value={{
+          ...colours,
+          onMoved: (row, next) => movedInto(row, next, folds, keepAndFocus),
+          onNamed: (from, to) => namedOpen(folds, from, to),
+        }}
+      >
+        {/* Drawn with no match too: the Colours tab's foot stays under it. */}
+        {shown.length === 0 ? (
+          <p className="nx-vars__note">No variables match this search.</p>
+        ) : null}
+        <ValueOrderContext.Provider
+          value={{
+            tokens: rows.tokens,
+            commit: rows.commitFrom(VALUE_ORDER_KEY),
+            dragging,
+            setDragging,
+            // A moved row stays in its list: focus follows it there.
+            onMoved: keepAndFocus,
+          }}
+        >
+          {shown
+            .flatMap(group =>
+              sectionsOf(
+                group,
+                rows.tokens,
+                searching,
+                colours.pending,
+                rows.hidden
+              )
+            )
+            .map(section => (
+              <React.Fragment key={section.key}>
+                <Group
+                  group={section.group}
+                  heading={section.heading}
+                  entries={section.entries}
+                  searching={searching}
+                  folds={folds}
                   readOnly={rows.readOnly}
-                  open={rows.openKey === entry.row.key}
-                  onOpenChange={open => rows.toggle(entry.row.key, open)}
-                  onChange={rows.commitFrom(entry.row.key)}
-                  onDuplicate={() => rows.duplicate(entry)}
-                  fresh={
-                    rows.fresh === entry.row.key
-                      ? { marked: rows.held === entry.row.key }
-                      : undefined
+                  kept={[rows.openKey, moved, rows.added]}
+                  named={section.named}
+                  part={section.part}
+                  summary={
+                    <GroupSummary
+                      group={section.group}
+                      entries={section.entries}
+                      tokens={rows.tokens}
+                      mode={rows.mode}
+                    />
                   }
-                  usage={rows.usage}
-                  reach={rowReach(entry, rows.usage)}
-                  builtIn={
-                    rows.marksBuiltIn &&
-                    rows.suppliedOf(entry.row.identity) !== undefined
-                  }
-                  onRemoved={() => rows.onRemoved(entry.row.key)}
-                />
-              )}
-            </Group>
-          </React.Fragment>
-        ))}
-    </ColourGroupHostContext.Provider>
+                >
+                  {(entry: VariableEntry) => (
+                    <VariableRow
+                      key={entry.row.key}
+                      entry={entry}
+                      tokens={rows.tokens}
+                      mode={rows.mode}
+                      suppliedOf={rows.suppliedOf}
+                      readOnly={rows.readOnly}
+                      open={rows.openKey === entry.row.key}
+                      onOpenChange={open => rows.toggle(entry.row.key, open)}
+                      onChange={rows.commitFrom(entry.row.key)}
+                      onDuplicate={() => rows.duplicate(entry)}
+                      fresh={
+                        rows.fresh?.key === entry.row.key
+                          ? {
+                              marked: rows.held === entry.row.key,
+                              follows: rows.fresh.follows,
+                            }
+                          : undefined
+                      }
+                      usage={rows.usage}
+                      reach={rowReach(entry, rows.usage)}
+                      builtIn={
+                        rows.marksBuiltIn &&
+                        rows.suppliedOf(entry.row.identity) !== undefined
+                      }
+                      onRemoved={() => rows.onRemoved(entry.row.key)}
+                    />
+                  )}
+                </Group>
+              </React.Fragment>
+            ))}
+        </ValueOrderContext.Provider>
+        {foot}
+      </ColourGroupHostContext.Provider>
+    </StarterValues.Provider>
   );
 }
 
@@ -701,75 +834,34 @@ function movedInto(
   focus(row.key);
 }
 
+/**
+ * A group just made, or renamed while it was open, stays open under its
+ * name: its fold is kept by name, and a name never opened reads as folded.
+ */
+function namedOpen(
+  folds: GroupFolds | undefined,
+  from: string | undefined,
+  to: string
+): void {
+  if (folds === undefined) return;
+  const was = from === undefined ? undefined : colourGroupFoldKey(from);
+  if (was !== undefined && folds.folded.has(was)) return;
+  openFold(folds, colourGroupFoldKey(to));
+  // The old name is no group's now: nothing is kept under it.
+  if (was !== undefined) folds.onFold(was, true);
+}
+
 /** What the Colours tab's group changes commit under: no row's editor. */
 const COLOUR_GROUPS_KEY = "colour-groups";
+
+/** What a value dropped on its list's heading commits under. */
+const VALUE_ORDER_KEY = "value-order";
 
 /** What the built-in colours setting commits under: no row's editor. */
 const BUILT_IN_COLOURS_KEY = "built-in-colours";
 
-/** One section of the list: a group, or one named group of colours. */
-interface ListSection {
-  readonly key: string;
-  readonly group: VariableGroup;
-  readonly heading: string;
-  readonly entries: readonly VariableEntry[];
-  readonly named?: { readonly name: string; readonly last: boolean };
-}
-
-/**
- * The sections a group is listed in: the Colours group as its named groups,
- * in the site's order, each holding its own colours; any other group whole.
- * A search lists only the named groups it matches in.
- */
-function sectionsOf(
-  group: {
-    readonly group: VariableGroup;
-    readonly heading: string;
-    readonly entries: readonly VariableEntry[];
-  },
-  tokens: SiteTokenSet,
-  searching: boolean,
-  /** Groups made with "+ New group" that hold no colour yet. */
-  pending: readonly string[] = [],
-  /** The built-in colours the site hides: a group of only these is left out. */
-  hidden: ReadonlySet<string> = new Set()
-): ListSection[] {
-  const whole: ListSection = { ...group, key: group.group };
-  if (group.group !== "colours" || group.entries.length === 0) return [whole];
-  const byIdentity = new Map(
-    group.entries.map(entry => [entry.row.identity, entry])
-  );
-  const named = colourGroups(tokens)
-    .map(colourGroup => ({
-      name: colourGroup.name,
-      identities: colourGroup.identities,
-      entries: colourGroup.identities.flatMap(identity => {
-        const entry = byIdentity.get(identity);
-        return entry === undefined ? [] : [entry];
-      }),
-    }))
-    .filter(colourGroup => !searching || colourGroup.entries.length > 0)
-    .filter(
-      colourGroup =>
-        colourGroup.identities.length === 0 ||
-        !colourGroup.identities.every(identity => hidden.has(identity))
-    )
-    .concat(
-      searching
-        ? []
-        : pending.map(name => ({ name, identities: [], entries: [] }))
-    );
-  return named.map((colourGroup, at) => ({
-    key: colourGroupFoldKey(colourGroup.name),
-    group: group.group,
-    heading: colourGroup.name,
-    entries: colourGroup.entries,
-    named: { name: colourGroup.name, last: at === named.length - 1 },
-  }));
-}
-
 /** What a named group with no colour in it says. */
-const NEW_GROUP_EMPTY = "Drag a colour here, or use Move to group…";
+const NEW_GROUP_EMPTY = "Drag a color here, or use Move to group…";
 
 /** A named group's heading with its name field and ⋯; any other as it is. */
 function ColourGroupHeadIf({
@@ -781,11 +873,6 @@ function ColourGroupHeadIf({
 }): React.JSX.Element {
   if (name === undefined) return <>{children}</>;
   return <ColourGroupHead name={name}>{children}</ColourGroupHead>;
-}
-
-/** What a named group of colours keeps its fold under. */
-function colourGroupFoldKey(name: string): string {
-  return `colour-group:${name}`;
 }
 
 /**
@@ -941,23 +1028,24 @@ function PanelNotes({
 /**
  * The adds of the groups hidden while they hold nothing, as a worded line at
  * the end of the view: hidden, their own "+" would go with them, and the
- * first variable of such a group could not be made.
+ * first variable of such a group could not be made. A group whose form is
+ * open keeps its line until the form has closed, though the group is listed
+ * from its first "Add another": the form goes with the line it opened from.
  */
 function HiddenGroupAdds({
   groups,
   searching,
   readOnly,
-  folds,
-  onAdd,
 }: {
   groups: readonly { group: VariableGroup; entries: readonly unknown[] }[];
   searching: boolean;
   readOnly: boolean;
-  folds: GroupFolds | undefined;
-  onAdd: OnAdd;
 }): React.JSX.Element | null {
+  const [adding, setAdding] = React.useState<VariableGroup | null>(null);
   const hidden = groups.filter(
-    group => SHOWN_WHEN_FILLED.has(group.group) && group.entries.length === 0
+    group =>
+      SHOWN_WHEN_FILLED.has(group.group) &&
+      (group.entries.length === 0 || group.group === adding)
   );
   if (readOnly || searching || hidden.length === 0) return null;
   return (
@@ -966,10 +1054,8 @@ function HiddenGroupAdds({
         <AddRows
           key={group.group}
           group={group.group}
-          onAdd={(what, from) => {
-            openFold(folds, group.group);
-            onAdd(what, from);
-          }}
+          onOpen={() => setAdding(group.group)}
+          onSettled={() => setAdding(null)}
         />
       ))}
     </div>
@@ -977,9 +1063,9 @@ function HiddenGroupAdds({
 }
 
 /**
- * Opens a group the author folded, for a variable about to be added to it,
- * so its row and editor are drawn: the stored fold, which a search only
- * sets aside and would bring back once the add clears it.
+ * Opens a group the author folded, for a colour moved into it, so its row is
+ * drawn: the stored fold, which a search only sets aside and would bring back
+ * once it is cleared.
  */
 function openFold(folds: GroupFolds | undefined, group: string): void {
   if (folds?.folded.has(group) === true) folds.onFold(group, false);
@@ -996,7 +1082,7 @@ const SHOWN_WHEN_FILLED: ReadonlySet<VariableGroup> = new Set<VariableGroup>([
  * The groups narrowed to a search, through the one search rule; with no
  * search, "Fonts and weights" and "Other values" only when they have rows.
  * The row `kept` is listed at the end of its group whatever the search, so
- * a variable just added stays in view while its editor is open; `held` is
+ * a variable just made stays in view while its editor is open; `held` is
  * that row when the search alone would have hidden it, so it is marked
  * "New". One search decides both, so the row kept and the row marked never
  * disagree.
@@ -1040,7 +1126,10 @@ function statedMode(prefersDark: boolean | undefined): TokenMode | null {
   return prefersDark ? "dark" : "light";
 }
 
-/** One group: its heading, its "+", and its rows, a page at a time. */
+/**
+ * One group: its heading, with what it holds summed up while it is folded,
+ * its "+", and its rows, a page at a time.
+ */
 function Group({
   group,
   heading,
@@ -1048,38 +1137,48 @@ function Group({
   searching,
   folds,
   readOnly,
-  openKey,
-  onAdd,
+  kept,
   named,
+  part,
+  summary,
   children,
 }: {
   group: VariableGroup;
   heading: string;
+  /** One of a group's lists drawn apart, as the Spacing steps are. */
+  part?: ListPart | undefined;
   /**
    * A named group of colours within the Colours group: its name, which keys
-   * its fold, and whether it ends the list and so holds the add row.
+   * its fold and names its add row.
    */
-  named?: { readonly name: string; readonly last: boolean } | undefined;
+  named?: { readonly name: string } | undefined;
   entries: readonly VariableEntry[];
   searching: boolean;
   /** Present: the heading folds the group, and shows how many it holds. */
   folds: GroupFolds | undefined;
   readOnly: boolean;
-  /** The row whose editor is open, which is drawn even past the page. */
-  openKey: string | null;
-  onAdd: OnAddTo;
+  /**
+   * The rows drawn even past the page: the one whose editor is open, the
+   * one just moved, and the one an add form just added.
+   */
+  kept: readonly (string | null)[];
+  /** What the heading shows of the group while it is folded. */
+  summary: React.ReactNode;
   children: (entry: VariableEntry) => React.ReactNode;
 }): React.JSX.Element {
   const id = React.useId();
   // A search opens every group it matches in and folds none; the folds come
   // back as they were once it is cleared.
-  const { foldKey, folded } = foldOf(group, named, folds, searching);
+  const { foldKey, folded } = foldOf(group, named, folds, searching, part);
+  const { empty, addTo } = listOf(group, named, part);
   return (
     <section
       className="nx-vars__group"
       aria-labelledby={id}
       // Which group this is, for a host bringing one into view.
       data-group={group}
+      // What its fold is kept under, for the panel finding the first group.
+      data-fold={foldKey}
       data-colour-group={named?.name}
       data-folded={folded ? "" : undefined}
     >
@@ -1092,29 +1191,51 @@ function Group({
         folds={folds}
         folded={folded}
         searching={searching}
+        summary={folded ? summary : null}
+        // A value of this list dropped on its heading goes to its end;
+        // colours have their own drop.
+        list={group === "colours" || readOnly ? undefined : entries}
       />
       {folded ? null : (
         <GroupRows
           entries={entries}
-          empty={named === undefined ? ADDS[group].empty : NEW_GROUP_EMPTY}
+          empty={empty}
           searching={searching}
-          openKey={openKey}
+          kept={kept}
         >
           {children}
         </GroupRows>
       )}
-      {readOnly || folded ? null : (
+      <StarterValuesAdd
+        group={group}
+        shown={!folded && !searching && entries.length === 0}
+        readOnly={readOnly}
+      />
+      {readOnly ? null : (
         <GroupEnd
           group={group}
           named={named}
-          onAdd={(what, from) => {
-            openFold(folds, foldKey);
-            onAdd(what, from, named?.name);
-          }}
+          into={part?.into}
+          addTo={addTo}
+          foldKey={foldKey}
+          folded={folded}
         />
       )}
     </section>
   );
+}
+
+/**
+ * What a list says while empty, and the display group its add row puts a
+ * new variable in: a named group of colours', the Spacing steps', or none.
+ */
+function listOf(
+  group: VariableGroup,
+  named: { readonly name: string } | undefined,
+  part: ListPart | undefined
+): { empty: string; addTo: string | undefined } {
+  if (named !== undefined) return { empty: NEW_GROUP_EMPTY, addTo: named.name };
+  return { empty: part?.empty ?? ADDS[group].empty, addTo: part?.addTo };
 }
 
 /**
@@ -1126,9 +1247,13 @@ function foldOf(
   group: VariableGroup,
   named: { readonly name: string } | undefined,
   folds: GroupFolds | undefined,
-  searching: boolean
+  searching: boolean,
+  part?: ListPart
 ): { foldKey: string; folded: boolean } {
-  const foldKey = named === undefined ? group : colourGroupFoldKey(named.name);
+  const foldKey =
+    named === undefined
+      ? (part?.foldKey ?? group)
+      : colourGroupFoldKey(named.name);
   return {
     foldKey,
     folded: folds !== undefined && !searching && folds.folded.has(foldKey),
@@ -1148,8 +1273,12 @@ function GroupHead({
   folds,
   folded,
   searching,
+  summary,
+  list,
 }: {
   id: string;
+  /** A list of values, which a dragged value of it is dropped at the end of. */
+  list: readonly VariableEntry[] | undefined;
   /** A named group of colours' name. */
   name: string | undefined;
   foldKey: string;
@@ -1158,13 +1287,19 @@ function GroupHead({
   folds: GroupFolds | undefined;
   folded: boolean;
   searching: boolean;
+  /** What a folded group shows of what it holds, between name and ⋯. */
+  summary: React.ReactNode;
 }): React.JSX.Element {
   // A colour dropped on a named group's heading goes to its end.
   const dropOnHead = useColourGroupDrop(name ?? "");
+  const drop = useValueListDrop(
+    (list ?? []).map(entry => entry.row.identity),
+    list !== undefined
+  );
   return (
     <div
       className="nx-vars__group-head"
-      {...(name === undefined ? {} : dropOnHead)}
+      {...(name === undefined ? drop : dropOnHead)}
     >
       <ColourGroupHeadIf name={name}>
         <h3 className="nx-vars__group-name" id={id}>
@@ -1177,6 +1312,7 @@ function GroupHead({
             searching={searching}
           />
         </h3>
+        {summary}
       </ColourGroupHeadIf>
     </div>
   );
@@ -1184,25 +1320,37 @@ function GroupHead({
 
 /**
  * What ends an open group's list, so a new row is added where it is: its
- * add row, and under the last named group of colours, "+ New group". A named
- * group before the last ends with neither.
+ * add row, every named group of colours its own. A folded group ends with
+ * nothing; the Colours tab's foot adds to any group, folded or not.
  */
 function GroupEnd({
   group,
   named,
-  onAdd,
+  into,
+  addTo,
+  foldKey,
+  folded,
 }: {
   group: VariableGroup;
-  named: { readonly name: string; readonly last: boolean } | undefined;
-  onAdd: OnAdd;
+  named: { readonly name: string } | undefined;
+  /** The list's own heading, where it is a group's second list. */
+  into: string | undefined;
+  /** The display group its add row files a new value in. */
+  addTo: string | undefined;
+  /** What the list keeps its fold under. */
+  foldKey: string;
+  /** Folded, a group ends with nothing. */
+  folded: boolean;
 }): React.JSX.Element | null {
-  if (named?.last === false) return null;
-  return (
-    <>
-      <AddRows group={group} onAdd={onAdd} />
-      {named === undefined ? null : <NewGroupButton />}
-    </>
-  );
+  if (folded) return null;
+  // With no colour yet there is no named group, and the tab's foot is where
+  // a first colour is added: no second "Add color" beside it.
+  if (group === "colours" && named === undefined) return null;
+  // A named group of colours opens the one Add color form, started on it.
+  if (group === "colours" && named !== undefined) {
+    return <GroupColourAdd group={named.name} />;
+  }
+  return <AddRows group={group} into={into} addTo={addTo} fold={foldKey} />;
 }
 
 /** A group's name, or, where the group folds, the button that folds it. */
@@ -1238,25 +1386,28 @@ function GroupRows({
   entries,
   empty,
   searching,
-  openKey,
+  kept,
   children,
 }: {
   entries: readonly VariableEntry[];
   /** What an empty group says. */
   empty: string;
   searching: boolean;
-  openKey: string | null;
+  /** The rows drawn even past the page. */
+  kept: readonly (string | null)[];
   children: (entry: VariableEntry) => React.ReactNode;
 }): React.JSX.Element {
   const [pages, setPages] = React.useState(1);
   // A variable is added at the end of its group, so in a group longer than a
-  // page its row would not mount and the editor opened for it would have
-  // nothing to open beside.
-  const shown = withOpenRow(
-    entries,
-    pages * PAGE_SIZE,
-    entry => entry.row.key === openKey
-  );
+  // page its row would not mount for focus to go to, or for its editor to
+  // open beside; a row moved past the page would lose the focus.
+  // Every kept row past the page, not only the first: the row just moved
+  // and the row whose editor is open may both be there.
+  const limit = pages * PAGE_SIZE;
+  const shown = [
+    ...entries.slice(0, limit),
+    ...entries.slice(limit).filter(entry => kept.includes(entry.row.key)),
+  ];
   return (
     <>
       {entries.length === 0 && !searching ? (

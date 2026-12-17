@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { normalizeFormSettings } from "./form-settings";
+import {
+  INBOX_RECIPIENTS_MAX,
+  inboxRecipientsOf,
+  inboxRecipientsValid,
+  normalizeFormSettings,
+} from "./form-settings";
 
 describe("normalizeFormSettings", () => {
   it("returns the canonical defaults for empty or non-object input", () => {
@@ -140,5 +145,100 @@ describe("normalizeFormSettings", () => {
     expect(
       normalizeFormSettings({ oneResponseVersion: 3 }).oneResponseVersion
     ).toBe(3);
+  });
+
+  it("keeps the stored Inbox recipients in order", () => {
+    expect(
+      normalizeFormSettings({ inboxRecipients: ["user_2", "user_1"] })
+        .inboxRecipients
+    ).toEqual(["user_2", "user_1"]);
+  });
+
+  it("reads absent or non-list Inbox recipients as no one", () => {
+    expect(normalizeFormSettings({}).inboxRecipients).toEqual([]);
+    for (const stored of ["user_1", 7, { 0: "user_1" }, null, true]) {
+      expect(
+        normalizeFormSettings({ inboxRecipients: stored }).inboxRecipients
+      ).toEqual([]);
+    }
+  });
+
+  it("gives the default settings an empty Inbox recipients list", () => {
+    for (const raw of [undefined, null, "x", 42, []]) {
+      expect(normalizeFormSettings(raw).inboxRecipients).toEqual([]);
+    }
+  });
+});
+
+describe("inboxRecipientsValid", () => {
+  const ids = (count: number) =>
+    Array.from({ length: count }, (_, n) => `u${n}`);
+
+  it("stores nothing chosen, and a list up to the most a form may name", () => {
+    expect(inboxRecipientsValid(undefined)).toBe(true);
+    expect(inboxRecipientsValid(null)).toBe(true);
+    expect(inboxRecipientsValid([])).toBe(true);
+    expect(inboxRecipientsValid(ids(INBOX_RECIPIENTS_MAX))).toBe(true);
+  });
+
+  it("refuses one person more than a form may name", () => {
+    expect(inboxRecipientsValid(ids(INBOX_RECIPIENTS_MAX + 1))).toBe(
+      `Tell at most ${INBOX_RECIPIENTS_MAX} people.`
+    );
+  });
+
+  it("refuses anything but a list", () => {
+    expect(inboxRecipientsValid("u1")).toBe(
+      "Choose people as a list of user ids."
+    );
+    expect(inboxRecipientsValid({ 0: "u1" })).toBe(
+      "Choose people as a list of user ids."
+    );
+  });
+});
+
+describe("inboxRecipientsOf", () => {
+  it("trims, turns numbers into strings, and drops blanks and non-ids", () => {
+    expect(
+      inboxRecipientsOf([
+        "  user_1 ",
+        "",
+        "   ",
+        42,
+        Number.NaN,
+        null,
+        undefined,
+        true,
+        { id: "user_3" },
+        ["user_4"],
+      ])
+    ).toEqual(["user_1", "42"]);
+  });
+
+  it("drops repeats, keeping the first of each in stored order", () => {
+    expect(
+      inboxRecipientsOf(["user_2", "user_1", " user_2", 5, "5", "user_1"])
+    ).toEqual(["user_2", "user_1", "5"]);
+  });
+
+  it("keeps the first INBOX_RECIPIENTS_MAX distinct ids", () => {
+    const stored = Array.from(
+      { length: INBOX_RECIPIENTS_MAX + 5 },
+      (_, index) => `user_${index}`
+    );
+    const kept = inboxRecipientsOf(stored);
+    expect(INBOX_RECIPIENTS_MAX).toBe(25);
+    expect(kept).toEqual(stored.slice(0, INBOX_RECIPIENTS_MAX));
+  });
+
+  it("counts toward the cap only ids it keeps", () => {
+    // Repeats and blanks before the cap must not use up places, so a list
+    // padded with them still keeps its 25 distinct ids.
+    const distinct = Array.from(
+      { length: INBOX_RECIPIENTS_MAX },
+      (_, index) => `user_${index}`
+    );
+    const stored = distinct.flatMap(id => [id, id, ""]);
+    expect(inboxRecipientsOf(stored)).toEqual(distinct);
   });
 });

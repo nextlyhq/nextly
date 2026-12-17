@@ -99,6 +99,10 @@ describe.each(getConfiguredTestDialects())(
     const observed: Observed[] = [];
     /** The collection whose table and permission the hook looks for. */
     let newest = "omg_a";
+    /** Whether the hook fails, as a plugin's deploy work can. */
+    let hookFails = false;
+    /** Whether the hook writes an entry, as a plugin's deploy work can. */
+    let hookWrites = false;
 
     /** A connection of the test's own to the database the commands set up. */
     async function open(): Promise<DrizzleAdapter> {
@@ -112,6 +116,15 @@ describe.each(getConfiguredTestDialects())(
       version: "1.0.0",
       nextly: "*",
       async onMigrate(_ctx, run) {
+        if (hookFails) throw new Error("the plugin's deploy work failed");
+        if (hookWrites) {
+          // Deploy work acts for the site, so it bypasses access rules.
+          await _ctx.services.collections.createEntry(
+            "omg-a",
+            { title: "made by the hook" },
+            { as: "system" }
+          );
+        }
         const adapter = await open();
         try {
           const rows = await adapter.executeQuery<{ slug: unknown }>(
@@ -145,6 +158,8 @@ describe.each(getConfiguredTestDialects())(
     beforeEach(async () => {
       observed.length = 0;
       newest = "omg_a";
+      hookFails = false;
+      hookWrites = false;
       dir = mkdtempSync(join(tmpdir(), "nextly-on-migrate-"));
       loaded.root = dir;
       mkdirSync(join(dir, "migrations"));
@@ -294,6 +309,112 @@ describe.each(getConfiguredTestDialects())(
         table: true,
         permission: true,
       });
+    });
+
+    /** Each database upgrade the database records: how it ended, its files and why it failed. */
+    async function upgrades(): Promise<Record<string, unknown>[]> {
+      const adapter = await open();
+      try {
+        const rows = await adapter.executeQuery<{ metadata: string }>(
+          `SELECT ${q}metadata${q} AS metadata FROM ${q}activity_log${q} WHERE ${q}action${q} = 'run' AND ${q}collection${q} = 'system-runs'`
+        );
+        return rows
+          .map(row => JSON.parse(row.metadata) as Record<string, unknown>)
+          .filter(facts => facts.run === "database-upgrade")
+          .map(({ outcome, files, failedReason }) => ({
+            outcome,
+            files,
+            ...(failedReason === undefined ? {} : { failedReason }),
+          }));
+      } finally {
+        await adapter.disconnect();
+      }
+    }
+
+    /** Every run row the database records, as its facts. */
+    async function runFacts(): Promise<Record<string, unknown>[]> {
+      const adapter = await open();
+      try {
+        return (
+          await adapter.executeQuery<{ metadata: string }>(
+            `SELECT ${q}metadata${q} AS metadata FROM ${q}activity_log${q} WHERE ${q}action${q} = 'run'`
+          )
+        ).map(row => JSON.parse(row.metadata) as Record<string, unknown>);
+      } finally {
+        await adapter.disconnect();
+      }
+    }
+
+    it("counts what onMigrate writes into the upgrade's one row", async () => {
+      const first = configWith("omg_a");
+      await migrateCreate("first", first);
+      await migrate(first);
+      await recordInstalled();
+      newest = "omg_b";
+      const second = configWith("omg_a", "omg_b");
+      await migrateCreate("second", second);
+
+      // The upgrade applies its file, and the hook writes an entry.
+      hookWrites = true;
+      await migrate(second);
+      // The control: the hook ran, and its entry is there.
+      const adapter = await open();
+      try {
+        expect(
+          await adapter.executeQuery<{ title: string }>(
+            `SELECT ${q}title${q} AS title FROM ${q}dc_omg_a${q}`
+          )
+        ).toEqual([{ title: "made by the hook" }]);
+      } finally {
+        await adapter.disconnect();
+      }
+
+      const facts = await runFacts();
+      // No row of its own for the hook's write: no system write beside the
+      // upgrades.
+      expect(facts.map(fact => fact.run)).toEqual([
+        "database-upgrade",
+        "database-upgrade",
+      ]);
+      expect(facts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            outcome: "finished",
+            files: 1,
+            counts: { created: 1 },
+          }),
+        ])
+      );
+    });
+
+    it("records an upgrade whose plugin's onMigrate fails as failed, with nothing left to apply", async () => {
+      const first = configWith("omg_a");
+      await migrateCreate("first", first);
+      await migrate(first);
+      await recordInstalled();
+      expect(await upgrades()).toEqual([{ outcome: "finished", files: 1 }]);
+
+      // Nothing to apply, and the plugin's deploy work fails after the
+      // migration run returned: the command ends non-zero, and its row says so.
+      hookFails = true;
+      loaded.config = first;
+      tick();
+      const { context, said } = command();
+      const code = await exiting(() => runMigrate({ cwd: dir }, context));
+      expect(code, said.join("\n")).not.toBeUndefined();
+
+      const recorded = await upgrades();
+      expect(recorded).toHaveLength(2);
+      expect(recorded).toEqual(
+        expect.arrayContaining([
+          { outcome: "finished", files: 1 },
+          {
+            outcome: "failed",
+            files: 0,
+            failedReason: expect.any(String),
+          },
+        ])
+      );
     });
 
     it("runs it in no dry run, no --step run leaving files pending, and no status, check or create", async () => {

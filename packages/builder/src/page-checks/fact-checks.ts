@@ -13,9 +13,16 @@ import {
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
 
+import {
+  CONNECT_WORDS,
+  PAGE_LOADS_WORDS,
+  connectionNoLongerFits,
+  overTheLoadLimit,
+} from "../glossary/words";
 import { blockNameOf } from "../panels/layers/layers";
 import {
   pageDataCount,
+  pageDataParts,
   readBudgetStanding,
   READ_KIND_WORDS,
   unreadBlocks,
@@ -27,6 +34,28 @@ import { regionHolding } from "../shell/unread-places";
 import type { PageCheck, PageCheckResult, ResolvedPage } from "./page-checks";
 import type { UnpublishedPart } from "./page-facts";
 
+/** What to do about a field Publish would refuse, under why it would. */
+const PUBLISH_HOLD_TODO = "Fix it in Details to publish the page.";
+
+/**
+ * The page's fields its Publish would refuse now, as the editor judges them
+ * by its own publish rules: each holds publishing back, and its fix is the
+ * field, shown in Details. Nothing where the editor doesn't know them.
+ */
+export const PUBLISH_HOLDS_CHECK: PageCheck = {
+  id: "publish-holds",
+  group: "holds",
+  holdsPublishing: true,
+  run: page =>
+    (page.facts.publishHolds ?? []).map(hold => ({
+      part: hold.path,
+      field: hold.path,
+      what: hold.label,
+      why: hold.message,
+      todo: PUBLISH_HOLD_TODO,
+    })),
+};
+
 /** The page's bindings that no longer fit, as "Bindings to fix" lists them. */
 export const BINDINGS_TO_FIX_CHECK: PageCheck = {
   id: "bindings-to-fix",
@@ -35,9 +64,9 @@ export const BINDINGS_TO_FIX_CHECK: PageCheck = {
     (page.facts.bindingsToFix ?? []).map(binding => ({
       nodeId: binding.nodeId,
       part: binding.prop,
-      what: `Binding no longer fits: ${binding.where}`,
+      what: connectionNoLongerFits(binding.where),
       why: binding.change,
-      todo: "Bind it to a field again, or unbind it.",
+      todo: CONNECT_WORDS.reconnectOrDisconnect,
     })),
 };
 
@@ -45,8 +74,8 @@ export const BINDINGS_TO_FIX_CHECK: PageCheck = {
 function pageDataNote(page: ResolvedPage): string | undefined {
   const fact = page.facts.pageData;
   if (fact === undefined) return undefined;
-  if (fact.state === "counting") return "Page data: counting…";
-  if (fact.state === "failed") return "Page data: couldn’t count";
+  if (fact.state === "counting") return PAGE_LOADS_WORDS.counting;
+  if (fact.state === "failed") return PAGE_LOADS_WORDS.countFailed;
   return pageDataCount(fact.report);
 }
 
@@ -70,7 +99,7 @@ function overLimitItem(
   if (blockNameOf(page.document, row.nodeId) !== undefined) {
     return {
       nodeId: row.nodeId,
-      what: `Over the page data limit: ${missed}`,
+      what: overTheLoadLimit(missed),
       ...words,
     };
   }
@@ -78,7 +107,7 @@ function overLimitItem(
   if (held === undefined) {
     return {
       part: row.nodeId,
-      what: `Over the page data limit: ${missed}`,
+      what: overTheLoadLimit(missed),
       ...words,
     };
   }
@@ -86,7 +115,7 @@ function overLimitItem(
   const where = region.label ?? `the site ${region.area}`;
   return {
     part: row.nodeId,
-    what: `Over the page data limit in ${where}: ${name}`,
+    what: overTheLoadLimit(name, where),
     why: `${missed}. ${words.why}`,
     todo: `Show fewer entries in ${where}, or move some blocks to another page.`,
     ...(region.edit === undefined ? {} : { opens: region.edit }),
@@ -98,13 +127,13 @@ function overLimit(
   page: ResolvedPage,
   report: PageReadReport
 ): PageCheckResult[] {
-  const why = `The page reads more data than the site allows (${pageDataCount(report)}), so on the live page this block shows empty.`;
+  const why = `${PAGE_LOADS_WORDS.overLimit} (${pageDataParts(report).count}), so on the live page this block shows empty.`;
   const todo =
     "Show fewer entries in a list, or move some blocks to another page.";
   const rows = unreadBlocks(report);
   // Refused reads with no block to name: the page as a whole is over.
   if (rows.length === 0) {
-    return [{ what: "Page data over the limit", why, todo }];
+    return [{ what: PAGE_LOADS_WORDS.overLimit, why, todo }];
   }
   return rows.map(row => overLimitItem(page, row, { why, todo }));
 }

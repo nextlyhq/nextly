@@ -21,10 +21,18 @@ import {
   type NodeStyles,
 } from "@nextlyhq/blocks-engine";
 
+import { USAGE_COUNT_WORDS } from "../../glossary/words";
+import {
+  BLOCK_STYLE_WORDS,
+  ownStyleUseWords,
+} from "../../styles/block-style-actions";
 import { usableSiteClasses } from "../../styles/class-library";
 import {
   sharedStyleName,
+  sharedStyleReachSentence,
   sharedStyleRows,
+  type BlocksOnThisPage,
+  type SharedStyleReach,
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
 
@@ -36,6 +44,19 @@ import {
 export interface LookKey {
   readonly id: string;
   readonly blockType: string;
+}
+
+/**
+ * The block type a key names for a shared style, which no block type owns:
+ * opened from Design's Shared styles, it is edited as a look is.
+ *
+ * @experimental Settles with the style editors' samples.
+ */
+export const SHARED_LOOK_TYPE = "";
+
+/** Whether a look, or a key, names a shared style rather than a block style. */
+export function isSharedLook(look: Pick<LookKey, "blockType">): boolean {
+  return look.blockType === SHARED_LOOK_TYPE;
 }
 
 /** Whether a row is the look a key names. */
@@ -222,7 +243,28 @@ export function lookReachWords(
   return row.own ? `every ${blockTitle}` : `every ${blockTitle} that wears it`;
 }
 
-/** The Default chip's description: what a block's own look is to its type. */
-export function ownLookDescription(blockTitle: string): string {
-  return `Default · every ${blockTitle} starts from this look; other looks are laid on top`;
+/**
+ * What the shared styles' reach sentence says of a style nothing uses; a
+ * block style's card says it in shorter words.
+ */
+const NONE_FOUND = "Not used anywhere";
+
+/**
+ * How widely a block style is used, in one line, as its card's tooltip and
+ * the top of its ⋯ menu say it: "Used on 6 blocks on 2 pages", "Not used"
+ * or "Still checking". Read from the shared styles' reach sentence, so a
+ * card and a shared style count the same blocks. A block's own style is
+ * worn by no class, so no count holds it: it says what it reaches instead.
+ */
+export function blockStyleUseLine(
+  row: Pick<BlockLookRow, "own">,
+  blocks: BlocksOnThisPage | undefined,
+  reach: SharedStyleReach | undefined,
+  blockTitle: string
+): string {
+  if (row.own) return ownStyleUseWords(blockTitle);
+  // Before the site has answered, the sentence is empty or still counting.
+  if (reach === undefined) return USAGE_COUNT_WORDS.stillChecking;
+  const sentence = sharedStyleReachSentence(blocks, reach);
+  return sentence === NONE_FOUND ? BLOCK_STYLE_WORDS.notUsed : sentence;
 }

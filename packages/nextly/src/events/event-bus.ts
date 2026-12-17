@@ -68,6 +68,10 @@ const RESERVED_EVENT_PREFIXES = [
   // Core emits `user.created` and `user.deleted`; a plugin declaring its own
   // event under this prefix would be indistinguishable from them.
   "user.",
+  // Core emits `data.imported` once a data run ends, and plugins rebuild what
+  // they keep in hooks from it: one a plugin emitted would set every rebuild
+  // off for a run that never happened.
+  "data.",
 ];
 
 /**

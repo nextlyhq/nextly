@@ -33,7 +33,7 @@ import {
   type ContentServices,
   type MediaPickerProps,
 } from "./content-controls";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 import { createOpenPassages } from "../../canvas/open-passages";
 
@@ -419,9 +419,11 @@ describe("the rich-text control", () => {
     return { load, arrive };
   }
 
-  it("takes no typing until the editor attaches, then puts the caret in it", async () => {
+  it("is not editable until the editor attaches, then puts the caret in it", async () => {
     // Keys typed into the bare element would be replaced by the stored
-    // passage when the editor took it over, so it is not editable until then.
+    // passage when the editor took it over, so it is not editable until then:
+    // the keys typed meanwhile are kept by the field for the editor
+    // (rich-text-control.early-keys.test.tsx).
     register();
     const focus = vi.fn();
     const attach = vi.fn(() => ({

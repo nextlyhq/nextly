@@ -116,12 +116,40 @@ const SUPER_ADMIN_SCOPES = new WeakMap<AuthenticatedScope, KeyAuthority>();
 
 /**
  * What authentication said of a key's super-admin authority, for a scope made
- * from it: the key, when its id is known, and when the authority lapses, or
- * nothing where the key holds none or its bound had already passed.
+ * from it: when the authority lapses, or nothing where the key holds none or
+ * its bound had already passed. The key it is asked about is the scope's own,
+ * from {@link scopeKeyId}.
  */
 interface KeyAuthority {
-  readonly keyId?: string;
   readonly lapsesAt?: number;
+}
+
+/**
+ * The id of the key each scope was made from, for every scope authentication
+ * made from a key it named.
+ *
+ * Kept here rather than as a field of the scope, for the reason the authority
+ * above is: a scope is public and can be built by hand, and a field would be
+ * forged as easily as written. A scope built by hand, a narrowed copy and a
+ * spread copy are each a different object, so none of them names a key.
+ */
+const SCOPE_KEY_IDS = new WeakMap<AuthenticatedScope, string>();
+
+/**
+ * @experimental The id of the API key `scope` was made from by
+ * authentication, or `undefined` for a scope core did not make from a key:
+ * one built by hand, narrowed or copied.
+ *
+ * Read where a call names a key beside a key scope (a Direct API AI run's
+ * `apiKeyId`), so the key asked about again during the call is the key the
+ * scope came from. Comparing the grants alone cannot tell two keys of one
+ * person with one role apart, and the key named would then outlive the
+ * revocation of the key that was authenticated.
+ */
+export function scopeKeyId(
+  scope: AuthenticatedScope | undefined
+): string | undefined {
+  return scope === undefined ? undefined : SCOPE_KEY_IDS.get(scope);
 }
 
 const SUPER_ADMIN_SCOPE_LIFETIME_MS =
@@ -138,7 +166,8 @@ export function scopeHoldsSuperAdmin(
   if (scope === undefined) return false;
   const authority = SUPER_ADMIN_SCOPES.get(scope);
   if (authority === undefined) return false;
-  const { keyId, lapsesAt } = authority;
+  const { lapsesAt } = authority;
+  const keyId = scopeKeyId(scope);
   const ask = () => lapsesAt !== undefined && performance.now() < lapsesAt;
   // Asked once per request, so every door one operation passes gives the
   // same answer, even one asked after the bound passed mid-operation. Asked
@@ -219,7 +248,8 @@ export function apiKeyScopeFrom(caller: {
   keyStandingAskedAt?: number;
   /**
    * The key's id, so every scope one request builds for the key gives the
-   * request's first answer about its authority.
+   * request's first answer about its authority, and {@link scopeKeyId} names
+   * the key the scope was made from.
    */
   apiKeyId?: string;
 }): AuthenticatedScope {
@@ -234,19 +264,21 @@ export function apiKeyScopeFrom(caller: {
         permissions: [...(caller.permissions ?? [])],
         ...(caller.roles ? { roles: [...caller.roles] } : {}),
       });
+  // Recorded for every caller that names its key, whatever its authority:
+  // authentication names the key on every caller it makes from one, so each
+  // scope it makes can be held to that key.
+  if (typeof caller.apiKeyId === "string" && caller.apiKeyId !== "") {
+    SCOPE_KEY_IDS.set(scope, caller.apiKeyId);
+  }
   // Only a caller authentication answered about super-admin authority, yes
   // or no, is judged on it; any other shape carries none.
   if (typeof caller.keyHoldsSuperAdmin !== "boolean") return scope;
-  const keyId = caller.apiKeyId;
   const lapsesAt =
     caller.keyHoldsSuperAdmin === true ? superAdminLapsesAt(caller) : undefined;
   // Recorded even where the key holds none or its bound has already passed,
   // so a scope built late in a request still answers as the request's first
   // ask about the key did.
-  SUPER_ADMIN_SCOPES.set(scope, {
-    ...(keyId === undefined ? {} : { keyId }),
-    ...(lapsesAt === undefined ? {} : { lapsesAt }),
-  });
+  SUPER_ADMIN_SCOPES.set(scope, lapsesAt === undefined ? {} : { lapsesAt });
   return scope;
 }
 
@@ -274,6 +306,35 @@ function superAdminLapsesAt(caller: {
         );
   // A bound already passed leaves nothing to carry.
   return lapsesAt > now ? lapsesAt : undefined;
+}
+
+/**
+ * When a key caller's super-admin authority lapses, as a wall-clock time
+ * (epoch ms): the bound a scope made from it now would hold the authority
+ * to, counted by {@link superAdminLapsesAt}, for a caller kept past this
+ * process. A standing's stamp is this process's monotonic clock, which means
+ * nothing in another, so a caller kept for later carries this instead: a
+ * scope made from a caller whose `keyHoldsSuperAdminUntil` is this time can
+ * never hold the authority past it.
+ *
+ * `undefined` where the caller holds none, where its bound has passed, where
+ * it carries no stamp of when its standing was asked (a role expiry alone
+ * would give a fresh lifetime at every ask: no stamp is no authority), and
+ * where that stamp is later than this process's clock reads, as one taken by
+ * another process may be.
+ */
+export function keyAuthorityLapsesAtWallClock(
+  caller: Parameters<typeof superAdminLapsesAt>[0] & {
+    keyHoldsSuperAdmin?: boolean;
+  }
+): number | undefined {
+  if (caller.keyHoldsSuperAdmin !== true) return undefined;
+  const asked = caller.keyStandingAskedAt;
+  if (asked === undefined) return undefined;
+  const now = performance.now();
+  if (asked > now) return undefined;
+  const lapsesAt = superAdminLapsesAt(caller);
+  return lapsesAt === undefined ? undefined : Date.now() + (lapsesAt - now);
 }
 
 /**

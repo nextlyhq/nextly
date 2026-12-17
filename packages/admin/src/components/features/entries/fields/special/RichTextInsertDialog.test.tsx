@@ -202,7 +202,7 @@ describe("InsertDialogFooter", () => {
         error="Invalid URL"
         onCancel={vi.fn()}
         onConfirm={vi.fn()}
-        confirmLabel="Insert Table"
+        confirmLabel="Add table"
         confirmDisabled={true}
         cancelLabel="Dismiss"
       />
@@ -210,7 +210,7 @@ describe("InsertDialogFooter", () => {
 
     expect(screen.getByText("Invalid URL")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Insert Table" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add table" })).toBeDisabled();
   });
 });
 

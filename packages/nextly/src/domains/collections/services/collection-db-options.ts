@@ -62,7 +62,37 @@ export interface CollectionDbOptions {
    * @experimental Settles with multi-segment page addresses.
    */
   slugPaths?: boolean;
+  /**
+   * Which letters a new address keeps. Defaults to `"any"`: the letters,
+   * numbers and marks of every script, lowercased where the script has case,
+   * so `ہمارے بارے میں` is `ہمارے-بارے-میں` and `Café` is `café`.
+   *
+   * `"latin"` keeps the rule addresses had before: `a` to `z` and `0` to `9`
+   * from a title, accents dropped (`Café` is `cafe`), and a typed address
+   * keeping `a` to `z`, `0` to `9`, `_` and `-`. Either way only NEW
+   * addresses follow it: a saved address is never made again because the
+   * rule changed, so switching it rewrites nothing.
+   */
+  slugLetters?: CollectionSlugLetters;
+  /**
+   * The address a new entry is given where its title leaves nothing to make
+   * one from (a title of emoji or symbols, or none), numbered when taken:
+   * `page`, `page-2`, … Itself an address by the collection's rule, such as
+   * `"page"` or `"post"`. Without it such an entry gets a unique
+   * `entry-<time>-<random>` address, as before.
+   */
+  slugFallback?: string;
 }
+
+/**
+ * The letters a collection's new addresses keep (`slugLetters`): one list,
+ * which the type below and the config check both read. Spelled here rather
+ * than imported from the slug rule, since this module imports nothing.
+ */
+export const COLLECTION_SLUG_LETTERS = ["any", "latin"] as const;
+
+/** One of {@link COLLECTION_SLUG_LETTERS}. */
+export type CollectionSlugLetters = (typeof COLLECTION_SLUG_LETTERS)[number];
 
 // Keyed by every option and nothing else, so adding an option to the
 // interface without naming it here fails to compile, and the list of names
@@ -71,6 +101,8 @@ const OPTION_NAMES: Record<keyof CollectionDbOptions, true> = {
   idType: true,
   allowIdOnCreate: true,
   slugPaths: true,
+  slugLetters: true,
+  slugFallback: true,
 };
 
 /**

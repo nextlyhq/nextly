@@ -9,8 +9,10 @@ import {
   createBlockRegistry,
   type BindingFieldShape,
 } from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { describe, expect, it } from "vitest";
 
+import { articleStartOf } from "../templates/article-start";
 import { documentKeyOf, type HostAddress } from "../host-rewrite/contract";
 import type { HostDocument } from "../host-rewrite/rewrite";
 
@@ -668,5 +670,176 @@ describe("the check of every document", () => {
       "en",
       "fr",
     ]);
+  });
+});
+
+describe("a collection template's bindings", () => {
+  // The core blocks, as the plugin registers them, so a prop's fit is
+  // judged as a save judges it.
+  const blocks = createBlockRegistry();
+  blocks.register([...coreBlocks], { source: "bindings-report-templates" });
+
+  /** The playground's Posts, as its registry record declares it. */
+  const POSTS_RECORD = {
+    slug: "posts",
+    labels: { singular: "Post", plural: "Posts" },
+    admin: { useAsTitle: "title" },
+    fields: [
+      { name: "title", type: "text" },
+      { name: "content", type: "richText" },
+      { name: "featuredImage", type: "upload", relationTo: "media" },
+      { name: "publishedAt", type: "date" },
+    ],
+  };
+  /** Posts' fields as a binding reads them, and the templates' own. */
+  const SHAPES: Readonly<Record<string, readonly BindingFieldShape[]>> = {
+    posts: [
+      { name: "title", type: "text" },
+      { name: "content", type: "richText" },
+      { name: "featuredImage", type: "upload", relationTo: "media" },
+      { name: "publishedAt", type: "date", dateOnly: true },
+    ],
+    templates: [
+      { name: "title", type: "text" },
+      { name: "content", type: "blocks" },
+    ],
+  };
+  const templateKey = (id: string): string =>
+    documentKeyOf({ kind: "collection", slug: "templates", id });
+
+  /** A site of templates, each drawing `posts`, stored as `contents`. */
+  function templatesSite(
+    contents: Record<string, unknown>,
+    draws: Readonly<Record<string, string>> = {}
+  ) {
+    const host = (id: string): HostAddress => ({
+      kind: "collection",
+      slug: "templates",
+      id,
+      path: ["content"],
+    });
+    const documents = Object.keys(contents).map(
+      (id): HostDocument => ({
+        key: templateKey(id),
+        hosts: [{ host: host(id), access: "write" }],
+      })
+    );
+    const memory = memoryStore();
+    const using: BindingReportDeps = {
+      store: () => memory.store,
+      reading: () => ({
+        hostsOf: async (at: { id?: string }) => [
+          { host: host(at.id ?? ""), access: "write" as const },
+        ],
+        read: async (address: HostAddress) => ({
+          published: {
+            kind: "value" as const,
+            value: contents[address.id ?? ""],
+          },
+          draft: null,
+          liveState: null,
+        }),
+      }),
+      shapesOf: async ref =>
+        "collection" in ref ? SHAPES[ref.collection] : undefined,
+      limits: () => ({ maxNodes: 2000 }) as never,
+      placeOf: () => "entries",
+      blocks,
+      templates: () => ({
+        collection: "templates",
+        fields: ["collection", "entryCollection"],
+        storedTargetsOf: async ids =>
+          new Map(
+            ids.flatMap(id =>
+              draws[id] === undefined ? [] : [[id, draws[id]] as const]
+            )
+          ),
+      }),
+    };
+    const walk = {
+      documents: async function* () {
+        for (const document of documents) yield document;
+      },
+      cursorOf: (document: HostDocument) => document.key,
+      fingerprint: async () => "v1",
+    };
+    return { memory, using, walk };
+  }
+
+  /** Each reported document's rows, by the fields they bind. */
+  const reportedBindings = async (store: BindingReportStore) =>
+    (await store.list()).map(row => ({
+      document: row.documentKey,
+      bound: row.rows.map(found => found.binding.path),
+    }));
+
+  it("reports nothing for a fresh Article template of Posts", async () => {
+    const { document } = articleStartOf(POSTS_RECORD);
+    const { memory, using, walk } = templatesSite(
+      { t1: document },
+      { t1: "posts" }
+    );
+    expect(await runFullCheck(walk, using, LATER())).toBe("complete");
+    expect(await memory.store.list()).toEqual([]);
+  });
+
+  it("still reports a template's binding to a field its collection lacks", async () => {
+    const broken = {
+      formatVersion: 1,
+      kind: "template",
+      nodes: [
+        {
+          id: "h",
+          type: "core/heading",
+          version: 1,
+          props: { text: "", level: "h1" },
+          bindings: { text: { $bind: "headline" } },
+        },
+      ],
+    };
+    const { memory, using, walk } = templatesSite(
+      { t1: broken },
+      { t1: "posts" }
+    );
+    expect(await runFullCheck(walk, using, LATER())).toBe("complete");
+    expect(await reportedBindings(memory.store)).toEqual([
+      { document: templateKey("t1"), bound: ["headline"] },
+    ]);
+  });
+
+  it("leaves a template whose collection can't be read marked, and judges it against that collection once it can", async () => {
+    const { document } = articleStartOf(POSTS_RECORD);
+    // The heading bound to a field Posts lacks, so the later judgement
+    // against Posts has one row to show.
+    const withBroken = {
+      ...document,
+      nodes: [
+        ...document.nodes,
+        {
+          id: "h",
+          type: "core/heading",
+          version: 1,
+          props: { text: "", level: "h2" },
+          bindings: { text: { $bind: "headline" } },
+        },
+      ],
+    };
+    const draws: Record<string, string> = {};
+    const { memory, using, walk } = templatesSite({ t1: withBroken }, draws);
+    await runFullCheck(walk, using, LATER());
+    // Not judged against the templates collection, whose rows would list
+    // every connection to a post field.
+    expect(await memory.store.list()).toEqual([]);
+    // Marked with a token, so a later pass judges it.
+    expect(typeof memory.rows.get(templateKey("t1"))?.dirty).toBe("string");
+
+    // Once its collection can be read, the next pass judges it against
+    // Posts: only the binding Posts can't fill is listed.
+    draws.t1 = "posts";
+    await runFullCheck(walk, using, LATER());
+    expect(await reportedBindings(memory.store)).toEqual([
+      { document: templateKey("t1"), bound: ["headline"] },
+    ]);
+    expect(memory.rows.get(templateKey("t1"))?.dirty).toBeNull();
   });
 });

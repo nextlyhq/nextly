@@ -51,7 +51,12 @@ function changeFor(
   at: Date
 ): QueuedEmailChange | undefined {
   const base = { queuedId: email.id, attempt, at };
-  if (email.state === "waiting" || email.state === "failed") {
+  // A held email ends cancelled as a waiting one does: it was never sent.
+  if (
+    email.state === "waiting" ||
+    email.state === "held" ||
+    email.state === "failed"
+  ) {
     return { ...base, state: "cancelled", cancel: cause };
   }
   if (email.state === "sending") {

@@ -16,7 +16,7 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { isElement } from "../canvas/dom-kind";
-import { ChromeTooltip } from "../chrome-tooltip";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
 
 import { useCssNames } from "./css-names-context";
 
@@ -28,19 +28,33 @@ export const OptionWrites: React.Context<
   ((option: string) => string) | undefined
 > = React.createContext<((option: string) => string) | undefined>(undefined);
 
-/** A control's tooltip: what it does in words, then what it writes. */
+/** What a control's tooltip says: what it does in words, and what it writes. */
+interface HintWords {
+  readonly summary: string | undefined;
+  readonly writes: string | undefined;
+}
+
+/**
+ * A control's tooltip: what it does in words, then what it holds and where
+ * that comes from (`details`, for a part that says it), then what it writes.
+ */
 function HintContent({
   summary,
+  details = [],
   writes,
-}: {
-  summary: string | undefined;
-  writes: string | undefined;
+}: HintWords & {
+  readonly details?: readonly string[];
 }): React.JSX.Element {
   return (
     <span className="nx-css-hint">
       {summary === undefined ? null : (
         <span className="nx-css-hint__summary">{summary}</span>
       )}
+      {details.map(detail => (
+        <span key={detail} className="nx-css-hint__summary">
+          {detail}
+        </span>
+      ))}
       {writes === undefined ? null : (
         <code className="nx-css-hint__code">{writes}</code>
       )}
@@ -55,11 +69,17 @@ function HintContent({
 export function CssHint({
   writes,
   summary,
+  details,
+  opensOnTap,
   children,
 }: {
   writes: string | undefined;
   /** What the control does, in words, said above the code. */
   summary?: string | undefined;
+  /** What it holds and where that comes from, between the two. */
+  details?: readonly string[] | undefined;
+  /** A tap opens it too: for help that lives only in this tooltip. */
+  opensOnTap?: boolean;
   /** The control: one element, which becomes the tooltip's trigger. */
   children: React.ReactElement<TriggerHandlers>;
 }): React.JSX.Element {
@@ -69,9 +89,12 @@ export function CssHint({
     // provider above keeps the shell's shared delay.
     <TooltipProvider delayDuration={300}>
       <ChromeTooltip
-        content={<HintContent summary={summary} writes={writes} />}
+        content={
+          <HintContent summary={summary} details={details} writes={writes} />
+        }
         side="left"
         align="start"
+        {...(opensOnTap === undefined ? {} : { opensOnTap })}
       >
         {React.cloneElement(children, {
           ...ownElementsOnly(children.props),
@@ -83,6 +106,12 @@ export function CssHint({
     </TooltipProvider>
   );
 }
+
+/**
+ * Marks a part of a control that shows a tooltip of its own (a spacing
+ * row's Reset), so the control's does not open too: one tooltip at a time.
+ */
+export const OWN_TOOLTIP = "data-own-tooltip";
 
 /** The handlers the trigger's own element passes on, composed below. */
 interface TriggerHandlers {
@@ -162,8 +191,12 @@ export function keyboardFocus(target: EventTarget): boolean {
  * Escape that should close it. Marked handled, the tooltip leaves them.
  */
 function ownElementsOnly(props: TriggerHandlers): TriggerHandlers {
+  // Outside the control (a portal's, such as a list it opened), or on a
+  // part of it that says its own tooltip.
   const outside = (event: React.SyntheticEvent<HTMLElement>) =>
-    !isElement(event.target) || !event.currentTarget.contains(event.target);
+    !isElement(event.target) ||
+    !event.currentTarget.contains(event.target) ||
+    event.target.closest(`[${OWN_TOOLTIP}]`) !== null;
   return {
     onFocus: event => {
       props.onFocus?.(event);

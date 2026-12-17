@@ -8,13 +8,14 @@
  * guard, a keyboard-only round, and the published page unchanged by an
  * unpublished edit.
  *
- * Seeded through the admin API: a header and a footer component, a published
- * set made the site's default, and a page of its own per test, so no test's
- * open editor holds another's lock. The site's previous default is put back
- * afterwards.
+ * Seeded through the admin API: a header and a footer component, made the
+ * site's default header and footer, and a page of its own per test, so no
+ * test's open editor holds another's lock. The site's previous default header
+ * and footer are put back afterwards.
  *
  * @module tests/builder-edit-header-in-place.spec
  */
+import AxeBuilder from "@axe-core/playwright";
 import {
   expect,
   type APIRequestContext,
@@ -28,9 +29,21 @@ import {
   clickBlock,
   openLayers,
 } from "./canvas/editor-driver";
-import { gotoAdmin } from "./support/admin";
-import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
+import { gotoAdmin, type Theme } from "./support/admin";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+  type LimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
+import { replaceWords } from "./support/rich-field";
+import {
+  component as sitePart,
+  partComponent,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "./support/site-parts";
 import { fileAccount, test } from "./support/test";
 
 test.describe.configure({
@@ -40,9 +53,7 @@ test.describe.configure({
 });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
-const SET = `In place ${STAMP}`;
 const HEADER_TEXT = `Harbour ${STAMP}`;
 const FOOTER_TEXT = `Quay Ltd ${STAMP}`;
 const BAR = /^Editing the site header · changes show on (at least )?\d+ pages?/;
@@ -50,7 +61,7 @@ const BAR = /^Editing the site header · changes show on (at least )?\d+ pages?/
 interface Seeded {
   header: string;
   footer: string;
-  previousDefault: string | null;
+  previousDefault: SiteParts;
 }
 
 let seeded: Seeded | undefined;
@@ -78,46 +89,25 @@ const heading = (id: string, text: string) => ({
   props: { text, level: "h2" },
 });
 
-async function component(
+function component(
   api: APIRequestContext,
   slug: string,
   area: "header" | "footer",
   nodes: readonly object[]
 ): Promise<string> {
-  return idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: slug,
-        slug: `${slug}-${STAMP}`,
-        area,
-        content: { formatVersion: 1, kind: "component", nodes },
-        status: "published",
-      },
-    }),
-    `creating ${slug}`
-  );
-}
-
-async function makeDefault(page: Page, id: string): Promise<void> {
-  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
-    token: string;
-  };
-  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
-    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data: {},
+  return partComponent(api, {
+    title: slug,
+    slug: `${slug}-${STAMP}`,
+    area,
+    nodes,
   });
-  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
-    true
-  );
 }
 
 async function seed(page: Page): Promise<Seeded> {
   if (seeded !== undefined) return seeded;
   await gotoAdmin(page, "/");
   const api = page.request;
-  const choices = (await (
-    await api.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as { meta: { defaultLayout: string | null } };
+  const previousDefault = await readSiteParts(api);
   const header = await component(api, "in-place-header", "header", [
     heading("brand", HEADER_TEXT),
     {
@@ -130,22 +120,11 @@ async function seed(page: Page): Promise<Seeded> {
   const footer = await component(api, "in-place-footer", "footer", [
     heading("legal", FOOTER_TEXT),
   ]);
-  const set = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: SET,
-        slug: `in-place-${STAMP}`,
-        areas: [
-          { area: "header", component: header },
-          { area: "footer", component: footer },
-        ],
-        status: "published",
-      },
-    }),
-    "creating the set"
-  );
-  await makeDefault(page, set);
-  seeded = { header, footer, previousDefault: choices.meta.defaultLayout };
+  await setSiteParts(page, {
+    header: sitePart(header),
+    footer: sitePart(footer),
+  });
+  seeded = { header, footer, previousDefault };
   return seeded;
 }
 
@@ -170,18 +149,26 @@ async function pageFor(page: Page, slug: string): Promise<string> {
 }
 
 test.afterAll(async ({ browser }) => {
-  if (seeded?.previousDefault == null) return;
+  if (seeded === undefined) return;
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    await makeDefault(page, seeded.previousDefault);
+    await setSiteParts(page, seeded.previousDefault);
   } finally {
     await page.close();
   }
 });
 
-async function openBuilder(page: Page, id: string): Promise<void> {
-  await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+async function openBuilder(
+  page: Page,
+  id: string,
+  theme: Theme = "light"
+): Promise<void> {
+  await gotoAdmin(
+    page,
+    `/collections/pages/${id}/builder?field=content`,
+    theme
+  );
   await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
     timeout: 30_000,
   });
@@ -227,7 +214,7 @@ async function renameBrand(page: Page, to: string): Promise<void> {
   const text = page.getByRole("complementary").getByRole("textbox", {
     name: "Text",
   });
-  await text.fill(to);
+  await replaceWords(text, to);
   await text.press("Tab");
   await expect(await block(page, "brand")).toContainText(to);
 }
@@ -330,12 +317,15 @@ test("publishes the header from the top bar, and the page's own change stays uns
   const text = page.getByRole("complementary").getByRole("textbox", {
     name: "Text",
   });
-  await text.fill("Welcome, sailors");
+  await replaceWords(text, "Welcome, sailors");
   await text.press("Tab");
 
   await editFromCard(page);
-  await expect(page.getByRole("button", { name: "Save header" })).toBeVisible();
+  // Nothing in the header unsaved yet: its Save reads a quiet ✓ Saved, and
+  // reads "Save header" once the header is edited.
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
   await renameBrand(page, `Harbour now ${STAMP}`);
+  await expect(page.getByRole("button", { name: "Save header" })).toBeVisible();
   await page.getByRole("button", { name: "Publish header" }).click();
   const ask = page.getByRole("alertdialog", {
     name: /^Publish the header to (at least )?\d+ pages?\?$/,
@@ -365,7 +355,7 @@ test("undo inside the header steps through its edits only, and after Done never 
   const text = page.getByRole("complementary").getByRole("textbox", {
     name: "Text",
   });
-  await text.fill("Page edit");
+  await replaceWords(text, "Page edit");
   await text.press("Tab");
 
   await editFromCard(page);
@@ -389,7 +379,7 @@ test("undo inside the header steps through its edits only, and after Done never 
   await expect(await block(page, "intro")).toContainText("Welcome aboard");
 });
 
-test("Done asks about unsaved changes: Keep editing stays, Save as draft leaves a draft not live", async ({
+test("Done asks about unsaved changes: its close button keeps editing, Save draft leaves a draft not live", async ({
   page,
 }) => {
   await openBuilder(page, await pageFor(page, "done"));
@@ -400,17 +390,21 @@ test("Done asks about unsaved changes: Keep editing stays, Save as draft leaves 
   const ask = page.getByRole("alertdialog", {
     name: "Publish your header changes?",
   });
-  await expect(ask.getByRole("button")).toHaveText([
-    "Keep editing",
+  // The main answer last, "Discard" quiet; keeping on editing is the
+  // dialog's close button.
+  await expect(ask.locator("button[data-answer]")).toHaveText([
     "Discard",
-    "Save as draft",
+    "Save draft",
     /^Publish to (at least )?\d+ pages?$/,
   ]);
+  await expect(ask.locator('button[data-answer="main"]')).toHaveText(
+    /^Publish to /
+  );
   await ask.getByRole("button", { name: "Keep editing" }).click();
   await expect(bar(page)).toContainText(BAR);
 
   await done(page).click();
-  await ask.getByRole("button", { name: "Save as draft" }).click();
+  await ask.getByRole("button", { name: "Save draft" }).click();
   await expect(bar(page)).toHaveCount(0);
   // The published header is drawn again, and the card says a draft waits.
   await expect(await region(page, "header")).not.toContainText(
@@ -433,6 +427,206 @@ test("Done asks about unsaved changes: Keep editing stays, Save as draft leaves 
   // Discard throws the header's changes away and leaves.
   await renameBrand(page, "Thrown away");
   await done(page).click();
+  await ask.getByRole("button", { name: "Discard" }).click();
+  await expect(bar(page)).toHaveCount(0);
+});
+
+/**
+ * Tokens resolved where the editor defines them, as the browser's own rgb()
+ * strings: a probe inside the editor's token scope takes each as its text
+ * colour. Read there, not inside the canvas frame, so a token the frame was
+ * never handed can't resolve to the same fallback as the ring it judges.
+ */
+async function editorColours(
+  page: Page,
+  tokens: readonly string[]
+): Promise<string[]> {
+  return page
+    .locator(".nx-builder-tokens")
+    .first()
+    .evaluate((scope, names) => {
+      return names.map(name => {
+        const probe = document.createElement("span");
+        probe.style.color = `var(${name})`;
+        scope.appendChild(probe);
+        const colour = getComputedStyle(probe).color;
+        probe.remove();
+        return colour;
+      });
+    }, tokens);
+}
+
+/** The box shadow a ring is drawn with: an element's, or its `::after`'s. */
+async function ringShadow(
+  ring: Locator,
+  pseudo: "::after" | null
+): Promise<string> {
+  return ring.evaluate((element, after) => {
+    const view = element.ownerDocument.defaultView ?? window;
+    return view.getComputedStyle(element, after).boxShadow;
+  }, pseudo);
+}
+
+test("the header's outline is the component purple while selected, amber while edited, and purple again after Done", async ({
+  page,
+}) => {
+  await openBuilder(page, await pageFor(page, "outline"));
+  // The page's ground is light here, so the edited ring takes the amber made
+  // for a light ground.
+  const [purple, blue, amber] = await editorColours(page, [
+    "--nx-builder-component-on-light",
+    "--nx-builder-select-on-light",
+    "--nx-builder-warning-on-light",
+  ]);
+  expect(new Set([purple, blue, amber]).size).toBe(3);
+
+  const header = await region(page, "header");
+  await header.click();
+  await expect(header).toHaveAttribute("data-selected", /.*/);
+  expect(await ringShadow(header, "::after")).toContain(purple);
+
+  await card(page, "Site header")
+    .getByRole("button", { name: "Edit header" })
+    .click();
+  const ring = page.locator(
+    '.nx-region-scrim__ring[data-nx-region-ring="header"]'
+  );
+  await expect(ring).toBeVisible();
+  expect(await ringShadow(ring, null)).toContain(amber);
+
+  await done(page).click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(ring).toHaveCount(0);
+  await header.click();
+  await expect(header).toHaveAttribute("data-selected", /.*/);
+  expect(await ringShadow(header, "::after")).toContain(purple);
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`the bar's words and Done read at AA on the amber, ${theme}`, async ({
+    page,
+  }) => {
+    await openBuilder(page, await pageFor(page, `contrast-${theme}`), theme);
+    await editFromCard(page);
+    await expect(bar(page)).toBeVisible();
+    // The amber pair is mixed from the admin's warning, so its contrast is
+    // only known as the browser computes it: axe's colour-contrast rule over
+    // the bar alone, its words and Done.
+    const results = await new AxeBuilder({ page })
+      .include(".nx-region-bar")
+      .withRules(["color-contrast"])
+      .analyze();
+    expect(results.violations).toEqual([]);
+    // A rule that measured nothing reports no violations too: it has to
+    // have passed on the bar's own text.
+    const measured = results.passes.find(rule => rule.id === "color-contrast");
+    expect(measured?.nodes.length ?? 0).toBeGreaterThan(0);
+  });
+}
+
+/** An `rgb()` / `rgba()` string's channels, as the browser writes them. */
+function channelsOf(colour: string): [number, number, number] {
+  const parts = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(colour);
+  if (parts === null) throw new Error(`not an rgb colour: ${colour}`);
+  return [Number(parts[1]), Number(parts[2]), Number(parts[3])];
+}
+
+/** WCAG 2.2 contrast between two `rgb()` strings. */
+function contrastOf(a: string, b: string): number {
+  const luminance = (colour: string): number => {
+    const [r, g, bl] = channelsOf(colour).map(value => {
+      const unit = value / 255;
+      return unit <= 0.04045 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+    }) as [number, number, number];
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [
+    number,
+    number,
+  ];
+  return (light + 0.05) / (dark + 0.05);
+}
+
+test("the edited header's ring holds 3:1 over a light header with the admin in dark", async ({
+  page,
+}) => {
+  await openBuilder(page, await pageFor(page, "ring-dark-admin"), "dark");
+  const [onLight, adminWarning] = await editorColours(page, [
+    "--nx-builder-warning-on-light",
+    "--nx-builder-warning",
+  ]);
+  // The case at stake: the dark admin's own warning differs from the amber
+  // a light header needs.
+  expect(onLight).not.toBe(adminWarning);
+
+  await editFromCard(page);
+  const ring = page.locator(
+    '.nx-region-scrim__ring[data-nx-region-ring="header"]'
+  );
+  await expect(ring).toBeVisible();
+  await expect(ring).toHaveAttribute("data-nx-page-scheme", "light");
+  expect(await ringShadow(ring, null)).toContain(onLight);
+
+  // Against what is painted under the header: the first opaque ground from
+  // the region outwards, or the page's white canvas where nothing paints.
+  const ground = await (
+    await region(page, "header")
+  ).evaluate(element => {
+    for (let at: Element | null = element; at !== null; at = at.parentElement) {
+      const colour = getComputedStyle(at).backgroundColor;
+      if (!/rgba\(.*,\s*0\)$/.test(colour) && colour !== "transparent") {
+        return colour;
+      }
+    }
+    return "rgb(255, 255, 255)";
+  });
+  expect(contrastOf(onLight, ground)).toBeGreaterThanOrEqual(3);
+});
+
+test("Done's answers stay inside its dialog at 1280 px, the narrowest the editor is drawn at", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openBuilder(page, await pageFor(page, "fit"));
+  await editFromCard(page);
+  await renameBrand(page, `Fit brand ${STAMP}`);
+  await done(page).click();
+  const ask = page.getByRole("alertdialog", {
+    name: "Publish your header changes?",
+  });
+  await expect(ask).toBeVisible();
+
+  /** Every button's box against the dialog's, at the width shown. */
+  const inside = async (): Promise<string[]> => {
+    const dialog = await ask.boundingBox();
+    expect(dialog).not.toBeNull();
+    const outside: string[] = [];
+    for (const button of await ask.getByRole("button").all()) {
+      const box = await button.boundingBox();
+      const name =
+        (await button.getAttribute("aria-label")) ??
+        (await button.textContent()) ??
+        "";
+      if (
+        box === null ||
+        dialog === null ||
+        box.x < dialog.x - 0.5 ||
+        box.y < dialog.y - 0.5 ||
+        box.x + box.width > dialog.x + dialog.width + 0.5 ||
+        box.y + box.height > dialog.y + dialog.height + 0.5
+      ) {
+        outside.push(name);
+      }
+    }
+    return outside;
+  };
+  await expect(ask.getByRole("button")).toHaveCount(4);
+  expect(await inside()).toEqual([]);
+
+  // 1280 px is the narrowest the editor is drawn at: below it the editor
+  // gives way to its "needs more width" notice, so no narrower Done dialog
+  // can be shown. The dialog's footer still stacks its answers below `sm`,
+  // which only a narrower host than the editor would reach.
   await ask.getByRole("button", { name: "Discard" }).click();
   await expect(bar(page)).toHaveCount(0);
 });
@@ -544,6 +738,7 @@ test.describe("with a second session or fewer rights", () => {
     author = await signInAsLimitedUser(browser, admin, baseURL, [
       "read-pages",
       "update-pages",
+      ...PAGE_EDITOR_PERMISSIONS,
       "read-components",
       "update-components",
       "read-layouts",
@@ -593,11 +788,13 @@ test.describe("with a second session or fewer rights", () => {
     const ask = authorPage.getByRole("alertdialog", {
       name: "Publish your header changes?",
     });
-    await expect(ask.getByRole("button")).toHaveText([
-      "Keep editing",
+    await expect(ask.locator("button[data-answer]")).toHaveText([
       "Discard",
-      "Save as draft",
+      "Save draft",
     ]);
+    await expect(ask.locator('button[data-answer="main"]')).toHaveText(
+      "Save draft"
+    );
     await ask.getByRole("button", { name: "Discard" }).click();
     await authorPage.close();
   });

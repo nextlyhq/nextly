@@ -15,7 +15,10 @@
 
 import { readableTitleText } from "nextly/config";
 
-import { entryTitleValue } from "@admin/components/features/entries/entry-title";
+import {
+  entryTitleValue,
+  UNTITLED,
+} from "@admin/components/features/entries/entry-title";
 import { useCollection } from "@admin/hooks/queries/useCollections";
 import { useEntry } from "@admin/hooks/queries/useEntry";
 import { useSingleSchema } from "@admin/hooks/queries/useSingles";
@@ -45,6 +48,18 @@ export type TitleScope =
 const readableText = readableTitleText;
 
 /**
+ * The document's name, and whether it is final. `title` always says
+ * something: the fallback stands in while the reads are out. `known` says
+ * whether it will still change, so a surface where a changing name would
+ * move what stands after it (the comparison's trail) can wait for it, while
+ * one that moves nothing (the tab's title) shows the stand-in at once.
+ */
+export interface VersionDocumentTitle {
+  title: string;
+  known: boolean;
+}
+
+/**
  * Both queries are asked unconditionally and gated by `enabled`, because a hook
  * cannot be called on one branch and skipped on the other. The disabled one
  * fetches nothing.
@@ -52,7 +67,7 @@ const readableText = readableTitleText;
 export function useVersionDocumentTitle(
   scope: TitleScope,
   locale?: string
-): string | undefined {
+): VersionDocumentTitle {
   const isCollection = scope.kind === "collection";
 
   const collection = useCollection(isCollection ? scope.slug : undefined);
@@ -76,7 +91,10 @@ export function useVersionDocumentTitle(
   if (!isCollection) {
     // A Single's label is its name, and the slug is what a reader sees in the
     // URL when it has none.
-    return readableText(single.data?.label) ?? scope.slug;
+    return {
+      title: readableText(single.data?.label) ?? scope.slug,
+      known: single.data !== undefined || single.isError === true,
+    };
   }
 
   // What an entry is called is one question with one answer, shared with the
@@ -87,9 +105,20 @@ export function useVersionDocumentTitle(
     collection.data?.admin?.useAsTitle
   );
 
-  // The id is the fallback rather than the slug alone: a slug names the
-  // collection, and every entry in it would then share one title. It is also
-  // what the URL already shows, so a reader can at least match the two while
-  // the entry loads or when its title field is empty.
-  return fromField ?? `${scope.slug} · ${scope.entryId}`;
+  // A loaded entry with no title is "Untitled", as its editor calls it. Until
+  // it loads, or where its read failed, the id stands in rather than the slug
+  // alone: a slug names the collection, and every entry in it would then share
+  // one title. It is also what the URL already shows.
+  return {
+    title:
+      fromField ??
+      (entry.data !== undefined && entry.data !== null
+        ? UNTITLED
+        : `${scope.slug} · ${scope.entryId}`),
+    // The title field is named by the collection and filled by the entry, so
+    // the name is final only once both reads have answered, or failed.
+    known:
+      (collection.data !== undefined || collection.isError === true) &&
+      (entry.data !== undefined || entry.isError === true),
+  };
 }

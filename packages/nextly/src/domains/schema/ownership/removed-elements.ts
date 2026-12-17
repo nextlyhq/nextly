@@ -50,6 +50,7 @@ import {
   readIndexNames,
   readReferencingKeys,
   readReferencingTables,
+  type ReferencingKey,
 } from "../pipeline/live-table-facts";
 import {
   fieldsStoredOnRow,
@@ -142,9 +143,18 @@ export async function liveKeysInto(
   table: string
 ): Promise<KeyInto[]> {
   // A table that is not there has no key pointing at it.
-  if ((await liveNamesOf(db, dialect, table)).length === 0) return [];
+  const live = await liveNamesOf(db, dialect, table);
+  if (live.length === 0) return [];
   if (dialect !== "sqlite") {
-    return (await readReferencingKeys(db, dialect, { table })).map(key => ({
+    // Read by the table's stored name, as the database spells it: the change's own spelling where
+    // the database has it exactly, else each spelling it has, so no key is missed for a name the
+    // change wrote in other letter case.
+    const spellings = live.includes(table) ? [table] : live;
+    const keys: ReferencingKey[] = [];
+    for (const name of spellings) {
+      keys.push(...(await readReferencingKeys(db, dialect, { table: name })));
+    }
+    return keys.map(key => ({
       table: key.childTable,
       name: key.name,
       columns: key.columns,

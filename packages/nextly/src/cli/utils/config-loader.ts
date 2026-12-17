@@ -31,6 +31,11 @@ import {
 } from "../../collections/config/define-config";
 import { assertOpensIn } from "../../collections/config/opens-in";
 import type { NextlyServiceConfig } from "../../di/register";
+import {
+  aiLockSnapshot,
+  aiPluginsForStart,
+  aiQuietPlugins,
+} from "../../domains/ai/ai-switch";
 import { emailRetentionAfterTransform } from "../../domains/email/retention-config";
 import { judgeFieldGroupCyclesAtStart } from "../../domains/field-groups/field-group-cycles";
 import {
@@ -52,7 +57,6 @@ import {
 import { assertBuilderDefinitionsKept } from "../../domains/schema/ui-schema/builder-definitions";
 import { readUiSchema } from "../../domains/schema/ui-schema/loader";
 import { manifestToBuilderEntities } from "../../domains/schema/ui-schema/merge";
-import { publishWebhookEventTypes } from "../../domains/webhooks/event-type-registry";
 import { NextlyError, describeError } from "../../errors/index";
 import type { PluginFieldType } from "../../plugins/contributions";
 import { getCoreVersion } from "../../plugins/core-version";
@@ -66,6 +70,7 @@ import {
 } from "../../plugins/plugin-consent";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import {
+  assertPluginManifests,
   resolveDeclaredPlugins,
   resolveTransformedPlugins,
 } from "../../plugins/resolve";
@@ -84,6 +89,7 @@ import {
 } from "../../plugins/schema/validate-relations";
 import { assertSettingsPermissionsOwned } from "../../plugins/settings-permission";
 import { assertFieldTypeSettings } from "../../plugins/validate-field-type-settings";
+import { assertNoticeAudiencesExist } from "../../plugins/validate-notice-kinds";
 import { withEditorPlaces } from "../../shared/lib/build-messages";
 import {
   CONFIG_FILE_NAMES,
@@ -94,7 +100,9 @@ import {
   builderDefinitionProblems,
   configurationProblems,
 } from "../../shared/lib/config-problems";
+import { appDatabaseUrl } from "../../shared/lib/database-url";
 import { consoleLogger } from "../../shared/types";
+import { isValidatedConfig } from "../../shared/types/config";
 
 import { bundleAndRequire } from "./config-bundler";
 
@@ -301,10 +309,13 @@ export function orderConfigPlugins(
   consent: PluginConsent
 ): ReturnType<typeof resolveDeclaredPlugins> {
   if (plugins.length === 0) {
-    // Resolution is skipped for an empty list, so nothing it would publish is
-    // published. The webhook event types are published empty here, so a config
-    // reloaded down to no plugins stops offering the last one's types.
-    publishWebhookEventTypes([]);
+    // Resolution is skipped for an empty list, but what it publishes must
+    // still be replaced: a config reloaded down to no plugins would otherwise
+    // keep the last one's webhook event types, Inbox kinds, audit kinds and
+    // filters, kinds of signed-in person and hook points. The manifest checks
+    // publish every one of them, so run on no plugins they publish each
+    // empty, and a reload's staging installs that when it commits.
+    assertPluginManifests([]);
     return { plugins: [], preSetup: [] };
   }
   return resolveDeclaredPlugins(plugins, {
@@ -935,11 +946,26 @@ async function loadConfigInternal(
 
     // Kept as written: the transformers below receive copies of it
     // (`setupTransformerInput`), and `config` is rebuilt from their result,
-    // so this stays the untransformed config a boot starts from.
-    const appConfig = defineConfig(rawConfig);
+    // so this stays the untransformed config a boot starts from. An export
+    // `defineConfig` already made is taken as it is, since it was validated
+    // and sanitized there and is the config the app's own boot reads; any
+    // other, one the bare `sanitizeConfig` made included, is validated and
+    // sanitized here.
+    const appConfig = isValidatedConfig(rawConfig)
+      ? rawConfig
+      : defineConfig(rawConfig);
     let config = appConfig;
     let deferredExtends: DeferredExtend[] | undefined;
     let fieldsAddedByPlugins: FieldsAddedByPlugins | undefined;
+
+    // AI turned off (`NEXTLY_AI=off`, or the config's `ai: "off"`) turns each
+    // plugin providing or needing AI off before any plugin's `setup` runs, as
+    // the boot does, so a command or a reload starts none of it while its
+    // schema stays. The boot, not this loader, logs the line that says so, so
+    // a development start does not say it twice.
+    const aiLock = aiLockSnapshot(config);
+    const declaredPlugins = aiPluginsForStart(config.plugins ?? [], aiLock);
+    const quietBeforeSetup = aiQuietPlugins(config.plugins ?? [], aiLock);
 
     // Resolve (validate + topo order) before running setups, mirroring the
     // runtime boot (register.ts) so both paths agree (D5/D6/D7).
@@ -949,7 +975,7 @@ async function loadConfigInternal(
     // is plugin code and must not be able to list a plugin itself.
     const pluginConsent = pluginConsentFromConfig(config);
     const { plugins, preSetup } = orderConfigPlugins(
-      config.plugins ?? [],
+      declaredPlugins,
       pluginConsent
     );
 
@@ -1005,10 +1031,22 @@ async function loadConfigInternal(
       // order, is also what the fold and the field types below read, so a
       // transformer-added plugin's collections and field types reach the CLI
       // exactly as they reach the boot.
+      // The list the transformers returned is judged against the lock as it
+      // stood before any `setup` ran, and before it is resolved, so a plugin
+      // providing or needing AI that one of them added is turned off as a
+      // declared one is, and one kept quiet before stays so by name.
+      const withheld = withWithheldConfig(config, transformedConfig);
       transformedConfig = resolveTransformedPlugins(
         // The app's own live handles back in: the transformers were handed
         // none of them (`setupTransformerInput`).
-        withWithheldConfig(config, transformedConfig),
+        {
+          ...withheld,
+          plugins: aiPluginsForStart(
+            withheld.plugins ?? [],
+            aiLock,
+            quietBeforeSetup
+          ),
+        },
         {
           coreVersion: getCoreVersion(),
           consent: pluginConsent,
@@ -1102,6 +1140,19 @@ async function loadConfigInternal(
           ...(builderEntities.singles ?? []),
         ].map(entity => entity.slug)
       );
+      // And each plugin Inbox kind's audience, as the boot asks it: against
+      // the config's entities and core's own permissions, never a Schema
+      // Builder collection.
+      // Core's list sits in the seeder, loaded only here.
+      const { SYSTEM_PERMISSIONS } = await import(
+        "../../domains/auth/services/permission-seed-service"
+      );
+      assertNoticeAudiencesExist(transformedPlugins, {
+        collections: config.collections,
+        singles: config.singles,
+        core: SYSTEM_PERMISSIONS,
+        collected: collectCustomPermissions(config, transformedPlugins),
+      });
 
       debugLog(
         options,
@@ -1236,7 +1287,7 @@ function publishConfiguredPostgresSchema(config: {
 }): void {
   const dialect =
     process.env.DB_DIALECT ??
-    (process.env.DATABASE_URL?.startsWith("postgres") === true
+    (appDatabaseUrl(process.env)?.url.startsWith("postgres") === true
       ? "postgresql"
       : "sqlite");
   // Published on EVERY load, including one that names no schema.

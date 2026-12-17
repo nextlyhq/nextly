@@ -7,6 +7,11 @@
 export const NEXTLY_ERROR_STATUS = {
   VALIDATION_ERROR: 400,
   INVALID_INPUT: 400,
+  // A call to the command door naming a protocol version the site does not
+  // serve, or none. Separate from INVALID_INPUT: the call itself may be
+  // sound, and what fixes it is upgrading the command line or the site,
+  // which the message names.
+  PROTOCOL_VERSION_UNSUPPORTED: 400,
   AUTH_REQUIRED: 401,
   AUTH_INVALID_CREDENTIALS: 401,
   TOKEN_EXPIRED: 401,
@@ -37,6 +42,40 @@ export const NEXTLY_ERROR_STATUS = {
   // permission, and the row is what is wrong. Generic: it never says which
   // rule, or which field.
   ACTION_NOT_AVAILABLE: 403,
+  // An agent's run through the command door above what the site's AI access
+  // level lets agents run. Separate from FORBIDDEN: the person the agent acts
+  // for may hold every permission the run needs, and the setting, which the
+  // message names, is what an owner changes.
+  AI_ACCESS_LEVEL_EXCEEDED: 403,
+  // An agent pass asked for while the site's AI access is Off, or while
+  // `NEXTLY_AI=off` or the config's `ai: "off"` holds it there. Separate from
+  // FORBIDDEN: the person asking may hold every permission, and the switch,
+  // which the message names, is what keeps agents out.
+  AGENT_PASS_AI_ACCESS_OFF: 403,
+  // A run through the site's command door or the AI apps' door refused by
+  // the approval policy while the site's AI access is Off, or held there by
+  // `NEXTLY_AI=off` or the config's `ai: "off"`: Off shuts those doors to
+  // every caller. Separate from FORBIDDEN: the caller may hold every
+  // permission, and the switch, which the message names, is what is shut.
+  RUN_REFUSED_AI_ACCESS_OFF: 403,
+  // The approval policy asked about a caller through a door it never comes
+  // through, such as an agent pass on the person's own machine. Refused
+  // rather than judged by another door's rules.
+  CALLER_NOT_ON_DOOR: 403,
+  // The command line's run on the person's own machine asked about a
+  // database that isn't on that machine: only a local database runs
+  // without asking. Separate from FORBIDDEN: the person's permissions are
+  // not the problem, the target is.
+  NOT_A_LOCAL_DATABASE: 403,
+  // The command line on this machine asked for a critical run, or one that
+  // removes data for good, on a database stamped production (reached at a
+  // local address through a tunnel, a proxy or a forwarded port), without
+  // that run's own leave. Separate from FORBIDDEN: the person may hold every
+  // permission, and the database's stamp is what refuses.
+  PRODUCTION_DATABASE_REFUSED: 403,
+  // The approval policy asked about a caller of a kind it does not know.
+  // Refused, never let through, since an unknown caller can't be judged.
+  UNKNOWN_CALLER: 403,
   NOT_FOUND: 404,
   // A write to a collection or Single removed from code: its registry row
   // says the app's code defines it, and the running configuration no longer
@@ -50,6 +89,18 @@ export const NEXTLY_ERROR_STATUS = {
   // ENTITY_REMOVED_FROM_CODE gives: retrying cannot change it, and
   // `nextly migrate` does.
   ENTITY_NOT_MIGRATED: 409,
+  // A restore or an emptying of a collection whose `restore-<collection>` or
+  // `empty-<collection>` a review workflow's step made first: that row is the
+  // workflow's, with its grants, so the trash will not take it for its own.
+  // 409 for the reason ENTITY_REMOVED_FROM_CODE gives: retrying cannot change
+  // it, and renaming the step's permission does.
+  TRASH_PERMISSION_HELD_BY_ANOTHER: 409,
+  // A run that needs a safety copy first (more than 25 items at once, or
+  // data removed for good, on a site that isn't on the person's machine)
+  // while this version can't take one: refused before anything changes.
+  // 409 for the reason ENTITY_REMOVED_FROM_CODE gives: retrying cannot
+  // change it, and a version that takes safety copies does.
+  SAFETY_COPY_NOT_AVAILABLE: 409,
   // The path exists and this verb is not one it serves. Distinct from NOT_FOUND, which would
   // tell the caller the address is wrong when only the method is; the response carries `Allow`.
   METHOD_NOT_ALLOWED: 405,

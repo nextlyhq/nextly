@@ -22,7 +22,7 @@ import type { PanelSection } from "../panel-section";
 
 import type { ContentServices } from "./content-services";
 import { AfterSendingControl } from "./form-after-sending";
-import { FormFieldsControl } from "./form-fields-control";
+import { fieldTextLimits, FormFieldsControl } from "./form-fields-control";
 import { FORM_BLOCK, pickedFormOf } from "./form-picked";
 import { FormSourceControl, type FormSources } from "./form-source-control";
 
@@ -144,6 +144,7 @@ export function formSectionBodies(
           id={`${inspection.nodeId}-form-fields`}
           value={values.fields}
           types={fieldTypesOf(fieldsProp)}
+          limits={fieldTextLimits(fieldsProp?.schema)}
           disabled={!writable("fields")}
           onCommit={next => onCommit("fields", next)}
         />

@@ -178,6 +178,21 @@ describe.each(getConfiguredTestDialects())("a deploy's moves (%s)", dialect => {
     });
   });
 
+  it("leave no redirect from a language's home root a page held before", async () => {
+    const t = await boot(dialect);
+    // The homepage, no longer served at the root after the deploy (the site's
+    // own code serves it now), is back at its own address.
+    const page = await publish(t, "pages", "home");
+    await restart();
+    await heldBeforeTheDeploy(t, { collection: "pages", id: page }, "/");
+
+    await restart();
+
+    expect(await redirects(t)).toEqual({});
+    expect(await held(t)).toEqual({ "en|/home": "pages" });
+    expect(await notFound(t)).toEqual([]);
+  });
+
   it("send a page's old address to that page, when another page moves on from its new one", async () => {
     const t = await boot(dialect);
     // After the deploy, A is at `/b`, and B, which was at `/b`, is at `/c`.

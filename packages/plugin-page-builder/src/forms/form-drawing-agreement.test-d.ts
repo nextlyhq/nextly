@@ -15,15 +15,28 @@ import type {
   FormDrawing,
   FormFieldDrawing,
   FormUnavailableDrawing,
+  FormWordsDrawing,
 } from "@nextlyhq/blocks-react";
 import type {
   FormDescription,
   FormFieldDescription,
   FormUnavailable,
+  FormWords,
 } from "@nextlyhq/plugin-sdk/blocks";
 
 /** True when `A` is assignable to `B`. */
 type Assignable<A, B> = [A] extends [B] ? true : false;
+
+/**
+ * True when `A` and `B` name the same properties. Assignability alone
+ * misses an optional property one side has and the other lacks: either
+ * assigns to the other, and the side without it drops what the other says.
+ */
+type SameKeys<A, B> = [keyof A] extends [keyof B]
+  ? [keyof B] extends [keyof A]
+    ? true
+    : false
+  : false;
 
 /** A provider's description, drawn by the block. */
 export const describedIsDrawn: Assignable<FormDescription, FormDrawing> = true;
@@ -41,3 +54,12 @@ export const checkedIsDrawn: Assignable<
   FormFieldDescription,
   FormFieldDrawing
 > = true;
+
+/** Every field property a provider can describe is one the block draws. */
+export const describedFieldsAreDrawnWhole: SameKeys<
+  FormFieldDescription,
+  FormFieldDrawing
+> = true;
+
+/** Every word a provider can give is one the block draws. */
+export const givenWordsAreDrawn: SameKeys<FormWords, FormWordsDrawing> = true;

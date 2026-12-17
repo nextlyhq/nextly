@@ -25,12 +25,13 @@ export type DirectField = {
 /**
  * Each component field among `fields`, at their top level or inside a layout container (a row,
  * tabs, a collapsible), which keeps its children on the same instance. A virtual one stores
- * nothing anywhere, so it is not listed.
+ * nothing anywhere, so it is not listed. Answered in the type of the fields given, so a caller
+ * walking its own field type keeps it.
  */
-export function directComponentFields(
-  fields: readonly DirectField[]
-): DirectField[] {
-  const found: DirectField[] = [];
+export function directComponentFields<
+  F extends DirectField & { readonly fields?: readonly F[] },
+>(fields: readonly F[]): F[] {
+  const found: F[] = [];
   for (const field of fields) {
     if (!field.name) {
       if (field.fields) found.push(...directComponentFields(field.fields));

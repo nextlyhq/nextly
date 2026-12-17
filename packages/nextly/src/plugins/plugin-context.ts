@@ -9,6 +9,10 @@
  * @since 1.0.0
  */
 
+// The types a plugin sees live in `./context/`, one module per area; this
+// file keeps `createPluginContext` and what only it uses, and re-exports what
+// it always exported, so every import of it keeps working.
+
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type {
   SupportedDialect,
@@ -22,10 +26,9 @@ import {
   type SubjectEventsQuery,
 } from "../api/subject-events";
 import { runWithCallerScope } from "../auth/caller-scope";
-import type { PluginAuthApi } from "../auth/plugin-auth-api";
 import { runAsPrincipal } from "../auth/principal-scope";
-import type { CollectionConfig } from "../collections/config/define-collection";
 import type { NextlyServiceConfig } from "../di/register";
+import { registrationMode } from "../di/registration-mode";
 import type { CollectionRegistryService } from "../domains/collections/services/collection-registry-service";
 import { collectionFields } from "../domains/collections/services/collection-utils";
 import type { StoredReads } from "../domains/collections/services/stored-field-read";
@@ -36,25 +39,32 @@ import {
 } from "../domains/email/plugin-send-forgetting";
 import {
   onQueuedEmailChange,
-  type QueuedEmailChange,
   RECIPIENT_DIGEST_PURPOSE,
   useRecipientDigester,
 } from "../domains/email/queued-send-changes";
 import { pluginKeyScope, scopedSender } from "../domains/email/send-claims";
+import type {
+  BulkSendDeclaration,
+  BulkSendDecision,
+} from "../domains/environments/bulk-sends/declare";
+import {
+  registerBulkSendKind,
+  registerHeldKind,
+  type BulkSendHandlers,
+  type HeldKindDeclaration,
+} from "../domains/environments/bulk-sends/registry";
+import type { DeclaringMeta } from "../domains/environments/bulk-sends/store";
+import { deployProductionAddresses } from "../domains/environments/production-addresses";
 import type { FieldGroupRegistryService } from "../domains/field-groups/services/field-group-registry-service";
 import type { JobRegistry } from "../domains/jobs/job-registry";
 import type { JobsPassDatabase } from "../domains/jobs/jobs-runner";
-import type { PluginLimiter } from "../domains/limits/plugin-limiter";
 import {
   createDurableEventRecorder,
   durableEventNames,
   type DurableEventsAdapter,
 } from "../domains/plugin-events/durable-events";
 import { getDurableEventsKick } from "../domains/plugin-events/kick";
-import {
-  getDurableSubscribers,
-  type DurableHandler,
-} from "../domains/plugin-events/subscribers";
+import { getDurableSubscribers } from "../domains/plugin-events/subscribers";
 import { pluginSettingsSecrets } from "../domains/plugins/settings-service";
 import { getActiveExtensionSchema } from "../domains/schema/extension/build-extension-schema";
 import type {
@@ -65,26 +75,19 @@ import type { SingleEntryService } from "../domains/singles/services/single-entr
 import type { SingleRegistryService } from "../domains/singles/services/single-registry-service";
 import type { VersionsService } from "../domains/versions/versions-service";
 import type { WebhookFastDrainScheduler } from "../domains/webhooks/after-drain";
-import {
-  createPluginWebhooks,
-  type PluginWebhooksApi,
-} from "../domains/webhooks/plugin-record";
-import type { AnyWidget } from "../domains/widgets/declaration/define-widget";
+import { createPluginWebhooks } from "../domains/webhooks/plugin-record";
 import { NextlyError } from "../errors/nextly-error";
 import type { EventBus, EventHandler, EventName } from "../events/event-bus";
 import { getEventBus, isReservedEventName } from "../events/event-bus";
-import type { Action, Decision, Filter } from "../filters";
 import { getFilterRegistry } from "../filters";
 import { singleHookNamespace } from "../hooks/register-single-hooks";
 import type {
   BeforeOperationHandler,
-  CollectionDeleteImpactItem,
   CollectionDeleteRunner,
   HookContextPhase,
   HookHandler,
   HookOwner,
   InTransactionRunner,
-  InTransactionWrite,
 } from "../hooks/types";
 import { env } from "../lib/env";
 import type { CollectionService } from "../services/collections/collection-service";
@@ -92,10 +95,9 @@ import type { EmailService } from "../services/email/email-service";
 import type { MediaService } from "../services/media/media-service";
 import type { Logger } from "../services/shared";
 import type { UserService } from "../services/users/user-service";
-import type { OpenTransactionProbe } from "../shared/lib/open-transaction";
 import { runInPluginTransaction } from "../shared/lib/plugin-transaction-scope";
 import {
-  type AfterCommitAdapter,
+  adapterAfterCommit,
   afterCommit as holdUntilCommit,
   runAdapterTransaction,
 } from "../shared/lib/run-adapter-transaction";
@@ -105,9 +107,27 @@ import {
 } from "../shared/lib/secret-generations";
 import type { DatabaseInstance } from "../types/database-operations";
 
-import type { AdminPlacement } from "./admin-placement";
 import type {
-  PluginContributions,
+  PluginRawDatabase,
+  AdapterTransactions,
+  AdapterTransactionHandles,
+} from "./context/database";
+import type { PluginDefinition } from "./context/definition";
+import type { PluginEmitOptions, PluginDurableEvents } from "./context/events";
+import type {
+  InTransactionHandler,
+  PluginHookRegistry,
+  PluginFilterRegistry,
+  PluginActionRegistry,
+} from "./context/hooks";
+import type {
+  PluginServiceName,
+  QueuedEmailChangeHandler,
+} from "./context/services";
+import { PLUGIN_EMAIL_METHODS } from "./context/services";
+import type { PluginSiteView, PluginSiteReading } from "./context/site-view";
+import type { PluginContext } from "./context/surface";
+import type {
   PluginStoredValue,
   PluginStoredValuesTarget,
   PluginStoredValueTarget,
@@ -120,80 +140,55 @@ import {
   type PluginDatabase,
   type PluginDatabaseDeps,
   type PluginTransaction,
-  type PluginTransactionBounds,
   type PluginTransactionHandles,
 } from "./database/plugin-database";
 import { linkedTransaction } from "./database/plugin-transaction-link";
-import type {
-  HookPointContext,
-  HookPointNameOf,
-  HookPointPayload,
-  HookPointValue,
-} from "./hook-point-payloads";
 import { createPayloadChecker, getDeclaredHookPoints } from "./hook-points";
-import {
-  contextSweepHost,
-  pluginJobsNamespace,
-  type PluginJobsNamespace,
-} from "./jobs/plugin-jobs";
+import { contextSweepHost, pluginJobsNamespace } from "./jobs/plugin-jobs";
 import { createPluginLimits } from "./limits/plugin-limits";
+import { CORE_SECRETS_OWNER } from "./permissions/collect-permissions";
 import { createPluginAudit } from "./plugin-audit-provider";
 import { getPluginAuthApi, getPluginAuthApiFor } from "./plugin-auth-provider";
-import { createPluginCache, type PluginCacheApi } from "./plugin-cache";
-import type { PluginCategory } from "./plugin-categories";
-import { type PluginConfig, pluginConfigView } from "./plugin-config-view";
+import { createPluginCache } from "./plugin-cache";
+import { pluginConfigView } from "./plugin-config-view";
 import {
   bootNameOf,
   NO_PLUGIN_GRANTS,
+  privateHostsFor,
   type PluginGrants,
 } from "./plugin-consent";
 import { currentDependencies } from "./plugin-dependencies";
 import { createPluginFetchFor } from "./plugin-fetch-provider";
-import { mediaForPlugin, type PluginMediaService } from "./plugin-media";
-import {
-  pluginPublicAddresses,
-  type PluginPublicAddresses,
-} from "./plugin-public-addresses";
+import { createPluginFiles, declaresFiles } from "./plugin-files";
+import { mediaForPlugin } from "./plugin-media";
+import { pluginNoticesOf } from "./plugin-notices";
+import { pluginPublicAddresses } from "./plugin-public-addresses";
 import { createPluginSettings } from "./plugin-settings-provider";
 import { toPluginSingleRecord, wrapSinglesForPlugin } from "./plugin-singles";
-import type { PluginSinglesService } from "./plugin-singles";
 import { isInPluginNamespace } from "./plugin-slug";
-import {
-  PLUGIN_VERSIONS_READS,
-  pluginVersionWrites,
-  type PluginVersionWrites,
-} from "./plugin-versions";
-import {
-  pluginWorkflowsService,
-  type PluginWorkflowsService,
-} from "./plugin-workflows";
+import { usersForPlugin } from "./plugin-users";
+import { pluginVersionReads, pluginVersionWrites } from "./plugin-versions";
+import { pluginWorkflowsService } from "./plugin-workflows";
 import { createPluginPrincipals } from "./principals/api";
-import type { PluginPrincipalsApi, PrincipalRef } from "./principals/types";
-import type { PluginReceivedWebhooks } from "./security/inbound-webhooks";
 import {
   createKeyedDigests,
   type DigestKeyAdapter,
   type DigestKeyStore,
-  type KeyedDigests,
 } from "./security/keyed-digest";
 import {
   createOneTimeSecrets,
-  type OneTimeSecrets,
   type SecretsAdapter,
 } from "./security/one-time-secrets";
-import {
-  createOpaqueSecrets,
-  type OpaqueSecrets,
-} from "./security/opaque-secrets";
-import {
-  createPasswordHelper,
-  type PasswordHelper,
-} from "./security/password-helper";
+import { createOpaqueSecrets } from "./security/opaque-secrets";
+import { createPasswordHelper } from "./security/password-helper";
 import {
   createPluginReceivedWebhooks,
   type ReceivedWebhooksAdapter,
 } from "./security/received-webhooks";
-import { isWellFormed } from "./security/well-formed";
+import {
+  createPluginlessSealedValues,
+  createPluginSealedValues,
+} from "./security/sealed-values";
 import type { PluginSelf } from "./self";
 import { resolvePluginSelf } from "./self";
 import { methodFacade } from "./service-facade";
@@ -202,14 +197,52 @@ import {
   ownCollectionReads,
   withWriteTransactionToken,
   wrapCollectionsForPlugin,
-  type PluginCollectionService,
-  type PluginCollectionTransaction,
-  type PluginOwnCollectionReads,
   type ServiceOpts,
 } from "./service-opts";
 import { buildPluginServicesNamespace } from "./services/plugin-services-registry";
 import { recordPluginSubscription } from "./subscription-tracker";
 import { type TransactionScope, transactionScope } from "./transaction-scope";
+
+export type {
+  PluginHookRegistry,
+  InTransactionContext,
+  InTransactionHandler,
+  PluginFilterRegistry,
+  PluginActionRegistry,
+} from "./context/hooks";
+
+export { PLUGIN_SERVICE_NAMES } from "./context/services";
+
+export type {
+  PluginEmailService,
+  QueuedEmailChangeHandler,
+  PluginVersionsService,
+  PluginServiceName,
+} from "./context/services";
+
+export type {
+  PluginEmitOptions,
+  PluginEvents,
+  PluginDurableEvents,
+} from "./context/events";
+
+export type { PluginSecurityApi, PluginAuditApi } from "./context/security";
+
+export type { PluginSettingsApi } from "./context/settings";
+
+export type { PluginAdminAppearance, PluginAdminConfig } from "./context/admin";
+
+export type {
+  AdapterTransactions,
+  PluginRawDatabase,
+} from "./context/database";
+
+export type { PluginContext } from "./context/surface";
+
+export type {
+  PluginDefinition,
+  PluginCapabilities,
+} from "./context/definition";
 
 // The typed surface `ctx.db` is, under the names the package exports.
 export type {
@@ -219,543 +252,48 @@ export type {
   PluginTransactionBounds,
 } from "./database/plugin-database";
 
-// ============================================================
-// Plugin Hook Registry Interface
-// ============================================================
-
-/**
- * Simplified hook registry interface for plugins.
- *
- * Provides only the methods plugins should use (register/unregister hooks).
- * Internal methods like `execute()` and `clear()` are not exposed.
- *
- * @example
- * ```typescript
- * export const myPlugin = definePlugin({
- *   name: 'my-plugin',
- *
- *   async init(nextly) {
- *     // Register a beforeCreate hook
- *     nextly.hooks.on('beforeCreate', 'posts', async (context) => {
- *       context.data.slug = slugify(context.data.title);
- *       return context.data;
- *     });
- *
- *     // Register a global hook (all collections)
- *     nextly.hooks.on('afterCreate', '*', async (context) => {
- *       nextly.logger.info(`Created ${context.collection}:${context.data?.id}`);
- *     });
- *   }
- * });
- * ```
- */
-export interface PluginHookRegistry {
-  /**
-   * Register a hook for a specific collection and hook type.
-   *
-   * @param hookType - Type of hook (beforeCreate, afterCreate, etc.)
-   * @param collection - Collection name or '*' for global hooks
-   * @param handler - Hook function to execute
-   *
-   * @example
-   * ```typescript
-   * // Collection-specific hook
-   * nextly.hooks.on('beforeCreate', 'users', async (context) => {
-   *   context.data.password = await bcrypt.hash(context.data.password, 10);
-   *   return context.data;
-   * });
-   *
-   * // Global hook (runs for all collections)
-   * nextly.hooks.on('afterDelete', '*', async (context) => {
-   *   console.log(`Deleted from ${context.collection}`);
-   * });
-   * ```
-   *
-   * @typeParam T - The document shape. Pass it to get a typed `context.data`
-   *   instead of casting — prefer this over `as unknown as`:
-   * ```typescript
-   * interface Post { id: string; title: string; status: string }
-   * nextly.hooks.on<Post>('beforeCreate', 'posts', (context) => {
-   *   // context.data is typed Post — no cast needed
-   *   if (context.data?.status === 'published') { ... }
-   *   return context.data;
-   * });
-   * ```
-   */
-  on<T = unknown>(
-    hookType: HookContextPhase,
-    collection: string,
-    handler: HookHandler<T>
-  ): void;
-
-  /**
-   * Unregister a previously registered hook.
-   *
-   * @param hookType - Type of hook
-   * @param collection - Collection name or '*'
-   * @param handler - The exact handler function to remove
-   *
-   * @example
-   * ```typescript
-   * const myHook = async (context) => { ... };
-   *
-   * // Register
-   * nextly.hooks.on('beforeCreate', 'posts', myHook);
-   *
-   * // Later, unregister
-   * nextly.hooks.off('beforeCreate', 'posts', myHook);
-   * ```
-   */
-  off<T = unknown>(
-    hookType: HookContextPhase,
-    collection: string,
-    handler: HookHandler<T>
-  ): void;
-
-  /**
-   * Register a `beforeOperation` hook.
-   *
-   * Separate from {@link on} because the handler is shaped differently: it
-   * receives the operation's `args` -- the data, id or where clause about to be
-   * used -- rather than a document, and returning a modified set replaces them.
-   *
-   * @param collection - Collection name or '*' for all collections
-   * @param handler - Hook function to execute
-   *
-   * @example
-   * ```typescript
-   * nextly.hooks.onBeforeOperation('posts', (context) => {
-   *   if (context.operation === 'read') {
-   *     return { ...context.args, where: { ...context.args.where, archived: false } };
-   *   }
-   * });
-   * ```
-   */
-  onBeforeOperation<T = unknown>(
-    collection: string,
-    handler: BeforeOperationHandler<T>
-  ): void;
-
-  /**
-   * Unregister a `beforeOperation` hook, the counterpart to
-   * {@link onBeforeOperation}.
-   *
-   * @param collection - Collection name or '*'
-   * @param handler - The exact handler function to remove
-   */
-  offBeforeOperation<T = unknown>(
-    collection: string,
-    handler: BeforeOperationHandler<T>
-  ): void;
-
-  /**
-   * @experimental Register a handler that runs inside a write's own
-   * transaction: last, after the entry, its version and its outbox event are
-   * written, and before the commit.
-   *
-   * What the handler writes through `context.db` commits or rolls back with
-   * the entry, so a plugin can keep a row of its own exactly in step with the
-   * entry it describes. Throwing aborts the write, with the error's own status
-   * (a `NextlyError`'s; anything else answers 500), and nothing of it is kept.
-   *
-   * The transaction may be retried after a version conflict, and the handler
-   * then runs again on the new attempt: only the attempt that commits keeps its
-   * writes. So do nothing here a rollback cannot undo — no network call, no
-   * email, no write through the pooled `ctx.db` — and keep it short, since the
-   * entry's row stays locked while it runs. Work that should happen once,
-   * after the commit, belongs in an `after*` hook.
-   *
-   * Runs for create, update and delete on collections, the bulk operations
-   * included (once per entry), for publishing or withdrawing every language,
-   * and for a Single's update and publish (as an `update`, registered under
-   * `single:<slug>`); whether or not a write skips its hooks. In a batch
-   * sharing one transaction, a handler that throws aborts the whole batch,
-   * whatever `stopOnError` says.
-   *
-   * A write takes its set of handlers once, so one registered while a write is
-   * under way first runs on the next write. The shared hook `context` it is
-   * handed is a deeply frozen copy of plain data only (see
-   * `InTransactionWrite.context`).
-   *
-   * In development, a handler that makes an outbound HTTP call is warned
-   * about once: the call is not undone with a discarded attempt.
-   *
-   * @param collection - Collection slug, `single:<slug>`, or '*' for every one
-   * @param handler - Called with the write and a database bound to its
-   *   transaction
-   *
-   * @example
-   * ```typescript
-   * ctx.hooks.onInTransaction('orders', async ({ operation, id, db }) => {
-   *   if (operation === 'create') await db.insert(orderLedger, { orderId: id });
-   * });
-   * ```
-   */
-  onInTransaction<T = Record<string, unknown>>(
-    collection: string,
-    handler: InTransactionHandler<T>
-  ): void;
-
-  /**
-   * @experimental Unregister an in-transaction handler, the counterpart to
-   * {@link onInTransaction}.
-   *
-   * @param collection - Collection slug or '*'
-   * @param handler - The exact handler function to remove
-   */
-  offInTransaction<T = Record<string, unknown>>(
-    collection: string,
-    handler: InTransactionHandler<T>
-  ): void;
-
-  /**
-   * @experimental Take part in deleting a collection: say what the delete
-   * takes with it, and remove that in the delete's own transaction, so
-   * nothing the plugin keeps is left naming a collection that no longer
-   * exists.
-   *
-   * `impact` is asked for each collection the admin's delete dialog is about
-   * to delete, before the confirm, and what it answers is listed under the
-   * plugin's name. It must only read. `inTransaction` runs for each
-   * collection deleted, inside the delete's transaction, before the
-   * collection's field-group values, translations, table and registry row
-   * are removed. Its `transaction` is a token for the `*InTransaction`
-   * methods of `ctx.services.collections` and `ctx.services.ownCollections`,
-   * refused once the handler settles. A handler that throws rolls the delete
-   * back on every dialect: it runs before the delete's first table drop,
-   * which on MySQL commits what ran before it.
-   *
-   * Asked of every collection deleted, the plugin's own among them: a handler
-   * decides for itself which it holds anything for.
-   *
-   * @example
-   * ```typescript
-   * ctx.hooks.onCollectionDelete({
-   *   impact: async slug => (await designsOf(slug)).map(design => ({
-   *     label: design.title, kind: 'design',
-   *   })),
-   *   inTransaction: async ({ slug, transaction }) => {
-   *     for (const design of await designsOf(slug, transaction)) {
-   *       await ctx.services.collections.deleteEntryInTransaction(
-   *         transaction, 'designs', design.id, {}
-   *       );
-   *     }
-   *   },
-   * });
-   * ```
-   */
-  onCollectionDelete(handlers: CollectionDeleteHandlers): void;
-}
-
-/**
- * @experimental What `ctx.hooks.onCollectionDelete` takes: either part may be
- * left out.
- */
-export interface CollectionDeleteHandlers {
-  /** What deleting `slug` takes with it, for the delete dialog. Reads only. */
-  impact?: (slug: string) => Promise<readonly CollectionDeleteImpactItem[]>;
-  /** Remove it, in the delete's transaction, before the collection goes. */
-  inTransaction?: (context: {
-    slug: string;
-    transaction: PluginCollectionTransaction;
-  }) => Promise<void>;
-}
-
-/**
- * @experimental What an in-transaction handler is handed: the write, and the
- * plugin's own database bound to the write's transaction.
- */
-export interface InTransactionContext<T = Record<string, unknown>>
-  extends InTransactionWrite<T> {
-  /**
-   * The plugin's `ctx.db`, every statement of which runs inside the write's
-   * transaction and sees its uncommitted writes. It refuses once the handler
-   * has settled, and has no `transaction` of its own: it is one already.
-   */
-  db: PluginTransaction;
-  /**
-   * The write's transaction as `ctx.services.collections`' in-transaction
-   * methods take it (`createEntryInTransaction` and the rest): their writes
-   * join the write's own. It refuses once the handler has settled.
-   *
-   * @experimental
-   */
-  transaction: PluginCollectionTransaction;
-  /**
-   * The same object for every handler call on one transaction, each entry of
-   * a batch included, so state a plugin keeps by it (what it wrote, not yet
-   * committed) carries from one call to the next. It reaches nothing itself.
-   *
-   * @experimental
-   */
-  transactionKey: object;
-  /**
-   * Read one stored value of a field type this plugin contributes, on the
-   * write's transaction: what the write stored is seen, and every other
-   * document as last committed.
-   *
-   * The read a field type's validator is handed (`PluginFieldWrite.readStored`),
-   * with the same scope, for the same reason: a field type judging a value
-   * against other stored values can judge it again here, on the value finally
-   * stored. A type this plugin does not contribute is refused. Like `db`, it
-   * refuses once the handler has settled.
-   *
-   * Collection writes that run in-transaction handlers read committed on every
-   * dialect, so a handler that serializes its writes with a row lock reads what
-   * committed before it took the lock. A Single's write, and a write inside a
-   * transaction its caller opened, read at that transaction's isolation.
-   */
-  readStored(
-    fieldType: string,
-    target: PluginStoredValueTarget
-  ): Promise<PluginStoredValue>;
-  /**
-   * Read one stored field of several entries of one collection, on the
-   * write's transaction, by the rules of {@link readStored}: what it answers
-   * for each id, keyed by id, in one query for the rows and one for their
-   * working drafts. An id that names no stored entry is absent from the map.
-   *
-   * @experimental
-   */
-  readStoredOf(
-    fieldType: string,
-    target: PluginStoredValuesTarget
-  ): Promise<ReadonlyMap<string, PluginStoredValue>>;
-  /**
-   * The paths of the written document's fields of a type this plugin
-   * contributes, as its schema stands in this transaction: at the top level
-   * and through named groups, as `readStored` names them (`hero.body`). A
-   * repeater's rows and a field-group instance are not walked. A target that
-   * names no language reads the app's default language: the write's own
-   * language is not part of what this phase is handed.
-   */
-  fieldPaths(fieldType: string): Promise<readonly string[]>;
-}
-
-/**
- * @experimental A handler for `ctx.hooks.onInTransaction`. What it returns is
- * ignored; throwing aborts the write.
- */
-export type InTransactionHandler<T = Record<string, unknown>> = (
-  context: InTransactionContext<T>
-) => void | Promise<void>;
-
-/**
- * @experimental Typed filter registry exposed to plugins.
- * Register transforms on named seams, or define + apply your own seams.
- *
- * A point listed in `HookPointPayloads` is typed by its entry; any other
- * name by the type arguments, or by inference from the call. `N` comes last
- * so explicit `<V, C>` arguments mean what they did before it existed.
- */
-export interface PluginFilterRegistry {
-  /** Add a handler to a filter point, or to a decision point's chain. */
-  add<V = unknown, C = unknown, N extends string = string>(
-    name: HookPointNameOf<N, "filter" | "decision">,
-    fn: Filter<HookPointValue<N, V>, HookPointContext<N, C>>
-  ): void;
-  remove<V = unknown, C = unknown, N extends string = string>(
-    name: HookPointNameOf<N, "filter" | "decision">,
-    fn: Filter<HookPointValue<N, V>, HookPointContext<N, C>>
-  ): void;
-  apply<V = unknown, C = unknown, N extends string = string>(
-    name: HookPointNameOf<N, "filter">,
-    value: HookPointValue<N, V>,
-    context: HookPointContext<N, C>
-  ): Promise<HookPointValue<N, V>>;
-  /**
-   * Run a VETO point, which fails closed.
-   *
-   * Filters are error-isolated, so a handler that vetoed by throwing would be
-   * skipped and the chain would answer allow. A decision is a value instead: a
-   * throwing handler denies, and a handler may only keep or downgrade the
-   * verdict, so load order cannot decide access.
-   */
-  decide<C = unknown, N extends string = string>(
-    name: HookPointNameOf<N, "decision">,
-    initial: Decision,
-    context?: HookPointContext<N, C>
-  ): Promise<Decision>;
-}
-
-/**
- * @experimental Typed action registry exposed to plugins.
- * Register ordered, error-isolated side-effects on named seams, or run your own.
- *
- * Typed by `HookPointPayloads` as {@link PluginFilterRegistry} is.
- */
-export interface PluginActionRegistry {
-  add<P = unknown, C = unknown, N extends string = string>(
-    name: HookPointNameOf<N, "action">,
-    fn: Action<HookPointPayload<N, P>, HookPointContext<N, C>>
-  ): void;
-  remove<P = unknown, C = unknown, N extends string = string>(
-    name: HookPointNameOf<N, "action">,
-    fn: Action<HookPointPayload<N, P>, HookPointContext<N, C>>
-  ): void;
-  run<P = unknown, C = unknown, N extends string = string>(
-    name: HookPointNameOf<N, "action">,
-    payload: HookPointPayload<N, P>,
-    context: HookPointContext<N, C>
-  ): Promise<void>;
-}
-
-// ============================================================
-// Plugin Context Interface
-// ============================================================
-
-/**
- * PluginContext - Type-safe context for plugin service access.
- *
- * Plugins receive this context during initialization, providing
- * access to all Nextly services and infrastructure.
- *
- * The context provides:
- * - `services`: Core business logic services (collections, users, media, email)
- * - `db`: Typed, owner-checked access to the plugin's tables, with Drizzle's
- *   fluent builder as the `db.raw` escape hatch
- * - `logger`: Diagnostics logger
- * - `events`: Post-commit, observe-only event bus
- * - `self` / `nextlyVersion`: Resolved own-entity names + core version
- * - `config`: Read-only configuration
- * - `hooks`: Hook registration for lifecycle events
- *
- * @example
- * ```typescript
- * import { definePlugin, NextlyError } from '@nextlyhq/plugin-sdk';
- *
- * export const myPlugin = definePlugin({
- *   name: 'my-plugin',
- *   version: '1.0.0',
- *
- *   async init(nextly) {
- *     // Access services with full TypeScript autocomplete
- *     const { collections, users, media } = nextly.services;
- *
- *     // Register hooks
- *     nextly.hooks.on('beforeCreate', 'posts', async (context) => {
- *       // Validate that author exists
- *       const author = await users.findById(context.data.authorId, {});
- *       if (!author) {
- *         // A NextlyError, not a plain one: a plain Error reads as a crash and
- *         // its message is replaced before the caller sees it.
- *         throw NextlyError.validation({
- *           errors: [
- *             { path: 'authorId', code: 'NOT_FOUND', message: 'Author not found.' },
- *           ],
- *         });
- *       }
- *       return context.data;
- *     });
- *
- *     // Use infrastructure
- *     nextly.logger.info('MyPlugin initialized');
- *   }
- * });
- * ```
- */
-/**
- * The methods of each core service a plugin receives at `ctx.services`. A
- * service instance carries the adapter and Drizzle handle its methods run on,
- * so a plugin is handed a facade of these methods (`methodFacade`) and
- * nothing else.
- */
-const PLUGIN_USER_METHODS = [
-  "create",
-  "findById",
-  "listUsersByIds",
-  "findByEmail",
-  "listUsers",
-  "update",
-  "delete",
-  "authenticate",
-  "changePassword",
-  "hasPassword",
-  "updateProfile",
-] as const satisfies readonly (keyof UserService)[];
-
-const PLUGIN_EMAIL_METHODS = [
-  "send",
-  "sendWithTemplate",
-  "queue",
-  "queueWithTemplate",
-  "sendPasswordResetEmail",
-  "sendEmailVerificationEmail",
-  "sendWelcomeEmail",
-  "isConfigured",
-  "canSendTemplate",
-] as const satisfies readonly (keyof EmailService)[];
-
 /** @experimental `ctx.services.users`: the plugin view of the user service. */
-export type PluginUserService = Pick<
-  UserService,
-  (typeof PLUGIN_USER_METHODS)[number]
->;
+export type { PluginUserService } from "./plugin-users";
+
 /** @experimental `ctx.services.media`. */
 export type { PluginMediaService } from "./plugin-media";
-/** @experimental `ctx.services.email`. */
-export type PluginEmailService = Pick<
-  EmailService,
-  (typeof PLUGIN_EMAIL_METHODS)[number] | "readQueued" | "recipientDigest"
-> & {
-  /**
-   * @experimental Forget email this plugin sent about something it has
-   * deleted: cancel the queued emails among `queuedIds` that are still
-   * waiting or could be retried, clear the message and recipients of every
-   * one of them, and erase the delivery records of the sends that carried
-   * `idempotencyKeys`. Only this plugin's own: another caller's ids and keys
-   * name nothing. Pass `tx`, the handle a `ctx.db.transaction` callback or an
-   * in-transaction handler received, to commit with your own deletion;
-   * without one it runs in a transaction of its own, and is refused inside
-   * an open one.
-   */
-  forgetSends(
-    input: ForgetSendsInput,
-    options?: { tx?: PluginTransaction }
-  ): Promise<void>;
-  /**
-   * @experimental Be told of each change of this plugin's own queued emails,
-   * inside the transaction that makes it: an attempt starting (`sending`), a
-   * failure a retry can help (`retrying`), `sent`, `failed`, or `cancelled`
-   * with why. Each lists every final recipient after `email.beforeSend`
-   * filters, with its line, what became of it, a masked hint and this
-   * plugin's `recipientDigest` of it; no address. What the handler writes
-   * through `db` or the collection services' in-transaction methods with
-   * `transaction` commits or rolls back with the change, and a handler that
-   * throws undoes it, so the attempt is tried again: write as an upsert.
-   * Not told of an erasure, which a plugin reads with `readQueued`.
-   * Returns the undo; teardown also withdraws it.
-   */
-  onQueuedEmailChange(handler: QueuedEmailChangeHandler): () => void;
-};
+
+// `ctx.files` and what its calls take and answer, under the names the
+// package exports.
+export type {
+  PluginFilesApi,
+  PrivateFileStorageInfo,
+  StoredFileContent,
+  StoredFileInfo,
+  StoreFileInput,
+} from "./plugin-files";
 
 /**
- * @experimental What `ctx.services.email.onQueuedEmailChange` hands its
- * handler: the change, and this plugin's database and collection token
- * bound to the change's transaction.
+ * Controlled vocabulary for the admin plugins list's category filter.
+ *
+ * Defined in `./plugin-categories`, which has no imports so the admin can take
+ * it from `nextly/config` without the plugin runtime. Re-exported here because
+ * this is the module a plugin author already imports to declare one.
  */
-export type QueuedEmailChangeHandler = (
-  change: QueuedEmailChange,
-  context: { db: PluginTransaction; transaction: PluginCollectionTransaction }
-) => void | Promise<void>;
-/** `ctx.services.versions`. */
-export type PluginVersionsService = Pick<
-  VersionsService,
-  (typeof PLUGIN_VERSIONS_READS)[number]
-> &
-  PluginVersionWrites & {
-    /**
-     * A subject's content events (a document's or a release's),
-     * filtered by kind and part, newest first, as `{ items, meta }`; the next
-     * page passes the last item's id as `before`. Runs as the system unless
-     * `opts` names a user (`as: "user"`), who is then judged as REST judges them.
-     */
-    listEvents(
-      subject: ContentEventSubject,
-      query?: SubjectEventsQuery,
-      opts?: ServiceOpts
-    ): ReturnType<typeof readSubjectEvents>;
-  };
+export {
+  PLUGIN_CATEGORIES,
+  isPluginCategory,
+  type PluginCategory,
+} from "./plugin-categories";
+
+// ============================================================
+// Helper Functions
+// ============================================================
+
+export type {
+  PluginConfig,
+  PluginEmailSettings,
+  PluginSummary,
+} from "./plugin-config-view";
+
+// `definePlugin` lives in a module of its own, so that a file defining a plugin
+// does not load this one; re-exported here for every import that names it here.
+export { definePlugin } from "./define-plugin";
 
 /**
  * The plugin path to a subject's events: the one read REST and the Direct API
@@ -779,58 +317,6 @@ async function readEventsForPlugin(
   );
 }
 
-/** @experimental Where a plugin's event is delivered from. */
-export interface PluginEmitOptions {
-  /**
-   * The handle `ctx.db.transaction` passes its callback: the event is
-   * delivered once that transaction commits, and never if it rolls back,
-   * from whichever code emits it. A handle whose transaction has ended is
-   * refused; emit without `tx` after the transaction returns.
-   */
-  tx?: PluginTransaction;
-}
-
-/**
- * @public A plugin's events: the event bus's methods, with an `emit` that
- * waits for the work that emitted it to commit (see `PluginContext.events`).
- */
-export type PluginEvents = Omit<EventBus, "emit"> & {
-  emit<P = unknown>(
-    name: EventName,
-    payload: P,
-    options?: PluginEmitOptions
-  ): void;
-};
-
-/**
- * @experimental A plugin's durable events, beside its bus on `ctx.events`.
- * A type of its own, so `PluginEvents` stays what it was.
- */
-export interface PluginDurableEvents {
-  /**
-   * @experimental Record one of this plugin's durable events (declared
-   * `durable: true` in `contributes.events`) with the work that emits it, by
-   * the rule `emit` follows: with `{ tx }`, in that plugin transaction; else
-   * in the transaction the calling code is in; else in one of its own. Every
-   * `onDurable` subscriber registered when it is dispatched then receives it,
-   * at least once, retried with backoff, across restarts. Resolves with the
-   * event's id, which a subscriber de-duplicates on.
-   */
-  emitDurable(
-    name: EventName,
-    payload: Record<string, unknown>,
-    options?: PluginEmitOptions
-  ): Promise<{ id: string }>;
-  /**
-   * @experimental Subscribe to a durable event as `subscriber`, a name
-   * unique within this plugin: what a waiting delivery is owed to, so it
-   * reaches this handler after a restart however subscribers were added or
-   * reordered. The handler may run again for one event; de-duplicate on
-   * `event.id`.
-   */
-  onDurable(name: EventName, subscriber: string, handler: DurableHandler): void;
-}
-
 /** The read itself, as the caller resolved from the plugin's options. */
 function readEventsAs(
   subject: ContentEventSubject,
@@ -849,979 +335,6 @@ function readEventsAs(
     ...(caller.context === undefined ? {} : { context: caller.context }),
   });
 }
-
-export interface PluginContext {
-  /**
-   * @public Core services with full TypeScript autocomplete — the managed,
-   * secure-by-default data path. Prefer this over `ctx.db`.
-   *
-   * Provides access to the unified service layer for:
-   * - Collections: CRUD operations on dynamic collections
-   * - Users: User management and authentication
-   * - Media: File upload and management
-   */
-  services: {
-    /**
-     * Collection service for CRUD on dynamic collections. Access methods accept
-     * `ServiceOpts` (`as`/`user`) — secure-by-default; no-user runs as system.
-     */
-    collections: PluginCollectionService;
-    /**
-     * @experimental Reads of the collections THIS plugin declared, shaped by no
-     * configured read hook or list-query filter, as the system. Never return
-     * the result to a person: a site's read hooks may be what keeps one
-     * tenant's rows from another.
-     *
-     * The `*InTransaction` reads run on a transaction the plugin holds (the
-     * token `collections.withTransaction` hands its work, or an
-     * in-transaction handler's `transaction`), and `getSingleInTransaction`
-     * reads a Single this plugin declared the same way.
-     */
-    ownCollections: PluginOwnCollectionReads;
-    /**
-     * User service for user management.
-     *
-     * A plugin may create and update accounts, but not decide who administers
-     * the site: a create on an install with no account yet, and a create or
-     * update giving a role that reaches `super-admin` (directly or by
-     * inheritance), and an update to the password, email, activation,
-     * verification or roles of an account that reaches it, or its deletion,
-     * are refused with `NextlyError` code `FORBIDDEN`. So is an update that
-     * would leave an account active, verified and without a password, or move
-     * such an account to another address: core makes that account for an
-     * externally verified identity, only when an app's login plugin hands it
-     * a sign-in. A create cannot make one, since it requires a password and,
-     * once an account exists, refuses its absence with `VALIDATION_ERROR`. An
-     * address a plugin vouches for is recorded as verified by `"plugin"`.
-     */
-    users: PluginUserService;
-    /** Media service for file operations */
-    media: PluginMediaService;
-    /** Email service for sending emails via templates and providers */
-    email: PluginEmailService;
-    /**
-     * Read-only content version history (list/get), and a
-     * subject's content events (`listEvents`). Restore and diff arrive in
-     * later stages.
-     */
-    versions: PluginVersionsService;
-    /**
-     * @experimental Review state for the person or API key the plugin acts
-     * for: a document's review state, what waits for them and a workflow's
-     * definition, and a submit for review, judged as the REST routes judge
-     * that caller. Never as the plugin itself, and no step but a submit.
-     */
-    workflows: PluginWorkflowsService;
-    /**
-     * @experimental Read-only registry access to the app's Singles: which are
-     * declared, and what fields they have.
-     *
-     * The counterpart to `collections` for the other kind of content. Without
-     * it a plugin can enumerate collections and is simply blind to Singles, so
-     * anything that sweeps the app's documents silently covers half of it —
-     * which is how a usage index reports a class as unreferenced while a
-     * homepage still renders it.
-     *
-     * Addressed by SLUG, because a Single's row may not exist until something
-     * writes to it. Listing creates nothing; see `plugin-singles`.
-     */
-    singles: PluginSinglesService;
-    /**
-     * @experimental Queue background work — `ctx.services.jobs.queue({...})` —
-     * and run one of the plugin's own sweeps now, `runSweepNow(slug)`.
-     *
-     * Declaring a job type is `defineJob` in `contributes.jobs`; this is how a
-     * plugin asks for one of them to happen.
-     */
-    jobs: PluginJobsNamespace;
-    /**
-     * @experimental Services contributed by plugins, keyed by plugin name
-     * then service name. Lazily resolved (instantiated on first access). Runtime
-     * type is `unknown` — cast to your service's type, or export it from the
-     * providing plugin.
-     */
-    plugins: Record<string, Record<string, unknown>>;
-  };
-
-  /**
-   * @experimental Typed, owner-checked access to the tables this plugin
-   * declared (`contributes.schema`), its dependencies' tables, and the columns
-   * it contributed to other tables (`db.contributed`). The same on every
-   * dialect; `db.transaction` makes several writes atomic.
-   *
-   * `db.raw` is the handle this property used to be: Drizzle's fluent builder
-   * (`select`, `insert`, `update`, `delete`) and a `transaction`, with no
-   * ownership check and no portability guarantee. Unmanaged either way: both
-   * bypass validation, hooks, access control and events, so prefer
-   * `services` for content. `db.raw` has no `execute` or `run` unless the
-   * plugin declares `capabilities.db.rawSql` AND the app lists it in
-   * `db.rawSqlPlugins`; then it is the live Drizzle instance. That is a
-   * reviewed grant, not a sandbox: plugins run as trusted code.
-   */
-  db: PluginDatabase & { raw: PluginRawDatabase };
-
-  /**
-   * @experimental Which database this installation runs on.
-   *
-   * Exposed because a plugin cannot always be dialect-blind and had no way to
-   * ask. `isUniqueViolation(dialect, error)` is the case that forced it: the
-   * classification falls back to matching driver MESSAGES for MySQL and
-   * SQLite, so it needs to be told which dialect produced the error, and a
-   * helper guessing across all three would read a MySQL phrase in a
-   * PostgreSQL message as a duplicate key.
-   */
-  dialect: SupportedDialect;
-
-  /** @experimental Logger for plugin diagnostics. */
-  logger: Logger;
-
-  /**
-   * @public Post-commit, observe-only, best-effort event bus.
-   * Use a hook to modify/abort; use an event to react/notify.
-   *
-   * `emit` delivers once the work that emitted it commits: with `{ tx }`,
-   * when that plugin transaction commits; inside a transaction the calling
-   * flow holds, when its outermost transaction commits; outside any
-   * transaction, at once. Never for work that rolled back, nor for an
-   * attempt that was retried.
-   */
-  events: PluginEvents & PluginDurableEvents;
-
-  /**
-   * @experimental Running Nextly core version, for feature-detection.
-   * e.g. "0.0.2-alpha.21".
-   */
-  nextlyVersion: string;
-
-  /**
-   * @experimental Resolved names for this plugin's own entities. Read
-   * `ctx.self.collections[...]` instead of hardcoding slugs so the P2 remap can
-   * rename them transparently. Identity-resolved.
-   */
-  self: PluginSelf;
-
-  /**
-   * @experimental Read-only application configuration: the plain values in
-   * the service configuration, and none of its live handles. See
-   * `PluginConfig` for what is included. Frozen.
-   */
-  config: PluginConfig;
-
-  /**
-   * @experimental Hook registration for lifecycle events. Allows plugins to
-   * register hooks that run before/after database operations on collections.
-   * No first-party plugin registers via `ctx.hooks` yet (see STABILITY.md).
-   */
-  hooks: PluginHookRegistry;
-  /**
-   * @experimental Take part in keeping every public address to one page:
-   * answer from this plugin's record who holds an address, and be told what
-   * each document holds after a save.
-   */
-  publicAddresses: PluginPublicAddresses;
-
-  /** @experimental Typed filter registry. Transform values at named seams. */
-  filters: PluginFilterRegistry;
-
-  /** @experimental Typed action registry. Ordered side-effects at named seams. */
-  actions: PluginActionRegistry;
-
-  /**
-   * @experimental Finishing a login the plugin authenticated elsewhere, and
-   * reading who is signed in.
-   *
-   * The only supported way for a plugin to turn a verified external identity
-   * into a session: it applies the same account-state rules, hooks and audit
-   * trail as the password path, so a plugin cannot accidentally grant a
-   * session core would have refused.
-   */
-  auth: PluginAuthApi;
-
-  /**
-   * @experimental Core's security helpers, lent to the plugin for the people
-   * it signs in itself: `passwords` hashes, verifies and checks passwords.
-   *
-   * Independent of the staff path's hashing and of an app's
-   * `passwordHasher`: a plugin's people never share a format with staff.
-   */
-  security: PluginSecurityApi;
-
-  /**
-   * @experimental Recording this plugin's own webhook events, of the types it
-   * declares in `contributes.webhookEvents`, for delivery to the endpoints
-   * subscribed to them. Present on every context: a plugin that declares no
-   * types has every type refused by name.
-   *
-   * Required, like the context's other members: `createPluginContext` and
-   * `createTestNextly` provide it, and a context built by hand, such as a
-   * test double typed as `PluginContext`, adds a `webhooks` of its own.
-   */
-  webhooks: PluginWebhooksApi;
-
-  /**
-   * @experimental The cache tags of this plugin's own data, and their expiry.
-   * A read built from the plugin's data carries `cache.tag(part)`; when that
-   * data changes, `cache.expire(part)` clears every cached page carrying it,
-   * on every instance. Only this plugin's own tags: never content's or another
-   * plugin's.
-   */
-  cache: PluginCacheApi;
-
-  /**
-   * @experimental This plugin's stored configuration.
-   *
-   * Present only when the plugin declares `contributes.settings`. Values are
-   * parsed with that schema, and the keys named in `capabilities.secrets` are
-   * encrypted at rest and never returned to the admin.
-   */
-  settings?: PluginSettingsApi;
-
-  /**
-   * @experimental Outbound HTTP, limited to the hosts this plugin declared in
-   * `capabilities.net.outbound`.
-   *
-   * Undefined for a plugin that declared none, so reaching the network is
-   * something a plugin has to have asked for where a reviewer sees it. Names
-   * are resolved here and every answer vetted, and the request is sent to the
-   * address that was vetted — so a name that resolves differently the second
-   * time cannot redirect it inward.
-   */
-  fetch?: (
-    input: string | URL | Request,
-    init?: RequestInit
-  ) => Promise<Response>;
-
-  /**
-   * @experimental Writing to the audit trail.
-   *
-   * Present only when the plugin declares `contributes.audit`. Never throws,
-   * like the core writer: an audit write is a side effect of whatever the
-   * plugin was really doing, and failing that because a row could not be
-   * stored would be the worse outcome.
-   */
-  audit?: PluginAuditApi;
-
-  /**
-   * @experimental Recognising a person of this plugin's own kinds of
-   * signed-in person on a request.
-   *
-   * Present only when the plugin registers a kind in
-   * `contributes.principals`. Shares the request's answer with every other
-   * entry point asking for the same kind, so the kind's resolver runs at most
-   * once per request. A write from another site gets nobody, as
-   * `auth.currentUser` gives it no user.
-   */
-  principals?: PluginPrincipalsApi;
-
-  /**
-   * @experimental This plugin's limiter: reserve an attempt on keys the
-   * plugin chooses, before the work it guards runs, under the rules it
-   * declared in `contributes.limits`.
-   *
-   * Present only when the plugin declares a rule. Reserve before opening a
-   * transaction: `reserve`, `release` and `reset` throw inside one, since a
-   * count must never roll back with the work it guarded.
-   */
-  limits?: PluginLimiter;
-}
-
-/** @experimental Core's security helpers on `ctx.security`. */
-export interface PluginSecurityApi {
-  /** Hashing, verifying and checking passwords. */
-  readonly passwords: PasswordHelper;
-  /** Random secrets for the plugin's own records, with a stable hash. */
-  readonly opaque: OpaqueSecrets;
-  /** One-purpose links and codes, spent once. */
-  readonly secrets: OneTimeSecrets;
-  /**
-   * Keyed one-way digests of values to compare without keeping them, under
-   * the plugin's own key, stable across secret rotations.
-   */
-  readonly digests: KeyedDigests;
-  /** Verifying the webhooks the plugin receives, in a common scheme or its own. */
-  readonly webhooks: PluginReceivedWebhooks;
-}
-
-/** @experimental Writing one plugin's declared audit events. */
-export interface PluginAuditApi {
-  write(event: {
-    kind: string;
-    actorUserId?: string | null;
-    /**
-     * The account the event is about. Must be an existing user's id, or the
-     * row is stored without its `metadata` and a warning is logged naming the
-     * kind, with only this value's length and whether it has a user id's
-     * shape, never the value: a deleted target and one that never existed
-     * look the same, and neither may keep data about them.
-     */
-    targetUserId?: string | null;
-    /**
-     * @experimental A plugin-defined signed-in person who acted, by kind and
-     * id (a `Principal` will do). Never pass a person's id as `actorUserId`:
-     * that column names staff users, and an id naming none is stored as an
-     * erased account's. A row naming a person keeps its address, client and
-     * metadata until their plugin reports them deleted; one written after
-     * that is stored already erased. Not with `actorUserId`.
-     */
-    actorPrincipal?: PrincipalRef | null;
-    /**
-     * @experimental A plugin-defined signed-in person the event is about, as
-     * `actorPrincipal` names one. Never pass a person's id as
-     * `targetUserId`. Not with `targetUserId`.
-     */
-    targetPrincipal?: PrincipalRef | null;
-    request?: Request;
-    metadata?: Record<string, string | number | boolean>;
-  }): Promise<void>;
-}
-
-/**
- * @experimental A JSON merge patch (RFC 7396) of a plugin's settings: any key
- * may be left out at any depth, and `null` removes it. An array is replaced
- * whole.
- */
-export type SettingsPatch<T> = {
-  [K in keyof T]?: SettingsPatchValue<T[K]> | null;
-};
-
-/**
- * What a patch may hold for one member. `V` is a naked type parameter, so the
- * conditional distributes over a union: an optional or nullable group is a
- * partial in its object branch while `undefined` and `null` stay as they are.
- * `object` rather than `Record<string, unknown>`, which a group declared as an
- * interface does not satisfy.
- */
-type SettingsPatchValue<V> = V extends readonly unknown[]
-  ? V
-  : V extends object
-    ? SettingsPatch<V>
-    : V;
-
-/** @experimental Reading and writing one plugin's settings. */
-export interface PluginSettingsApi<
-  T extends Record<string, unknown> = Record<string, unknown>,
-> {
-  /**
-   * Parsed with the declared schema; missing keys take its defaults. Throws
-   * an internal error, with the detail in the log, when the stored settings
-   * no longer fit the schema or hold a secret nothing can decrypt.
-   */
-  get(): Promise<T>;
-  /**
-   * Apply a merge patch: keys left out keep their stored value at every
-   * depth, and `null` removes a key. The result is validated against the
-   * whole schema, its secrets encrypted, and stored.
-   */
-  set(patch: SettingsPatch<T>, opts?: { actorUserId?: string }): Promise<void>;
-}
-
-// ============================================================
-// Plugin Admin Appearance Interface
-// ============================================================
-
-/**
- * Sidebar appearance customization for plugins.
- *
- * Allows plugin authors to customize how their plugin appears
- * in the admin sidebar. All fields are optional — unset fields
- * use sensible defaults (Package icon, plugin name as label).
- *
- * @example
- * ```typescript
- * admin: {
- *   appearance: {
- *     icon: "BarChart",       // Lucide icon name
- *     label: "Analytics",     // Custom sidebar label
- *     badge: "Beta",          // Badge text
- *     badgeVariant: "secondary",
- *   },
- * }
- * ```
- */
-export interface PluginAdminAppearance {
-  /** Lucide icon name for the plugin's sidebar entry */
-  icon?: string;
-  /**
-   * URL of an image the plugin ships, for a plugin that wants its own branding
-   * rather than a built-in glyph. Takes precedence over `icon` where both are
-   * declared, and the admin scales it rather than cropping, so a rectangular
-   * logo keeps its proportions.
-   *
-   * `icon` remains the common case: a lucide name is theme-aware by
-   * construction, while an image has to work on both the light and the dark
-   * surface on its own.
-   */
-  iconAsset?: string;
-  /** Custom label override (defaults to plugin name) */
-  label?: string;
-  /** Badge text shown next to the plugin name (e.g., "Beta", "New") */
-  badge?: string;
-  /** Badge variant for styling */
-  badgeVariant?: "default" | "secondary" | "destructive" | "outline";
-}
-
-/**
- * Controlled vocabulary for the admin plugins list's category filter.
- *
- * Defined in `./plugin-categories`, which has no imports so the admin can take
- * it from `nextly/config` without the plugin runtime. Re-exported here because
- * this is the module a plugin author already imports to declare one.
- */
-export {
-  PLUGIN_CATEGORIES,
-  isPluginCategory,
-  type PluginCategory,
-} from "./plugin-categories";
-
-// ============================================================
-// Plugin Admin Config Interface
-// ============================================================
-
-/**
- * Plugin admin configuration for sidebar placement and appearance.
- *
- * Allows plugins to declare their sidebar placement, sort order,
- * appearance customization, and description for the plugin settings page.
- *
- * @example
- * ```typescript
- * import { definePlugin, AdminPlacement } from 'nextly';
- *
- * export const analyticsPlugin = definePlugin({
- *   name: 'Analytics Dashboard',
- *   admin: {
- *     placement: AdminPlacement.USERS,
- *     order: 60,
- *     description: 'User analytics and insights',
- *     appearance: {
- *       icon: 'BarChart',
- *       label: 'Analytics',
- *       badge: 'Beta',
- *       badgeVariant: 'secondary',
- *     },
- *   },
- * });
- * ```
- */
-export interface PluginAdminConfig {
-  /**
-   * Immutable sidebar placement for this plugin's items.
-   *
-   * Use `AdminPlacement` constants for TypeScript autocomplete:
-   * - `AdminPlacement.COLLECTIONS` (Collections section)
-   * - `AdminPlacement.SINGLES` (Singles section)
-   * - `AdminPlacement.USERS` (Users inner sidebar)
-   * - `AdminPlacement.SETTINGS` (Settings inner sidebar)
-   * - `AdminPlacement.PLUGINS` (Plugins section, default)
-   *
-   * If not set, falls back to `"plugins"`.
-   */
-  placement?: AdminPlacement;
-
-  /** Sort order when placed in a group (lower = higher position, default: 100) */
-  order?: number;
-
-  /**
-   * Position anchor for standalone plugins.
-   * Specifies which built-in sidebar section this plugin's icon appears after.
-   *
-   * Valid values: `"dashboard"` | `"collections"` | `"singles"` | `"media"` | `"plugins"` | `"users"`
-   *
-   * Only applies when `placement` is `AdminPlacement.STANDALONE`.
-   * If multiple standalone plugins share the same `after`, they are sorted by `order`.
-   * Defaults to `"plugins"` (after the Plugins icon).
-   *
-   * @example
-   * ```ts
-   * admin: {
-   *   placement: AdminPlacement.STANDALONE,
-   *   after: "collections", // icon appears right after Collections
-   *   order: 10,
-   * }
-   * ```
-   */
-  after?:
-    | "dashboard"
-    | "collections"
-    | "singles"
-    | "media"
-    | "plugins"
-    | "users"
-    | "settings";
-
-  /**
-   * Where the plugin's own rail item goes when it is opened, for a plugin
-   * placed `AdminPlacement.STANDALONE`. Written the way a menu item's `to` is:
-   *
-   * - one of the plugin's own pages, as `/admin/plugins/<slug>/<path>`, where
-   *   `<path>` is a `contributes.admin.pages` entry's `path`;
-   * - one of the plugin's own collections, as `/admin/collections/<slug>`,
-   *   with the slug the plugin declares. A host's `rename` is applied, as it
-   *   is to a menu item naming the collection, so the link follows the slug
-   *   the host registered. A sub-path, a query or a hash after either is kept.
-   *
-   * A reader who may not open it (a collection they cannot read, a page whose
-   * `requiredPermission` they lack) is sent where it would go without one.
-   * Without it, the rail item opens the first of the plugin's collections the
-   * reader can see, in the order its panel lists them, and with none, the
-   * first menu item its panel lists. A value naming anything else is ignored,
-   * as if unset, and reported at start-up in development.
-   *
-   * A site can override it per plugin in `admin.pluginOverrides`, as it can
-   * `placement` and `order`.
-   *
-   * @example
-   * ```ts
-   * admin: {
-   *   placement: AdminPlacement.STANDALONE,
-   *   landing: "/admin/plugins/analytics/overview",
-   * }
-   * ```
-   */
-  landing?: string;
-
-  /** Plugin description shown on the plugin settings page */
-  description?: string;
-
-  /** Sidebar appearance customization (icon, label, badge) */
-  appearance?: PluginAdminAppearance;
-}
-
-// ============================================================
-// Plugin Definition Interface
-// ============================================================
-
-/**
- * Plugin definition interface.
- *
- * Defines the structure of a Nextly plugin. Plugins can:
- * - Initialize with access to PluginContext
- * - Transform configuration before services are registered
- *
- * @example
- * ```typescript
- * import { definePlugin } from 'nextly';
- *
- * export const auditLogPlugin = definePlugin({
- *   name: 'audit-log',
- *   version: '1.0.0',
- *
- *   async init(nextly) {
- *     // Log all create/update/delete operations
- *     const logOperation = async (context) => {
- *       nextly.logger.info('Audit', {
- *         collection: context.collection,
- *         operation: context.operation,
- *         user: context.user?.id,
- *         timestamp: new Date().toISOString(),
- *       });
- *     };
- *
- *     nextly.hooks.on('afterCreate', '*', logOperation);
- *     nextly.hooks.on('afterUpdate', '*', logOperation);
- *     nextly.hooks.on('afterDelete', '*', logOperation);
- *   }
- * });
- * ```
- *
- * `W` is the plugin's dashboard widgets, which `definePlugin` infers from `contributes.dashboard`
- * so a site's config, and the admin component map generated from it, can see each one's id,
- * component path and props. It defaults to any widget, which is today's type: a plugin written
- * as a plain object, or in JavaScript, means exactly what it meant.
- */
-export interface PluginDefinition<W extends AnyWidget = AnyWidget> {
-  /**
-   * Unique plugin name.
-   * Used for identification and error messages. `app`, in any letter case, is
-   * reserved: the site's own permissions are stored under that owner, and a
-   * plugin's under its name, so a plugin named `app` is refused at startup.
-   */
-  name: string;
-
-  /**
-   * Plugin semver version.
-   * Required so that other plugins' `dependsOn` ranges can be checked.
-   */
-  version: string;
-
-  /**
-   * @public Author shown in the admin plugins list (a person or an
-   * organization). Convention: mirror the package.json `author` value.
-   */
-  author?: string;
-
-  /**
-   * @public Homepage URL, linked from the admin plugin detail page.
-   * Convention: mirror the package.json `homepage` value.
-   */
-  homepage?: string;
-
-  /**
-   * @public Source repository URL, linked from the admin plugin detail page.
-   * Convention: mirror the package.json `repository` URL.
-   */
-  repository?: string;
-
-  /**
-   * @public Documentation URL, when the docs live somewhere other than the
-   * homepage. Omit if `homepage` already points at the docs.
-   */
-  docsUrl?: string;
-
-  /**
-   * @public SPDX license identifier (e.g. `"MIT"`), shown on the admin plugin
-   * detail page. Convention: mirror the package.json `license` value.
-   */
-  license?: string;
-
-  /**
-   * @public Category the admin plugins list groups and filters by.
-   * A controlled vocabulary rather than free text so filtering stays useful.
-   */
-  category?: PluginCategory;
-
-  /**
-   * @public Free-form descriptive tags, shown on the admin plugin detail
-   * page. Unlike `category` these are not used for filtering.
-   */
-  tags?: string[];
-
-  /**
-   * @public Core-compatibility range, boot-checked. May span majors,
-   * e.g. `'^1 || ^2'`. Prereleases (alpha/beta) count as in-range.
-   */
-  nextly: string;
-
-  /**
-   * @experimental Required plugin dependencies → version range.
-   * Plugins are topologically sorted so dependencies initialize first.
-   */
-  dependsOn?: Record<string, string>;
-
-  /**
-   * @experimental Enhance-if-present dependencies → version range.
-   * Absent optional deps are fine; present-but-incompatible fails fast.
-   */
-  optionalDependsOn?: Record<string, string>;
-
-  /**
-   * @experimental Default `true`. `false` skips behavior (init/hooks/events/
-   * routes/admin) but STILL applies declarative schema. Behavior-skip is
-   * wired.
-   */
-  enabled?: boolean;
-
-  /**
-   * @experimental What this plugin may do beyond its own tables and routes.
-   *
-   * A reviewable contract rather than a sandbox: Nextly runs plugins as
-   * trusted code, and this makes their reach legible before installation. The
-   * runtime surfaces read it — `ctx.fetch` exists only for a plugin that
-   * declared the hosts it calls.
-   */
-  capabilities?: PluginCapabilities;
-
-  /** @experimental Capability names this plugin implements, e.g. "auth-provider". */
-  provides?: string[];
-
-  /**
-   * @experimental Capability → the semver range a providing plugin must
-   * satisfy, matched against THAT PLUGIN's version.
-   *
-   * Checked at boot; it does not order initialisation. A plugin that needs
-   * another to have run its `init` first says so with `dependsOn`.
-   */
-  requires?: Record<string, string>;
-
-  /**
-   * @experimental The version of this plugin's own schema, as a positive
-   * integer.
-   *
-   * Validated as a positive integer at resolve time, and recorded — it is NOT
-   * yet compared against what a database has applied, because no plugin
-   * migration state exists to compare it with. A plugin can therefore boot at
-   * a newer code version than its tables, which is exactly the case this field
-   * will stop once that state does exist. Described here as what it does
-   * rather than what it is for, because a contract nothing enforces reads to a
-   * plugin author as a guarantee.
-   */
-  schemaVersion?: number;
-
-  /**
-   * @public Declarative contributions — introspectable without running
-   * the plugin. Consumed incrementally by later phases. See {@link PluginContributions}.
-   */
-  contributes?: PluginContributions<W>;
-
-  /**
-   * Collections provided by this plugin.
-   *
-   * @deprecated Prefer `contributes.collections` (wired by the schema pipeline in
-   * P2). Still read by the admin sidebar (routeHandler) — kept for backward
-   * compatibility and merged today via the plugin's own `setup` transformer.
-   */
-  collections?: CollectionConfig[];
-
-  /**
-   * Admin configuration for sidebar placement and plugin metadata.
-   *
-   * Controls where the plugin's items appear in the sidebar (placement/order)
-   * and its appearance + settings-page blurb. This is **complementary** to
-   * `contributes.admin`: `admin` = placement & appearance; `contributes.admin`
-   * = the declarative menu/pages/settings/views surface. Both are retained.
-   */
-  admin?: PluginAdminConfig;
-
-  /**
-   * @public Escape-hatch config transformer; all `setup`s run before any
-   * `init`. Don't mutate the config — spread and return a new object.
-   *
-   * @param config - Current configuration
-   * @returns Modified configuration
-   */
-  setup?: (config: NextlyServiceConfig) => NextlyServiceConfig;
-
-  /**
-   * @public Plugin initialization function.
-   *
-   * Called after all services are registered.
-   * Receives PluginContext for service access and hook registration.
-   *
-   * @param context - PluginContext with services, db, logger, events, config, hooks
-   */
-  init?: (context: PluginContext) => Promise<void> | void;
-
-  /**
-   * @experimental Runs once per boot, after EVERY plugin's `init` and after
-   * routes are registered.
-   *
-   * `init` cannot see the finished system: plugins initialise in dependency
-   * order, so anything a plugin does there observes only the part of the boot
-   * that has already happened. A plugin that wants to read the assembled
-   * picture — every route, every contributed service — does it here.
-   *
-   * A throw fails boot, exactly as one from `init` does: a plugin that cannot
-   * finish starting has not started.
-   */
-  onReady?: (context: PluginContext) => Promise<void> | void;
-
-  /**
-   * @experimental Runs when the plugin is INSTALLED, after its migrations.
-   *
-   * Never called during an ordinary boot, so it is the right place for
-   * one-time setup — seeding a row, registering with an external service —
-   * that would otherwise run on every start. Must be idempotent regardless: an
-   * install can be retried after a failure part-way through.
-   */
-  onInstall?: (context: PluginContext) => Promise<void> | void;
-
-  /**
-   * @experimental Runs when the plugin is UNINSTALLED, before its down
-   * migrations, so its tables are still readable.
-   *
-   * `keepData` tells it which kind of uninstall this is: with data kept, the
-   * tables survive and an external deregistration may still be wanted; without
-   * it, this is the last moment anything can read them.
-   */
-  onUninstall?: (
-    context: PluginContext,
-    opts: { keepData: boolean }
-  ) => Promise<void> | void;
-
-  /**
-   * @experimental Runs after a completed `nextly migrate` (and
-   * `nextly migrate:fresh`): every migrate that leaves nothing pending, after
-   * its schema, access and other post-schema steps. Never at a boot, never in
-   * a dry run, and not when `--step` leaves migrations pending.
-   *
-   * The place for work a deploy owes once the schema is in step and that no
-   * request should wait for, such as filling an index for content that
-   * existed before it. `run.applied` counts the migrations this run applied,
-   * 0 when it found nothing to apply: the hook runs either way.
-   *
-   * It runs after migrate's lock is released, so two migrates (or a migrate
-   * and a running app) can run it at the same time: it must be idempotent and
-   * safe when run twice at once. A throw makes the command exit non-zero once
-   * every plugin's hook has run; the schema it applied stays applied, and
-   * running `nextly migrate` again runs the hook again.
-   */
-  onMigrate?: (
-    context: PluginContext,
-    run: { applied: number }
-  ) => Promise<void> | void;
-
-  /**
-   * @public Teardown on shutdown / HMR / test teardown.
-   * Invocation is wired.
-   */
-  destroy?: (context: PluginContext) => Promise<void> | void;
-
-  /**
-   * @experimental Framework-owned entity remap. Rename this plugin's
-   * contributed entity slugs at registration — declared slug → new slug — to
-   * avoid collisions or match house naming. Returns a NEW definition; the
-   * plugin keeps working because it references its own entities via `ctx.self`.
-   *
-   * @example
-   * ```ts
-   * defineConfig({ plugins: [formBuilder().plugin.rename({ forms: "contact-forms" })] })
-   * ```
-   */
-  rename?: (map: Record<string, string>) => PluginDefinition<W>;
-
-  /**
-   * @internal Accumulated declared-slug → new-slug map from `rename()`.
-   * Consumed by the schema fold (renames merged slugs + the plugin's own
-   * `relationTo`) and by `resolvePluginSelf` (builds `ctx.self`). Not for
-   * plugin authors to set directly.
-   */
-  renameMap?: Record<string, string>;
-}
-
-// ============================================================
-// Helper Functions
-// ============================================================
-
-/**
- * Define a plugin with type safety.
- *
- * This is a helper function that provides TypeScript autocomplete
- * when defining plugins. It simply returns the definition as-is.
- *
- * @param definition - Plugin definition
- * @returns The same definition (for type inference)
- *
- * @example
- * ```typescript
- * import { definePlugin } from 'nextly';
- *
- * export const myPlugin = definePlugin({
- *   name: 'my-plugin',
- *   version: '1.0.0',
- *
- *   async init(nextly) {
- *     // Full TypeScript autocomplete available
- *     nextly.services.collections.listCollections();
- *   }
- * });
- * ```
- */
-export type {
-  PluginConfig,
-  PluginEmailSettings,
-  PluginSummary,
-} from "./plugin-config-view";
-
-// Generic over the widgets only, inferred from `contributes.dashboard.widgets`, so each keeps its
-// id, component path and props for the site's config and the admin component map generated from
-// it. Not over the whole definition: inferring that would narrow every field of every plugin,
-// and a variable holding one plugin could no longer be given another. With no dashboard, `W`
-// has nothing to infer from and stays any widget, which is today's type.
-export function definePlugin<W extends AnyWidget = AnyWidget>(
-  definition: PluginDefinition<W>
-): PluginDefinition<W> {
-  // A plugin's name keys what it stores (its secrets, digests and settings). A name holding a lone
-  // surrogate encodes to UTF-8 as a replacement character, so two such names would key alike and
-  // reach each other's values: refused here, where every keyed use of the name begins.
-  if (typeof definition.name === "string" && !isWellFormed(definition.name)) {
-    throw NextlyError.configuration({
-      logMessage:
-        "A plugin's name must be well-formed Unicode: it holds a lone surrogate, which would key its stored values alike with another name's.",
-      logContext: { reason: "plugin-name-ill-formed" },
-    });
-  }
-  const withRename: PluginDefinition<W> = {
-    ...definition,
-    // Framework remap: returns a NEW definition with the rename map
-    // merged. The original is left untouched (pure); chainable.
-    rename(map: Record<string, string>): PluginDefinition<W> {
-      return definePlugin({
-        ...withRename,
-        renameMap: { ...(withRename.renameMap ?? {}), ...map },
-      });
-    },
-  };
-  return withRename;
-}
-
-/**
- * Create a PluginContext from the DI container.
- *
- * This factory function creates a PluginContext by retrieving
- * services from the container. It should be called after
- * `registerServices()` has been invoked.
- *
- * The config is frozen to prevent accidental modification.
- *
- * @param getServiceFn - Function to get services from container
- * @param hookRegistry - Hook registry for plugin hook registration
- * @returns Fully initialized PluginContext
- *
- * @example
- * ```typescript
- * import { getService, getHookRegistry } from 'nextly';
- *
- * // Create context for plugin initialization
- * const context = createPluginContext(getService, getHookRegistry());
- *
- * // Initialize plugins
- * for (const plugin of plugins) {
- *   await plugin.init?.(context);
- * }
- * ```
- *
- * @internal Core wiring, not an entry point for plugin authors. The DI
- * container and the auth deps bridge build a context; a plugin receives one.
- * It is absent from `@nextlyhq/plugin-sdk` and from that package's
- * STABILITY.md for that reason.
- *
- * `getServiceFn` is typed from {@link PLUGIN_SERVICE_NAMES}, so a resolver must
- * answer every name in that list.
- */
-/**
- * Every service name `createPluginContext` may ask its resolver for.
- *
- * Declared once and consumed by both the context and its resolver, so the two
- * cannot disagree about what may be asked for. A resolver missing a name here
- * fails to compile; without the shared list it would instead throw
- * `Unknown service` at runtime, and nothing earlier would catch it — the
- * resolver reaches `createPluginContext` through a cast, so the compiler cannot
- * check it, and `ctx.services` members are getters, so enumerating the object
- * reports a name without ever invoking it.
- */
-export const PLUGIN_SERVICE_NAMES = [
-  "collectionService",
-  "userService",
-  "mediaService",
-  "emailService",
-  "versionsService",
-  "singleRegistryService",
-  // The Singles read a plugin's own-Single read goes through
-  // (`ownCollections.getSingleInTransaction`), resolved on first use.
-  "singleEntryService",
-  // The registries a host read judges a collection's, a Single's and a
-  // component's fields from (`ownCollections.*Host*InTransaction`).
-  "collectionRegistryService",
-  "fieldGroupRegistryService",
-  "db",
-  "relations",
-  "dialect",
-  "logger",
-  "config",
-  "adapter",
-  // The registration's job registry and the database its runner uses, so a
-  // plugin's `runSweepNow` runs against the instance that built its context,
-  // never whichever one the process container holds at the time.
-  "jobRegistry",
-  "jobsDatabase",
-  // The registration's fast webhook drain, or `null` where webhooks are not
-  // registered, so a plugin's committed event is offered to the drain of the
-  // instance that recorded it.
-  "webhookFastDrainScheduler",
-  // `nextly_meta`, where each plugin's sealed digest key is kept
-  // (`ctx.security.digests`).
-  "metaService",
-] as const;
 
 /** The app's own surface depends on no plugin: it owns what the app owns. */
 const NO_DEPENDENCIES: ReadonlySet<string> = new Set();
@@ -2047,57 +560,6 @@ function buildPluginDatabase(
   };
 }
 
-/** One of the names a plugin-context resolver must answer. */
-export type PluginServiceName = (typeof PLUGIN_SERVICE_NAMES)[number];
-
-/**
- * The slice of the database adapter core's own stores need: a transaction
- * that can carry awaited work on EVERY dialect. Drizzle's better-sqlite3
- * transaction cannot (the driver refuses an async callback), so SQLite
- * writes ride the adapter's manual `BEGIN IMMEDIATE` implementation — this
- * type names the one method that makes dialect-correct transactions
- * reachable without binding plugin-context to an adapter class, and the
- * `afterCommit` a store announces its committed change through.
- */
-export interface AdapterTransactions
-  extends AfterCommitAdapter,
-    OpenTransactionProbe {
-  /**
-   * The callback receives the transaction's own context, whose `getDrizzle()`
-   * is bound to the transaction's connection. Ignoring it and using the pooled
-   * handle runs the work on a DIFFERENT connection on PostgreSQL and MySQL,
-   * outside the transaction. Passing a relations config returns an instance
-   * on that same connection with the relational query API enabled. On SQLite
-   * a call made inside an open transaction nests as a savepoint.
-   */
-  transaction: <T>(
-    work: (tx: AdapterTransactionHandles) => Promise<T>,
-    /** The isolation and access mode, where the caller asked for one. */
-    options?: TransactionOptions
-  ) => Promise<T>;
-  /**
-   * Run work with every outermost transaction it opens bounded by the
-   * database (the adapter's `withTransactionBounds`); absent on an adapter
-   * that offers none, where the work runs as given.
-   */
-  withTransactionBounds?: <T>(
-    bounds: PluginTransactionBounds,
-    work: () => Promise<T>
-  ) => Promise<T>;
-  /**
-   * The pooled Drizzle handle, relations-enabled when given a config. Used
-   * for `ctx.db.query` OUTSIDE a transaction; inside one, the transaction
-   * context's `drizzleWithRelations(relations)` is the handle to use.
-   */
-  getDrizzle: <D = unknown>(relations?: AnyRelations) => D;
-}
-
-/** The Drizzle handles bound to one transaction's connection. */
-export interface AdapterTransactionHandles {
-  getDrizzle: <D = unknown>() => D;
-  drizzleWithRelations: <D = unknown>(relations: AnyRelations) => D;
-}
-
 /**
  * The transaction's full adapter context when the adapter handed one, which
  * every adapter core ships does; undefined for one that supplies only the two
@@ -2228,87 +690,6 @@ function asReceivedWebhooksAdapter(
       "The adapter this plugin context resolves has no transaction, transactionOpenInFlow or dialect, which received-webhook claims need.",
     logContext: { reason: "received-webhooks-adapter-incomplete" },
   });
-}
-
-/**
- * @experimental The handle a plugin receives as `ctx.db.raw`: Drizzle's fluent
- * builder and a transaction whose handle is the same restricted builder. For
- * a plugin that declares `capabilities.db.rawSql` and that the app lists in
- * `db.rawSqlPlugins`, it is the live Drizzle instance instead, `execute` and
- * `run` included. No ownership check: it reaches every table.
- */
-export interface PluginRawDatabase extends DatabaseInstance {
-  /**
-   * Run `work` in one transaction: it commits when `work` resolves and rolls
-   * back when it throws. The handle `work` receives is the restricted builder,
-   * without a nested `transaction`; with `rawSql` it is the live handle, whose
-   * `transaction` nests as a savepoint. Write through it: another service
-   * called inside runs on its own connection on PostgreSQL and MySQL, outside
-   * this transaction. `ctx.settings.set` is refused inside it on every
-   * dialect: write the setting after the transaction.
-   *
-   * On SQLite the transaction holds the database's only connection until it
-   * ends. A service called inside joins it as a savepoint,
-   * and its rows roll back with it; what it does after its write (after
-   * hooks, events, cache revalidation, webhook delivery) waits until this
-   * transaction commits, runs before `transaction` resolves, and never runs if
-   * it rolls back. Deleting media is refused inside it,
-   * including from a collection hook a service runs inside it, since a
-   * rollback could not bring the stored files back with the row, and a
-   * focal-point change keeps the superseded image variants rather than
-   * deleting them. Core's own transactions are unaffected: a collection hook
-   * that deletes media outside a plugin's transaction still deletes it.
-   * Other requests' statements wait for it or run inside it.
-   * On SQLite, nested transactions (a nested `ctx.db.transaction`, or a
-   * service called inside) run one at a time, in the order they are started.
-   * A nested transaction must never wait for one started after it in the same
-   * transaction, such as a memoised promise a later sibling started: neither
-   * settles, the database's only connection stays in the open transaction,
-   * every later transaction waits, and other requests' writes land in it
-   * uncommitted and are lost on restart.
-   * Keep it short, and never await network I/O (`ctx.fetch`) inside it.
-   *
-   * `tx` lives only as long as `work`: once `work` has settled, every method
-   * of `tx` refuses. A builder made from `tx` inside `work` and run after it
-   * is not refused, so finish every statement before `work` returns.
-   */
-  transaction<T>(work: (tx: DatabaseInstance) => Promise<T>): Promise<T>;
-}
-
-/**
- * @experimental What a plugin declares it may do beyond its own tables and
- * routes: `PluginDefinition.capabilities`.
- */
-export interface PluginCapabilities {
-  /**
-   * Hosts `ctx.fetch` may reach: an exact hostname or one leading `*.`
-   * wildcard. Absent means `ctx.fetch` is not available at all.
-   */
-  net?: { outbound: string[] };
-  /**
-   * Declares that the plugin runs raw SQL. Default false. Without it,
-   * `ctx.db.raw` has no `execute` or `run`; with it, `ctx.db.raw` is the live
-   * Drizzle instance. The app must also list the plugin in
-   * `db.rawSqlPlugins`, or the boot refuses, naming the line to add. A
-   * reviewed grant, not an enforced boundary.
-   */
-  db?: { rawSql?: boolean };
-  /**
-   * Settings key paths stored encrypted and redacted on read, dot-separated
-   * for nested values (`providers.google.clientSecret`).
-   */
-  secrets?: string[];
-  /**
-   * `login: true` lets the plugin finish logins with
-   * `ctx.auth.completeLogin`, which signs in whichever account it names.
-   * Its strategy names must begin with `<plugin-slug>:`.
-   *
-   * Declaring it is not enough: the app must also list the plugin in
-   * `auth.loginPlugins`, or the boot refuses, naming the line to add. A
-   * `determineUser` auth hook counts as this capability too, since it decides
-   * who is signed in.
-   */
-  auth?: { login?: boolean };
 }
 
 /** The four fluent methods of a Drizzle handle, and nothing else. */
@@ -2482,6 +863,130 @@ function fieldsBySlug<R extends { slug: string }, F>(
   fieldsOf: (record: R) => F
 ): ReadonlyMap<string, F> {
   return new Map(records.map(record => [record.slug, fieldsOf(record)]));
+}
+
+/** The owner core's own declarations are kept under, in a context with no plugin. */
+const CORE_SENDS_OWNER = "nextly";
+
+/** The longest name a kind of held send or side effect may have. */
+const MAX_HELD_KIND = 64;
+
+/** `words`, checked: what a held kind is called, one and many, each with text in it. */
+function heldWordsOf(words: unknown, what: string): void {
+  const ok =
+    typeof words === "object" &&
+    words !== null &&
+    ["one", "other"].every(key => {
+      const value = (words as Record<string, unknown>)[key];
+      return typeof value === "string" && value.trim() !== "";
+    });
+  if (!ok) {
+    throw NextlyError.invalidInput({
+      message: `${what} needs \`words\`: what one is called and what many are, such as { one: "newsletter", other: "newsletters" }.`,
+    });
+  }
+}
+
+/** `kind`, checked: a name with text in it, of at most 64 characters. */
+function heldKindOf(kind: unknown, what: string): string {
+  if (
+    typeof kind !== "string" ||
+    kind.trim() === "" ||
+    kind.length > MAX_HELD_KIND
+  ) {
+    throw NextlyError.invalidInput({
+      message: `${what} needs a kind: a name of 1 to ${MAX_HELD_KIND} characters.`,
+    });
+  }
+  return kind.trim();
+}
+
+/**
+ * The context's `site` view: the environment service's answer, narrowed to
+ * what a plugin reads and frozen, so a plugin can neither set the environment
+ * nor change
+ * the answer another reader gets. The service is loaded on the first read,
+ * so a context that never asks does not load it. The production addresses
+ * are the deploy's, read from the process at each ask, as the plugins read
+ * them before core held them: they need no database, and a test that names
+ * them after the start is answered with them.
+ *
+ * What the plugin declares about the sends it holds is kept under its name
+ * (`owner`), and taken back before the plugin starts again, as its hooks are.
+ */
+function pluginSiteView(
+  pluginName: string | undefined,
+  /**
+   * The registration's own `nextly_meta`, where held sends are kept: an older
+   * registration's callback, run after a reload, keeps to its own database.
+   */
+  heldSendStore: () => DeclaringMeta
+): PluginSiteView {
+  const owner = pluginName ?? CORE_SENDS_OWNER;
+  /** Take a registration back when the plugin starts again. */
+  const tracked = (undo: () => void): void => {
+    if (pluginName !== undefined) recordPluginSubscription(pluginName, undo);
+  };
+  return Object.freeze({
+    async read(): Promise<PluginSiteReading> {
+      const { currentSiteEnvironment } = await import(
+        "../domains/environments/current"
+      );
+      const state = await currentSiteEnvironment();
+      return Object.freeze({
+        environment: state.environment,
+        held: state.held,
+      });
+    },
+    bulkSends: Object.freeze({
+      handle(kind: string, handlers: BulkSendHandlers): void {
+        const name = heldKindOf(kind, "ctx.site.bulkSends.handle");
+        heldWordsOf(handlers?.words, "ctx.site.bulkSends.handle");
+        // Checked by kind, not called: a plugin written without types can
+        // hand anything here.
+        if (
+          typeof handlers.release !== "function" ||
+          !["function", "undefined"].includes(typeof handlers.discard)
+        ) {
+          throw NextlyError.invalidInput({
+            message:
+              "ctx.site.bulkSends.handle needs `release`, a function that sends one now, and an optional `discard`.",
+          });
+        }
+        tracked(registerBulkSendKind(owner, name, handlers));
+      },
+      async declare(send: BulkSendDeclaration): Promise<BulkSendDecision> {
+        // Loaded on the first declaration, as the environment service is.
+        const { declareBulkSend, siteSendsNow } = await import(
+          "../domains/environments/bulk-sends/declare"
+        );
+        return declareBulkSend(
+          {
+            meta: heldSendStore(),
+            // Whether the site sends now, as `read()` answers its environment.
+            sendsNow: siteSendsNow,
+            now: () => new Date(),
+          },
+          owner,
+          send
+        );
+      },
+    }),
+    declareHeld(kind: string, held: HeldKindDeclaration): void {
+      const name = heldKindOf(kind, "ctx.site.declareHeld");
+      heldWordsOf(held?.words, "ctx.site.declareHeld");
+      if (typeof held.count !== "function") {
+        throw NextlyError.invalidInput({
+          message:
+            "ctx.site.declareHeld needs `count`, a function answering how many wait now.",
+        });
+      }
+      tracked(registerHeldKind(owner, name, held));
+    },
+    get productionAddresses(): readonly string[] {
+      return deployProductionAddresses();
+    },
+  });
 }
 
 export function createPluginContext(
@@ -2993,15 +1498,23 @@ export function createPluginContext(
   });
 
   // Built once per context rather than per call: it closes over the
-  // allowlist, and nothing about it changes between requests.
-  const pluginFetch = plugin ? createPluginFetchFor(plugin) : undefined;
+  // allowlist, and nothing about it changes between requests. The owner's
+  // private hosts come from the consent read before any `setup` ran, under
+  // the name the boot resolved, never from `config.security`, which a
+  // transformer may have rewritten.
+  const pluginFetch = plugin
+    ? createPluginFetchFor(
+        plugin,
+        privateHostsFor(config.pluginConsent, bootNameOf(plugin))
+      )
+    : undefined;
   const pluginPrincipals = plugin ? createPluginPrincipals(plugin) : undefined;
   const pluginLimits = plugin ? createPluginLimits(plugin) : undefined;
   // Whose secrets and webhook types this context reaches: the plugin's, or
   // core's for a context built without one. The boot-time name, not the
   // mutable one: a plugin renaming itself in `init` onto a listed name must
   // not reach that name's secrets or webhook types.
-  const owner = plugin === undefined ? "nextly" : bootNameOf(plugin);
+  const owner = plugin === undefined ? CORE_SECRETS_OWNER : bootNameOf(plugin);
 
   const filterRegistry = getFilterRegistry();
   filterRegistry.setLogger(logger);
@@ -3164,14 +1677,20 @@ export function createPluginContext(
       // access like `versions` below, so a context built by a caller that
       // never manages users asks nothing of the service it was handed.
       get users() {
-        return methodFacade(userService.forPlugins(), PLUGIN_USER_METHODS);
+        return usersForPlugin(userService.forPlugins());
       },
       media: mediaForPlugin(mediaService),
       // A plugin's keys are its own: scoped to its name, so two plugins, or a
       // plugin and the site, never name one send with the same key.
       email: Object.freeze({
+        // Its sends attach private files from its own collections only, the
+        // ones `ctx.files` reaches: `self` names both, so they agree.
         ...methodFacade(
-          scopedSender(emailService, emailScope),
+          scopedSender(
+            emailService,
+            emailScope,
+            Object.values(self.collections)
+          ),
           PLUGIN_EMAIL_METHODS
         ),
         // Its own queued emails only, and its own digests, by its scope.
@@ -3215,7 +1734,7 @@ export function createPluginContext(
       get versions() {
         const versions = getServiceFn("versionsService");
         return Object.freeze({
-          ...methodFacade(versions, PLUGIN_VERSIONS_READS),
+          ...pluginVersionReads(() => versions),
           ...pluginVersionWrites(() => versions, pluginName),
           listEvents: readEventsForPlugin,
         });
@@ -3263,6 +1782,7 @@ export function createPluginContext(
     logger,
     events,
     nextlyVersion: getCoreVersion(),
+    startMode: registrationMode(),
     self,
     config: pluginConfigView(config),
     hooks: pluginHooks,
@@ -3274,6 +1794,7 @@ export function createPluginContext(
       onTeardown: undo => {
         if (pluginName) recordPluginSubscription(pluginName, undo);
       },
+      config,
     }),
     filters: pluginFilters,
     actions: pluginActions,
@@ -3322,12 +1843,29 @@ export function createPluginContext(
             env.NEXTLY_SECRET_PREVIOUS
           ),
       }),
+      // Bound to this plugin's boot name, so it opens only what this plugin
+      // sealed. The secrets are read per call, as its settings read them, so
+      // a rotation applies at once. A context built without a plugin (the
+      // auth strategies', an app hook's) gets one that refuses: those share
+      // one owner, and a package's auth strategy is handed one, so it could
+      // otherwise open what another of them sealed.
+      sealed: plugin
+        ? createPluginSealedValues({
+            owner,
+            current: () => env.NEXTLY_SECRET,
+            secrets: () => pluginSettingsSecrets(env),
+          })
+        : createPluginlessSealedValues(),
     },
     // Kept within this plugin's name, which decides the types it may record.
     // The adapter is read per call and through this context's own resolver,
     // as the secrets helper's is.
     // Under the same name as its webhooks: a plugin expires its own tags.
     cache: createPluginCache(owner),
+    // The site's environment and held state, read-only. A plain frozen object,
+    // as it holds no per-request state; the environment service keeps the one
+    // answer.
+    site: pluginSiteView(pluginName, () => getServiceFn("metaService")),
     webhooks: createPluginWebhooks(
       owner,
       () => asSecretsAdapter(getServiceFn("adapter")),
@@ -3357,6 +1895,15 @@ export function createPluginContext(
       : {}),
     ...(pluginFetch ? { fetch: pluginFetch } : {}),
     ...(plugin?.contributes?.audit ? { audit: createPluginAudit(plugin) } : {}),
+    // Only for a plugin that declares Inbox kinds, bound to them: it records
+    // and fixes its own, never core's or another plugin's.
+    // Bound to the plugin's boot-time name (`owner`), which its kinds were
+    // published under, not the mutable one: a plugin renaming itself in
+    // `init` neither loses its own kinds nor takes another plugin's.
+    ...pluginNoticesOf(plugin, owner),
+    // Only for a plugin with a collection of files, bound to the collections
+    // `self` names, so `ctx.files` reaches exactly the plugin's own.
+    ...(declaresFiles(plugin) ? { files: createPluginFiles(self, owner) } : {}),
     // Only for a plugin that registers kinds: a context with nothing of its
     // own to recognise has no use for it, as one with no settings has none
     // for `settings`.
@@ -3408,8 +1955,10 @@ function emitAfterCommit(
   }
   // Held while the calling flow is inside a transaction, run now (before
   // this returns) when it is not: the adapter's own rule for what runs after
-  // a commit, so a plugin's event and core's after-commit work agree.
-  void adapter().afterCommit(deliver, error => {
+  // a commit, so a plugin's event and core's after-commit work agree,
+  // delivered outside an in-transaction handler that emitted it, as that work
+  // is.
+  void adapterAfterCommit(adapter(), deliver, error => {
     logger.error("A plugin's event could not be delivered after commit", {
       error: error instanceof Error ? error.message : String(error),
     });

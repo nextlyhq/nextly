@@ -52,6 +52,9 @@ export interface MediaFilesRecord {
   mimeType: string;
   url: string;
   thumbnailUrl?: string | null;
+  /** The admin-only thumbnails, each stored beside the original as the 480 px one is. */
+  thumbnail96Url?: string | null;
+  thumbnail320Url?: string | null;
   sizes?: unknown;
 }
 
@@ -100,8 +103,8 @@ export interface StoredFiles {
 }
 
 /**
- * Every file stored for an item: its original, every image size and the
- * thumbnail made at upload. Resized copies are not among them: no record
+ * Every file stored for an item: its original, every image size, the
+ * thumbnail made at upload and its two admin thumbnails. Resized copies are not among them: no record
  * names one, so they are found from the original when it is removed
  * ({@link copiesToRemove}). The record holds only that thumbnail's URL, so
  * its path is worked out from what the record holds about the original; a
@@ -130,13 +133,20 @@ export function storedFilesOf(
     Object.values(parseSizes(media.sizes) ?? {}).map(variant => variant?.url)
   );
   const unlocated: string[] = [];
-  if (media.thumbnailUrl && !sizeUrls.has(media.thumbnailUrl)) {
+  // The 480 px thumbnail and the two admin thumbnails, each recorded by its
+  // URL alone and stored beside the original, so each is located the same way.
+  for (const thumbnailUrl of [
+    media.thumbnailUrl,
+    media.thumbnail96Url,
+    media.thumbnail320Url,
+  ]) {
+    if (!thumbnailUrl || sizeUrls.has(thumbnailUrl)) continue;
     const thumbnail = siblingStoredPath(
       { path: media.filename, url: media.url },
-      media.thumbnailUrl
+      thumbnailUrl
     );
     if (thumbnail) paths.push(thumbnail);
-    else unlocated.push(media.thumbnailUrl);
+    else unlocated.push(thumbnailUrl);
   }
   return { paths: [...new Set(paths.filter(Boolean))], unlocated, notHere };
 }

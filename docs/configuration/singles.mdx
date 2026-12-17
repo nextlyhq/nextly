@@ -9,7 +9,7 @@ A single is a one-off document — content that exists as exactly one instance. 
 
 > **Source of truth:** the `SingleConfig` interface lives in `packages/nextly/src/singles/config/types.ts`. The `defineSingle()` helper is in `packages/nextly/src/singles/config/define-single.ts`.
 
-<Tabs items={["Code-first", "Visual Schema Builder"]}>
+<Tabs items={["Code-first", "Schema Builder"]}>
 <Tab value="Code-first">
 
 ## Defining a single
@@ -81,16 +81,16 @@ export default defineConfig({
 ```
 
 </Tab>
-<Tab value="Visual Schema Builder">
+<Tab value="Schema Builder">
 
-## Creating a single in the Visual Schema Builder
+## Creating a single in the Schema Builder
 
-The Nextly admin panel ships with a Visual Schema Builder for creating singles without writing code. (We'll just call it the Schema Builder below.)
+The Nextly admin panel ships with a Schema Builder for creating singles without writing code.
 
 1. Open the admin panel and navigate to **Builder > Singles**.
 2. Click **Create Single**.
 3. Enter a slug (e.g. `site-settings`) and a display label.
-4. Add fields using the drag-and-drop field editor.
+4. Add fields with **Add field**, and drag them to reorder.
 5. Configure access control and hooks through the UI.
 6. Click **Save**.
 
@@ -195,29 +195,45 @@ Configure how the single appears in the admin panel via the `admin` property.
 
 | Property       | Type      | Default    | Description                                                                            |
 | -------------- | --------- | ---------- | -------------------------------------------------------------------------------------- |
-| `group`        | `string`  | None       | Sidebar group name.                                                                    |
+| `group`        | `string`  | None       | The Content menu group, written as shown (`group: "Site"`), the same setting collections use. The Content panel still lists Singles together under Singles. See [Content menu groups](/docs/configuration/collections#content-menu-groups). |
 | `icon`         | `string`  | None       | Lucide icon name (e.g. `"Settings"`, `"Menu"`, `"Home"`).                              |
 | `hidden`       | `boolean` | `false`    | Hide from sidebar navigation (still reachable via direct URL and API).                 |
 | `order`        | `number`  | `100`      | Sort order within sidebar group (lower = higher).                                      |
-| `sidebarGroup` | `string`  | None       | Custom sidebar group slug; moves the entry from its default section to a custom group. |
+| `sidebarGroup` | `string`  | None       | **Deprecated:** use `group`. A custom group's slug, still read as the Content menu group when `group` is not set. |
 | `description`  | `string`  | None       | Help text below the single title.                                                      |
 | `opensIn`      | `string`  | Main field | Experimental. See [Where a Single opens](#where-a-single-opens).                       |
+| `mainField`    | `string`  | Its only such field | Experimental. The field it opens on, of several. See [Where a Single opens](#where-a-single-opens). |
 
 > **Singles do not support `useAsTitle`, `pagination`, `preview`, or admin-component overrides** — those concepts are collection-specific.
+
+### A Single's title and slug
+
+Every Single has a `title` and a `slug` column. When its `fields` declare
+neither, Nextly adds them: the title is the Single's label and the slug its
+`slug`, the editor shows the title read-only, and every save keeps both as the
+config says.
+
+A Single that declares its own top-level `title` (or `slug`) field gets no
+field of Nextly's in its place. That field is content like any other: the
+editor shows what it stores, lets you edit it, applies its own rules (such as
+`required`), and saves what you typed. Its first value is its own
+`defaultValue`, not the label.
 
 ### Where a Single opens
 
 A Single opens where a collection's entry of the same shape would, by the one
 rule in [Where an entry opens](/docs/plugins/admin-ui#where-an-entry-opens).
-With the Page Builder installed, a Single whose main field is a page layout,
-such as a Homepage with a title and a `blocks` field, opens straight in the
-builder from the sidebar, the Content screen, the dashboard and every other
-link that opens it. The builder's **⋯** menu offers **Open as form**, and its
-back arrow reads **Back to content** and returns to the Content screen. A
-Single whose main field is anything else opens as its form, and so does one
-opened by a reader who may only read it, or in a language other than the
-default.
+With the Page Builder installed, a Single with a page layout, such as a
+Homepage with a title and a `blocks` field, opens straight in the builder from
+the sidebar, the Content screen, the dashboard and every other link that opens
+it, wherever the `blocks` field sits among its fields. The builder's **⋯** menu
+offers **Open as form**, and its back arrow reads **Back to content** and
+returns to the Content screen. A Single with no `blocks` field opens as its
+form, and so does one opened by a reader who may only read it, or in a
+language other than the default.
 
+A Single with two `blocks` fields names the one it opens on with
+`admin: { mainField: "layout" }`; startup is refused when it names none.
 To keep a Single opening as its form, set `admin: { opensIn: "form" }` on it.
 Startup is refused when a Single's `opensIn` names a view it can't open in: one
 no plugin offers on a field type, or one whose field type isn't among its
@@ -232,9 +248,9 @@ A Single's editor has a side panel that reads, top to bottom:
 2. **Status**, **Publishing** and **Language**, where the Single has drafts or languages.
 3. **Last changed**: how long ago, and who made the change, named as their account names them now and never by email. **History** opens the Single's history, where it keeps versions and you may read them.
 4. Any sections plugins add to the Single's page.
-5. **For developers**: the API address (`/admin/api/singles/<slug>`, the one "View API response" reads) and the document's ID, each with a copy button.
+5. **Details**: the API address (`/admin/api/singles/<slug>`, the one "View API response" reads) and the document's ID, each with a copy button. It is always last, and folds from its heading; the fold is remembered for each person.
 
-"For developers" takes the place of a collection entry's Details, under the same name, `details`. A plugin section placed `before: "details"` sits above it, and one placed `after: "details"` (the SEO plugin's search lines) sits straight under it, as it does under an entry's Details.
+A Single's Details is placed as a collection entry's is, under the same name, `details`. A plugin section placed `before: "details"` or `after: "details"` (the SEO plugin's search lines) sits above it, so the panel ends on Details either way. "Copy ID" in the title's menu copies the ID too.
 
 ## Access control
 
@@ -354,4 +370,4 @@ export default defineSingle({
 - [Collections](/docs/configuration/collections) — content types with multiple entries
 - [Fields](/docs/configuration/fields) — every field type and validation option
 - [Field Groups](/docs/configuration/field-groups) — reusable field groups for collections and singles
-- [Visual Schema Builder](/docs/schema-builder) — create singles visually with drag-and-drop
+- [Schema Builder](/docs/schema-builder) — create singles in the admin

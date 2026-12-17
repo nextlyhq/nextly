@@ -70,6 +70,7 @@ import { senderOf } from "../utils/submission-title";
 
 import { SUBMISSION_COUNT_KEY } from "./components/editor/useSubmissionCount";
 import { browserLabel } from "./components/submissions/browser-label";
+import { SubmissionFilesProvider } from "./components/submissions/PrivateFileCard";
 import {
   canEditAnswer,
   ConsentValue,
@@ -432,7 +433,7 @@ function SubmissionBar({
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
-                  className="text-destructive focus:text-destructive"
+                  variant="destructive"
                   onSelect={() => setConfirmDelete(true)}
                 >
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -658,11 +659,14 @@ function AnswersBox({
         ) : null
       }
     >
-      {draft.editing ? (
-        <AnswerEditor fields={fields} asked={asked} draft={draft} />
-      ) : (
-        <SubmissionAnswers asked={asked} data={submission.data ?? {}} />
-      )}
+      {/* The submission's private files, read once for every file answer. */}
+      <SubmissionFilesProvider submissionId={String(submission.id)}>
+        {draft.editing ? (
+          <AnswerEditor fields={fields} asked={asked} draft={draft} />
+        ) : (
+          <SubmissionAnswers asked={asked} data={submission.data ?? {}} />
+        )}
+      </SubmissionFilesProvider>
     </Box>
   );
 }

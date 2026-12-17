@@ -197,3 +197,17 @@ describe("pasting copied blocks", () => {
     expect(plan.problem).toBe("empty");
   });
 });
+
+describe("pasting a heading with line breaks", () => {
+  it("keeps each break where it was, as the newline it is stored as", () => {
+    const heading = node("h", {
+      type: "core/heading",
+      props: { text: "YOUR WORKING\nPARTNER.", level: "h2" },
+    });
+    const after = pasted(page([]), [heading], { index: 0 });
+    expect(after.nodes[0]?.props).toEqual({
+      text: "YOUR WORKING\nPARTNER.",
+      level: "h2",
+    });
+  });
+});

@@ -46,14 +46,13 @@ vi.mock("@clack/prompts", () => ({
   text: vi.fn(),
   confirm: vi.fn(async () => true),
 }));
-vi.mock("@nextlyhq/telemetry", () => ({
-  capture: vi.fn(),
-  classifyError: () => "unknown",
-}));
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
 
 import { createNextly } from "../create-nextly";
 
-const IN_RANGE = { next: "16.4.2", react: "19.3.1", "react-dom": "19.3.1" };
+const IN_RANGE = { next: "16.5.1", react: "19.3.1", "react-dom": "19.3.1" };
 
 let app: string;
 
@@ -140,8 +139,8 @@ describe("an existing app below the supported versions", () => {
     const message = await refusal();
 
     expect(message).toMatch(/next: installed 15\.5\.2/);
-    expect(message).toContain("^16.4.1");
-    expect(message).toContain("npx @next/codemod@latest upgrade 16.4.2");
+    expect(message).toContain("^16.5.1");
+    expect(message).toContain("npx @next/codemod@latest upgrade 16.5.1");
     expect(message).not.toMatch(/react(-dom)?: installed/);
   });
 
@@ -165,27 +164,27 @@ describe("an existing app below the supported versions", () => {
   // install could resolve to, so that is what is judged.
   // A prerelease sorts below its release, and no supported range admits one.
   it("stops on a prerelease of the supported floor", async () => {
-    const installed = { ...IN_RANGE, next: "16.4.1-canary.1" };
+    const installed = { ...IN_RANGE, next: "16.5.1-canary.1" };
     await declare(installed);
     await install(installed);
 
     const message = await refusal();
 
-    expect(message).toContain("next: installed 16.4.1-canary.1");
-    expect(message).toContain("^16.4.1");
+    expect(message).toContain("next: installed 16.5.1-canary.1");
+    expect(message).toContain("^16.5.1");
   });
 
   // Above the floor, but a prerelease: the published peer range refuses it, and
   // the fix is a supported release of the same major, not waiting for Nextly.
   it("stops on a prerelease within the supported major, asking for a release", async () => {
-    const installed = { ...IN_RANGE, next: "16.5.0-canary.1" };
+    const installed = { ...IN_RANGE, next: "16.6.0-canary.1" };
     await declare(installed);
     await install(installed);
 
     const message = await refusal();
 
-    expect(message).toContain("next: installed 16.5.0-canary.1");
-    expect(message).toContain("pnpm add next@^16.4.1");
+    expect(message).toContain("next: installed 16.6.0-canary.1");
+    expect(message).toContain("pnpm add next@^16.5.1");
     expect(message).not.toMatch(/wait for a Nextly release/);
   });
 
@@ -195,7 +194,7 @@ describe("an existing app below the supported versions", () => {
     const message = await refusal();
 
     expect(message).toMatch(/next: declared \^15\.5\.2/);
-    expect(message).toContain("^16.4.1");
+    expect(message).toContain("^16.5.1");
   });
 });
 
@@ -208,7 +207,7 @@ describe("an existing app above the supported versions", () => {
     const message = await refusal();
 
     expect(message).toContain("next: installed 17.0.0");
-    expect(message).toContain("^16.4.1");
+    expect(message).toContain("^16.5.1");
     expect(message).toContain("16.x");
     expect(message).toContain("pnpm add next@16");
     expect(message).toMatch(/wait for a Nextly release/);
@@ -240,15 +239,15 @@ describe("an existing app that declares a newer major than it has installed", ()
 
     const message = await refusal();
 
-    expect(message).toContain("next: installed 16.4.2, declared ^17.0.0");
-    expect(message).toContain("^16.4.1");
+    expect(message).toContain("next: installed 16.5.1, declared ^17.0.0");
+    expect(message).toContain("^16.5.1");
     expect(message).toContain("supports Next.js 17");
   });
 });
 
 describe("an existing app whose declaration admits a later major, with nothing installed", () => {
   // A fresh install resolves the newest version the declaration admits.
-  it.each([">=16.4.1", "^16.4.1 || ^17.0.0"])(
+  it.each([">=16.5.1", "^16.5.1 || ^17.0.0"])(
     "stops on next %s, naming the later major it admits",
     async spec => {
       await declare({ ...IN_RANGE, next: spec });
@@ -287,7 +286,7 @@ describe("an existing app whose declaration admits a later major, with nothing i
 
 describe("an existing app on the supported versions", () => {
   it("proceeds when nothing is installed and the declaration stays within the major", async () => {
-    await declare({ ...IN_RANGE, next: "^16.4.2" });
+    await declare({ ...IN_RANGE, next: "^16.5.1" });
     await install({
       react: IN_RANGE.react,
       "react-dom": IN_RANGE["react-dom"],
@@ -300,7 +299,7 @@ describe("an existing app on the supported versions", () => {
 
   // An installed copy in range stays: adding Nextly does not move it.
   it("proceeds on an open declaration when the installed copy is in range", async () => {
-    await declare({ ...IN_RANGE, next: ">=16.4.1" });
+    await declare({ ...IN_RANGE, next: ">=16.5.1" });
     await install(IN_RANGE);
 
     await createNextly({ cwd: app, defaults: true, skills: false });

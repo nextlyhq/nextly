@@ -2,8 +2,8 @@
  * A field group something uses is not deleted, on any way a field group is
  * deleted, and the refusal comes before anything is removed.
  *
- * Three ways in, all reaching the registry's delete: the Builder's dispatcher,
- * the schema route and the Direct API. Three kinds of dependent on each: a
+ * Two ways in, both reaching the registry's delete: the Builder's dispatcher
+ * and the schema route. Three kinds of dependent on each: a
  * field of a collection, a Single or another field group that places it, at
  * any depth; a foreign key the app declares on its own table, pointing at the
  * field group's table (a plugin's key to it is refused at boot, as a plugin's
@@ -133,9 +133,9 @@ afterEach(async () => {
   current = undefined;
 });
 
-/** The three ways a field group is deleted. */
-type Way = "builder" | "route" | "direct";
-const WAYS: readonly Way[] = ["builder", "route", "direct"];
+/** The two ways a field group is deleted. */
+type Way = "builder" | "route";
+const WAYS: readonly Way[] = ["builder", "route"];
 
 /** A delete's outcome, as each way answers it: a status, and the refusal's words. */
 interface Outcome {
@@ -163,9 +163,6 @@ async function deleteVia(
     return outcomeOf(
       dispatchComponents("deleteComponent", { slug }, undefined)
     );
-  }
-  if (way === "direct") {
-    return outcomeOf(t.nextly.fieldGroups.delete({ slug }));
   }
   const response = await deleteFieldGroupRoute(
     new Request(`http://localhost/api/field-groups/${slug}`, {

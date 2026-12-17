@@ -15,9 +15,9 @@ import {
   type StyleValue,
   tokenRef,
 } from "@nextlyhq/blocks-engine";
-import { Label } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { MESSAGE_WORDS } from "../../glossary/words";
 import {
   FontChoicesContext,
   FontFamilyField,
@@ -31,6 +31,7 @@ import {
 import { BASELINE_WITHHELD_HINT } from "../../styles/style-baseline";
 import { colourShowable } from "../../styles/style-colour";
 import type { StyleControl } from "../../styles/style-controls";
+import { FieldRow } from "../field-row";
 
 import { ColourField } from "./style-colour-field";
 import type { CommitOutcome } from "./style-field-surroundings";
@@ -436,18 +437,21 @@ export function UnsupportedField({
   onClear: () => void;
 }): React.JSX.Element {
   return (
-    <div className="nx-inspector__field" data-unsupported={leafKind}>
-      {/* No `htmlFor`: this branch renders no labelable element. */}
-      <Label id={labelId} title={summary}>
-        {label}
-      </Label>
+    // No `htmlFor`: this branch renders no labelable element. The label is
+    // still a label, its summary its title, as every Style row's is.
+    <FieldRow
+      data-unsupported={leafKind}
+      label={label}
+      labelId={labelId}
+      labelProps={{ title: summary }}
+    >
       <RetainedValue
         labelledBy={labelId}
         label={actionName}
         stored={stored}
-        note={`This build has no control for ${leafKind} values.`}
+        note={MESSAGE_WORDS.settingNotEditable}
         onClear={onClear}
       />
-    </div>
+    </FieldRow>
   );
 }

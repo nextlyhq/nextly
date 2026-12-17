@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -28,6 +27,7 @@
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
 ---
+
 A Table of contents' folding title takes the icon an Accordion's sections do:
 Style › Icon chooses it and where it sits, and with none chosen the browser's
 marker shows as before. An Icon has a Size shortcut, Small, Medium or Large, at the

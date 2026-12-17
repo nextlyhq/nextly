@@ -23,7 +23,7 @@
  * @module domains/content-events/deleted-document-access
  */
 
-import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-refusal";
+import { closureVerdict } from "../../auth/access/entity-read";
 import {
   canReadEntity,
   getRBACService,
@@ -32,6 +32,8 @@ import {
 import { getHookRegistry } from "../../hooks/hook-registry";
 import { singleHookNamespace } from "../../hooks/register-single-hooks";
 import { isSuperAdmin } from "../../services/lib/permissions";
+import { registeredContentSnapshot } from "../../services/lib/registered-content-slugs";
+import { namesAnotherKindNow } from "../audit/kind-registered-now";
 
 /** The hooks that may narrow which documents a caller reads. */
 const READ_NARROWING_HOOKS = [
@@ -72,18 +74,31 @@ export async function mayReadDeletedDocument(
   // rules, not hooks. It needs the row, which is gone, so no caller can be
   // shown to have passed it, and the history stays closed to all of them.
   if (hooksMayNarrowReads(owner)) return false;
-  // A collection closed to super-admin keeps its deleted documents' history
-  // from them too, before the super-admin answer below.
+  // A document of a kind the slug is no longer (a removed collection's,
+  // under a Single that took its slug, or the reverse) is about something
+  // gone: nothing the slug answers to now may judge it, as the Activity log
+  // and the dashboard read such rows. A registry that cannot say what the
+  // slug is now cannot rule that out, so it refuses too.
+  const content = await registeredContentSnapshot();
   if (
-    await superAdminRefusedOn(slug, {
-      userId: caller.userId ?? undefined,
-      ...(caller.authMethod === "api-key"
-        ? { keyHoldsSuperAdmin: caller.keyHoldsSuperAdmin === true }
-        : {}),
-    })
+    content.degraded ||
+    namesAnotherKindNow(slug, owner.kind, content.kinds)
   ) {
     return false;
   }
+  // A collection closed to super-admin keeps its deleted documents' history
+  // from them too, before the super-admin answer below: asked as the entity
+  // reader asks it, for the kind the document belonged to, so a Single is
+  // never refused by a mark a removed collection of its slug left stored and
+  // a collection's history always keeps its mark.
+  const closure = await closureVerdict(
+    slug,
+    caller,
+    getRBACService(),
+    owner.kind,
+    content
+  );
+  if (closure.refused) return false;
   const rule = getRBACService()?.getRegisteredAccess(slug)?.read;
   if (typeof rule === "function") {
     // Only super-admin authority passes a rule that needs the row: a

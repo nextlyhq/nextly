@@ -28,7 +28,7 @@ export async function recordDeclaredClosedMarks(
   // module, which every start imports.
   const [
     { MetaService },
-    { applyDeclaredClosedMarks },
+    { applyDeclaredClosedMarks, declaredClosedMarksUnchanged },
     { buildAuditLogWriter },
     { changingRoleGrants },
     { expireContentAfterGrantsChange },
@@ -39,13 +39,18 @@ export async function recordDeclaredClosedMarks(
     import("../domains/auth/services/role-grants-changed"),
     import("../domains/flush-content-change"),
   ]);
+  const meta = new MetaService(adapter, logger);
+  // Read first, without a lock: a start whose configuration says what the
+  // last one did changes nothing, so it queues no content expiry to then
+  // withdraw, and opens no transaction.
+  if (await declaredClosedMarksUnchanged(meta, collections)) return;
   // A change of a mark expires every cached content read, as a change of
   // grants does, so no read cached before a close is served after it; queued
   // before the write, and withdrawn where nothing changed.
   const changes = await changingRoleGrants(async () => {
     const applied = await applyDeclaredClosedMarks(
       {
-        meta: new MetaService(adapter, logger),
+        meta,
         transaction: work => adapter.transaction(tx => work(tx.getDrizzle())),
       },
       collections

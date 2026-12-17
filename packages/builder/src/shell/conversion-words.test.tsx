@@ -132,6 +132,31 @@ describe("the conversion verbs", () => {
     }
   });
 
+  it("say the family each makes: a saved section is a copy, a component stays linked", () => {
+    const actions = offered();
+    const familyOf = (id: ToolbarActionId) =>
+      actions.find(action => action.id === id)?.family;
+    expect(familyOf("save-as-pattern")).toBe("copy");
+    expect(familyOf("turn-into-component")).toBe("linked");
+    // Detaching makes neither: the blocks become the page's own.
+    expect(familyOf("detach-component")).toBeUndefined();
+  });
+
+  it("say it with a dimmed verb too, so a refused save still names what it would make", () => {
+    const refused = toolbarActions(
+      documentOf([node("a"), node("b")]),
+      "a",
+      ["a", "b"],
+      anyParent,
+      true,
+      undefined,
+      { ...offer, mayCreate: false }
+    );
+    const turn = refused.find(action => action.id === "turn-into-component");
+    expect(turn?.enabled).toBe(false);
+    expect(turn?.family).toBe("linked");
+  });
+
   it("are named in the palette with the bar's own words", () => {
     const commands = paletteOf(offered());
     for (const [id, words] of WORDS) {

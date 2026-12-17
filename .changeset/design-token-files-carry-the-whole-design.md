@@ -11,7 +11,6 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
@@ -28,7 +27,6 @@
 "@nextlyhq/builder": patch
 "@nextlyhq/module-specifiers": patch
 ---
-
 
 Design token files now carry the whole design, not just the variables. "Export design tokens (.json)" writes everything a fresh site needs to look the same, and "Import design tokens…" brings it back.
 

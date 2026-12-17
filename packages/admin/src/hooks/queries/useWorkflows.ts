@@ -4,6 +4,8 @@
  *
  * Query keys:
  * - `["workflows", "list"]`: every registered workflow
+ * - `["workflows", "candidates"]`: what a Schema Builder entity may name
+ * - `["workflows", "fallbacks"]`: Schema Builder entities whose workflow could not be used
  * - `["workflows", "settings", slug]`: one workflow's settings
  *
  * @module hooks/queries/useWorkflows
@@ -27,10 +29,14 @@ import type { ListResponse } from "@admin/lib/api/response-types";
 import { entryKeys } from "@admin/services/entryApi";
 import {
   getWorkflowSettings,
+  listWorkflowCandidates,
+  listWorkflowFallbacks,
   listWorkflows,
   updateWorkflowSettings,
 } from "@admin/services/workflowApi";
 import type {
+  WorkflowCandidate,
+  WorkflowFallback,
   WorkflowSettingsChange,
   WorkflowSettingsView,
   WorkflowSummary,
@@ -53,6 +59,41 @@ export function useWorkflows(): UseQueryResult<
     // Read again each time the list is opened: its counts per stage move with
     // saves, publishes and other people's steps, none of which pass through
     // this cache.
+    refetchOnMount: "always",
+  });
+}
+
+/**
+ * The workflows a Schema Builder collection or Single may name, for the Builder's "Review
+ * workflow" choice. Read again each time a reader mounts, since a stage's label changed in
+ * Settings shows in the Builder's read-only stages.
+ */
+export function useWorkflowCandidates(
+  /** False where nothing offers the choice (a field group's settings), so nothing is read. */
+  wanted = true
+): UseQueryResult<ListResponse<WorkflowCandidate>, Error> {
+  const { data: session } = useAuthSession();
+  return useQuery<ListResponse<WorkflowCandidate>, Error>({
+    queryKey: workflowKeys.candidates(),
+    queryFn: listWorkflowCandidates,
+    enabled: wanted && session?.isAuthenticated === true,
+    refetchOnMount: "always",
+  });
+}
+
+/**
+ * The Schema Builder collections and Singles that fell back to no workflow at this start, for
+ * Settings › Workflows' warning. Read again on each visit, as the list is.
+ */
+export function useWorkflowFallbacks(): UseQueryResult<
+  ListResponse<WorkflowFallback>,
+  Error
+> {
+  const { data: session } = useAuthSession();
+  return useQuery<ListResponse<WorkflowFallback>, Error>({
+    queryKey: workflowKeys.fallbacks(),
+    queryFn: listWorkflowFallbacks,
+    enabled: session?.isAuthenticated === true,
     refetchOnMount: "always",
   });
 }

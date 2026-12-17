@@ -29,6 +29,7 @@ import { PRESET_ROLE_SLUGS } from "../../auth/role-presets";
 import {
   COLLECTION_DB_OPTION_NAMES,
   COLLECTION_ID_TYPES,
+  COLLECTION_SLUG_LETTERS,
 } from "../../domains/collections/services/collection-db-options";
 import { resolveLocalizedFieldNames } from "../../domains/i18n/classify-fields";
 import {
@@ -55,6 +56,7 @@ import {
   isOwnableSystemColumn,
   isReservedSystemColumn,
 } from "../../lib/system-columns";
+import { isReservedPath } from "../../runtime/routing/reserved-paths";
 import {
   type BaseValidationError,
   validateComponentFieldRefShared,
@@ -77,6 +79,7 @@ import {
   SQL_RESERVED_KEYWORDS,
 } from "../../shared/sql-reserved";
 import { consoleLogger } from "../../shared/types";
+import { slugify } from "../../slugify";
 import { declaresOwnId } from "../fields/repeater-row-identity";
 // RESERVED_SLUGS and SQL_RESERVED_KEYWORDS used to live in this file. They
 // moved to shared/sql-reserved.ts to break a circular dependency with
@@ -178,6 +181,8 @@ export type ValidationErrorCode =
   | "DB_ID_TYPE_INVALID"
   | "DB_ALLOW_ID_ON_CREATE_INVALID"
   | "DB_SLUG_PATHS_INVALID"
+  | "DB_SLUG_LETTERS_INVALID"
+  | "DB_SLUG_FALLBACK_INVALID"
   // Public address errors
   | "PUBLIC_ADDRESS_INVALID"
   // A `files` option that is malformed, or beside a setting a collection of
@@ -822,6 +827,68 @@ function validateDbOptions(db: unknown, errors: ValidationError[]): void {
       message: "db.slugPaths must be true or false.",
     });
   }
+  validateSlugRuleOptions(db, errors);
+}
+
+/**
+ * The address rule's two options: which letters a new address keeps, and
+ * the word an entry with nothing to make an address from gets. Read
+ * leniently by the write path (anything but `"latin"` keeps every script),
+ * so a misspelt value would quietly change which addresses are made. The
+ * fallback must already be an address by the collection's own rule, or the
+ * write would store a different one than the config names.
+ */
+function validateSlugRuleOptions(
+  db: Record<string, unknown>,
+  errors: ValidationError[]
+): void {
+  const letters: readonly unknown[] = COLLECTION_SLUG_LETTERS;
+  if (db.slugLetters !== undefined && !letters.includes(db.slugLetters)) {
+    errors.push({
+      path: "db.slugLetters",
+      code: "DB_SLUG_LETTERS_INVALID",
+      message: `db.slugLetters must be ${COLLECTION_SLUG_LETTERS.map(name => `"${name}"`).join(" or ")}.`,
+    });
+  }
+  if (db.slugFallback === undefined) return;
+  const problem = slugFallbackProblem(
+    db.slugFallback,
+    db.slugLetters === "latin" ? "latin" : "any"
+  );
+  if (problem !== undefined) {
+    errors.push({
+      path: "db.slugFallback",
+      code: "DB_SLUG_FALLBACK_INVALID",
+      message: problem,
+    });
+  }
+}
+
+/** The longest address the slug column holds. */
+const SLUG_COLUMN_MAX = 255;
+
+/**
+ * Why `fallback` cannot be the word a collection's entries fall back to, or
+ * undefined where it can: it must already be an address by the collection's
+ * rule, and one the write would store, so not a path the site keeps for
+ * itself nor longer than the column.
+ */
+function slugFallbackProblem(
+  fallback: unknown,
+  letters: "any" | "latin"
+): string | undefined {
+  const made =
+    typeof fallback === "string" ? slugify(fallback, { letters }) : "";
+  if (typeof fallback !== "string" || fallback === "" || made !== fallback) {
+    return `db.slugFallback must be an address made by the collection's rule, such as "page" or "post"${made !== "" ? `: use "${made}"` : ""}.`;
+  }
+  if (isReservedPath(`/${fallback}`)) {
+    return `db.slugFallback "${fallback}" is reserved for the site itself (its admin, API or framework files). Choose another word.`;
+  }
+  if (fallback.length > SLUG_COLUMN_MAX) {
+    return `db.slugFallback is ${String(fallback.length)} characters long. Keep it to ${String(SLUG_COLUMN_MAX)}.`;
+  }
+  return undefined;
 }
 
 /** A refusal for each name in `db` that is not an option. */

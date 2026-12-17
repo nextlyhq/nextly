@@ -65,24 +65,46 @@ export function isInput(value: unknown): value is HTMLInputElement {
   return isHTMLElement(value) && value.localName === "input";
 }
 
+/** Whether a value is a `<select>`, from any realm. */
+export function isSelect(value: unknown): value is HTMLSelectElement {
+  return isHTMLElement(value) && value.localName === "select";
+}
+
 /**
  * Whether a value is a form field whose value lives outside the DOM: an
- * `<input>`, a `<textarea>` or a `<select>`, from any realm.
+ * `<input>`, a `<textarea>` or a `<select>`, from any realm. Made of the
+ * three tag questions above, so each tag is recognised in one place.
  */
 export function isFormField(
   value: unknown
 ): value is HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement {
-  return (
-    isHTMLElement(value) &&
-    (value.localName === "input" ||
-      value.localName === "textarea" ||
-      value.localName === "select")
-  );
+  return isInput(value) || isTextArea(value) || isSelect(value);
 }
 
 /** Whether a value is an `<iframe>`, from any realm. */
 export function isIFrame(value: unknown): value is HTMLIFrameElement {
   return isHTMLElement(value) && value.localName === "iframe";
+}
+
+/** Whether a value is a `<details>`, from any realm. */
+export function isDetails(value: unknown): value is HTMLDetailsElement {
+  return isHTMLElement(value) && value.localName === "details";
+}
+
+/** Whether a value is a media element, a `<video>` or an `<audio>`, from any realm. */
+export function isMedia(value: unknown): value is HTMLMediaElement {
+  return (
+    isHTMLElement(value) &&
+    (value.localName === "video" || value.localName === "audio")
+  );
+}
+
+/**
+ * Whether a value is a `<link>` element, a stylesheet or a preload, from any
+ * realm. Not an `<a>`, which is an anchor.
+ */
+export function isLinkElement(value: unknown): value is HTMLLinkElement {
+  return isHTMLElement(value) && value.localName === "link";
 }
 
 /**

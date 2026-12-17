@@ -85,7 +85,10 @@ function tooLarge(): NextlyError {
  * The bytes of the picture at `url`, as the media library serves it: a path
  * from the root is read from `origin`, where the site serves its uploads.
  */
-async function readPicture(url: string, origin: string): Promise<Uint8Array> {
+export async function readPicture(
+  url: string,
+  origin: string
+): Promise<Uint8Array> {
   let address: URL;
   try {
     address = new URL(url, `${origin}/`);
@@ -143,7 +146,8 @@ async function pictureOf(
   ctx: PluginRouteContext,
   id: string
 ): Promise<MediaItem> {
-  const source = await ctx.services.media.findById(id, {});
+  // Read as the plugin itself: a media read naming nobody is a visitor's.
+  const source = await ctx.services.media.findById(id, { as: "system" });
   if (!ctx.services.media.isImage(source.mimeType)) {
     throw NextlyError.invalidInput({
       message: "A share image can only be made from a picture.",

@@ -1,22 +1,21 @@
 // @vitest-environment jsdom
 /**
- * The New page dialog's body, as an author meets it: what it shows for a
- * collection with drafts and without, with and without the header & footer
- * choice and starters; the address following the title until it is changed;
- * what it says about a taken address; a refused create; required fields it
- * doesn't ask for; "Create" for an author who may not change what they make;
- * "Type" where more than one kind of page opens in the builder; and the
- * question about unsaved work asked before anything is made.
+ * The New page dialog's body, as an author meets it: only a Title, with the
+ * page URL made from it as a hint under it; no header and footer, no "Start
+ * from" and no "Type", whatever the collection offers; a missing title said
+ * on the Title field, never under the button; "Create page" making the page
+ * from its title alone; a refused create; required fields it doesn't ask
+ * for; and the question about unsaved work asked before anything is made.
  */
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { JSX } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -24,6 +23,7 @@ import type {
   CreatePageRequest,
   NewPageFacts,
 } from "../../pages-write-contract";
+import { pageSlugOfTitle } from "../../pages-write-contract";
 
 /** A refusal as the admin's client raises it: its status and issues. */
 class Refused extends Error {
@@ -38,7 +38,7 @@ class Refused extends Error {
 
 const navigateTo = vi.fn<(href: string) => void>();
 const asked: URLSearchParams[] = [];
-let facts: (query: URLSearchParams) => NewPageFacts;
+let facts: (query: URLSearchParams) => NewPageFacts | Promise<NewPageFacts>;
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   apiErrorMessage: (error: unknown, fallback: string) =>
@@ -60,37 +60,12 @@ vi.mock("../pages-client", () => ({
   createPage: (request: CreatePageRequest) => createPage(request),
 }));
 
-// The menu itself is the Header & footer menu's own, tested beside it; here
-// it is the row in its place, holding the site default.
-vi.mock("../page-layout", () => ({
-  NewPageLayoutPicker: (): JSX.Element => (
-    <div>
-      <label htmlFor="hf">Header &amp; footer</label>
-      <button id="hf" type="button">
-        Site default (Main)
-      </button>
-    </div>
-  ),
-}));
-
-// A starter's picture is the shared picture part's, tested beside it; here
-// it names the document it was handed, so a test can see which it draws.
-vi.mock("../header-footer-pictures", () => ({
-  useDocumentPictures:
-    () =>
-    (
-      documents: readonly { nodes: readonly { id: string }[] }[]
-    ): JSX.Element => (
-      <span data-picture={documents.map(d => d.nodes[0]?.id).join(" ")} />
-    ),
-}));
-
 /** A starter as the read lists it: its blocks are one Heading. */
-function starter(id: string, label: string, description: string) {
+function starter(id: string, label: string) {
   return {
     id,
     label,
-    description,
+    description: `${label}, ready made.`,
     document: {
       formatVersion: 1 as const,
       kind: "page" as const,
@@ -112,22 +87,30 @@ Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => {};
 Element.prototype.scrollIntoView ??= () => {};
 
-/** The plugin's own Pages, at `ridgeline.example/<address>`. */
+/**
+ * The plugin's own Pages, at `ridgeline.example/<address>`, offering every
+ * choice the dialog used to ask about: a header and footer, starter pages
+ * and a second kind of page. None of them may reach the dialog.
+ */
 function pagesFacts(
   query: URLSearchParams,
   over: Partial<NewPageFacts> = {}
 ): NewPageFacts {
   const title = query.get("title");
+  // The route's own rule, so the answer agrees with the hint the dialog
+  // makes while the title is typed.
   const slug =
-    query.get("slug") ??
-    (title === null ? "" : title.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
+    query.get("slug") ?? (title === null ? "" : pageSlugOfTitle(title));
   return {
     collection: { slug: "pages", label: "Page" },
-    collections: [{ slug: "pages", label: "Page" }],
+    collections: [
+      { slug: "pages", label: "Page" },
+      { slug: "landing", label: "Landing page" },
+    ],
     drafts: true,
     headerFooter: true,
     mayUpdate: true,
-    starters: [],
+    starters: [starter("landing", "Landing"), starter("about", "About")],
     address: {
       site: "https://ridgeline.example/",
       before: "/",
@@ -171,12 +154,9 @@ function tabOrder(): string[] {
   if (form === null) return [];
   return [
     ...form.querySelectorAll<HTMLElement>(
-      "input:not([type=radio]):not([disabled]), button, [role=combobox], input[type=radio]:checked"
+      "input:not([disabled]), button, [role=combobox], [tabindex='0']"
     ),
   ].map(element => {
-    if (element instanceof HTMLInputElement && element.type === "radio") {
-      return "Start from";
-    }
     const label = element.id
       ? document.querySelector(`label[for="${element.id}"]`)?.textContent
       : null;
@@ -189,6 +169,20 @@ function tabOrder(): string[] {
   });
 }
 
+const title = () => screen.getByRole("textbox", { name: "Title" });
+
+/** The line under Title that gives the page URL. */
+const hint = () =>
+  document.querySelector<HTMLElement>("[data-slot=new-page-url]");
+
+/** Once the read has answered: the collection's facts are on screen. */
+async function settled(): Promise<void> {
+  await waitFor(() => expect(asked.length).toBeGreaterThan(0));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Create page" })).toBeTruthy()
+  );
+}
+
 beforeEach(() => {
   facts = query => pagesFacts(query);
   asked.length = 0;
@@ -199,151 +193,237 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("what the dialog shows", () => {
-  it("for a collection with drafts: Title focused, Address, Header & footer, how it is saved, Cancel and Create and open builder", async () => {
+describe("what the dialog asks", () => {
+  it("only the title, focused, then Cancel and Create page", async () => {
     mount();
-    await screen.findByText("Saved as a draft.");
-    expect(document.activeElement).toBe(
-      screen.getByRole("textbox", { name: "Title" })
-    );
-    expect(
-      screen.getByText("Made from the title. Change it any time.")
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Header & footer" }).textContent
-    ).toBe("Site default (Main)");
-    // No starters: no Start from, and the page starts blank.
-    expect(screen.queryByText("Start from")).toBeNull();
-    expect(tabOrder()).toEqual([
-      "Title",
-      "Change the address",
-      "Header & footer",
-      "Cancel",
-      "Create and open builder",
-    ]);
+    await settled();
+    expect(document.activeElement).toBe(title());
+    const form = document.querySelector("form") as HTMLElement;
+    expect(within(form).getAllByRole("textbox")).toEqual([title()]);
+    expect(tabOrder()).toEqual(["Title", "Cancel", "Create page"]);
   });
 
-  it("for a collection without drafts, says visitors see it at once", async () => {
+  it("never the header and footer, Start from or Type, though the collection offers each", async () => {
+    mount();
+    await settled();
+    await userEvent.type(title(), "Black Friday");
+    expect(screen.queryByText(/header/i)).toBeNull();
+    expect(screen.queryByText(/footer/i)).toBeNull();
+    expect(screen.queryByText("Start from")).toBeNull();
+    expect(screen.queryByRole("group")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText("Type")).toBeNull();
+    expect(screen.queryByText("Landing")).toBeNull();
+  });
+
+  it("no address to type: the page URL is a hint made from the title", async () => {
+    mount();
+    await settled();
+    expect(screen.queryByRole("textbox", { name: "Address" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Change the address" })
+    ).toBeNull();
+    await userEvent.type(title(), "Black Friday");
+    await waitFor(() =>
+      expect(hint()?.textContent).toBe(
+        "Page URL: /black-friday · change it any time in Page settings"
+      )
+    );
+    // Read with the field: the hint is its description.
+    const describedBy = title().getAttribute("aria-describedby") ?? "";
+    expect(describedBy.split(" ")).toContain(hint()?.id);
+  });
+});
+
+describe("the page URL hint", () => {
+  it("follows the title as it is typed, by the route's own rule", async () => {
+    mount();
+    await settled();
+    await userEvent.type(title(), "Café Menu");
+    await waitFor(() =>
+      expect(hint()?.textContent).toBe(
+        "Page URL: /café-menu · change it any time in Page settings"
+      )
+    );
+  });
+
+  it("shows a page served under a path with that path", async () => {
+    facts = query =>
+      pagesFacts(query, {
+        address: {
+          site: "https://ridgeline.example/",
+          before: "/blog/",
+          after: "",
+          slug: query.get("title")?.toLowerCase() ?? "",
+        },
+      });
+    mount();
+    await settled();
+    await userEvent.type(title(), "Hello");
+    await waitFor(() =>
+      expect(hint()?.textContent).toBe(
+        "Page URL: /blog/hello · change it any time in Page settings"
+      )
+    );
+  });
+
+  it("says before creating that the URL made from the title is in use, and gives the one the page gets", async () => {
+    facts = query =>
+      pagesFacts(query, {
+        address: {
+          site: "https://ridgeline.example/",
+          before: "/",
+          after: "",
+          slug: "pricing-2",
+          wanted: "pricing",
+        },
+      });
+    mount();
+    await userEvent.type(title(), "Pricing");
+    expect(
+      await screen.findByText(
+        "/pricing is in use, so this page gets /pricing-2."
+      )
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(hint()?.textContent).toBe(
+        "Page URL: /pricing-2 · change it any time in Page settings"
+      )
+    );
+    // Read with the field, as the hint is.
+    const moved = screen.getByText(
+      "/pricing is in use, so this page gets /pricing-2."
+    );
+    expect(
+      (title().getAttribute("aria-describedby") ?? "").split(" ")
+    ).toContain(moved.id);
+  });
+
+  it("never shows an answer read for an earlier title: until the read answers, the URL follows the title as typed", async () => {
+    facts = query =>
+      pagesFacts(query, {
+        address: {
+          site: "https://ridgeline.example/",
+          before: "/",
+          after: "",
+          slug: "pricing-2",
+          wanted: "pricing",
+        },
+      });
+    mount();
+    await userEvent.type(title(), "Pricing");
+    await waitFor(() =>
+      expect(hint()?.textContent).toBe(
+        "Page URL: /pricing-2 · change it any time in Page settings"
+      )
+    );
+    // The read for the longer title never answers.
+    facts = () => new Promise<NewPageFacts>(() => {});
+    await userEvent.type(title(), " plans");
+    expect(hint()?.textContent).toBe(
+      "Page URL: /pricing-plans · change it any time in Page settings"
+    );
+    expect(screen.queryByText(/is in use/)).toBeNull();
+  });
+
+  it("marks where the title's part goes while the title is blank, whatever the read answers for no title", async () => {
+    facts = query =>
+      pagesFacts(query, {
+        address: {
+          site: "https://ridgeline.example/",
+          before: "/",
+          after: "",
+          slug: "page",
+        },
+      });
+    mount();
+    await settled();
+    expect(hint()?.textContent).toBe(
+      "Page URL: /… · change it any time in Page settings"
+    );
+    await userEvent.type(title(), "   ");
+    expect(hint()?.textContent).toBe(
+      "Page URL: /… · change it any time in Page settings"
+    );
+  });
+
+  it("is left out where the collection's pages have no URL of their own", async () => {
+    facts = query => pagesFacts(query, { address: null });
+    mount();
+    await settled();
+    await userEvent.type(title(), "Footer links");
+    expect(hint()).toBeNull();
+    expect(screen.queryByText(/Page URL/)).toBeNull();
+  });
+});
+
+describe("how the page is saved", () => {
+  it("says nothing for a collection with drafts: the page editor shows it is a draft", async () => {
+    mount();
+    await settled();
+    expect(screen.queryByText("Saved as a draft.")).toBeNull();
+    expect(
+      screen.queryByText("Visitors can see it as soon as it is created.")
+    ).toBeNull();
+  });
+
+  it("says visitors see it at once for a collection without drafts", async () => {
     facts = query => pagesFacts(query, { drafts: false });
     mount();
     expect(
       await screen.findByText("Visitors can see it as soon as it is created.")
     ).toBeTruthy();
-    expect(screen.queryByText("Saved as a draft.")).toBeNull();
   });
+});
 
-  it("leaves out Header & footer where the collection has no such choice", async () => {
-    facts = query => pagesFacts(query, { headerFooter: false });
-    mount();
-    await screen.findByText("Saved as a draft.");
-    expect(screen.queryByText("Header & footer")).toBeNull();
-  });
+describe("a missing title", () => {
+  /** The footer, where Cancel and Create page are. */
+  const footer = () =>
+    document.querySelector<HTMLElement>("[data-slot=new-page-footer]");
 
-  it("offers Start from, Blank first, once the site has starters, and sends the one chosen", async () => {
-    facts = query =>
-      pagesFacts(query, {
-        starters: [
-          starter("landing", "Landing", "A welcome and a button."),
-          starter("about", "About", "Who we are, in three parts."),
-        ],
-      });
-    createPage.mockResolvedValue(made());
+  it("is said on the Title field when Create page is pressed, not under the button, and makes nothing", async () => {
     mount();
-    const row = await screen.findByRole("group", { name: "Start from" });
-    const choices = within(row).getAllByRole("radio");
-    expect(choices.map(choice => choice.closest("label")?.textContent)).toEqual(
-      ["Blank", "Landing", "About"]
-    );
-    expect((choices[0] as HTMLInputElement).checked).toBe(true);
-    // Each starter is drawn from its own blocks and described in its words;
-    // Blank has neither.
-    expect(
-      choices.map(
-        choice =>
-          choice
-            .closest("label")
-            ?.querySelector("[data-picture]")
-            ?.getAttribute("data-picture") ?? null
-      )
-    ).toEqual([null, "landing-title", "about-title"]);
-    const about = within(row).getByRole("radio", { name: "About" });
-    const describedBy = about.getAttribute("aria-describedby") ?? "";
-    expect(document.getElementById(describedBy)?.textContent).toBe(
-      "Who we are, in three parts."
-    );
-    expect(choices[0]?.getAttribute("aria-describedby")).toBeNull();
-    await userEvent.type(screen.getByRole("textbox", { name: "Title" }), "Hi");
-    await userEvent.click(within(row).getByRole("radio", { name: "Landing" }));
-    await userEvent.click(
-      screen.getByRole("button", { name: "Create and open builder" })
-    );
-    expect(createPage).toHaveBeenCalledWith(
-      expect.objectContaining({ starter: "landing" })
-    );
-  });
-
-  it("keeps a starter whose id is blank apart from Blank", async () => {
-    facts = query =>
-      pagesFacts(query, {
-        starters: [starter("blank", "Plain", "One heading and nothing else.")],
-      });
-    createPage.mockResolvedValue(made());
-    mount();
-    const row = await screen.findByRole("group", { name: "Start from" });
-    await userEvent.type(screen.getByRole("textbox", { name: "Title" }), "Hi");
-    // Its tile, as a person clicks it: the starter is chosen, not Blank.
-    await userEvent.click(within(row).getByText("Plain"));
-    expect(
-      (within(row).getByRole("radio", { name: "Plain" }) as HTMLInputElement)
-        .checked
-    ).toBe(true);
-    expect(
-      (within(row).getByRole("radio", { name: "Blank" }) as HTMLInputElement)
-        .checked
-    ).toBe(false);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Create and open builder" })
-    );
-    expect(createPage).toHaveBeenCalledWith(
-      expect.objectContaining({ starter: "blank" })
-    );
-  });
-
-  it("keeps Create and open builder disabled while the title is empty, saying why", async () => {
-    mount();
-    const create = await screen.findByRole("button", {
-      name: "Create and open builder",
-    });
-    expect((create as HTMLButtonElement).disabled).toBe(true);
-    const reason = create.getAttribute("aria-describedby");
-    expect(reason && document.getElementById(reason)?.textContent).toBe(
-      "Give the page a title to create it."
-    );
-    await userEvent.type(screen.getByRole("textbox", { name: "Title" }), "  ");
-    expect((create as HTMLButtonElement).disabled).toBe(true);
-    await userEvent.type(screen.getByRole("textbox", { name: "Title" }), "A");
+    await settled();
+    const create = screen.getByRole("button", { name: "Create page" });
+    // Pressable, so pressing it can say what is missing.
     expect((create as HTMLButtonElement).disabled).toBe(false);
     expect(create.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await userEvent.click(create);
+    const problem = await screen.findByRole("alert");
+    expect(problem.textContent).toBe("Give the page a title to create it.");
+    expect(title().getAttribute("aria-invalid")).toBe("true");
+    expect(
+      (title().getAttribute("aria-describedby") ?? "").split(" ")
+    ).toContain(problem.id);
+    // On the field: in Title's own row, and nowhere in the footer.
+    expect(problem.closest("[data-slot=new-page-title]")).not.toBeNull();
+    expect(footer()?.contains(problem)).toBe(false);
+    expect(footer()?.textContent).not.toContain("title");
+    expect(document.activeElement).toBe(title());
+    expect(createPage).not.toHaveBeenCalled();
   });
 
-  it("shows Type first where more than one kind of page opens in the builder, and not where one does", async () => {
-    facts = query =>
-      pagesFacts(query, {
-        collections: [
-          { slug: "pages", label: "Page" },
-          { slug: "landing", label: "Landing page" },
-        ],
-      });
-    mount({ offerType: true });
-    const type = await screen.findByRole("combobox", { name: "Type" });
-    expect(type.textContent).toBe("Page");
-    expect(tabOrder()[0]).toBe("Type");
-    cleanup();
+  it("counts a title of spaces as missing, by Enter too", async () => {
+    mount();
+    await settled();
+    await userEvent.type(title(), "   {Enter}");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Give the page a title to create it."
+    );
+    expect(createPage).not.toHaveBeenCalled();
+  });
 
-    facts = query => pagesFacts(query);
-    mount({ offerType: true });
-    await screen.findByText("Saved as a draft.");
-    expect(screen.queryByRole("combobox", { name: "Type" })).toBeNull();
+  it("goes once a title is typed", async () => {
+    mount();
+    await settled();
+    await userEvent.click(screen.getByRole("button", { name: "Create page" }));
+    await screen.findByRole("alert");
+    await userEvent.type(title(), "A");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(title().getAttribute("aria-invalid")).toBeNull();
   });
 });
 
@@ -369,70 +449,74 @@ describe("a collection that holds no pages", () => {
   });
 });
 
-describe("the address", () => {
-  /** The address as the dialog shows it, in one line. */
-  const addressText = () =>
-    document.querySelector("[data-slot=new-page-address-text]")?.textContent;
-
-  it("follows the title, by the route's rule, until it is changed; then it is the author's", async () => {
+describe("creating", () => {
+  it("creates from the title alone, and hands the page back", async () => {
     createPage.mockResolvedValue(made());
     mount();
-    await screen.findByText("Saved as a draft.");
-    const title = screen.getByRole("textbox", { name: "Title" });
-    await userEvent.type(title, "Café Menu");
-    expect(addressText()).toBe("ridgeline.example/cafe-menu");
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Change the address" })
-    );
-    const address = screen.getByRole("textbox", { name: "Address" });
-    await userEvent.clear(address);
-    await userEvent.type(address, "menu");
-    await userEvent.type(title, " Today");
-    expect((address as HTMLInputElement).value).toBe("menu");
-    await userEvent.type(address, "{Enter}");
-    expect(createPage).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Café Menu Today", slug: "menu" })
-    );
+    await settled();
+    await userEvent.type(title(), "Pricing");
+    await userEvent.click(screen.getByRole("button", { name: "Create page" }));
+    // Nothing else: the URL is made from the title, the header and footer
+    // are the site's, and the page starts empty.
+    expect(createPage).toHaveBeenCalledWith({
+      collection: "pages",
+      title: "Pricing",
+    });
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(made()));
   });
 
-  it("says before creating that an address made from the title moves on", async () => {
-    facts = query =>
-      pagesFacts(query, {
-        address: {
-          site: "https://ridgeline.example/",
-          before: "/",
-          after: "",
-          slug: "pricing-2",
-          wanted: "pricing",
-        },
-      });
+  it("creates by Enter in Title", async () => {
+    createPage.mockResolvedValue(made());
     mount();
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "Title" }),
-      "Pricing"
-    );
-    expect(
-      await screen.findByText(
-        "/pricing is in use, so this page gets /pricing-2."
-      )
-    ).toBeTruthy();
-    await waitFor(() =>
-      expect(addressText()).toBe("ridgeline.example/pricing-2")
-    );
+    await settled();
+    await userEvent.type(title(), "Pricing{Enter}");
+    expect(createPage).toHaveBeenCalledTimes(1);
   });
 
-  it("names the page holding a typed address, and a create refused for it keeps what was typed", async () => {
-    facts = query =>
-      pagesFacts(query, {
-        address: {
-          site: null,
-          before: "/",
-          after: "",
-          slug: query.get("slug") ?? "",
-          ...(query.get("slug") === "pricing" ? { takenBy: "Our prices" } : {}),
-        },
-      });
+  it("says Create page for an author who may not change what they make too", async () => {
+    facts = query => pagesFacts(query, { mayUpdate: false });
+    mount();
+    await settled();
+    expect(screen.getByRole("button", { name: "Create page" })).toBeTruthy();
+  });
+
+  it("never creates because focus left a field", async () => {
+    mount();
+    await settled();
+    await userEvent.type(title(), "Pricing");
+    await userEvent.click(document.body);
+    await userEvent.tab();
+    expect(createPage).not.toHaveBeenCalled();
+  });
+
+  it("keeps the dialog open with the server's reason when a create is refused", async () => {
+    createPage.mockRejectedValue(new Refused("You can't create pages."));
+    mount();
+    await settled();
+    await userEvent.type(title(), "Pricing{Enter}");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "You can't create pages."
+    );
+    expect(onCreated).not.toHaveBeenCalled();
+    expect((title() as HTMLInputElement).value).toBe("Pricing");
+  });
+
+  it("shows the server's refusal of the title on the Title field", async () => {
+    createPage.mockRejectedValue(
+      new Refused("Validation failed.", [
+        { path: "title", code: "TOO_LONG", message: "That title is too long" },
+      ])
+    );
+    mount();
+    await settled();
+    await userEvent.type(title(), "Pricing{Enter}");
+    const problem = await screen.findByRole("alert");
+    expect(problem.textContent).toBe("That title is too long");
+    expect(problem.closest("[data-slot=new-page-title]")).not.toBeNull();
+    expect(title().getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("says a refusal of the URL above the buttons, there being no field for it", async () => {
     createPage.mockRejectedValue(
       new Refused("Validation failed.", [
         {
@@ -443,80 +527,11 @@ describe("the address", () => {
       ])
     );
     mount();
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "Title" }),
-      "Prices"
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Change the address" })
-    );
-    const address = screen.getByRole("textbox", { name: "Address" });
-    await userEvent.clear(address);
-    await userEvent.type(address, "pricing");
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "That address is used by Our prices"
-    );
-
-    await userEvent.clear(address);
-    await userEvent.type(address, "plans{Enter}");
-    await waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toBe(
-        "That address is used by another page"
-      )
-    );
-    expect((address as HTMLInputElement).value).toBe("plans");
-    expect(
-      (screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value
-    ).toBe("Prices");
-    expect(onCreated).not.toHaveBeenCalled();
-  });
-});
-
-describe("creating", () => {
-  it("creates with the title, the address it follows and the header & footer, and hands the page back", async () => {
-    createPage.mockResolvedValue(made());
-    mount();
-    await screen.findByText("Saved as a draft.");
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "Title" }),
-      "Pricing{Enter}"
-    );
-    expect(createPage).toHaveBeenCalledWith({
-      collection: "pages",
-      title: "Pricing",
-      layout: null,
-      noHeaderFooter: false,
-    });
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(made()));
-  });
-
-  it("never creates because focus left a field", async () => {
-    mount();
-    await screen.findByText("Saved as a draft.");
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "Title" }),
-      "Pricing"
-    );
-    await userEvent.click(document.body);
-    await userEvent.tab();
-    expect(createPage).not.toHaveBeenCalled();
-  });
-
-  it("keeps the dialog open with the server's reason when a create is refused", async () => {
-    createPage.mockRejectedValue(new Refused("You can't create pages."));
-    mount();
-    await screen.findByText("Saved as a draft.");
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "Title" }),
-      "Pricing{Enter}"
-    );
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "You can't create pages."
-    );
-    expect(onCreated).not.toHaveBeenCalled();
-    expect(
-      (screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value
-    ).toBe("Pricing");
+    await settled();
+    await userEvent.type(title(), "Pricing{Enter}");
+    const problem = await screen.findByRole("alert");
+    expect(problem.textContent).toBe("That address is used by another page");
+    expect(problem.closest("[data-slot=new-page-title]")).toBeNull();
   });
 
   it("names a required field it doesn't ask for with the server's words, and offers the form", async () => {
@@ -526,11 +541,8 @@ describe("creating", () => {
       ])
     );
     mount();
-    await screen.findByText("Saved as a draft.");
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "Title" }),
-      "Launch{Enter}"
-    );
+    await settled();
+    await userEvent.type(title(), "Launch{Enter}");
     const needed = await screen.findByText("This page also needs:");
     const box = needed.closest(
       "[data-slot=new-page-also-needed]"
@@ -541,15 +553,6 @@ describe("creating", () => {
       within(box).getByRole("button", { name: "Open the form" })
     );
     expect(navigateTo).toHaveBeenCalledWith("/admin/collections/pages/create");
-  });
-
-  it("says Create, not Create and open builder, for an author who may not change what they make", async () => {
-    facts = query => pagesFacts(query, { mayUpdate: false });
-    mount();
-    expect(await screen.findByRole("button", { name: "Create" })).toBeTruthy();
-    expect(
-      screen.queryByRole("button", { name: "Create and open builder" })
-    ).toBeNull();
   });
 
   /** A create that lands only when `land` is called. */
@@ -570,14 +573,22 @@ describe("creating", () => {
     };
   }
 
+  it("says Creating… while the create is on its way", async () => {
+    const slow = slowCreate();
+    mount();
+    await settled();
+    await userEvent.type(title(), "Pricing{Enter}");
+    expect(
+      await screen.findByRole("button", { name: "Creating…" })
+    ).toHaveProperty("disabled", true);
+    await slow.land();
+  });
+
   it("never opens a page whose create lands after the dialog was closed", async () => {
     const slow = slowCreate();
     const view = mount();
-    await screen.findByText("Saved as a draft.");
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "Title" }),
-      "Pricing{Enter}"
-    );
+    await settled();
+    await userEvent.type(title(), "Pricing{Enter}");
     await waitFor(() => expect(createPage).toHaveBeenCalled());
     // Escape, a click outside, or opening it again: the form is gone.
     view.unmount();
@@ -588,11 +599,8 @@ describe("creating", () => {
   it("never opens a page whose create lands after Cancel", async () => {
     const slow = slowCreate();
     mount();
-    await screen.findByText("Saved as a draft.");
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "Title" }),
-      "Pricing{Enter}"
-    );
+    await settled();
+    await userEvent.type(title(), "Pricing{Enter}");
     await waitFor(() => expect(createPage).toHaveBeenCalled());
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onCancel).toHaveBeenCalled();
@@ -602,7 +610,7 @@ describe("creating", () => {
 
   it("closes on Cancel without creating", async () => {
     mount();
-    await userEvent.type(screen.getByRole("textbox", { name: "Title" }), "A");
+    await userEvent.type(title(), "A");
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onCancel).toHaveBeenCalled();
     expect(createPage).not.toHaveBeenCalled();
@@ -630,12 +638,18 @@ describe("unsaved work on the page on screen", () => {
   }
 
   async function press() {
-    await screen.findByText("Saved as a draft.");
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "Title" }),
-      "Pricing{Enter}"
-    );
+    await settled();
+    await userEvent.type(title(), "Pricing{Enter}");
   }
+
+  it("asks nothing, and makes nothing, while the title is missing", async () => {
+    const { order, ask } = unsaved("saved");
+    mount({ unsaved: ask });
+    await settled();
+    await userEvent.click(screen.getByRole("button", { name: "Create page" }));
+    await screen.findByRole("alert");
+    expect(order).toEqual([]);
+  });
 
   it("makes nothing on Keep editing", async () => {
     const { order, ask } = unsaved("keep");
@@ -694,5 +708,169 @@ describe("unsaved work on the page on screen", () => {
     );
     expect(order).toEqual(["ask", "create"]);
     expect(ask.leaveWithoutWarning).not.toHaveBeenCalled();
+  });
+});
+
+describe("the title's limit", () => {
+  /** The count under Title, once the title nears the limit. */
+  const left = () =>
+    document.querySelector<HTMLElement>("[data-slot=title-characters-left]");
+  const typed = () => (title() as HTMLInputElement).value;
+
+  it("shows no count far from the limit, and the characters left from 160", async () => {
+    mount();
+    await settled();
+    await userEvent.click(title());
+    await userEvent.paste("t".repeat(159));
+    expect(left()).toBeNull();
+    await userEvent.type(title(), "t");
+    expect(left()?.textContent).toBe("40 characters left");
+    expect(
+      (title().getAttribute("aria-describedby") ?? "").split(" ")
+    ).toContain(left()?.id);
+  });
+
+  it("keeps text past 200 in the field, with the error on it, and creates nothing until it is shortened", async () => {
+    mount();
+    await settled();
+    await userEvent.click(title());
+    await userEvent.paste("t".repeat(210));
+    // Nothing is cut.
+    expect(typed()).toHaveLength(210);
+    expect(left()?.textContent).toBe("10 characters over the limit");
+    const problem = await screen.findByRole("alert");
+    expect(problem.textContent).toBe("Title must be 200 characters or less.");
+    expect(problem.closest("[data-slot=new-page-title]")).not.toBeNull();
+    expect(title().getAttribute("aria-invalid")).toBe("true");
+
+    await userEvent.click(screen.getByRole("button", { name: "Create page" }));
+    expect(createPage).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(title());
+
+    await userEvent.type(title(), "{Backspace}".repeat(10));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(left()?.textContent).toBe("0 characters left");
+  });
+
+  it("counts characters as people see them: 200 Urdu letters with their marks are 200, and are created", async () => {
+    createPage.mockResolvedValue(made());
+    const urdu = "کِ".repeat(200);
+    mount();
+    await settled();
+    await userEvent.click(title());
+    await userEvent.paste(urdu);
+    expect(left()?.textContent).toBe("0 characters left");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Create page" }));
+    expect(createPage).toHaveBeenCalledWith({
+      collection: "pages",
+      title: urdu,
+    });
+  });
+
+  it("refuses a title of zero-width characters as missing", async () => {
+    mount();
+    await settled();
+    await userEvent.click(title());
+    await userEvent.paste("​⁠﻿");
+    await userEvent.keyboard("{Enter}");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Give the page a title to create it."
+    );
+    expect(createPage).not.toHaveBeenCalled();
+  });
+
+  it("waits for an input method's composition to end before counting or refusing", async () => {
+    mount();
+    await settled();
+    await userEvent.click(title());
+    await userEvent.paste("t".repeat(199));
+    expect(left()?.textContent).toBe("1 character left");
+    fireEvent.compositionStart(title());
+    fireEvent.change(title(), { target: { value: `${"t".repeat(199)}کِتا` } });
+    // Mid-composition: still the count from before it, and no refusal.
+    expect(left()?.textContent).toBe("1 character left");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.compositionEnd(title());
+    expect(left()?.textContent).toBe("2 characters over the limit");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Title must be 200 characters or less."
+    );
+  });
+});
+
+describe("the note beside a fallback address", () => {
+  /** The note saying the page takes the fallback address. */
+  const note = () =>
+    document.querySelector<HTMLElement>("[data-slot=new-page-url-fallback]");
+
+  it("says the page will use /page where the title leaves no words for the address", async () => {
+    facts = query =>
+      pagesFacts(query, {
+        address: { site: null, before: "/", after: "", slug: "page" },
+      });
+    mount();
+    await settled();
+    await userEvent.type(title(), "########");
+    await waitFor(() =>
+      expect(note()?.textContent).toBe(
+        "This page will use /page. You can edit the address."
+      )
+    );
+    // Beside the address, and read with the field.
+    expect(note()?.closest("[data-slot=new-page-title]")).not.toBeNull();
+    expect(
+      (title().getAttribute("aria-describedby") ?? "").split(" ")
+    ).toContain(note()?.id);
+  });
+
+  it("names the address the page will get where /page is taken", async () => {
+    facts = query =>
+      pagesFacts(query, {
+        address: {
+          site: null,
+          before: "/",
+          after: "",
+          slug: "page-2",
+          wanted: "page",
+        },
+      });
+    mount();
+    await settled();
+    await userEvent.type(title(), "########");
+    await waitFor(() =>
+      expect(note()?.textContent).toBe(
+        "This page will use /page-2. You can edit the address."
+      )
+    );
+  });
+
+  it("says nothing for a title whose own words make the address, markup-looking or spelled Page", async () => {
+    facts = query =>
+      pagesFacts(query, {
+        address: {
+          site: null,
+          before: "/",
+          after: "",
+          slug: query.get("title") === "Page" ? "page" : "why-h1-matters",
+        },
+      });
+    mount();
+    await settled();
+    await userEvent.type(title(), "Why <h1> matters");
+    await waitFor(() =>
+      expect(hint()?.textContent).toBe(
+        "Page URL: /why-h1-matters · change it any time in Page settings"
+      )
+    );
+    expect(note()?.textContent ?? "").toBe("");
+    await userEvent.clear(title());
+    await userEvent.type(title(), "Page");
+    await waitFor(() =>
+      expect(hint()?.textContent).toBe(
+        "Page URL: /page · change it any time in Page settings"
+      )
+    );
+    expect(note()?.textContent ?? "").toBe("");
   });
 });

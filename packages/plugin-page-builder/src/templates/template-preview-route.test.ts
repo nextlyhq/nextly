@@ -42,6 +42,7 @@ import {
   type PreviewEntriesReads,
   type PreviewEntryReads,
 } from "./template-preview-route";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 /** A collection that may have a template, with Draft/Published and a title. */
 const POSTS = {
@@ -353,6 +354,48 @@ describe("the list of entries a template may preview", () => {
     expect(answer.meta.blocksFields).toEqual([]);
   });
 
+  it("names the collection's rich-text fields stored on the entry, for Entry content's note", async () => {
+    // A rich-text body, and one inside an unnamed group, count; one a named
+    // group stores does not, nor does the blocks field beside them.
+    const withRichText = {
+      ...POSTS,
+      fields: [
+        ...POSTS.fields,
+        { name: "content", type: "richText", label: "Content" },
+        { type: "group", fields: [{ name: "aside", type: "richText" }] },
+        {
+          name: "hero",
+          type: "group",
+          fields: [{ name: "intro", type: "richText" }],
+        },
+        { name: "body", type: "blocks" },
+      ],
+    };
+    const answer = await readPreviewEntries(
+      { collection: "posts" },
+      listReads({
+        find: callerFind([]),
+        collections: {
+          ...collections,
+          readCollection: async slug =>
+            slug === "posts" ? withRichText : collections.readCollection(slug),
+        },
+      })
+    );
+    expect(answer.meta.richTextFields).toEqual([
+      { name: "content", label: "Content" },
+      { name: "aside", label: "Aside" },
+    ]);
+  });
+
+  it("names no rich-text field for a collection with none (the control)", async () => {
+    const answer = await readPreviewEntries(
+      { collection: "posts" },
+      listReads({ find: callerFind([]) })
+    );
+    expect(answer.meta.richTextFields).toEqual([]);
+  });
+
   it("refuses an unknown collection with the same words as one the caller may not read", async () => {
     const unknown = await refusalOf(() =>
       readPreviewEntries({ collection: "nope" }, listReads())
@@ -508,6 +551,9 @@ describe("the list route reads AS THE CALLER", () => {
       guard: () => ({
         templatesCollection: "templates",
         holderOf: async () => null,
+        templatesOf: async () => [],
+        workingDraftTitleOf: async () => null,
+        picks: noPickServices(),
         // An own design's lookups and the address reads, which the
         // preview's list never makes.
         entryExists: async () => true,

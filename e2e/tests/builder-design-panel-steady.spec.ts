@@ -133,15 +133,14 @@ test("switching Design tabs leaves the rows' columns where they were", async ({
         .first()
         .evaluate(body => body.clientWidth);
     const scrolling = await room();
-    await switchTo(page, "Type");
+    await switchTo(page, "Text");
     expect(await room()).toBe(scrolling);
-    for (const tab of ["Styles", "Colours", "Type", "Spacing", "Colours"]) {
+    for (const tab of ["Styles", "Colors", "Text", "Spacing", "Colors"]) {
       await switchTo(page, tab);
     }
     // And once the counts are in, which each row says in its name.
-    await expect(page.locator(".nx-vars__row").first()).toHaveAttribute(
-      "aria-label",
-      /(Used in|Not used|Not counted yet)/,
+    await expect(page.locator(".nx-vars__row").first()).toHaveAccessibleName(
+      /(Used in|Not used|Still checking)/,
       { timeout: 30_000 }
     );
     const settled = await firstRowColumns(page);
@@ -151,7 +150,7 @@ test("switching Design tabs leaves the rows' columns where they were", async ({
   }
 });
 
-test("a colour added to a long list opens its editor fully on screen", async ({
+test("a long list's last Add color opens the Add color form fully on screen", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -161,12 +160,15 @@ test("a colour added to a long list opens its editor fully on screen", async ({
     await page.setViewportSize({ width: 1440, height: 800 });
     await openEditorWith(page, NODES, "steady-text");
     await openDesign(page);
-    // The list at its top, the new row's place far below the window.
+    // The list at its top, the last group's Add color far below the window.
     await page.locator(".nx-vars__body").evaluate(body => {
       body.scrollTop = 0;
     });
-    await page.getByRole("button", { name: "Add colour" }).click();
-    const editor = page.getByRole("dialog", { name: "Edit New colour" });
+    await page
+      .getByRole("button", { name: /^Add color to / })
+      .last()
+      .click();
+    const editor = page.getByRole("dialog", { name: "Add a color" });
     await expect(editor).toBeVisible();
     const box = await editor.boundingBox();
     const view = page.viewportSize();
@@ -175,9 +177,10 @@ test("a colour added to a long list opens its editor fully on screen", async ({
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(view.height);
     expect(box.x + box.width).toBeLessThanOrEqual(view.width);
-    // Beside its row, which is in view.
-    const row = page.locator(".nx-vars__row[data-open]");
-    await expect(row).toBeInViewport();
+    // Beside the add row pressed, which is in view.
+    await expect(
+      page.locator(".nx-colour-add__row .nx-vars__add-row").last()
+    ).toBeInViewport();
     await page.keyboard.press("Escape");
   } finally {
     await writeTokens(page, before);

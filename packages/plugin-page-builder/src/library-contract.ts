@@ -486,6 +486,15 @@ export interface PatternCapabilityResponse {
    * is published. Absent from an older server.
    */
   readonly mayUpdatePattern?: boolean;
+  /**
+   * Whether this caller may give selected words a colour that is not one of
+   * the site's own: a role that may use custom values, once someone who
+   * manages the site allows it.
+   * Absent from an older server, which offers no such colour.
+   *
+   * @experimental
+   */
+  readonly mayUseCustomWordColours?: boolean;
 }
 
 /**
@@ -847,13 +856,95 @@ export interface StoredSiteStyle {
   readonly _rev?: string;
 }
 
+/**
+ * Where Settings' General tab reads and saves the site's default header and
+ * default footer, under the site permission (`manage-page-builder-site`).
+ *
+ * @experimental
+ */
+export const SITE_PARTS_ROUTE_PATH = "/site/parts";
+
+/**
+ * The site's default for one part: a component, or None. `null` where the
+ * site has not chosen one, so its pages draw that part of the default header
+ * & footer set, if any.
+ *
+ * @experimental
+ */
+export type SitePartChoice =
+  | { readonly kind: "component"; readonly id: string }
+  | { readonly kind: "none" };
+
+/**
+ * Whether two choices for a part say the same thing: both unset, both None,
+ * or the same component. The one comparison General's draft and the route's
+ * rollback both decide by.
+ *
+ * @experimental
+ */
+export function sameSitePartChoice(
+  a: SitePartChoice | null,
+  b: SitePartChoice | null
+): boolean {
+  if (a === null || b === null) return a === b;
+  if (a.kind === "none" || b.kind === "none") return a.kind === b.kind;
+  return a.id === b.id;
+}
+
+/** A component the General tab offers for a part. @experimental */
+export interface SitePartOption {
+  readonly id: string;
+  readonly title: string;
+}
+
+/**
+ * What the General tab shows of the site's header and footer: each part's
+ * choice, and the published components marked for it ("Use as"), the one
+ * chosen always among them.
+ *
+ * @experimental
+ */
+export interface SitePartsRead {
+  readonly header: SitePartChoice | null;
+  readonly footer: SitePartChoice | null;
+  /**
+   * The settings' version as read, which a save made from this read sends
+   * back; absent where they were never stored.
+   */
+  readonly version?: string;
+  readonly options: {
+    readonly header: readonly SitePartOption[];
+    readonly footer: readonly SitePartOption[];
+  };
+}
+
+/** A save of the site's header, footer or both. @experimental */
+export interface SitePartsRequest {
+  readonly header?: SitePartChoice;
+  readonly footer?: SitePartChoice;
+  /** The version the parts were read at, so a newer save refuses this one. */
+  readonly version?: string;
+}
+
 /** Where Settings' Site tab reads what it shows and what this caller may change. */
 export const SITE_SETTINGS_ROUTE_PATH = "/site/settings";
 
-/** The site's default Layout, as the Site tab names it. */
-export interface SiteLayoutOption {
-  readonly id: string;
-  readonly title: string;
+/**
+ * Where Settings reads whether words may have colours that are not the site's,
+ * and saves it with a `PUT`.
+ */
+export const WORD_COLOURS_ROUTE_PATH = "/site/settings/word-colours";
+
+/**
+ * Whether words may have colours that are not the site's, as Settings reads
+ * and saves it, under the site permission. What an author may do is the
+ * capability read's answer
+ * ({@link PatternCapabilityResponse.mayUseCustomWordColours}).
+ *
+ * @experimental
+ */
+export interface SiteWordColours {
+  readonly customWordColours: boolean;
 }
 
 /**
@@ -867,25 +958,19 @@ export interface SiteSettingsRead {
   /** Whether this caller may change the site's settings: the tab is offered. */
   readonly mayManageSite: boolean;
   /**
-   * Whether this caller may choose the site's default Layout, which also
-   * needs the rights to update and publish Layouts: the Header & footer list
-   * then offers "Make site default".
-   */
-  readonly mayChooseDefaultLayout: boolean;
-  /** The site's default Layout, by id, or `null` when it has none. */
-  readonly defaultLayout: string | null;
-  /**
    * The site's breakpoints, as the canvas resolves them (the stored set over
    * the configured one). Read here, under the same permission as their one
    * write, so a role that may manage them can see them without Design's read.
    */
   readonly breakpoints: BreakpointSet | null;
   /**
-   * The current default, when it is published, so the Site tab can name it;
-   * empty otherwise. Another set is made the default from the Header &
-   * footer list.
+   * Where the screen sizes come from: the set the site's code states, whether
+   * a set saved here is in use in its place, and whether the code locks
+   * them. Absent from a server that does not say.
+   *
+   * @experimental
    */
-  readonly layouts: readonly SiteLayoutOption[];
+  readonly breakpointsFromCode?: SiteSettingFromCode<BreakpointSet>;
   /**
    * The breakpoint removals still holding what they removed: the open one
    * first, then the newest done ones that left documents keeping their
@@ -936,6 +1021,39 @@ export interface SiteCssPrefixRead {
   readonly code?: string;
   /** The prefix saved in Settings; absent when none is saved. */
   readonly stored?: string;
+  /**
+   * The saved prefix is in use in place of the one the site's code sets:
+   * Settings says "Changed here" and offers "Use the code value".
+   */
+  readonly changed?: true;
+  /**
+   * The site's code locks its prefix: Settings shows it read-only, "Set by
+   * your developer", and the route refuses a change.
+   */
+  readonly locked?: true;
+}
+
+/**
+ * How a setting the site's code also sets stands, as a screen marks it: the
+ * code's value, whether an admin's change is in use in its place, and
+ * whether the code locks it.
+ *
+ * @experimental
+ */
+export interface SiteSettingFromCode<T> {
+  /** The value the site's code sets; absent when it sets none. */
+  readonly code?: T;
+  /**
+   * An admin's change is in use in place of the code's value: the screen
+   * says "Changed here", shows the code's value, and offers "Use the code
+   * value".
+   */
+  readonly changed: boolean;
+  /**
+   * The code locks it: the screen shows it read-only, "Set by your
+   * developer", and every write of another value is refused.
+   */
+  readonly locked: boolean;
 }
 
 /**

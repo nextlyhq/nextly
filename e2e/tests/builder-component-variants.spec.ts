@@ -131,7 +131,9 @@ async function headline(page: Page, placementId: string): Promise<Locator> {
 async function selectPlacement(page: Page, placementId: string) {
   await (await headline(page, placementId)).click();
   await expect(
-    page.getByRole("heading", { name: new RegExp(COMPONENT_TITLE) })
+    // The card's title by its whole name: the properties heading under it
+    // starts with the component's name too ("Variant card · 2 properties").
+    page.getByRole("heading", { name: COMPONENT_TITLE, exact: true })
   ).toBeVisible();
 }
 

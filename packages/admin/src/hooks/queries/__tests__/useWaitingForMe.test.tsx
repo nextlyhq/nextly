@@ -1,7 +1,8 @@
 /**
  * The "Waiting for my review" rows: each document's link opens the part awaiting review, in its
  * own language for a language part (`?locale=`), as the shared document-address rule spells it;
- * the shared part's opens without one. A failed read is told, not shown as an empty queue.
+ * the shared part's opens without one. Each row carries what its stage's shape is read from, as
+ * the server sent it. A failed read is told, not shown as an empty queue.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
@@ -38,11 +39,14 @@ const item = (part: string | null) => ({
   stage: "legal",
   stageLabel: "Legal check",
   stageColour: null,
+  publishable: false,
+  reviewStage: true,
   assignee: null,
   waitingFor: null,
   title: "Pricing FAQ",
   enteredAt: "2026-11-02T10:00:00.000Z",
   dueAt: null,
+  lastMove: null,
 });
 
 describe("useWaitingForMe", () => {
@@ -69,6 +73,51 @@ describe("useWaitingForMe", () => {
     expect(spanish.href).toContain("locale=es");
     expect(shared.href).toContain("/collections/posts/e1");
     expect(shared.href).not.toContain("locale=");
+  });
+
+  it("carries what each row's stage shape is read from, as the server sent it", async () => {
+    api.fetchWaitingForMe.mockResolvedValue({
+      items: [
+        {
+          ...item(null),
+          stage: "writing",
+          stageLabel: "Writing",
+          stageColour: "#16a34a",
+          publishable: false,
+          reviewStage: false,
+          lastMove: {
+            kind: "workflow-request-changes",
+            at: "2026-11-03T10:00:00.000Z",
+            to: "writing",
+          },
+        },
+      ],
+      meta: {
+        total: 1,
+        page: 1,
+        limit: 50,
+        totalPages: 1,
+        hasNext: false,
+        hasPrev: false,
+      },
+    });
+    const { result } = renderHook(
+      () => useWaitingForMe({ page: 1, limit: 50 }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.rows).toHaveLength(1));
+    const [row] = result.current.rows;
+    expect(row.stage).toBe("Writing");
+    expect(row.stageColour).toBe("#16a34a");
+    // A waiting part never stands in a removed stage: the server lists none there.
+    expect(row.staged).toEqual({
+      stage: "writing",
+      publishable: false,
+      reviewStage: false,
+      removedStage: null,
+      lastMove: { kind: "workflow-request-changes", to: "writing" },
+    });
   });
 
   it("tells a failed read apart from an empty one", async () => {

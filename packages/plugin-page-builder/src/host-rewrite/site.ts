@@ -29,9 +29,13 @@ import {
   blocksFieldReach,
   type FieldGroupDefinitions,
 } from "../class-usage-blocks-fields";
+import { partsTheSiteDrawsWith } from "../default-layout/part-default-guard";
+import { SITE_PART_FIELDS } from "../default-layout/part-fields";
+import { readLayoutSettings } from "../default-layout/store";
 import { documentVersionOf, withVersionFrom } from "../document-version";
 import {
   layoutPageReader,
+  readsSingles,
   type LayoutGuardDirectApi,
 } from "../layout-component-guard";
 import { layoutReferencesOf } from "../layout-component-usage";
@@ -89,7 +93,11 @@ export interface RewriteDirectApi extends LayoutGuardDirectApi {
   }): Promise<unknown>;
   /** The field-group registry's definitions, a page at a time, as the system. */
   fieldGroups: {
-    find(args: { limit?: number; offset?: number }): Promise<{
+    find(args: {
+      limit?: number;
+      offset?: number;
+      overrideAccess?: boolean;
+    }): Promise<{
       items: readonly { slug: string; fields?: unknown }[];
       meta: { total: number; hasNext: boolean };
     }>;
@@ -123,6 +131,11 @@ export interface RewriteSite {
   readonly defaultLocale: () => string | undefined;
   /** The RESOLVED slug Layouts are stored under. */
   readonly layouts: string;
+  /**
+   * The RESOLVED slug of the Page Builder's settings Single, where the site's
+   * default header and footer are stored. Absent, no site default is checked.
+   */
+  readonly settings?: string;
   /**
    * The site's field groups, by slug, read once per walk: those the registry
    * holds (made in the admin or declared in code), and those declared in code
@@ -293,7 +306,10 @@ export function siteHostSource(given: RewriteSite): HostSource {
   return {
     ...walkWith(site, collection),
     hinted: () => hintedDocuments(site, collection),
-    outside: () => layoutsNaming(site),
+    outside: async () => [
+      ...(await layoutsNaming(site)),
+      ...(await siteDefaultsNaming(site)),
+    ],
   };
 }
 
@@ -596,10 +612,57 @@ async function layoutsNaming(site: RewriteSite): Promise<LeftHost[]> {
     left.push({
       host: { kind: "collection", slug: site.layouts, path: ["areas"] },
       reason: "unreadable",
-      detail: "There are too many header & footer sets to check them all.",
+      detail: "There are too many headers & footers to check them all.",
     });
   }
   return left;
+}
+
+/**
+ * The site's settings, reported as left while they name the component as the
+ * site's default header or footer.
+ *
+ * Deleting it is refused at the end by the components' own guard
+ * (`default-layout/part-default-guard`), which asks the same question through
+ * the same reading. Asked here too so the delete stops before it converts any
+ * page's copies, rather than after: a conversion is not undone when the final
+ * delete is refused. Settings that cannot be read stop it as well, since the
+ * final delete would refuse on that too.
+ */
+async function siteDefaultsNaming(site: RewriteSite): Promise<LeftHost[]> {
+  if (site.settings === undefined) return [];
+  const nextly = await site.nextly();
+  if (!readsSingles(nextly)) return [];
+  const host = (path: readonly string[]): HostAddress => ({
+    kind: "single",
+    slug: site.settings ?? "",
+    path,
+  });
+  let parts: Awaited<ReturnType<typeof readLayoutSettings>>["parts"];
+  try {
+    ({ parts } = await readLayoutSettings(nextly, {
+      layouts: site.layouts,
+      settings: site.settings,
+    }));
+  } catch {
+    return [
+      {
+        host: host([]),
+        reason: "unreadable",
+        detail:
+          "The site's settings couldn't be read, so whether the site uses the component as its default header or footer can't be told.",
+      },
+    ];
+  }
+  const named = partsTheSiteDrawsWith(parts, site.componentId);
+  if (named.length === 0) return [];
+  return [
+    {
+      host: host(named.map(part => SITE_PART_FIELDS[part].component)),
+      reason: "site-default",
+      detail: `The site's default ${named.join(" and ")}.`,
+    },
+  ];
 }
 
 /**

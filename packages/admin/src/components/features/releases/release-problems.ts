@@ -21,6 +21,7 @@ import type {
 } from "@admin/types/releases";
 
 import { BLOCKER_REASON } from "./release-blockers";
+import { documentCount } from "./release-list";
 
 /** What the reader can do about a problem from the release page. */
 export type ProblemRemedy = "open" | "remove" | null;
@@ -329,6 +330,91 @@ export function problemsByMember(
     held.soft = distinct(held.soft);
   }
   return memberId => byMember.get(memberId) ?? NO_PROBLEMS;
+}
+
+/** "1 document is", "3 documents are": a count that leads a sentence. */
+function documentsAre(count: number, one: string, many: string): string {
+  return `${documentCount(count)} ${count === 1 ? one : many}`;
+}
+
+/**
+ * Why a release stopped, said of all its documents at once, by the code of
+ * the one problem they share: "Author can no longer publish 1 document",
+ * "2 documents aren't approved". The same problems the release page says one
+ * document at a time, counted, for a place that has one line to say them in.
+ * A code with no line here is said as a count of fixes by the caller.
+ */
+const STOP_WORDS: Record<
+  string,
+  (count: number, actions: ReadonlySet<ReleaseMemberAction>) => string
+> = {
+  AUTHOR_MAY_NOT_ACT: (count, actions) => {
+    const [only] = actions;
+    const verb =
+      actions.size === 1 && only !== undefined
+        ? ACTION_VERB[only]
+        : "publish or unpublish";
+    return `Author can no longer ${verb} ${documentCount(count)}`;
+  },
+  FIELD_NOT_PERMITTED: count =>
+    `Author can no longer change ${documentCount(count)}`,
+  REQUIRED_FIELD_MISSING: count =>
+    documentsAre(
+      count,
+      "is missing a required field",
+      "are missing required fields"
+    ),
+  FIELD_INVALID: count =>
+    documentsAre(
+      count,
+      "has a field that isn't valid",
+      "have fields that aren't valid"
+    ),
+  NOT_APPROVED: count =>
+    documentsAre(count, "isn't approved", "aren't approved"),
+  DOCUMENT_GONE: count =>
+    documentsAre(count, "no longer exists", "no longer exist"),
+  ENTITY_REMOVED_FROM_CODE: count =>
+    `A release can't move ${documentCount(count)}`,
+  NO_LIFECYCLE: count => `A release can't move ${documentCount(count)}`,
+  COMPANION_WITHOUT_LIFECYCLE: count =>
+    `A release can't move ${documentCount(count)}`,
+  DRAFT_HELD_IN_LOCALE: count =>
+    documentsAre(
+      count,
+      "has changes waiting in another language",
+      "have changes waiting in another language"
+    ),
+  AUTHOR_GONE: count =>
+    `The author of ${documentCount(count)} was deleted or deactivated`,
+  NO_AUTHOR: count => `No author was recorded for ${documentCount(count)}`,
+  LOCALE_SCOPED: count =>
+    documentsAre(count, "names a single language", "name a single language"),
+};
+
+/**
+ * Why a stopped release stopped, in one line, when one problem explains it:
+ * every hard problem the reader can see has the same code, and none is in a
+ * document the reader cannot view. `null` when there is no such one reason
+ * (no hard problem now, several kinds, a hidden one, or a code with no line
+ * here), for the caller to say how many documents need a fix instead.
+ */
+export function describeStopReason(
+  readiness: Pick<ReleaseReadiness, "hard" | "hidden">
+): string | null {
+  const hiddenHard = (readiness.hidden ?? []).reduce(
+    (count, entry) => count + entry.hard,
+    0
+  );
+  if (hiddenHard > 0 || readiness.hard.length === 0) return null;
+  const codes = new Set(readiness.hard.map(finding => finding.code));
+  const [code] = codes;
+  if (codes.size !== 1 || code === undefined) return null;
+  const words = STOP_WORDS[code];
+  if (!words) return null;
+  const documents = new Set(readiness.hard.map(finding => finding.memberId));
+  const actions = new Set(readiness.hard.map(finding => finding.action));
+  return words(documents.size, actions);
 }
 
 /** The other releases the soft notes name, each once, to read their titles. */

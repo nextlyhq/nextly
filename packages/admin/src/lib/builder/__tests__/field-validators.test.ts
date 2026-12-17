@@ -56,7 +56,7 @@ describe("validateBuilderFields", () => {
     const result = validateBuilderFields(fields);
     expect(result.valid).toBe(false);
     expect(result.errorMessage).toMatch(
-      /Field "hero" must have a field group selected/
+      /^"Hero" must have a field group selected$/
     );
   });
 
@@ -73,7 +73,7 @@ describe("validateBuilderFields", () => {
     const result = validateBuilderFields(fields);
     expect(result.valid).toBe(false);
     expect(result.errorMessage).toMatch(
-      /Select\/Radio field "category" must have at least one option/
+      /^"Category" must have at least one option$/
     );
   });
 
@@ -111,6 +111,7 @@ describe("builderFieldErrors", () => {
           baseField({
             id: "choice",
             name: "choice",
+            label: "Choice",
             type: "select",
             options: [],
           }),
@@ -121,14 +122,20 @@ describe("builderFieldErrors", () => {
     const errors = builderFieldErrors(fields);
     expect([...errors.keys()]).toEqual(["unnamed", "choice", "ref"]);
     expect(errors.get("choice")?.message).toBe(
-      'Select/Radio field "choice" must have at least one option'
+      '"Choice" must have at least one option'
     );
   });
 
   it("marks a field whose move the server refused, unless it has an error of its own", () => {
     const fields: BuilderField[] = [
-      baseField({ id: "moved", name: "moved" }),
-      baseField({ id: "choice", name: "choice", type: "select", options: [] }),
+      baseField({ id: "moved", name: "moved", label: "Moved" }),
+      baseField({
+        id: "choice",
+        name: "choice",
+        label: "Choice",
+        type: "select",
+        options: [],
+      }),
     ];
     const errors = builderFieldErrors(
       fields,
@@ -143,7 +150,7 @@ describe("builderFieldErrors", () => {
       message: "Moved cannot move yet.",
     });
     expect(errors.get("choice")?.message).toBe(
-      'Select/Radio field "choice" must have at least one option'
+      '"Choice" must have at least one option'
     );
   });
 
@@ -173,16 +180,17 @@ describe("builderFieldErrors", () => {
       baseField({
         id: "f1",
         name: "title",
+        label: "Title",
         validation: { maxLength: 0 },
       }),
     ];
     const errors = builderFieldErrors(fields);
     expect(errors.get("f1")?.message).toBe(
-      'Field "title": Max length must be at least 1.'
+      '"Title": Max length must be at least 1.'
     );
     expect(validateBuilderFields(fields)).toEqual({
       valid: false,
-      errorMessage: 'Field "title": Max length must be at least 1.',
+      errorMessage: '"Title": Max length must be at least 1.',
     });
   });
 
@@ -194,13 +202,14 @@ describe("builderFieldErrors", () => {
       baseField({
         id: "f1",
         name: "tags",
+        label: "Tags",
         type: "textarea",
         validation: { minRows: 5, maxRows: 2 },
       }),
     ];
     expect(validateBuilderFields(fields)).toEqual({
       valid: false,
-      errorMessage: 'Field "tags": Min rows can\'t be more than max rows.',
+      errorMessage: '"Tags": Min rows can\'t be more than max rows.',
     });
   });
 
@@ -209,12 +218,13 @@ describe("builderFieldErrors", () => {
       baseField({
         id: "f1",
         name: "title",
+        label: "Title",
         validation: { minLength: 2.5 },
       }),
     ];
     expect(validateBuilderFields(fields)).toEqual({
       valid: false,
-      errorMessage: 'Field "title": Use a whole number, 0 or more.',
+      errorMessage: '"Title": Use a whole number, 0 or more.',
     });
   });
 
@@ -258,5 +268,82 @@ describe("builderFieldErrors", () => {
     ];
     expect(validateBuilderFields(fields)).toEqual({ valid: true });
     expect(builderFieldErrors(fields).size).toBe(0);
+  });
+});
+
+// The Builder's errors name a field as the person knows it, by its label, never by its name in
+// the database and API alone: that name is added only where two fields share a label, so the
+// error still says which one.
+describe("how an error names a field", () => {
+  it("names a dropdown with no options and an empty group by their labels", () => {
+    const errors = builderFieldErrors([
+      baseField({
+        id: "category",
+        name: "category_main",
+        label: "Category",
+        type: "select",
+        options: [],
+      }),
+      baseField({
+        id: "hero",
+        name: "hero_block",
+        label: "Hero",
+        type: "group",
+        fields: [],
+      }),
+    ]);
+    expect(errors.get("category")?.message).toBe(
+      '"Category" must have at least one option'
+    );
+    expect(errors.get("hero")?.message).toBe(
+      '"Hero" must hold at least one field'
+    );
+  });
+
+  it("adds the name in the database and API where two fields share a label, at any depth", () => {
+    const errors = builderFieldErrors([
+      baseField({
+        id: "a",
+        name: "category_a",
+        label: "Category",
+        type: "select",
+        options: [],
+      }),
+      baseField({
+        id: "group",
+        name: "details",
+        label: "Details",
+        type: "group",
+        fields: [
+          baseField({
+            id: "b",
+            name: "category_b",
+            label: "Category",
+            type: "radio",
+            options: [],
+          }),
+        ],
+      }),
+    ]);
+    expect(errors.get("a")?.message).toBe(
+      '"Category" (category_a) must have at least one option'
+    );
+    expect(errors.get("b")?.message).toBe(
+      '"Category" (category_b) must have at least one option'
+    );
+  });
+
+  it("names a field with no label by its name", () => {
+    const errors = builderFieldErrors([
+      baseField({
+        id: "f1",
+        name: "subject",
+        label: "",
+        type: "relationship",
+      }),
+    ]);
+    expect(errors.get("f1")?.message).toBe(
+      '"subject" must link to a collection'
+    );
   });
 });

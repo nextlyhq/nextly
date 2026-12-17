@@ -20,14 +20,55 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ShortcutProvider } from "@nextlyhq/ui";
+import * as React from "react";
 
 import type { ContentControlProps, ContentServices } from "./content-services";
+import {
+  CanvasInputsHost,
+  usePublishCanvasInputs,
+} from "../../canvas/canvas-inputs";
+import { formatBar } from "../../canvas/format-bar-state";
 import { createOpenPassages } from "../../canvas/open-passages";
 import { refusalWords } from "./prop-refusal";
 import { RichTextControl } from "./rich-text-control";
 import { FULL_EDITOR_WORDS } from "./rich-text-full-editor";
 
-afterEach(() => cleanup());
+// jsdom lays nothing out, so it has no scrolling into view.
+Element.prototype.scrollIntoView ??= () => undefined;
+
+afterEach(() => {
+  cleanup();
+  document.body.classList.remove("dark");
+});
+
+/** A site with one colour of its own, as the canvas beside the panel draws it. */
+const SITE = {
+  tokens: {
+    prefix: "--acme-",
+    tokens: [
+      {
+        id: "color.brand",
+        name: "color.brand",
+        label: "Brand",
+        kind: "color",
+        values: { light: "#112233", dark: "#ddeeff" },
+      },
+    ],
+    order: ["color.brand"],
+  },
+} as never;
+
+/** The canvas beside the panel, as far as the panel reads it. */
+function CanvasBeside(): React.JSX.Element {
+  const root = React.useRef<HTMLDivElement>(null);
+  usePublishCanvasInputs(
+    root,
+    { formatVersion: 1, kind: "page", nodes: [] } as never,
+    SITE,
+    undefined
+  );
+  return <div ref={root} />;
+}
 
 const passage = (text: string) => ({
   root: {
@@ -51,12 +92,25 @@ const heading = (text: string) => ({
   },
 });
 
+/** What the full editor attaches a passage with. */
+interface AttachedWith {
+  readonly onSelection?: (state: unknown) => void;
+  readonly styles?: {
+    readonly draw: (stored: string) => string;
+    readonly store: (drawn: string) => string;
+  };
+}
+
 /**
  * A stand-in for the shared editor: each attachment keeps a passage, made a
  * heading by the H2 verb, and tells the host what is under the caret.
  */
-function sharedEditor() {
-  const attached: { element: HTMLElement; value: unknown }[] = [];
+function sharedEditor(setsColours = false) {
+  const attached: {
+    element: HTMLElement;
+    value: unknown;
+    options: AttachedWith | undefined;
+  }[] = [];
   const sessions: ReturnType<typeof session>[] = [];
   function session(start: unknown, told?: (state: unknown) => void) {
     let words = start;
@@ -68,6 +122,8 @@ function sharedEditor() {
       format: vi.fn(),
       link: vi.fn(),
       selection: vi.fn(() => undefined),
+      clearFormatting: vi.fn(),
+      ...(setsColours ? { setStyle: vi.fn() } : {}),
       block: vi.fn((kind: string) => {
         if (kind === "h2") words = heading("Hello");
         told?.({
@@ -81,12 +137,8 @@ function sharedEditor() {
     };
   }
   const attach = vi.fn(
-    (
-      element: HTMLElement,
-      value: unknown,
-      options?: { onSelection?: (state: unknown) => void }
-    ) => {
-      attached.push({ element, value });
+    (element: HTMLElement, value: unknown, options?: AttachedWith) => {
+      attached.push({ element, value, options });
       const live = session(value, options?.onSelection);
       sessions.push(live);
       return { status: "attached" as const, session: live };
@@ -100,9 +152,11 @@ function drawPanel(
     oneParagraph?: boolean;
     load?: boolean;
     onCommit?: (name: string, value: unknown) => unknown;
+    /** An editor that sets colours, beside a canvas whose site has one. */
+    colours?: boolean;
   } = {}
 ) {
-  const editor = sharedEditor();
+  const editor = sharedEditor(options.colours);
   const openPassages = createOpenPassages();
   const services = {
     ...(options.load === false
@@ -113,33 +167,39 @@ function drawPanel(
   const onCommit = vi.fn(options.onCommit ?? (() => undefined));
   // Under the editor's shortcut manager, as the panel is: the full editor
   // holds the editor's shortcuts while it is open.
+  const Around = options.colours === true ? CanvasInputsHost : React.Fragment;
   render(
     <ShortcutProvider>
-      <RichTextControl
-        {...({
-          id: "content",
-          prop: {
-            name: "content",
-            value: passage("Hello"),
-            schema: {
-              type: "richText",
-              label: "Text",
-              ...(options.oneParagraph === true ? { oneParagraph: true } : {}),
+      <Around>
+        {options.colours === true ? <CanvasBeside /> : null}
+        <RichTextControl
+          {...({
+            id: "content",
+            prop: {
+              name: "content",
+              value: passage("Hello"),
+              schema: {
+                type: "richText",
+                label: "Text",
+                ...(options.oneParagraph === true
+                  ? { oneParagraph: true }
+                  : {}),
+              },
             },
-          },
-          disabled: false,
-          onCommit,
-          services,
-        } as unknown as ContentControlProps)}
-      />
+            disabled: false,
+            onCommit,
+            services,
+          } as unknown as ContentControlProps)}
+        />
+      </Around>
     </ShortcutProvider>
   );
   return { editor, onCommit, openPassages };
 }
 
 /** Open the full editor and let the shared editor attach to its page. */
-async function openFullEditor() {
-  const panel = drawPanel();
+async function openFullEditor(options: Parameters<typeof drawPanel>[0] = {}) {
+  const panel = drawPanel(options);
   const button = screen.getByRole("button", { name: FULL_EDITOR_WORDS.open });
   await act(async () => {
     fireEvent.click(button);
@@ -159,6 +219,36 @@ describe("a Rich text's panel", () => {
       name: "Open the full editor",
     });
     expect(button.getAttribute("aria-haspopup")).toBe("dialog");
+  });
+
+  it.each([
+    ["a Rich text", false],
+    ["a Text", true],
+  ])(
+    "draws words of %s in the site's colors in the panel's own field too",
+    async (_name, oneParagraph) => {
+      const { editor } = drawPanel({ colours: true, oneParagraph });
+      const field = screen.getByRole("textbox", { name: "Text" });
+      await act(async () => {
+        fireEvent.focus(field);
+      });
+      const { element, options } = editor.attached[0] ?? {};
+      expect(element).toBe(field);
+      const stored = "color: site-color(color.brand)";
+      const drawn = options?.styles?.draw(stored) ?? "";
+      expect(drawn).toContain("var(--acme-color-brand,");
+      expect(options?.styles?.store(drawn)).toBe(stored);
+      expect(field.style.getPropertyValue("--acme-color-brand")).toBe(
+        "#112233"
+      );
+    }
+  );
+
+  it("draws them in the panel's field for the admin's dark theme", () => {
+    document.body.classList.add("dark");
+    drawPanel({ colours: true });
+    const field = screen.getByRole("textbox", { name: "Text" });
+    expect(field.style.getPropertyValue("--acme-color-brand")).toBe("#ddeeff");
   });
 
   it("offers neither for a Text, whose words are one paragraph", () => {
@@ -201,6 +291,7 @@ describe("the full editor", () => {
       "Bold",
       "Italic",
       "Link",
+      "Clear formatting",
       "Heading 2",
       "Heading 3",
       "Bullets",
@@ -226,6 +317,10 @@ describe("the full editor", () => {
       fireEvent.click(screen.getByRole("button", { name: "Bold" }));
     });
     expect(editor.sessions[0]?.format).toHaveBeenCalledWith("bold");
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Clear formatting" }));
+    });
+    expect(editor.sessions[0]?.clearFormatting).toHaveBeenCalledTimes(1);
   });
 
   it("moves along its toolbar with the arrow keys, one tab stop", async () => {
@@ -242,6 +337,122 @@ describe("the full editor", () => {
       fireEvent.keyDown(toolbar, { key: "End" });
     });
     expect(document.activeElement).toBe(buttons.at(-1));
+  });
+
+  it("offers the site's colors where the editor can set one, reached by the same keys", async () => {
+    const { editor } = await openFullEditor({ colours: true });
+    const toolbar = screen.getByRole("toolbar", { name: "Text formatting" });
+    const buttons = [...toolbar.querySelectorAll("button")];
+    expect(
+      buttons.map(
+        button => button.getAttribute("aria-label") ?? button.textContent
+      )
+    ).toEqual([
+      "Bold",
+      "Italic",
+      "Link",
+      "Text color",
+      "Highlight",
+      "Clear formatting",
+      "Heading 2",
+      "Heading 3",
+      "Bullets",
+      "Numbers",
+      "Quote",
+    ]);
+    act(() => buttons[0]?.focus());
+    act(() => {
+      fireEvent.keyDown(toolbar, { key: "End" });
+    });
+    expect(document.activeElement).toBe(buttons.at(-1));
+
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Highlight" }));
+    });
+    act(() => {
+      fireEvent.click(screen.getByRole("option", { name: "Brand" }));
+    });
+    const session = editor.sessions[0];
+    expect(session?.setStyle?.mock.calls).toEqual([
+      ["background-color", "site-color(color.brand)"],
+    ]);
+    // Back in the words: once on opening, once on choosing.
+    expect(session?.focus).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("offers a color that is not the site's only while the site allows it", async () => {
+    await openFullEditor({ colours: true });
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Text color" }));
+    });
+    const custom = () =>
+      screen.queryByRole("button", { name: "Custom color…" });
+    expect(custom()).toBeNull();
+    act(() => formatBar.setCustomColours(true));
+    expect(custom()).not.toBeNull();
+    act(() => formatBar.setCustomColours(false));
+    expect(custom()).toBeNull();
+  });
+
+  it("draws words in the site's colors, which only the canvas page defines", async () => {
+    const { editor } = await openFullEditor({ colours: true });
+    const { element, options } = editor.attached[0] ?? {};
+    const drawn = options?.styles?.draw("color: site-color(color.brand)") ?? "";
+    expect(drawn).toContain("var(--acme-color-brand,");
+    expect(element?.style.getPropertyValue("--acme-color-brand")).toBe(
+      "#112233"
+    );
+    expect(options?.styles?.store(drawn)).toBe(
+      "color: site-color(color.brand)"
+    );
+  });
+
+  it("draws them as the admin's theme reads, words and list alike, when it changes too", async () => {
+    const { editor } = await openFullEditor({ colours: true });
+    const drawn = () =>
+      editor.attached[0]?.element.style.getPropertyValue("--acme-color-brand");
+    const swatch = () =>
+      screen
+        .getByRole("option", { name: "Brand" })
+        .querySelector<HTMLElement>(".nx-vars__swatch--main")
+        ?.getAttribute("style");
+    fireEvent.click(screen.getByRole("button", { name: "Text color" }));
+    const light = swatch();
+    expect(drawn()).toBe("#112233");
+    await act(async () => {
+      document.body.classList.add("dark");
+      await Promise.resolve();
+    });
+    expect(drawn()).toBe("#ddeeff");
+    expect(swatch()).not.toBe(light);
+    await act(async () => {
+      document.body.classList.remove("dark");
+      await Promise.resolve();
+    });
+    expect(drawn()).toBe("#112233");
+    expect(swatch()).toBe(light);
+  });
+
+  it("closes a color's choices on Escape, and the address, not the dialog around them", async () => {
+    const { editor } = await openFullEditor({ colours: true });
+    for (const opener of ["Text color", "Link"]) {
+      act(() => {
+        fireEvent.click(screen.getByRole("button", { name: opener }));
+      });
+      const at = document.activeElement as HTMLElement;
+      expect(screen.getByRole("toolbar").contains(at)).toBe(true);
+      await act(async () => {
+        fireEvent.keyDown(at, { key: "Escape" });
+      });
+      expect(screen.queryByRole("dialog")).not.toBeNull();
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(
+        screen.queryByRole("textbox", { name: "Link address" })
+      ).toBeNull();
+    }
+    expect(editor.sessions[0]?.setStyle).not.toHaveBeenCalled();
+    expect(editor.sessions[0]?.detach).not.toHaveBeenCalled();
   });
 
   it("writes the words on Done, closes, and goes back to the block", async () => {

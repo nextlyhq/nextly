@@ -49,6 +49,8 @@ const READ_AS: Readonly<Record<ExposedProperty["type"], string>> = {
   image: "upload",
   select: "select",
   visibility: "checkbox",
+  // A block style is a choice of one of its block's styles.
+  style: "select",
 };
 
 /** How much of a default the row shows; the row cuts it shorter still. */

@@ -1,0 +1,29 @@
+---
+title: TRASH_PERMISSION_HELD_BY_ANOTHER
+description: "A trash command was asked to restore or remove deleted entries of a collection whose trash permission's name another permission holds, one the trash did not make, so nothing was changed."
+---
+
+## Cause
+
+A trash command was asked to restore or remove deleted entries of a collection whose trash permission's name another permission holds, one the trash did not make, so nothing was changed.
+
+The trash asks for `restore-<collection>` to bring a deleted entry back and `empty-<collection>` to remove deleted entries for good, and it uses only the ones it made itself. A permission of the same name made any other way is not the trash's: one made by hand through the permissions API, or one a review workflow's step made before the trash existed, when a step could be named `restore` or `empty`. That permission keeps its grants: the trash does not take it for its own, so it refuses to restore or empty that collection rather than let a grant made for something else decide it. Listing the trash is not affected. `nextly trash restore` and `nextly trash empty` end with exit code 2; REST and the Direct API answer `409` with the same code, the permission and the collection in `data`.
+
+## Fix
+
+The admin's Roles and Permissions screens cannot rename or delete a permission. A super admin does it through the [REST permissions API](/docs/api-reference/rest-api); no other role can hold a permission on permissions.
+
+- Find the permission's `id` with `GET /admin/api/permissions`.
+- Rename it to a name of its own with `PATCH /admin/api/permissions/{id}` and a body such as `{ "action": "approve", "slug": "approve-posts" }`. Its grants go with it.
+- Or delete it with `DELETE /admin/api/permissions/{id}`. It is refused while a role holds it: take it from each role first with `DELETE /admin/api/roles/{roleId}/permissions/{id}`.
+- The next start makes the trash's own `restore-<collection>` or `empty-<collection>`. No role holds it until it is granted, so grant it to the roles that may restore or empty, then run the command again.
+- A workflow whose step was named `restore` or `empty` is refused, naming the reserved action. Renaming the step does not remove the permission it made, so rename or delete that permission as above too.
+
+## Example
+
+```text
+✗ The permission `restore-posts` was not made by the trash, so deleted entries of "posts" cannot be restored or removed for good. Nothing was changed.
+  Why:  The trash asks for `restore-<collection>` and `empty-<collection>`, and uses only the ones it made. A permission of the same name was made another way (by hand through the permissions API, or by a review workflow's step before the trash existed), and its grants stay its own.
+  Next: As a super admin, rename it with `PATCH /admin/api/permissions/{id}` (its grants go with it), or delete it with `DELETE /admin/api/permissions/{id}` once no role holds it. The next start makes the trash's own, which no role holds until it is granted.
+  Docs: https://nextlyhq.com/docs/cli/errors/trash-permission-held-by-another  (TRASH_PERMISSION_HELD_BY_ANOTHER)
+```

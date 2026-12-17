@@ -281,8 +281,9 @@ contributes: {
 ```
 
 `menu` and `pages` honour `requiredPermission` for client-side gating (see
-[Permissions](/docs/plugins/permissions)). View override slots are `list`, `edit`,
-`beforeList`, `afterList`, `beforeEdit`, `afterEdit`.
+[Permissions](/docs/plugins/permissions)): one permission, or a list of which any one is
+enough. View override slots are `list`, `edit`, `beforeList`, `afterList`, `beforeEdit`,
+`afterEdit`.
 
 ### The data a page reads first
 
@@ -355,8 +356,8 @@ written.)
   route path starting with `/`, an id its place doesn't give, or `startupReads` at a
   place other than these three.
 - A part that can't declare its reads, and draws nothing until they answer, can sit
-  last in its place instead (`after: "details"` in the side panel), where it moves
-  nothing when it lands.
+  at the foot of its place instead (`after: "details"` in the side panel, which draws
+  it directly above Details), where it moves nothing when it lands.
 
 ### Where your own item goes
 
@@ -376,8 +377,10 @@ that draws a button on every page, or one that draws nothing and only registers 
 page needs. The bar puts it at the top bar's right end; the rail's foot puts it just above
 the Inbox, where it moves into the navigation drawer on a narrow window and into the bar
 while a screen hides the rail, without remounting. Choose the **menu** for a simple link
-or action: it is drawn under "Help and community" in the person's menu, after the
-built-in links.
+or action: the person's menu draws the first two plugins' items under their own divider,
+after the Theme row. A third and later item is offered in the rail's Help menu, under a
+divider after the help links, and in the command palette's Actions, and the app says once,
+when it starts in development, which items moved there.
 
 The bar, as plugins have always declared it (nothing changes for an existing plugin, and
 the deprecated `headerSlot` still means the bar):
@@ -444,8 +447,10 @@ the compiler too. An `action` is checked as a row action's is: `open` names a co
 and `run` names one of your own staff routes by method, path and mount. An item that fails
 any of this, as one written in plain JavaScript can, is left out of the menu and reported
 when the app starts in development. `hideDefaults` and `hide` work alongside any place,
-and hide only the built-in buttons. Several plugins in one place are ordered by their
-admin `order`, then, in the menu, by label.
+and hide only the built-in buttons: hiding `docs`, `github` or `discord` takes that link out
+of Help and the command palette, and Help is left out when nothing is left in it. Several
+plugins in one place are ordered by their admin `order`, then in the order they are
+registered.
 
 ### Pages that look like core pages
 
@@ -514,6 +519,7 @@ copy of how they look.
 | `ListView` with `grouping`, `rowDetail`            | Rows in groups, each under a header row with its title, a badge, a count and actions; and rows that open a region below them.                          |
 | `Stepper`                                          | Where a flow of a few steps is: each step done, current or to come, with a way back from a done step.                                                  |
 | `FormActions`                                      | The form's one action bar, held at the bottom of the page, saying when there are unsaved changes, or the page's own `message`.                         |
+| `LeaveGuard`                                       | Asks the admin's unsaved-changes question before a link, Back or closing the tab drops the page's unsaved work. Wrap the page in it.                   |
 | `Alert`, `AlertTitle`, `AlertDescription`          | A notice above the content. `variant` is `info`, `success`, `warning` or `destructive`.                                                                |
 | `Sheet` and its parts                              | A panel that slides in from an edge of the screen (`side` on `SheetContent`).                                                                          |
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`   | Tabs inside a page. For tabs that are routes, use `PageTabs`.                                                                                          |
@@ -664,6 +670,46 @@ export function SettingsPage() {
 `FieldShell` points its label at the control and its help and error at the control's
 description. Use `SettingsRowGroup` where the right column holds several controls, or one
 that is itself a group such as `SegmentedChoice`, which a `<label for>` cannot name.
+
+A page that keeps edits until they are saved wraps itself in `LeaveGuard`. While `isDirty`,
+a link inside the admin, Back or Forward, or closing the tab asks the question every editor
+asks, and the page stays unless the author discards. `disabled` asks nothing, `onDiscard`
+hears a leave the author chose, and `useLeaveWithoutWarning()` inside it lets a move the page
+already asked about go through:
+
+```tsx
+// src/admin/WordsPage.tsx
+import { useState } from "react";
+import {
+  Button,
+  FormActions,
+  Input,
+  LeaveGuard,
+  PageFrame,
+  PageHeader,
+} from "@nextlyhq/plugin-sdk/admin";
+
+export function WordsPage() {
+  const [saved, setSaved] = useState("Submit");
+  const [word, setWord] = useState(saved);
+  const dirty = word !== saved;
+  return (
+    <LeaveGuard isDirty={dirty}>
+      <PageFrame type="form">
+        <PageHeader title="Words" />
+        <Input
+          aria-label="Send button"
+          value={word}
+          onChange={event => setWord(event.target.value)}
+        />
+        <FormActions dirty={dirty}>
+          <Button onClick={() => setSaved(word)}>Save changes</Button>
+        </FormActions>
+      </PageFrame>
+    </LeaveGuard>
+  );
+}
+```
 
 A setup checklist. The bar is a picture, so say the count in words beside the title:
 
@@ -926,7 +972,8 @@ Your component replaces the form's body and receives `DocumentViewProps` from
 | `collectionSlug`, `entryId` | The collection entry being shown.                                                                                                                                                                                                                                                                                                                                                                               |
 | `singleSlug`                | The Single being shown, instead of the two above.                                                                                                                                                                                                                                                                                                                                                               |
 | `control`                   | The document form's react-hook-form `control`. Write to the fields through it.                                                                                                                                                                                                                                                                                                                                  |
-| `readOnly`                  | `true` while someone else holds the document. Don't offer edits then.                                                                                                                                                                                                                                                                                                                                           |
+| `readOnly`                  | `true` while the document may not be changed here: someone else holds it, or the person may only read it. Don't offer edits then.                                                                                                                                                                                                                                                                               |
+| `readOnlyBecause`           | Why `readOnly` holds for as long as the view is open: `"access"` for someone who may read the document but not change it, or `"removed-from-code"` for a document whose collection or Single was removed from code. Absent while someone else holds it. Experimental.                                                                                                                                           |
 | `exit`                      | Goes back to the document's edit form. Commit any state you hold into the form first.                                                                                                                                                                                                                                                                                                                           |
 | `field`                     | For a field-type view, the declaration (`FieldConfig`, as a field editor receives it) of the field it edits. When the document has several such fields, it is the one the address names (`?field=<path>`). If the address names none of them, the admin asks the author which one before it draws your view.                                                                                                    |
 | `fieldPath`                 | For a field-type view, where that field sits in the form, from the document's root: `layout` at the top level, `hero.body` inside a named group. Bind to the field through this, not `field.name`, which names the field within its own group only. Experimental.                                                                                                                                               |
@@ -934,7 +981,9 @@ Your component replaces the form's body and receives `DocumentViewProps` from
 | `fieldLocation`             | For a field below the top level, where it sits in words: each container's label and each row's title, as the form's row header shows it, then the field's label (`Sections · Hero banner · Body`). Experimental.                                                                                                                                                                                                |
 | `fieldPathIn`               | For a field inside a repeater's row, where it sits in a copy of the document's values (the values as stored, a recovery point, or, given none, the form's own values now), finding the row by its id, or `undefined` where the row isn't there. Ask it at the moment you write, and write only where it answers: a path read earlier could put the value in another row once the rows have moved. Experimental. |
 
-Opening that address requires the same permission as editing the document.
+Opening that address requires permission to read the document. Someone who may
+read it but not change it is handed `readOnly` with `readOnlyBecause: "access"`,
+and the admin takes no lock for them.
 A field-type view also opens only for a field the edit form would let the
 author edit. If the field, or any group around it, is read-only,
 disabled, hidden, or hidden by its condition, the admin says why and offers the
@@ -961,7 +1010,7 @@ Startup is refused, naming the plugins involved, when a view's `path`:
 #### Where an entry opens
 
 > **Experimental.** `opensFirst` and a collection's or Single's `admin.opensIn`
-> may change before they are marked stable.
+> and `admin.mainField` may change before they are marked stable.
 
 Every admin link meant to open an entry opens it in the same place: a list
 row, the row menu's Edit and a row's language dots; the dashboard's Continue,
@@ -970,10 +1019,12 @@ documents a media item is used in. The place is chosen by one rule:
 
 1. The collection's `admin.opensIn`, when it declares one: `"form"`, or the
    path of a document view the collection has.
-2. Otherwise, a field-type view that declares `opensFirst: "mainField"`, when
-   the collection's main field is of that view's type. The main field is the
-   first top-level field (reading into unnamed groups, as the form lays them
-   out) that is not hidden, not the title field and not `slug`.
+2. Otherwise, a field-type view that declares `opensFirst: "mainField"`, on
+   the collection's main field. The main field is its one top-level field
+   (reading into unnamed groups, as the form lays them out) that is not hidden
+   and whose type such a view opens first for, wherever it sits: first, last
+   or in between. A collection with several such fields names the one its
+   entries open on with `admin.mainField`.
 3. Otherwise, the form.
 
 ```ts
@@ -986,14 +1037,17 @@ admin: {
 ```
 
 The admin opens the form instead, whatever the rule says, for a reader who may
-not update the entry (they get it read-only) and for an entry opened in a
-language other than the site's default. A view that isn't published, because
+not update the entry (they get it read-only), unless the view the rule names
+opens for readers (below), and for an entry opened in a language other than the
+site's default. A view that isn't published, because
 its plugin is switched off, opens the form too. The form's own address,
 `/admin/collections/<slug>/<id>`, always opens the form, so old links and
 bookmarks keep working, and nothing is remembered per person: the same click
 always opens the same place. A view opened this way is addressed on the field it
 edits (`?field=<main field>`). Collections made in the Schema Builder can't
-declare `opensIn`, so they follow steps 2 and 3, as their fields are now.
+declare `opensIn` or `mainField`, so they follow steps 2 and 3, as their fields
+are now; one with several such fields opens in the view with no field named,
+and the view asks which one to edit.
 
 A Single follows the same rule, read from its own fields and its own
 `admin.opensIn`, from the sidebar, the Content screen, the dashboard's cards
@@ -1004,11 +1058,43 @@ Single's, even one with the same slug.
 
 Startup, and every CLI command, is refused, naming the collection or Single and
 the view, when its `opensIn` names a view it doesn't have, or a field-type view
-whose field type isn't among its top-level fields. Every plugin's views
-count, switched-off ones included, so switching a plugin off never stops a
-start. Startup is also refused when `opensFirst` is declared on a view scoped to
+whose field type isn't among its top-level fields. It is refused too, naming
+the fields, when it has several fields a view opens first for and names none
+of them with `admin.mainField`, or names a field that isn't one of them. Every
+plugin's views count, switched-off ones included, so switching a plugin off
+never stops a start. Startup is also refused when `opensFirst` is declared on a view scoped to
 a collection, takes a value other than `"mainField"`, or is declared by two
 views on one field type.
+
+#### Opening for readers
+
+> **Experimental.** `opensForReaders` and `readOnlyBecause` may change before
+> they are marked stable.
+
+A view that can draw a document read-only declares `opensForReaders: true`.
+Someone who may read the document but not change it then opens it there, as
+everyone else does, rather than in the form:
+
+```ts
+admin: {
+  documentViews: [
+    { path: "builder", fieldType: "blocks", opensFirst: "mainField",
+      opensForReaders: true,
+      component: "@acme/x/admin#Builder", label: "Builder" },
+  ],
+},
+```
+
+The view is handed `readOnly` with `readOnlyBecause: "access"` for as long as it
+is open, and the admin takes no lock for them. Draw the document for reading:
+leave out every control that changes it. A colleague's claim also sets
+`readOnly`, without `readOnlyBecause`, and passes; wait that out instead. Only
+the view the rule names counts: a collection that opens in another view, or in
+the form, still opens there for a reader. A reader is offered no other way in
+from a list row or the document bar. The server still refuses a reader's write,
+whatever a view draws.
+
+Startup is refused when `opensForReaders` is anything but `true` or `false`.
 
 #### The way into the other view
 
@@ -1223,8 +1309,8 @@ it, tells the author the action couldn't open, and answers a waiting
 `run("delete")` as cancelled. When you report `"changed"`, the document is read
 again and the author's unsaved edits stay over it, as after their own save.
 
-`panelSections` adds sections to the document panel, after **Details**, in the
-order given: `panelSections: [{ title: "Used by", component: "@acme/plugin-layouts/admin#LayoutUsage" }]`.
+`panelSections` adds sections to the document panel, directly above **Details**,
+which always ends the panel, in the order given: `panelSections: [{ title: "Used by", component: "@acme/plugin-layouts/admin#LayoutUsage" }]`.
 The admin draws each section's heading, spacing and divider, as it does for its
 own sections, so the section reads as part of the panel in light and dark. Your
 component draws only what goes under the heading. Nothing is drawn while a
@@ -1241,6 +1327,36 @@ Startup is refused, naming the plugins involved, when an override names an
 action other than `delete` or `unpublish`, when a replacement or a section has
 no component (or a section no title), or when two plugins override the same
 action on the same collection.
+
+### Why an action can't run on an entry
+
+> **Experimental.** `actionHolds` and the answer below may change before they
+> are marked stable.
+
+`views[slug].actionHolds` names a GET route of your plugin that tells the admin,
+per entry, why its built-in **Delete** can't run right now, or what the question
+before its **Unpublish** should say: `views: { pages: { actionHolds: { path: "/holds" } } }`.
+Add `mount: "root"` for a route mounted at the site's root.
+
+The admin asks the route once for the entries a list shows and once for a
+document on screen, never once per row, with their ids in `?ids=a,b,c`. Answer
+`{ items: [...] }`, one item for each hold:
+
+- `{ id, action: "delete", reason }`: that entry's **Delete** is drawn disabled
+  with `reason` under it, in the list's row menu and the document's menu.
+  **Delete selected** is held with the same reason while that entry is selected.
+- `{ id, action: "unpublish", title, text }`: the question **Unpublish** asks
+  for that entry uses your `title` and `text` in place of the admin's own.
+
+An entry you don't mention keeps every action as it is. If your route fails,
+takes longer than five seconds, or answers something else, the admin offers
+every action as it does without a plugin, so keep the same check in the write
+itself (a hook that refuses the delete, for example): the route explains, the
+write decides. One plugin answers for a collection: startup is refused, naming
+both, when two declare `actionHolds` on one collection, or when the path doesn't
+start with `/` or `mount` is neither `"plugin"` nor `"root"`.
+`PluginActionHold`, `PluginActionHoldsAnswer` and `ACTION_HOLDS_IDS_PARAM`
+are exported from `nextly/config`.
 
 ### A document screen that needs the width
 
@@ -1388,11 +1504,16 @@ one: the site's `admin.dashboard.defaultLayout`, or core's own when the site giv
 Everyone gets the same default, less the cards they may not see: a widget whose permission or
 `access` refuses them, or whose `shows` answers no.
 
-Core's own default holds, in order: Set up your project across the row; Needs attention beside
-Upcoming releases; Continue where you left off beside Content; then the form builder's new
-submissions card, where the form-builder plugin is installed, beside Team activity. While only
-one of Needs attention and Upcoming releases is on show, it is drawn across the whole row; its
-saved size does not change.
+Core's own default holds, in order, two cards to a row: Set up your project beside Needs
+attention; Upcoming releases beside Continue where you left off; then the form builder's new
+submissions card, where the form-builder plugin is installed, beside Team activity. Every card
+is half the row and the grid lays them out in order, so a card a reader does not see moves the
+next one up beside its neighbour, and at most the last card stands alone.
+
+Where a site's `defaultLayout` gives Needs attention and Upcoming releases a row of their own,
+a person following the default sees the one on show drawn across the whole row while the other
+is not; its saved size does not change. Core's own default never does this: its half-row cards
+leave no gap to widen into.
 
 No widget a plugin declares with `defineWidget` is placed on any dashboard on its own: the add
 panel offers it, and a reader adds it from there. A site that wants a plugin's widget on its
@@ -1407,9 +1528,10 @@ The site's `admin.dashboard.suggestions` is deprecated for the same reason: it i
 A site writes its own default as widget ids, or as cards with a size in grid units and
 starting settings. An entry marked `optional` is left out where its widget is not installed,
 such as a plugin's on a site without that plugin, and takes none of the dashboard's room; any
-other entry must name a widget the install has, or startup refuses it. A widget that allows
-several cards may be listed more than once: each further card names an `id` of its own, which
-no other card and no widget has, and keeps its own settings under it:
+other entry must name a widget the install has, or startup refuses it. A retired card, such as
+`core/content-table`, is refused whether it is marked `optional` or not, with what replaced it.
+A widget that allows several cards may be listed more than once: each further card names an
+`id` of its own, which no other card and no widget has, and keeps its own settings under it:
 
 ```ts
 admin: {
@@ -1453,11 +1575,16 @@ admin: {
 ```
 
 - **`hide`**: nobody is offered a hidden widget and no card of it is drawn. Cards already saved
-  are kept, and come back where they were once the widget is no longer hidden.
+  are kept, and come back where they were once the widget is no longer hidden. A retired card in
+  `hide`, such as `core/content-table` or `core/quick-create`, is gone already: startup goes on
+  and logs a warning saying what replaced it, so you can remove the entry. Named in
+  `defaultLayout`, `overrides` or `replace`, a retired card stops startup instead.
 - **`replace`**: a plugin offers an alternative to a built-in in `contributes.dashboard.alternatives`,
   and the site puts it in the built-in's place. The default places the alternative where the
   built-in was, at the alternative's own starting size. The built-in is then kept off the
-  dashboard like a hidden widget, and an alternative no `replace` names is never offered.
+  dashboard like a hidden widget, and an alternative no `replace` names is never offered. A
+  widget a plugin stops offering as an alternative, as it must for a retired built-in such as
+  the Content card, is an ordinary widget again: a site that doesn't want it names it in `hide`.
 - **`overrides`**: a new title, description, starting settings, or sizes narrowed within the
   widget's own. An override never widens a widget's sizes; startup refuses one that would.
 
@@ -1601,7 +1728,9 @@ Everything else on this page is `@public` today.
 
 ## Placement & appearance
 
-The plugin's own `admin` field controls where its items live:
+You choose where each of your menu items appears. The plugin's own `admin` field names the
+place for every item that names none of its own, and a menu item's `section` names one item
+by itself:
 
 ```ts
 import { definePlugin } from "@nextlyhq/plugin-sdk";
@@ -1610,17 +1739,77 @@ definePlugin({
   name: "@acme/nextly-plugin-reports",
   version: "1.0.0",
   nextly: ">=0.0.2-alpha.63",
-  // ...
   admin: {
-    placement: "collections", // collections | singles | users | settings | plugins | standalone
+    placement: "standalone", // standalone | collections | singles | users | settings | none
     order: 10, // lower = higher; default 100
     after: "collections", // anchor for standalone icons
+    landing: "/admin/plugins/acme-nextly-plugin-reports/overview", // main page
+    settingsPage: "/admin/plugins/acme-nextly-plugin-reports/settings",
+  },
+  contributes: {
+    admin: {
+      menu: [
+        { label: "Overview", to: "/admin/plugins/acme-nextly-plugin-reports/overview" },
+        {
+          label: "Report settings",
+          to: "/admin/plugins/acme-nextly-plugin-reports/settings",
+          section: "settings", // this item alone goes under Settings
+        },
+      ],
+      pages: [
+        { path: "overview", component: "@acme/nextly-plugin-reports/admin#Overview" },
+        { path: "settings", component: "@acme/nextly-plugin-reports/admin#Settings" },
+      ],
+    },
   },
 });
 ```
 
-Placement defaults to `plugins`. `standalone` gives the plugin its own top-level icon,
-anchored after the section named by `after`.
+The places:
+
+| Place | Where the item appears |
+| --- | --- |
+| `standalone` | The main menu, as your plugin's own item, after the item named by `after`. Its panel lists the items placed with it. |
+| `collections` | Inside Collections. |
+| `singles` | Inside Singles. |
+| `users` | Inside Users, in the Settings menu. |
+| `settings` | Inside Settings. |
+| `none` | In no menu, by choice. |
+
+There is no Plugins place. An item that names no place, and whose plugin names none either,
+gets no menu link, and so does one that names `plugins`. A development start then warns
+about its page, in your terminal and never in the admin:
+
+```text
+Plugin @acme/nextly-plugin-reports's page overview has no place in the menu. It opens only from Installed. Name a place in its admin menu to show it.
+```
+
+Your plugin's collections are listed in your plugin's place too. With no place named, they are
+listed in no menu, and a development start warns about each one (`Plugin <name>'s collection
+<slug> has no place in the menu. …`), as it does about an item whose own `section` names a place
+there is not. An item placed in the main menu gives your plugin its own item there even when the
+rest of it is placed elsewhere.
+
+Such a page still opens by its address, from links inside your plugin's own pages and, when
+it is your main page, from a standalone plugin's own item in the main menu. The command palette lists every item the
+reader may open, wherever it is placed. Name `none` when you mean an item to appear
+nowhere: that is a choice, so nothing is warned about. A page takes the place of a menu item
+linking to it; a page no item links to takes its own `section`, and without one, your
+plugin's `placement`.
+
+A place never grants access. Who sees an item, and who may open its page, is decided by
+its `requiredPermission` and the page's own, wherever it is placed. An item linking to one of
+your pages is listed only for a reader that page lets in, even when the item names no
+`requiredPermission` of its own. Your plugin's own item in the main menu is shown only to a
+reader it opens something for: your main page, a collection its panel lists, or an item of
+its panel.
+
+**`landing`** marks your main page: where a standalone plugin's own item goes. **`settingsPage`**
+marks your settings page. The Plugins screen's **Open** and **Settings** buttons, still to come,
+will follow these two marks; the standalone item follows `landing` today.
+It must be one of your own pages (a `contributes.admin.pages` path, as
+`/admin/plugins/<slug>/<path>`). Either may be placed anywhere, or nowhere. Someone who may
+not open a marked page is sent where it would go without the mark. Both shapes are `@experimental`.
 
 A standalone plugin's icon opens the page named by `landing`, written the way a menu
 item's `to` is: one of the plugin's own pages (`/admin/plugins/<slug>/<path>`, a
@@ -1665,10 +1854,11 @@ contributes: {
         count: { collection: "patterns" },
       },
       {
-        label: "Bindings to fix",
+        label: "Missing fields",
         to: "/admin/plugins/acme-plugin/bindings",
         group: "checks",
         badge: { attention: "acme/bindings-to-fix" },
+        hidesAtZero: true,
       },
     ],
   },
@@ -1690,6 +1880,13 @@ many need doing. Either names what it counts in one of two forms:
   library the plugin lists only in its own panel can show its size there.
 - `{ attention }` reads one of the plugin's own Needs your attention items, by its id:
   the count that item's line shows the reader, and 0 when nothing is waiting for them.
+
+A badge's item may also set `hidesAtZero: true` (experimental) to be left out of the
+panel while its number reads 0: an item worth a visit only while something needs doing,
+such as a list of problems to fix. The item is shown while the number is being read, and
+when it cannot be read, so a slow or failed count never hides it. Without the flag the
+item is always listed, as before. A count takes no `hidesAtZero`, and a child item's is
+left out with its other panel fields.
 
 The numbers are read while the panel is open, in one request for the whole panel that
 names only the plugin: the server counts what the plugin declared, so nothing the browser
@@ -1736,5 +1933,26 @@ export default defineConfig({
 
 The override wins over the plugin's own `admin` config, so operators stay in control of
 their sidebar.
+
+To move one top-level menu item, key it by its `to` under `items`. An item override wins over
+the item's own `section` and over `placement` above. A child item is drawn inside its parent,
+wherever the parent goes, so it is moved or hidden with its parent, not on its own. `"none"` takes its menu link away, and `"plugins"`
+is no longer a place: an override naming it draws no menu link, and a development start warns
+about the page.
+
+```ts
+pluginOverrides: {
+  "acme-nextly-plugin-reports": {
+    items: {
+      "/admin/plugins/acme-nextly-plugin-reports/settings": {
+        placement: "standalone",
+        order: 20,
+      },
+    },
+  },
+},
+```
+
+Placement is changed in code only: the admin has no screen for moving or hiding plugin items.
 
 See also: [Permissions](/docs/plugins/permissions) · [Author guide](/docs/plugins/author-guide).

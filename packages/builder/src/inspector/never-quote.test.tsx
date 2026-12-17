@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * "Keep out of search previews" in the Advanced tab: offered on every
- * container, a switch that marks the block so its root carries
- * `data-nosnippet`, stored only while on, and a note where the block's tag is
- * one Google does not read the mark on.
+ * "Leave this text out of Google's search snippets" in the Advanced tab:
+ * offered on every container, a switch that marks the block so its root
+ * carries `data-nosnippet`, stored only while on, and a note where the
+ * block's tag is one Google does not read the mark on.
  *
  * @module never-quote.test
  */
@@ -13,7 +13,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { NeverQuote } from "./never-quote";
 
 afterEach(cleanup);
@@ -55,13 +55,17 @@ const CONTAINERS: ReadonlyArray<readonly [string, string]> = [
   ["core/column", "div"],
   ["core/accordion", "div"],
   ["core/gallery", "div"],
+  ["core/collection-loop", "div"],
+  ["core/entry-content", "div"],
 ];
 
 describe("NeverQuote", () => {
   it.each(CONTAINERS)("is offered on %s", (type, as) => {
     render(<Host document={pageWith(type, { as })} />);
     expect(
-      screen.getByRole("switch", { name: "Keep out of search previews" })
+      screen.getByRole("switch", {
+        name: "Leave this text out of Google's search snippets",
+      })
     ).toBeTruthy();
     expect(
       screen.getByText(
@@ -81,7 +85,7 @@ describe("NeverQuote", () => {
   it("marks the block when turned on, and stores nothing once turned off", () => {
     render(<Host document={pageWith("core/section", { as: "section" })} />);
     const toggle = screen.getByRole("switch", {
-      name: "Keep out of search previews",
+      name: "Leave this text out of Google's search snippets",
     });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
 
@@ -91,7 +95,9 @@ describe("NeverQuote", () => {
 
     act(() =>
       screen
-        .getByRole("switch", { name: "Keep out of search previews" })
+        .getByRole("switch", {
+          name: "Leave this text out of Google's search snippets",
+        })
         .click()
     );
     expect(stored()).not.toHaveProperty("nosnippet");
@@ -101,12 +107,11 @@ describe("NeverQuote", () => {
     ["core/section", { as: "header" }],
     ["core/section", { as: "main" }],
     ["core/box", { as: "article" }],
-    ["core/box", { as: "div", link: "https://example.com" }],
     ["core/card", { as: "aside" }],
-    ["core/card", { as: "div", link: "https://example.com" }],
     ["core/columns", { as: "article" }],
     ["core/accordion", { as: "article" }],
     ["core/gallery", { as: "article" }],
+    ["core/collection-loop", { as: "article" }],
   ])("says Google won't read the mark on %s with %j", (type, props) => {
     render(<Host document={pageWith(type, props, { nosnippet: true })} />);
     expect(
@@ -121,6 +126,13 @@ describe("NeverQuote", () => {
     ["core/card", { as: "section" }],
     ["core/columns", { as: "div" }],
     ["core/gallery", { as: "section" }],
+    ["core/collection-loop", { as: "section" }],
+    // An Entry content draws a <div>, which Google reads the mark on.
+    ["core/entry-content", {}],
+    // A linked container keeps its own tag, its link drawn inside it.
+    ["core/box", { as: "div", link: "https://example.com" }],
+    ["core/card", { as: "section", link: "https://example.com" }],
+    ["core/column", { as: "div", link: "https://example.com" }],
   ])("says nothing more on %s with %j", (type, props) => {
     render(<Host document={pageWith(type, props, { nosnippet: true })} />);
     expect(
@@ -134,7 +146,9 @@ describe("NeverQuote", () => {
     render(<Host document={pageWith("core/card", { as: "div" })} />);
     act(() =>
       screen
-        .getByRole("switch", { name: "Keep out of search previews" })
+        .getByRole("switch", {
+          name: "Leave this text out of Google's search snippets",
+        })
         .click()
     );
     expect(stored()?.nosnippet).toBe(true);
@@ -149,7 +163,9 @@ describe("NeverQuote", () => {
     );
     expect(
       screen
-        .getByRole("switch", { name: "Keep out of search previews" })
+        .getByRole("switch", {
+          name: "Leave this text out of Google's search snippets",
+        })
         .hasAttribute("disabled")
     ).toBe(true);
   });

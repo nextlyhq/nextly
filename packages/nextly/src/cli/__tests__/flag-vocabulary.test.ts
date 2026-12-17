@@ -23,11 +23,13 @@ import { createProgram } from "../program";
 
 import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
 
-// A run reaches the program's telemetry hook; nothing here is reported.
+// A run reaches the program's telemetry hook; nothing here is reported. The run's defaults read
+// agent detection from the same module; every run here is a person's.
 vi.mock("@nextlyhq/telemetry", () => ({
   init: async () => {},
   capture: () => {},
   shutdown: async () => {},
+  detectAgent: () => ({ run_by: "person" }),
 }));
 
 afterEach(() => {
@@ -154,6 +156,12 @@ const WRITES = [
   "i18n:convert-zoned-dates",
   "i18n:restore",
   "init",
+  "jobs cancel",
+  "jobs resume",
+  "login",
+  "logout",
+  "media make-thumbnails",
+  "media move-uploads",
   "media reindex-usage",
   "migrate",
   "migrate:baseline",
@@ -167,10 +175,16 @@ const WRITES = [
   "plugins uninstall",
   "prune",
   "setup-token",
+  "sites add",
+  "sites remove",
   "telemetry disable",
   "telemetry enable",
   "telemetry reset",
+  "trash empty",
+  "trash restore",
   "upgrade",
+  "users create",
+  "users create-admin",
   "users:create-admin",
   "webhooks:prune",
   "workflow:move-stranded",
@@ -183,17 +197,31 @@ const PREVIEWS = [
   "users:clear-plaintext-passwords",
 ];
 const READS = [
+  "codemods",
+  "codemods run",
+  "commands",
   "events",
   "events report",
   "generate:schema",
+  "info",
+  "jobs",
+  "jobs get",
+  "jobs list",
   "media",
   "migrate:check",
   "migrate:status",
   "plugins",
   "plugins info",
   "plugins list",
+  "plugins search",
+  "sites",
+  "sites list",
   "telemetry",
   "telemetry status",
+  "trash",
+  "trash list",
+  "users",
+  "whoami",
   "workflow:stranded",
 ];
 
@@ -347,7 +375,8 @@ describe("every global option reaches every command", () => {
       const required = [
         ...command.registeredArguments
           .filter(argument => argument.required)
-          .map(() => "x"),
+          // One it accepts, where it names the values it takes.
+          .map(argument => argument.argChoices?.[0] ?? "x"),
         ...command.options.flatMap(option =>
           option.mandatory && option.long !== undefined
             ? [option.long, "x"]

@@ -26,13 +26,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { dispatchComponents } from "../../../dispatcher/handlers/component-dispatcher";
 import {
   createTestNextly,
   getConfiguredTestDialects,
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { indexNameForColumn } from "../../schema/services/index-name";
-import { resolveComponentTableName } from "../../schema/utils/resolve-table-name";
+import { fieldGroupTableNameFor } from "../../field-groups/services/field-group-storage-names";
 
 let current: TestNextly | undefined;
 
@@ -81,11 +82,15 @@ for (const dialect of getConfiguredTestDialects()) {
       current = await createTestNextly({ dialect });
       const slug = `healthy_${dialect.slice(0, 2)}`;
 
-      await current.nextly.fieldGroups.create({
-        slug,
-        label: "Healthy",
-        fields: EVERY_SHAPE,
-      });
+      await dispatchComponents(
+        "createComponent",
+        {},
+        {
+          slug,
+          label: "Healthy",
+          fields: EVERY_SHAPE,
+        }
+      );
 
       const { reconcileFieldGroup } = await import(
         "../services/field-group-reconcile-service"
@@ -110,11 +115,8 @@ for (const dialect of getConfiguredTestDialects()) {
     // 🔴 WHAT THIS FILE DOES NOT ESTABLISH: the LOCALIZED case. A group whose translatable columns
     // live in the `_locales` companion is a separate chance for the planner to disagree with the
     // creator — the companion's columns are rendered by a different path (`fieldToLocalizedColumnSpec`
-    // + `ddlType`) than the main table's. It is absent here because `fieldGroups.create()` takes no
-    // `localized` argument and enabling it afterwards is gated on app-level localization config the
-    // harness does not declare; a fixture that created the row without moving the columns would
-    // never reach the mechanism, and would pass while proving nothing. Stated rather than faked,
-    // and the expectation map covers the companion so the check itself is wired for it.
+    // + `ddlType`) than the main table's. No case here creates one. Stated rather than left to be
+    // assumed, and the expectation map covers the companion so the check itself is wired for it.
   });
 }
 
@@ -144,13 +146,17 @@ for (const dialect of getConfiguredTestDialects()) {
     async function reconcileAfter(statement: string) {
       current = await createTestNextly({ dialect });
       const slug = `planted_${dialect.slice(0, 2)}`;
-      await current.nextly.fieldGroups.create({
-        slug,
-        label: "Planted",
-        fields: EVERY_SHAPE,
-      });
+      await dispatchComponents(
+        "createComponent",
+        {},
+        {
+          slug,
+          label: "Planted",
+          fields: EVERY_SHAPE,
+        }
+      );
       await current.adapter.executeQuery(
-        statement.replace("{t}", resolveComponentTableName(slug))
+        statement.replace("{t}", fieldGroupTableNameFor("current", slug))
       );
       const { reconcileFieldGroup } = await import(
         "../services/field-group-reconcile-service"
@@ -213,16 +219,20 @@ function dropIndexSql(dialect: string, name: string): string {
 for (const dialect of getConfiguredTestDialects()) {
   describe(`a Builder field group's generator-decided index and default — ${dialect}`, () => {
     const slug = `decided_${dialect.slice(0, 2)}`;
-    const table = resolveComponentTableName(slug);
+    const table = fieldGroupTableNameFor("current", slug);
 
     /** A Builder-made group with the fields above, altered by `statements`, and its reconcile. */
     async function reconcileAfter(...statements: string[]) {
       current = await createTestNextly({ dialect });
-      await current.nextly.fieldGroups.create({
-        slug,
-        label: "Decided",
-        fields: GENERATOR_DECIDED,
-      });
+      await dispatchComponents(
+        "createComponent",
+        {},
+        {
+          slug,
+          label: "Decided",
+          fields: GENERATOR_DECIDED,
+        }
+      );
       for (const statement of statements) {
         await current.adapter.executeQuery(statement.replaceAll("{t}", table));
       }

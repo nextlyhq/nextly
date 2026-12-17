@@ -4,7 +4,8 @@
  * The Content overview's collections: one row each, with its entries, its
  * drafts, its last edit and a New action for a reader who may create.
  *
- * Collections that name an `admin.sidebarGroup` are listed under their group,
+ * Collections that name a Content menu group (the `admin.group` the server
+ * answers) are listed under it,
  * the groups first in the order their first collection appears and then the
  * rest under "Other", as the Content panel lists them. Each group is a table
  * of its own under its heading, drawn by the admin's list table, which turns
@@ -20,7 +21,6 @@ import { Link } from "@admin/components/ui/link";
 import { DataTableView } from "@admin/components/ui/table/data-table";
 import type { NextlyColumn } from "@admin/components/ui/table/data-table";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
-import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { groupCollections } from "@admin/lib/content-groups";
 import { plural } from "@admin/lib/count-words";
@@ -190,9 +190,8 @@ export function CollectionsTable({
   search: string;
 }): JSX.Element {
   const headingId = useId();
-  const { customGroups } = useBranding();
   const matched = searchSidebarCollections([...collections], search);
-  const groups = groupCollections(matched, customGroups);
+  const groups = groupCollections(matched);
   // Headings only where a group is named; a list of ungrouped collections
   // alone is one table with no heading of its own.
   const grouped = groups.some(group => group.slug !== null);

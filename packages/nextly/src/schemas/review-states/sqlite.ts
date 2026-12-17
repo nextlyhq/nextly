@@ -45,6 +45,7 @@ export const nextlyReviewStatesSqlite = sqliteTable(
     approvedAt: integer("approved_at", { mode: "timestamp" }),
 
     definitionHash: text("definition_hash").notNull(),
+    workflow: text("workflow"),
     revision: integer("revision").notNull(),
 
     createdAt: integer("created_at", { mode: "timestamp" })

@@ -7,8 +7,21 @@
  *
  * @module outputs/sitemap-files
  */
+import type { SiteEnvironment } from "@nextlyhq/plugin-sdk";
+
 import type { LanguageLink } from "../languages/links";
 import { escapeXml } from "../sitemap";
+
+/**
+ * Whether a site in `environment` serves a sitemap at all: not on staging (a
+ * preview deployment among them), which is kept out of search and so lists
+ * nothing for it, as core's own sitemap helper answers there; on local and
+ * production, as the settings say. Its address then answers not found, and
+ * robots.txt names none.
+ */
+export function sitemapServedIn(environment: SiteEnvironment): boolean {
+  return environment !== "staging";
+}
 
 /** One listed page, as its sitemap entry says it. */
 export interface SitemapPage {

@@ -38,6 +38,9 @@ import "../../../plugins/block-fixture/admin";
 // The template fixture's one template, for the e2e suite's check that a
 // template's needed collection is made too and saved first.
 import "../../../plugins/template-fixture/admin";
+// The placement fixtures' pages, for the e2e suite's check of where each
+// plugin menu item is drawn (side-effect: registerComponents).
+import "../../../plugins/placement-fixture/admin";
 
 export default function AdminPage() {
   return <RootLayout />;

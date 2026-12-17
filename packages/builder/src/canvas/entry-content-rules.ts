@@ -83,13 +83,13 @@ export function duplicationRefusal(
 
 /** Where a refused selection would have been saved, in the author's words. */
 const KIND_PLACE: Readonly<Record<"pattern" | "component", string>> = {
-  pattern: "to Saved sections",
+  pattern: "to Sections",
   component: "in a component",
 };
 
 /**
  * Why the blocks `ids` of `document` cannot become a `kind`, a pattern or a
- * component (Save as section…, Update a saved section, Turn into component…), or
+ * component (Save as section…, Update a section, Turn into component…), or
  * `undefined` where none of them holds Entry content. Asked of the save's own
  * rule (`entryContentIssues`), with the blocks as that kind would hold them:
  * it refuses Entry content anywhere but a template, and neither is one.

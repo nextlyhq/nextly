@@ -43,15 +43,3 @@ export function getInitials(name?: string | null): string {
   // First name initial + Last name initial
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
-
-/**
- * Generates a URL-friendly slug from a string.
- */
-export function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, "") // Remove special characters
-    .replace(/[\s_-]+/g, "-") // Replace spaces, underscores, and multiple hyphens with single hyphen
-    .replace(/^-+|-+$/g, ""); // Remove leading/trailing hyphens
-}

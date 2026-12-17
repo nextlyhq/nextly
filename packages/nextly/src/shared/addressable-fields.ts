@@ -195,3 +195,12 @@ export function addressableFields(
 
   return out;
 }
+
+/**
+ * `addressableFields` for a list already typed, answering in that type: the fields stored at this
+ * level, a group with no name contributing its fields where it sits. For a caller that walks its
+ * own field type, such as the type and Zod generators.
+ */
+export function addressableFieldsOf<F>(fields: readonly F[]): F[] {
+  return addressableFields(fields) as unknown as F[];
+}

@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import { socialCardRulesFromOptions } from "../card";
 import { shareImageFormatProblem, shareImageSizeProblem } from "../contract";
 import { shareImageProblems } from "../problems";
+import { siteView } from "../../__tests__/site-view";
 
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
@@ -49,6 +50,7 @@ function context(media: Record<string, Record<string, unknown>>) {
         },
       },
     },
+    site: siteView(),
   } as unknown as PluginContext;
 }
 

@@ -5,8 +5,10 @@
  * - `DynamicCollectionNav` and `DynamicSingleNav` (the panel's lists)
  * - the Content overview, whose tables list the same ones in the same order
  *
- * Centralising the logic means the panel and the overview cannot disagree
- * about what the reader has, or in which order it comes.
+ * Which types are listed is not decided here: it is the server's Content menu
+ * answer, the types its headings list (`ContentMenuGroup`), so the panel and
+ * the overview list exactly what the menu's arrangement does. Here they are
+ * only narrowed to the reader's permissions and ordered.
  */
 
 import { collectionSidebarGroup } from "@admin/lib/content-groups";
@@ -14,7 +16,7 @@ import {
   filterCollectionItems,
   filterSingleItems,
 } from "@admin/lib/permissions/authorization";
-import type { AdminBranding, PluginMetadata } from "@admin/types/branding";
+import type { ContentMenuGroup } from "@admin/services/collectionApi";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 import type { AdminCapabilities } from "@admin/types/permissions";
 
@@ -22,11 +24,11 @@ import type { AdminCapabilities } from "@admin/types/permissions";
  * What the sidebar's "Collections" section is drawn for. Exported so a view
  * that groups types as the sidebar does (the dashboard's New menu) asks for
  * the same three things and hands them here, rather than keeping its own copy
- * of the placement and order.
+ * of which collections are listed and in what order.
  */
 export interface CollectionsLandingDeps {
-  /** From `useBranding()` — needed to resolve plugin placement overrides. */
-  branding: AdminBranding | undefined;
+  /** From `useContentMenuGroups()`: the headings, and so the types, Content lists. */
+  groups: readonly ContentMenuGroup[];
   /** From `useCurrentUserPermissions().capabilities`. */
   capabilities: AdminCapabilities;
   /** From `useSidebarPins({ storageKey: PINNED_COLLECTIONS_STORAGE_KEY }).pinned`. */
@@ -34,6 +36,8 @@ export interface CollectionsLandingDeps {
 }
 
 interface SinglesLandingDeps {
+  /** From `useContentMenuGroups()`, as for collections. */
+  groups: readonly ContentMenuGroup[];
   /** From `useCurrentUserPermissions().capabilities`. */
   capabilities: AdminCapabilities;
   /** From `useSidebarPins({ storageKey: PINNED_SINGLES_STORAGE_KEY }).pinned`. */
@@ -41,44 +45,19 @@ interface SinglesLandingDeps {
 }
 
 /**
- * Returns true if `collection` is rendered in the sidebar's "Collections"
- * section.
- *
- * Rules (any of):
- *   - explicit `admin.sidebarGroup === "collections"`
- *   - not a plugin; a `sidebarGroup` of its own shows as a sub-heading inside
- *     the section (`lib/content-groups`), so it never takes a collection out
- *   - is a plugin AND its plugin metadata `placement === "collections"`
- *
- * Hidden collections (`admin.hidden === true`) are always excluded.
+ * The slugs of `kind` the Content menu's headings list: the one answer to
+ * "which collections (or Singles) does Content list". Hidden types, and a
+ * plugin's collections its own place lists instead, are in no heading.
  */
-function isInCollectionsSection(
-  collection: ApiCollection,
-  pluginMetadata: PluginMetadata[] | undefined
-): boolean {
-  if (collection.admin?.hidden) return false;
-  const group = collection.admin?.sidebarGroup;
-  if (group === "collections") return true;
-  if (!collection.admin?.isPlugin) return true;
-  if (collection.admin?.isPlugin) {
-    const meta = pluginMetadata?.find(p =>
-      (p.collections ?? []).includes(collection.name)
-    );
-    const placement = meta?.placement ?? meta?.group;
-    return placement === "collections";
-  }
-  return false;
-}
-
-/**
- * Returns true if `single` is rendered in the sidebar's "Singles" section:
- * every Single not hidden. Singles do not have plugin-placement overrides,
- * and a `sidebarGroup` they name has no sub-heading under Singles, so it
- * leaves them listed there rather than nowhere: the rail's Singles section
- * counts them the same way.
- */
-function isInSinglesSection(single: ApiSingle): boolean {
-  return !single.admin?.hidden;
+function listedInContentMenu(
+  groups: readonly ContentMenuGroup[],
+  kind: "collection" | "single"
+): ReadonlySet<string> {
+  return new Set(
+    groups.flatMap(group =>
+      group.items.filter(item => item.kind === kind).map(item => item.slug)
+    )
+  );
 }
 
 /**
@@ -158,9 +137,8 @@ export function getSidebarCollectionsForLanding(
   items: readonly ApiCollection[],
   deps: CollectionsLandingDeps
 ): ApiCollection[] {
-  const visible = items.filter(c =>
-    isInCollectionsSection(c, deps.branding?.plugins)
-  );
+  const listed = listedInContentMenu(deps.groups, "collection");
+  const visible = items.filter(c => listed.has(c.name));
   const permitted = filterCollectionItems(visible, deps.capabilities);
   const comparatorWith = (pinned: Set<string>) =>
     makeSidebarComparator<ApiCollection>({
@@ -196,7 +174,8 @@ export function getSidebarSinglesForLanding(
   items: ApiSingle[],
   deps: SinglesLandingDeps
 ): ApiSingle[] {
-  const visible = items.filter(isInSinglesSection);
+  const listed = listedInContentMenu(deps.groups, "single");
+  const visible = items.filter(s => listed.has(s.slug));
   const permitted = filterSingleItems(visible, deps.capabilities);
   const comparator = makeSidebarComparator<ApiSingle>({
     getKey: s => s.slug,

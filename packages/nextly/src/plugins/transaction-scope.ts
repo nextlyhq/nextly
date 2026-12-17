@@ -16,6 +16,7 @@ export type PluginTransactionMethod =
   | "ctx.db.transaction"
   | "ctx.db.raw.transaction"
   | "ctx.services.collections.withTransaction"
+  | "ctx.services.collections.updateEntry"
   | "ctx.hooks.onInTransaction"
   | "ctx.hooks.onCollectionDelete"
   | "ctx.publicAddresses"

@@ -1,7 +1,8 @@
 /**
- * A Text takes bold, italic and links, edited on the canvas with a floating
- * bar: in a real browser, because the selection the bar is drawn over, the
- * keys Lexical answers and a paste all need one.
+ * A Text takes bold, italic and links, edited on the canvas with the text
+ * buttons its own toolbar holds while it is edited: in a real browser,
+ * because the selection the buttons act on, the keys Lexical answers and a
+ * paste all need one.
  *
  * Driven through the playground's homepage Single, whose `layout` field is a
  * page builder document, and read back through its API and its published
@@ -26,7 +27,7 @@ const WORDS = '[data-nx-prop="text"]';
 
 /** The notice a paste that lost formatting leaves, in the agreed words. */
 const DROPPED =
-  "Text keeps words, bold, italic and links. Use Rich text for headings and lists";
+  "Text keeps words, bold, italic, links and site colors; use Rich text for headings and lists";
 
 /** A homepage layout holding one Text, saved as a version-1 string. */
 function layoutWith(text: string) {
@@ -106,11 +107,30 @@ test.describe("a Text edited on the canvas", () => {
     await openBuilder(page);
     await enterWords(page);
 
-    // Selecting words draws the bar over them: B, I and Link, nothing more.
+    // While words are selected, the block's toolbar holds B, I, Link, Text
+    // color, Highlight, Clear formatting and Turn into, then its ⋯ of block
+    // actions last: eight buttons, nothing more.
     await selectLast(page, 5);
     const bar = page.getByRole("toolbar", { name: "Text formatting" });
     await expect(bar).toBeVisible();
-    await expect(bar.getByRole("button")).toHaveText(["B", "I", "Link"]);
+    const buttons = bar.getByRole("button");
+    await expect(buttons).toHaveCount(8);
+    const shown: readonly [string, string | null][] = [
+      ["Bold", "B"],
+      ["Italic", "I"],
+      ["Link", "Link"],
+      // Icons, named in words.
+      ["Text color", ""],
+      ["Highlight", ""],
+      ["Clear formatting", ""],
+      ["Turn into", "Turn into"],
+      // The ⋯ is an icon: named, with no words of its own.
+      ["Block actions", null],
+    ];
+    for (const [index, [name, text]] of shown.entries()) {
+      await expect(buttons.nth(index)).toHaveAccessibleName(name);
+      if (text !== null) await expect(buttons.nth(index)).toHaveText(text);
+    }
     for (const absent of [/^H2$/, /^H3$/, /bullet/i, /quote/i]) {
       await expect(bar.getByRole("button", { name: absent })).toHaveCount(0);
     }
@@ -171,7 +191,7 @@ test.describe("a Text edited on the canvas", () => {
     expect(stored).not.toContain("javascript:");
   });
 
-  test("keeps a pasted passage's words, drops its headings and lists, and says so", async ({
+  test("keeps pasted paragraphs as its lines, drops their looks, and says so", async ({
     page,
   }) => {
     test.slow();
@@ -184,11 +204,13 @@ test.describe("a Text edited on the canvas", () => {
       .first()
       .evaluate(element => {
         const data = new DataTransfer();
+        // Paragraphs only: a paste of headings or lists makes the Text a
+        // Rich text instead (builder-long-text.spec.ts).
         data.setData(
           "text/html",
-          "<h2>Our process</h2><ul><li>Survey</li><li><u>Report</u></li></ul>"
+          "<p>Our process</p><p>Survey and <u>Report</u></p>"
         );
-        data.setData("text/plain", "Our process\nSurvey\nReport");
+        data.setData("text/plain", "Our process\nSurvey and Report");
         element.dispatchEvent(
           new ClipboardEvent("paste", {
             clipboardData: data,
@@ -216,7 +238,7 @@ test.describe("a Text edited on the canvas", () => {
     const bold = page
       .getByRole("toolbar", { name: "Text formatting" })
       .getByRole("button", { name: "Bold" });
-    // From a caret with nothing selected, the bar is drawn and reached too.
+    // From a caret with nothing selected, the text buttons are reached too.
     await page.keyboard.press("End");
     await page.keyboard.press("Alt+F10");
     await expect(bold).toBeFocused();

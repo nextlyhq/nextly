@@ -28,7 +28,7 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { ContentServices, FormSource } from "./content-services";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { useFormsShownAgain } from "./form-source-control";
 import { InspectorPanel } from "../inspector-panel";
 

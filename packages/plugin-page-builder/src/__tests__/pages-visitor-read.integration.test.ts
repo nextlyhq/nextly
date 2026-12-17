@@ -138,7 +138,10 @@ describe.each(getConfiguredTestDialects())(
       // that starts reaching visitors fails here, so whether it should is
       // decided rather than inherited. `layout` and `noHeaderFooter` reach
       // visitors on purpose: they say which Layout the page is drawn inside,
-      // which the public render needs and which names no person.
+      // which the public render needs and which names no person. So do
+      // `header`, `footer`, `noHeader` and `noFooter`, the same choice made
+      // for each part on its own (nextlyhq/nextly#5853): the component a part
+      // draws, or that it draws none.
       const one = await visit(["collections", PAGES, "entries", liveId]);
       expect(one.status).toBe(200);
       expect(Object.keys((await one.json()) as Doc).sort()).toEqual([
@@ -147,8 +150,12 @@ describe.each(getConfiguredTestDialects())(
         "content",
         "createdAt",
         "firstPublishedAt",
+        "footer",
+        "header",
         "id",
         "layout",
+        "noFooter",
+        "noHeader",
         "noHeaderFooter",
         "slug",
         "status",

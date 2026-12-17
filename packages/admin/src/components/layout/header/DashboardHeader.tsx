@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 
+import { EnvironmentBarMark } from "@admin/components/features/environments/EnvironmentMark";
 import { Menu, PanelLeftClose, PanelLeftOpen } from "@admin/components/icons";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
@@ -9,7 +10,11 @@ import { useSuppressedChrome } from "../ChromeSuppression";
 import { usePanelFold } from "../PanelFold";
 import { RailAccount } from "../sidebar/RailAccount";
 
-import { BAR_ROOM_ATTRIBUTE, END_PLACE_ROOM } from "./bar-fold";
+import {
+  BAR_ROOM_ATTRIBUTE,
+  END_PLACE_ROOM,
+  START_PLACE_FOLDED_ROOM,
+} from "./bar-fold";
 import { pluginHeaderItems } from "./header-visibility";
 import { HeaderTrail } from "./HeaderTrail";
 import { STAND_IN_PLACE, TopBarPlaceTarget } from "./TopBarPlaces";
@@ -21,7 +26,8 @@ interface DashboardHeaderProps {
 }
 
 /**
- * The admin's one top bar: the page's own place, and nothing global.
+ * The admin's one top bar: the page's own place, and nothing global but the
+ * environment's "Live" label at its left on production.
  *
  * Its left part says where the page is: the trail an open document registered,
  * or the breadcrumb the page drew into the bar's `start` place. Its right part,
@@ -70,6 +76,9 @@ export function DashboardHeader({
           <Menu className="h-5 w-5" aria-hidden="true" />
         </button>
       )}
+      {/* On production, the calm "Live" label at the bar's left, before the
+          page's own place: the environment, on every page with a bar. */}
+      <EnvironmentBarMark />
       {/* The room the trail and the page's right part share: the bar less
           a plugin's header items beside them, which keep their own width.
           A document's controls fold by this room's width (`bar-fold`), so
@@ -82,7 +91,12 @@ export function DashboardHeader({
             gives way first; the right part takes the rest, so an open
             document's status sits right after the trail and its actions at the
             bar's right end. */}
-        <div className="flex min-w-0 max-w-1/2 items-center gap-4">
+        <div
+          className={cn(
+            "flex min-w-0 max-w-1/2 items-center gap-4",
+            START_PLACE_FOLDED_ROOM
+          )}
+        >
           <PanelFoldToggle />
           <HeaderTrail />
           <TopBarPlaceTarget

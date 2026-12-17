@@ -33,6 +33,8 @@ import { someResources, type ReadCaller } from "../readable-resources";
 // Prefixed for this file: on PostgreSQL and MySQL the tables outlive a run on a reused database.
 const POSTS = "ta_posts";
 const SECRET = "ta_secret";
+/** Localized, and closed in French by its read rule. */
+const INTL = "ta_intl_posts";
 
 const ANA = { id: "ta-ana", name: "Ana", email: "ana@ta.test" };
 /** May read posts, and not secrets. */
@@ -94,6 +96,33 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
   await grantTo(t, EDITOR.id, "read", [POSTS]);
   await grantTo(t, OUTSIDER.id, "read", [SECRET]);
   await grantTo(t, BOSS.id, "read", [POSTS, SECRET]);
+  return t;
+}
+
+/**
+ * A site in English and French whose one collection its read rule closes in French, and an
+ * editor granted it: who may read it in English, and not in French.
+ */
+async function bootInTwoLanguages(dialect: TestDialect): Promise<TestNextly> {
+  const t = await createTestNextly({
+    dialect,
+    localization: { locales: ["en", "fr"], defaultLocale: "en" },
+    collections: [
+      defineCollection({
+        slug: INTL,
+        localized: true,
+        access: {
+          read: ({ locale }: { locale?: string }) => locale !== "fr",
+        },
+        fields: [text({ name: "title", localized: true })],
+      }),
+    ],
+  });
+  current = t;
+  for (const person of [ANA, EDITOR]) {
+    await t.adapter.insert("users", { ...person, is_active: true });
+  }
+  await grantTo(t, EDITOR.id, "read", [INTL]);
   return t;
 }
 
@@ -186,7 +215,7 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
-    it("names a deleted entry's deletion, and no event its dropped marks would have decided", async () => {
+    it("names a deleted entry's deletion, and its publish as a publish though its marks are gone", async () => {
       const t = await boot(dialect);
       const posts = writesTo(t, POSTS);
       const id = await posts.create(at(4), { title: "Gone", status: "draft" });
@@ -195,13 +224,14 @@ describe.each(getConfiguredTestDialects())(
 
       // The document is gone, so its history is kept without its title, id or marks: the
       // deletion and the creation still say what they were, by their action alone, and the
-      // publish, which only its dropped marks said, names no event rather than reading as a save.
+      // publish keeps the event its marks said before they were dropped, which names no
+      // document.
       const rows = await card(as(EDITOR), 10);
       expect(
         rows.map(row => [row.collection, row.action, row.event, row.entryId])
       ).toEqual([
         [POSTS, "delete", "deleted", null],
-        [POSTS, "update", undefined, null],
+        [POSTS, "update", "published", null],
         [POSTS, "create", "created", null],
       ]);
     });
@@ -317,6 +347,51 @@ describe.each(getConfiguredTestDialects())(
       ]);
       // The control: someone who may read both is answered all four.
       expect(await card(as(BOSS), 10)).toHaveLength(4);
+    });
+
+    it("keeps a deleted entry's history only for a reader of the language it was written in", async () => {
+      const t = await bootInTwoLanguages(dialect);
+      const log = t.getService("activityLogService");
+      // Entries since deleted, one in each language, and one in a language the site no longer
+      // has, as the log's rows record them.
+      for (const [minutes, locale] of [
+        [3, "de"],
+        [2, "fr"],
+        [1, "en"],
+      ] as const) {
+        await written(t, at(minutes), () =>
+          log.logActivity({
+            actorType: "user",
+            userId: ANA.id,
+            action: "delete",
+            collection: INTL,
+            subjectKind: "collection",
+            entryId: `ta-deleted-${locale}`,
+            entryTitle: `deleted-${locale}`,
+            locale,
+          })
+        );
+      }
+      const localeOf = new Map(
+        (
+          await t.adapter.select<{ id: string; locale: string | null }>(
+            "activity_log"
+          )
+        ).map(row => [row.id, row.locale])
+      );
+
+      // The editor reads the collection in English: the English deletion is kept, without its
+      // document (the control), and the French one, in a language they may not read, is not on
+      // the card, as it is not in the activity log; nor is the one in a language the site no
+      // longer has, which no read can judge.
+      const rows = await card(as(EDITOR), 10);
+      expect(rows.map(row => localeOf.get(String(row.id)))).toEqual(["en"]);
+      expect(rows[0]).toMatchObject({
+        collection: INTL,
+        action: "delete",
+        entryId: null,
+        entryTitle: null,
+      });
     });
   }
 );

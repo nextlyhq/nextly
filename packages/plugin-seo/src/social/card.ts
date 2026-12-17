@@ -19,7 +19,6 @@ import {
   type PluginContext,
 } from "@nextlyhq/plugin-sdk";
 
-import { productionAddressesOf } from "../canonical";
 import { originOf } from "../origin";
 
 /** What a social card reads beyond the page and its answer. */
@@ -257,11 +256,11 @@ export function socialCardRulesFromOptions(
     });
   }
   const xAccount = xAccountOf(options?.xAccount);
-  // The production addresses are read on every page, as the canonical rule
-  // reads them, so a deploy that names them needs no restart of the reader.
+  // The deploy's production addresses, as core hands them to the plugin,
+  // read on every page as the canonical rule reads them.
   return async ctx =>
     defined({
-      origin: baseUrl ?? productionAddressesOf(undefined)[0],
+      origin: baseUrl ?? ctx.site.productionAddresses[0],
       siteName: options?.siteName,
       language: language ?? (await ctx.publicAddresses.defaultLanguage()),
       xAccount,

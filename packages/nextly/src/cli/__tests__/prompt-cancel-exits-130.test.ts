@@ -6,8 +6,7 @@
  *
  * Each prompt library reports a cancel its own way, and each is stood in
  * for here the way it reports one: @clack/prompts answers its cancel value,
- * @inquirer/prompts rejects with `ExitPromptError`, and readline emits
- * `SIGINT` on its interface.
+ * and readline emits `SIGINT` on its interface.
  */
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,8 +47,7 @@ const seen = vi.hoisted(() => ({
   password: vi.fn(),
   select: vi.fn(),
   confirm: vi.fn(),
-  inquirerInput: vi.fn(),
-  inquirerConfirm: vi.fn(),
+  cancel: vi.fn(),
   createInterface: vi.fn(),
   connect: vi.fn(),
   stepRun: vi.fn(),
@@ -76,12 +74,7 @@ vi.mock("@clack/prompts", async importOriginal => ({
   note: () => {},
   intro: () => {},
   outro: () => {},
-  cancel: () => {},
-}));
-
-vi.mock("@inquirer/prompts", () => ({
-  input: seen.inquirerInput,
-  confirm: seen.inquirerConfirm,
+  cancel: seen.cancel,
 }));
 
 vi.mock("node:readline", async importOriginal => ({
@@ -92,7 +85,7 @@ vi.mock("node:readline", async importOriginal => ({
 // The commands below reach their questions only past a database, a lock and
 // the work before the question; each is stood in for, so the question and
 // what follows it are all that is left to observe.
-vi.mock("../program", () => ({
+vi.mock("../context", () => ({
   createContext: () => recordingContext(),
 }));
 
@@ -233,13 +226,6 @@ function readlineTyping(typed: string | typeof CANCEL) {
   };
 }
 
-/** The error @inquirer/prompts rejects a prompt with when Ctrl+C closes it. */
-function inquirerForceClosed(): Error {
-  const error = new Error("User force closed the prompt with SIGINT");
-  error.name = "ExitPromptError";
-  return error;
-}
-
 // The folder each in-process command runs in, emptied between tests.
 let folder = mkdtempSync(join(tmpdir(), "nextly-cancel-130-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
@@ -339,8 +325,7 @@ describe("a cancelled prompt exits 130 and changes nothing", () => {
       seen.password,
       seen.select,
       seen.confirm,
-      seen.inquirerInput,
-      seen.inquirerConfirm,
+      seen.cancel,
       seen.createInterface,
       seen.connect,
       seen.stepRun,
@@ -530,16 +515,27 @@ describe("a cancelled prompt exits 130 and changes nothing", () => {
     const initAtTheTerminal = () =>
       runInit({ cwd: folder }, recordingContext());
 
-    it("a cancel exits 130 and writes nothing", async () => {
-      seen.inquirerInput.mockRejectedValue(inquirerForceClosed());
+    it("a cancel at the folder question exits 130, says so and writes nothing", async () => {
+      seen.text.mockResolvedValue(CANCEL);
       await run(initAtTheTerminal);
       expect(exits[0]).toBe(130);
+      expect(seen.cancel).toHaveBeenCalledWith("Setup cancelled.");
+      expect(seen.confirm).not.toHaveBeenCalled();
+      expect(written()).toEqual([]);
+    });
+
+    it("a cancel at the example-collection question exits 130 and writes nothing", async () => {
+      seen.text.mockResolvedValue("./collections");
+      seen.confirm.mockResolvedValue(CANCEL);
+      await run(initAtTheTerminal);
+      expect(exits[0]).toBe(130);
+      expect(seen.cancel).toHaveBeenCalledWith("Setup cancelled.");
       expect(written()).toEqual([]);
     });
 
     it("a prompt that fails for another reason is not taken for a cancel", async () => {
       const broken = new Error("the terminal went away");
-      seen.inquirerInput.mockRejectedValue(broken);
+      seen.text.mockRejectedValue(broken);
       await expect(initAtTheTerminal()).rejects.toBe(broken);
       expect(exits).toEqual([]);
       expect(written()).toEqual([]);

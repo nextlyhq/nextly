@@ -227,17 +227,15 @@ test.describe("a block locked in Layers", () => {
       "Locked by Hero"
     );
     await expect(textField(page)).toBeDisabled();
-    // A segmented choice is held too: a click on another level changes
-    // nothing, on screen or stored.
+    // A choice is held too: the Level dropdown is disabled, and a click on
+    // it opens nothing and changes nothing.
     const level = page
       .getByRole("tabpanel", { name: "Content" })
-      .getByRole("radiogroup", { name: "Level" });
-    await expect(level.getByRole("radio", { name: "H1" })).toBeDisabled();
-    await level.getByRole("radio", { name: "H1" }).click({ force: true });
-    await expect(level.getByRole("radio", { name: "H2" })).toHaveAttribute(
-      "aria-checked",
-      "true"
-    );
+      .getByRole("combobox", { name: "Level" });
+    await expect(level).toBeDisabled();
+    await level.click({ force: true });
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await expect(level).toHaveText("Heading 2");
 
     // The canvas drag: the reason drawn over the block, and nothing moves.
     const from = await boxOf(page, TITLE);
@@ -398,10 +396,52 @@ test.describe("a block locked in Layers", () => {
     const remove = await toolbarButton(page, "Delete");
     await remove.click();
     await expect(announcer(page)).toContainText(
-      "Save first: this block is still locked on the saved page. Save, then delete it."
+      "Save first to delete this unlocked block."
     );
     await expect(await block(page, HERO)).toHaveCount(1);
     await expect.poll(() => selection(page)).toEqual([HERO]);
+
+    // The right-click menu says the same, narrow, with the reason wrapped
+    // under its item rather than widening the menu.
+    // On Hero's own padding: its middle is the heading inside it, and a
+    // right-click there would open the heading's menu instead.
+    await (
+      await block(page, HERO)
+    ).click({
+      button: "right",
+      position: { x: 6, y: 6 },
+    });
+    const menu = page.getByRole("menu", { name: "Block actions" });
+    await expect(menu).toBeVisible();
+    await expect.poll(() => selection(page)).toEqual([HERO]);
+    const item = menu.getByRole("menuitem", { name: /^Delete/ });
+    await expect(item).toContainText(
+      "Save first to delete this unlocked block."
+    );
+    const width = (await menu.boundingBox())?.width ?? Infinity;
+    expect(width).toBeLessThanOrEqual(288);
+    // Capped, not merely narrow today: a longer reason would wrap, not widen.
+    expect(
+      await menu.evaluate(element => getComputedStyle(element).maxWidth)
+    ).toBe("288px");
+    const [verbBox, reasonBox] = await item.evaluate(element => {
+      const [verb, reason] = [...element.querySelectorAll(":scope > span")];
+      const box = (node: Element | undefined) => {
+        const rect = node?.getBoundingClientRect();
+        return rect === undefined
+          ? null
+          : { top: rect.top, bottom: rect.bottom };
+      };
+      return [box(verb), box(reason)];
+    });
+    // Both parts drawn, so the comparison below measures them rather than
+    // two missing boxes read as zero.
+    if (verbBox === null || reasonBox === null) {
+      throw new Error("the Delete item lost its verb or its reason part");
+    }
+    expect(reasonBox.top).toBeGreaterThanOrEqual(verbBox.bottom);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
 
     expect(await saveDraft(page)).toBe(1);
     await remove.click();

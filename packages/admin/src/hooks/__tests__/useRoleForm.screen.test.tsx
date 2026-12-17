@@ -176,6 +176,21 @@ describe("useRoleForm's name and Cancel", () => {
     );
   });
 
+  it("tells a slug outside its grammar which characters it may hold", async () => {
+    const { result } = render();
+
+    result.current.form.setValue("slug", "Night Editor");
+    await act(() => result.current.form.trigger("slug"));
+    expect(result.current.form.getFieldState("slug").error?.message).toBe(
+      "Slug must contain only lowercase letters, numbers, underscores, and hyphens."
+    );
+
+    // CONTROL: a slug in the grammar is told nothing.
+    result.current.form.setValue("slug", "night-editor");
+    await act(() => result.current.form.trigger("slug"));
+    expect(result.current.form.getFieldState("slug").error).toBeUndefined();
+  });
+
   it("goes back to the roles list on Cancel, saving nothing", async () => {
     const { result } = render();
 

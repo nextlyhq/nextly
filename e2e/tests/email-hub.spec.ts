@@ -145,6 +145,9 @@ test("starts a new email from the dialog, named", async ({ page }) => {
   await page.getByRole("button", { name: "New email" }).click();
   const dialog = page.getByRole("dialog", { name: "New email" });
   await dialog.getByLabel("Name").fill("Back-in-stock alert");
+  // A blank email asks how it is made before it can be created; coded, it
+  // opens in the code editor under the name given.
+  await dialog.getByRole("radio", { name: /^Code it/ }).click();
   await dialog.getByRole("button", { name: "Create email" }).click();
 
   await expect(page).toHaveURL(

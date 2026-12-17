@@ -10,21 +10,32 @@ Choosing a panel's item again closes it and gives the canvas the room back.
 ## Where a page opens
 
 Clicking a page in the Pages list opens it in the editor, on the page itself. So
-does any entry whose collection's first shown field, after its title and address,
-is a Page Builder field, a collection made in the Schema Builder included, and so do the dashboard's
-Continue card, the list's search and a middle click into a new tab. A collection
-with two Page Builder fields opens on the first one. Old links to a page's form
-still open the form.
+does any entry of a collection with a Page Builder field, wherever the field sits
+among its fields (first, last or inside an unnamed group), a collection made in
+the Schema Builder included, and so do the dashboard's Continue card, the list's
+search, the admin's search and a middle click into a new tab. Old links to a
+page's form still open the form.
 
-The rest of the page is one step away, in the top bar's **⋯** menu at its far end:
+**+ New** on such a collection's list asks only for the title, makes a draft and
+opens it in the editor, with nothing to fill in or save first.
 
-- **Open as form** opens the page's form, which holds its history, versions,
-  languages, scheduling, releases and other plugins' panels. Unsaved changes go
-  with you and nothing asks; the form's **Open in builder** brings you back with
-  them.
-- **Pin to dashboard** (or **Unpin from dashboard**) is the same pin as on the
-  form, with its message and **Undo**. Your pins show in the dashboard's
-  Continue card.
+A collection with two Page Builder fields names the one its entries open on:
+
+```ts
+admin: {
+  mainField: "body";
+}
+```
+
+Startup is refused, naming the collection and both fields, when it names none,
+so the editor never guesses.
+
+The page's fields are its **Details** view, and the rest of what the form offers is in
+the top bar's **⋯** menu at its far end ([More actions](#more-actions), below), the same in
+both views. **Pin to dashboard** (or **Unpin from dashboard**) is the same pin as on the
+form, with its message and **Undo**; your pins show in the dashboard's Continue card. A
+Single that opens in the page editor works the same way: its fields and side panel are its
+Details, and its saved versions are under **History** in the top bar.
 
 In the Pages list, a row's **⋯** menu offers **Edit details**, which opens the form.
 
@@ -33,40 +44,100 @@ name for other collections) and returns to the list, asking first if there are
 unsaved changes. On an entry that opens as a form, such as a post, it reads
 **Exit editor** and returns to the form.
 
-A Single whose main field is a page layout, such as a Homepage, opens in the
+A Single with a page layout, such as a Homepage, opens in the
 builder the same way, from the sidebar and every other link. Its **⋯** menu
 offers **Open as form**, and its arrow reads **Back to content** and returns to
 the Content screen, asking first if there are unsaved changes.
+
+An entry of any other collection opens in its form, and one collection template draws
+all its entries. Where the collection has a template, the form's side panel says
+which: **Shown with: Blog post**. Under it, **Edit template** opens the template in the
+editor previewing this entry, **Preview** shows the entry drawn with the template, and
+**View page** opens its page on the site once it has one. While the template isn't
+published yet the name is marked **Draft**, and while the collection has
+no address the panel says no entry is shown as a page yet. A collection with no public
+address, such as Categories or a form's submissions, holds data rather than pages, so
+its entries get no Design section and nothing suggests it a template.
 
 To keep a collection's entries, or a Single, opening as a form, set
 `admin: { opensIn: "form" }` on it in code. See
 [Where an entry opens](/docs/plugins/admin-ui#where-an-entry-opens).
 
-## With nothing selected
+### View only
 
-Click empty canvas space, or press <kbd>Esc</kbd> until nothing is selected, and the
-inspector shows **Page settings**: the page's **Title**, its **Address** with a button
-that copies it, its **Header & footer**, and the search result the page would show.
-Changes there are the same fields **Settings** edits: the title in the top bar follows
-as you type, and they're saved with the page when you save. **All page settings…**
-opens **Settings** on the page's own tab, for every other field. The inspector keeps
-its width, so the canvas doesn't move as you select and deselect.
+Someone whose role may read a page but not update it opens it in the same editor,
+marked **View only** in the top bar after the page's status. Hovering the mark says
+why: their access lets them view the page but not change it, so they ask an admin
+if they need to. The same sentence shows above the editor. A page whose collection
+or Single was removed from the site's code opens the same way, for everyone.
+
+What they can do:
+
+- look at the page at each device and zoom;
+- select a block to see which one it is;
+- switch to **Details** to read the page's fields, which are read-only there, as in
+  the form;
+- use **Preview**, and the page's languages where it has them.
+
+What is left out:
+
+- the left bar, its panels and Settings;
+- the inspector, so both **Page settings** and a block's settings;
+- **Undo**, **Redo** and **Search**;
+- the page checks and the missing fields;
+- every control on the canvas that edits: the block toolbar and menu, dragging,
+  typing into a block, the **+** between blocks and the start of an empty page.
+
+**Save** and **Publish** follow what their role allows on the form: someone who may
+not change the page sees no **Save**, and **Publish** shows only where the role may
+publish. Opening the page takes no lock, so anyone editing it at the same time keeps
+editing, and the server refuses any change they try to make whatever the screen shows.
+
+## Page settings and Block
+
+**Page settings | Block**, at the top of the inspector, chooses what it shows: the page's
+own settings, or the selected block's. Click empty canvas space, or press <kbd>Esc</kbd>
+until nothing is selected, and it shows **Page settings**. Select a block and it shows
+**Block**; choose **Page settings** then to see the page's settings with the block still
+selected, and **Block** to go back to it as you left it. Selecting another block shows
+**Block** again. The inspector keeps its width, so the canvas doesn't move as you switch,
+select and deselect.
+
+**Page settings** holds:
+
+- The page's **Title**, its **Page URL**, with the fixed start of the address (such as `/`)
+  before the part you edit and a button that copies it all, and its **Header**
+  and **Footer**.
+- Any field the page's collection marks for it in code with
+  [`admin.pageSettings`](/docs/configuration/fields#admin), such as an excerpt you write
+  while looking at the page.
+- **Search results**, one line saying what a search result has to show. **Open SEO** opens
+  the page's **SEO** tab.
+- **Publishing**, where the collection keeps drafts: whether the page is a draft, published
+  or scheduled, whether it has changes that aren't published yet, and when it goes live.
+- A line naming the page's other fields, which are in **Details**
+  ([Page and Details](#page-and-details), below). Choose **Details** in it to go there. A
+  Single has no such line; its fields are in **Details** too.
+
+These are the same fields **Details** edits, not copies: the title in the top bar follows as
+you type, and they're saved with the page when you save.
 
 Without the [SEO plugin](/docs/plugins/seo#in-the-page-builder), the search result is built
-from the page's title and address. Where the SEO plugin edits SEO for the page's type, it
-draws the result from its own answer, the one its SEO tab shows, so the two always match.
-Where it is installed but SEO is turned off for the page's type, the row says so.
+from the page's title and URL, and the line says so. Where the SEO plugin edits SEO for the
+page's type, the line comes from its own answer, the one its SEO tab shows, so the two always
+match: "Title and description set", say, or "Hidden from search". Where it is installed but
+SEO is turned off for the page's type, the line says that.
 
-**Page data** says how much data the page loads each time someone opens it, against
-the site's limit: "Page data: 12 of 500". A list's entries, an image, a link to an
-entry and a related entry each count once. Past the limit, the blocks that need more
-come up empty on the live site. Choose the line to see what the page loads and, over
-the limit, which blocks come up empty; choose one of those to select it.
-
-The top bar shows the same count only once the page nears its limit, from 80% of it:
-"Page data: 430 of 500 · what's this?" in amber, and in red with "· over the limit"
-once the limit is used up or passed. If the count can't be made, it says "Page data:
+**Content this page loads** says how much data the page loads each time someone opens
+it, against the site's limit. A list's entries, an image, a link to an entry and a
+related entry each count once. Past the limit, the blocks that need more come up empty
+on the live site. The line shows only once the page nears its limit, from 80% of it,
+here and in the top bar alike: "Content this page loads: 430 of 500 · what's this?" in
+amber, and in red with "· over the limit" once the limit is used up or passed. Choose it
+to see what the page loads and, over the limit, which blocks come up empty; choose one
+of those to select it. If the count can't be made, it says "Content this page loads:
 couldn't count · Retry", since a page whose count is hidden could be over its limit.
+Page checks gives the count at every level.
 
 The limit is 500 unless the site's code sets another with
 `pageBuilder({ maxQueries })`, a whole number up to 100,000. The page routes use it too, so the editor and the live
@@ -74,25 +145,93 @@ page count against one number. A route given its own `maxQueries` uses that inst
 and the editor doesn't know it. `Infinity` sets no limit, and the top bar then never
 shows the count.
 
-A component, a saved section and a collection template show their own settings in
-the same place: **Component settings**, **Saved section settings** and **Collection
-template settings**. A component's lists its fields and variants.
+A component, a saved section and a collection template show their own settings with nothing
+selected, and have no choice at the top: **Component settings**, **Section settings** and
+**Collection template settings**. A component's lists its fields and variants. The button at
+the end, such as **All component settings…**, opens the rest in **Settings**.
 
 ## The top bar
 
 The top bar runs across the editor in three parts.
 
-| Part   | What it holds                                                                                                                                                     |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Left   | The way back to the entry, the page's title (choose it to switch to a recent page or to all pages), whether it's a draft or published, and **Undo** and **Redo**. |
-| Centre | The devices to edit and preview the page at, and the zoom. The device you choose is the breakpoint your style changes go to.                                      |
-| Right  | The buttons that hide or show the left panel and the inspector, **Search**, whether your work is saved, **Preview** and its menu, and **Publish**.                |
+| Part   | What it holds                                                                                                                                                                          |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Left   | The way back to the entry, the page's title (choose it to switch to a recent page or to all pages), whether it's a draft or published, **Undo** and **Redo**, and **Page \| Details**. |
+| Centre | The devices to edit and preview the page at, and the zoom. The device you choose is the breakpoint your style changes go to.                                                           |
+| Right  | The buttons that hide or show the left panel and the inspector, **Search**, whether your work is saved, **Preview** and its menu, and **Publish**.                                     |
 
 On a narrow window, such as a 1280px laptop with both panels open, the page's title
 shortens first, and hovering it shows it in full. Only once the title is as short as it
-goes do **Preview** and the page data count's "what's this?" drop their words, keeping
-their icons and names. **Save**, **Publish** and the width you're styling are always
-shown in full.
+goes do the other words step aside: **Preview**'s word, the page data count's "what's
+this?", the checks' word, the zoom's "Fit", and "Earlier changes" beside **Save**. Each
+of those controls keeps its icon and its name, and hovering it shows its words. The
+page's status steps aside too; a screen reader still reads it, and **Save** and
+**Publish** say it in their own words. If the bar is still
+short, the zoom's − and + step aside (its menu still has every size), the light and dark
+preview shows as one icon, and the bar's buttons sit a little closer together.
+**Page | Details**, **Undo**, **Redo**, **Save**, **Publish** and the width you're styling
+are always shown in full.
+
+### Page and Details
+
+**Page | Details**, at the end of the bar's left part, switches what is under the bar.
+**Page** is the canvas with its tools. **Details** shows the page's fields, as the entry's
+own form draws them: its tabs, the tabs plugins add (such as **SEO**), and its fields, with
+the page's **Code** tab last for someone who may change the site's settings. Beside the
+fields is the form's side panel: the page's status, its schedule and review where it has
+them, its ID and dates, and every section a plugin adds there. The page itself is one line
+among the fields, "Page content and layout · 12 sections", counting the blocks on the
+canvas as they are now; **Edit on page** goes back to it. A Single that opens in the
+builder has the same Details; its side panel's **History** link opens the editor's own
+History list. The rest of
+the bar stays where it is in both: the way back, the title and status, **Undo** and
+**Redo**, languages, **Search**, **Preview**, the checks, the save state, **Publish** and ⋯.
+In Details only the canvas's tools step aside: the devices, the zoom, the panel buttons
+and the left bar.
+
+Switching keeps everything as it was: your unsaved changes, the selected block, the zoom
+and where the canvas is scrolled, your place in the fields, **Undo**, the language you're
+editing and any errors on screen. It never saves and never asks. The view is part of the
+editor's address (`?view=details`), so the browser's Back, a reload and a shared link open
+the same one. Every way to the page's other fields opens Details: the line at the end of
+**Page settings** in the inspector, a page's **Settings** in the Pages panel, a check's fix
+and a refused field's **Show me**, which opens Details on the field.
+
+A component, a saved section and a collection template have no Details: their
+**Settings** stays a dialog.
+
+### History
+
+**History**, the clock button beside **Publish**, lists the page's saved versions in the
+right panel, in both views: who saved each one, when, whether it was a draft or
+published, and its name if it has one. It's offered once the page is saved, where the
+collection keeps versions and you may read them. A Single that opens in the page editor,
+such as a Homepage, offers the same History, with the same rules. Opening it is part of the editor's
+address (`?history=1`), so the browser's Back closes it.
+
+Choose a version to look at it. A strip under the bar says which version it is, and
+that you can't edit it. In **Page** its blocks are drawn read-only where the canvas was;
+in **Details** its fields are, read-only, without the page's own line. The strip offers
+three things:
+
+| Action                    | What it does                                                                                                                                                               |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Compare with current**  | Opens a wide view of what changed between that version and the latest saved one, field by field, the page's content included. **Open as a page** gives it its own address. |
+| **Restore as draft**      | Makes that version the page's draft. See below.                                                                                                                            |
+| **Back to current draft** | Shows the page as you left it: your unsaved changes, the selected block, **Undo** and where the canvas was scrolled are all as they were.                                  |
+
+**Restore as draft** asks first. The draft goes back to the version you chose, and
+History keeps your current draft first, as **Before restore**, so you can go back to it.
+Nothing is published: the live page stays as it is until you publish. The version's
+approvals and schedules don't come back with it: under a review workflow the restored
+draft goes through review again, and a release that would publish the page is held while
+the draft isn't approved. If you have unsaved changes, it asks whether to save them as a
+draft first (**Save and restore**), so **Before restore** keeps them too, or to drop them
+(**Discard and restore**). After the restore the editor shows the restored draft, with a
+fresh **Undo**.
+
+Restoring needs permission to change the page, and a collection or Single that keeps
+drafts.
 
 **Preview** shows this version of the page, where the admin offers a preview. With
 unsaved work, it saves a draft first (never publishing), so the preview shows what the
@@ -102,23 +241,62 @@ can't save the page, it shows the saved version instead. Its arrow opens a menu:
 unsaved work; **Preview as visitor** hides the blocks whose conditions don't match, on
 the canvas ([Previewing as a visitor](#previewing-as-a-visitor), below).
 
+Preview's arrow also holds **Share preview link…** where you may share one (a saved page,
+for someone who may change it). It opens the same share popover as the entry's page:
+make a link to this version for someone without an account, and see or revoke the links
+that are live.
+
 **Publish** is the entry's own leading action: **Publish**, **Publish changes** or
 **Save**, as on the entry's page. Its arrow holds **Save draft**, **Schedule publish…**
 and **Unpublish**, each where the entry offers it. An action you can't use right now is
-greyed out and says why. Duplicating, discarding and deleting stay on the entry's page.
+greyed out and says why.
+
+Where a review workflow holds publishing, the workflow's next step takes Publish's place:
+**Submit for review** for an author, **Approve** for a reviewer, with **Request changes…**
+on its arrow. The stage the page is in (for example **In review**) shows just before
+**Save**, in both views. Where publishing is held and you have no step to take, **Publish**
+shows a lock, and choosing it opens **Ready to publish?** with what holds it, who can
+move it on and, if you may, **Publish without review…**.
+
+### More actions
+
+The **⋯** menu at the far end of the bar holds the page's other actions, the same as the
+**⋯** menu on the entry's form, in both views:
+
+- **Duplicate** makes a copy of the page as a draft and opens it. The copy's address is
+  left empty for you to set.
+- **Copy ID** and **View API response**.
+- **Pin to dashboard** (or **Unpin from dashboard**).
+- **Discard changes** throws away what you haven't saved and leaves for the Pages list,
+  as on the form.
+- **Discard draft**, on a published page whose changes are saved as a draft, puts the
+  page back to its published version after asking.
+- **Delete page…** asks first, naming the page, then deletes it and opens the Pages list.
+
+Each one keeps the permissions, holds and questions it has on the form. An action you
+can't use right now is greyed out and says why under its name. For example, the
+homepage can't be deleted until another page is set as the homepage. **Unpublish** is on
+**Publish**'s arrow instead, or here where the bar draws no arrow (for someone who may
+unpublish the page but neither change nor publish it). In the Pages panel, the open
+page's **Delete…** is the same action.
 
 ### Page checks
 
 Beside **Publish**, a quiet count says how many things on the page need your attention:
-**2 checks**, or **Checks** with a tick when nothing does. Choose it for **Page checks**,
-the list grouped as **Accessibility**, **Content and data** and **Publishing**, and
-**Search** where a plugin adds checks of its own. Each item says what's wrong, on which
+**2 checks**, or **Checks** with a tick when nothing does. Its dot turns red while
+something holds back publishing. Choose it for **Page checks**. The list's heading says
+how many hold back publishing and how many are suggestions, for example **1 holds back
+publishing · 4 suggestions**. **Holds back publishing** comes first: the page's fields
+that Publish would refuse now, judged by the same rules Publish uses, such as a required
+field left empty in a draft. The groups **Accessibility**, **Content and data** and
+**Publishing** follow, then **Search** where a plugin adds checks of its own. Each item says what's wrong, on which
 block, why it matters and what to do. Arrow keys move between items, and Escape closes
 the list.
 
-Choose an item to fix it: the block is selected and brought into view, and the setting
-that fixes it opens in the inspector with the cursor in it (for an image with no alt text,
-**Alt text**). The list then gives way to a slim bar under the count, **Check 2 of 5**,
+Choose an item to fix it. For a field, the editor switches to **Details** with the field
+in focus. For a block, it switches to **Page** if Details is showing, then selects the
+block, brings it into view, and opens the setting that fixes it in the inspector with the
+cursor in it (for an image with no alt text, **Alt text**). The list then gives way to a slim bar under the count, **Check 2 of 5**,
 so the inspector stays clear: **‹** and **›** move to the previous and next item, and
 **All checks** opens the list again. The checks judge the page as it is on screen,
 unsaved changes included, so the count and the bar follow your fixes as you make them.
@@ -145,15 +323,15 @@ Under **Accessibility**, the checks find:
   ratio can be measured there, and a block whose colours come from a shared style isn't
   judged.
 
-Under **Content and data**, the list always starts with the page's data, **Page data: 12 of
-500**: how many reads the page makes against the limit a page may make (500 unless your
-site sets `maxQueries`). The top bar shows the same count only once a page nears the
-limit. Over the limit, each block that then shows empty on the live page is listed, with
+Under **Content and data**, the list always starts with the page's data, **Content this
+page loads: 12 of 500**: how many reads the page makes against the limit a page may make
+(500 unless your site sets `maxQueries`). The top bar and Page settings show the same
+count only once a page nears the limit. Over the limit, each block that then shows empty on the live page is listed, with
 what it misses. The checks also find:
 
-- **Bindings that no longer fit**, the same ones [Bindings to fix](#bindings-to-fix)
+- **Connected fields that no longer fit**, the same ones [Missing fields](#missing-fields)
   lists for the page.
-- **A page that shows two headers** (or footers): its header & footer set draws one
+- **A page that shows two headers** (or footers): its header & footer draws one
   around it, and it has a header block of its own. Choosing the item selects the page's
   own header block. It stays listed even if you dismissed the notice above the canvas.
 - **Blocks left empty**: an Image with no picture, a Button with no link (one that sends
@@ -164,18 +342,19 @@ what it misses. The checks also find:
   (see [Forms](/docs/page-builder/forms)).
 
 Under **Publishing**, the list names each component the page uses that isn't published,
-and its header & footer set when that isn't, as [Publish asks about
+and its header & footer when that isn't, as [Publish asks about
 them](#publishing-a-page-whose-parts-arent-published). It's asked again after each save
 and each pause in editing.
 
-Checks never stop you saving or publishing. Automatic checks catch common problems; they
-don't replace an accessibility review.
+Checks never stop you saving. The only checks that hold back publishing are the fields
+Publish itself refuses; every other check is a suggestion. Automatic checks catch common
+problems; they don't replace an accessibility review.
 
 The checks are plain functions over a page's content, so a script or a route gets the same
 findings the editor lists: `runPageChecks` and `CORE_PAGE_CHECKS` from
 `@nextlyhq/builder`. They read block definitions from the blocks registered in that
 process, or from the `blocks` you pass. The content, data and publishing checks also read
-`facts` you pass where you have them (`PageFacts`: the page's bindings to fix, its data
+`facts` you pass where you have them (`PageFacts`: the page's missing fields, its data
 count, its unpublished parts and a header shown twice); a check whose fact you leave out
 finds nothing. A check's line under its group, such as the data count, is in
 `report.notes`.
@@ -196,12 +375,12 @@ export function pageProblems(content: BlockDocument): string[] {
 A plugin can add checks of its own, listed in a group of the list beside the built-in
 ones: **Accessibility**, **Content and data**, **Publishing** or **Search**. Choosing one
 works as for the built-in checks: it selects the block and opens the setting that fixes it,
-or opens Page settings at the tab where the fix is. Checks from plugins never stop you
+or opens the page's Details at the tab where the fix is. Checks from plugins never stop you
 saving or publishing either.
 
 A plugin's check runs on the server, as the person editing, so it can read what the page
 stores. Where it judges the saved page rather than your unsaved changes, its items follow
-your last save: the list asks again after each save, and each time Page settings closes.
+your last save: the list asks again after each save.
 The [SEO plugin](/docs/plugins/seo#in-the-page-builder) adds its problem list's items for the
 page this way, under **Search**.
 
@@ -249,27 +428,28 @@ export const acmeChecks = definePlugin({
 registered stops the site from starting. A check is handed `{ access }`, the person asking,
 to read with their own rights. A finding names the block it is about with `nodeId` and,
 where a setting fixes it, `fix: { tab, id }` as the inspector names that setting, or
-`fix: { settingsTab }` for a tab of Page settings. A check that throws, or takes longer
+`fix: { settingsTab }` for a tab of the page's Details (or of a component's or a
+template's Settings). A check that throws, or takes longer
 than 10 seconds, is listed as not run, and the others still show. These types are
 experimental and may change before page checks are marked stable.
 
-### Bindings to fix
+### Missing fields
 
-When a field, a Single or a block changes so a binding on the page no longer fits, a
-chip beside the page's status says how many: **2 bindings to fix**. Choose it for the
+When a field, a Single or a block changes so a connected field on the page no longer fits, a
+chip beside the page's status says how many: **2 missing fields**. Choose it for the
 list: each binding's block and prop, what changed, and what visitors see meanwhile (its
 fallback, the block's own value, or nothing). **Select** selects the block, opens Layers
-on it and brings it into view; **All bindings to fix** opens the site-wide list. The chip
+on it and brings it into view; **All missing fields** opens the site-wide list. The chip
 shows only on a page that has one.
 
-The site-wide list is **Bindings to fix**, under **Checks** in the Page Builder's panel
+The site-wide list is **Missing fields**, under **Checks** in the Page Builder's panel
 (`/admin/plugins/nextlyhq-plugin-page-builder/bindings-to-fix`), for people who can edit
-pages. The Page Builder overview leads with it while any need fixing. It lists every document whose bindings no longer fit, by place (pages, components,
-saved sections, header & footer sets, other entries and Singles), each with **Open in editor** at its block.
+pages. The Page Builder overview leads with it while any need fixing. It lists every document whose connected fields no longer fit, by place, in tabs (**Pages**, **Components**,
+**Sections**, **Header & footer**, **Entries** and **Singles**), each with **Open in editor** at its block.
 The dashboard's **Needs your attention** card counts them and links to it, and a
-**Bindings to fix** card can be added under **Customize**.
+**Missing fields** card can be added under **Customize**.
 
-A binding in a page's header & footer set region opens the component that region places, where it is
+A binding in a page's header & footer region opens the component that region places, where it is
 edited. One in a language other than the default has no link, since the editor edits the
 default language. A document's draft is checked as well, so a binding broken only in a
 draft is listed before that draft is published. Until the first check of every document
@@ -278,7 +458,7 @@ finishes, the list says it hasn't checked yet rather than that every binding fit
 ### Where a Single's values are shown
 
 A Single's side panel has a **Shown on (from the builder)** section. It lists each page,
-header & footer set and component where the builder shows one of the Single's values,
+header & footer and component where the builder shows one of the Single's values,
 with the block it's in: **Home, Hero section**. Each row opens that document in the editor
 with the block selected. A block takes its name from Layers: the name you gave it, or its
 block's name.
@@ -293,17 +473,17 @@ block's name.
   directly isn't listed, and the section says so.
 
 The list comes from an index of every builder document's bindings to Singles. It's kept
-by the same check as **Bindings to fix**, on every save and whenever a field or a block
+by the same check as **Missing fields**, on every save and whenever a field or a block
 changes. After you upgrade and run `nextly migrate`, the section says **Still checking
 pages…** until the first check of every document finishes. That takes a jobs pass or two.
 
 ### Publishing a page whose parts aren't published
 
-A page, the components it places and its header & footer set are published separately. When you
+A page, the components it places and its header & footer are published separately. When you
 publish a page that places a component that isn't published, or one placed inside
-another component, or names a header & footer set that isn't published, the editor tells you before
+another component, or names a header & footer that isn't published, the editor tells you before
 it publishes. The dialog lists each part, and what visitors see meanwhile: nothing where
-an unpublished component sits, and the site's default header & footer set around the page until its
+an unpublished component sits, and the site's default header & footer around the page until its
 own is published.
 
 - **Publish page only** publishes the page and leaves the parts as they are. It's the
@@ -315,7 +495,20 @@ own is published.
 
 The same question is asked when you publish a page or a component from its own entry
 page. A component you publish from its own view is checked the same way, for the
-components it places.
+components it places. It covers every blocks field the entry stores, including one in a
+collapsed group or row, or beside the one open full screen.
+
+When **Publish** opens **Choose what to publish…** instead (a page in several languages
+whose other languages or shared fields hold changes), the question is asked there, once,
+under the parts you choose: for example, "3 components these languages use aren't
+published". It reads what is stored in each chosen language, so it follows your choice as
+you change it. **Publish them too** is ticked, with each part you may publish; untick it,
+or a part, to leave them unpublished. The parts are checked again when you confirm, and if
+the list changed, the dialog stays open to show it. Every blocks field is covered there
+too, in a repeater's rows or a collapsed group, whether or not it is open on screen. If
+they can't be checked (a blocks field inside a group or repeater marked `localized: true`
+can't be), the dialog says so and you can still publish; after publishing, you're still
+told what went live without its parts.
 
 The save state reads **Saving…**, **Unsaved changes**, **Saved**, or **Not saved** with
 a **Retry** button. It covers the page and the site-wide styles you change in **Design**.
@@ -335,16 +528,19 @@ Hiding a side gives the canvas its room. The left panel you had open comes back 
 you use the rail again. The editor remembers which sides you hid, for you.
 
 The device buttons show Desktop and the site's two widest breakpoints, each as an icon.
-Point at one, or move to it with the keyboard, and its tooltip gives the device's name,
-width and the widths it styles, for example "Desktop · 1280px · styles for 1024px and
-wider". The width you are styling is always shown as text beside the buttons ("1280px").
+Point at one, or move to it with the keyboard, and its tooltip gives the device's name
+and the widths it styles, for example "Desktop · 1025px and wider" or "Tablet · up to
+1024px", the same words Settings › Screen sizes uses. The width the canvas draws it at is
+always shown as text beside the buttons ("1280px").
 A site with more breakpoints puts the rest in a menu beside them, under **More devices**.
 While you style one of those, the menu's button shows its icon. The buttons never change
 places.
 
 The canvas draws the page at the real width of the device you are styling, scaled to fit
-between the panels, edge to edge: no margin and no shadow around it. A device narrower
-than the space, such as a phone, is centred with a thin line along its edge.
+between the panels with a thin 4px margin and no shadow around it. The margin is where a
+selected block's outline goes when the block meets the page's edge, so the outline never
+covers the block's content. A device narrower than the space, such as a phone, is centred
+with a thin line along its edge.
 
 ## From the entry's form
 
@@ -399,17 +595,34 @@ returns you to the entry with that row's **Open in builder** focused.
 
 The inspector edits the selected block in up to three tabs, in this order:
 
-| Tab      | What it holds                                                                                                                                                                                                             |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Content  | What the block says, shows or links to, and its structure: a Button's label and link, a Heading's text.                                                                                                                   |
-| Style    | How the block looks.                                                                                                                                                                                                      |
-| Advanced | Where and when it shows (**Hide on**, **Show when**, and **Keep out of search previews** on every container), then its HTML: its **HTML tag** where it has a choice, **Anchor (ID)**, **CSS classes** and **Attributes**. |
+| Tab      | What it holds                                                                                                                                                                                                                                 |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Content  | What the block says, shows or links to, and its structure: a Button's label and link, a Heading's text.                                                                                                                                       |
+| Style    | How the block looks.                                                                                                                                                                                                                          |
+| Advanced | Where and when it shows (**Hide on**, **Show when**, and **Leave this text out of Google's search snippets** on every container), then its HTML: its **HTML tag** where it has a choice, **Anchor (ID)**, **CSS classes** and **Attributes**. |
 
 A tab with nothing in it for the selected block isn't shown: a Spacer or a Section,
 which say nothing themselves, have only Style and Advanced. The tab you choose stays
 chosen as you select other blocks. A block without it opens on its first tab, and the
 next block that has it opens on yours again. If the editor opens with a state such as
 Hover already chosen, it opens on Style.
+
+Every setting is drawn in one of three rows, alike in every block:
+
+- **Label beside the field**, for short settings: a choice, a switch, a number, a word.
+  In **Content** and **Advanced** the labels share one column, so the fields start at
+  one edge, and a long label takes a second line rather than being cut.
+- **Label above the field**, for values that need the width: long text, links (a
+  Form's **Send to**, an Embed's **Link**), images, lists, code and conditions.
+- **Side by side**, for values that belong together, each labelled above its field:
+  a Style's **Min width** and **Max width**, and a position's **Top**, **Right**,
+  **Bottom** and **Left**.
+
+A field's help line sits under it, a dropdown's and a row of choices' too (a Heading's
+**Level**: "Use Heading 1 once per page."). Every row keeps a slot at its end for its
+reset or its **Connect to a field** button, so the fields in a group end at one edge
+whether or not they can be connected. A row keeps its layout at every width you drag the
+panel to.
 
 ### Editing a field
 
@@ -425,6 +638,16 @@ One edit to a field is one step to undo, however many keys it takes: a sentence 
 into a Text's words, or a value dragged on a number field's label, comes back whole with
 one **Undo**. Two separate edits are two steps. An edit ends when you leave the field,
 press <kbd>Enter</kbd> or **Undo**, or change something else.
+
+Some short texts have a limit, counted as people see characters: a button's text and an
+Icon's **Screen reader label** up to 200, a form field's label or option up to 500, and a
+Form's message after sending up to 1,000. From 80% of the limit, the field says how many
+characters are left. Past it, what you typed stays in the field, never cut, and the field
+says it's too long (for example **Button text must be 200 characters or less.**); the
+page won't save until it's shortened, and the save names the block and the field. A text
+a page already held over its limit is kept until you change it. A button's text too long
+for one line on a small phone shows **Consider a shorter action label. Put extra details
+beside the button.**, as advice only.
 
 Press <kbd>Escape</kbd> in a field you're editing to put back the value it had before, in
 the field and on the canvas. Nothing is recorded, so there is nothing to undo. Press
@@ -465,7 +688,7 @@ While a state
 other than Normal is chosen, the settings below are tinted and say which look you're
 editing. This line and the tabs stay in view as you scroll the panel.
 
-A Divider's **Border** section names its line as a line: **Line colour**,
+A Divider's **Border** section names its line as a line: **Line color**,
 **Thickness** and **Line style**, since the line is the divider's top border.
 
 A Spacer's **Size** section offers your spacing variables as **Presets** over its
@@ -479,15 +702,20 @@ colour) or None (no marker, still a list to a screen reader), and **Start at** s
 only for Numbers. On the canvas, type straight into a list item: **Enter** adds the next
 item, taking the words after the caret with it, and **Backspace** in an empty item
 removes it. In the panel, the items read Item 1, Item 2. A custom list marker is a CSS detail: add it from **+ Add CSS property** in
-Style. In Style, a Button and every container have a **Shadow** under Effects, and a
-Heading and a List have a **Background**.
+Style. In Style, every block with a box has a **Shadow** under Effects (all but the
+Divider and the Spacer), every block but the Spacer has **Position**, and a Heading and
+a List have a **Background**. A Table of contents' Content tab has the Accordion's
+**Icon** (**+ / −**, **Chevron** or **None**) for its folding title. **None** draws no
+icon and no marker. Until you choose one, the title keeps the browser's own marker.
 
 In Advanced:
 
 - **Show when** reads "Always shown" until you add a condition. Inside a Collection
   list it also names whose fields the conditions read, such as "Each post in the list".
-- **Keep out of search previews** marks the block's element `data-nosnippet`, so Google
-  doesn't quote its text under the page's link or in AI Overviews. Google reads the mark
+- **Leave this text out of Google's search snippets** marks the block's element
+  `data-nosnippet`, so Google doesn't quote its text under the page's link or in AI
+  Overviews. The page itself stays in search. "Find a setting" also finds it by
+  `nosnippet` and by its earlier name, "search previews". Google reads the mark
   on `<section>` and `<div>` only, and the panel says so when the tag is another one.
 - **HTML tag** lists each tag once, with a plain name and what it means: "Section — a
   themed part of the page `<section>`".
@@ -504,16 +732,34 @@ In Advanced:
 
 Each tab is a list of sections divided by lines. Click a section's name to fold it or open
 it; any number can be open at once. A dot beside a section's name means it holds a value
-for the block you're editing. Sections stay as you left them, for every block and the
-next time you open the editor. A section you've never folded opens if it holds a value or
-is the tab's first. **Expand all** and **Collapse all** in the panel's **⋯** menu fold
-every section of the tab you're on.
+for the block you're editing, and a Style section says how many: **Spacing · 2 set**.
+Sections stay as you left them, for every block and the next time you open the editor. A
+section you've never folded opens only if it's the tab's first; holding a value doesn't
+open it. **Expand all** and **Collapse all** in the panel's **⋯** menu fold every section
+of the tab you're on.
+
+In Style, a dot before a setting's name marks a value set on this block at the device and
+state you're editing, and is always shown. The ↺ button at the end of its row removes that
+value. Clicking a setting's name only puts you in its field: it never resets or changes
+the value. A value that comes from somewhere else shows in the field, easy to read, with
+where it comes from after it, or under the setting's name where the field also holds a
+unit or a color: **from site** for a value your site's settings give, **from Hero style**
+for a style, or **From Desktop** for a value set on a wider screen size, which takes you
+there. Point at those words for the whole source.
 
 Every control says what it writes. Hover it, or reach it with the keyboard, and a tooltip
 shows the CSS or HTML it sets: `min-height: 120px`, `<section>`, `id`. The tooltip stays
 while your pointer is over it, and Escape closes it. If you'd rather always see them,
 turn on **Show CSS names** in the **⋯** menu: each control then prints its CSS property
 names in small type under its label. The editor remembers the choice in this browser.
+
+In the Style tab, the small choices are icons that fill their row, each as wide as the
+next: **Arrange**, **Width** and **Height**, **Overflow**, a border's **Style** and
+**Border radius** (**All** or **Corners**), a background's **Size**, **Text decoration**,
+**Letter case** and **Text align**. Each row keeps its name beside the icons. Point at an
+icon, or move to it with the keyboard, and its tooltip names it first ("Fill"), then says
+what it does and the CSS it writes; a screen reader reads the same name. The rarer values,
+such as a border's **Groove**, are in the **⋯** list at the row's end.
 
 **Find a setting**, under the tabs, finds a setting by its name, the CSS it writes or
 another common word for it: "colour" or "color", "z-index", "corners" for the corner
@@ -524,10 +770,11 @@ Content"). Press <kbd>/</kbd> anywhere in the panel outside a text field to jump
 field, and <kbd>Esc</kbd> or ✕ to clear it; your sections come back as you left them. The
 search stays while you select other blocks.
 
-**Only changed**, beside it, shows only what the block holds a value for: in Content and
+**Set here**, beside it, shows only what the block holds a value for: in Content and
 Advanced, settings you've set; in Style, values at the device and state you're editing.
-A line says where else the block holds styles ("Also changed on Tablet (2) · Hover (1)"),
-and each part of it switches to that device or state. With both on, a setting must meet
+While it's on, it looks pressed, and **Show all settings** under it turns it off. A line
+says where else the block holds styles ("Also set on Tablet (2) · Hover (1)"), and
+each part of it switches to that device or state. With both on, a setting must meet
 both.
 
 The Style tab lists its sections in the same order for every block: Block style, Layout,
@@ -540,7 +787,9 @@ Each section shows the settings people reach for first. Everything else the bloc
 is in **CSS properties**, the last section, by its CSS name. **+ Add CSS property** opens a
 list you can search, of only the properties that work on this block as it is now: a block
 laid out as a plain stack isn't offered the flex or grid ones, and **z-index** is offered
-once the block is positioned or sits in a row or grid. Each entry shows its CSS name, its
+once the block is positioned or sits in a row or grid. **cursor** (Cursor, in Effects) sets
+the pointer's shape over the block, such as **Pointing hand** or **Arrow**, from CSS's own
+cursor keywords. Each entry shows its CSS name, its
 plain name and the section it belongs to. Pick one and its row appears with its value
 ready to type. A row stays while it holds a value, and its **✕** (**Remove z-index**, for
 example) clears the value and removes the row in one step that **Undo** brings back. When
@@ -555,7 +804,15 @@ image on one of nine points (hover a point to see the CSS it writes); a position
 other way reads **Custom** with its value. **Size** is **Cover** (fills the block, cropping
 the edges), **Fit** (the whole image, once) or **Tile** (the image at its own size,
 repeated). Each choice sets the repeat with the size, so Fit never tiles, and one undo takes
-both back; any other size can be written as CSS from **…** and reads **Custom**.
+both back. A choice reads back only while its size and repeat are both its own: change
+**Repeat** on its own and Size reads **Custom**. Any other size can be written as CSS from
+**…** and reads **Custom** too.
+
+**Position**'s **Top**, **Right**, **Bottom** and **Left** show while the position in force
+moves the block (**Relative**, **Absolute**, **Fixed** or **Sticky**), whether it's set on
+the block, by a shared style or on a wider screen size, two by two under the type. An
+offset that holds a value stays while the type is **Not set** or **Default**, so you can
+clear it. An offset left empty is not set; **Auto** and **0** are values you chose.
 
 **Animation when it appears**, in Effects, gives a block an entrance: **None** (the
 default), **Fade in**, **Rise**, **Slide in from the left**, **Slide in from the right** or
@@ -595,16 +852,22 @@ are added from the Add panel's **Sections** tab.
 The rail shows only the panels that work in this editor. A panel that is not built yet
 has no item at all, so nothing on the rail opens an empty panel.
 
-| Item         | What it holds                                                                                                                                                                                                                                            |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Add**      | The blocks, components and saved sections you can place. Drag one onto the canvas, or choose it to place it by the selected block (see [Where a clicked block lands](#where-a-clicked-block-lands)), or at the end of the page when nothing is selected. |
-| **Layers**   | The page as a tree. Select, expand, move, hide, lock and rename blocks here. See [Working with a block's row in Layers](#working-with-a-blocks-row-in-layers).                                                                                           |
-| **Pages**    | The site's pages, with search. Open, add, duplicate, rename or delete one without leaving the editor. See [Pages](#pages).                                                                                                                               |
-| **Design**   | The site's look, in four tabs: **Colours**, **Type**, **Spacing** and **Styles**. See [The Design panel](/docs/page-builder/design-panel).                                                                                                               |
-| **Settings** | **Page settings**, with **Site settings** beside its tabs. See [Settings](#settings).                                                                                                                                                                    |
-| **Help**     | The keyboard shortcuts in effect, and links to these pages.                                                                                                                                                                                              |
+| Item           | What it holds                                                                                                                                                                                                                                                                                                                                  |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Add**        | Two tabs: **Blocks**, the blocks you can place, and **Sections**, your saved sections, with how many there are. Drag one onto the canvas, or choose it to place it by the selected block (see [Where a clicked block lands](#where-a-clicked-block-lands)), or at the end of the page when nothing is selected.                                |
+| **Layers**     | The page as a tree. Select, expand, move, hide, lock and rename blocks here. See [Working with a block's row in Layers](#working-with-a-blocks-row-in-layers).                                                                                                                                                                                 |
+| **Pages**      | The site's pages, its posts and its collection templates, with search. Open, add, duplicate, rename or delete a page without leaving the editor. See [Pages](#pages).                                                                                                                                                                          |
+| **Components** | The site's components, in four tabs: **All**, **Headers**, **Footers** and **Other**, each with its count. Place one as you place a block. Each component's **⋯** menu has Edit, Rename, Duplicate, Where it's used and Delete. A component is deleted only while nothing uses it: while pages use it, Delete says on how many and lists them. |
+| **Design**     | The site's look, in four tabs: **Colors**, **Type**, **Spacing** and **Styles**. See [The Design panel](/docs/page-builder/design-panel).                                                                                                                                                                                                      |
+| **Settings**   | The site's **Settings**, the same screen as Page Builder → Settings in the admin menu. The page's own settings are in the right panel. See [Settings](#settings).                                                                                                                                                                              |
+| **Help**       | The keyboard shortcuts in effect, and links to these pages.                                                                                                                                                                                                                                                                                    |
 
-Add, Layers and Design sit at the top. Settings and Help sit at the bottom.
+Add, Layers, Pages, Components and Design sit at the top. Settings and Help sit at the
+bottom. Each item is an icon: point at it to see its name and the key that opens it.
+
+Add lists no components, since the Components panel does. A search in Add that matches
+components says how many, as in "2 components match · Open Components", and **Open
+Components** opens the Components panel on the same search.
 
 The editor remembers the panel you left open, and on Design the tab you left on, the
 next time you open it. It remembers them for you, not for the browser, so two people
@@ -722,7 +985,7 @@ search (<kbd>Ctrl</kbd>+<kbd>K</kbd>).
   Collection list, though there is no list item for it to read there.
 - Blocks copied on another site can't be pasted here: they use that site's styles,
   components and media. Save them as a section, then use **Export** and **Import** on
-  the Saved sections list instead.
+  the Sections list instead.
 
 While you are typing in a text field, or in a block's text on the canvas, the keys copy,
 cut and paste the text, as usual. The same goes for text you have highlighted.
@@ -920,7 +1183,7 @@ site, never from the provider.
 **Screen reader label** names the frame for screen readers. Left empty, it says what the
 link is, such as **YouTube video**.
 
-## Bold, italic and links in a Text
+## Bold, italic and links in a Text or a Heading
 
 A Text is one paragraph of words, edited where it is shown: double-click it on the
 canvas, or select it and press <kbd>Enter</kbd>. Select some words and a small bar
@@ -936,14 +1199,26 @@ appears just above them:
 move along it, and <kbd>Escape</kbd> goes back to the words.
 
 A Text stays one paragraph: <kbd>Enter</kbd> (and <kbd>Shift</kbd>+<kbd>Enter</kbd>)
-starts a new line in it. Paste a passage with headings or lists and the words stay
-while the rest goes, with the note "Text keeps words, bold, italic and links. Use Rich
-text for headings and lists". Headings, lists and quotes belong in a **Rich text**
-block.
+starts a new line in it. Paste a passage with headings, lists or a quote and the Text
+becomes a **Rich text** holding them (see
+[Pasting from a document or a web page](/docs/page-builder/how-text-works#pasting-from-a-document-or-a-web-page)).
+Paste several paragraphs and they become its lines, with the note "Text keeps words,
+bold, italic, links and site colors; use Rich text for headings and lists". While your
+site allows custom colors for words, the note says "colors picked in the editor" instead
+of "site colors".
 
 The Text's field in the inspector edits the same words, and the canvas shows them as you
 type. A Text bound to a field takes a text field's words as one plain paragraph; a
 rich-text field isn't offered for it.
+
+A Heading's words take the same bar: select some of them, for example "Business Growth"
+in "Ready to take your Business Growth to the next level?", and make them bold or italic,
+or link them. The page still has one heading at its level, with the formatting inside
+it, and its anchor and the table of contents read its words without the formatting. In
+a Heading, <kbd>Enter</kbd> finishes the edit and <kbd>Shift</kbd>+<kbd>Enter</kbd>
+starts a new line. A Heading that links as a whole (**Content › Link**) draws all its
+words inside that one link, so a link on some of its words shows as plain words there.
+Headings written before they took formatting look exactly as they did.
 
 ## Headings, lists and quotes in a Rich text
 
@@ -952,6 +1227,7 @@ field in Nextly. Double-click it, or select it and press <kbd>Enter</kbd>. Selec
 words draws the same bar, with more on it:
 
 - **B**, **I** and **Link**, as for a Text.
+- **Text color** and **Highlight**, also on a Text's and a Heading's bar: see [Giving words a color](/docs/page-builder/how-text-works#giving-words-a-color).
 - **H2** and **H3** make the line a heading, **Bullets** and **Numbers** make it a list,
   and **Quote** a quotation. Press the same button again and the line is a paragraph
   again. The button for the line the caret is in shows as pressed.
@@ -971,10 +1247,11 @@ block (or open **More actions** on its bar) and choose **Turn into Text**, **Tur
 Rich text** or **Turn into Heading**. The bar over selected words has the same choices
 under **Turn into**, and the paste note above offers **Turn into Rich text**.
 
-- The words always stay. A Text keeps its bold, italic and links as a Rich text.
-- A Heading holds plain words, so turning a Text or a Rich text into one says "Bold and
-  links are removed" beside the choice (or "Formatting is removed" when there's no bold
-  or link to name).
+- The words always stay. A Text keeps its bold, italic, links and colors as a Rich text or
+  a Heading, and a Heading keeps its own as a Text or a Rich text.
+- A Heading holds what a Text holds, so a Rich text turned into one keeps its bold,
+  italic, links and colors, and says "Only bold, italic, links and colors are kept" when it had
+  more.
 - A Rich text can become a Text or a Heading only while it is one paragraph or one
   heading of words and links. Otherwise the choice is dimmed with the reason; delete the
   extra paragraphs or the buttons first. A heading's level is kept.
@@ -1012,79 +1289,103 @@ recently, in this browser, and **All pages…** opens the Pages panel.
 
 Opening another page with work not yet saved asks first, as leaving the editor does.
 
+Each title in these lists, and each block's name in Layers, reads in its own writing
+direction, so an Urdu title reads right to left beside English ones. The canvas previews
+a page in its language's direction whatever the admin's language: a translated page in
+the language being edited, any other page in the direction of its own words, unless the
+site's own layout sets one.
+
 ### New page
 
 **New page** in the Pages panel, and **+ New page** on the Pages list, open one short
-dialog, then take you straight into the builder:
+dialog that asks only for the page's **Title**, then take you straight into the builder.
 
-- **Title**, where you start typing.
-- **Address**: the site's address and the part made from the title, which follows the
-  title as you type. Press the pencil to change it; from then on it's yours and no
-  longer follows the title. Use `/` to put the page beneath another, as in
-  `docs/install`. If the address made from the title is already used by another page,
-  the dialog says which one the page will get instead (`/pricing-2`) before you create
-  it. An address you typed yourself is never changed: if another page uses it, creating
-  is refused with **That address is used by** and that page's title (or **by another
-  page**, where you can't see it), and the dialog stays open with what you typed.
-- **Header & footer**: the same menu as in the page's Settings, starting at the site's
-  default. It's shown only for pages that have this choice.
-- **Start from**: **Blank**, then the starter pages the site offers, each with a
-  picture. It's left out while the site offers none, and the page starts blank.
-- A line saying how the page is saved: **Saved as a draft.**, or, for a kind of page
-  without drafts, **Visitors can see it as soon as it is created.**
+Under **Title**, a hint shows the page's address, made from the title as you type: for
+example **Page URL: /black-friday · change it any time in Page settings**. If that address
+is already used by another page, the dialog says which one the page will get instead
+(`/black-friday-2`) before you create it. The dialog doesn't ask for the address, the
+header and footer, or a starter page: change the address later in Page settings, the page
+shows the site's header and footer as any page that chooses none does, and it opens empty,
+where the site's starter pages are offered, if it has any
+([Starter pages](/docs/page-builder/starter-pages)). For a kind of page without drafts,
+the dialog says **Visitors can see it as soon as it is created.** When the title has
+nothing to make an address from, such as `########`, the dialog says beside the address
+**This page will use /page. You can edit the address.**, naming `/page-2` if `/page` is
+taken.
 
-**Create and open builder** makes the page and opens it with **Add** open. It stays
-disabled, saying why, until the page has a title. If you may create pages but not
-change them, the button reads **Create** and the page opens as its form. Nothing is
-created until you press it: **Cancel**, <kbd>Escape</kbd> or clicking outside the
-dialog close it with nothing made. <kbd>Enter</kbd> in **Title** or **Address**
-presses the button.
+**Create page** makes the page, as a draft where the kind of page has drafts, and opens it
+in the builder, empty, with the site's header and footer around it. If the title is
+missing, pressing it says **Give the page a title to create it.** on the Title field and
+makes nothing. If you may create pages but not change them, the page opens as its form.
+Nothing is created until you press it: **Cancel**, <kbd>Escape</kbd> or clicking outside
+the dialog close it with nothing made. <kbd>Enter</kbd> in **Title** presses the button.
+
+An empty page offers three ways to start, in the middle of the page:
+
+- **Start typing** adds the page's title as its heading (Heading 1) and a Rich text block
+  under it, in a Section at the site's content width, with the cursor in the text, so you
+  type a page of words, a privacy policy for example, straight onto the page. Rich text
+  holds headings, lists, links, bold and italic. A page with no title yet gets the text
+  block alone. One Undo empties the page again.
+- **+ Add a block** opens the small picker beside the button (see
+  [Adding a block where you are](#adding-a-block-where-you-are)).
+- **Add a section** opens **Add** on its Sections tab.
+
+You can also drag a block from **Add** onto the page. An empty page doesn't open **Add**
+by itself, so the page has the room; an empty component, section or collection template
+still opens on **Add**, and offers no **Start typing**, as it has no title to
+head it with. Every page is edited here: there is no separate plain editor for pages of
+words.
 
 Opened from the builder, the page is made in the same collection as the page you're
-editing; where more than one kind of page opens in the builder, **Type** comes first.
-If the page you're editing has unsaved changes, you're asked **Save changes to … first?**
-before anything is made: **Save** saves it, then makes the new page; **Discard** makes
-the new page and drops those changes; **Keep editing** makes nothing.
+editing. If the page you're editing has unsaved changes, you're asked **Save changes to …
+first?** before anything is made: **Save** saves it, then makes the new page; **Discard**
+makes the new page and drops those changes; **Keep editing** makes nothing.
+
+### A page's title
+
+A page's title is kept as you type it and shown as text everywhere, whatever it holds:
+`Why <h1> matters`, a title in Urdu or Chinese, or one made of symbols. Only a
+title that's empty, or holds only spaces or other characters that show nothing, is
+refused, with **Give the page a title.** on the Title field.
+
+A title can be up to 200 characters, counted as people see them: an emoji, a flag, or
+an Urdu letter with its marks counts as one. The limit is the same in **New page**,
+**Rename**, **Page settings** and the API. From 160 characters, the field says how many
+are left; past 200, what you typed stays in the field, never cut, and the field says
+**Title must be 200 characters or less.** until you shorten it. A page whose title is
+already longer keeps it until the title itself is changed. A copy's "Copy of …" title
+that would pass 200 is shortened at a whole character. On MySQL, where a title is stored
+in 255 code points, a title that needs more is refused with **This title is too long to
+save. Shorten it.**
 
 If the kind of page needs another field filled in that the dialog doesn't ask for, the
 dialog names it with the reason, keeps what you typed, and offers **Open the form** to
 fill it there. Any other refusal is shown in the dialog, and nothing is made.
 
-### Header & footer
-
-Below the pages, **Header & footer** lists the site's header & footer sets. Each set
-shows a small picture of its published header above its footer, its name, and how many
-pages show it: **Site default · 11 pages** for the default, **1 page**, **4 pages** or
-**Not used** for the others, with **Draft** or **Changes not published** where they
-apply. Choose a set to open its form in a new tab; **New header & footer** opens a new
-one. You see this group only if you may read header & footer sets.
-
-Each set's **⋯** menu offers:
-
-- **Open**, its form in a new tab.
-- **Make site default**, as the Header & footer list does: a set whose header or footer
-  uses components that aren't published asks first. A set that isn't published offers
-  **Publish it, then make default** instead. Shown if you may choose the site default.
-- **Rename**, in place: <kbd>Enter</kbd> keeps the new name, <kbd>Escape</kbd> leaves it.
-- **Duplicate**, which makes a draft copy, "Copy of …".
-- **Delete…**, which opens the same checks as **Remove header & footer set…** on the
-  set's form: pages that use it are moved to the site default first. The site default
-  itself can't be deleted: make another set the default first.
-
-Each item is shown only if you have the right it needs.
-
 ### Collection templates
 
-Below the header & footer sets, **Collection templates** lists the site's collection
+Below the pages, **Collection templates** lists the site's collection
 templates. Each shows a small picture of its published design, its collection's name
 (**Blog post**) and how many entries it draws: **Used by 10 entries**, counting the
 collection's entries that don't have a design of their own, with **Draft** where it
 isn't published. Choose one to open it in the editor.
 
-**New collection template** lists the collections that have no template yet. Choose one
-to make its template and open it. You see it only if you may make templates, and only
-while some collection has none. With no template yet, the group says what one is for.
-You see this group only if you may read templates.
+**New collection template**, under the templates, lists the collections that have pages
+but no template yet. Choose one to make its template and open it. You see it only if you
+may make templates, and only while some collection with pages has none. A collection with no public address,
+such as Categories or a form's submissions, is never listed: its entries aren't pages.
+To give one a template on purpose, such as a collection you made in the Schema Builder,
+make it from **Collection templates** in the Page Builder menu, choosing its collection
+and setting its **Address**.
+
+A collection has pages when its address is declared in code, either the page builder's
+template address or the collection's own public address, or when it already has a
+template. With no template yet, the group explains what one is: "Each post can have its
+own page on your site, all with one shared design. Design it once, and every post
+follows.", with a small picture of a post's form, a shared design and the post's page at
+the collection's address. Each collection that has pages gets **+ Design how each post
+looks**, named for that collection, in place of the **New collection template** menu. You see this group only if you may read templates.
 
 Each group folds from its heading, and stays folded for you the next time you open the
 editor on this site.
@@ -1093,7 +1394,7 @@ editor on this site.
 
 **Manage fonts…** in **Design → Type** opens the **Fonts** screen: the fonts on this
 site, each drawn in itself, and the site's font variables. The same screen is in the
-admin, as **Fonts** under **Design** in the Page Builder's panel.
+admin: choose **Settings** in the Page Builder's panel, then the **Fonts** tab.
 How the Body and Headings fonts and the rest of a site's text fit together is in
 [How text works](/docs/page-builder/how-text-works).
 
@@ -1118,6 +1419,12 @@ every file you add are fetched by your server, from `api.fontsource.org` and
 
 **Upload a font file.** Choose **+**, then **Upload a font file**: a `.woff2` or `.woff`
 file, its family, weight and style, and a confirmation that you may use it on the web.
+
+**Replace a font file** in the media library to change a font everywhere it's used. Every
+font file is stored in your media library and served from your own site. A published page
+loads it at an address that names the file's version (`/api/media/<id>/raw?v=<version>`),
+so browsers and CDNs keep it for a year, and replacing the file gives the page a new
+address: visitors get the new font on the next page load.
 
 **In the inspector**, Style → Text → **Font** offers only the site's font
 variables, the fonts on this site and the system fonts. **Manage fonts…** opens
@@ -1173,6 +1480,15 @@ the container holding them, set per container or by the spacing variables:
 - **Section, Box, Card, Column**, an accordion's question and a Collection list put a gap above
   every block after the first. Set the container to flex or grid and the same gap
   becomes its `gap`.
+- A **Gap** you set on one of these containers replaces that default gap whatever its
+  layout, and setting it never changes the layout. With blocks one under another
+  (Stack), the gap is the space above every block after the first, as the default
+  is; laid out flex or grid, it is the container's `gap`. CSS itself spaces only
+  flex and grid with `gap`, so in normal flow the page writes it as that top margin.
+  A gap set while the container is a Row or Grid belongs to that layout: where the
+  container becomes a Stack on a narrower device, set the gap there to space its
+  blocks. The Accordion and the Form have no default gap in normal flow, so setting
+  a gap on either as a Stack still lays it out as a flex column.
 - **Columns** and **Gallery** space their columns and images with a wider gap.
 - **Rich text** spaces its own paragraphs, headings and lists, inside the block.
 - **Section** pads its content above, below and beside it. **Card** pads its content.
@@ -1186,7 +1502,7 @@ choice ("display: flex · flex-direction: row"), and the same CSS on hover.
   **Align**, **Space between** or **Reverse order**, which make it a flex column.
 - **Row** puts blocks side by side. **Stack on** stacks it on a device and the smaller
   ones; it still reads as a Row there, and its **Align**, **Spread** and **Reverse order**
-  then go by the column. **Spread** (Packed, Space between, Space around, Even) shares
+  then go by the column. **Spread** (Packed, Spread out, Space around, Even, drawn as icons named on hover) shares
   out the room along the row, and while it isn't Packed the 3×3 **Align** says "Spread is
   on" for that axis. **Wrap onto new lines** lets blocks run onto a new line.
 - **Grid** sets **Columns**, a number per device or **As many as fit** a minimum width,
@@ -1200,12 +1516,30 @@ reads **Arrange: Custom** with the CSS rows that hold it; **Use plain controls**
 it to the nearest plain choice.
 
 Every block with a size says how it takes its place in its parent, under **Style → Inside
-its parent**: **Width: Fill**, **Fit** or **Fixed**, and **Height** the same when the
-parent arranges as a Row or a Grid. Fill takes the space it's given, Fit is as wide as its
-content, and Fixed is a width you set. Each choice writes what it means for the parent's
-arrangement at the device you're editing: in a Row, Fill takes the rest of the row. In a
-Row stacked on that device, a block is sized as in a Stack and Height isn't offered there.
-Values that match no choice read as **Custom**, with the CSS rows that hold them.
+its parent**: **Width: Fill**, **Fit** or **Fixed**. Fill takes the space it's given, Fit is
+as wide as its content, and Fixed is a width you set. A block's height is set in **Style →
+Size**, in every parent: when the parent arranges as a Row or a Grid, **Height** offers the
+same Fill, Fit and Fixed there, with Fixed's number under them; otherwise it is a plain
+value. Each choice writes what it means for the parent's arrangement at the device you're
+editing: in a Row, Fill takes the rest of the row. In a Row stacked on that device, a block
+is sized as in a Stack and Height is a plain value there. Values that match no choice read
+as **Custom**, with the CSS rows that hold them. **Min height** and **Max height** sit in
+Size beside **Min width** and **Max width**; a Section's Min height has a **Full screen**
+button, which sets it to the screen's height and, pressed again, takes that away.
+
+A Fit or Fixed block sits where its parent puts its blocks: centered in a centered
+Section, at the end under one aligned to the end, at the start otherwise. Under a Stack, a
+stacked Row or a Grid, **Align** under Width moves it: the first choice, named after the
+parent (**Section's**, **Box's**, **Column's**, **Card's**), leaves it to the parent, and
+**Left**, **Center** and **Right** place this block only. A block shown inline, such as a
+Button, gets no Align in a Stack's normal flow, since its margins can't move it along its
+line; give it a Stack set to an Align, or a Grid, to place it. Left and Right are the
+screen's, whichever way the block's or its parent's text runs. A block kept to its content
+by an `auto` margin set in **Spacing** reads Fit, and Align says where that margin puts
+it. Like every setting Align
+applies at the device you're editing and the smaller ones, until a smaller device sets its
+own. A block saved before Align existed with Fit or Fixed kept to the left still is, and
+reads **Align: Left**.
 
 Every container has **Content width** under **Style → Layout**: **Boxed** or **Full
 width**. A new Section starts Boxed, and every other container starts Full width.
@@ -1220,7 +1554,8 @@ its own width (under **Size**) is centred at that width instead. Full width lets
 content run edge to edge.
 
 The line under the buttons says what is in force: "Boxed to 1152px · site default".
-**Change for this section** gives that one container a width of its own, typed (`1400px`,
+**Change for this section** (on a Box, **Change for this box**, and so on for each container)
+gives that one container a width of its own, typed (`1400px`,
 `90%`) or picked from the site's variables. It applies to that container only: a Boxed
 block inside it still boxes to the site's width. **Use site default** takes it away.
 Content width is one setting for every device and state, so it is held while you edit a
@@ -1248,8 +1583,7 @@ layout:
   under a 20px gap leaves 40px.
 - In flex or grid, the gap is the container's `gap`, and a margin on a block **adds**
   to it, as margins do in CSS: the same block sits 60px below its neighbour. To change
-  the spacing of a flex or grid container, set its **Space between** rather than a
-  margin on each block.
+  the spacing of a container, set its **Gap** rather than a margin on each block.
 
 A block hidden on a device still counts as a block above the next one. When every
 block above it is hidden, the first block shown in a normal-flow container keeps the
@@ -1324,7 +1658,10 @@ to the block holding it, and <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+
 
 ## Settings
 
-**Settings** at the bottom of the rail opens **Page settings**, titled with the page's name, with one
+**Settings** at the bottom of the rail opens the site's **Settings**, the same screen as Page
+Builder → Settings in the admin menu. A page's own fields are in its **Details**
+([Page and Details](#page-and-details), above); where the editor has no Details, its
+**Page settings** open as a dialog, titled with the page's name, with one
 row of tabs that stays in view while a tab scrolls. Everything in it saves with the page, from
 **Save** or **Publish** in the top bar, as the line at the bottom of every tab says, beside
 **Open as form**, which opens the page's form with your unsaved changes. Pressing Enter in a
@@ -1371,16 +1708,15 @@ it.
 their own. They apply to the live site as soon as you change them, and the dialog says so. You
 see it only if your role may manage the page builder's site settings.
 
-- **Breakpoints** lists the site's devices, in the same words as the device buttons.
-  **Edit breakpoints** opens the editor in place. **Save breakpoints** stores the whole
+- **Screen sizes** lists the site's devices, in the same words as the device buttons.
+  **Edit screen sizes** opens the editor in place. **Save screen sizes** stores the whole
   set at once, after checking it, and **Cancel** leaves it as it was. If you close
   Site settings with an edit open, it asks before throwing the edit away.
-- **Site default header & footer** names the header & footer set pages without one of their own
-  are shown in. **Change in Pages ▸ Header & footer** opens the list of sets in a new tab, where
-  **Make site default** chooses another (see
-  [The default header & footer set](/docs/page-builder/layouts#the-default-header--footer-set)).
+- **Site header** and **Site footer** choose what every page that doesn't choose its own header
+  or footer shows, or **None** (see
+  [The default header & footer](/docs/page-builder/layouts#the-default-header--footer)).
 
-The site's breakpoints change only here. A write to the site style that changes them
+The site's screen sizes (breakpoints) change only here. A write to the site style that changes them
 any other way, through the API or the site style's own form, is refused.
 
 ### A plugin's tab in Settings
@@ -1406,7 +1742,7 @@ contributes: {
 },
 ```
 
-The tab is drawn for a page or a design, never for a header & footer set or a component. Besides
+The tab is drawn for a page or a design, never for a header & footer or a component. Besides
 `setBadge`, it receives:
 
 - `context`: `userId`, `document` (`"page"` or `"template"`), the edited document's
@@ -1512,9 +1848,9 @@ each post's title, every row its own, on the canvas and on the published page. T
 binding belongs to this placement only, and fills the component's block the setting
 feeds. Unbinding keeps the value the placement already had for the setting.
 
-**Make this a setting of the component.** Below a placement's settings, this section
-lists the component's text, link and image blocks that aren't settings yet. Pick a field
-for one, and it becomes a new setting of the component, bound to that field on this
+**Make this a property of the component.** Below a placement's settings, this section
+lists the component's text, link and image blocks that aren't properties yet. Pick a field
+for one, and it becomes a new property of the component, bound to that field on this
 placement only; the canvas shows the field's data at once. The component's draft gets
 the new setting with the page's next **Save**, or when you open the page as a form.
 When you **Publish** a page whose component is live without the setting, the editor
@@ -1535,6 +1871,20 @@ settings says how many pages use the component, as the banner counts them, such 
 what that page gives the setting, or the setting's default where it gives nothing, so
 the chip has no **Fallback**. A prop that holds a setting's own value can't follow
 one, and a setting of another kind isn't listed: an image setting can't fill a text.
+
+**A copy wearing another block style.** In the component's own view, select a block whose
+type has block styles and open **Style**: under the **Block style** tiles, **Let each page
+change Style** makes the block's block style a property named **Style**, whose default is
+the style the block wears now. A variant can set it ("Active" wearing Yellow), and each
+copy picks a variant or a style in its panel, in that order: the copy's own choice, then
+its variant's, then the component's. A copy only offers the styles of that block's type,
+and its shared style stays as it is. If a style a copy or a variant names is deleted in
+Design, the copy shows the component's style and its panel says so; a save keeps the
+name it already had but refuses one newly chosen that the block can't wear. A component
+varies a block's look through its block style only: a color is never a property of its
+own. A copy of a component with no variants says **No variants yet · Add one in the
+component** to anyone who may edit the component. Code that switches over a component's
+property types (`ExposedPropertyType`) meets a seventh, `"style"`.
 
 **Format.** A date or a number shows as text only through a format, so a text prop bound
 to one has a **Format** under its fallback. The picker names the format a date or a number
@@ -1645,7 +1995,7 @@ more than 10". A list that shows a visitor fewer entries than you see says so ab
 entries: "Showing what visitors see: 4 of 6 entries". Stop to see your own entries
 again, drafts included. The strip's count is of the page's own blocks, and says
 "Conditions checked for each entry in the list" when a list's blocks are all there is to
-check, adding "some blocks aren't checked" when a header & footer set region also holds conditions.
+check, adding "some blocks aren't checked" when a header & footer region also holds conditions.
 
 Blocks inside a placed component are checked with the page's: a component's own block
 whose conditions don't hold is drawn as its line where it would be, "Members offer ·
@@ -1653,7 +2003,7 @@ hidden for this page: Title doesn't contain Members", and the strip counts it, o
 each place the component is drawn. A press on the line selects the placement, as a press
 on any of the component's blocks does.
 
-Blocks inside a region of the page's header & footer set aren't checked yet: they keep their
+Blocks inside a region of the page's header & footer aren't checked yet: they keep their
 **Conditional** badge while you preview as a visitor, and the strip says some blocks
 aren't checked.
 
@@ -1672,7 +2022,7 @@ is greyed out, with the reason under it:
 - "No block on this page has conditions", when nothing on the page, its placed
   components included, has a condition;
 - "No entry to check here. The published page checks them where it's placed.", when
-  you edit a component or a header & footer set's header or footer: the published page checks them
+  you edit a component or a header & footer's header or footer: the published page checks them
   where it is placed;
 - "Needs an entry to check its conditions against.", on a template with no entry to
   preview, or on a Single, which is no entry of a collection.
@@ -1701,6 +2051,12 @@ while a template is open, and a template holds one: with one placed, its tile sa
   another field." when the field was removed from the collection. A template saved
   before its field was removed keeps saving, and Field shows the old choice as
   "Body (removed)" until you choose another.
+- **When the collection has no Page Builder field**, its posts' bodies are rich text,
+  and the canvas says so in red: "Posts have no Page Builder field. To show a rich-text
+  body, add a Rich text block and connect it to Content.", naming the collection's first
+  rich-text field. **Replace with Rich text connected to Content** puts a Rich text block,
+  connected to that field, in Entry content's place, and selects it; Undo brings Entry
+  content back. A collection with no rich-text field either gets the first sentence only.
 - **On the published page** it shows the field as visitors may read it. When they may
   not read it, or it is empty or gone, nothing is drawn: no markup, and none of the
   field's content in the page.
@@ -1708,8 +2064,35 @@ while a template is open, and a template holds one: with one placed, its tile sa
 Entry content is refused when it is saved anywhere but a template, an entry's own blocks
 field included, and so is a second one, or a field the collection doesn't have as a
 blocks field. A blocks field inside a repeater is stored on each row, not on the entry,
-so it is never offered. **Save as section…**, **Update a saved section** and **Turn into
+so it is never offered. **Save as section…**, **Update a section** and **Turn into
 component** are turned off, with the reason, while the selection holds Entry content.
+
+## A shared frame around designed entries
+
+A collection whose entries are designed one by one, such as Case studies with a Page
+Builder field, can still share a top and a bottom across all of them: give it a
+collection template, the **frame**, with the shared parts (a strip with the client, the
+date and the industry, say) above an **Entry content** block that shows the entry's Page
+Builder field, and "Related case studies" below it. Each case study keeps its own design,
+and the site draws it where the frame's Entry content block sits.
+
+While you edit such an entry, the page editor draws the published frame around your
+design, greyed on a dashed edge: its top above the design, its bottom below it, between
+the site's header and footer. A bar on each part names it, such as **Shared frame ·
+Case study**. The frame isn't edited from the entry: clicking it selects nothing,
+nothing can be dropped into it, and saving the entry never changes it. Someone who may
+update templates sees **Edit frame** on the bar, which opens the frame in the editor in a
+new tab; publish it there, and every case study's page changes. Back on the entry, the
+editor draws the new frame as soon as you return to its tab. Without that permission, the
+frame is still drawn, without **Edit frame**.
+
+Where the frame's first Entry content block shows another field, or the frame has none,
+the site draws the frame without the entry's design. The editor then draws the whole
+frame above the design and says so on its bar.
+
+The editor draws the design at the page's width. Where the frame places Entry content
+inside a narrower box, the site draws the design at that box's width: **Preview** shows
+the page exactly as visitors get it.
 
 ## Help
 
@@ -1719,6 +2102,10 @@ editor and the page around it both bind a key, Help shows the binding that runs 
 the editor.
 
 Escape closes Help and returns you to the rail.
+
+The rail's single-letter keys (A, L, P, C and D open panels) can be turned off for you in
+**Settings**, under **Only for you**: **Single-letter shortcuts**. Turn them off if you use
+speech input or press them by accident.
 
 ## Keyboard shortcuts
 
@@ -1741,8 +2128,8 @@ On a Mac, <kbd>⌘</kbd> replaces <kbd>Ctrl</kbd>.
 | <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd>                                   | Move the selected block up or down                                                                                                |
 | <kbd>Alt</kbd>+<kbd>→</kbd> / <kbd>Alt</kbd>+<kbd>←</kbd>                                   | Move the selected block into the container above it, or out of its container                                                      |
 | <kbd>Ctrl</kbd>+<kbd>K</kbd>                                                                | Open search: blocks to add, this page's blocks, other pages and commands                                                          |
-| <kbd>F6</kbd>                                                                               | Move to the next area of the editor: top bar, rail, panel, canvas, inspector                                                      |
-| <kbd>Shift</kbd>+<kbd>F6</kbd>                                                              | Move to the previous area of the editor                                                                                           |
+| <kbd>F6</kbd>                                                                               | Move to the next part of the editor: top bar, rail, panel, canvas, inspector                                                      |
+| <kbd>Shift</kbd>+<kbd>F6</kbd>                                                              | Move to the previous part of the editor                                                                                           |
 | <kbd>Ctrl</kbd>+<kbd>\\</kbd>                                                               | Hide both side panels, or show them again                                                                                         |
 | <kbd>Ctrl</kbd>+<kbd>0</kbd>                                                                | Show the page at actual size                                                                                                      |
 | <kbd>Shift</kbd>+<kbd>1</kbd>                                                               | Fit the page to the canvas                                                                                                        |

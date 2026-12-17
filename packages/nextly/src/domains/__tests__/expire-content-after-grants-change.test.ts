@@ -245,6 +245,27 @@ describe("the content expiry after a change to grants", () => {
     expect(content).not.toHaveBeenCalled();
   });
 
+  it("withdraws the chain's links before the row by id, never both at once", async () => {
+    // The row queued ahead is link 0 of its chain, so both withdrawals reach
+    // it: at once, they would race for it. The chain's withdrawal is held
+    // open here, and the one by id must wait for it.
+    let linksDone: (removed: number) => void = () => undefined;
+    withdrawUnclaimedByDedupeKeys.mockReturnValue(
+      new Promise<number>(resolve => {
+        linksDone = resolve;
+      })
+    );
+    const gate = aheadOfGrantsChange(async () => undefined);
+    await vi.waitFor(() =>
+      expect(withdrawUnclaimedByDedupeKeys).toHaveBeenCalledTimes(1)
+    );
+    expect(withdrawUnclaimed).not.toHaveBeenCalled();
+
+    linksDone(1);
+    await gate;
+    expect(withdrawUnclaimed.mock.calls).toEqual([["job-1"]]);
+  });
+
   it("leaves the row queued ahead when the write throws", async () => {
     await expect(
       aheadOfGrantsChange(async () => {

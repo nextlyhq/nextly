@@ -70,12 +70,17 @@ async function storedNodes(
  * Press Tab until `target` has focus, as an author would, failing if it
  * never does: a control Tab cannot reach is one a keyboard author cannot use.
  */
-async function tabTo(page: Page, target: Locator, limit = 40): Promise<void> {
+async function tabTo(
+  page: Page,
+  target: Locator,
+  limit = 40,
+  key: "Tab" | "Shift+Tab" = "Tab"
+): Promise<void> {
   for (let press = 0; press < limit; press++) {
     if (await target.evaluate(element => element === document.activeElement)) {
       return;
     }
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
   }
   await expect(target).toBeFocused();
 }
@@ -113,8 +118,10 @@ test.describe("the page builder by keyboard alone", () => {
     // Move it above the first.
     await page.keyboard.press("Alt+ArrowUp");
 
-    // Open Add from the rail, find a block by its name, and add it.
-    await tabTo(page, railButton(page, "Add"));
+    // Open Add from the rail, find a block by its name, and add it. Back
+    // from the tree, as an author would: the rail sits before Layers, and
+    // forward goes round the whole inspector and top bar first.
+    await tabTo(page, railButton(page, "Add"), 40, "Shift+Tab");
     await page.keyboard.press("Enter");
     const search = page.getByRole("combobox", { name: "Insert a block" });
     await tabTo(page, search);

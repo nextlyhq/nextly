@@ -44,6 +44,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { ReadCaller } from "../readable-resources";
+import { recordJobsPassStarted } from "../../../domains/health/scheduled-work-times";
 
 // Prefixed for this file: on PostgreSQL and MySQL the tables outlive a run.
 const NOTES = "ad_notes";
@@ -109,6 +110,9 @@ describe.each(getConfiguredTestDialects())(
           defineCollection({ slug, fields: [text({ name: "title" })] })
         ),
       });
+      // A runner that passed just now: scheduled work is running, so the
+      // digest holds only the items this file is about.
+      await recordJobsPassStarted(current.adapter);
       for (const [collection, n] of [
         [NOTES, 2],
         [TASKS, 1],

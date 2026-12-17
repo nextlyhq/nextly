@@ -66,10 +66,36 @@ export function offeredFieldTypes(
 }
 
 /**
- * How well a type matches a query: 0 when its name starts with it, 1 when its
- * name contains it, 2 for a synonym, 3 for its description or category, or
- * when each word of a longer query is found somewhere. `null` when it does
- * not match.
+ * Whether a word in `text` starts with `query` (already lower case): a word
+ * starts the text, follows a character that is no letter or digit, or is a
+ * capital after a lower-case letter, as in a type id (`richText`). A query of
+ * several words matches where its first word starts a word. Only word starts,
+ * so "date" finds Date and not an Email described as "validated".
+ */
+function startsAWord(text: string, query: string): boolean {
+  // Read word starts from the text as written, where a capital is still a
+  // capital, and compare from each one in lower case: lower-casing the whole
+  // text first can lengthen it ("İ" becomes two characters) and move every
+  // position after it.
+  for (let at = 0; at < text.length; at += 1) {
+    const before = at === 0 ? "" : text[at - 1];
+    const first = text[at];
+    const startsHere =
+      at === 0 ||
+      !/[\p{L}\p{N}]/u.test(before) ||
+      (/\p{Ll}/u.test(before) && /\p{Lu}/u.test(first));
+    if (startsHere && text.slice(at).toLowerCase().startsWith(query)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * How well a type matches a query: 0 when its name starts with it, 1 when a
+ * later word of its name does, 2 when a word of a synonym does, 3 for a word
+ * of its description or category, or when each word of a longer query starts
+ * a word somewhere. `null` when it does not match.
  */
 function matchRank(
   type: FieldTypeDescription<string>,
@@ -77,21 +103,21 @@ function matchRank(
 ): number | null {
   const label = type.label.toLowerCase();
   if (label.startsWith(query)) return 0;
-  if (label.includes(query)) return 1;
-  const synonyms = type.synonyms.map(word => word.toLowerCase());
-  if (synonyms.some(word => word.includes(query))) return 2;
-  const rest = [type.hint, type.category].map(text => text.toLowerCase());
-  if (rest.some(text => text.includes(query))) return 3;
-  const haystack = [label, ...synonyms, ...rest];
+  if (startsAWord(type.label, query)) return 1;
+  if (type.synonyms.some(word => startsAWord(word, query))) return 2;
+  const rest = [type.hint, type.category];
+  if (rest.some(text => startsAWord(text, query))) return 3;
+  const haystack = [type.label, ...type.synonyms, ...rest];
   const words = query.split(/\s+/);
   return words.length > 1 &&
-    words.every(word => haystack.some(text => text.includes(word)))
+    words.every(word => haystack.some(text => startsAWord(text, word)))
     ? 3
     : null;
 }
 
 /**
- * The types matching `query` by name, synonym, description or category, best
+ * The types matching `query` by the start of a word in their name, synonyms,
+ * description or category (`startsAWord`), best
  * first and otherwise in the order given. `null` for an empty query, when the
  * picker shows its groups instead; an empty list when nothing matches.
  */

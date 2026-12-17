@@ -194,20 +194,30 @@ export async function readCompanionValuesInTx(
   },
   parentId: string,
   locale: string,
-  mainRow?: Record<string, unknown>
+  mainRow?: Record<string, unknown>,
+  /**
+   * Read the row under a lock, as it stands now (`forUpdate`), for a caller
+   * judging a write by it: on MySQL a plain read answers from the snapshot
+   * the transaction's first plain read fixed. SQLite's builder takes none.
+   */
+  options: { forUpdate?: boolean } = {}
 ): Promise<Record<string, unknown>> {
   const table = companion.table as Record<string, Column>;
   const drizzle = tx.getDrizzle<{
     select: () => {
       from: (t: unknown) => {
-        where: (c: unknown) => Promise<Record<string, unknown>[]>;
+        where: (c: unknown) => Promise<Record<string, unknown>[]> & {
+          for?: (strength: "update") => Promise<Record<string, unknown>[]>;
+        };
       };
     };
   }>();
-  const rows = await drizzle
+  const query = drizzle
     .select()
     .from(companion.table)
     .where(and(eq(table._parent, parentId), eq(table._locale, locale)));
+  const rows =
+    options.forUpdate && query.for ? await query.for("update") : await query;
   const row = rows[0];
   if (!row) return {};
   const refs = companion.localizedFields.some(field => field.sharedStructure)

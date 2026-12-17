@@ -26,8 +26,8 @@ import * as React from "react";
 
 import { Check, RefreshCw, X } from "@admin/components/icons";
 import { MEDIA_DESTRUCTIVE_TEXT_CLASSES } from "@admin/constants/media";
-import { TOAST_OFFSET_BOTTOM_PROPERTY } from "@admin/constants/ui";
 import { useRetryableModule } from "@admin/hooks/useRetryableModule";
+import { useToastClearance } from "@admin/hooks/useToastClearance";
 import { formatFileSize } from "@admin/lib/media-utils";
 import { retryableModule } from "@admin/lib/retryable-module";
 import { cn } from "@admin/lib/utils";
@@ -54,36 +54,6 @@ export interface UploadTrayProps {
    */
   onSaveMedia?: MediaSave;
   className?: string;
-}
-
-/**
- * While the floating tray is open, sets the toaster's bottom offset so toasts
- * sit just above the tray instead of over it: the tray's height, plus its own
- * 1rem from the window's edge and a 0.5rem gap. Followed as rows come and go,
- * and removed when the tray closes, which puts toasts back in their corner.
- */
-function useToastClearance(
-  trayRef: React.RefObject<HTMLElement | null>,
-  active: boolean
-): void {
-  React.useEffect(() => {
-    const tray = trayRef.current;
-    if (!active || !tray) return;
-    const root = document.documentElement;
-    const clear = () =>
-      root.style.setProperty(
-        TOAST_OFFSET_BOTTOM_PROPERTY,
-        `calc(${tray.offsetHeight}px + 1.5rem)`
-      );
-    clear();
-    const observer =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(clear);
-    observer?.observe(tray);
-    return () => {
-      observer?.disconnect();
-      root.style.removeProperty(TOAST_OFFSET_BOTTOM_PROPERTY);
-    };
-  }, [trayRef, active]);
 }
 
 /**
@@ -341,7 +311,13 @@ export function UploadTray({
   const altText = useAltTextEditor(onSaveMedia);
   const trayRef = React.useRef<HTMLElement>(null);
   const listRef = React.useRef<HTMLUListElement>(null);
-  useToastClearance(trayRef, placement === "floating" && rows.length > 0);
+  // While the floating tray is open, toasts sit just above it rather than
+  // over it: past its own 1rem from the window's edge, and a 0.5rem gap.
+  useToastClearance(
+    trayRef,
+    placement === "floating" && rows.length > 0,
+    "1.5rem"
+  );
   const listScrolls = useListScrolls(listRef, rows.length);
 
   // Close clears every row, since it is offered only once nothing is moving,

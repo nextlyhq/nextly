@@ -9,9 +9,7 @@ import { BUNDLED_TEMPLATES } from "../lib/bundled-templates";
 import {
   getAvailableTemplateNames,
   getTemplate,
-  shouldUseBundledTemplate,
-  templateHasApproaches,
-  templateHasDemoData,
+  localTemplateSource,
 } from "../lib/templates";
 import type { DatabaseType } from "../types";
 import { generatePackageJson } from "../utils/template";
@@ -25,47 +23,51 @@ describe("plugin template registration (D44)", () => {
     const plugin = getTemplate("plugin");
     expect(plugin).toBeDefined();
     expect(plugin?.name).toBe("plugin");
-    // Plugins don't ask code-first vs visual, ship no app frontend, no demo data,
-    // and bring their own collections.
-    expect(plugin?.approaches).toEqual([]);
-    expect(plugin?.defaultApproach).toBeNull();
+    // Plugins ship no app frontend and bring their own collections.
     expect(plugin?.hasFrontendPages).toBe(false);
-    expect(plugin?.hasDemoData).toBe(false);
     expect(plugin?.collections).toEqual([]);
-  });
-
-  it("skips approach + demo-data prompts", () => {
-    expect(templateHasApproaches("plugin")).toBe(false);
-    expect(templateHasDemoData("plugin")).toBe(false);
   });
 });
 
-describe("shouldUseBundledTemplate", () => {
-  // The bundled copy ships inside the CLI, so it matches the packages this CLI
-  // release installs; a GitHub `main` copy can run ahead of them.
-  it.each(["blank", "plugin"])(
-    "uses the bundled '%s' template by default",
-    name => {
-      expect(shouldUseBundledTemplate(name, {})).toBe(true);
-    }
-  );
-
-  it("resolves content templates live, since they are not bundled", () => {
-    expect(shouldUseBundledTemplate("blog", {})).toBe(false);
+describe("the templates a run can start from", () => {
+  // Every one is bundled, since nothing is downloaded at run time: a name
+  // listed here and missing from the bundle would scaffold nothing.
+  it("are exactly the bundled ones, the shared base aside", () => {
+    expect(getAvailableTemplateNames()).toEqual(
+      BUNDLED_TEMPLATES.filter(name => name !== "base")
+    );
   });
 
-  // Each of these names a template source explicitly, so the bundled copy
-  // would silently ignore what the developer asked for.
-  it.each([
-    ["--local-template", { localTemplatePath: "/tmp/templates" }],
-    ["--use-yalc", { useYalc: true }],
-    ["a --branch", { branch: "release" }],
-    // With no default any more, `--branch main` is a source asked for too:
-    // it takes the template on main, not this release's.
-    ["--branch main", { branch: "main" }],
-  ])("resolves live when %s is given", (_label, options) => {
-    expect(shouldUseBundledTemplate("blank", options)).toBe(false);
-    expect(shouldUseBundledTemplate("plugin", options)).toBe(false);
+  it("no longer include the removed Blog", () => {
+    expect(getAvailableTemplateNames()).not.toContain("blog");
+    expect(getTemplate("blog")).toBeUndefined();
+  });
+});
+
+describe("localTemplateSource", () => {
+  const templatesRoot = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../../../../templates"
+  );
+
+  it("reads the base and the template from --local-template", async () => {
+    expect(await localTemplateSource("blank", templatesRoot)).toEqual({
+      basePath: path.join(templatesRoot, "base"),
+      templatePath: path.join(templatesRoot, "blank"),
+    });
+  });
+
+  // Checked before the scaffold empties or writes anything.
+  it("refuses a path that holds no templates, naming it", async () => {
+    const nowhere = path.join(templatesRoot, "no-templates-here");
+    await expect(localTemplateSource("blank", nowhere)).rejects.toThrow(
+      `Base template not found at ${path.join(nowhere, "base")}`
+    );
+  });
+
+  // Without the flag, the copy reads the bundled templates.
+  it("is undefined without --local-template", async () => {
+    expect(await localTemplateSource("plugin", undefined)).toBeUndefined();
   });
 });
 

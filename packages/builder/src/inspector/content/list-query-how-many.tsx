@@ -8,10 +8,11 @@
  * @module list-query-how-many
  */
 import { listPageCount, NAMED_QUERY_TEXT } from "@nextlyhq/blocks-engine";
-import { Input, Label, Switch } from "@nextlyhq/ui";
+import { Input, Switch } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { useStoredDraft } from "../../stored-draft";
+import { useStoredDraft } from "../../store/stored-draft";
+import { FieldRow } from "../field-row";
 
 import type { ContentServices, ListEntriesCount } from "./content-controls";
 import { readBound } from "./list-query-model";
@@ -129,8 +130,7 @@ function BoundField({
   const shown = problem ?? storedProblem;
   const errorId = `${id}-error`;
   return (
-    <div className="nx-inspector__field" data-content-control="number">
-      <Label htmlFor={id}>{words.label}</Label>
+    <FieldRow label={words.label} htmlFor={id} data-content-control="number">
       <div
         className="nx-list-query__bound"
         data-suffixed={words.suffix === undefined ? undefined : ""}
@@ -164,7 +164,7 @@ function BoundField({
         )}
       </div>
       <BoundFoot errorId={errorId} problem={shown} hint={hint} />
-    </div>
+    </FieldRow>
   );
 }
 
@@ -350,8 +350,11 @@ function PagesField({
 }): React.JSX.Element {
   const errorId = `${id}-error`;
   return (
-    <div className="nx-inspector__field" data-content-control="paginate">
-      <Label htmlFor={id}>Split into pages</Label>
+    <FieldRow
+      label="Split into pages"
+      htmlFor={id}
+      data-content-control="paginate"
+    >
       <Switch
         id={id}
         checked={on}
@@ -361,7 +364,7 @@ function PagesField({
         onCheckedChange={onChange}
       />
       <BoundFoot errorId={errorId} problem={problem} hint={hint} />
-    </div>
+    </FieldRow>
   );
 }
 
@@ -382,14 +385,17 @@ export function CanvasShowsGroup({
   return (
     <section className="nx-list-query__group" aria-labelledby={`${id}-title`}>
       <GroupTitle id={`${id}-title`}>When nothing matches</GroupTitle>
-      <div className="nx-inspector__field" data-content-control="canvasShows">
-        <Label htmlFor={previewId}>Preview the empty message</Label>
+      <FieldRow
+        label="Preview the empty message"
+        htmlFor={previewId}
+        data-content-control="canvasShows"
+      >
         <Switch
           id={previewId}
           checked={showsEmpty}
           onCheckedChange={onShowEmpty}
         />
-      </div>
+      </FieldRow>
       <p className="nx-inspector__note nx-list-query__hint nx-list-query__indented">
         {showsEmpty
           ? "Visitors see these blocks when no entry matches. Left empty, the list shows nothing."

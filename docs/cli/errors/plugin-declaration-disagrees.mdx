@@ -1,0 +1,24 @@
+---
+title: PLUGIN_DECLARATION_DISAGREES
+description: "Once installed, a plugin's own definition says something its declaration in package.json does not, so `nextly plugins add` put every project file back and refused it."
+---
+
+## Cause
+
+Once installed, a plugin's own definition says something its declaration in package.json does not, so `nextly plugins add` put every project file back and refused it.
+
+The plan is made from the plugin's declaration, read from the registry before anything is installed. Once the package is installed, `nextly plugins add` makes the plugin from its entry and compares the two: the Nextly versions, the plugins it requires or works with, what it may access, its tables, collections and Singles, the content types it extends, its install and uninstall steps, its commands and agent tools, and where it shows in the admin. They disagree, so the plan you approved does not describe the plugin, and it was refused. Every project file the run had changed was put back, and `node_modules` was installed again from the restored lockfile.
+
+## Fix
+
+- Tell the plugin's author: a plugin's own test suite can run `checkPluginPackageDeclaration` from `@nextlyhq/plugin-sdk` to find the same differences before it is published.
+- If it is your own plugin, change its declaration or its definition so the two agree, then run the command again.
+
+## Example
+
+```text
+✗ The declaration of @acme/seo does not match the plugin's own definition.
+  Why:  The declaration says the plugin works with Nextly ">=0.0.2", and its definition says ">=0.1.0". The plan was made from the declaration, so the plugin was not added. Every project file was put back.
+  Next: Tell the plugin's author: its own test suite can run `checkPluginPackageDeclaration` from `@nextlyhq/plugin-sdk` to find the same differences. If it is your own plugin, make the two agree, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-declaration-disagrees  (PLUGIN_DECLARATION_DISAGREES)
+```

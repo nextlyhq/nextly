@@ -209,9 +209,14 @@ describe("the page outline's anchors, as the page draws them", () => {
     expect(headingIds(html)).toEqual(["faq-2"]);
   });
 
-  it("gives a heading with no words no id", async () => {
-    const html = await drawn(page(heading("   "), heading("Kept")));
-    expect(headingIds(html)).toEqual([null, "kept"]);
+  it("gives a heading with no words no id, where an author sees it", async () => {
+    // Only the canvas draws it: a published page draws no empty heading.
+    const document = page(heading("   "), heading("Kept"));
+    const canvas = await drawn(document, {
+      context: createStandaloneContext({ diagnostics: true }),
+    });
+    expect(headingIds(canvas)).toEqual([null, "kept"]);
+    expect(headingIds(await drawn(document))).toEqual(["kept"]);
   });
 
   it("lists a bound heading by its entry's words", async () => {

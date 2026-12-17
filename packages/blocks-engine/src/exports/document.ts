@@ -11,11 +11,30 @@ export { resolveDocumentSeo } from "../document-seo";
 export type { ResolvedDocumentSeo } from "../document-seo";
 // Which Layout a page is drawn inside: the one rule the render, the editor
 // and the tests share.
-export { resolvePageLayout } from "../resolve-layout";
+// Which header and which footer a page is drawn with: the same rule, per
+// part, and the readings of what a page and the site store for each part.
+export {
+  PAGE_PARTS,
+  pagePartChoices,
+  partComponentIds,
+  resolvePageLayout,
+  resolvePagePart,
+  resolvePageParts,
+  sitePartDefaults,
+} from "../resolve-layout";
 export type {
   LayoutResolution,
   LayoutSite,
   PageLayoutChoice,
+  PagePart,
+  PartChoice,
+  PartDefault,
+  PartResolution,
+  PartsSite,
+  PublishedSet,
+  SetParts,
+  StoredPageParts,
+  StoredSiteParts,
 } from "../resolve-layout";
 // The regions a Layout fills around a page, and the document each is drawn
 // from: one reading of a stored Layout, shared by the route, the editor and
@@ -166,3 +185,17 @@ export type {
   CssClassNameProblem,
   RefusedCssClassName,
 } from "../css-class-names";
+// A component's block style property: the one rule a page's composition, a
+// save's check and the editor's style tiles read a stored style value by.
+export {
+  blockStyleIndex,
+  blockStyleSwap,
+  OWN_BLOCK_STYLE,
+  STYLE_PROP_PATH,
+  styleValueRefusal,
+} from "../style/component-style";
+export type {
+  BlockStyleIndex,
+  BlockStyleSwap,
+  StyleValueState,
+} from "../style/component-style";

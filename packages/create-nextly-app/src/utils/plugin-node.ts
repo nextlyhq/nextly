@@ -6,13 +6,15 @@ import { satisfiesRange } from "./version-range";
  * The Node versions a scaffolded plugin supports, and the check that refuses
  * to scaffold one on a Node it cannot build on.
  *
- * A plugin builds with tsdown and tests with Vitest, and each declares the
- * Node it runs on; the plugin's floor is where both agree. The repository's
- * packages have a lower floor, because only a plugin author runs these tools.
- * `scaffold-plugin.test.ts` derives this range from the installed tools' own
- * `engines`, so a version bump that moves either one fails there.
+ * A plugin builds with tsdown, tests with Vitest and installs the Nextly
+ * packages, and each declares the Node it runs on; the plugin's floor is where
+ * all three agree. The packages' floor is the highest of them, so it decides
+ * the range, and a plugin never promises a Node its own `nextly` install warns
+ * about. `scaffold-plugin.test.ts` derives this range from the installed
+ * tools' `engines` and the packages' own, so a bump that moves any of them
+ * fails there.
  */
-export const PLUGIN_NODE_ENGINES = "^22.18.0 || ^24.11.0 || >=26.0.0";
+export const PLUGIN_NODE_ENGINES = "^22.22.2 || ^24.15.0 || >=26.0.0";
 
 /**
  * Why the plugin template cannot be scaffolded on `nodeVersion`, or
@@ -22,7 +24,7 @@ export const PLUGIN_NODE_ENGINES = "^22.18.0 || ^24.11.0 || >=26.0.0";
 export function pluginNodeRefusal(nodeVersion: string): string | undefined {
   if (satisfiesRange(nodeVersion, PLUGIN_NODE_ENGINES)) return undefined;
   return (
-    `The plugin template builds with tools that need Node ${PLUGIN_NODE_ENGINES}, ` +
+    `The plugin template builds with tools and installs Nextly packages that need Node ${PLUGIN_NODE_ENGINES}, ` +
     `and this is Node ${nodeVersion}. Install a supported Node (for example ` +
     "`nvm install 24`) and run create-nextly-app again."
   );

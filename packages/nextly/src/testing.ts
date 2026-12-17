@@ -75,6 +75,41 @@ export {
 } from "./plugins/aborted-transaction-sightings";
 
 /**
+ * A plugin's archive hook run through the calls core makes (`@experimental`):
+ * `archiveTestKit(t)` over a site booted with the plugin collects the
+ * declarations, writes what an export or a backup would hold of the plugins'
+ * data through the outgoing filter, imports table parts back with an ID map,
+ * rewrites an entry's references, and asks for the rebuild.
+ * `findSeededSecrets` scans what it wrote for secrets a test seeded.
+ *
+ * ```ts
+ * import { archiveTestKit, createTestNextly, findSeededSecrets } from "nextly/testing";
+ *
+ * const t = await createTestNextly({ plugins: [myPlugin] });
+ * const kit = archiveTestKit(t);
+ * const { parts } = await kit.export({ kind: "export", includePersonal: false });
+ * const found = findSeededSecrets(
+ *   parts.map(part => ({ where: part.where, content: JSON.stringify(part.rows) })),
+ *   [{ label: "api key", value: seededKey }]
+ * );
+ * ```
+ */
+export {
+  archiveTestKit,
+  type ArchivePart,
+  type ArchiveTestExport,
+  type ArchiveTestImport,
+  type ArchiveTestKit,
+} from "./plugins/archive/test-kit";
+export {
+  findSeededSecrets,
+  type OutputPart,
+  type SeededSecret,
+  type SecretSighting,
+} from "./domains/data/secrets/scan";
+export type { OutgoingProfile } from "./domains/data/secrets/labels";
+
+/**
  * The limit store contract, as cases a store can be run through (`@experimental`).
  *
  * An app supplying its own store through `rateLimit.store` runs these against it, one test per

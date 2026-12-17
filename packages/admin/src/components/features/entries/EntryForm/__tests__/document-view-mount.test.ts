@@ -13,7 +13,7 @@ import {
   registerDocumentViews,
 } from "@admin/lib/plugins/document-view-registry";
 
-import { documentViewMount } from "../document-view-mount";
+import { documentViewMount, withoutViewField } from "../document-view-mount";
 
 beforeEach(() => {
   registerDocumentViews([
@@ -44,5 +44,29 @@ describe("documentViewMount", () => {
     expect(`${window.location.pathname}${window.location.search}`).toBe(
       "/admin/collections/pages/1?locale=de"
     );
+  });
+});
+
+describe("the fields a view's copy of the form body draws", () => {
+  const fields = [
+    { name: "title", type: "text" },
+    { name: "layout", type: "blocks" },
+    { type: "row", fields: [] },
+  ];
+
+  it("leaves out the view's own field, by its top-level name", () => {
+    expect(withoutViewField(fields, "layout")).toEqual([
+      { name: "title", type: "text" },
+      { type: "row", fields: [] },
+    ]);
+  });
+
+  it("keeps every field where the view's field is not a top-level one", () => {
+    expect(withoutViewField(fields, undefined)).toEqual(fields);
+  });
+
+  it("leaves out the view's field from a past version's fields too, and has none where none is shown", () => {
+    expect(withoutViewField(fields, "layout")).toHaveLength(2);
+    expect(withoutViewField(null, "layout")).toBeNull();
   });
 });

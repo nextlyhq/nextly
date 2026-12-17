@@ -22,7 +22,6 @@ import {
   useState,
 } from "react";
 import { useForm, type UseFormReturn } from "react-hook-form";
-import { z } from "zod";
 
 import { copiedValuesFor } from "@admin/components/features/entries/copied-values";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
@@ -41,7 +40,10 @@ import {
 } from "@admin/hooks/useDocumentAutosave";
 import { collectionSingularLabel } from "@admin/lib/collection-label";
 import { versionOf } from "@admin/lib/document-version";
-import { generateClientSchema } from "@admin/lib/field-validation";
+import {
+  generateClientSchema,
+  permissiveDocumentSchema,
+} from "@admin/lib/field-validation";
 import { getDefaultValues } from "@admin/lib/form/default-values";
 import {
   holdsPlaceholders,
@@ -51,6 +53,7 @@ import { readsHeldDraft } from "@admin/lib/held-draft";
 import type { Entry, EntryValue } from "@admin/types/collection";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
 
+import { recordPublishRules } from "./publish-holds";
 import { submitDocument } from "./submit-document";
 import {
   deleteFailed,
@@ -107,6 +110,12 @@ export interface EntryFormCollection extends RemovedFromCodeMark {
     singular?: string;
     plural?: string;
   };
+  /**
+   * Which letters the collection's new addresses keep (`db.slugLetters`):
+   * every script's, or `a` to `z` for a collection set to Latin-only
+   * addresses. Absent reads as every script's.
+   */
+  slugLetters?: "any" | "latin";
   /**
    * Schema definition containing field configurations (legacy format).
    * New API returns fields directly at root level.
@@ -954,15 +963,33 @@ export function useEntryForm({
   // Generate Zod schema from collection fields. Mode matters: password
   // fields are write-only server-side, so edit forms treat blank as "keep
   // the current password" instead of a required-field failure.
-  const schema = useMemo(() => {
+  // The same rules for a draft's save, which leaves `required` to publishing
+  // as the server does: Save Draft keeps an entry a draft, so its required
+  // fields may still be empty.
+  const [schema, draftSchema] = useMemo(() => {
     try {
-      return generateClientSchema(fields, { mode });
+      return [
+        generateClientSchema(fields, { mode }),
+        generateClientSchema(fields, { mode, draft: true }),
+      ];
     } catch (error) {
       console.error("Failed to generate schema:", error);
       // Fallback to permissive schema
-      return z.record(z.string(), z.unknown());
+      const permissive = permissiveDocumentSchema();
+      return [permissive, permissive];
     }
   }, [fields, mode]);
+  // Which of the two the form judges by: the latest submission's. Read by the
+  // resolver at each validation, so a re-validation after a refused save
+  // judges as that save did.
+  const savesDraft = useRef(false);
+  const resolver = useMemo(() => {
+    const full = zodResolver(schema);
+    const draft = zodResolver(draftSchema);
+    const judge: typeof full = (values, context, options) =>
+      (savesDraft.current ? draft : full)(values, context, options);
+    return judge;
+  }, [schema, draftSchema]);
 
   // Generate default values
   const defaultValues = useMemo(() => {
@@ -982,10 +1009,14 @@ export function useEntryForm({
   // `reValidateMode: "onChange"` keeps the errors in sync as the user
   // fixes them.
   const form = useForm<Record<string, unknown>>({
-    resolver: zodResolver(schema),
+    resolver,
     defaultValues,
     mode: "onSubmit",
   });
+  // The rules Publish judges the form by, for a view that lists what would
+  // hold publishing before it is pressed (`useDocumentPublishHolds`): only
+  // where the collection publishes, since elsewhere they hold Save.
+  recordPublishRules(form.control, schema, collection);
   const formRestore = useFormRestore(form);
 
   // Reset the form to the entry when the entry changes. defaultValues is
@@ -1016,6 +1047,18 @@ export function useEntryForm({
   const ownSave = useRef<OwnWrites>({
     inFlight: false,
   });
+  // A submission runs from validation through its write, and a copy of the
+  // same entry and language arriving meanwhile is not read until it settles:
+  // React Hook Form abandons a submit whose form is reset while it validates,
+  // and leaves it unsubmitted when reset during its callback. Read whole once
+  // the submission settles, as if it arrived then, the copy neither resets the
+  // values being written nor moves the version they are written over, so a
+  // newer version from elsewhere still meets the write's conflict check. The
+  // write's own optimistic copy, a failed one's rollback and its stored echo
+  // are read that way too.
+  const submitting = useRef(false);
+  const arrivedWhileSubmitting = useRef(false);
+  const [settledSubmissions, setSettledSubmissions] = useState(0);
   // The submit guard's synchronous half, the form as a refused publish's way
   // out reaches it, which takes the same latch, and the version every write
   // carries.
@@ -1038,6 +1081,12 @@ export function useEntryForm({
   useEffect(() => {
     if (!entry || mode !== "edit") return;
     const next = entryIdentity(entry, locale, readDraft);
+    // Another entry or language is shown at once, abandoning a submission
+    // for the one left.
+    if (submitting.current && resetKey.current?.scope === next.scope) {
+      arrivedWhileSubmitting.current = true;
+      return;
+    }
     if (holdsRead(entry, next)) return;
     const decision = resetDecision(resetKey.current, next, ownSave.current);
     // Taken in once: a later newer version is someone else's again.
@@ -1056,7 +1105,18 @@ export function useEntryForm({
     // nothing a copy put into it; one keeping unsaved work keeps its copies with it.
     if (decision === "full") copiedValuesFor(form.control).clear();
     setAwaitingEntry(false);
-  }, [entry, mode, defaultValues, form, locale, readDraft, holdsRead, resetBy]);
+    // `settledSubmissions` reads a copy that arrived while a submission ran.
+  }, [
+    entry,
+    mode,
+    defaultValues,
+    form,
+    locale,
+    readDraft,
+    holdsRead,
+    resetBy,
+    settledSubmissions,
+  ]);
 
   // Mutations - pass setError to enable server error mapping to form fields
   const createMutation = useCreateEntry({
@@ -1164,11 +1224,14 @@ export function useEntryForm({
       e?.preventDefault();
       if (isSubmitting || submissionLatch.current) return submitBusy;
       submissionLatch.current = true;
+      // Save Draft judges by the draft's rules (`savesDraft`).
+      savesDraft.current = intent === "save-draft";
       // The saved row, for `onSuccess` once the form has taken it in.
       let savedRow: EntryData | undefined;
       // The entry and language this submission is for.
       const startedIn = scopeNow.current;
       try {
+        submitting.current = true;
         const outcome = await submitDocument({
           form,
           event: e,
@@ -1242,7 +1305,14 @@ export function useEntryForm({
         if (outcome.ok && savedRow !== undefined) onSuccess?.(savedRow);
         return outcome;
       } finally {
+        submitting.current = false;
         submissionLatch.current = false;
+        // A copy of this entry that arrived while the submission ran is read
+        // now, the latest one the page holds.
+        if (arrivedWhileSubmitting.current) {
+          arrivedWhileSubmitting.current = false;
+          setSettledSubmissions(count => count + 1);
+        }
       }
     },
     [

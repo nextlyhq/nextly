@@ -1,0 +1,90 @@
+/**
+ * The kinds of credential the command door takes, and the door's rules that
+ * the approval policy does not hold.
+ *
+ * Which runs the site's AI access level lets through, and which wait for the
+ * approval page, are the one approval policy's to answer
+ * (`domains/agent-access/policy`): the door asks it with the credential's
+ * kind as the caller.
+ *
+ * Some acts are kept for a person ({@link personOnlyRefusal}): an operation
+ * marked `personOnly` runs only for a person's own sign-in, and is refused to
+ * an agent pass and an API key at every level.
+ *
+ * No agent pass is issued while the level in force is Off, set so or held
+ * there by the AI lock ({@link agentPassIssuanceRefusal}).
+ *
+ * A run's permission is never asked here: the run path's one access check
+ * does that.
+ *
+ * Pure: nothing here reads the database, the request or the environment, so
+ * any door, route or gate can ask it with the values it holds.
+ *
+ * @module domains/command-door/door-level
+ * @experimental
+ */
+
+import { operationKeptForPerson } from "../../cli/errors/areas/operations";
+import type { CliError } from "../../cli/errors/cli-error";
+import { NextlyError } from "../../errors/nextly-error";
+import type { AIAccessLevel } from "../ai/ai-contract";
+
+/**
+ * The credentials the command door takes: a person's CLI sign-in, an agent
+ * pass made from one, and an API key.
+ *
+ * @experimental
+ */
+export const COMMAND_DOOR_CREDENTIALS = [
+  "cli-sign-in",
+  "agent-pass",
+  "api-key",
+] as const;
+
+/** @experimental One of {@link COMMAND_DOOR_CREDENTIALS}. */
+export type CommandDoorCredentialKind =
+  (typeof COMMAND_DOOR_CREDENTIALS)[number];
+
+/**
+ * Why a run of `run`, an act kept for a person, is refused to a call with a
+ * `credential` of this kind, or null when it is not one or the call is a
+ * person's own sign-in. The acts kept for a person (approving or requesting
+ * changes in a workflow, publishing without review, making preview links,
+ * accepting a translation suggestion, marks in a document's history) are
+ * refused to every agent, whatever its person may do and at every AI access
+ * level, and to an API key, as the REST API refuses a key each of them.
+ *
+ * Asked by the command door's approval rules before the approval policy,
+ * before anything is changed.
+ *
+ * @experimental
+ */
+export function personOnlyRefusal(
+  credential: CommandDoorCredentialKind,
+  run: { readonly command: readonly string[]; readonly personOnly: boolean }
+): CliError | null {
+  if (!run.personOnly || credential === "cli-sign-in") return null;
+  return operationKeptForPerson(run.command);
+}
+
+/**
+ * Why no agent pass may be issued at the AI access level in force, or null
+ * when one may: while the level is Off, whether the setting says so or the
+ * AI lock (`NEXTLY_AI=off`, or the config's `ai: "off"`) holds it there, the
+ * refusal naming that switch. Above Off a pass is issued, and the level caps
+ * what it may run on each call.
+ *
+ * @experimental
+ */
+export function agentPassIssuanceRefusal(state: {
+  readonly level: AIAccessLevel;
+  readonly lockedBy: string | null;
+}): NextlyError | null {
+  // A lock always means Off; refused on either, so a state read wrongly
+  // never issues a pass under the lock.
+  if (state.level !== "off" && state.lockedBy === null) return null;
+  return NextlyError.agentPassAIAccessOff({
+    lockedBy: state.lockedBy,
+    logContext: { reason: "agent-pass-ai-access-off" },
+  });
+}

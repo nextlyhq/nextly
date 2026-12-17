@@ -31,6 +31,9 @@ import { ServiceContainer } from "../../../services/index";
 import type { UserService } from "../../../services/users/user-service";
 import type { AuthService } from "../../auth/services/auth-service";
 
+/** An origin to read a path-only invite link against: the site has no address set. */
+const SITE = "http://site.invalid";
+
 let current: TestNextly | undefined;
 afterEach(async () => {
   await current?.destroy();
@@ -224,9 +227,11 @@ describe.each(getConfiguredTestDialects())(
         verified: false,
         via: null,
       });
-      const token = new URL(created.invite?.link as string).searchParams.get(
-        "token"
-      );
+      // With no site address the link is a path alone, read against a placeholder origin.
+      const token = new URL(
+        created.invite?.link as string,
+        SITE
+      ).searchParams.get("token");
 
       const auth = t.getService("authService") as unknown as AuthService;
       await auth.acceptInvite(token as string, PASSWORD);

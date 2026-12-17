@@ -513,6 +513,17 @@ function probePlugin() {
               })
             ),
         },
+        {
+          method: "GET" as const,
+          // The call a plugin makes when it names no caller and asks for no
+          // trust: no options at all.
+          path: "/default-service/:slug/:action",
+          public: true,
+          handler: (req: Request, ctx: PluginRouteContext) =>
+            outcome(() =>
+              serviceCall(ctx, ctx.params, new URL(req.url).searchParams, {})
+            ),
+        },
       ],
     },
   });

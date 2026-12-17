@@ -134,6 +134,7 @@ describe("renderPluginInfo (D48)", () => {
       info({
         manifest: {
           outbound: ["api.stripe.com"],
+          timeoutSeconds: 120,
           rawSql: true,
           completesLogins: true,
           secrets: ["apiKey"],
@@ -147,6 +148,8 @@ describe("renderPluginInfo (D48)", () => {
 
     const kv = Object.fromEntries(logger.keyValue.mock.calls);
     expect(kv["raw SQL"]).toBe("declared");
+    // Beside the hosts it applies to, since a raised limit is reach too.
+    expect(kv["outbound time limit"]).toBe("120 seconds");
     expect(kv.schemaVersion).toBe("3");
     expect(kv["finishes logins"]).toBe("declared");
     const items = logger.item.mock.calls.map(call => call[0]);
@@ -158,6 +161,20 @@ describe("renderPluginInfo (D48)", () => {
         "acme/webhooks >=2.0.0",
       ])
     );
+  });
+});
+
+describe("renderPluginInfo's outbound time limit", () => {
+  it("prints no limit for a plugin the summary gives none", () => {
+    const logger = {
+      header: vi.fn(),
+      keyValue: vi.fn(),
+      item: vi.fn(),
+      info: vi.fn(),
+    };
+    renderPluginInfo(info(), logger);
+    const kv = Object.fromEntries(logger.keyValue.mock.calls);
+    expect(kv).not.toHaveProperty("outbound time limit");
   });
 });
 

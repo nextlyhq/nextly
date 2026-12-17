@@ -18,7 +18,8 @@ import {
 } from "./editor-rail";
 import { HelpDialog, type PanelKeysSetting } from "./help-dialog";
 import { useLatestCallback } from "./latest-callback";
-import type { BuilderShellProps } from "./shell-props";
+import { PanelKeysSwitch } from "./panel-keys-switch";
+import type { BuilderShellProps, SettingsDialogState } from "./shell-props";
 
 /**
  * The panel set about to be rendered, named the same way a persisted layout
@@ -47,9 +48,12 @@ export function panelTopology(
  * with.
  */
 export function panelAvailability(
-  availablePanels: readonly LeftPanel[] | undefined
+  availablePanels: readonly LeftPanel[] | undefined,
+  /** A document the person may only read, whose shell offers no panel. */
+  readOnly = false
 ): (panel: LeftPanel) => boolean {
   return panel =>
+    !readOnly &&
     isLeftPanel(panel) &&
     (availablePanels === undefined || availablePanels.includes(panel));
 }
@@ -76,6 +80,8 @@ type RailAndDialogsProps = Pick<
   EditorRailProps,
   "openPanel" | "isAvailable" | "onSelect" | "railRef"
 > & {
+  /** Draws nothing: a read-only document's shell has no left bar. */
+  hidden?: boolean;
   active: boolean;
   renderSettings: BuilderShellProps["renderSettings"];
   /** Whether a panel key pressed now is this rail's to answer. */
@@ -98,11 +104,14 @@ type RailAndDialogsProps = Pick<
  * shows the selected block. `isAvailable` is read while drawing, so the shell
  * keeps it as one function for as long as the host's panels are the same.
  */
-export function RailAndDialogs(props: RailAndDialogsProps): React.JSX.Element {
+export function RailAndDialogs(
+  props: RailAndDialogsProps
+): React.JSX.Element | null {
   const railRef = useLatestCallback(props.railRef);
   const onSelect = useLatestCallback(props.onSelect);
   const claimsKeys = useLatestCallback(props.claimsKeys);
   const onKeysChange = useLatestCallback(props.panelKeys.onChange);
+  if (props.hidden === true) return null;
   return (
     <KeptRailAndDialogs
       active={props.active}
@@ -130,7 +139,9 @@ const KeptEditorRail = React.memo(EditorRail);
 
 /**
  * The rail and its dialogs, memoised, so they draw again only for a prop that
- * changed: a panel opened, the panel keys turned off, a new Settings.
+ * changed: a panel opened, the panel keys turned off, a new Settings. The
+ * panel keys' switch is handed to Settings, among the editor's preferences;
+ * Help lists the keys while they are on.
  */
 const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
   active,
@@ -147,13 +158,44 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
   const keysLayer = `${PANEL_KEYS_LAYER} ${React.useId()}`;
   const help = useRailDialog(active);
   const settings = useRailDialog(active);
-  useSettingsRequest(
-    React.useContext(SettingsRequestContext),
-    settings.setOpen,
-    active
+  const { setOpen: setSettingsOpen } = settings;
+  // The rail's element, where Settings' own button is found for a dialog a
+  // request opened.
+  const railElement = React.useRef<HTMLElement | null>(null);
+  const { railRef: toRail } = rail;
+  const railRef = React.useCallback(
+    (element: HTMLElement | null) => {
+      railElement.current = element;
+      toRail(element);
+    },
+    [toRail]
   );
   const openHelp = useOpening(help);
-  const openSettings = useOpening(settings);
+  // What opened Settings last, which the host draws it for: the rail's item,
+  // or the host's own request.
+  const [settingsOpenedBy, setSettingsOpenedBy] = React.useState<
+    "rail" | "request"
+  >("rail");
+  const openSettingsFromRail = useOpening(settings);
+  const openSettings = React.useCallback(
+    (button: HTMLElement) => {
+      setSettingsOpenedBy("rail");
+      openSettingsFromRail(button);
+    },
+    [openSettingsFromRail]
+  );
+  const openSettingsOnRequest = React.useCallback(
+    (open: boolean) => {
+      if (open) setSettingsOpenedBy("request");
+      setSettingsOpen(open);
+    },
+    [setSettingsOpen]
+  );
+  useSettingsRequest(
+    React.useContext(SettingsRequestContext),
+    openSettingsOnRequest,
+    active
+  );
   const { opener: helpOpener } = help;
   const returnHelpFocus = React.useCallback(
     () => helpOpener.current,
@@ -172,29 +214,48 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
     }),
     [keysOn, onKeysChange, isAvailable, keysLayer]
   );
+  // A new switch only when the keys it shows change, so Settings is not
+  // drawn again for the rail alone.
+  const preferences = React.useMemo(
+    () => <PanelKeysSwitch setting={panelKeys} />,
+    [panelKeys]
+  );
   return (
     <>
       <KeptEditorRail
         {...rail}
+        railRef={railRef}
         keysOn={keysOn}
         keysLayer={keysLayer}
         // Help always, and Settings where the host draws a Settings dialog.
         onHelp={openHelp}
         {...(renderSettings === undefined
           ? {}
-          : { settingsOpen: settings.open, onSettings: openSettings })}
+          : {
+              // Pressed only for what the item itself opened: a request may
+              // open another part of the host's settings.
+              settingsOpen: settings.open && settingsOpenedBy === "rail",
+              onSettings: openSettings,
+            })}
       />
       <KeptHelpDialog
         open={help.open}
         onOpenChange={help.setOpen}
         returnFocus={returnHelpFocus}
         panelKeys={panelKeys}
+        // Help holds the switch only where there is no Settings to hold it.
+        {...(renderSettings === undefined
+          ? { panelKeysSwitch: preferences }
+          : {})}
       />
       <HostSettings
         render={renderSettings}
         open={settings.open}
+        openedBy={settingsOpenedBy}
         onOpenChange={settings.setOpen}
         opener={settings.opener}
+        rail={railElement}
+        preferences={preferences}
       />
     </>
   );
@@ -203,25 +264,46 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
 /**
  * The host's Settings dialog, handed whether it is open, when it draws one.
  * Memoised, so the host's `renderSettings` is called again only when it is a
- * new function or the dialog opens or closes: a host that keeps it as one
- * function while what Settings shows is unchanged has none of it drawn again.
+ * new function, the dialog opens or closes, or the editor's preferences it
+ * is handed change (the panel keys turned on or off): a host that keeps it as
+ * one function while what Settings shows is unchanged has none of it drawn
+ * again.
+ *
+ * Focus goes back to the button that opened it; or, where a request opened
+ * it (the command search, a page's row, a page check's fix) and no button
+ * did, or that button is gone, to the rail's Settings button, where Settings
+ * lives, never to the page's body.
  */
 const HostSettings = React.memo(function HostSettings({
   render,
   open,
+  openedBy,
   onOpenChange,
   opener,
+  rail,
+  preferences,
 }: {
   render: BuilderShellProps["renderSettings"];
   open: boolean;
+  openedBy: SettingsDialogState["openedBy"];
   onOpenChange: (open: boolean) => void;
   opener: React.RefObject<HTMLElement | null>;
+  rail: React.RefObject<HTMLElement | null>;
+  /** The editor's own preferences, which the host draws in its Settings. */
+  preferences: React.ReactNode;
 }): React.ReactNode {
   if (render === undefined) return null;
   return render({
     open,
+    openedBy,
     onOpenChange,
-    returnFocus: () => opener.current,
+    editorPreferences: preferences,
+    returnFocus: () =>
+      opener.current?.isConnected === true
+        ? opener.current
+        : (rail.current?.querySelector<HTMLElement>(
+            '[data-rail-action="settings"]'
+          ) ?? null),
   });
 });
 

@@ -9,5 +9,7 @@
     "outDir": "dist"
   },
   "include": ["src/**/*"],
-  "exclude": ["dist", "node_modules", "**/*.test.ts"]
+  // The engine's test fixtures stay out of the build program, as its tests do;
+  // `tsconfig.tests.json` type-checks them.
+  "exclude": ["dist", "node_modules", "**/*.test.ts", "src/engine/__tests__/**"]
 }

@@ -115,3 +115,23 @@ export function effectiveFieldGate(
     disabled: inherited.disabled || own.disabled,
   };
 }
+
+/**
+ * The same gate as `effectiveFieldGate`, without its condition's answer: how
+ * the field holds whatever the values are. A judge that would read another
+ * document's values than this one's has no conditions to answer here — the
+ * hand-off that owns those values re-checks with `effectiveFieldGate` there.
+ * Folding this over a chain cannot disagree with the form about a field's
+ * hidden, read-only or disabled, because it is this one implementation.
+ */
+export function unconditionalFieldGate(
+  field: object,
+  inherited: FieldGate
+): FieldGate {
+  const own = fieldAdminGates(field);
+  return {
+    shown: inherited.shown && !own.hidden,
+    readOnly: inherited.readOnly || own.readOnly,
+    disabled: inherited.disabled || own.disabled,
+  };
+}

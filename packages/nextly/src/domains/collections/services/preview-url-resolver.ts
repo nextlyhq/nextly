@@ -31,6 +31,11 @@
  * stored). Both are optional here because this type is the union the resolver
  * sees, not either authoring surface.
  */
+import {
+  addressSegment,
+  addressSegments,
+} from "../../public-addresses/address-spelling";
+
 import type { PreviewViewportsDeclaration } from "./preview-viewports";
 
 export interface PreviewDeclaration {
@@ -216,10 +221,32 @@ function interpolate(
     if (text === null) return null;
     result = result.replace(
       placeholder,
-      pathFields.has(field) ? encodedPath(text) : encodeURIComponent(text)
+      substitutedValue(text, field, inPath(result, placeholder), pathFields)
     );
   }
   return result;
+}
+
+/** Whether `placeholder` sits in `template`'s path, before any query or fragment. */
+function inPath(template: string, placeholder: string): boolean {
+  const query = template.search(/[?#]/);
+  return query === -1 || template.indexOf(placeholder) < query;
+}
+
+/**
+ * A value as it goes into a URL: in the path, an address segment by the one
+ * serialiser (or each segment of a path field's value); in a query or
+ * fragment, encoded as it is, its bytes kept, since it is data such as an
+ * id rather than an address.
+ */
+function substitutedValue(
+  text: string,
+  field: string,
+  path: boolean,
+  pathFields: ReadonlySet<string>
+): string {
+  if (!path) return encodeURIComponent(text);
+  return pathFields.has(field) ? encodedPath(text) : addressSegment(text);
 }
 
 /** No field's value is a path unless a caller names it one. */
@@ -239,9 +266,7 @@ function encodedPath(text: string): string {
     segments.every(
       segment => segment !== "" && segment !== "." && segment !== ".."
     );
-  return isPath
-    ? segments.map(encodeURIComponent).join("/")
-    : encodeURIComponent(text);
+  return isPath ? addressSegments(segments) : addressSegment(text);
 }
 
 /**

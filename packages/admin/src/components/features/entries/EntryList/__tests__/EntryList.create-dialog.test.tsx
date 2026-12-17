@@ -30,7 +30,7 @@ const OPENS_IN_BUILDER = {
   fields: [title, excerpt, sections],
   admin: { useAsTitle: "title", opensIn: "builder" },
 };
-/** Notes whose entries open as a form: the excerpt is the main field. */
+/** Notes whose entries open as a form: no view here asks to open first. */
 const OPENS_AS_FORM = {
   ...OPENS_IN_BUILDER,
   admin: { useAsTitle: "title" },
@@ -83,6 +83,9 @@ vi.mock("@admin/hooks/queries", () => ({
   useBulkUpdateEntries: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("@admin/hooks/queries/useCollections", () => ({
+  // The sidebar's collections read, which the list's trail follows.
+  useCollections: () => ({ data: undefined }),
+  NAV_COLLECTIONS_PARAMS: {},
   useEveryNavCollection: () => ({ data: undefined }),
   useCollection: () => ({ data: collection, isLoading: false }),
 }));

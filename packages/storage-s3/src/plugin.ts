@@ -82,7 +82,7 @@ import type { S3StorageConfig } from "./types";
  *
  * - AWS S3 (standard)
  * - Cloudflare R2 (S3-compatible)
- * - MinIO (S3-compatible, self-hosted)
+ * - Self-hosted S3-compatible servers
  * - DigitalOcean Spaces (S3-compatible)
  * - Any other S3-compatible service
  *
@@ -115,6 +115,11 @@ export function s3Storage(config: S3StorageConfig): StoragePlugin {
     type: "s3",
     collections: config.collections,
     adapter,
+    // Passed through as given: core routes unlisted private collections here
+    // only when the site asked for it.
+    ...(config.defaultForPrivateFiles === true
+      ? { defaultForPrivateFiles: true }
+      : {}),
 
     /**
      * Generate a pre-signed URL for client-side uploads.

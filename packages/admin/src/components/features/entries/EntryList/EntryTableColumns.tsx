@@ -22,13 +22,13 @@ import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter"
 import { fieldLabel } from "@admin/lib/field-label";
 import type { WorkflowStepKind } from "@admin/types/workflows";
 
-import { entryTitleField } from "../entry-title";
+import { entryTitleField, UNTITLED } from "../entry-title";
 import {
   isFieldTranslated,
   type LocaleTranslationMeta,
 } from "../translation-meta";
 
-import { EntryTableCell } from "./EntryTableCell";
+import { DateTimeText, EntryTableCell } from "./EntryTableCell";
 import { LanguageChips } from "./LanguageChips";
 import { ReviewCell, rowReviewParts } from "./ReviewCell";
 import type { TitleLanguage } from "./TitleLanguageSelect";
@@ -320,8 +320,9 @@ export function getDefaultVisibleColumns(
     orderedDataColumns.push("title");
   }
 
-  // 3. Slug
-  orderedDataColumns.push("slug");
+  // 3. Slug, where the default columns name it: a collection whose own
+  // default columns leave it out has it in Columns only.
+  if (dataColumns.includes("slug")) orderedDataColumns.push("slug");
 
   // 4. Description (if it's in the data columns and not used as title)
   if (dataColumns.includes("description") && useAsTitle !== "description") {
@@ -553,6 +554,25 @@ function titleInLanguageCell(
 }
 
 /**
+ * `base`, except that a cell holding no title (nothing, or only spaces) says {@link UNTITLED},
+ * muted as the list's other empty cells are. A value of another shape (rich text, a number) is
+ * drawn by `base` as before.
+ */
+function untitledWhenEmpty(
+  base: CellRenderer<Record<string, unknown>>
+): CellRenderer<Record<string, unknown>> {
+  return ctx => {
+    const { value } = ctx;
+    const empty =
+      value === undefined ||
+      value === null ||
+      (typeof value === "string" && value.trim() === "");
+    if (!empty) return base(ctx);
+    return <span className="text-sm text-muted-foreground">{UNTITLED}</span>;
+  };
+}
+
+/**
  * The columns the list's sort can order by: the ones its table marks sortable. The one answer
  * both the sort menu and a sort carried in the list's address are held to.
  */
@@ -699,9 +719,13 @@ export function buildEntryColumns(
                 ? row.created_at
                 : row.updated_at) as string | undefined);
             if (!raw) return <span className="text-muted-foreground">-</span>;
+            // Broken between its date and its time where the list is short
+            // of room, so the column gives way rather than the list
+            // scrolling across.
             return (
-              <span className="whitespace-nowrap text-sm text-muted-foreground">
-                {formatDateWithAdminTimezone(
+              <DateTimeText
+                className="text-sm text-muted-foreground"
+                text={formatDateWithAdminTimezone(
                   raw,
                   {
                     year: "numeric",
@@ -713,7 +737,12 @@ export function buildEntryColumns(
                   },
                   "-"
                 )}
-              </span>
+                date={formatDateWithAdminTimezone(
+                  raw,
+                  { year: "numeric", month: "short", day: "numeric" },
+                  "-"
+                )}
+              />
             );
           },
         });
@@ -797,6 +826,19 @@ export function buildEntryColumns(
     });
   }
 
+  // The title column calls an entry whose title is empty "Untitled", as every screen naming a
+  // document does: a draft may be saved before it is titled, and a dash or a blank there reads
+  // as a missing row rather than an entry still to be named.
+  const titleColumn = getEntryTitleField(collection);
+  const titleIndex = cols.findIndex(column => column.name === titleColumn);
+  const titleCell = titleIndex >= 0 ? cols[titleIndex].cell : undefined;
+  if (titleCell) {
+    cols[titleIndex] = {
+      ...cols[titleIndex],
+      cell: untitledWhenEmpty(titleCell),
+    };
+  }
+
   // The title column shows titles in the language the reader chose, where one is chosen. It is
   // not sortable then: the list orders by the default language's titles, not the ones shown.
   const titlesIn = actions?.titlesIn;
@@ -814,19 +856,4 @@ export function buildEntryColumns(
   }
 
   return cols;
-}
-
-// ============================================================================
-// Type Extensions for TanStack Table
-// ============================================================================
-
-declare module "@tanstack/react-table" {
-  // Reason: TData is required by the generic interface signature for module
-  // augmentation but is not referenced in the custom meta properties below.
-  interface ColumnMeta<TData, TValue> {
-    /** The field type for custom rendering */
-    fieldType?: string;
-    /** Full field configuration for advanced rendering */
-    fieldConfig?: FieldConfig;
-  }
 }

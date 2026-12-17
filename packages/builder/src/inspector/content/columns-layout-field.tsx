@@ -35,8 +35,9 @@ import {
   type ColumnsLayout,
   type StackOn,
 } from "../../canvas/columns-layout";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { readStyleValue } from "../../styles/style-values";
+import { FieldRow } from "../field-row";
 import { HeldByLock } from "../held-by-lock";
 import type { PanelSection } from "../panel-section";
 import { arrowTo, SegmentChoices } from "../segment-choices";
@@ -251,10 +252,12 @@ export function ColumnsLayoutControl({
     <HeldByLock reasonId={heldBy}>
       <div className="nx-columns-layout" data-control="columns-layout">
         <SettingSlot ids={["columnsLayout"]}>
-          <div className="nx-inspector__field nx-columns-layout__layout">
-            <span className="nx-inspector__field-name" id={labelId}>
-              Layout
-            </span>
+          <FieldRow
+            type="above"
+            label="Layout"
+            labelId={labelId}
+            className="nx-columns-layout__layout"
+          >
             <WidthTiles
               row={row}
               current={current}
@@ -264,7 +267,7 @@ export function ColumnsLayoutControl({
               editor={editor}
               held={heldBy !== undefined}
             />
-          </div>
+          </FieldRow>
           <p id={hintId} className="nx-inspector__note" aria-live="polite">
             {heldReason(row, pointed, ROW_OWN) ??
               hintFor(current, (stored ?? inherited) !== undefined)}
@@ -273,10 +276,7 @@ export function ColumnsLayoutControl({
         {options.length > 1 ? (
           <>
             <SettingSlot ids={["stackOn"]}>
-              <div className="nx-inspector__field">
-                <span className="nx-inspector__field-name" id={stackId}>
-                  Stack on
-                </span>
+              <FieldRow label="Stack on" labelId={stackId}>
                 <SegmentChoices
                   options={options}
                   on={stack.on}
@@ -284,20 +284,17 @@ export function ColumnsLayoutControl({
                   labelId={stackId}
                   onChoose={on => restack(on, stack.reversed)}
                 />
-              </div>
+              </FieldRow>
             </SettingSlot>
             <SettingSlot ids={["reverseStacked"]}>
-              <div className="nx-inspector__field">
-                <span className="nx-inspector__field-name">
-                  Reverse when stacked
-                </span>
+              <FieldRow label="Reverse when stacked">
                 <Switch
                   aria-label="Reverse when stacked"
                   checked={stack.reversed}
                   disabled={stack.on === "never"}
                   onCheckedChange={reversed => restack(stack.on, reversed)}
                 />
-              </div>
+              </FieldRow>
             </SettingSlot>
           </>
         ) : null}

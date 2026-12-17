@@ -20,6 +20,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { filesDrag, filesPaste } from "@admin/__tests__/helpers/file-drag";
 import { renderWithProviders } from "@admin/__tests__/utils";
 import { TOAST_OFFSET_BOTTOM_PROPERTY } from "@admin/constants/ui";
 
@@ -148,11 +149,6 @@ function renderLibrary() {
       <MediaLibrary />
     </MediaProvider>
   );
-}
-
-/** A drag carrying files from outside the page, as the browser reports it. */
-function filesDrag(files: File[]) {
-  return { dataTransfer: { files, types: ["Files"] } };
 }
 
 /** Drops `files` on `target`, which is somewhere on the library's page. */
@@ -318,7 +314,10 @@ describe("the drop overlay", () => {
     });
 
     fireEvent.dragEnter(heading, filesDrag([png("a.png")]));
-    fireEvent.drop(heading, filesDrag([png("a.png")]));
+    // The drop is still cancelled: left to the browser, the file would open
+    // in place of the admin. `fireEvent` answers false for an event a
+    // handler called preventDefault() on.
+    expect(fireEvent.drop(heading, filesDrag([png("a.png")]))).toBe(false);
     // Give a drop the turn React Dropzone needs to read its files.
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -329,6 +328,86 @@ describe("the drop overlay", () => {
     expect(api.uploadMedia).not.toHaveBeenCalled();
     expect(container.querySelector('input[type="file"]')).toBeNull();
     expect(screen.queryByRole("button", { name: /Upload/ })).toBeNull();
+  });
+});
+
+describe("what a drop takes", () => {
+  /*
+   * These go through React Dropzone's own matching rather than reading the
+   * accept map, because the map's meaning is the library's: the same entries
+   * took different files before and after it began reading a wildcard paired
+   * with suffixes as those suffixes alone.
+   */
+  it("takes a file the browser gives no type by its name, and only a name the server accepts", async () => {
+    renderLibrary();
+    const heading = await screen.findByRole("heading", {
+      name: "Media Library",
+    });
+    // A browser reports no type for a format its platform does not register,
+    // web fonts on many, and React Dropzone guesses one only for a short list
+    // of common suffixes that holds neither of these. The name is all there
+    // is to match.
+    const woff2 = new File(["x"], "brand.woff2", { type: "" });
+    const woff = new File(["x"], "brand.woff", { type: "" });
+    // The control: a typeless file whose name the server does not accept, so
+    // a drop taking every typeless file cannot pass.
+    const archive = new File(["x"], "notes.rar", { type: "" });
+
+    await dropOn(heading, [woff2, woff, archive]);
+
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    expect(uploads.map(upload => upload.file.name)).toEqual([
+      "brand.woff2",
+      "brand.woff",
+    ]);
+    expect(
+      within(row("notes.rar")).getByText("File type is not supported")
+    ).toBeVisible();
+  });
+
+  it("takes any type in a family it offers, not only the formats this build lists", async () => {
+    renderLibrary();
+    const heading = await screen.findByRole("heading", {
+      name: "Media Library",
+    });
+    // An install can widen the server's list (`additionalMimeTypes`), and
+    // the admin is not told, so an image this build does not list goes to
+    // the server, which is the authority on it.
+    const heic = new File(["x"], "photo.heic", { type: "image/heic" });
+    // The control: outside every family the drop offers.
+    const program = new File(["x"], "setup.exe", {
+      type: "application/x-msdownload",
+    });
+
+    await dropOn(heading, [heic, program]);
+
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(uploads[0].file.name).toBe("photo.heic");
+    expect(
+      within(row("setup.exe")).getByText("File type is not supported")
+    ).toBeVisible();
+  });
+
+  it("leaves a paste carrying files to the field it lands in", async () => {
+    renderLibrary();
+    const search = await screen.findByRole("searchbox", {
+      name: "Search files",
+    });
+    const copied = png("copied.png");
+
+    // A copied image or file pasted into the search box is not an upload,
+    // and the box keeps its own paste: nothing cancels it.
+    expect(fireEvent.paste(search, filesPaste([copied]))).toBe(true);
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByRole("region", { name: "Uploads" })).toBeNull();
+    expect(uploads).toHaveLength(0);
+
+    // POSITIVE CONTROL: the same file dropped on the same field is taken.
+    await dropOn(search, [copied]);
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(uploads[0].file.name).toBe("copied.png");
   });
 });
 

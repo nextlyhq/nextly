@@ -98,6 +98,22 @@ function tableOf(db: DatabaseSync, registry: string, slug: string): string {
   return row!.table_name!;
 }
 
+/** Whether `table` exists in this database. */
+function tableExists(db: DatabaseSync, table: string): boolean {
+  return (
+    db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(table) !== undefined
+  );
+}
+
+/**
+ * The table a collection keeps its values per language in, beside its main
+ * table: every text field is stored there, so a copy of the main table alone
+ * holds no values.
+ */
+const localesOf = (table: string): string => `${table}_locales`;
+
 /**
  * Move the stored schema version's `seq`, as every writer of registry rows
  * does once its rows are written: a migration file, `nextly migrate`, another
@@ -309,6 +325,12 @@ async function writeStaged(
         db.prepare(
           `CREATE TABLE ${quote(collection.table)} AS SELECT * FROM ${quote(tagsTable)} WHERE id = ?`
         ).run(entryId);
+        // The entry's values, kept per language beside the main table.
+        if (tableExists(db, localesOf(tagsTable))) {
+          db.prepare(
+            `CREATE TABLE ${quote(localesOf(collection.table))} AS SELECT * FROM ${quote(localesOf(tagsTable))} WHERE _parent = ?`
+          ).run(entryId);
+        }
         db.exec(
           `CREATE TABLE ${quote(single.table)} AS SELECT * FROM ${quote(landingTable)}`
         );
@@ -326,6 +348,7 @@ async function writeStaged(
           file,
           [
             "-- UP",
+            `DROP TABLE IF EXISTS ${quote(localesOf(collection.table))};`,
             `DROP TABLE ${quote(collection.table)};`,
             `DROP TABLE ${quote(single.table)};`,
             "",
@@ -382,6 +405,7 @@ export async function unstageRemovedEntities(
         collection.slug
       );
       db.prepare("DELETE FROM dynamic_singles WHERE slug = ?").run(single.slug);
+      db.exec(`DROP TABLE IF EXISTS ${quote(localesOf(collection.table))}`);
       db.exec(`DROP TABLE IF EXISTS ${quote(collection.table)}`);
       db.exec(`DROP TABLE IF EXISTS ${quote(single.table)}`);
     }

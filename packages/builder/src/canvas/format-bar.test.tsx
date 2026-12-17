@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 /**
- * The floating format bar, as a Text is offered it: "B", "I" and "Link",
+ * The text buttons, as a Text is offered them: "B", "I" and "Link",
  * "Turn into" once a host can turn a block into another, and no headings,
  * lists or quotes. Its buttons press the editor's own verbs, its address
  * field refuses an address that would run script, and a paste that lost
  * formatting leaves the notice under the words.
+ *
+ * The controls are drawn here as the block toolbar draws them while words
+ * are edited; the toolbar itself, its keyboard and where it is placed, are
+ * asserted in `block-toolbar-text.test`.
  */
 import {
   act,
@@ -13,10 +17,17 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import type * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CANVAS_ROOT_CLASS } from "./canvas";
-import { FORMAT_BAR_WORDS, FormatBar } from "./format-bar";
+import {
+  FORMAT_BAR_WORDS,
+  FormatNotice,
+  TextControls,
+  useFormatBarState,
+  useTextActions,
+} from "./format-bar";
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 
 import {
@@ -28,7 +39,6 @@ import type { TurnIntoOffer } from "./turn-into-verb";
 import {
   createFormatBarStore,
   formatBar,
-  formatBarShown,
   TEXT_FORMAT_ACTIONS,
   type FormatTarget,
   type FormatTurnInto,
@@ -45,7 +55,34 @@ afterEach(() => {
 let canvas: HTMLElement;
 
 /**
- * Draws the bar in the canvas, as the overlay does, under the editor's
+ * The text controls for the passage served, in a toolbar of their own, with
+ * the notice beside them: the block toolbar's text half, without the block
+ * it is drawn over.
+ */
+function TextBar(): React.JSX.Element | null {
+  const state = useFormatBarState();
+  const text = useTextActions(state.target);
+  if (state.target === null) return null;
+  return (
+    <>
+      <div role="toolbar" aria-label={FORMAT_BAR_WORDS.bar}>
+        <TextControls
+          state={state}
+          target={state.target}
+          text={text}
+          stopAt={index => ({
+            tabbable: index === 0,
+            onFocusHere: () => undefined,
+          })}
+        />
+      </div>
+      <FormatNotice />
+    </>
+  );
+}
+
+/**
+ * Draws the controls in the canvas, as the overlay does, under the editor's
  * "Turn into" verbs when given.
  */
 function drawBar(turnIntoIn?: BlockActions["turnIntoIn"]) {
@@ -59,7 +96,7 @@ function drawBar(turnIntoIn?: BlockActions["turnIntoIn"]) {
           : ({ turnIntoIn } as unknown as BlockActions)
       }
     >
-      <FormatBar />
+      <TextBar />
     </BlockActionsContext.Provider>,
     { container: layer }
   );
@@ -154,19 +191,38 @@ describe("the bar a Text is offered", () => {
     screen.getByRole("button", { name: "Bold" }).dispatchEvent(press);
     expect(press.defaultPrevented).toBe(true);
   });
+});
 
-  it("is not drawn while no words are selected", () => {
+describe("Clear formatting", () => {
+  it("is offered after Link where the editor can clear, and presses its verb, keeping the caret", () => {
+    const clearFormatting = vi.fn();
     serve();
+    const target = formatBar.get().target;
+    if (target === null) throw new Error("no passage served");
     act(() => {
-      formatBar.selected({
-        collapsed: true,
-        bold: false,
-        italic: false,
-        link: null,
+      formatBar.open({
+        ...target,
+        session: { ...target.session, clearFormatting },
       });
     });
     drawBar();
-    expect(screen.queryByRole("toolbar")).toBeNull();
+    const bar = screen.getByRole("toolbar", { name: FORMAT_BAR_WORDS.bar });
+    const names = [...bar.querySelectorAll("button")].map(
+      button => button.getAttribute("aria-label") ?? button.textContent
+    );
+    expect(names).toEqual(["Bold", "Italic", "Link", "Clear formatting"]);
+    const clear = screen.getByRole("button", { name: "Clear formatting" });
+    // An icon, named in words, with no state of its own to say.
+    expect(clear.textContent).toBe("");
+    expect(clear.hasAttribute("aria-pressed")).toBe(false);
+    const press = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    clear.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    fireEvent.click(clear);
+    expect(clearFormatting).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -216,6 +272,7 @@ describe("a link", () => {
 
   it("takes a link off with Remove link", () => {
     const { session } = serve();
+    drawBar();
     act(() => {
       formatBar.selected({
         collapsed: false,
@@ -225,7 +282,6 @@ describe("a link", () => {
       });
       formatBar.setLinking(true);
     });
-    drawBar();
     expect(
       (
         screen.getByRole("textbox", {
@@ -246,81 +302,6 @@ describe("a link", () => {
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
     expect(formatBar.get().linking).toBe(false);
     expect(session.focus).toHaveBeenCalled();
-    expect(formatBar.holdsFocus()).toBe(false);
-  });
-});
-
-describe("the keyboard", () => {
-  it("reaches the bar on request, moves along it, and returns on Escape", () => {
-    const { session } = serve();
-    drawBar();
-    act(() => formatBar.requestFocus());
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Bold" })
-    );
-    expect(formatBar.holdsFocus()).toBe(true);
-    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Italic" })
-    );
-    fireEvent.keyDown(document.activeElement as Element, { key: "End" });
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Link" })
-    );
-    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Bold" })
-    );
-    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
-    expect(session.focus).toHaveBeenCalled();
-    expect(formatBar.holdsFocus()).toBe(false);
-  });
-
-  it("is drawn and focused on request even over a caret with nothing selected", () => {
-    serve();
-    act(() => {
-      formatBar.selected({
-        collapsed: true,
-        bold: false,
-        italic: false,
-        link: null,
-      });
-    });
-    drawBar();
-    expect(screen.queryByRole("toolbar")).toBeNull();
-    act(() => formatBar.requestFocus());
-    // Drawn, not merely focused: a hidden bar takes no focus in a browser.
-    const bar = screen.getByRole("toolbar", { name: FORMAT_BAR_WORDS.bar });
-    expect(bar.hidden).toBe(false);
-    const bold = screen.getByRole("button", { name: "Bold" });
-    expect(document.activeElement).toBe(bold);
-    expect(formatBar.holdsFocus()).toBe(true);
-  });
-
-  it("finishes the edit at once when the focus leaves the bar for another field", () => {
-    // Before anything else can take the shared editor: an inspector field
-    // attaching on focus would otherwise supersede the words first.
-    const { finish } = serve();
-    const field = document.createElement("input");
-    document.body.append(field);
-    drawBar();
-    act(() => formatBar.requestFocus());
-    act(() => field.focus());
-    expect(finish).toHaveBeenCalled();
-    expect(formatBar.holdsFocus()).toBe(false);
-  });
-
-  it("finishes the edit when the focus leaves the bar for anywhere but the words", async () => {
-    const { finish } = serve();
-    const elsewhere = document.createElement("button");
-    document.body.append(elsewhere);
-    drawBar();
-    act(() => formatBar.requestFocus());
-    await act(async () => {
-      elsewhere.focus();
-      await new Promise(resolve => setTimeout(resolve, 0));
-    });
-    expect(finish).toHaveBeenCalled();
     expect(formatBar.holdsFocus()).toBe(false);
   });
 });
@@ -351,7 +332,7 @@ function turning(heading: Partial<TurnIntoOffer> = {}) {
       name: "Heading",
       label: "Turn into Heading",
       enabled: true,
-      note: "Bold and links are removed",
+      note: "Only bold, italic, links and colors are kept",
       ...heading,
     },
   ];
@@ -382,7 +363,10 @@ describe("Turn into, in the bar", () => {
     const items = [...menu.querySelectorAll("[role='menuitem']")].map(
       item => item.textContent
     );
-    expect(items).toEqual(["Rich text", "HeadingBold and links are removed"]);
+    expect(items).toEqual([
+      "Rich text",
+      "HeadingOnly bold, italic, links and colors are kept",
+    ]);
     expect(choices.mock.calls[0]?.[0]).toBe(TYPED);
     expect(choices.mock.calls[0]?.[1]).toBe("t1");
   });
@@ -444,16 +428,6 @@ describe("Turn into, in the bar", () => {
     expect(session.focus).toHaveBeenCalled();
   });
 
-  it("is placed again when the choices open, as they change its size", () => {
-    const { turnInto, verbs } = turning();
-    serve({ turnInto });
-    drawBar(verbs);
-    const measured = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
-    fireEvent.click(screen.getByRole("button", { name: "Turn into" }));
-    expect(measured).toHaveBeenCalled();
-    measured.mockRestore();
-  });
-
   it("goes back to the words on Escape", () => {
     const { turnInto, verbs } = turning();
     const { session } = serve({ turnInto });
@@ -472,7 +446,7 @@ describe("the notice a paste leaves", () => {
     act(() => formatBar.setDropped(true));
     const notice = screen.getByRole("status");
     expect(notice.textContent).toContain(
-      "Text keeps words, bold, italic and links. Use Rich text for headings and lists"
+      "Text keeps words, bold, italic, links and site colors; use Rich text for headings and lists"
     );
     expect(
       screen.queryByRole("button", { name: "Turn into Rich text" })
@@ -481,6 +455,22 @@ describe("the notice a paste leaves", () => {
       screen.getByRole("button", { name: FORMAT_BAR_WORDS.dismiss })
     );
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("says the colors picked in the editor stay while the site allows custom ones", () => {
+    serve();
+    drawBar();
+    act(() => {
+      formatBar.setDropped(true);
+      formatBar.setCustomColours(true);
+    });
+    expect(screen.getByRole("status").textContent).toContain(
+      "Text keeps words, bold, italic, links and colors picked in the editor; use Rich text for headings and lists"
+    );
+    act(() => formatBar.setCustomColours(false));
+    expect(screen.getByRole("status").textContent).toContain(
+      "links and site colors;"
+    );
   });
 
   it("offers Turn into Rich text once the host can, and turns the block", () => {
@@ -520,11 +510,11 @@ describe("the store", () => {
     expect(store.get().target).toBeNull();
   });
 
-  it("is shown for selected words or an open address field only", () => {
+  it("opens the address field and the choices only while the text controls are drawn, and closes them when they go", () => {
     const store = createFormatBarStore();
-    expect(formatBarShown(store.get())).toBe(false);
+    const element = document.createElement("p");
     store.open({
-      element: document.createElement("p"),
+      element,
       session: {
         format: vi.fn(),
         link: vi.fn(),
@@ -534,16 +524,55 @@ describe("the store", () => {
       actions: TEXT_FORMAT_ACTIONS,
       finish: vi.fn(),
     });
-    expect(formatBarShown(store.get())).toBe(false);
-    store.selected({
-      collapsed: false,
-      bold: false,
-      italic: false,
-      link: null,
-    });
-    expect(formatBarShown(store.get())).toBe(true);
-    store.selected({ collapsed: true, bold: false, italic: false, link: null });
     store.setLinking(true);
-    expect(formatBarShown(store.get())).toBe(true);
+    store.setTurning(true);
+    expect([store.get().linking, store.get().turning]).toEqual([false, false]);
+
+    const first = store.drawn(element);
+    const second = store.drawn(element);
+    store.setLinking(true);
+    expect(store.get().linking).toBe(true);
+    // One of two surfaces gone: the field stays open in the other.
+    first();
+    first();
+    expect(store.get().linking).toBe(true);
+    second();
+    expect(store.get().linking).toBe(false);
+    store.setLinking(true);
+    expect(store.get().linking).toBe(false);
+  });
+
+  it("opens one thing in place of the buttons at a time, and nothing comes back as it closes", () => {
+    const store = createFormatBarStore();
+    const element = document.createElement("p");
+    store.open({
+      element,
+      session: {
+        format: vi.fn(),
+        link: vi.fn(),
+        focus: vi.fn(),
+        selection: vi.fn(),
+      },
+      actions: TEXT_FORMAT_ACTIONS,
+      finish: vi.fn(),
+    });
+    store.drawn(element);
+    const open = () => {
+      const { linking, turning, colouring } = store.get();
+      return { linking, turning, colouring };
+    };
+    const none = { linking: false, turning: false, colouring: null };
+    store.setColouring("colour");
+    store.setLinking(true);
+    expect(open()).toEqual({ ...none, linking: true });
+    store.setTurning(true);
+    expect(open()).toEqual({ ...none, turning: true });
+    store.setColouring("highlight");
+    expect(open()).toEqual({ ...none, colouring: "highlight" });
+    // Closing one that is not open leaves the one that is.
+    store.setLinking(false);
+    expect(open()).toEqual({ ...none, colouring: "highlight" });
+    store.setColouring(null);
+    expect(open()).toEqual(none);
   });
 });

@@ -25,9 +25,9 @@ import type { Command } from "commander";
 
 import { abandonDurableDeliveries } from "../../domains/plugin-events/abandon";
 import { reportStuckDeliveries } from "../../domains/plugin-events/report";
+import { createContext, type CommandContext } from "../context";
 import { reportDryRun } from "../dry-run";
 import { CliError, exitWithError } from "../errors";
-import { createContext, type CommandContext } from "../program";
 import { openDryRunAdapter, type CLIDatabaseAdapter } from "../utils/adapter";
 import {
   openOrConnect,

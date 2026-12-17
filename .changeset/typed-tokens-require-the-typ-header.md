@@ -12,7 +12,6 @@
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
 "@nextlyhq/storage-vercel-blob": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/plugin-accounts": patch
 "@nextlyhq/plugin-commerce": patch
 "@nextlyhq/plugin-form-builder": patch

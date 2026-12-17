@@ -1,14 +1,14 @@
 /**
- * Pages open straight in the builder, and the rest of the document stays one
- * step away. A Pages row, a row found by search and a Continue card row open
+ * Pages open straight in the builder, with the rest of the document in its
+ * Details. A Pages row, a row found by search and a Continue card row open
  * the builder on the page's own field; a middle click opens it in a new tab,
- * and opening the form changes nothing about where the next click lands. A
- * collection made at runtime, as the Schema Builder makes one, whose main
- * field is a blocks field opens the same way with no restart, on its first
- * blocks field, asking nothing. In the builder, the top bar's ⋯ menu holds
- * "Open as form", which carries an unsaved edit to the form and back without
- * asking, as the same words at the bottom of Page settings do, and "Pin to
- * dashboard", the entry page's own pin. The back arrow is
+ * and opening the form changes nothing about where the next click lands. (A
+ * collection made at runtime opens the same way: `builder-opens-first-runtime`,
+ * on a development server, since a production build makes none.) In the
+ * builder, the top bar's ⋯ menu holds the page's own actions, "Pin to
+ * dashboard", the entry page's own pin, among them, and no way to the form:
+ * the page's fields are its Details, which Page settings opens with an
+ * unsaved edit kept. The back arrow is
  * "Back to Pages", asking first while work is unsaved; on a post, which opens
  * as a form, it stays "Exit editor" and returns to the form. No list row and
  * no entry header carries a pin of its own.
@@ -21,17 +21,15 @@ import { block, clickBlock, pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { chooseFromMainMenu } from "./support/document-bar";
 import { LOCK } from "./support/locks";
-import {
-  createEntry,
-  createRuntimeCollection,
-  pageWithHeading,
-  removeMigrationsOf,
-  removeRuntimeCollection,
-} from "./support/runtime-collection";
+import { createEntry } from "./support/runtime-collection";
+import { openPageSettings } from "./support/settings-doors";
 import { test } from "./support/test";
 
 // The Continue card and the pin read and write the file's own dashboard.
-test.describe.configure({ lock: [LOCK.dashboard], timeout: 180_000 });
+test.describe.configure({
+  lock: [LOCK.dashboard],
+  timeout: 180_000,
+});
 
 const RUN = Date.now().toString(36);
 const LIST = "/collections/pages";
@@ -177,94 +175,53 @@ test.describe("where a page opens", () => {
     await link.click();
     await expect(page).toHaveURL(builderAt(id));
   });
-
-  test("a runtime collection whose main field is a blocks field opens on it, with two blocks fields and no question", async ({
-    page,
-  }) => {
-    // Made through the Schema Builder's own calls while the site runs: the
-    // rule reads the collection as it is now, so no restart is needed.
-    const slug = `opens_first_${RUN}`;
-    const api = page.request;
-    try {
-      await createRuntimeCollection(api, slug, [
-        { name: "body", type: "blocks", label: "Body" },
-        { name: "aside", type: "blocks", label: "Aside" },
-      ]);
-      const id = await createEntry(api, slug, {
-        title: "Two fields",
-        body: pageWithHeading("body-heading", "In the body"),
-        aside: pageWithHeading("aside-heading", "In the aside"),
-      });
-
-      await gotoAdmin(page, `/collections/${slug}`);
-      await rowLink(page, "Two fields").click();
-      // On the first blocks field, by the address: no field is asked for.
-      await expect(page).toHaveURL(
-        new RegExp(`/admin/collections/${slug}/${id}/builder\\?field=body$`)
-      );
-      await builderOpen(page);
-      await expect(await block(page, "body-heading")).toBeVisible();
-      // Its list is named by the collection's plural label.
-      await expect(
-        page.getByRole("button", { name: "Back to Runtime pages" })
-      ).toBeVisible();
-    } finally {
-      await removeRuntimeCollection(api, slug);
-      await removeMigrationsOf(slug);
-    }
-  });
 });
 
 test.describe("the builder's ⋯ menu", () => {
-  test("Open as form carries an unsaved edit to the form and back, asking nothing", async ({
+  test("holds the page's own actions and no way to the form, whose fields are its Details", async ({
     page,
   }) => {
-    const title = `Open as form ${RUN}`;
+    const title = `No way to the form ${RUN}`;
     const id = await savePage(page.request, title);
     await gotoAdmin(page, `${LIST}/${id}/builder?field=content`);
     await builderOpen(page);
-    await deleteSecondHeading(page);
 
     await moreMenu(page);
-    await page.getByRole("menuitem", { name: "Open as form" }).click();
-    await expect(page).toHaveURL(formAt(id));
-    await expect(leaveQuestion(page)).toHaveCount(0);
-    // The form holds the edit, unsaved.
-    const bar = page.getByTestId("document-bar");
-    await expect(bar.getByText("Unsaved changes")).toBeVisible();
-
-    // And back to the builder by the bar's way in, on its main button's
-    // menu: the edit is still there.
-    await chooseFromMainMenu(page, "Open in builder");
-    await expect(page).toHaveURL(builderAt(id));
-    await expect(leaveQuestion(page)).toHaveCount(0);
-    await expect(await block(page, FIRST)).toBeVisible();
-    await expect(await block(page, SECOND)).toHaveCount(0);
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: "Copy ID" })).toBeVisible();
+    await expect(
+      menu.getByRole("menuitem", { name: "Delete page…" })
+    ).toBeVisible();
+    await expect(
+      menu.getByRole("menuitem", { name: "Open in the content editor" })
+    ).toHaveCount(0);
   });
 
-  test("Open as form at the bottom of Page settings does the same", async ({
+  // Page settings' door opens the page's Details now, the form's own fields in
+  // the editor, with no way out to the form there, as the ⋯ menu has none,
+  // so the case asserts Details holds the unsaved edit instead.
+  test("Page settings' door opens Details, keeping an unsaved edit, with no way out to the form", async ({
     page,
   }) => {
-    const title = `Open as form from settings ${RUN}`;
+    const title = `Details from Page settings ${RUN}`;
     const id = await savePage(page.request, title);
     await gotoAdmin(page, `${LIST}/${id}/builder?field=content`);
     await builderOpen(page);
     await deleteSecondHeading(page);
 
-    await page
-      .getByRole("navigation", { name: "Editor panels" })
-      .getByRole("button", { name: "Settings" })
-      .click();
-    const settings = page.getByRole("dialog", { name: /^Page settings · / });
-    await expect(
-      settings.getByText("Saved with the page when you Save or Publish.")
-    ).toBeVisible();
-    await settings.getByRole("button", { name: "Open as form" }).click();
-    await expect(page).toHaveURL(formAt(id));
+    const details = await openPageSettings(page);
+    await expect(page).toHaveURL(/[?&]view=details/);
     await expect(leaveQuestion(page)).toHaveCount(0);
     await expect(
-      page.getByTestId("document-bar").getByText("Unsaved changes")
-    ).toBeVisible();
+      details.getByRole("button", { name: "Open in the content editor" })
+    ).toHaveCount(0);
+    // Back on the page, the edit is still there.
+    await page
+      .getByRole("group", { name: "View" })
+      .getByRole("button", { name: "Page" })
+      .click();
+    await expect(await block(page, FIRST)).toBeVisible();
+    await expect(await block(page, SECOND)).toHaveCount(0);
   });
 
   test("Pin to dashboard pins the page, with the entry page's toast and Undo, and the dashboard shows it", async ({
@@ -384,7 +341,9 @@ test("no list row and no entry header carries a pin or star of its own", async (
   page,
 }) => {
   // Pinning lives in the ⋯ menus only: the builder's and the entry page's.
-  const title = `No stars ${RUN}`;
+  // A title with none of the words looked for: a row's actions button is
+  // named for its row ("Actions for …").
+  const title = `Plain row ${RUN}`;
   const id = await savePage(page.request, title);
   const control = /pin|star|favou?rite/i;
 

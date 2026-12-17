@@ -27,6 +27,7 @@ import {
   useDocumentActions,
   useDocumentIdentity,
   useDocumentLocale,
+  useDocumentViewUnsaved,
   useFieldAddress,
   type DocumentActionOutcome,
   type DocumentIdentity,
@@ -46,12 +47,12 @@ import {
   fieldBuilderAddress,
   openBuilderAfterSave,
   type BuilderAddress,
-} from "./editor/builder-address";
+} from "./editor/mount/builder-address";
 import {
   centreWhileSettling,
   claimBuilderReturn,
-} from "./editor/builder-return";
-import { documentFrom, PLUGIN_SOURCE } from "./editor/stored-document";
+} from "./editor/mount/builder-return";
+import { documentFrom, PLUGIN_SOURCE } from "./editor/mount/stored-document";
 import { useFilledDefaultNotice } from "./filled-default-notice";
 import {
   PageLayoutPicker,
@@ -64,6 +65,7 @@ import {
   SAVE_DRAFT_AND_OPEN_LABEL,
   type SaveAndOpen,
 } from "./PageBuilderCard";
+import { PageInDetails } from "./PageInDetails";
 import { useFormPublishOffer } from "./publish-offer";
 import { useRestingPageRender } from "./use-resting-page-render";
 
@@ -71,12 +73,12 @@ import { useRestingPageRender } from "./use-resting-page-render";
  * Re-exported from where they now live, because this module is where their
  * tests and the package's own imports have always found them.
  */
-export { documentFrom } from "./editor/stored-document";
+export { documentFrom } from "./editor/mount/stored-document";
 export {
   withoutSelf,
   withoutSelfPatterns,
   type ComponentGraph,
-} from "./editor/offered-library";
+} from "./editor/components/offered-library";
 
 export interface BlocksFieldProps<
   TFieldValues extends FieldValues = FieldValues,
@@ -143,7 +145,31 @@ export function canEditBlocks(options: {
   return options.readOnly !== true && options.disabled !== true;
 }
 
-export function BlocksField<TFieldValues extends FieldValues = FieldValues>({
+/**
+ * The field's card on the form, or one line where the form's body is shown by
+ * the builder open on this very field: there the page is a switch away, and
+ * its blocks are the canvas's, which the form does not hold yet. Another
+ * blocks field of the same document keeps its card there.
+ */
+export function BlocksField<TFieldValues extends FieldValues = FieldValues>(
+  props: BlocksFieldProps<TFieldValues>
+): JSX.Element {
+  const open = useDocumentViewUnsaved();
+  if (open === null || open.path !== props.name) {
+    return <BlocksFieldCard {...props} />;
+  }
+  return (
+    <PageInDetails
+      value={open.value}
+      control={props.control}
+      readOnly={props.readOnly === true}
+      disabled={props.disabled === true}
+    />
+  );
+}
+
+/** The field at rest on the form: the page itself, small, and the way in. */
+function BlocksFieldCard<TFieldValues extends FieldValues = FieldValues>({
   name,
   control,
   readOnly = false,

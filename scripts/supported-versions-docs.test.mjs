@@ -24,7 +24,7 @@ const CANONICAL = "docs/getting-started/installation.mdx";
 // what this page is held to as well.
 const NEXT_RANGE = `\`${SUPPORTED_RANGES.next}\``;
 const REACT_RANGE = `\`${SUPPORTED_RANGES.react}\``;
-/** The version a range starts at: `^16.4.1` → `16.4.1`. */
+/** The version a range starts at: `^16.5.1` → `16.5.1`. */
 const versionOf = range => range.replace(/^[\^~]/, "");
 /** Any spelling of either range's version, so a restatement without backticks is caught too. */
 const RANGE_VERSION = new RegExp(
@@ -120,11 +120,16 @@ describe("supported Next.js and React versions", () => {
 
   it("finds a restatement on a second page", () => {
     // The check above in miniature, against a stand-in for a second page.
-    const restated = "Nextly needs Next.js 16.4.1 or newer.";
-    expect(RANGE_VERSION.test(restated)).toBe(true);
-    expect(RANGE_VERSION.test("Next.js 16.4 turns Cache Components on.")).toBe(
-      false
+    // Spelled from the range, so a release review that moves the floor moves
+    // the example with it; the minor alone is not a restatement.
+    const floor = versionOf(SUPPORTED_RANGES.next);
+    const minor = floor.split(".").slice(0, 2).join(".");
+    expect(RANGE_VERSION.test(`Nextly needs Next.js ${floor} or newer.`)).toBe(
+      true
     );
+    expect(
+      RANGE_VERSION.test(`Next.js ${minor} turns Cache Components on.`)
+    ).toBe(false);
   });
 
   it("names neither Next.js 15 nor React 18 in docs, READMEs or skills", () => {

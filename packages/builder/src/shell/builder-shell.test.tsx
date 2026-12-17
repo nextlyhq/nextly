@@ -33,6 +33,7 @@ import { BuilderShell, type SettingsDialogState } from "./builder-shell";
 import { CanvasFrameProvider } from "../canvas/canvas-frame-context";
 import { CommandPalette } from "./command-palette";
 import { ShowInspectorContext } from "./show-inspector";
+import { OpenDesignTabContext } from "../panels/design/variable-choice";
 import { EMPTY_CONTAINER_SELECTOR } from "../canvas/empty-slot";
 import {
   DEFAULT_PREFERENCES,
@@ -222,7 +223,8 @@ describe("the rail's panel keys", () => {
     const [first, second] = screen
       .getAllByRole("navigation", { name: "Editor panels" })
       .map(rail => within(rail).getByRole("button", { name: "Layers" }));
-    screen.getByRole("button", { name: "first inspector control" }).focus();
+    // On the first editor's rail, where a panel key is the editor's.
+    first?.focus();
 
     fireEvent.keyDown(document.activeElement ?? document, { key: "l" });
 
@@ -262,9 +264,9 @@ describe("the rail's panel keys", () => {
     expect(railItem("Layers").getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("keeps focus in the editor when a key closes the panel holding it", () => {
-    // The panel unmounts the control holding focus; left there, focus fell to
-    // the page body, where a second editor on the page would claim no key.
+  it("passes the key on from a control in the open panel, which stays open", () => {
+    // A letter on a control in the panel is the author working it, so the
+    // panel holding their focus is not closed under them.
     renderShell({
       renderPanel: panel => <button type="button">{panel} control</button>,
     });
@@ -273,27 +275,173 @@ describe("the rail's panel keys", () => {
 
     fireEvent.keyDown(document.activeElement ?? document, { key: "l" });
 
-    expect(railItem("Layers").getAttribute("aria-pressed")).toBe("false");
-    expect(document.activeElement).not.toBe(document.body);
-    expect(
-      document.activeElement?.closest(".nx-builder-chrome")
-    ).not.toBeNull();
+    expect(railItem("Layers").getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement?.textContent).toBe("layers control");
   });
 
-  it("can be turned off in Help, and then none answers or is offered", async () => {
-    // A key with no modifier can be set off by speech input; WCAG 2.1.4 asks
-    // for a way to turn it off.
+  it("passes l, p and a on from a blank spot of the right panel", () => {
+    // Clicking a blank spot of the panel focuses the panel itself; typing
+    // there switched the left panel under the author.
+    renderShell({
+      renderPanel: panel => <p>{panel} panel</p>,
+      inspector: <p>Style tab</p>,
+    });
+    screen.getByRole("complementary", { name: "Right panel" }).focus();
+
+    for (const key of ["l", "p", "a"]) {
+      fireEvent.keyDown(document.activeElement ?? document, { key });
+    }
+
+    for (const name of ["Layers", "Pages", "Add"]) {
+      expect(railItem(name).getAttribute("aria-pressed")).toBe("false");
+    }
+  });
+
+  it("passes the keys on from a control in the right panel, a menu or a dialog", () => {
+    renderShell({
+      renderPanel: panel => <p>{panel} panel</p>,
+      inspector: <button type="button">Hero</button>,
+    });
+    const elsewhere = (role: string): HTMLElement => {
+      // As a menu or a dialog portals it, outside every region.
+      const layer = document.createElement("div");
+      layer.setAttribute("role", role);
+      const control = document.createElement("button");
+      layer.append(control);
+      document.body.append(layer);
+      return control;
+    };
+    const controls = [
+      screen.getByRole("button", { name: "Hero" }),
+      elsewhere("menu"),
+      elsewhere("dialog"),
+    ];
+    try {
+      for (const control of controls) {
+        control.focus();
+        fireEvent.keyDown(control, { key: "l" });
+      }
+      expect(railItem("Layers").getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      // Appended by hand, so not unmounted by the cleanup after each case.
+      for (const control of controls.slice(1)) control.parentElement?.remove();
+    }
+  });
+
+  it("acts from the rail's own items", () => {
+    renderShell({ renderPanel: panel => <p>{panel} panel</p> });
+    railItem("Pages").focus();
+    fireEvent.keyDown(document.activeElement ?? document, { key: "l" });
+    expect(railItem("Layers").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("acts while focus is in the canvas's frame", () => {
+    // That the keys are heard in the frame's own document is shown below
+    // ("the shell's keys inside the canvas's frame"); this is whether they
+    // act while focus is there, which the editor's document reads as the
+    // frame being focused.
+    const frame = document.createElement("iframe");
+    stubContainerFits(true);
+    render(
+      <CanvasFrameProvider frame={frame}>
+        <BuilderShell
+          onExit={vi.fn()}
+          store={memoryStore()}
+          renderPanel={panel => <p>{panel} panel</p>}
+        >
+          <span />
+        </BuilderShell>
+      </CanvasFrameProvider>
+    );
+    screen.getByRole("region", { name: "Canvas" }).append(frame);
+    act(() => frame.focus());
+    expect(document.activeElement).toBe(frame);
+
+    fireEvent.keyDown(document, { key: "l" });
+
+    expect(railItem("Layers").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("acts from the canvas's region, which keeps focus while the page is zoomed past it", () => {
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(2000);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    const frame = document.createElement("iframe");
+    stubContainerFits(true);
+    render(
+      <CanvasFrameProvider frame={frame}>
+        <BuilderShell
+          onExit={vi.fn()}
+          store={memoryStore()}
+          renderPanel={panel => <p>{panel} panel</p>}
+        >
+          <span />
+        </BuilderShell>
+      </CanvasFrameProvider>
+    );
+    try {
+      const region = screen.getByRole("region", { name: "Canvas" });
+      region.append(frame);
+      act(() => region.focus());
+      expect(document.activeElement).toBe(region);
+
+      fireEvent.keyDown(region, { key: "p" });
+
+      expect(railItem("Pages").getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("keeps the switch in Help where the host draws no Settings to hold it", async () => {
     const store = memoryStore();
     renderShell({ store, renderPanel: panel => <p>{panel} panel</p> });
     fireEvent.click(railItem("Help"));
     const keys = await screen.findByRole("switch", {
       name: "Single-letter shortcuts",
     });
+    fireEvent.click(keys);
+    await waitFor(() => expect(readPreferences(store).panelKeys).toBe(false));
+  });
+
+  it("can be turned off in Settings, not in Help, and then none answers or is offered", async () => {
+    // A key with no modifier can be set off by speech input; WCAG 2.1.4 asks
+    // for a way to turn it off. It is a setting, so it is in Settings: the
+    // shell hands its switch to the host's Settings among the editor's
+    // preferences, and Help only lists the keys.
+    const store = memoryStore();
+    renderShell({
+      store,
+      renderPanel: panel => <p>{panel} panel</p>,
+      renderSettings: dialog =>
+        dialog.open ? (
+          <section aria-label="Host settings">
+            {dialog.editorPreferences}
+          </section>
+        ) : null,
+    });
+    fireEvent.click(railItem("Help"));
+    await screen.findByRole("dialog");
+    expect(
+      screen.queryByRole("switch", { name: "Single-letter shortcuts" })
+    ).toBeNull();
+    // It says where the switch is.
+    expect(
+      screen.getByText("Turn single-letter shortcuts on or off in Settings.")
+    ).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(railItem("Settings"));
+    const keys = within(
+      screen.getByRole("region", { name: "Host settings" })
+    ).getByRole("switch", { name: "Single-letter shortcuts" });
     expect(keys.getAttribute("aria-checked")).toBe("true");
 
     fireEvent.click(keys);
-    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(keys.getAttribute("aria-checked")).toBe("false")
+    );
+    act(() => keys.blur());
 
     fireEvent.keyDown(document.body, { key: "l" });
     expect(railItem("Layers").getAttribute("aria-pressed")).toBe("false");
@@ -444,7 +592,7 @@ describe("the regions the shell exposes", () => {
     ).toBeTruthy();
     expect(screen.getByRole("region", { name: "Canvas" })).toBeTruthy();
     expect(
-      screen.getByRole("complementary", { name: "Inspector" })
+      screen.getByRole("complementary", { name: "Right panel" })
     ).toBeTruthy();
   });
 
@@ -677,7 +825,7 @@ describe("Help", () => {
     const dialog = await screen.findByRole("dialog", { name: "Help" });
     // The shell's own region binding, read from the live registry rather than
     // from a list written for Help.
-    expect(dialog.textContent).toContain("Move to the next area of the editor");
+    expect(dialog.textContent).toContain("Move to the next part of the editor");
 
     fireEvent.keyDown(document.activeElement ?? document.body, {
       key: "Escape",
@@ -742,12 +890,42 @@ describe("Settings, as the host's dialog", () => {
     expect(item.getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("tells the host whether the rail's item or its own request opened it", () => {
+    const { handed, renderSettings } = settingsHost();
+    renderShell({ renderSettings, openSettingsRequest: { count: 1 } });
+    expect(handed.at(-1)).toMatchObject({ open: true, openedBy: "request" });
+    // The item opened nothing, so it is not shown pressed.
+    expect(
+      screen
+        .getByRole("button", { name: "Settings" })
+        .getAttribute("aria-pressed")
+    ).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    // Closing keeps what opened it, so the host closes the same dialog.
+    expect(handed.at(-1)).toMatchObject({ open: false, openedBy: "request" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(handed.at(-1)).toMatchObject({ open: true, openedBy: "rail" });
+  });
+
   it("hands the dialog the rail's item to return focus to", () => {
     const { handed, renderSettings } = settingsHost();
     renderShell({ renderSettings });
     const item = screen.getByRole("button", { name: "Settings" });
     fireEvent.click(item);
     expect(handed.at(-1)?.returnFocus()).toBe(item);
+  });
+
+  it("returns focus to the rail's Settings item from a dialog a request opened", () => {
+    // Opened by the command search or a page's row, nothing was pressed: focus
+    // goes back to where Settings lives, never to the page's body.
+    const { handed, renderSettings } = settingsHost();
+    renderShell({ renderSettings, openSettingsRequest: { count: 1 } });
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
+    const rail = screen.getByRole("navigation", { name: "Editor panels" });
+    expect(handed.at(-1)?.returnFocus()).toBe(
+      within(rail).getByRole("button", { name: "Settings" })
+    );
   });
 
   it("opens from a host's request once per count, and not again on a re-render", () => {
@@ -910,6 +1088,108 @@ describe("a panel's view", () => {
 
     expect(screen.getByText("design panel")).toBeTruthy();
     expect(seen.at(-1)).toBe("variables");
+  });
+
+  it.each([
+    ["type", "type"],
+    ["spacing", "spacing"],
+    ["styles", "colours"],
+    [null, "colours"],
+  ] as const)(
+    "keeps a remembered %s where the request keeps it, else shows the view asked for",
+    (remembered, shown) => {
+      const store = memoryStore(
+        JSON.stringify({
+          ...DEFAULT_PREFERENCES,
+          leftPanel: "layers",
+          leftPanelView: remembered,
+        })
+      );
+      const seen: Array<string | null> = [];
+      stubContainerFits(true);
+      render(
+        <BuilderShell
+          onExit={vi.fn()}
+          store={store}
+          renderPanel={(panel, view) => {
+            seen.push(view.current);
+            return <p>{panel} panel</p>;
+          }}
+          openPanelRequest={{
+            panel: "design",
+            view: "colours",
+            keepViews: ["colours", "type", "spacing"],
+            count: 1,
+          }}
+        />
+      );
+
+      expect(screen.getByText("design panel")).toBeTruthy();
+      expect(seen.at(-1)).toBe(shown);
+    }
+  );
+});
+
+describe("Manage in Design from a field's saved values", () => {
+  /** A control in the inspector that asks for Design at one of its tabs. */
+  function ManageSpacing(): React.JSX.Element {
+    const open = React.useContext(OpenDesignTabContext);
+    return (
+      <button type="button" onClick={() => open?.("spacing")}>
+        Manage
+      </button>
+    );
+  }
+
+  it("opens Design at the tab asked for, shown where it was hidden", () => {
+    const store = memoryStore(
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        leftPanel: "layers",
+        leftPanelHidden: true,
+        leftPanelView: "colours",
+      })
+    );
+    const seen: Array<string | null> = [];
+    stubContainerFits(true);
+    render(
+      <BuilderShell
+        onExit={vi.fn()}
+        store={store}
+        inspector={<ManageSpacing />}
+        renderPanel={(panel, view) => {
+          seen.push(view.current);
+          return <p>{panel} panel</p>;
+        }}
+      />
+    );
+    expect(screen.queryByText("design panel")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+
+    expect(screen.getByText("design panel")).toBeTruthy();
+    expect(seen.at(-1)).toBe("spacing");
+  });
+});
+
+describe("Manage in Design where the host draws no Design", () => {
+  it("lends no way to open it, so the list offers no Manage row", () => {
+    let lent: unknown = "unread";
+    function Reads(): null {
+      lent = React.useContext(OpenDesignTabContext);
+      return null;
+    }
+    stubContainerFits(true);
+    render(
+      <BuilderShell
+        onExit={vi.fn()}
+        store={memoryStore()}
+        availablePanels={["add", "layers"]}
+        inspector={<Reads />}
+        renderPanel={panel => <p>{panel} panel</p>}
+      />
+    );
+    expect(lent).toBeUndefined();
   });
 });
 
@@ -1361,11 +1641,20 @@ describe("where overlays inside the shell portal to", () => {
     const host = overlayHost();
     for (const region of [
       screen.getByRole("region", { name: "Canvas" }),
-      screen.getByRole("complementary", { name: "Inspector" }),
+      screen.getByRole("complementary", { name: "Right panel" }),
       screen.getByRole("navigation", { name: "Editor panels" }),
     ]) {
       expect(region.contains(host)).toBe(false);
     }
+  });
+
+  it("draws what it hosts on the editor's own surface and colors", () => {
+    // Portalled out of the chrome, an overlay is outside every scope that
+    // defines the editor's tokens, so `var(--nx-builder-panel)` resolves to
+    // nothing and the Add picker is see-through over the page beneath it.
+    // The host is that scope, so every overlay it holds reads the tokens.
+    renderShell({ renderPanel: panel => <p>{panel} panel</p> });
+    expect(overlayHost().closest(".nx-builder-tokens")).not.toBeNull();
   });
 
   it("keeps the host out of any ancestor that would trap fixed positioning", () => {
@@ -1520,7 +1809,7 @@ describe("Shift+F6", () => {
       back.push(document.activeElement?.getAttribute("aria-label") ?? "");
     }
     expect(back).toEqual([
-      "Inspector",
+      "Right panel",
       "Canvas",
       "Layers",
       "Editor panels",
@@ -1535,7 +1824,9 @@ describe("F6 and the top bar", () => {
     // zoom, the side toggles): a keyboard author must be able to land there
     // without tabbing through the whole canvas.
     renderShell({ inspector: <p>inspector body</p> });
-    const inspector = screen.getByRole("complementary", { name: "Inspector" });
+    const inspector = screen.getByRole("complementary", {
+      name: "Right panel",
+    });
     inspector.focus();
 
     fireEvent.keyDown(document, { key: "F6" });
@@ -2424,11 +2715,26 @@ describe("the device being edited", () => {
     );
   });
 
-  it("goes back to fitting the canvas when the device changes", () => {
-    const { zooms, view, shell } = deviceShell(
+  it("keeps a chosen zoom when the device changes", () => {
+    // The zoom is the author's view of the page, changed only when they
+    // change it: 150% on Desktop is still 150% on Tablet.
+    const { store, devices, zooms, view, shell } = deviceShell(
       memoryStore(JSON.stringify({ ...DEFAULT_PREFERENCES, zoom: 1.5 }))
     );
     view.rerender(shell({ breakpoint: "tablet", count: 1 }));
+    // The control: the device did change, so this is a change of device.
+    expect(devices.at(-1)).toBe("tablet");
+    expect(zooms.at(-1)).toEqual({ kind: "fixed", scale: 1.5 });
+    expect(JSON.parse(store.value ?? "{}").zoom).toBe(1.5);
+  });
+
+  it("keeps fitting when the device changes, for the frame to fit the new width", () => {
+    const { devices, zooms, view, shell } = deviceShell(
+      memoryStore(JSON.stringify({ ...DEFAULT_PREFERENCES, zoom: "fit" }))
+    );
+    view.rerender(shell({ breakpoint: "tablet", count: 1 }));
+    view.rerender(shell({ breakpoint: null, count: 2 }));
+    expect(devices.slice(-2)).toEqual(["tablet", null]);
     expect(zooms.at(-1)).toEqual({ kind: "fit" });
   });
 
@@ -2580,49 +2886,55 @@ describe("hiding the side panels", () => {
   it("hides and shows the inspector, and remembers it", () => {
     const { store } = sidesShell();
     expect(screen.getByText("inspector body")).toBeTruthy();
-    expect(toggle(/^Inspector$/).getAttribute("aria-pressed")).toBe("true");
+    expect(toggle(/^Right panel$/).getAttribute("aria-pressed")).toBe("true");
 
-    fireEvent.click(toggle(/^Inspector$/));
+    fireEvent.click(toggle(/^Right panel$/));
 
     expect(screen.queryByText("inspector body")).toBeNull();
     expect(
-      screen.queryByRole("complementary", { name: "Inspector" })
+      screen.queryByRole("complementary", { name: "Right panel" })
     ).toBeNull();
-    expect(toggle(/^Inspector$/).getAttribute("aria-pressed")).toBe("false");
+    expect(toggle(/^Right panel$/).getAttribute("aria-pressed")).toBe("false");
     expect(stored(store).inspectorHidden).toBe(true);
   });
 
-  it("shows a hidden inspector for a control in the top bar that asks", () => {
-    stubContainerFits(true);
-    const store = memoryStore(
-      JSON.stringify({ ...DEFAULT_PREFERENCES, inspectorHidden: true })
-    );
-    function AsksForInspector(): React.JSX.Element {
-      const show = React.useContext(ShowInspectorContext);
-      return (
-        <button type="button" onClick={() => show?.()}>
-          Go to a setting
-        </button>
+  it.each([
+    ["in the top bar", "topBarEnd"],
+    ["above the canvas", "canvasStrip"],
+  ] as const)(
+    "shows a hidden inspector for a control %s that asks",
+    (_, slot) => {
+      stubContainerFits(true);
+      const store = memoryStore(
+        JSON.stringify({ ...DEFAULT_PREFERENCES, inspectorHidden: true })
       );
+      function AsksForInspector(): React.JSX.Element {
+        const show = React.useContext(ShowInspectorContext);
+        return (
+          <button type="button" onClick={() => show?.()}>
+            Go to a setting
+          </button>
+        );
+      }
+      render(
+        <BuilderShell
+          onExit={vi.fn()}
+          store={store}
+          inspector={<p>inspector body</p>}
+          {...{ [slot]: <AsksForInspector /> }}
+        />
+      );
+      expect(screen.queryByText("inspector body")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Go to a setting" }));
+      expect(screen.getByText("inspector body")).toBeTruthy();
+      expect(stored(store).inspectorHidden).toBe(false);
     }
-    render(
-      <BuilderShell
-        onExit={vi.fn()}
-        store={store}
-        inspector={<p>inspector body</p>}
-        topBarEnd={<AsksForInspector />}
-      />
-    );
-    expect(screen.queryByText("inspector body")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Go to a setting" }));
-    expect(screen.getByText("inspector body")).toBeTruthy();
-    expect(stored(store).inspectorHidden).toBe(false);
-  });
+  );
 
   it("restores a hidden inspector when nothing else differs from the defaults", () => {
     sidesShell({ inspectorHidden: true });
     expect(screen.queryByText("inspector body")).toBeNull();
-    expect(toggle(/^Inspector$/).getAttribute("aria-pressed")).toBe("false");
+    expect(toggle(/^Right panel$/).getAttribute("aria-pressed")).toBe("false");
   });
 
   it("hides the left panel without forgetting which one was open", () => {
@@ -2721,7 +3033,7 @@ describe("hiding the side panels", () => {
       />
     );
     expect(screen.queryByRole("button", { name: /^Left panel$/ })).toBeNull();
-    expect(toggle(/^Inspector$/)).toBeTruthy();
+    expect(toggle(/^Right panel$/)).toBeTruthy();
   });
 
   it("opens the first panel the host offers when it offers no Add", () => {
@@ -2831,7 +3143,7 @@ describe("the top bar's three columns", () => {
     expect(centre?.textContent).toContain("centre content");
     expect(centre?.querySelector(".nx-zoom-control")).not.toBeNull();
     expect(end?.textContent).toContain("end content");
-    expect(end?.querySelector('[aria-label="Inspector"]')).not.toBeNull();
+    expect(end?.querySelector('[aria-label="Right panel"]')).not.toBeNull();
   });
 
   it("ends on the host's actions: the panel buttons come first, then a rule", () => {
@@ -2851,7 +3163,7 @@ describe("the top bar's three columns", () => {
     const names = Array.from(end?.querySelectorAll("button") ?? []).map(
       button => button.getAttribute("aria-label") ?? button.textContent
     );
-    expect(names).toEqual(["Left panel", "Inspector", "Publish"]);
+    expect(names).toEqual(["Left panel", "Right panel", "Publish"]);
     const publish = screen.getByRole("button", { name: "Publish" });
     expect(publish.previousElementSibling?.getAttribute("aria-hidden")).toBe(
       "true"

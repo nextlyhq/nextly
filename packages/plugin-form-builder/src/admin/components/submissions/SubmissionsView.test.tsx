@@ -153,7 +153,7 @@ describe("a row's Not spam refused because the submission changed since", () => 
     );
 
     await user.click(
-      (await screen.findAllByRole("button", { name: "Row actions" }))[0]
+      (await screen.findAllByRole("button", { name: /^Actions for / }))[0]
     );
     await user.click(await screen.findByText("Not spam"));
 
@@ -205,7 +205,7 @@ describe("a row's status changed from the list", () => {
       </QueryClientProvider>
     );
     await user.click(
-      (await screen.findAllByRole("button", { name: "Row actions" }))[0]
+      (await screen.findAllByRole("button", { name: /^Actions for / }))[0]
     );
     await user.click(await screen.findByText("Not spam"));
     return invalidate;
@@ -226,7 +226,7 @@ describe("a row's status changed from the list", () => {
     const invalidate = await markNotSpam("refused");
     await waitFor(() =>
       expect(
-        screen.getAllByRole("button", { name: "Row actions" })
+        screen.getAllByRole("button", { name: /^Actions for / })
       ).not.toHaveLength(0)
     );
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -251,6 +251,101 @@ describe("SubmissionsView reads past the server's default page", () => {
     expect(
       await screen.findByRole("columnheader", { name: "Email for form 3" })
     ).toBeInTheDocument();
+  });
+
+  it("reads its own renamed collection for someone refused the installed names", async () => {
+    // A reader of submissions alone, on a site that renamed them `leads`: the
+    // plugin's configuration and the forms are refused, the leads are not.
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/admin/api/collections/leads/entries") {
+        return entriesPage(SUBMISSIONS, url);
+      }
+      if (url.pathname === "/admin/api/me/permissions") {
+        return Response.json({ permissions: ["read-leads"] });
+      }
+      return Response.json(
+        { error: { code: "FORBIDDEN", message: "No" } },
+        { status: 403 }
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.replaceState(null, "", "/?form=form-1");
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SubmissionsView collectionSlug="leads" />
+      </QueryClientProvider>
+    );
+
+    const paths = () =>
+      fetchMock.mock.calls.map(
+        ([input]) => new URL(String(input), "http://localhost").pathname
+      );
+    await waitFor(() =>
+      expect(paths()).toContain("/admin/api/collections/leads/entries")
+    );
+    expect(paths()).not.toContain(
+      "/admin/api/collections/form-submissions/entries"
+    );
+  });
+
+  it("follows a link to another form opened while the list is showing", async () => {
+    window.history.replaceState(null, "", "/?form=form-3");
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SubmissionsView collectionSlug="form-submissions" />
+      </QueryClientProvider>
+    );
+    expect(
+      await screen.findByRole("columnheader", { name: "Email for form 3" })
+    ).toBeTruthy();
+
+    // An Inbox item's link followed in the app, as its router does it: the
+    // address changes and the list stays mounted.
+    act(() => {
+      window.history.pushState(null, "", "/?form=form-5");
+      window.dispatchEvent(new Event("locationchange"));
+    });
+    expect(
+      await screen.findByRole("columnheader", { name: "Email for form 5" })
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("columnheader", { name: "Email for form 3" })
+    ).toBeNull();
+  });
+
+  it("follows a link to the form it was opened on, after another form was chosen", async () => {
+    // What the picker's popup asks of the page, which jsdom lacks.
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.setPointerCapture = () => undefined;
+    Element.prototype.releasePointerCapture = () => undefined;
+    Element.prototype.scrollIntoView = () => undefined;
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/?form=form-3");
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SubmissionsView collectionSlug="form-submissions" />
+      </QueryClientProvider>
+    );
+    await screen.findByRole("columnheader", { name: "Email for form 3" });
+
+    // The person chooses form 5 in the list's own picker.
+    await user.click(screen.getByRole("combobox", { name: "Filter by form" }));
+    await user.click(await screen.findByRole("option", { name: "Form 5" }));
+    expect(
+      await screen.findByRole("columnheader", { name: "Email for form 5" })
+    ).toBeTruthy();
+    expect(window.location.search).toBe("?form=form-5");
+
+    // Then follows an Inbox item's link naming form 3, the form the list was
+    // first opened on.
+    act(() => {
+      window.history.pushState(null, "", "/?form=form-3");
+      window.dispatchEvent(new Event("locationchange"));
+    });
+    expect(
+      await screen.findByRole("columnheader", { name: "Email for form 3" })
+    ).toBeTruthy();
   });
 
   it("knows a form beyond the first ten, so its own columns show", async () => {

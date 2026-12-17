@@ -45,7 +45,7 @@ import {
   CanvasFrameProvider,
   CanvasFrameShortcuts,
 } from "./canvas-frame-context";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { BlockKeyboardActions } from "../shell/keyboard-actions";
 import { StyleInspectorPanel } from "../inspector/style-inspector/style-inspector-panel";
 
@@ -200,10 +200,10 @@ const selected = (): string | null =>
   screen.getByTestId("selected").textContent;
 
 const trigger = (): HTMLElement =>
-  screen.getByRole("button", { name: /^Colour for Colour/ });
+  screen.getByRole("button", { name: /^Color for Color/ });
 
 const variables = (): HTMLElement | null =>
-  screen.queryByRole("listbox", { name: "Colour variables" });
+  screen.queryByRole("listbox", { name: "Site colors" });
 
 /**
  * Press Escape where a real keystroke starts: on the element holding focus,
@@ -345,7 +345,7 @@ describe("Escape in a floating list that closes without marking the key handled"
 describe("Escape typed in an inspector text field", () => {
   it("never moves the selection, and focus stays in the field", () => {
     const { hostCancel } = mount();
-    const field = screen.getByRole("textbox", { name: "Colour" });
+    const field = screen.getByRole("textbox", { name: "Color" });
     field.focus();
 
     const event = pressEscape(field);

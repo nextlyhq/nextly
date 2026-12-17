@@ -1,0 +1,23 @@
+# Kept out of ripgrep, which Claude Code's search and Codex use, because these
+# files are long, written by a tool rather than a person, and match almost any
+# word: a repo-wide search for "collection" read 122,198 lines with them and
+# 55,768 without. Only ripgrep reads this file. git, tsc, turbo, Fallow, the
+# linters and the tests read none of it, so nothing they do changes.
+#
+# To search these anyway: `git grep <word>`, or `rg --no-ignore <word>`.
+# Naming one of these files on the command line still searches it.
+
+# Release notes, written by changesets in every package (about 5 MB each).
+**/CHANGELOG.md
+
+# The access matrix's recorded answers, rewritten by its test (about 5 MB).
+packages/nextly/src/auth/__tests__/access-every-way-in/*-today.txt
+
+# Icon data, written by scripts/update-lucide.mjs.
+packages/blocks-react/src/icons/lucide-data.ts
+
+# A list of 3,000 common passwords, for the password helper's rule.
+packages/nextly/src/plugins/security/common-passwords.ts
+
+# Database dumps the upgrade gate starts from.
+apps/playground/upgrade-gate/baseline/**/*.sql

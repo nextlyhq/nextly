@@ -9,11 +9,18 @@ import { expect, type Page } from "@playwright/test";
 
 import { includingHidden, test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
+import { deleteFormsAfterThisFile } from "./support/made-forms";
+import { SEEDED_USER } from "./support/session.mjs";
+
+// The forms this file makes go when it ends (`support/made-forms`).
+const made = deleteFormsAfterThisFile();
 
 /** Adds a field through the picker: its type, found by search, and a label. */
 async function addField(page: Page, search: string, label: string) {
   await page.getByRole("button", { name: "Add field" }).first().click();
-  const picker = page.getByRole("dialog");
+  // The picker by its name: on a narrow window the new field's settings
+  // open as a dialog of their own as the picker closes.
+  const picker = page.getByRole("dialog", { name: "Add a field" });
   await picker
     .getByRole("combobox", { name: "Search field types" })
     .fill(search);
@@ -60,6 +67,7 @@ async function createAndReopen(page: Page, name: string) {
   await expect(page).toHaveURL(/\/collections\/forms\/(?!create$)[^/]+$/, {
     timeout: 30_000,
   });
+  made.addFromUrl(page.url());
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible({
     timeout: 30_000,
@@ -84,7 +92,7 @@ test("adds, edits and reorders a field", async ({ page }) => {
     "company"
   );
   await panel
-    .getByRole("textbox", { name: "Description" })
+    .getByRole("textbox", { name: "Help text" })
     .fill("Where you work");
 
   // Close the settings so the two cards have comparable heights (dnd-kit's
@@ -113,7 +121,7 @@ test("adds, edits and reorders a field", async ({ page }) => {
   await expect(
     page
       .getByRole("complementary", { name: "Field settings" })
-      .getByRole("textbox", { name: "Description" })
+      .getByRole("textbox", { name: "Help text" })
   ).toHaveValue("Where you work");
 });
 
@@ -232,6 +240,56 @@ test("seeds a default notification, edits it on its own page, and guards referen
   await openPage(page, "Notifications");
   await expect(rule()).toContainText("team@example.com", { timeout: 30_000 });
   await expect(rule()).toContainText("Only when Email is not empty");
+});
+
+test("chooses who is told in the Inbox, and keeps the choice with the form", async ({
+  page,
+}) => {
+  await newForm(page, "E2E Inbox Form");
+  await addField(page, "email", "Email");
+
+  // The row lives in Settings › After someone submits, and starts empty.
+  const afterSubmit = () =>
+    page.getByRole("region", { name: "After someone submits" });
+  const search = () =>
+    afterSubmit().getByRole("searchbox", { name: "Tell in the Inbox" });
+  const chosen = () =>
+    afterSubmit().getByRole("list", { name: "People chosen" });
+  await openPage(page, "Settings");
+  await expect(search()).toBeVisible({ timeout: 30_000 });
+  await expect(afterSubmit().getByText("No one chosen")).toBeVisible();
+
+  // The seeded dev user, a super-admin by a known address, is found by it.
+  // The file's own account would not do: every spec file's is named alike.
+  await search().fill(SEEDED_USER.email);
+  await afterSubmit()
+    .getByRole("list", { name: "People to add" })
+    .getByRole("button")
+    .filter({ hasText: SEEDED_USER.email })
+    .click();
+  // Named as the playground's seed names the user.
+  await expect(
+    chosen().getByRole("button", { name: "Remove Dev User" })
+  ).toBeVisible();
+
+  // The choice is saved with the form: after a reload the chip comes back,
+  // named from the stored id alone.
+  await createAndReopen(page, "E2E Inbox Form");
+  await openPage(page, "Settings");
+  await expect(
+    chosen().getByRole("button", { name: "Remove Dev User" })
+  ).toBeVisible({ timeout: 30_000 });
+
+  // Removing the person is saved the same way, leaving no one chosen.
+  await chosen().getByRole("button", { name: "Remove Dev User" }).click();
+  await expect(afterSubmit().getByText("No one chosen")).toBeVisible();
+  await saveButton(page).click();
+  await expect(page.getByText("Form saved")).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.reload();
+  await expect(search()).toBeVisible({ timeout: 30_000 });
+  await expect(afterSubmit().getByText("No one chosen")).toBeVisible();
 });
 
 test("the preview is an interactive simulation with real confirmation", async ({

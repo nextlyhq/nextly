@@ -224,7 +224,9 @@ export async function derivePageSeo(
   if (own.issues.length > 0) reportIssues?.(own.issues);
   const text = {
     ...derived,
-    ...(own.title === undefined ? {} : { title: own.title }),
+    ...(own.title === undefined
+      ? {}
+      : { title: own.title, documentTitle: own.title }),
     ...(own.description === undefined ? {} : { description: own.description }),
     ...(own.socialTitle === undefined ? {} : { socialTitle: own.socialTitle }),
   };

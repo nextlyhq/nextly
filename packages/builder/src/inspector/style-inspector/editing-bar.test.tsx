@@ -168,12 +168,12 @@ describe("the bar's words", () => {
     );
   });
 
-  it("says which look a state other than Normal edits", () => {
+  it("says which state other than Normal is edited", () => {
     expect(stateLookLine("hover")).toBe(
-      "You are editing the Hover look. Normal stays as it is."
+      "You are editing Hover. Normal stays as it is."
     );
     expect(stateLookLine("active")).toBe(
-      "You are editing the Pressed look. Normal stays as it is."
+      "You are editing Pressed. Normal stays as it is."
     );
   });
 });

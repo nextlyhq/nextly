@@ -11,7 +11,31 @@
  *
  * @module shared/lib/run-adapter-transaction
  */
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { getNextlyLogger } from "../../observability/logger";
+
+/**
+ * The owner of the in-transaction handler running in this flow, if any, as
+ * the development warning for an outbound call from one reads it
+ * (`hooks/in-transaction-outbound`, which sets it around each handler).
+ *
+ * Kept here, beside the after-commit seam that leaves it behind, rather than
+ * with the warning: every service already loads this module, and the warning
+ * is loaded only with the in-transaction phase.
+ *
+ * @internal
+ */
+export const runningHandler = new AsyncLocalStorage<string>();
+
+/**
+ * Run `work` as no in-transaction handler: for an effect a handler held until
+ * its transaction commits, which runs once, after the commit, and so is not
+ * the handler's call to warn about.
+ */
+export function outsideHandler<T>(work: () => T): T {
+  return runningHandler.exit(work);
+}
 
 /**
  * The adapter's transaction runner, bound to its adapter. `Tx` is the handle
@@ -101,10 +125,31 @@ export function afterCommit(
   adapter: AfterCommitAdapter,
   effect: () => unknown
 ): Promise<void> {
-  return adapter.afterCommit(effect, error => {
+  return adapterAfterCommit(adapter, effect, error => {
     getNextlyLogger().error({
       kind: "after-commit-effect-failed",
       message: error instanceof Error ? error.message : String(error),
     });
   });
+}
+
+/**
+ * Hold `effect` with the adapter's own `afterCommit`, as it is, failures
+ * included: the one way core hands the adapter an effect, for a caller that
+ * reports a failure its own way (or leaves it to the adapter's log).
+ *
+ * The adapter runs a held effect in the async context it was registered
+ * from, so it keeps who is asking and a request's scope. An effect registered
+ * from an in-transaction handler (an after hook of a write the handler made,
+ * an event it emitted) would also keep that handler as the owner of any
+ * outbound call it makes, and the development warning would name the
+ * handler's plugin for a call made once, after the commit. So the effect runs
+ * outside the handler's scope, and that store alone is left behind.
+ */
+export function adapterAfterCommit(
+  adapter: AfterCommitAdapter,
+  effect: () => unknown,
+  onDeferredFailure?: (error: unknown) => void
+): Promise<void> {
+  return adapter.afterCommit(() => outsideHandler(effect), onDeferredFailure);
 }

@@ -173,8 +173,8 @@ describe("the derived policy list", () => {
       // window too, so the audit policy brings their pass as well.
       "content-events.retention.lastPassAt",
       "email.retention.lastPassAt",
-      // Notices follow the activity log's window, so the audit policy brings
-      // their pass too.
+      // Inbox items, on the Inbox's own fixed windows, with nothing to
+      // configure.
       "notices.retention.lastPassAt",
       // Plugins' finished durable events, kept a fixed 30 days, with nothing
       // to configure, as the one-purpose secrets beside them.

@@ -1,26 +1,15 @@
 /**
  * Every way a field group can be created has to leave one that actually works.
  *
- * ## The gap this closes
- *
- * A field group is creatable through three transports, and only the dispatcher made the table. The
- * REST route answered `201 Field group created.` and the Direct API resolved normally, both having
- * written a registry row describing a `comp_<slug>` that did not exist. Every later read and write
- * to that field group then failed against the database.
- *
- * Nothing caught it because the coverage was per transport rather than per outcome: the dispatcher
- * had tests, and they passed, while the other two were tested for their response shape and their
- * table-name derivation — neither of which touches a database. So each transport was individually
- * green and the product was broken.
- *
- * These assert the OUTCOME against a real database: the physical table exists. Written as one suite
- * because the defect was precisely that the transports disagreed, and testing them apart is what
- * let them.
+ * A create that writes a registry row describing a `fg_<slug>` table it never made answers success,
+ * and every later read and write to that field group then fails against the database. A test of the
+ * response or of the derived table name cannot see that, so these assert the OUTCOME against a real
+ * database: the physical table exists.
  *
  * 🔴 The REST route is proved a level up rather than here, and the reason is worth stating plainly
  * so nobody reads its absence as coverage. It is permission-gated, the test harness has no way to
- * authenticate a request, and faking a session would test the fake. What matters is that all three
- * transports now share ONE implementation: these cases prove that implementation provisions the
+ * authenticate a request, and faking a session would test the fake. What matters is that the
+ * dispatcher and the route share ONE implementation: these cases prove that implementation provisions the
  * table on a live database, and `field-group-route-delegates.test.ts` proves the route reaches it
  * instead of writing the row itself. Neither half stands alone.
  *
@@ -75,7 +64,6 @@ for (const dialect of getConfiguredTestDialects()) {
     // Per-dialect slugs: the suites share one process, so a name reused across them turns a leaked
     // row into a duplicate-slug rejection in a later suite rather than a failure where it leaked.
     const viaDispatcher = `fg_${dialect.slice(0, 2)}_disp`;
-    const viaDirect = `fg_${dialect.slice(0, 2)}_direct`;
 
     it("the dispatcher creates the table", async () => {
       current = await createTestNextly({ dialect });
@@ -90,30 +78,16 @@ for (const dialect of getConfiguredTestDialects()) {
       // The recorded outcome FIRST: it names the problem, where a bare "table missing" only says
       // the end state is wrong.
       expect(row?.migrationStatus).toBe("applied");
-      expect(await current.adapter.tableExists(`comp_${viaDispatcher}`)).toBe(
+      expect(await current.adapter.tableExists(`fg_${viaDispatcher}`)).toBe(
         true
       );
-    });
-
-    it("the Direct API creates the table", async () => {
-      current = await createTestNextly({ dialect });
-
-      await current.nextly.fieldGroups.create({
-        slug: viaDirect,
-        label: "Via direct API",
-        fields: FIELDS,
-      });
-
-      const row = await registryRow(current, viaDirect);
-      expect(row?.migrationStatus).toBe("applied");
-      expect(await current.adapter.tableExists(`comp_${viaDirect}`)).toBe(true);
     });
 
     it("refuses a create whose slug names a table another field group owns", async () => {
       current = await createTestNextly({ dialect });
 
       // Two DIFFERENT slugs naming ONE physical table, which is the case a slug-keyed check cannot
-      // see: a slug is normalised on its way to a table name, so these two are `comp_<...>_held`
+      // see: a slug is normalised on its way to a table name, so these two are `fg_<...>_held`
       // alike while looking like two free slugs.
       const held = `fg_${dialect.slice(0, 2)}_held`;
       const collides = held.replace(/_held$/, "-held");
@@ -130,11 +104,15 @@ for (const dialect of getConfiguredTestDialects()) {
       // second of those rebinds the EXISTING field group to this request's fields. The address rule
       // sees the two share a snake_case form before the table check sees they share a table.
       await expect(
-        current.nextly.fieldGroups.create({
-          slug: collides,
-          label: "Wants the same table",
-          fields: [{ name: "different", type: "text" }],
-        })
+        dispatchComponents(
+          "createComponent",
+          {},
+          {
+            slug: collides,
+            label: "Wants the same table",
+            fields: [{ name: "different", type: "text" }],
+          }
+        )
       ).rejects.toMatchObject({
         code: "VALIDATION_ERROR",
         publicData: { errors: [{ code: "SLUG_SAME_SNAKE_CASE" }] },
@@ -144,7 +122,7 @@ for (const dialect of getConfiguredTestDialects()) {
       // buys. Its own fields still describe it.
       const row = await registryRow(current, held);
       expect(row?.migrationStatus).toBe("applied");
-      expect(await current.adapter.tableExists(`comp_${held}`)).toBe(true);
+      expect(await current.adapter.tableExists(`fg_${held}`)).toBe(true);
     });
   });
 }

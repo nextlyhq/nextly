@@ -12,8 +12,10 @@ import type { Media } from "../media";
  * MediaCard component props
  *
  * One tile of the media grid: the image fitted inside a square of neutral
- * backdrop, from the lightest stored copy `mediaImageSrc` chooses, with the
- * name and the file's facts underneath.
+ * backdrop, from the 320 px admin thumbnail `mediaImageSrc` chooses for a
+ * tile (an older item's stored thumbnail, or its original, when it has none),
+ * with the name and the file's facts underneath. While the image downloads
+ * the square shows the item's main color.
  *
  * ```
  * ┌─────────────────┐
@@ -109,6 +111,12 @@ export type MediaCardProps = {
    * Callback when "Download" action is clicked in actions menu
    */
   onDownload?: (media: Media) => void;
+
+  /**
+   * Whether the tile is on the first screen, so its picture loads at once
+   * rather than lazily. Defaults to `false`.
+   */
+  eager?: boolean;
 
   /**
    * Optional CSS class name for additional styling

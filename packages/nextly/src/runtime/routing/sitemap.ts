@@ -7,13 +7,20 @@
  * caller-supplied lets `nextly` stay independent of the plugin while the plugin
  * owns the agnostic source of truth. The `next` import is type-only.
  *
+ * A staging site serves no sitemap: `/sitemap.xml` answers not found there,
+ * before the provider is asked. That is decided when the sitemap is asked for,
+ * never when the site is built, so one build is served as staging and as
+ * production; the entries keep their cache either way.
+ *
  * @module runtime/routing/sitemap
  */
 import type { MetadataRoute } from "next";
 
+import { deploySearchDefault } from "../../domains/environments/deploy";
 import { cachedFind } from "../cache/cached-find";
 
 import { deferToRequest } from "./defer-to-request";
+import { notFoundFrom } from "./not-found";
 
 /** A sitemap entry (a superset-compatible slice of Next's `MetadataRoute.Sitemap`). */
 export interface NextlySitemapEntry {
@@ -87,7 +94,7 @@ export function nextlySitemap(
   // build-time prerender either) and read uncached so it always stays current.
   if (!hasTags && revalidate === false) {
     return async () => {
-      await deferToRequest();
+      await servedHere();
       return normalize(await options.entries());
     };
   }
@@ -98,12 +105,25 @@ export function nextlySitemap(
     "sitemap",
     ...(options.tags ?? []),
   ];
-  return () =>
-    cachedFind(async () => normalize(await options.entries()), {
+  return async () => {
+    await servedHere();
+    return cachedFind(async () => normalize(await options.entries()), {
       tags: options.tags ?? [],
       keyParts,
       revalidate,
     });
+  };
+}
+
+/**
+ * Wait for the request, then answer not found where the site serves no
+ * sitemap (a staging site), through Next.js's not-found. Waiting first keeps
+ * Next.js from building the answer ahead, when the environment it would read
+ * is the build's rather than the server's.
+ */
+async function servedHere(): Promise<void> {
+  await deferToRequest();
+  if (deploySearchDefault() === "noindex-no-sitemap") notFoundFrom()();
 }
 
 /** Map entries to Next's sitemap shape, dropping ones without a URL. */

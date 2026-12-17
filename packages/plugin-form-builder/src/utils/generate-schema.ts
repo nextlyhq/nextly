@@ -32,8 +32,10 @@ import type {
   ConsentFormField,
 } from "../types";
 
+import { pickCountRefusal, pickLimitsOf } from "./choice-limits";
 import { consentAnswerOf } from "./consent";
 import { ENFORCED_VALIDATION_RULES } from "./enforced-validation";
+import { otherAnswerRefusal, otherChoiceOf } from "./other-choice";
 
 // ============================================================
 // Main Schema Generator
@@ -408,23 +410,74 @@ function generateTextareaSchema(field: TextareaFormField): z.ZodTypeAny {
 }
 
 /**
+ * One answer of a field offering Other: a choice's value, or what the visitor
+ * typed, trimmed, within the limit. The Other tick, or nothing typed, is
+ * refused in plain words (`otherAnswerRefusal`).
+ */
+function otherAnswer(values: readonly string[]): z.ZodTypeAny {
+  return z.string().superRefine((answer, context) => {
+    const refusal = otherAnswerRefusal(answer, values);
+    if (refusal !== undefined)
+      context.addIssue({ code: "custom", message: refusal });
+  });
+}
+
+/**
+ * A set of checkboxes' answers held to the number of picks it asks for,
+ * where it asks for one: a count outside it is refused with the rule's own
+ * words. Left with none is for `required` to judge.
+ */
+function withPickLimits<T extends z.ZodType<unknown[]>>(
+  schema: T,
+  field: SelectFormField
+): z.ZodType<unknown[]> {
+  const limits = pickLimitsOf(field);
+  if (limits === undefined) return schema;
+  const choices = new Set(field.options.map(option => option.value));
+  const offersOther = otherChoiceOf(field) !== undefined;
+  return schema.superRefine((picked, context) => {
+    const answers = picked.map(String);
+    const listedAnswers = answers.filter(answer => choices.has(answer));
+    // Each choice once, as a post can repeat a value a box sends once.
+    const listed = new Set(listedAnswers);
+    // Where Other is offered, its one box is one more pick: an answer that is
+    // none of the choices, or a choice's own words typed in it, which appears
+    // twice once the box is folded into the answer.
+    const other =
+      offersOther &&
+      (listedAnswers.length < answers.length ||
+        listedAnswers.length > listed.size);
+    const refusal = pickCountRefusal(listed.size + (other ? 1 : 0), limits);
+    if (refusal !== undefined) {
+      context.addIssue({ code: "custom", message: refusal });
+    }
+  });
+}
+
+/**
  * Generate schema for select field.
  */
 function generateSelectSchema(field: SelectFormField): z.ZodTypeAny {
   const validValues = field.options.map(opt => opt.value);
 
   if (field.allowMultiple) {
-    // Multi-select: array of valid values
-    const schema = z.array(z.enum(validValues as [string, ...string[]]));
-
-    if (field.required) {
-      return schema.min(
-        1,
-        customMessage(field) || "Please select at least one option"
-      );
-    }
-
-    return schema.optional();
+    // A set of checkboxes offering Other keeps a typed answer beside its
+    // picks; one without takes only its choices' values.
+    const answers = z.array(
+      otherChoiceOf(field) === undefined
+        ? z.enum(validValues as [string, ...string[]])
+        : otherAnswer(validValues)
+    );
+    const schema = withPickLimits(
+      field.required
+        ? answers.min(
+            1,
+            customMessage(field) || "Please select at least one option"
+          )
+        : answers,
+      field
+    );
+    return field.required ? schema : schema.optional();
   }
 
   // Single select
@@ -460,6 +513,12 @@ function generateCheckboxSchema(field: CheckboxFormField): z.ZodTypeAny {
  */
 function generateRadioSchema(field: RadioFormField): z.ZodTypeAny {
   const validValues = field.options.map(opt => opt.value);
+
+  // Offering Other, it keeps a typed answer as well as a choice's value.
+  if (otherChoiceOf(field) !== undefined) {
+    const schema = otherAnswer(validValues);
+    return field.required ? schema : schema.optional();
+  }
 
   const schema = z.enum(validValues as [string, ...string[]], {
     error: () => customMessage(field) || "Please select an option",
@@ -640,6 +699,20 @@ export function transformFormData(
 }
 
 /**
+ * A field offering Other, its typed answers trimmed: kept as the visitor wrote
+ * them, without the spaces around. A choice's value is never changed.
+ */
+function trimmedOther(value: unknown, field: FormField): unknown {
+  if (otherChoiceOf(field) === undefined) return value;
+  const values = new Set(
+    (field as { options?: { value: string }[] }).options?.map(o => o.value)
+  );
+  const trim = (each: unknown) =>
+    typeof each === "string" && !values.has(each) ? each.trim() : each;
+  return Array.isArray(value) ? value.map(trim) : trim(value);
+}
+
+/**
  * Transform a single field value based on its type.
  */
 function transformFieldValue(value: unknown, field: FormField): unknown {
@@ -685,10 +758,14 @@ function transformFieldValue(value: unknown, field: FormField): unknown {
       // Ensure array for multi-select
       if (field.allowMultiple) {
         if (!Array.isArray(value)) {
-          return value ? [value] : [];
+          return trimmedOther(value ? [value] : [], field);
         }
+        return trimmedOther(value, field);
       }
       return value;
+
+    case "radio":
+      return trimmedOther(value, field);
 
     default:
       return value;

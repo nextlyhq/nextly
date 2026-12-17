@@ -18,6 +18,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
+import { labelInSentence } from "@admin/lib/collection-label";
 import { navigateTo } from "@admin/lib/navigation";
 import type { OpenableCollection } from "@admin/lib/navigation/document-address";
 import { useCreateDialogOf } from "@admin/lib/navigation/useDocumentAddress";
@@ -26,21 +27,6 @@ import {
   type DocumentCreateDialogProps,
 } from "@admin/lib/plugins/component-registry";
 import { entryKeys } from "@admin/services/entryApi";
-
-/**
- * A collection's singular name inside a title: lowered where it is an
- * ordinary word ("Page" → "page"), kept where it reads as a name or an
- * acronym ("FAQ", "iPhone guide"), so the dialog reads "New page".
- */
-function inSentence(label: string): string {
-  const [first, second] = [...label];
-  if (first === undefined) return label;
-  const ordinary =
-    first === first.toUpperCase() &&
-    first !== first.toLowerCase() &&
-    (second === undefined || second === second.toLowerCase());
-  return ordinary ? first.toLowerCase() + label.slice(first.length) : label;
-}
 
 /** What the list hands the hook: its collection and how a row is addressed. */
 interface ListCreateDialogOptions {
@@ -127,7 +113,7 @@ export function useListCreateDialog({
               opener.current.focus();
             }}
           >
-            <DialogTitle>New {inSentence(labels.singular)}</DialogTitle>
+            <DialogTitle>New {labelInSentence(labels.singular)}</DialogTitle>
             {opened === null ? null : (
               <PluginSlot
                 path={opened}

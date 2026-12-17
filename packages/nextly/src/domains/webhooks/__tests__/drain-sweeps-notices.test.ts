@@ -1,5 +1,6 @@
 /**
- * The scheduled drain sweeps notices past the activity log's window.
+ * The scheduled drain sweeps notices past the Inbox's own windows, whatever
+ * the activity log's retention says.
  *
  * Write paths offer the notices pass capped, and an install that stops
  * writing offers it never; the drain is the trigger that keeps running, so it
@@ -9,6 +10,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { resolveAuditRetentionConfig } from "../../audit/retention-config";
+import {
+  NOTICES_MAX_BATCHES_PER_RUN,
+  NOTICES_PRUNE_INTERVAL_MS,
+} from "../../notices/prune";
 import { NOTICES_RETENTION_DRAIN_GATE_KEY } from "../../retention/gate";
 import { runDrain } from "../run-drain";
 
@@ -61,21 +66,24 @@ function drain(
 }
 
 describe("the scheduled drain and notices", () => {
-  it("sweeps notices on its own marker, under the activity log's window", async () => {
-    const claimed: string[] = [];
+  it("sweeps notices on its own marker, on the Inbox's own interval", async () => {
+    const claimed: [string, number][] = [];
     const store = oneOldNotice();
     const result = await drain({
-      auditPolicy: resolveAuditRetentionConfig({ activityMaxAgeMs: 1000 }),
+      notices: true,
       prune: { adapter: store.adapter } as never,
       gate: {
-        claim: async (key: string) => {
-          claimed.push(key);
+        claim: async (key: string, dueBefore: Date, now: Date) => {
+          claimed.push([key, now.getTime() - dueBefore.getTime()]);
           return true;
         },
         release: async () => undefined,
       },
     });
-    expect(claimed).toContain(NOTICES_RETENTION_DRAIN_GATE_KEY);
+    expect(claimed).toContainEqual([
+      NOTICES_RETENTION_DRAIN_GATE_KEY,
+      NOTICES_PRUNE_INTERVAL_MS,
+    ]);
     expect(store.tables).toContain("delete:nextly_notices");
     expect(result.pruned.notices).toBe(1);
   });
@@ -98,6 +106,7 @@ describe("the scheduled drain and notices", () => {
           activityMaxAgeMs: 1000,
           maxBatchesPerRun: 50,
         }),
+        notices: true,
         prune: {
           adapter: {
             select: async (table: string) =>
@@ -110,7 +119,7 @@ describe("the scheduled drain and notices", () => {
         gate: { claim: async () => true, release: async () => undefined },
       },
     });
-    expect(deletes.mock.calls.length).toBeLessThan(50);
+    expect(deletes.mock.calls.length).toBeLessThan(NOTICES_MAX_BATCHES_PER_RUN);
     expect(result.pruned.notices).toBe(deletes.mock.calls.length * 500);
   });
 
@@ -132,6 +141,7 @@ describe("the scheduled drain and notices", () => {
       maxDurationMs: 12_000,
       retention: {
         auditPolicy: resolveAuditRetentionConfig({ activityMaxAgeMs: 1000 }),
+        notices: true,
         oneTimeSecrets: true,
         prune: {
           adapter: {
@@ -157,10 +167,30 @@ describe("the scheduled drain and notices", () => {
     expect(released).toContain(NOTICES_RETENTION_DRAIN_GATE_KEY);
   });
 
-  it("leaves notices alone when the activity log keeps everything", async () => {
+  it("sweeps notices when the activity log keeps everything", async () => {
+    // The activity log's setting governs the activity log alone: a site that
+    // keeps its log for ever still has its Inbox cleaned up.
     const claimed: string[] = [];
     const result = await drain({
       auditPolicy: resolveAuditRetentionConfig({ activityMaxAgeMs: false }),
+      notices: true,
+      prune: { adapter: oneOldNotice().adapter } as never,
+      gate: {
+        claim: async (key: string) => {
+          claimed.push(key);
+          return true;
+        },
+        release: async () => undefined,
+      },
+    });
+    expect(claimed).toContain(NOTICES_RETENTION_DRAIN_GATE_KEY);
+    expect(result.pruned.notices).toBe(1);
+  });
+
+  it("leaves notices alone when no configuration carried their sweep", async () => {
+    const claimed: string[] = [];
+    const result = await drain({
+      auditPolicy: resolveAuditRetentionConfig({ activityMaxAgeMs: 1000 }),
       prune: { adapter: oneOldNotice().adapter } as never,
       gate: {
         claim: async (key: string) => {

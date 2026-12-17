@@ -7,9 +7,8 @@
  * @module components/features/schema-builder/HooksEditor/utils/prebuiltHooks
  */
 
-import { z } from "zod";
-
 import type * as Icons from "@admin/components/icons";
+import { z } from "@admin/lib/forms/form-zod";
 
 // ============================================================
 // Pre-built Hook Definitions
@@ -49,48 +48,62 @@ export interface PrebuiltHookConfig {
   description: string;
   hookType: PrebuiltHookType;
   category: PrebuiltHookCategory;
-  configSchema: z.ZodSchema;
+  configSchema: z.ZodMiniType;
+}
+
+/**
+ * A setting's schema with the description the hooks editor labels it by.
+ * `z.describe()` keeps it in zod's global registry, where the chained API's
+ * `.describe()` kept it, and `getDescription` reads it back.
+ * Written with `zod/mini`, as every admin schema is, so no route ships zod's
+ * chained API.
+ */
+function described<T extends z.ZodMiniType>(schema: T, description: string): T {
+  return schema.check(z.describe(description));
 }
 
 /**
  * Configuration schema for auto-slug hook.
  */
 const autoSlugConfigSchema = z.object({
-  sourceField: z.string().describe("Field to generate slug from"),
-  targetField: z.string().default("slug").describe("Field to store slug in"),
-  overwriteExisting: z
-    .boolean()
-    .default(false)
-    .describe("Overwrite existing slug values"),
+  sourceField: described(z.string(), "Field to generate slug from"),
+  targetField: described(
+    z._default(z.string(), "slug"),
+    "Field to store slug in"
+  ),
+  overwriteExisting: described(
+    z._default(z.boolean(), false),
+    "Overwrite existing slug values"
+  ),
 });
 
 /**
  * Configuration schema for audit fields hook.
  */
 const auditFieldsConfigSchema = z.object({
-  createdByField: z
-    .string()
-    .default("createdBy")
-    .describe("Field for creator user ID"),
-  updatedByField: z
-    .string()
-    .default("updatedBy")
-    .describe("Field for updater user ID"),
+  createdByField: described(
+    z._default(z.string(), "createdBy"),
+    "Field for creator user ID"
+  ),
+  updatedByField: described(
+    z._default(z.string(), "updatedBy"),
+    "Field for updater user ID"
+  ),
 });
 
 /**
  * Configuration schema for unique validation hook.
  */
 const uniqueValidationConfigSchema = z.object({
-  field: z.string().describe("Field to validate"),
-  errorMessage: z
-    .string()
-    .default("This value is already in use")
-    .describe("Error message for duplicate values"),
-  caseInsensitive: z
-    .boolean()
-    .default(false)
-    .describe("Case-insensitive comparison"),
+  field: described(z.string(), "Field to validate"),
+  errorMessage: described(
+    z._default(z.string(), "This value is already in use"),
+    "Error message for duplicate values"
+  ),
+  caseInsensitive: described(
+    z._default(z.boolean(), false),
+    "Case-insensitive comparison"
+  ),
 });
 
 /**

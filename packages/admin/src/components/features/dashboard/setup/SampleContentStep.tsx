@@ -5,8 +5,8 @@
  * buttons on that line, and, while a load or its outcome is on show, a panel under the steps that
  * says it in full:
  *
- * - offered: Add samples and No thanks, only to a person the project's route would let load, while
- *   the site holds no entry and nobody answered;
+ * - offered: Add samples, only to a person the project's route would let load, while the site holds
+ *   no entry and nobody answered, with the card's own Skip beside it;
  * - loading: says so, from whichever tab started it, until it reports;
  * - a load started and never reported: "A load started at <time> has not finished", with "Add your
  *   first entry" and nothing else, however long ago it started;
@@ -112,17 +112,13 @@ export function sampleHint(view: SampleView): SampleHint | undefined {
   }
 }
 
-/** The step's buttons while the load is offered: Add samples, and No thanks beside it. */
+/**
+ * The step's button while the load is offered: Add samples. Skipping it is the card's own Skip,
+ * which every step but the account has, kept per person and restorable.
+ */
 export function SampleContentActions({ sample }: { sample: SampleRunState }) {
   if (sample.view.kind !== "offer") return null;
-  return (
-    <>
-      <SampleAction onClick={sample.load}>Add samples</SampleAction>
-      <SampleAction onClick={sample.decline} quiet>
-        No thanks
-      </SampleAction>
-    </>
-  );
+  return <SampleAction onClick={sample.load}>Add samples</SampleAction>;
 }
 
 /** "Add your first entry", where a load's outcome offers it and the step is open. */

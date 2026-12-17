@@ -1,37 +1,58 @@
 /**
  * The indexes of the extendable core tables, described once for all three
- * dialects, and the per-dialect functions that turn a description into
- * Drizzle index builders.
+ * dialects.
  *
- * Each dialect's table module passes its table's description through its own
- * function, so an index is declared in one place and a dialect cannot come to
- * carry a different set by an edit made to one file.
+ * Each dialect's table module passes its table's description through the
+ * function that turns one into that dialect's Drizzle index builders
+ * (`core-indexes-postgres`, `core-indexes-mysql`, `core-indexes-sqlite`), so an
+ * index is declared in one place and a dialect cannot come to carry a different
+ * set by an edit made to one file. Those functions are apart, and this imports
+ * nothing, so that a dialect's tables load that dialect alone.
  *
  * @module schemas/_internal/core-indexes
  */
-import {
-  index as mysqlIndex,
-  uniqueIndex as mysqlUniqueIndex,
-} from "drizzle-orm/mysql-core";
-import {
-  index as pgIndex,
-  uniqueIndex as pgUniqueIndex,
-} from "drizzle-orm/pg-core";
-import {
-  index as sqliteIndex,
-  uniqueIndex as sqliteUniqueIndex,
-} from "drizzle-orm/sqlite-core";
-
 /** One index: its name and the column KEYS it covers, in order. */
 export interface CoreIndex<K extends string> {
   readonly name: string;
   readonly columns: readonly [K, ...K[]];
   readonly unique?: true;
+  /**
+   * A hash index on PostgreSQL, for an equality lookup on one unbounded text
+   * column: a B-tree there refuses an entry past 2,704 bytes, so it would
+   * refuse to store a longer value, or to build over one already stored.
+   * MySQL and SQLite build the plain index. One column, never unique.
+   */
+  readonly method?: "hash";
+}
+
+/**
+ * Why PostgreSQL could not build `index` as a hash index, or null when it
+ * can: a hash index covers one column, never an expression list, and is
+ * never unique. The one rule both the Drizzle builder
+ * (`core-indexes-postgres`) and the DDL renderer (`createIndexSql`) refuse
+ * by, so a declaration one of them would build is never built differently,
+ * or quietly without its uniqueness, by the other.
+ */
+export function unbuildableHashIndex(index: {
+  readonly name: string;
+  readonly unique?: boolean;
+  readonly columns: readonly string[];
+  readonly expression?: string;
+}): string | null {
+  if (index.unique !== true && index.columns.length === 1 && !index.expression)
+    return null;
+  return `Index "${index.name}" asks for a hash index, which PostgreSQL builds on one column only and never as unique.`;
 }
 
 export const USERS_INDEXES = [
   { name: "users_email_unique", columns: ["email"], unique: true },
   { name: "users_created_at_idx", columns: ["createdAt"] },
+  // The avatar a user holds, which media's Unused view and count ask after for
+  // every item ("is this file someone's avatar?"): a lookup by value, so the
+  // count's work does not grow with items times users. A hash index on
+  // PostgreSQL, where `image` is unbounded text that an avatar address of any
+  // length must still fit; the lookup is equality only.
+  { name: "users_image_idx", columns: ["image"], method: "hash" },
 ] as const satisfies readonly CoreIndex<string>[];
 
 // Performance indexes for common queries.
@@ -44,6 +65,9 @@ export const MEDIA_INDEXES = [
   { name: "media_uploaded_at_idx", columns: ["uploadedAt"] },
   // Filter by folder.
   { name: "media_folder_id_idx", columns: ["folderId"] },
+  // Find the records of one stored file by its fingerprint. Not unique: two
+  // records may share one file.
+  { name: "media_sha256_idx", columns: ["sha256"] },
 ] as const satisfies readonly CoreIndex<string>[];
 
 export const NEXTLY_JOBS_INDEXES = [
@@ -84,12 +108,50 @@ export const AUDIT_LOG_INDEXES = [
     name: "audit_log_target_principal_idx",
     columns: ["targetPrincipalKind", "targetPrincipalId"],
   },
+  // The Activity log's filters on this record, each newest first as its
+  // pages read: who acted, by kind (the Source filter, and what an API key
+  // did), and the agent filter's agent, session and door, rare on this record
+  // and so otherwise found by reading it whole.
+  {
+    name: "idx_audit_log_actor_kind",
+    columns: ["actorKind", "createdAt"],
+  },
+  {
+    name: "idx_audit_log_agent_name",
+    columns: ["agentName", "createdAt"],
+  },
+  {
+    name: "idx_audit_log_agent_session",
+    columns: ["agentSessionId", "createdAt"],
+  },
+  { name: "idx_audit_log_door", columns: ["door", "createdAt"] },
 ] as const satisfies readonly CoreIndex<string>[];
 
 export const ACTIVITY_LOG_INDEXES = [
   { name: "idx_activity_log_created_at", columns: ["createdAt"] },
   { name: "idx_activity_log_collection", columns: ["collection", "createdAt"] },
   { name: "idx_activity_log_user_id", columns: ["userId", "createdAt"] },
+  // The two filters the activity read takes for agents: one agent's rows, and
+  // one agent session's, each newest first as the feed pages.
+  {
+    name: "idx_activity_log_agent_name",
+    columns: ["agentName", "createdAt"],
+  },
+  {
+    name: "idx_activity_log_agent_session",
+    columns: ["agentSessionId", "createdAt"],
+  },
+  // The Activity log's filters on this record, each newest first as its
+  // pages read: who acted, by kind (the Source filter, and what an API key
+  // did); one entry's rows (an entry's History opens the log filtered to
+  // it); what was done; and the agent filter's door.
+  {
+    name: "idx_activity_log_actor_type",
+    columns: ["actorType", "createdAt"],
+  },
+  { name: "idx_activity_log_entry", columns: ["entryId", "createdAt"] },
+  { name: "idx_activity_log_action", columns: ["action", "createdAt"] },
+  { name: "idx_activity_log_door", columns: ["door", "createdAt"] },
 ] as const satisfies readonly CoreIndex<string>[];
 
 export const NOTICES_INDEXES = [
@@ -113,6 +175,29 @@ export const NOTICES_INDEXES = [
   },
   // Retention removes the oldest first.
   { name: "nextly_notices_created_idx", columns: ["createdAt"] },
+  // A tab's page, in the order it pages: the person's items of one intent
+  // not yet Done (or Done), newest written first, ties by id. The unread
+  // count reads `nextly_notices_user_idx`, which starts with the person and
+  // `readAt`.
+  {
+    name: "nextly_notices_tab_idx",
+    columns: ["userId", "intent", "doneAt", "updatedAt", "id"],
+  },
+  // A person's open alerts, which the Alerts count and the critical mark read.
+  {
+    name: "nextly_notices_open_idx",
+    columns: ["userId", "intent", "resolvedAt"],
+  },
+] as const satisfies readonly CoreIndex<string>[];
+
+export const NOTICE_SETTINGS_INDEXES = [
+  // One choice per person and kind: the row a save replaces, and what a
+  // person's settings and every read of their kinds look up.
+  {
+    name: "nextly_notice_settings_user_kind_uidx",
+    columns: ["userId", "kind"],
+    unique: true,
+  },
 ] as const satisfies readonly CoreIndex<string>[];
 
 export const DASHBOARD_PINS_INDEXES = [
@@ -198,6 +283,22 @@ export const TRANSLATION_SOURCES_INDEXES = [
   },
 ] as const satisfies readonly CoreIndex<string>[];
 
+export const TRANSLATION_SUGGESTIONS_INDEXES = [
+  // One open suggestion per text and language of a document. It also serves
+  // reading or removing a document's suggestions by its leading columns.
+  {
+    name: "nextly_translation_suggestions_uidx",
+    columns: ["scopeKind", "scopeSlug", "entryId", "targetLocale", "unitKey"],
+    unique: true,
+  },
+  // One field's suggestions across every document, which a field's rename or
+  // removal reaches.
+  {
+    name: "nextly_translation_suggestions_field_idx",
+    columns: ["scopeKind", "scopeSlug", "fieldPath"],
+  },
+] as const satisfies readonly CoreIndex<string>[];
+
 export const DASHBOARD_PREFERENCES_INDEXES = [
   // One value per reader per key.
   {
@@ -239,45 +340,15 @@ export const NEXTLY_RELEASES_INDEXES = [
   { name: "nextly_releases_published_idx", columns: ["publishedAt"] },
 ] as const satisfies readonly CoreIndex<string>[];
 
-type PgIndexColumn = Parameters<ReturnType<typeof pgIndex>["on"]>[0];
-type MysqlIndexColumn = Parameters<ReturnType<typeof mysqlIndex>["on"]>[0];
-type SqliteIndexColumn = Parameters<ReturnType<typeof sqliteIndex>["on"]>[0];
-
-/** PostgreSQL index builders for `indexes`, over a table's extra-config columns. */
-export function pgIndexes<K extends string>(
-  indexes: readonly CoreIndex<K>[],
-  table: Record<K, PgIndexColumn>
-) {
-  return indexes.map(({ name, unique, columns: [head, ...tail] }) =>
-    (unique ? pgUniqueIndex : pgIndex)(name).on(
-      table[head],
-      ...tail.map(key => table[key])
-    )
-  );
-}
-
-/** MySQL index builders for `indexes`, over a table's extra-config columns. */
-export function mysqlIndexes<K extends string>(
-  indexes: readonly CoreIndex<K>[],
-  table: Record<K, MysqlIndexColumn>
-) {
-  return indexes.map(({ name, unique, columns: [head, ...tail] }) =>
-    (unique ? mysqlUniqueIndex : mysqlIndex)(name).on(
-      table[head],
-      ...tail.map(key => table[key])
-    )
-  );
-}
-
-/** SQLite index builders for `indexes`, over a table's extra-config columns. */
-export function sqliteIndexes<K extends string>(
-  indexes: readonly CoreIndex<K>[],
-  table: Record<K, SqliteIndexColumn>
-) {
-  return indexes.map(({ name, unique, columns: [head, ...tail] }) =>
-    (unique ? sqliteUniqueIndex : sqliteIndex)(name).on(
-      table[head],
-      ...tail.map(key => table[key])
-    )
-  );
-}
+export const TRASH_INDEXES = [
+  // A trashed item found by its collection and its own id, as a restore by
+  // id and a list of one collection's trash read it.
+  { name: "nextly_trash_item_idx", columns: ["scopeSlug", "itemId"] },
+  // The items past their purge date, which the daily clean-up removes.
+  { name: "nextly_trash_purge_idx", columns: ["purgeAt"] },
+  // The list, newest first.
+  { name: "nextly_trash_trashed_at_idx", columns: ["trashedAt"] },
+  // Whether a deletion's history is still held by an entry in the trash,
+  // which the history's retention asks before removing it.
+  { name: "nextly_trash_deleted_event_idx", columns: ["deletedEventId"] },
+] as const satisfies readonly CoreIndex<string>[];

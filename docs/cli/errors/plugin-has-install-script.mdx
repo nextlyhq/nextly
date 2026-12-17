@@ -1,0 +1,24 @@
+---
+title: PLUGIN_HAS_INSTALL_SCRIPT
+description: "A plugin's own package declares an install script (`preinstall`, `install` or `postinstall`). `nextly plugins add` never runs a plugin's own scripts, so it refuses the plugin before installing anything."
+---
+
+## Cause
+
+A plugin's own package declares an install script (`preinstall`, `install` or `postinstall`). `nextly plugins add` never runs a plugin's own scripts, so it refuses the plugin before installing anything.
+
+Nextly never runs a plugin's own install scripts: what a plugin needs (its config entry, env vars, files, tables and install step on the database) is declared in the `nextly` key of its package.json and applied by `nextly plugins add`, with a plan first and a way back. A package manager runs `preinstall`, `install` and `postinstall` when it installs a package, and so does a native build (`binding.gyp`), so a plugin whose own package declares one is refused before anything is installed. Nothing was installed or changed. A plugin's dependencies are not refused: they follow your package manager's own rules, and the plan names each one that has a build script.
+
+## Fix
+
+- Ask the plugin's author to remove the script and declare what it sets up instead.
+- If it is your own plugin, move what the script does into the declaration (or the plugin's `onInstall` step, which runs on the database), remove the script, publish, and run the command again.
+
+## Example
+
+```text
+✗ @acme/seo 1.0.0 declares an install script (`postinstall`).
+  Why:  Nextly never runs a plugin's own install scripts: what a plugin needs is declared in its package.json and applied by `nextly plugins add`, with a plan first and a way back. Nothing was installed or changed.
+  Next: Ask the plugin's author to remove the script and declare what it sets up instead; if it is your own plugin, remove it, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-has-install-script  (PLUGIN_HAS_INSTALL_SCRIPT)
+```

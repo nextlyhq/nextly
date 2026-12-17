@@ -32,11 +32,12 @@ src/types/nextly-types.ts
 src/db/schemas/collections/
 src/db/migrations/
 
-# Uploaded media at runtime (the local-disk storage adapter writes here).
+# Uploaded media kept in public/ by earlier versions, until moved.
 # Seed media lives at seed/media/ and IS committed.
 public/uploads/
 
-# Nextly runtime logs (migrations, doctor, etc.) — re-generated each boot.
+# Nextly runtime logs (migrations, doctor, etc.) — re-generated each boot —
+# and the files kept on the local disk (.nextly/uploads, .nextly/private).
 .nextly/
 
 # misc

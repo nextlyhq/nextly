@@ -220,6 +220,8 @@ interface PreviousEntityRecords {
 
 /** A migration's companion statements: guards to lead the file, the rest to follow its DDL. */
 export interface MigrationCompanionSwitches {
+  /** The changes the UP's statements make, each naming the translations table it changes. */
+  ops: ChangeColumnTypeOp[];
   up: { guards: string[]; rest: string[] };
   down: { guards: string[]; rest: string[] };
 }
@@ -266,7 +268,7 @@ export function migrationCompanionSwitches(args: {
       args.dialect
     ),
   });
-  return { up: split(ops), down: split(inverseCompanionOps(ops)) };
+  return { ops, up: split(ops), down: split(inverseCompanionOps(ops)) };
 }
 
 /**

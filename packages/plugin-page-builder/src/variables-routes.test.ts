@@ -12,7 +12,11 @@ import {
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
-import { variableUsagePath, variableWhereUsedPath } from "./library-contract";
+import {
+  variableUncountedPath,
+  variableUsagePath,
+  variableWhereUsedPath,
+} from "./library-contract";
 import type { StoredDocuments, StoredUse } from "./shared-style-rescan";
 import type { SharedStyleUsageSource } from "./shared-styles-routes";
 import {
@@ -181,13 +185,28 @@ describe("the variable routes' permissions", () => {
       ["GET", "/variables/where-used", undefined],
       ["POST", "/variables/remove", "update-renamed_site-style"],
       ["POST", "/variables/clean-up", "update-renamed_site-style"],
+      ["GET", "/variables/uncounted", undefined],
     ]);
   });
 
   it("refuses a read to a caller who may not read Design, before reading anything", async () => {
     const usage = vi.fn(() => usageOf(WHOLE).source);
-    const [usageRoute, whereUsedRoute] = variableRoutes({ ...setup, usage });
+    const uncovered = vi.fn(() => ({
+      list: async function* () {},
+      forms: async () => [],
+    }));
+    const routes = variableRoutes({ ...setup, usage, uncovered });
+    const [usageRoute, whereUsedRoute] = routes;
+    const uncountedRoute = routes.at(-1);
     for (const ctx of [holding("read-pages"), { ...holding(), caller: null }]) {
+      expect(
+        await refusal(
+          uncountedRoute!.handler(
+            new Request(`http://local${variableUncountedPath(["t-accent"])}`),
+            ctx as never
+          )
+        )
+      ).toMatchObject({ code: "FORBIDDEN" });
       expect(
         await refusal(
           usageRoute!.handler(usageRequest("t-accent"), ctx as never)
@@ -203,6 +222,7 @@ describe("the variable routes' permissions", () => {
       ).toMatchObject({ code: "FORBIDDEN" });
     }
     expect(usage).not.toHaveBeenCalled();
+    expect(uncovered).not.toHaveBeenCalled();
   });
 });
 

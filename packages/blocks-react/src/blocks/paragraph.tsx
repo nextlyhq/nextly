@@ -9,14 +9,15 @@
  *
  * Version 2 stores the words as a one-paragraph rich value
  * (`toOneParagraph`), the format the rich-text block stores, restricted to
- * those three marks and line breaks. Version 1 stored a plain string; its
- * upgrade reads the string as the paragraph, each `\n` a line break, so an
- * older Text loses nothing.
+ * those three marks, line breaks and the words' colours. Version 1 stored a
+ * plain string; its upgrade reads the string as the paragraph, each `\n` a
+ * line break, so an older Text loses nothing.
  *
  * The restriction is applied when the value is READ as well as when the editor
  * writes it: whatever a document holds there — an older string, a value bound
  * from a text field, a value written by an import with a heading in it — is
- * drawn as one paragraph of its words and the three marks, never as more.
+ * drawn as one paragraph of its words, the three marks and the colours, never
+ * as more.
  *
  * The prop's TYPE stays the one a line of words has, so a binding fills it
  * from a text field (never a rich-text one) and a component exposes it as
@@ -54,6 +55,7 @@ export function renderParagraph({
   className,
   markProp,
   bound,
+  hostPolicy,
 }: BlockRenderArgs<ParagraphProps>): ReactElement {
   // A bound date keeps its machine-readable value: the binding filled the prop
   // with the formatted words, which are drawn inside a `<time>`.
@@ -66,7 +68,10 @@ export function renderParagraph({
   }
   return (
     <p className={className} {...markProp?.("text")}>
-      <RichTextParagraphContent value={toOneParagraph(props.text).value} />
+      <RichTextParagraphContent
+        value={toOneParagraph(props.text).value}
+        hostPolicy={hostPolicy}
+      />
     </p>
   );
 }
@@ -110,6 +115,9 @@ export const paragraph: BlockDefinition<ParagraphProps, PageContext> =
         type: "textarea",
         inline: true,
         [ONE_PARAGRAPH_OPTION]: true,
+        // Shown on the canvas while it is empty, so a new Text is placed
+        // with no words of its own (the example below is for previews).
+        placeholder: "Type text…",
       },
     },
     defaultProps: { text: EMPTY_TEXT },
@@ -126,6 +134,8 @@ export const paragraph: BlockDefinition<ParagraphProps, PageContext> =
       dimensions: true,
       background: true,
       border: true,
+      // A box casts a shadow, as a container's or a button's does.
+      shadow: true,
       effects: true,
       position: true,
     },

@@ -50,6 +50,8 @@ import {
 
 import { keywordLabel } from "../inspector/style-inspector/style-keyword-labels";
 
+import { lengthInPx, readableNumber } from "./fluid-size";
+
 /**
  * The grammar CSS calls a `<number>`: an optional sign, digits with an optional
  * decimal part, and an optional exponent.
@@ -157,6 +159,28 @@ export function measurementOf(
   // with the test already made.
   if (typeof value !== "string") return undefined;
   return measurementOfText(value);
+}
+
+/** The units whose length is read out in px beside it. */
+const READ_IN_PX: ReadonlySet<string> = new Set(["rem", "em"]);
+
+/**
+ * A length in rem or em read in px, for the read-out beside it ("2.25 rem ·
+ * 36 px"): at the 16px root the site's sizes are drawn at, read by the same
+ * rule a saved size's sample is, and said as people say a number ("36",
+ * "6.5"). A bare number is read in the unit the field shows. `undefined` for
+ * any other unit, or no length.
+ */
+export function pxReadingOf(
+  text: string,
+  shownUnit: string
+): string | undefined {
+  const measurement = measurementOfText(text);
+  if (measurement === undefined) return undefined;
+  const unit = measurement.unit === "" ? shownUnit : measurement.unit;
+  if (!READ_IN_PX.has(unit)) return undefined;
+  const px = lengthInPx(`${String(measurement.number)}${unit}`);
+  return px === undefined ? undefined : readableNumber(px);
 }
 
 /** The measurement a typed draft holds, when it holds exactly one. */

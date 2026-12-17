@@ -39,8 +39,8 @@ import {
   vi,
 } from "vitest";
 
-import { useEditorState, type EditorState } from "../editor-state";
-import { escapeFieldEdit, finishFieldEdit } from "../field-edit";
+import { useEditorState, type EditorState } from "../store/editor-state";
+import { escapeFieldEdit, finishFieldEdit } from "../store/field-edit";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -78,6 +78,8 @@ beforeEach(() => {
           dimensions: true,
           typography: true,
           effects: true,
+          // A shadow, for its sliders' drags.
+          shadow: true,
         },
         render: () => null,
       },
@@ -98,9 +100,11 @@ const PAGE: BlockDocument = {
       styles: {
         base: {
           [BASE_BREAKPOINT]: {
-            padding: { blockStart: "8px" },
+            minHeight: "8px",
             color: "#0000ff",
-            width: "12px",
+            // A length the Style tab draws a row for in Size: a width is
+            // drawn under Inside its parent instead.
+            maxWidth: "12px",
           },
         },
       },
@@ -245,17 +249,17 @@ describe("the Content tab's typed fields", () => {
   it("puts a Style value back on Escape, as it was before the edit", () => {
     mount();
     openStyle();
-    const field = row("padding").getByLabelText(
-      "Block start"
+    const field = row("minHeight").getByLabelText(
+      "Min height"
     ) as HTMLInputElement;
     act(() => field.focus());
     fireEvent.change(field, { target: { value: "" } });
     typeInto(field, "24");
-    expect(styleOf("padding")).toEqual({ blockStart: "24px" });
+    expect(styleOf("minHeight")).toBe("24px");
     act(() => {
       escapeFieldEdit(field);
     });
-    expect(styleOf("padding")).toEqual({ blockStart: "8px" });
+    expect(styleOf("minHeight")).toBe("8px");
     expect(editor().canUndo).toBe(false);
   });
 
@@ -297,7 +301,9 @@ describe("the Content tab's typed fields", () => {
   it("leaves a Style field's composing Enter to the input method too", () => {
     mount();
     openStyle();
-    const field = row("width").getByLabelText("Width") as HTMLInputElement;
+    const field = row("maxWidth").getByLabelText(
+      "Max width"
+    ) as HTMLInputElement;
     act(() => field.focus());
     fireEvent.change(field, { target: { value: "" } });
     typeInto(field, "2");
@@ -305,7 +311,7 @@ describe("the Content tab's typed fields", () => {
       true
     );
     typeInto(field, "0", "2");
-    expect(styleOf("width")).toBe("20px");
+    expect(styleOf("maxWidth")).toBe("20px");
     expect(editor().undoDepth).toBe(1);
   });
 
@@ -338,26 +344,26 @@ describe("the Content tab's typed fields", () => {
 });
 
 describe("the Style tab's typed fields", () => {
-  it("writes a padding value before blur, and keeps the last valid one while a unit is typed", () => {
+  it("writes a length before blur, and keeps the last valid one while a unit is typed", () => {
     mount();
     openStyle();
-    const field = row("padding").getByLabelText(
-      "Block start"
+    const field = row("minHeight").getByLabelText(
+      "Min height"
     ) as HTMLInputElement;
     fireEvent.change(field, { target: { value: "" } });
     typeInto(field, "24");
-    expect(styleOf("padding")).toEqual({ blockStart: "24px" });
+    expect(styleOf("minHeight")).toBe("24px");
     // The field shows what was typed, not the stored spelling.
     expect(field.value).toBe("24");
 
     typeInto(field, "p", "24");
     // Not a length yet: the canvas keeps 24px, and the field says why.
-    expect(styleOf("padding")).toEqual({ blockStart: "24px" });
+    expect(styleOf("minHeight")).toBe("24px");
     expect(field.value).toBe("24p");
     expect(field.getAttribute("aria-invalid")).toBe("true");
 
     typeInto(field, "x", "24p");
-    expect(styleOf("padding")).toEqual({ blockStart: "24px" });
+    expect(styleOf("minHeight")).toBe("24px");
     expect(field.getAttribute("aria-invalid")).toBeNull();
 
     fireEvent.blur(field);
@@ -365,7 +371,7 @@ describe("the Style tab's typed fields", () => {
     act(() => {
       void editor().undo();
     });
-    expect(styleOf("padding")).toEqual({ blockStart: "8px" });
+    expect(styleOf("minHeight")).toBe("8px");
   });
 
   it("keeps the previous colour while half a hex colour is typed", () => {
@@ -459,47 +465,53 @@ describe("the Style tab's typed fields", () => {
   it("keeps a unit picked straight after typing in the same undo step", () => {
     mount();
     openStyle();
-    const field = row("width").getByLabelText("Width") as HTMLInputElement;
-    const unit = row("width").getByLabelText("Unit for Width");
+    const field = row("maxWidth").getByLabelText(
+      "Max width"
+    ) as HTMLInputElement;
+    const unit = row("maxWidth").getByLabelText("Unit for Max width");
     fireEvent.change(field, { target: { value: "" } });
     typeInto(field, "20");
-    expect(styleOf("width")).toBe("20px");
+    expect(styleOf("maxWidth")).toBe("20px");
     // Focus moves from the field to its unit menu, and rem is picked.
     fireEvent.blur(field, { relatedTarget: unit });
     fireEvent.click(unit);
     fireEvent.click(screen.getByRole("option", { name: "rem" }));
-    expect(styleOf("width")).toBe("20rem");
+    expect(styleOf("maxWidth")).toBe("20rem");
     expect(editor().undoDepth).toBe(1);
     act(() => {
       void editor().undo();
     });
-    expect(styleOf("width")).toBe("12px");
+    expect(styleOf("maxWidth")).toBe("12px");
   });
 
   it("shows the stored unit beside the number again once Escape puts it back", () => {
     mount();
     openStyle();
-    const field = row("width").getByLabelText("Width") as HTMLInputElement;
+    const field = row("maxWidth").getByLabelText(
+      "Max width"
+    ) as HTMLInputElement;
     act(() => field.focus());
     fireEvent.change(field, { target: { value: "" } });
     typeInto(field, "20");
-    expect(styleOf("width")).toBe("20px");
+    expect(styleOf("maxWidth")).toBe("20px");
     act(() => {
       escapeFieldEdit(field);
     });
-    expect(styleOf("width")).toBe("12px");
+    expect(styleOf("maxWidth")).toBe("12px");
     // "12" beside a "px" suffix, as before the edit, not "12px" alone.
     expect(field.value).toBe("12");
-    expect(row("width").getByLabelText("Unit for Width").textContent).toBe(
-      "px"
-    );
+    expect(
+      row("maxWidth").getByLabelText("Unit for Max width").textContent
+    ).toBe("px");
     expect(document.activeElement).toBe(field);
   });
 
   it("writes a line height as it is typed, a number or a length", () => {
     mount();
     openStyle();
-    const field = screen.getByLabelText("Line height") as HTMLInputElement;
+    const field = row("lineHeight").getByLabelText(
+      "Line height"
+    ) as HTMLInputElement;
     typeInto(field, "1.8");
     expect(styleOf("lineHeight")).toBe(1.8);
     typeInto(field, "p", "1.8");
@@ -555,12 +567,12 @@ describe("the Style tab's drags", () => {
     return event;
   }
 
-  /** Press on padding's Block start label, and move to `x` from the press. */
+  /** Press on Min height's label, and move to `x` from the press. */
   function pressAndMove(...xs: number[]): HTMLInputElement {
     mount();
     openStyle();
-    const field = row("padding").getByLabelText(
-      "Block start"
+    const field = row("minHeight").getByLabelText(
+      "Min height"
     ) as HTMLInputElement;
     const label = document.querySelector(`label[for="${field.id}"]`);
     if (!(label instanceof HTMLElement)) throw new Error("no label");
@@ -578,28 +590,30 @@ describe("the Style tab's drags", () => {
   it("moves the canvas as a label is dragged, and the drag is one undo step", () => {
     pressAndMove(10);
     frame();
-    expect(styleOf("padding")).toEqual({ blockStart: "18px" });
+    expect(styleOf("minHeight")).toBe("18px");
     act(() => {
       document.dispatchEvent(pointer("pointermove", 120));
     });
     frame();
-    expect(styleOf("padding")).toEqual({ blockStart: "28px" });
+    expect(styleOf("minHeight")).toBe("28px");
 
     act(() => {
       document.dispatchEvent(pointer("pointerup", 125));
     });
-    expect(styleOf("padding")).toEqual({ blockStart: "33px" });
+    expect(styleOf("minHeight")).toBe("33px");
     expect(editor().undoDepth).toBe(1);
     act(() => {
       void editor().undo();
     });
-    expect(styleOf("padding")).toEqual({ blockStart: "8px" });
+    expect(styleOf("minHeight")).toBe("8px");
   });
 
   it("moves the canvas as the line height's label is dragged", () => {
     mount();
     openStyle();
-    const field = screen.getByLabelText("Line height") as HTMLInputElement;
+    const field = row("lineHeight").getByLabelText(
+      "Line height"
+    ) as HTMLInputElement;
     typeInto(field, "1.5");
     fireEvent.blur(field);
     const label = document.querySelector(`label[for="${field.id}"]`);
@@ -672,12 +686,154 @@ describe("the Style tab's drags", () => {
     expect(styleOf("opacity")).toBeUndefined();
   });
 
+  /**
+   * A shadow layer's slider in the Effects section, its track 100px wide
+   * from the left edge and its pointer captured, as a real press captures it.
+   */
+  function shadowSlider(name: string): HTMLElement {
+    const thumb: HTMLElement = row("boxShadow").getByRole("slider", { name });
+    const track =
+      thumb.parentElement?.closest<HTMLElement>("[data-orientation]");
+    if (track === null || track === undefined) throw new Error("no slider");
+    track.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        right: 100,
+        width: 100,
+        top: 0,
+        bottom: 10,
+        height: 10,
+      }) as DOMRect;
+    const captured = Element.prototype as unknown as Record<string, unknown>;
+    captured.setPointerCapture = () => {};
+    captured.releasePointerCapture = () => {};
+    captured.hasPointerCapture = () => true;
+    return track;
+  }
+
+  /** The card's shadow with one new layer added, as "+ Add layer" adds it. */
+  function withShadowLayer(): string {
+    mount();
+    openStyle();
+    fireEvent.click(
+      row("boxShadow").getByRole("button", { name: "+ Add layer" })
+    );
+    const added = styleOf("boxShadow");
+    if (typeof added !== "string") throw new Error("no layer added");
+    expect(editor().undoDepth).toBe(1);
+    return added;
+  }
+
+  it("moves the canvas as a shadow's Blur slider moves, as one undo step", () => {
+    const added = withShadowLayer();
+    // Blur reaches 0 to 128px, so x on the 100px track is x * 1.28px.
+    const track = shadowSlider("Blur slider");
+    act(() => {
+      track.dispatchEvent(pointer("pointerdown", 50));
+    });
+    frame();
+    expect(styleOf("boxShadow")).toContain(" 64px ");
+    act(() => {
+      track.dispatchEvent(pointer("pointermove", 25));
+    });
+    frame();
+    // Drawn before it is let go of.
+    expect(styleOf("boxShadow")).toContain(" 32px ");
+    act(() => {
+      track.dispatchEvent(pointer("pointerup", 25));
+    });
+    expect(styleOf("boxShadow")).toContain(" 32px ");
+    // The layer added is one step, and the whole drag one more.
+    expect(editor().undoDepth).toBe(2);
+    act(() => {
+      void editor().undo();
+    });
+    expect(styleOf("boxShadow")).toBe(added);
+  });
+
+  it("moves the canvas as a shadow colour's opacity slider moves, as one undo step", () => {
+    const added = withShadowLayer();
+    const track = shadowSlider("Opacity of layer 1's color");
+    act(() => {
+      track.dispatchEvent(pointer("pointerdown", 40));
+    });
+    frame();
+    const first = styleOf("boxShadow");
+    expect(first).not.toBe(added);
+    act(() => {
+      track.dispatchEvent(pointer("pointermove", 30));
+    });
+    frame();
+    const second = styleOf("boxShadow");
+    expect(second).not.toBe(first);
+    act(() => {
+      track.dispatchEvent(pointer("pointerup", 30));
+    });
+    expect(styleOf("boxShadow")).toBe(second);
+    expect(editor().undoDepth).toBe(2);
+    act(() => {
+      void editor().undo();
+    });
+    expect(styleOf("boxShadow")).toBe(added);
+  });
+
+  it("writes the last place of a shadow drag let go of before its frame, in the same step", () => {
+    const added = withShadowLayer();
+    const track = shadowSlider("Blur slider");
+    act(() => {
+      track.dispatchEvent(pointer("pointerdown", 50));
+    });
+    frame();
+    act(() => {
+      track.dispatchEvent(pointer("pointermove", 75));
+    });
+    // Let go before the frame the move waits for.
+    act(() => {
+      track.dispatchEvent(pointer("pointerup", 75));
+    });
+    expect(styleOf("boxShadow")).toContain(" 96px ");
+    expect(editor().undoDepth).toBe(2);
+    act(() => {
+      void editor().undo();
+    });
+    expect(styleOf("boxShadow")).toBe(added);
+  });
+
+  it("puts the shadow back when a slider's pointer is cancelled mid-drag, and records nothing", () => {
+    const added = withShadowLayer();
+    const track = shadowSlider("Blur slider");
+    act(() => {
+      track.dispatchEvent(pointer("pointerdown", 50));
+    });
+    frame();
+    expect(styleOf("boxShadow")).toContain(" 64px ");
+    act(() => {
+      track.dispatchEvent(pointer("pointercancel", 50));
+    });
+    expect(styleOf("boxShadow")).toBe(added);
+    expect(editor().undoDepth).toBe(1);
+  });
+
+  it("writes a key's step on a shadow slider at once, as an undo step of its own", () => {
+    withShadowLayer();
+    const thumb: HTMLElement = row("boxShadow").getByRole("slider", {
+      name: "Blur slider",
+    });
+    fireEvent.keyDown(thumb, { key: "ArrowRight" });
+    // No frame waited for: a key is no drag.
+    expect(styleOf("boxShadow")).toContain(" 13px ");
+    expect(editor().undoDepth).toBe(2);
+    fireEvent.keyDown(thumb, { key: "ArrowRight" });
+    expect(styleOf("boxShadow")).toContain(" 14px ");
+    expect(editor().undoDepth).toBe(3);
+  });
+
   it("moves the canvas as the colour picker is moved, and the gesture is one undo step", () => {
     mount();
     openStyle();
     row("color");
-    fireEvent.click(screen.getByRole("button", { name: /^Colour for / }));
-    const custom = screen.queryByRole("button", { name: "Custom colour" });
+    fireEvent.click(screen.getByRole("button", { name: /^Color for / }));
+    const custom = screen.queryByRole("button", { name: "Custom color…" });
     if (custom?.getAttribute("aria-expanded") === "false") {
       fireEvent.click(custom);
     }
@@ -706,8 +862,8 @@ describe("the Style tab's drags", () => {
     mount();
     openStyle();
     row("color");
-    fireEvent.click(screen.getByRole("button", { name: /^Colour for / }));
-    const custom = screen.queryByRole("button", { name: "Custom colour" });
+    fireEvent.click(screen.getByRole("button", { name: /^Color for / }));
+    const custom = screen.queryByRole("button", { name: "Custom color…" });
     if (custom?.getAttribute("aria-expanded") === "false") {
       fireEvent.click(custom);
     }
@@ -736,13 +892,13 @@ describe("the Style tab's drags", () => {
   it("puts the canvas back on Escape mid-drag, and records nothing", () => {
     const field = pressAndMove(10);
     frame();
-    expect(styleOf("padding")).toEqual({ blockStart: "18px" });
+    expect(styleOf("minHeight")).toBe("18px");
     act(() => {
       document.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", cancelable: true })
       );
     });
-    expect(styleOf("padding")).toEqual({ blockStart: "8px" });
+    expect(styleOf("minHeight")).toBe("8px");
     expect(editor().undoDepth).toBe(0);
     expect(field.value).toBe("8");
   });

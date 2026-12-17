@@ -56,13 +56,29 @@ export const nextlyEvents = sqliteTable(
   ]
 );
 
+// Kept parallel per dialect: each dialect's Drizzle column builders differ.
+// fallow-ignore-next-line code-duplication
 export const nextlyWebhooks = sqliteTable(
   "nextly_webhooks",
   {
     id: text("id").primaryKey(),
     name: text("name").notNull(),
+    // The target address, sealed with the site's main secret: it often carries
+    // the receiver's own key (Slack, Discord and Zapier links do).
     url: text("url").notNull(),
+    // Its scheme, host and at most its path's first word, for screens, alerts and logs;
+    // never the rest of the path, the query or the fragment. Empty only on a
+    // row written before addresses were sealed, until `nextly migrate` fills it.
+    urlPrefix: text("url_prefix"),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    // "Send from this staging site": whether a person switched this endpoint
+    // on for this staging site, whose webhooks are off one by one until they
+    // are. Off by default, so every row an installation already holds reads
+    // as off; a production site never sets it, so a copy of its database
+    // sends nothing from a staging site.
+    sendFromStaging: integer("send_from_staging", { mode: "boolean" })
+      .notNull()
+      .default(false),
     // JSON columns use `mode: "json"` for parity with the PG/MySQL
     // jsonb/json columns (same TEXT DDL on SQLite).
     eventTypes: text("event_types", { mode: "json" }).notNull(),
@@ -84,6 +100,13 @@ export const nextlyWebhooks = sqliteTable(
     // stamps this instead of removing the row, so its delivery history and
     // attribution survive. NULL means live.
     deletedAt: integer("deleted_at", { mode: "timestamp" }),
+    // The failure run and the switch-off record; see the PostgreSQL
+    // definition.
+    failureCount: integer("failure_count"),
+    failingSince: integer("failing_since", { mode: "timestamp" }),
+    switchedOffAt: integer("switched_off_at", { mode: "timestamp" }),
+    switchedOffReason: text("switched_off_reason"),
+    switchedOffUntil: integer("switched_off_until", { mode: "timestamp" }),
   },
   t => [index("nextly_webhooks_enabled_idx").on(t.enabled)]
 );

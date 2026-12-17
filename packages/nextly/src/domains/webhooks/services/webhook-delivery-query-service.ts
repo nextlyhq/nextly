@@ -47,7 +47,9 @@ export type WebhookDeliveryStatus =
   | "processing"
   | "delivered"
   | "retrying"
-  | "failed";
+  | "held"
+  | "failed"
+  | "not-sent";
 
 /** The resource an event was about, surfaced from the joined event row. */
 export interface WebhookDeliveryResource {

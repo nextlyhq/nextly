@@ -7,11 +7,14 @@ description: "`nextly users:create-admin` was given no name for the administrato
 
 `nextly users:create-admin` was given no name for the administrator.
 
+This code is retired. The first administrator's name now defaults to the part of the email before the `@`, so a missing name no longer stops the command. No command ends with it any more; it is kept so a script or a log search that names it still reads correctly. Releases before the change ended the command with it:
+
 `nextly users:create-admin` needs the first administrator's name, from `--name` or, in a terminal, a prompt. None was given.
 
 ## Fix
 
-- Pass the name: `nextly users:create-admin --email ada@example.com --name Ada`.
+- On a release that still ends with it, pass the name: `nextly users:create-admin --email ada@example.com --name Ada`.
+- On a later release, the name is optional; change it afterwards on the admin's Users screen.
 
 ## Example
 

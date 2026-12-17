@@ -1,6 +1,8 @@
 /**
- * The Page Builder as a screen of its own: its address, a reload, the way back
- * to the document's form, and recovering work after a reload without saving.
+ * The Page Builder as a screen of its own: its address, a reload, a ⋯ menu
+ * with no way to the form (the editor keeps History and the form's panel
+ * itself), the form and the builder as one page for Back, and recovering
+ * work after a reload without saving.
  *
  * Driven through the playground's homepage Single, whose `layout` field is a
  * blocks field and its main field, so a link to it opens the builder; and
@@ -44,13 +46,12 @@ async function seed(page: Page, nodes: unknown[]): Promise<void> {
   );
 }
 
-/** The ⋯ menu's Open as form, the builder's way to the document's form. */
-async function openAsForm(page: Page): Promise<void> {
+/** The builder's ⋯ menu, opened. */
+async function openMoreMenu(page: Page): Promise<void> {
   await page
     .locator('[data-topbar="end"]')
     .getByRole("button", { name: "More actions" })
     .click();
-  await page.getByRole("menuitem", { name: "Open as form" }).click();
 }
 
 function block(page: Page, id: string) {
@@ -80,46 +81,31 @@ test.describe("the Page Builder's own screen", () => {
     await expect(block(page, "kept")).toBeVisible({ timeout: 30_000 });
   });
 
-  test("goes back to the document's form by Open as form", async ({ page }) => {
-    await seed(page, [heading("h", "Back to the form")]);
+  test("has no way to the form in its ⋯, since it keeps History itself", async ({
+    page,
+  }) => {
+    await seed(page, [heading("h", "No way to the form")]);
     await openBuilder(page);
     await expect(block(page, "h")).toBeVisible({ timeout: 30_000 });
 
-    // The Homepage opens in the builder, so its arrow leaves for the Content
-    // screen; the ⋯ menu's Open as form is the way to its form.
-    await openAsForm(page);
-
-    await expect(page).toHaveURL(/\/admin\/singles\/homepage$/);
+    // The Homepage's editor has its own History, and its Details the form's
+    // fields and panel, so the ⋯ menu holds no way out to the form.
     await expect(
-      page
-        .locator(PAGE_BUILDER_CARD)
-        .getByRole("link", { name: OPEN_BUILDER_ACTION })
+      page.getByRole("button", { name: "History", exact: true })
     ).toBeVisible();
+    await openMoreMenu(page);
+    await expect(
+      page.getByRole("menuitem", { name: "Open in the content editor" })
+    ).toHaveCount(0);
   });
 
   test("Back keeps the change between the page's form and its builder, and asks only when it leaves the page", async ({
     page,
   }) => {
     await seed(page, [heading("stays", "Stays"), heading("goes", "Goes")]);
-    // Arrived by clicks from elsewhere in the admin, as an author does: the
-    // Content screen's row opens the Homepage's builder, Open as form its
-    // form, and the card the builder again. The history holds somewhere off
-    // the page, then the page's builder, its form and its builder.
-    await gotoAdmin(page, "/content");
-    const row = page
-      .getByRole("table", { name: "Singles" })
-      .getByRole("link", { name: "Homepage", exact: true });
-    // Drawn with the builder's address once the reader's access has arrived.
-    await expect(row).toHaveAttribute("href", BUILDER_URL);
-    await row.click();
-    await expect(page).toHaveURL(BUILDER_URL);
-    await openAsForm(page);
-    await expect(page).toHaveURL(FORM_URL);
-    await page
-      .locator(PAGE_BUILDER_CARD)
-      .getByRole("link", { name: OPEN_BUILDER_ACTION })
-      .click();
-    await expect(page).toHaveURL(BUILDER_URL);
+    // The form, then its builder by the card: the history holds the page's
+    // form and its builder.
+    await openBuilder(page);
     await expect(block(page, "goes")).toBeVisible({ timeout: 30_000 });
     await block(page, "goes").click();
     await page.keyboard.press("Delete");
@@ -141,19 +127,12 @@ test.describe("the Page Builder's own screen", () => {
     await expect(block(page, "stays")).toBeVisible({ timeout: 30_000 });
     await expect(block(page, "goes")).toHaveCount(0);
 
-    // Back three times: to the form and the first builder, the same page, and
-    // then off it, which asks.
-    await page.goBack({ waitUntil: "commit" });
-    await expect(page).toHaveURL(FORM_URL);
-    await page.goBack({ waitUntil: "commit" });
-    await expect(page).toHaveURL(BUILDER_URL);
-    await expect(page.getByRole("alertdialog")).toHaveCount(0);
-    // Started as the browser's button starts it, not by Playwright's `goBack`,
-    // which waits for a navigation: the guard cancels this one before it moves.
-    await page.evaluate(() => window.history.back());
+    // Leaving the page, by the editor's back arrow, asks; it has not moved.
+    await page
+      .getByRole("button", { name: "Back to content", exact: true })
+      .click();
     const question = page.getByRole("alertdialog");
     await expect(question).toBeVisible();
-    // Asked on the page Back would have left: it has not moved.
     await expect(page).toHaveURL(BUILDER_URL);
     await question.getByRole("button", { name: "Keep Editing" }).click();
     await expect(page).toHaveURL(BUILDER_URL);
@@ -191,8 +170,9 @@ test.describe("the Page Builder's own screen", () => {
         .filter({ hasText: /You have unsaved changes from/ })
     ).toHaveCount(0);
 
-    // Save says what is waiting, and keeps it.
-    await save.click();
+    // Save says what is waiting, and keeps it: its offer opens by itself as
+    // the page opens, so it is in front of the author before Save is
+    // pressed (pressing Save would close it again).
     const offer = page.getByRole("dialog");
     await expect(
       offer.getByText("Changes from your last visit aren't saved yet.")

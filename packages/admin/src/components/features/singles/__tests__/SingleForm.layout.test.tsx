@@ -18,6 +18,18 @@ import {
   HeaderTrailProvider,
 } from "@admin/components/layout/header/HeaderTrail";
 
+// The panel's details read, answered with nothing, so the panel is drawn on
+// the first render: holding it until the read answers is the sidebar's own
+// test.
+vi.mock(
+  "@admin/components/features/entries/EntryForm/entry-details-read",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("@admin/components/features/entries/EntryForm/entry-details-read")
+    >()),
+    useEntryDetailsRead: () => ({ details: undefined, settled: true }),
+  })
+);
 vi.mock("@admin/hooks/queries/useDocumentLock", () => ({
   useDocumentLock: () => ({
     state: { status: "held-by-me" },
@@ -161,7 +173,7 @@ describe("the Single editor's layout", () => {
   it("shows the status once with the document panel open beside it", () => {
     renderEditor();
     // The control: the panel is open, so its own sections are on screen.
-    expect(screen.getByText("For developers")).toBeInTheDocument();
+    expect(screen.getByText("Details")).toBeInTheDocument();
     const pills = screen.getAllByText("Published");
     expect(pills).toHaveLength(1);
     expect(screen.getByTestId("document-bar").contains(pills[0]!)).toBe(true);

@@ -54,8 +54,15 @@ import {
   heldLibrary,
   type ComponentSource,
 } from "../composition-reading";
-import type { DeclaredShapesReader } from "../fields/binding-judgement";
-import { placedComponents } from "../fields/list-query-judgement";
+import {
+  bindingEntryOf,
+  type DeclaredShapesReader,
+} from "../fields/binding-judgement";
+import {
+  placedComponents,
+  TEMPLATE_TARGET_UNKNOWN,
+  type TemplateTargets,
+} from "../fields/list-query-judgement";
 import { hookDocumentOf } from "../host-rewrite/after-commit";
 import { documentKeyOf, type HostAddress } from "../host-rewrite/contract";
 import type {
@@ -109,6 +116,13 @@ export interface BindingReportDeps {
   /** The site's block registry, whose definitions the bindings are read by. */
   readonly blocks: BlockRegistryReader;
   /**
+   * Where templates are stored and what a stored one draws, so a template's
+   * bindings are judged against the collection it draws, as its save judges
+   * them; absent, or `undefined` before the plugin is installed, a template
+   * is judged as any other entry.
+   */
+  readonly templates?: () => TemplateTargets | undefined;
+  /**
    * Whether a document of `collection` may hold blocks at all, known
    * without a read; absent, every collection may. A write to one that may
    * not is not asked about its declaration.
@@ -116,17 +130,30 @@ export interface BindingReportDeps {
   readonly collectionMayHoldBlocks?: (collection: string) => boolean;
 }
 
-/** A document's entry, as its bindings read it; none for a component's own. */
+/**
+ * A document's entry, as its bindings read it, by the rule its save judges
+ * them by (`bindingEntryOf`): a template's is the collection it draws, read
+ * from the template as stored, and a component's own has none.
+ * {@link TEMPLATE_TARGET_UNKNOWN} where a template's collection can't be read.
+ */
 function entryRef(
-  at: Pick<HostAddress, "kind" | "slug">,
-  document: unknown
-): BindingSchemaRef | undefined {
-  if (isPlainRecord(document) && document.kind === "component") {
-    return undefined;
-  }
-  return at.kind === "collection"
-    ? { collection: at.slug }
-    : { single: at.slug };
+  at: Pick<HostAddress, "kind" | "slug" | "id" | "locale">,
+  document: unknown,
+  templates: TemplateTargets | undefined
+): Promise<BindingSchemaRef | undefined | typeof TEMPLATE_TARGET_UNKNOWN> {
+  return bindingEntryOf(
+    {
+      kind: at.kind,
+      slug: at.slug,
+      ...(at.id === undefined ? {} : { id: at.id }),
+      ...(at.locale === undefined ? {} : { locale: at.locale }),
+      // Read after the write committed, so the stored template is read.
+      inTransaction: false,
+    },
+    document,
+    {},
+    templates
+  );
 }
 
 /**
@@ -178,11 +205,11 @@ async function composedWith(
  * by the placement it came through and the component placed there.
  */
 async function valueRows(
-  entryOf: Pick<HostAddress, "kind" | "slug">,
+  entryOf: Pick<HostAddress, "kind" | "slug" | "id" | "locale">,
   value: unknown,
   deps: Pick<
     BindingReportDeps,
-    "shapesOf" | "limits" | "namedQueries" | "blocks"
+    "shapesOf" | "limits" | "namedQueries" | "blocks" | "templates"
   >,
   components: ComponentSource | undefined
 ): Promise<{
@@ -191,11 +218,15 @@ async function valueRows(
 }> {
   const stored = asDocument(value);
   if (stored === null) return { rows: [], incomplete: false };
+  const entry = await entryRef(entryOf, stored, deps.templates?.());
+  // A template whose collection can't be read now is judged on a later
+  // pass, never against the templates collection's own fields.
+  if (entry === TEMPLATE_TARGET_UNKNOWN) return { rows: [], incomplete: true };
   const composed = await composedWith(stored, deps, components);
   const { document, placedBy } = composed;
   const report = await documentBindingReport(
     { nodes: document.nodes, settings: stored.settings },
-    entryRef(entryOf, stored),
+    entry,
     {
       shapesOf: deps.shapesOf,
       maxNodes: deps.limits().maxNodes,
@@ -239,7 +270,7 @@ async function documentRows(
   hosts: readonly HostCandidate[],
   deps: Pick<
     BindingReportDeps,
-    "shapesOf" | "limits" | "namedQueries" | "blocks"
+    "shapesOf" | "limits" | "namedQueries" | "blocks" | "templates"
   >,
   reading: DocumentReading
 ): Promise<Judged> {
@@ -316,7 +347,7 @@ async function hostRows(
   shared: Set<string>,
   deps: Pick<
     BindingReportDeps,
-    "shapesOf" | "limits" | "namedQueries" | "blocks"
+    "shapesOf" | "limits" | "namedQueries" | "blocks" | "templates"
   >,
   reading: DocumentReading
 ): Promise<Judged> {

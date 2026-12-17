@@ -94,8 +94,10 @@ export class ChipNode extends DecoratorNode<ReactNode> {
 
   exportJSON(): SerializedChipNode {
     return {
-      type: ChipNode.getType(),
-      version: 1,
+      // `type` and `version` from the base class rather than written here:
+      // Lexical deprecated `version` (nothing reads it), and the base still
+      // writes it as 1 for older readers, so the stored JSON is unchanged.
+      ...super.exportJSON(),
       variable: this.__variable,
       ...(this.__fallback !== undefined ? { fallback: this.__fallback } : {}),
       marks: this.__marks,

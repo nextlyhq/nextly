@@ -108,8 +108,9 @@ function isDeclaredSection(entry: unknown): entry is DeclaredPanelSection {
 
 /**
  * The document panel's parts on one edit page, in the order the server placed
- * them: the built-in sections, less any a contribution replaces, with the side
- * panel sections plugins declared at the page's place among them. Which
+ * them, Details last: the built-in sections, less any a contribution
+ * replaces, with the side panel sections plugins declared at the page's place
+ * among them. Which
  * sections are drawn is settled by the one rule every place part follows
  * (`entriesDrawnHere`): none before the page knows who is looking, none
  * narrowed to other collections or whose rule does not hold for the entry as
@@ -126,8 +127,8 @@ export function placedPanelOrder(
 ): PanelOrderEntry[] | undefined {
   const delivered = contributions?.[place]?.sidebarSection;
   if (delivered === undefined) return undefined;
-  return entriesDrawnHere(delivered, view).flatMap(
-    (part): PanelOrderEntry[] => {
+  return detailsLast(
+    entriesDrawnHere(delivered, view).flatMap((part): PanelOrderEntry[] => {
       if ("builtIn" in part) return [{ kind: "builtIn", name: part.builtIn }];
       if (!isDeclaredSection(part)) return [];
       return [
@@ -140,8 +141,23 @@ export function placedPanelOrder(
           ...(part.narrow === undefined ? {} : { narrow: part.narrow }),
         },
       ];
-    }
+    })
   );
+}
+
+/**
+ * The order with the built-in Details moved to its end, so the panel always
+ * ends on the document's ID and dates: a section anchored after Details is
+ * drawn directly above it, and every other part keeps its place. Unchanged
+ * where a section replaces Details.
+ */
+function detailsLast(order: PanelOrderEntry[]): PanelOrderEntry[] {
+  const isDetails = (part: PanelOrderEntry): boolean =>
+    part.kind === "builtIn" && part.name === "details";
+  return [
+    ...order.filter(part => !isDetails(part)),
+    ...order.filter(isDetails),
+  ];
 }
 
 /**

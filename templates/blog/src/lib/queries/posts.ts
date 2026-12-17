@@ -104,6 +104,7 @@ export async function getLatestPosts(limit = 3): Promise<Post[]> {
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "posts",
           where: PUBLISHED,
           sort: "-publishedAt",
@@ -136,6 +137,7 @@ export async function getFeaturedPost(): Promise<Post | null> {
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "posts",
           where: {
             and: [PUBLISHED, { featured: { equals: true } }],
@@ -192,6 +194,7 @@ export async function getPosts({
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "posts",
           where: PUBLISHED,
           sort: "-publishedAt",
@@ -237,6 +240,7 @@ export async function getPostBySlug(slug: string): Promise<Post | null> {
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "posts",
           where: {
             and: [PUBLISHED, { slug: { equals: slug } }],
@@ -275,6 +279,7 @@ export async function getAllPostSlugs(): Promise<string[]> {
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "posts",
           where: PUBLISHED,
           limit: 1000,
@@ -309,6 +314,7 @@ export async function getAllPublishedForArchive(): Promise<ArchiveEntry[]> {
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "posts",
           where: PUBLISHED,
           sort: "-publishedAt",
@@ -343,6 +349,7 @@ export async function getPostsByAuthor(
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "posts",
           where: {
             and: [PUBLISHED, { byline: { equals: authorId } }],
@@ -401,6 +408,7 @@ export async function getPostsByCategory(
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "posts",
           where: {
             and: [PUBLISHED, { categories: { in: [categoryId] } }],
@@ -458,6 +466,7 @@ export async function getPostsByTag(
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const result = await nextly.find({
+          overrideAccess: true,
           collection: "posts",
           where: {
             and: [PUBLISHED, { tags: { in: [tagId] } }],
@@ -512,6 +521,7 @@ export async function getAdjacentPosts(
 
         const [prev, next] = await Promise.all([
           nextly.find({
+            overrideAccess: true,
             collection: "posts",
             where: {
               and: [
@@ -525,6 +535,7 @@ export async function getAdjacentPosts(
             depth: 0,
           }),
           nextly.find({
+            overrideAccess: true,
             collection: "posts",
             where: {
               and: [
@@ -597,6 +608,7 @@ export async function getRelatedPosts(
         async () => {
           const nextly = await getNextly({ config: nextlyConfig });
           const result = await nextly.find({
+            overrideAccess: true,
             collection: "posts",
             where: {
               and: [PUBLISHED, excludeCurrent, where],

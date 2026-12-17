@@ -21,10 +21,12 @@ import {
   LEXICAL_PRODUCTION_TEXT,
   PLUGIN_PAGE_KEY,
   PLUGIN_PAGE_MARK,
+  conditionPairs,
   consumerFindings,
   developmentTexts,
   lexicalDevelopmentTexts,
   mappedSegments,
+  mapSources,
   outputIds,
   readChunk,
   partOf,
@@ -117,10 +119,75 @@ describe("mappedSegments", () => {
       ]
     );
     expect(mappedSegments(code, map)).toEqual([
-      { at: 1, source: 0 },
-      { at: 4, source: 1 },
-      { at: 8, source: 0 },
+      { at: 1, source: "one" },
+      { at: 4, source: "two" },
+      { at: 8, source: "one" },
     ]);
+  });
+
+  // Turbopack writes an index map since Next.js 16.5: a plain map per module,
+  // each at the offset its module starts. The same placements written as one
+  // plain map and as two sections must read the same. The first section starts
+  // mid-line, so its first line counts from that column and its second from
+  // the start of the line; the second section starts a line of its own.
+  it("reads an index map's sections at their offsets, as the same plain map reads", () => {
+    const code = "xxAB\nCD\nEF";
+    const plain = mapFor(
+      code,
+      ["one", "two"],
+      [
+        [2, 0],
+        [3, 0],
+        [6, 0],
+        [9, 1],
+      ]
+    );
+    const index = {
+      version: 3,
+      sources: [],
+      sections: [
+        {
+          offset: { line: 0, column: 2 },
+          map: mapFor(
+            "AB\nCD\n",
+            ["one"],
+            [
+              [0, 0],
+              [1, 0],
+              [4, 0],
+            ]
+          ),
+        },
+        {
+          offset: { line: 2, column: 0 },
+          map: mapFor("EF", ["two"], [[1, 0]]),
+        },
+      ],
+    };
+    const expected = [
+      { at: 2, source: "one" },
+      { at: 3, source: "one" },
+      { at: 6, source: "one" },
+      { at: 9, source: "two" },
+    ];
+    expect(mappedSegments(code, plain)).toEqual(expected);
+    expect(mappedSegments(code, index)).toEqual(expected);
+    // An index map names no sources of its own: they are its sections'.
+    expect(mapSources(index)).toEqual(["one", "two"]);
+    expect(mapSources(plain)).toEqual(["one", "two"]);
+  });
+
+  it("refuses a section that is an index map itself", () => {
+    const nested = {
+      version: 3,
+      sections: [
+        {
+          offset: { line: 0, column: 0 },
+          map: { version: 3, sections: [] },
+        },
+      ],
+    };
+    expect(() => mappedSegments("x", nested)).toThrow(/index map itself/);
   });
 });
 
@@ -227,6 +294,51 @@ describe("readChunk", () => {
     expect(() => readChunk("static/chunks/a.js", code, null)).toThrow(
       /no source map/
     );
+  });
+
+  // Turbopack 16.5 writes strict modules as a call returning their list,
+  // ahead of the chunk's other modules. The factories inside it are read as
+  // the ones beside it are, with their sources.
+  it("reads the factories a strict-mode wrapper returns, and those after it", () => {
+    const strict =
+      `${PUSH}(()=>{"use strict";return[21,e=>{let alpha=1;let beta=2;e.s(["a",0,alpha])}]})(),` +
+      `22,e=>{let gamma=3;let delta=4;e.s(["g",0,gamma])}]);`;
+    const read = readChunk(
+      "static/chunks/s.js",
+      strict,
+      mapFor(strict, sources, [
+        ...offsetsOf(strict, "alpha").map(at => [at, 0]),
+        ...offsetsOf(strict, "beta").map(at => [at, 0]),
+        ...offsetsOf(strict, "gamma").map(at => [at, 1]),
+        ...offsetsOf(strict, "delta").map(at => [at, 1]),
+      ])
+    );
+    expect(read.factories.map(factory => factory.ids)).toEqual([[21], [22]]);
+    expect([...read.factories[0].sources]).toEqual([
+      "app/node_modules/@nextlyhq/admin/dist/a-AAAAAAAA.mjs",
+    ]);
+  });
+
+  it("refuses a wrapper that does more than return the list", () => {
+    const more = `${PUSH}(()=>{"use strict";self.x=1;return[21,e=>{}]})()]);`;
+    expect(() =>
+      readChunk("static/chunks/m.js", more, mapFor(more, [], []))
+    ).toThrow(/something other than a module factory/);
+  });
+
+  // Each differs from the wrapper in one respect, so each is read as an
+  // element in its own right, which is not a module factory.
+  it.each([
+    ["is passed an argument", `(a=>{"use strict";return[21,e=>{}]})(1)`],
+    ["is not a function written in place", `wrap()`],
+    ["has no block body", `(()=>[21,e=>{}])()`],
+    ["throws the list", `(()=>{"use strict";throw[21,e=>{}]})()`],
+    ["returns something other than a list", `(()=>{"use strict";return list})()`],
+  ])("refuses a call that %s", (_, call) => {
+    const chunk = `${PUSH}${call}]);`;
+    expect(() =>
+      readChunk("static/chunks/n.js", chunk, mapFor(chunk, [], []))
+    ).toThrow(/something other than a module factory/);
   });
 });
 
@@ -617,15 +729,67 @@ describe("developmentTexts", () => {
     expect(texts.get("indexPath: root is not a parent of child")).toBe(
       "lexical"
     );
-    // @lexical/extension is not named by the admin: lexical's packages depend on it.
+    // @lexical/html is not named by the admin: lexical's packages depend on
+    // it, so it is found only by following their own dependencies.
     for (const name of [
       "lexical",
       "@lexical/list",
       "@lexical/table",
       "@lexical/extension",
+      "@lexical/html",
     ]) {
       expect(from).toContain(name);
     }
+  });
+});
+
+describe("conditionPairs", () => {
+  it("pairs each development build with its production build from the exports map, once", () => {
+    // Shaped as Lexical publishes since 0.51: `.js` builds, every subpath
+    // also exported under a `.js` alias naming the same files.
+    const exportsField = {
+      ".": {
+        types: "./dist/index.d.ts",
+        development: "./dist/Lexical.dev.js",
+        production: "./dist/Lexical.prod.js",
+        default: "./dist/Lexical.js",
+      },
+      "./Extension": {
+        development: "./dist/LexicalExtension.dev.js",
+        production: "./dist/LexicalExtension.prod.js",
+      },
+      "./Extension.js": {
+        development: "./dist/LexicalExtension.dev.js",
+        production: "./dist/LexicalExtension.prod.js",
+      },
+      // Nested under another condition, as other packages write theirs.
+      "./nested": {
+        import: {
+          development: "./dist/Nested.dev.js",
+          production: "./dist/Nested.prod.js",
+        },
+      },
+      // A subpath with only one of the two conditions has no pair to compare.
+      "./only-default": { default: "./dist/Only.js" },
+    };
+    expect(conditionPairs(exportsField)).toEqual([
+      {
+        development: "./dist/Lexical.dev.js",
+        production: "./dist/Lexical.prod.js",
+      },
+      {
+        development: "./dist/LexicalExtension.dev.js",
+        production: "./dist/LexicalExtension.prod.js",
+      },
+      {
+        development: "./dist/Nested.dev.js",
+        production: "./dist/Nested.prod.js",
+      },
+    ]);
+  });
+
+  it("finds nothing in a package with no exports map", () => {
+    expect(conditionPairs(undefined)).toEqual([]);
   });
 });
 

@@ -25,18 +25,34 @@
 
 import type { FieldConfig } from "nextly/config";
 import type { JSX, ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FormProvider, useWatch, type UseFormReturn } from "react-hook-form";
 
 import type { ViewedVersion } from "@admin/components/features/versions/document-history-context";
+import {
+  DocumentViewHistoryProvider,
+  type DocumentViewHistoryProviderProps,
+} from "@admin/components/features/versions/document-view-history";
 import { useSuppressAdminChrome } from "@admin/components/layout/ChromeSuppression";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
+import type { PlaceTabEntry } from "@admin/components/shared/target-slot";
 import { useRoutedPathname } from "@admin/context/RoutedPathnameContext";
 import type { UseAutosaveRecoveryResult } from "@admin/hooks/useAutosaveRecovery";
 import { useSearchParams } from "@admin/hooks/useSearchParams";
-import { setSearchParam } from "@admin/lib/navigation";
+import { scrollToField } from "@admin/lib/errors/error-mapping";
+import { setSearchParam, setSearchParams } from "@admin/lib/navigation";
 import type { DocumentViewProps } from "@admin/lib/plugins/component-registry";
 import {
+  DOCUMENT_DETAILS_VIEW,
+  DOCUMENT_VIEW_PARAM,
   resolveViewField,
   rowContainerRoots,
   viewFieldCandidates,
@@ -45,17 +61,28 @@ import {
   type ViewFieldValues,
 } from "@admin/lib/plugins/document-view-registry";
 
+import { CopyFromLanguageScope } from "../CopyFromLanguageScope";
+
 import {
   liveRecoveryOffer,
   LiveDocumentRecoveryOffer,
 } from "./AutosaveRecoveryBanner";
+import { DOCUMENT_TAB_PARAM } from "./document-tab-address";
 import { useConditionValues } from "./document-view-field-gate";
 import {
   viewFieldRefusal,
   type ViewFieldRefusal,
 } from "./document-view-field-refusal";
-import { useOfferPendingRecovery } from "./DocumentActionsContext";
+import {
+  DocumentViewUnsavedContext,
+  type DocumentViewUnsaved,
+} from "./document-view-unsaved";
+import {
+  SaveActionFormProvider,
+  useOfferPendingRecovery,
+} from "./DocumentActionsContext";
 import { DocumentLockBanner } from "./DocumentLockBanner";
+import { DocumentPlaceExtraTabs } from "./DocumentPlaceTabs";
 import {
   DocumentRestoreProvider,
   type DocumentRestoreHandler,
@@ -63,7 +90,8 @@ import {
 } from "./DocumentRestoreContext";
 import { DocumentViewFieldChooser } from "./DocumentViewFieldChooser";
 import { DocumentViewFieldRefused } from "./DocumentViewFieldRefused";
-import { FieldRevealScope } from "./field-reveal";
+import { useEntryFieldsLayout } from "./EntryFormContext";
+import { FieldRevealScope, type FieldReveal } from "./field-reveal";
 import { FormErrorSummary } from "./FormErrorSummary";
 import { MissingDocumentViewComponent } from "./MissingDocumentViewComponent";
 import {
@@ -73,6 +101,24 @@ import {
 } from "./RecoveryOfferContext";
 import type { KeepOutcome, PendingRecovery } from "./useDocumentActionBindings";
 import type { DocumentLockSurface } from "./useDocumentLockSurface";
+import { useDocumentViewRestore } from "./view-version-restore";
+
+export {
+  useDocumentViewUnsaved,
+  type DocumentViewUnsaved,
+} from "./document-view-unsaved";
+
+/** How the form's body, shown by a view, treats the field the view edits. */
+export interface ViewFieldInDetails {
+  /** The view's own field, where it is a top-level one. */
+  readonly omitted: string | undefined;
+  /**
+   * Whether the body draws that field all the same: the view says so where
+   * the field's editor has something to show there (a line, with the way back
+   * to the view). A past version's fields leave it out either way.
+   */
+  readonly drawn: boolean;
+}
 
 /** The view the route names, as the page hands it to the editor. */
 export interface DocumentViewMount {
@@ -82,6 +128,18 @@ export interface DocumentViewMount {
   onExit: () => void;
   /** For a view offered on a field type: that type, whose field it edits. */
   fieldType?: string;
+  /**
+   * The document's own form body (its tabs, plugins' among them, its fields,
+   * and the document panel beside them), for the view to show in place of its
+   * own surface: what the editor draws on its edit screen, built for the
+   * field the view edits. Absent, the view has no second view to show.
+   */
+  details?: (field: ViewFieldInDetails) => ReactNode;
+  /**
+   * The document's history, for the view to place in its own layout
+   * (`useDocumentViewHistory`); absent, the view offers none.
+   */
+  history?: DocumentViewHistoryInput;
 }
 
 /** Which document the view is of, in the props the view receives. */
@@ -115,6 +173,301 @@ export interface DocumentViewBodyProps {
    * between them and the view, so the view keeps the rest of the height.
    */
   banner?: ReactNode;
+}
+
+/** What the editor tells the view's history; the rest is the view body's own. */
+export type DocumentViewHistoryInput = Omit<
+  DocumentViewHistoryProviderProps,
+  "unsaved" | "restoreAsDraft" | "writesHeld" | "children"
+> & {
+  /** Read the document back as the author's own change, after a restore. */
+  takeOwnChange: () => Promise<void>;
+  /** The document's version (`_rev`) as the editor last read it. */
+  readVersion: string | undefined;
+};
+
+/**
+ * A document view's second view: the document's own form body, shown in
+ * place of the view's own surface while the address says so
+ * (`?view=details`), so Back, a reload and a shared link open the same one.
+ */
+export interface DocumentDetails {
+  /** Whether the form's body shows rather than the view's own surface. */
+  readonly shown: boolean;
+  /**
+   * Show the form's body, or the view's own surface again, as a new entry in
+   * the browser's history. It moves within the document: nothing is saved,
+   * and the unsaved-work question is not asked. `tab` opens the body at one
+   * of its tabs (a tab's id, or null for the form's own fields).
+   */
+  readonly show: (shown: boolean, at?: { tab?: string | null }) => void;
+}
+
+/** The second view's state, for every part of the view that offers it. */
+const DocumentDetailsContext = createContext<DocumentDetails | null>(null);
+
+/**
+ * The form's body, drawn where the view places it: with the view's own field
+ * among the others, or without it.
+ */
+const DocumentDetailsBodyContext = createContext<
+  ((drawsField: boolean) => ReactNode) | null
+>(null);
+
+/** The attribute on the element the form's body is drawn in. */
+const DETAILS_BODY_ATTRIBUTE = "data-document-details";
+
+/**
+ * Where a view says it offers the second view, answering the withdrawal: a
+ * refused field's "Show me" opens the form's body only while one does.
+ */
+const DocumentDetailsOfferContext = createContext<(() => () => void) | null>(
+  null
+);
+
+/**
+ * The view's second view, the document's own form body, or null where the
+ * editor gives the view none (an editor that draws the view without its
+ * form, or outside a document view).
+ *
+ * `offer: true` says the caller offers it to the author (it draws the way to
+ * it, such as a switch), for as long as it is mounted with it: a refused
+ * field's "Show me" then opens the body at the field. A view that never
+ * offers it keeps "Show me" its own.
+ */
+export function useDocumentDetails(options?: {
+  offer?: boolean;
+}): DocumentDetails | null {
+  const register = useContext(DocumentDetailsOfferContext);
+  const offering = options?.offer === true;
+  useEffect(
+    () => (offering && register !== null ? register() : undefined),
+    [offering, register]
+  );
+  return useContext(DocumentDetailsContext);
+}
+
+/**
+ * The document's own form body, for a view to draw where its own surface
+ * is. Keep it drawn while the surface shows (hidden, never unmounted), so
+ * the form keeps its place, its open tab and whatever its fields hold.
+ * `tabs` are the view's own place's tabs (`usePlaceTabs`), drawn after the
+ * form's in the same row; one the form's place already has is drawn once.
+ * The view's own field is left out, as the view draws it; `drawsField` draws
+ * it in its place among the others, for a field whose editor knows it is
+ * inside its own view (`useDocumentViewUnsaved`) and shows no second editor
+ * there. Draws nothing outside a view given a body.
+ */
+export function DocumentDetailsBody({
+  tabs,
+  unsaved,
+  drawsField = false,
+}: {
+  tabs?: readonly PlaceTabEntry[];
+  /** Draws the view's own field too, in its place among the others. */
+  drawsField?: boolean;
+  /**
+   * The view's own field as the view holds it, not yet in the form: read by
+   * the body's tabs in place of the form's value (`useDocumentViewUnsaved`),
+   * never written to the form.
+   */
+  unsaved?: DocumentViewUnsaved;
+}): ReactNode {
+  const body = useContext(DocumentDetailsBodyContext);
+  return (
+    <DocumentPlaceExtraTabs.Provider value={tabs}>
+      <DocumentViewUnsavedContext.Provider value={unsaved ?? null}>
+        {/* Where "Show me" looks for the field it focuses. */}
+        <div {...{ [DETAILS_BODY_ATTRIBUTE]: "" }}>{body?.(drawsField)}</div>
+      </DocumentViewUnsavedContext.Provider>
+    </DocumentPlaceExtraTabs.Provider>
+  );
+}
+
+/**
+ * Whether the address shows the form's body, and the way to change that:
+ * pushed, so Back returns to the other view. A view given no body reads the
+ * key as absent, so a stale address never hides its surface.
+ */
+function useDetailsAddress(available: boolean): DocumentDetails | null {
+  const params = useSearchParams();
+  const shown =
+    available && params[DOCUMENT_VIEW_PARAM] === DOCUMENT_DETAILS_VIEW;
+  const show = useCallback((next: boolean, at?: { tab?: string | null }) => {
+    setSearchParams({
+      [DOCUMENT_VIEW_PARAM]: next ? DOCUMENT_DETAILS_VIEW : null,
+      ...(at?.tab === undefined ? {} : { [DOCUMENT_TAB_PARAM]: at.tab }),
+    });
+  }, []);
+  return useMemo(
+    () => (available ? { shown, show } : null),
+    [available, shown, show]
+  );
+}
+
+/**
+ * The view's own field, as the form's body can leave it out: a top-level field
+ * only, since one inside a group or a row is drawn among others the body
+ * keeps. `undefined` where the view edits no field or one below the top.
+ */
+function omittedField(
+  editing: ViewFieldResolution<FieldConfig>
+): string | undefined {
+  if (editing.kind !== "field" || editing.formPath !== undefined) {
+    return undefined;
+  }
+  return editing.name.includes(".") ? undefined : editing.name;
+}
+
+/**
+ * The view's second view, where the editor gives one: its state, the form's
+ * body, built with the view's own field or without it, and "Show me" for the
+ * other fields, which the body draws.
+ */
+function useSecondView(
+  details: DocumentViewMount["details"],
+  editing: ViewFieldResolution<FieldConfig>
+): {
+  state: DocumentDetails | null;
+  body: (drawsField: boolean) => ReactNode;
+  reveal: FieldReveal | undefined;
+  offer: () => () => void;
+} {
+  const state = useDetailsAddress(details !== undefined);
+  const omitted = omittedField(editing);
+  // How many parts of the view offer the body now: "Show me" opens it only
+  // while one does.
+  const [offers, setOffers] = useState(0);
+  const offer = useCallback(() => {
+    setOffers(count => count + 1);
+    return () => setOffers(count => count - 1);
+  }, []);
+  const reveal = useDetailsReveal(offers > 0 ? state : null, omitted);
+  const body = (drawn: boolean) => details?.({ omitted, drawn });
+  return { state, body, reveal, offer };
+}
+
+/**
+ * The second view's state and the form's body, for the view below: the body
+ * inside its own Save form, so Enter in a field saves as it does on the edit
+ * screen. The view's own forms are not inside that element, so none of them
+ * saves the document.
+ */
+function DetailsProviders({
+  state,
+  body,
+  offer,
+  form,
+  recovering,
+  children,
+}: {
+  state: DocumentDetails | null;
+  body: (drawsField: boolean) => ReactNode;
+  offer: () => () => void;
+  form: UseFormReturn<Record<string, unknown>>;
+  recovering: boolean;
+  children: ReactNode;
+}): JSX.Element {
+  return (
+    <DocumentDetailsOfferContext.Provider value={offer}>
+      <DocumentDetailsContext.Provider value={state}>
+        <DocumentDetailsBodyContext.Provider
+          value={
+            state === null
+              ? null
+              : drawsField => (
+                  <SaveActionFormProvider form={form} recovering={recovering}>
+                    <CopyFromLanguageScope>
+                      {body(drawsField)}
+                    </CopyFromLanguageScope>
+                  </SaveActionFormProvider>
+                )
+          }
+        >
+          {children}
+        </DocumentDetailsBodyContext.Provider>
+      </DocumentDetailsContext.Provider>
+    </DocumentDetailsOfferContext.Provider>
+  );
+}
+
+/** How many frames "Show me" waits for the body to draw its field. */
+const DETAILS_FOCUS_TRIES = 30;
+
+/** What can take the focus inside a field's wrapper. */
+const FOCUSABLE =
+  "input:not([type=hidden]), textarea, select, button, [tabindex]:not([tabindex='-1']), [contenteditable='true']";
+
+/**
+ * Bring the field at `path` into view in the form's body and focus it: its
+ * control where it marks one, else the first thing in it that takes the
+ * focus, else the input of that name. Looked for in the body alone, so a
+ * field of the same name elsewhere on the page is never the one focused.
+ * Answers whether the focus landed on it.
+ */
+function focusDetailsField(path: string): boolean {
+  const root = document.querySelector<HTMLElement>(
+    `[${DETAILS_BODY_ATTRIBUTE}]`
+  );
+  if (root === null) return false;
+  const escaped = path.replace(/["\\]/g, "\\$&");
+  const wrapper = root.querySelector<HTMLElement>(`[data-field="${escaped}"]`);
+  const target =
+    wrapper?.querySelector<HTMLElement>("[data-field-control]") ??
+    wrapper?.querySelector<HTMLElement>(FOCUSABLE) ??
+    root.querySelector<HTMLElement>(`[name="${escaped}"]`);
+  if (target === null || target === undefined) {
+    // A field the body draws in a closed group: the usual way to it.
+    scrollToField(path);
+    return false;
+  }
+  target.scrollIntoView({ block: "center" });
+  target.focus();
+  return document.activeElement === target;
+}
+
+/**
+ * "Show me" for a field the form's body draws: the body is shown, at the tab
+ * holding the field, and the field is brought into view and focused once it
+ * is drawn there. The view's own field, which is edited in the view whether
+ * or not the body draws it, and a field the form does not draw, are not
+ * answered here.
+ */
+function useDetailsReveal(
+  details: DocumentDetails | null,
+  omitted: string | undefined
+): FieldReveal | undefined {
+  const layout = useEntryFieldsLayout();
+  const [pending, setPending] = useState<string | null>(null);
+  const shown = details?.shown === true;
+  useEffect(() => {
+    if (!shown || pending === null) return;
+    // Tried on each frame until the body has drawn the field, for a short
+    // while: the body is drawn the first time it is shown.
+    let frame = 0;
+    let tries = 0;
+    const attempt = (): void => {
+      tries += 1;
+      if (focusDetailsField(pending) || tries >= DETAILS_FOCUS_TRIES) {
+        setPending(null);
+        return;
+      }
+      frame = requestAnimationFrame(attempt);
+    };
+    frame = requestAnimationFrame(attempt);
+    return () => cancelAnimationFrame(frame);
+  }, [shown, pending]);
+  if (details === null) return undefined;
+  return path => {
+    const first = path.split(".")[0] ?? path;
+    if (omitted !== undefined && first === omitted) return null;
+    const where = layout?.tabOf(path) ?? null;
+    if (where === null) return null;
+    return () => {
+      setPending(path);
+      details.show(true, { tab: where.kind === "tab" ? where.id : null });
+    };
+  };
 }
 
 /**
@@ -369,7 +722,8 @@ function useChipRecoveryOffer(
  * Which field the view edits, from the address, and whether it may.
  *
  * Read here rather than by the view, so the rule the admin applies to the
- * address is the one answer. The gates are the field's own and those of the
+ * address is the one answer. With it, the view's second view, built for the
+ * field the view edits. The gates are the field's own and those of the
  * groups around it, as the form applies them: an address reaches a field the
  * form would not let the author edit, and the view is refused rather than
  * trusted to refuse.
@@ -377,7 +731,8 @@ function useChipRecoveryOffer(
 function useViewField(
   fieldType: string | undefined,
   fields: readonly FieldConfig[] | undefined,
-  form: UseFormReturn<Record<string, unknown>>
+  form: UseFormReturn<Record<string, unknown>>,
+  details: DocumentViewMount["details"]
 ) {
   const requested = useSearchParams().field;
   const values = useRowValues(fieldType, fields, form);
@@ -410,7 +765,8 @@ function useViewField(
     return snapshot =>
       viewFieldPathIn(fieldType, fields, address, snapshot ?? form.getValues());
   }, [address, inRow, fieldType, fields, form]);
-  return { editing, refusal, pathIn };
+  const second = useSecondView(details, editing);
+  return { editing, refusal, pathIn, second };
 }
 
 /**
@@ -463,7 +819,8 @@ function ViewArea({
   editing: ViewFieldResolution<FieldConfig>;
   refusal: ViewFieldRefusal | null;
   withdrawn: boolean;
-  generation: number;
+  /** The recovery restores and the version restores, each drawing it afresh. */
+  generation: string;
   reloads: number;
   component: string;
   viewProps: DocumentViewProps;
@@ -519,6 +876,77 @@ function fieldViewProps(
   };
 }
 
+/**
+ * Why the view is read-only for as long as it is open, where it is: a
+ * reader's view draws the document for reading rather than waiting for edits
+ * to come back, as it waits out a colleague's claim.
+ */
+function lastingReadOnly(
+  lock: Pick<DocumentLockSurface, "readOnlyBecause">
+): Pick<DocumentViewProps, "readOnlyBecause"> {
+  return lock.readOnlyBecause === undefined
+    ? {}
+    : { readOnlyBecause: lock.readOnlyBecause };
+}
+
+/**
+ * The document's history around the view, where the editor gives it one: the
+ * restore it offers is the view body's own, which draws the view afresh, so
+ * the view is away while either kind of restore runs and is drawn again
+ * after each.
+ */
+function ViewHistory({
+  history,
+  writesHeld,
+  form,
+  recovery,
+  area,
+}: {
+  history: DocumentViewHistoryInput | undefined;
+  writesHeld: boolean;
+  form: UseFormReturn<Record<string, unknown>>;
+  recovery: { withdrawn: boolean; generation: number };
+  /** What fills the view's area, apart from whether it is away. */
+  area: Omit<Parameters<typeof ViewArea>[0], "withdrawn" | "generation">;
+}): JSX.Element {
+  // A version restored as the draft is drawn afresh too, as a recovery
+  // restore is: the view may keep its own copy of what it edits.
+  const restore = useDocumentViewRestore(form, history);
+  const scope = history?.scope ?? null;
+  const { restoreAsDraft } = restore;
+  const restoreHere = useCallback<
+    DocumentViewHistoryProviderProps["restoreAsDraft"]
+  >(
+    args =>
+      scope === null
+        ? Promise.resolve({
+            ok: false,
+            message: "This document isn't saved yet.",
+          })
+        : restoreAsDraft({ ...args, scope }),
+    [scope, restoreAsDraft]
+  );
+  const drawn = (
+    <ViewArea
+      {...area}
+      withdrawn={recovery.withdrawn || restore.withdrawn}
+      generation={`${recovery.generation}:${restore.generation}`}
+    />
+  );
+  if (history === undefined) return drawn;
+  const { takeOwnChange: _readBack, readVersion: _read, ...props } = history;
+  return (
+    <DocumentViewHistoryProvider
+      {...props}
+      writesHeld={writesHeld}
+      unsaved={restore.unsaved}
+      restoreAsDraft={restoreHere}
+    >
+      {drawn}
+    </DocumentViewHistoryProvider>
+  );
+}
+
 export function DocumentViewBody({
   view,
   target,
@@ -550,10 +978,12 @@ export function DocumentViewBody({
    * through whatever navigation came next, with the work still unsaved.
    */
   const exit = view.onExit;
-  const { editing, refusal, pathIn } = useViewField(
+  // The view's field, and the form's body as the view's second view.
+  const { editing, refusal, pathIn, second } = useViewField(
     view.fieldType,
     fields,
-    form
+    form,
+    view.details
   );
   const { restoreRegistry, ...offered } = useViewRestore(
     recovery,
@@ -582,6 +1012,7 @@ export function DocumentViewBody({
     ...target,
     control: form.control,
     readOnly: lock.readOnly,
+    ...lastingReadOnly(lock),
     exit,
     ...(editing.kind === "field" ? fieldViewProps(editing, pathIn) : {}),
   };
@@ -590,7 +1021,7 @@ export function DocumentViewBody({
     <FormProvider {...form}>
       {/* The view draws some fields out of sight (a closed dialog): it says
           here how to show one, so a refused save's message offers "Show me". */}
-      <FieldRevealScope>
+      <FieldRevealScope fallback={second.reveal}>
         <div
           data-testid="document-view-frame"
           // The content area's height, handed down by the split around the
@@ -631,15 +1062,27 @@ export function DocumentViewBody({
           <div className="min-h-0 flex-1" aria-busy={recovering || undefined}>
             <RecoveryOfferProvider value={recoveryOffer.value}>
               <DocumentRestoreProvider registry={restoreRegistry}>
-                <ViewArea
-                  editing={editing}
-                  refusal={refusal}
-                  withdrawn={offered.withdrawn}
-                  generation={offered.generation}
-                  reloads={lock.reloads}
-                  component={view.component}
-                  viewProps={viewProps}
-                />
+                <DetailsProviders
+                  state={second.state}
+                  body={second.body}
+                  offer={second.offer}
+                  form={form}
+                  recovering={recovering}
+                >
+                  <ViewHistory
+                    history={view.history}
+                    writesHeld={lock.actionsDisabled}
+                    form={form}
+                    recovery={offered}
+                    area={{
+                      editing,
+                      refusal,
+                      reloads: lock.reloads,
+                      component: view.component,
+                      viewProps,
+                    }}
+                  />
+                </DetailsProviders>
               </DocumentRestoreProvider>
             </RecoveryOfferProvider>
           </div>

@@ -83,7 +83,8 @@ import { EDITING_ATTRIBUTE } from "./use-inline-text";
  * attribute that asks for each: a block an edit to the look being edited
  * reaches, and a drop's parent and refused target. Each with how far its
  * outline is drawn outside its box, the stylesheet's offset and width
- * together (`canvas.css`), which it is kept that far inside the page by.
+ * together (`canvas.css`), which it is kept that far inside the well round the
+ * page by.
  */
 const OUTLINE_MARKS = [
   [LOOK_REACH_ATTRIBUTE, "look-reach", 5],
@@ -92,9 +93,23 @@ const OUTLINE_MARKS = [
 ] as const;
 
 /**
- * `rect` pulled in from the page's edges by `reach` on each side where an
- * outline that far outside it would run past them: the page meets the canvas
- * region's edges, which cut off anything drawn past them.
+ * The page with the well round it (`page` grown by {@link CHROME_BLEED} on
+ * every side): as far as anything drawn past the page is on screen, since the
+ * canvas region cuts off what is further out.
+ */
+function wellAround(page: Rect): Rect {
+  return {
+    x: page.x - CHROME_BLEED,
+    y: page.y - CHROME_BLEED,
+    width: page.width + 2 * CHROME_BLEED,
+    height: page.height + 2 * CHROME_BLEED,
+  };
+}
+
+/**
+ * `rect` pulled in by as much as an outline `reach` outside it would run past
+ * the well round the page, on each side where it would. An outline no wider
+ * than the well is drawn outside a block at the page's edge, in the well.
  */
 function pulledInFrom(page: Rect, rect: Rect, reach: number): Rect {
   const kept = withinRect(
@@ -104,7 +119,7 @@ function pulledInFrom(page: Rect, rect: Rect, reach: number): Rect {
       width: rect.width + 2 * reach,
       height: rect.height + 2 * reach,
     },
-    page
+    wellAround(page)
   );
   return {
     x: kept.x + reach,
@@ -290,8 +305,8 @@ export interface CanvasMarksProps {
  * How far outside a block its selection ring is drawn: the ring and the halo
  * band inside it, each 2px. Outside, so the ring never covers the block's own
  * content, the first glyph of a heading set flush with its box. The layer
- * reaches as far past the frame (`CHROME_BLEED`), so the ring of a block
- * flush with the page's edge is drawn too.
+ * reaches as far past the frame (`CHROME_BLEED`), across the well round the
+ * page, so the ring of a block flush with the page's edge is drawn in the well.
  */
 const RING_OUTSIDE = CHROME_BLEED;
 
@@ -500,12 +515,14 @@ function outlineOf(
 /**
  * Where a selection ring is drawn for an outline: outside the block by
  * {@link RING_OUTSIDE}, with its rounded corners grown to stay concentric,
- * and never past the page's edges (`page`, in the chrome's coordinates).
+ * and never past the well round the page (`page`, in the chrome's
+ * coordinates).
  *
- * The page meets the canvas region's edges, and the region cuts off whatever
- * is drawn past them, so a ring outside a block flush with the page's edge
- * lost that side. On such a side the ring stays on the page, over the
- * block's edge, so all four of its sides are on screen.
+ * The page sits in a well as wide as the ring stands outside a block, so the
+ * ring of a block flush with the page's edge is drawn in the well, outside
+ * the block, and covers none of its content. Only a block running past the
+ * page has its ring held at the well's edge on that side, since the region
+ * cuts off what is further out, so all four of its sides stay on screen.
  *
  * A clipped outline is drawn where it is: the page shows nothing past the
  * clip, so a ring outside it would ring what the reader cannot see.
@@ -522,7 +539,7 @@ function ringOf(outline: Outline, page: Rect): Outline {
         width: width + 2 * RING_OUTSIDE,
         height: height + 2 * RING_OUTSIDE,
       },
-      page
+      wellAround(page)
     ),
     radius: borderRadiusOf(radii),
     radii,

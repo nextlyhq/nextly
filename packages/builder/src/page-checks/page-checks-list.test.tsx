@@ -15,7 +15,7 @@ import {
   type PageCheck,
   type PageFinding,
 } from "./page-checks";
-import { labelNotInName } from "../label-in-name.fixture";
+import { labelNotInName } from "../shared/label-in-name.fixture";
 
 import { PageChecksList } from "./page-checks-list";
 
@@ -35,6 +35,7 @@ function finding(
     why: `Why ${key} matters.`,
     todo: `What to do about ${key}.`,
     fix: { tab: "content", id: "alt" },
+    holds: false,
   };
 }
 
@@ -46,26 +47,33 @@ function draw(
     checks = CORE,
     notRun = [],
     onFix = vi.fn(),
+    holdsKnown = false,
   }: {
     checks?: Pick<PageCheck, "group">[];
     notRun?: readonly string[];
     onFix?: (finding: PageFinding) => void;
+    holdsKnown?: boolean;
   } = {}
 ) {
   const groups = pageCheckGroups(findings, checks);
   const view = render(
-    <PageChecksList groups={groups} notRun={notRun} onFix={onFix} />
+    <PageChecksList
+      groups={groups}
+      notRun={notRun}
+      onFix={onFix}
+      holdsKnown={holdsKnown}
+    />
   );
   return { onFix, view };
 }
 
 describe("the list", () => {
-  it("is called Page checks and says how many items need attention", () => {
+  it("is called Page checks and says how many are suggestions", () => {
     draw([finding("a"), finding("b", "publishing")]);
     expect(
       screen.getByRole("heading", { level: 2, name: "Page checks" })
     ).toBeDefined();
-    expect(screen.getByText("2 items need attention")).toBeDefined();
+    expect(screen.getByText("2 suggestions")).toBeDefined();
   });
 
   it("groups its items as Accessibility, Content and data and Publishing", () => {
@@ -99,7 +107,7 @@ describe("the list", () => {
     expect(content.textContent).toContain("Page data: 12 of 500");
     expect(content.textContent).toContain("Problem c");
     // Counted as one item, the line not among them.
-    expect(screen.getByText("1 item needs attention")).toBeDefined();
+    expect(screen.getByText("1 suggestion")).toBeDefined();
     expect(
       screen.getByRole("region", { name: "Accessibility" }).textContent
     ).not.toContain("Page data");
@@ -225,6 +233,65 @@ describe("the list", () => {
     expect(
       screen.queryByRole("button", { name: /^Problem a: Block a\./ })
     ).toBe(null);
-    expect(screen.getByText("1 item needs attention")).toBeDefined();
+    expect(screen.getByText("1 suggestion")).toBeDefined();
+  });
+});
+
+/** A field of the page its Publish would refuse, as the holds check reports it. */
+function hold(path: string): PageFinding {
+  return {
+    key: `publish-holds::${path}`,
+    check: "publish-holds",
+    group: "holds",
+    part: path,
+    field: path,
+    what: `Field ${path}`,
+    why: `Field ${path} is required.`,
+    todo: "Fix it in Details to publish the page.",
+    holds: true,
+  };
+}
+
+describe("what holds publishing back", () => {
+  it("is counted apart from the suggestions, and listed first", () => {
+    draw([finding("a"), finding("b"), hold("summary")], {
+      checks: [...CORE, { group: "holds" }],
+      holdsKnown: true,
+    });
+    expect(
+      screen.getByText("1 holds back publishing · 2 suggestions")
+    ).toBeDefined();
+    expect(screen.getAllByRole("heading", { level: 3 })[0]?.textContent).toBe(
+      "Holds back publishing1"
+    );
+  });
+
+  it("says nothing holds publishing back where the editor knows it", () => {
+    draw([finding("a"), finding("b")], {
+      checks: [...CORE, { group: "holds" }],
+      holdsKnown: true,
+    });
+    expect(
+      screen.getByText("Nothing holds back publishing · 2 suggestions")
+    ).toBeDefined();
+    // No group claims "Nothing found" for rules it was handed nothing of.
+    expect(
+      screen.queryByRole("region", { name: "Holds back publishing" })
+    ).toBeNull();
+  });
+
+  it("says nothing of what holds publishing where the editor doesn't know it", () => {
+    draw([finding("a"), finding("b")], {
+      checks: [...CORE, { group: "holds" }],
+    });
+    expect(screen.getByText("2 suggestions")).toBeDefined();
+    expect(screen.queryByText(/holds back publishing/i)).toBeNull();
+  });
+
+  it("counts two that hold it in the plural", () => {
+    draw([hold("summary"), hold("excerpt")], { holdsKnown: true });
+    expect(
+      screen.getByText("2 hold back publishing · No suggestions")
+    ).toBeDefined();
   });
 });

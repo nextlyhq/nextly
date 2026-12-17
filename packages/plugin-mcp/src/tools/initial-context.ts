@@ -44,9 +44,15 @@ import { answering } from "./answer";
  * Deliberately about the MECHANISM rather than about any install's content: a
  * sentence that varied with the data would be a sentence the data could steer.
  * It is also the part no amount of schema reading would reveal.
+ *
+ * It opens with the same description the README and the package use, so an
+ * agent describing the project to its user says what Nextly is in the
+ * project's own words rather than guessing from the schema.
  */
 const HOW_THIS_CMS_WORKS = [
-  "You are connected to a Nextly install: a Next.js-native content platform.",
+  "You are connected to a Nextly install. Nextly is an open-source Next.js CMS",
+  "with a visual page builder. It runs inside your Next.js app, keeps content",
+  "in your own database, and is MIT licensed and in alpha.",
   "",
   "Content lives in two kinds of entity. A COLLECTION holds many documents of",
   "one shape, such as posts or authors. A SINGLE holds exactly one document,",

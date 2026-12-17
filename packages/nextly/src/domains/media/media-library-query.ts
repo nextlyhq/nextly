@@ -201,8 +201,8 @@ export function unusedItem(
  * `media.deleting:<id>` mark in `nextly_meta`. Every library read applies it,
  * so a deleted item leaves the list, a folder, the views and the counts at
  * once while its row and files wait for the window to end. The mark's key is
- * matched from its own side (`SUBSTR`, which every dialect has) rather than
- * built from the item's id, since the dialects join strings differently.
+ * built from the item's id and matched exactly, so `nextly_meta`'s primary
+ * key answers each item with one lookup, however many marks are waiting.
  */
 export function notPendingDelete(media: Pick<MediaQueryColumns, "id">): SQL {
   return sql`NOT ${pendingDelete(media)}`;
@@ -219,8 +219,20 @@ export function pendingDelete(media: Pick<MediaQueryColumns, "id">): SQL {
   const meta = sql.identifier("nextly_meta");
   const mark = sql.identifier("pending_mark");
   const key = sql.identifier("key");
-  const idStart = sql.raw(String(PENDING_DELETE_KEY_PREFIX.length + 1));
-  return sql`EXISTS (SELECT 1 FROM ${meta} ${mark} WHERE ${mark}.${key} LIKE ${`${PENDING_DELETE_KEY_PREFIX}%`} AND SUBSTR(${mark}.${key}, ${idStart}) = ${media.id})`;
+  return sql`EXISTS (SELECT 1 FROM ${meta} ${mark} WHERE ${mark}.${key} = ${markKeyOf(media.id)})`;
+}
+
+/**
+ * The `media.deleting:<id>` key of the item in `id`'s row, built in the query,
+ * as each dialect joins strings: `CONCAT` on MySQL, where `||` means "or", and
+ * `||` on PostgreSQL and SQLite. The dialect is the column's own, read from its
+ * Drizzle type (`MySql…` on MySQL), so every caller gets the right one without
+ * passing it.
+ */
+function markKeyOf(id: AnyColumn): SQL {
+  return id.columnType.startsWith("MySql")
+    ? sql`CONCAT(${PENDING_DELETE_KEY_PREFIX}, ${id})`
+    : sql`(${PENDING_DELETE_KEY_PREFIX} || ${id})`;
 }
 
 /**

@@ -61,6 +61,24 @@ describe("a decimal column, by its precision and scale", () => {
     expect(decimalFit("123456789", 10, 2)).toBe("out of range");
     expect(decimalFit("0", 10, 2)).toBe("exactly");
   });
+
+  // Rounding to the scale can carry into one more whole digit, which the column then refuses:
+  // 99999999.995 rounds to 100000000.00, nine whole digits where (10,2) holds eight.
+  it("counts the whole digits after rounding, carry included", () => {
+    expect(decimalFit("99999999.995", 10, 2)).toBe("out of range");
+    expect(decimalFit("-99999999.995", 10, 2)).toBe("out of range");
+    expect(decimalFit("99999999.994", 10, 2)).toBe("rounded");
+    expect(decimalFit("9.95", 3, 1)).toBe("rounded");
+    expect(decimalFit("9.95", 2, 1)).toBe("out of range");
+    expect(decimalFit("9.95", 1, 0)).toBe("out of range");
+    expect(decimalFit("0.995", 3, 2)).toBe("rounded");
+    expect(decimalFit("0.995", 2, 2)).toBe("out of range");
+    expect(decimalFit("99.5", 2, 0)).toBe("out of range");
+    expect(decimalFit("99.4", 2, 0)).toBe("rounded");
+    // A value that rounds away to nothing has no whole digit to carry.
+    expect(decimalFit("0.004", 3, 2)).toBe("rounded");
+    expect(decimalFit("9.999e-5", 3, 2)).toBe("rounded");
+  });
 });
 
 describe("the non-finite numbers each column holds, as measured", () => {

@@ -13,7 +13,10 @@ import {
   type NamedQuerySource,
   type NamedQueryDeclaration,
 } from "@nextlyhq/blocks-engine";
-import type { getCachedNextly } from "@nextlyhq/plugin-sdk";
+import type {
+  getCachedNextly,
+  PluginCollectionTransaction,
+} from "@nextlyhq/plugin-sdk";
 
 import type { ContentAddressService } from "../address-claims/content-addresses";
 import type { RemovalInstall } from "../breakpoint-removal/service";
@@ -26,6 +29,8 @@ import type { EnsureDefaultDeps } from "../default-layout/ensure-default";
 import type { DefaultLayoutSetup } from "../default-layout/install";
 import type { BindingJudging } from "../fields/binding-judgement";
 import type { CompositionSetup } from "../fields/blocks-composition";
+import { siteHomePageOption, type SiteHomePage } from "../home-page/option";
+import type { HomePageDeps } from "../home-page/service";
 import { fenceStore } from "../host-rewrite/fence";
 import type { RewriteInstall } from "../host-rewrite/service";
 import type { OriginStore } from "../origin-store";
@@ -41,11 +46,16 @@ import {
   siteHeaderFooterOption,
   type SiteHeaderFooter,
 } from "../site-header-footer";
-import { resolveSiteStyle, type SiteStyleData } from "../site-style";
+import {
+  codeSiteStyle,
+  resolveSiteStyle,
+  type SiteStyleData,
+} from "../site-style";
 import type { VariablesInUseCheck } from "../site-style-storage";
 import type { RegisteredStarterPage } from "../starter-pages/starter-pages";
 import { checkedTemplateAddresses } from "../templates/template-addresses";
 import type { TemplateGuardSetup } from "../templates/template-guard";
+import type { PublishReachReads } from "../templates/template-publish-reach";
 import type { BackfillHost } from "../usage-backfill-wiring";
 
 import type { InitContext } from "./install-context";
@@ -56,7 +66,13 @@ import { fontCatalogueParts, type PageBuilderOptions } from "./options";
  * the passes it leaves running.
  */
 export interface AddressStart {
-  readonly check: () => Promise<void>;
+  /**
+   * Refuses the start over an address the code gives that cannot be served.
+   * Answers whether the passes may run: false where the stored template
+   * addresses could not be read because the database lacks a newer column
+   * (said in the log), since the passes read the same rows.
+   */
+  readonly check: () => Promise<boolean>;
   readonly passes: () => Promise<void>;
 }
 
@@ -109,6 +125,9 @@ export interface DefinitionState {
   writeReach: CollectionReach;
   // Who holds a path, for the site's content route, set by `init`.
   contentAddresses: ContentAddressService | null;
+  // Which page `/` serves, read and chosen through the address store, set by
+  // `init`.
+  homePage: HomePageDeps | null;
   // One start's work on the address store, set by `init`: the check that
   // refuses a collection given a template address that cannot have a
   // template (run once every plugin's collections are registered), and the
@@ -118,8 +137,18 @@ export interface DefinitionState {
   // sweep, then entries. The addresses listed for pre-rendering wait for it,
   // so a build never lists a store the passes are still filling or moving.
   addressStartup: Promise<void> | null;
+  // Stops the running start's passes where they wait for the boot to
+  // finish, set by `init`: a teardown during a failed boot's rollback must
+  // not wait on the boot it is rolling back (`stopAddressClaims`).
+  stopAddressStart: (() => void) | null;
   // How many of a collection's entries wait for an address, set by `init`.
   waitingEntriesOf: ((collection: string) => Promise<number>) | null;
+  /**
+   * What a template's publish reaches, read on its own transaction, set by
+   * `init`: the ids of `collection`'s entries holding their address, and of
+   * those its template draws (every entry without a published own design).
+   */
+  publishReachOf: PublishReachReads | null;
   /**
    * The templates guard's lookups over the installed plugin: the RESOLVED
    * templates slug, the plugin's own collections, the registry and the
@@ -128,6 +157,18 @@ export interface DefinitionState {
    * rather than judging against slugs nothing resolved.
    */
   templateGuard: TemplateGuardSetup | null;
+  /**
+   * Bring entries whose picks a deleted alternate took to what they hold
+   * now, together, through the address claims: published by them once
+   * installed, and read by the picks' cascade per call.
+   */
+  settleRepicked:
+    | ((
+        tx: PluginCollectionTransaction,
+        collection: string,
+        ids: readonly string[]
+      ) => Promise<void>)
+    | null;
   /**
    * How the blocks field judges composition, once the plugin is installed.
    * Until then only a document's own rules run: nothing is installed to read
@@ -204,7 +245,7 @@ export interface Definition {
   readonly templateActions: {
     guard: () => TemplateGuardSetup;
     waitingEntries: (collection: string) => Promise<number>;
-  };
+  } & PublishReachReads;
   readonly requireTemplateGuard: () => TemplateGuardSetup;
   readonly defaultLayoutDeps: () => Promise<EnsureDefaultDeps>;
   readonly pageActionBindings: () => BindingJudging | undefined;
@@ -217,6 +258,8 @@ export interface Definition {
   readonly canvasPath: string | undefined;
   /** Who draws the site's header and footer, refused at boot when unknown. */
   readonly siteHeaderFooter: SiteHeaderFooter;
+  /** Who decides what `/` serves, refused at boot when unknown. */
+  readonly siteHomePage: SiteHomePage;
   readonly usage: {
     reconcile?: CommittedWriteReconciler;
     origins?: OriginStore;
@@ -246,10 +289,14 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
       mayHoldBlocks: () => true,
     },
     contentAddresses: null,
+    homePage: null,
     beginAddressStart: null,
     addressStartup: null,
+    stopAddressStart: null,
     waitingEntriesOf: null,
+    publishReachOf: null,
     templateGuard: null,
+    settleRepicked: null,
     composition: undefined,
     rewriteInstall: null,
     bindingReportCtx: null,
@@ -301,7 +348,19 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
       }
       return state.waitingEntriesOf(collection);
     },
+    servedEntries: (collection: string, tx: PluginCollectionTransaction) =>
+      requirePublishReach().servedEntries(collection, tx),
+    followingEntries: (collection: string, tx: PluginCollectionTransaction) =>
+      requirePublishReach().followingEntries(collection, tx),
   };
+  function requirePublishReach(): PublishReachReads {
+    if (state.publishReachOf === null) {
+      throw new Error(
+        "[page-builder] a template action ran before the plugin was installed"
+      );
+    }
+    return state.publishReachOf;
+  }
 
   const requireTemplateGuard = (): TemplateGuardSetup => {
     if (state.templateGuard === null) {
@@ -399,7 +458,11 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
   // `loadSiteStyle`, which reads per request.
   // The core blocks' looks join the code tier, so the site receives them as
   // shared styles its code supplies.
-  const configStyle = resolveSiteStyle(withCoreLooks(opts.siteStyle));
+  // Each setting the code writes `{ value, locked: true }` is read as its
+  // value, and listed in the tier's `locked`.
+  const configStyle = resolveSiteStyle(
+    withCoreLooks(codeSiteStyle(opts.siteStyle))
+  );
   // The code tier's class ids, for the routes that refuse to rename or remove
   // what code supplies. One set, refreshed in place with the code tier.
   const configClassIds = new Set(
@@ -413,6 +476,9 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
   // Who draws the site's header and footer, refused at boot when it is
   // neither value, so a typo never reads as the default.
   const siteHeaderFooter = siteHeaderFooterOption(opts.siteHeaderFooter);
+  // Who decides what `/` serves, refused at boot when it is neither value,
+  // so a typo never reads as the default.
+  const siteHomePage = siteHomePageOption(opts.siteHomePage);
 
   // The usage indexes' reconciler for a write made in a transaction the
   // caller owns, which their hooks skip. Set by `init`, read per request.
@@ -467,6 +533,7 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
     fonts,
     canvasPath,
     siteHeaderFooter,
+    siteHomePage,
     usage,
     retiredHistory,
     requireRemovalHolds,

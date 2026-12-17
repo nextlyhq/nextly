@@ -141,4 +141,42 @@ describe("variantLockChanges", () => {
       expect.objectContaining({ label: "Hero", variant: "loud" }),
     ]);
   });
+
+  it("refuses a variant's new block style on the locked block, drawn with the site's styles", () => {
+    const look = (id: string) => ({
+      id,
+      slug: id,
+      orderIndex: 0,
+      styles: {},
+      blockType: "core/heading",
+    });
+    const styled = (variants: Record<string, Record<string, string>>) => ({
+      ...component(variants),
+      nodes: [
+        heading("hero", { name: "Hero", locked: true, classes: ["dark"] }),
+        heading("sub"),
+      ],
+      exposed: [
+        {
+          id: "look",
+          label: "Style",
+          nodeId: "hero",
+          propPath: "blockStyle",
+          type: "style",
+        },
+      ],
+    });
+    const namedClasses = [look("dark"), look("yellow")];
+    expect(
+      variantLockChanges(styled({ active: { look: "yellow" } }), styled({}), {
+        namedClasses,
+      })
+    ).toEqual([expect.objectContaining({ label: "Hero", variant: "active" })]);
+    // Its own style is no change.
+    expect(
+      variantLockChanges(styled({ active: { look: "dark" } }), styled({}), {
+        namedClasses,
+      })
+    ).toEqual([]);
+  });
 });

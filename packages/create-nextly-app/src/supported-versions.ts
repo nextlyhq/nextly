@@ -18,8 +18,8 @@
  * once a Nextly release has been checked against it, not before.
  */
 export const REVIEWED_VERSIONS = {
-  next: "16.4.2",
-  "eslint-config-next": "16.4.2",
+  next: "16.5.1",
+  "eslint-config-next": "16.5.1",
   react: "19.3.1",
   "react-dom": "19.3.1",
 } as const;

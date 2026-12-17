@@ -41,7 +41,6 @@ import {
   Input,
   Popover,
   PopoverAnchor,
-  PopoverContent,
   PopoverTrigger,
   Textarea,
 } from "@nextlyhq/ui";
@@ -49,8 +48,17 @@ import { ChevronDown, Database, ExternalLink, Unlink } from "lucide-react";
 import * as React from "react";
 
 import type { UnbindAnswer } from "../composition-actions";
+import {
+  CONNECT_WORDS,
+  MESSAGE_WORDS,
+  connectToAField,
+  disconnectKeeping,
+  settingConnectedTo,
+} from "../glossary/words";
+import { OPEN_ITEM_EVENT } from "../inspector/asked-setting";
 import type { ContentServices } from "../inspector/content/content-controls";
 import { propLabel, type EditableProp } from "../inspector/inspector";
+import { BlockPopoverContent } from "../popups/block-popover";
 
 import {
   boundField,
@@ -80,6 +88,32 @@ import type { ItemSource } from "./item-binding-source";
 // live in modules of their own beside the controls; every name this module
 // exported still is.
 export { useBoundFieldOf } from "./binding-bound-names";
+
+/**
+ * The item a prop's binding controls answer to when an ask names it (see
+ * `asked-setting`): the field picker, the bind button's or, once the prop is
+ * bound, the chip's "Change field". An address naming a setting to pick a
+ * field for asks for it, so the author lands in the list of fields.
+ */
+export const FIELD_PICKER_ITEM = "field-picker";
+
+/**
+ * Open the field picker when an ask names {@link FIELD_PICKER_ITEM}: the
+ * event the ask sends `target`. Only while `enabled`, so a control that
+ * could not open its picker by hand is not opened by an ask either.
+ */
+function useOpensOnAsk(
+  target: React.RefObject<HTMLElement | null>,
+  open: () => void,
+  enabled: boolean
+): void {
+  React.useEffect(() => {
+    const element = target.current;
+    if (element === null || !enabled) return;
+    element.addEventListener(OPEN_ITEM_EVENT, open);
+    return () => element.removeEventListener(OPEN_ITEM_EVENT, open);
+  }, [target, open, enabled]);
+}
 
 /** The binding with `fallback` as its fallback; none when it is empty. */
 function withFallback(binding: Binding, fallback: string): Binding {
@@ -193,6 +227,10 @@ function BindButton({
   // link's entry, not this prop.
   const pickedIn = React.useRef<Element | null>(null);
   const boundProp = React.useRef(prop.name);
+  const held = disabled || clearHeld(document, nodeId, clearsLocked);
+  const openPicker = React.useCallback(() => setOpen(true), []);
+  // An ask for this prop's field picker opens it, as a press would.
+  useOpensOnAsk(trigger, openPicker, !held);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -200,15 +238,16 @@ function BindButton({
           ref={trigger}
           type="button"
           className="nx-binding-row__bind"
-          aria-label={`Bind ${name} to a field`}
-          title={`Bind ${name} to a field`}
-          disabled={disabled || clearHeld(document, nodeId, clearsLocked)}
+          aria-label={connectToAField(name)}
+          title={connectToAField(name)}
+          disabled={held}
           data-open={open ? "" : undefined}
+          data-setting-item={FIELD_PICKER_ITEM}
         >
           <Database aria-hidden="true" size={14} />
         </button>
       </PopoverTrigger>
-      <PopoverContent
+      <BlockPopoverContent
         align="end"
         className="nx-binding-popover"
         // The bound chip replaces this button, so focus is handed to it once
@@ -253,7 +292,7 @@ function BindButton({
             onBound();
           }}
         />
-      </PopoverContent>
+      </BlockPopoverContent>
     </Popover>
   );
 }
@@ -336,7 +375,7 @@ function fallbackShownWhen(
   const one = item?.one ?? found;
   // A path's names joined with "›" read badly inside a sentence.
   if (one === undefined || field.includes("›")) {
-    return "Shown when the bound field has no image.";
+    return CONNECT_WORDS.imageFallbackShown;
   }
   const article = /^[aeiou]/i.test(one) ? "an" : "a";
   return `Shown when ${article} ${one} has no ${field.toLowerCase()}.`;
@@ -474,9 +513,7 @@ function useUnbind(args: {
     const now = latest.current;
     const still = findNode(now.nodes, nodeId)?.bindings?.[prop.name];
     if (!sameJsonValue(still, binding)) {
-      args.onRefused(
-        "The binding changed while the unbind was planned. Unbind it again."
-      );
+      args.onRefused(MESSAGE_WORDS.connectionChanged);
       return;
     }
     const op = unbindOp(now, nodeId, prop.name, plan.kept);
@@ -514,7 +551,7 @@ async function planOf(
   try {
     return await services?.planUnbind?.(ask);
   } catch {
-    return { refusal: "The unbind could not be planned. Try again." };
+    return { refusal: MESSAGE_WORDS.disconnectFailed };
   }
 }
 
@@ -669,7 +706,7 @@ function ChipMenuItems({
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onUnbind}>
             <Unlink aria-hidden="true" size={14} />
-            Unbind, keep the {propName.toLowerCase()}
+            {disconnectKeeping(propName)}
           </DropdownMenuItem>
         </>
       ) : null}
@@ -710,6 +747,10 @@ function ChipWithMenu({
 }): React.JSX.Element {
   const chipRef = React.useRef<HTMLButtonElement>(null);
   const [changing, setChanging] = React.useState(false);
+  const openPicker = React.useCallback(() => setChanging(true), []);
+  // An ask for this prop's field picker opens "Change field"'s picker
+  // directly, with no menu first; only where the field can be changed.
+  useOpensOnAsk(chipRef, openPicker, canChange && !chip.disabled);
   if (!canChange && !canUnbind && source === undefined) {
     return <BoundChip {...chip} menu={false} />;
   }
@@ -721,7 +762,15 @@ function ChipWithMenu({
       <DropdownMenu modal={false}>
         <PopoverAnchor asChild>
           <DropdownMenuTrigger asChild>
-            <BoundChip ref={chipRef} {...chip} menu />
+            <BoundChip
+              ref={chipRef}
+              {...chip}
+              menu
+              // Marked only where an ask can open it, as its listener above.
+              data-setting-item={
+                canChange && !chip.disabled ? FIELD_PICKER_ITEM : undefined
+              }
+            />
           </DropdownMenuTrigger>
         </PopoverAnchor>
         <DropdownMenuContent align="end" className="nx-binding-menu">
@@ -735,7 +784,7 @@ function ChipWithMenu({
           />
         </DropdownMenuContent>
       </DropdownMenu>
-      <PopoverContent
+      <BlockPopoverContent
         align="end"
         className="nx-binding-popover"
         // Anchored, not triggered, so Radix has no trigger to give focus back
@@ -748,7 +797,7 @@ function ChipWithMenu({
         }}
       >
         {picker(() => setChanging(false))}
-      </PopoverContent>
+      </BlockPopoverContent>
     </Popover>
   );
 }
@@ -821,7 +870,7 @@ function BoundField({
         <ChipWithMenu
           chip={{
             id: `${nodeId}:${prop.name}`,
-            label: `${name}: bound to ${whole}`,
+            label: settingConnectedTo(name, whole),
             whole,
             field: names.field,
             source: names.source,

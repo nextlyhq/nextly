@@ -54,7 +54,9 @@ import { recordSideEffectWarning } from "../../hooks/side-effect-warnings";
 import type { FieldHookHandler } from "../../hooks/types";
 import { immutableSystemColumnNames } from "../../lib/system-columns";
 import {
+  isSuperAdminOrRefuse,
   listEffectiveGrants,
+  listEveryGrant,
   listRoleSlugsForUser,
 } from "../../services/lib/permissions";
 import { addressableFields } from "../addressable-fields";
@@ -172,12 +174,24 @@ function grantsResolver(
       Promise.all([
         listEffectiveGrants(userId, executor),
         listRoleSlugsForUser(userId, executor),
+        isSuperAdminOrRefuse(userId, executor),
       ])
-        // A lookup that fails rejects, and every rule awaiting it is denied
-        // by its own guard (`runFieldRule`). Not an empty grant set: that
-        // denies a rule asking for a role or a permission, and allows one
-        // asking for the absence of one.
-        .then(([permissions, roles]) => ({ permissions, roles }))
+        // A super-admin holds every permission, whatever rows the role has: the
+        // role made by code on an empty install holds none, so a rule written
+        // as the docs show it (`permissions.includes("update-…")`) would hide
+        // the field from the site's owner. The rule still runs, so a field it
+        // withholds from everyone stays withheld. A key never reaches here: it
+        // is judged by its own grants above, whoever made it.
+        .then(async ([permissions, roles, superAdmin]) => ({
+          permissions: superAdmin
+            ? await listEveryGrant(executor)
+            : permissions,
+          roles,
+        }))
+      // A lookup that fails rejects, and every rule awaiting it is denied
+      // by its own guard (`runFieldRule`). Not an empty grant set: that
+      // denies a rule asking for a role or a permission, and allows one
+      // asking for the absence of one.
     );
   };
 }
@@ -219,7 +233,7 @@ export interface FieldFunctions {
  * rules and hooks are captured by the same walk but nothing reads them for a
  * field group, so registering one does not mean they are enforced.
  */
-type EntityKind = "collection" | "single" | "fieldGroup";
+export type EntityKind = "collection" | "single" | "fieldGroup";
 type Store = Map<string, Record<string, FieldFunctions>>;
 
 const GLOBAL_KEY = "__nextlyFieldFunctionRegistry";
@@ -305,6 +319,13 @@ function extractFieldFunctions(
     if (nestedMap) {
       out.fields = nestedMap;
       hasAny = true;
+    } else if (hasAny) {
+      // The container's own functions registered above, with nothing
+      // function-bearing below it: the entry stays a container in the map, so
+      // a caller asking what hides inside containers sees this one too. Empty
+      // walks descend into nothing, and a container without functions of its
+      // own still registers no entry at all.
+      out.fields = {};
     }
   }
 
@@ -536,6 +557,22 @@ export function hasFieldAccessRule(
 ): boolean {
   const fns = getFieldFunctions(kind, slug);
   return fns ? nestedHasAccessCallback(fns, operation) : false;
+}
+
+/**
+ * Whether this entity hides anything a save of it could carry without showing
+ * it: a read rule on a container, or on a field inside one. A container is
+ * written whole, so what it hides has to be put back; a field of its own
+ * column is not written by a save that does not name it.
+ */
+export function hidesInsideContainer(kind: EntityKind, slug: string): boolean {
+  const fns = getFieldFunctions(kind, slug);
+  return Object.values(fns ?? {}).some(
+    entry =>
+      entry.fields !== undefined &&
+      (typeof entry.access?.read === "function" ||
+        nestedHasAccessCallback(entry.fields, "read"))
+  );
 }
 
 /**

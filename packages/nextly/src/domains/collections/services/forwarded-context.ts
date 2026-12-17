@@ -25,6 +25,7 @@
 
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import type { RequestActor } from "../../../auth/request-actor";
+import { NextlyError } from "../../../errors/nextly-error";
 import type { HookExemptRead } from "../../../services/collections/trust-grant";
 import type { RequestContext } from "../../../shared/types";
 
@@ -79,10 +80,22 @@ export interface ForwardedContext {
   actor?: RequestActor;
 }
 
-/** Read what the entry service needs off a {@link RequestContext}, whole. */
+/**
+ * Read what the entry service needs off a {@link RequestContext}, whole.
+ *
+ * A dry run is refused here: only `updateEntry` makes one, and takes it off
+ * the context before forwarding the rest. Anywhere else it would be dropped
+ * and the write made for real.
+ */
 export function forwardedFromContext(
   context: RequestContext
 ): ForwardedContext {
+  if (context.dryRun !== undefined) {
+    throw NextlyError.invalidInput({
+      message: "dryRun applies to updateEntry only.",
+      logContext: { reason: "request-context-dry-run" },
+    });
+  }
   return {
     user: context.user,
     overrideAccess: context.overrideAccess,

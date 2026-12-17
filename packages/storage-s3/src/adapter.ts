@@ -1,7 +1,7 @@
 /**
  * S3 Storage Adapter
  *
- * Stores files on AWS S3 or S3-compatible services (Cloudflare R2, MinIO, DigitalOcean Spaces).
+ * Stores files on AWS S3 or S3-compatible services (Cloudflare R2, DigitalOcean Spaces, self-hosted servers).
  * Uses AWS SDK v3 with automatic multipart upload for large files (>5MB).
  *
  * Features:
@@ -9,7 +9,7 @@
  * - Pre-signed URL generation for client-side uploads
  * - Signed URL generation for private file access
  * - Cloudflare R2 support (S3-compatible API)
- * - Custom endpoint support (MinIO, DigitalOcean Spaces)
+ * - Custom endpoint support (DigitalOcean Spaces, self-hosted servers)
  * - CDN URL override support
  * - File metadata retrieval
  *
@@ -37,15 +37,17 @@
  * });
  * ```
  *
- * @example MinIO (self-hosted)
+ * @example Self-hosted S3-compatible server
  * ```typescript
  * const adapter = new S3StorageAdapter({
  *   bucket: 'my-bucket',
  *   region: 'us-east-1',
- *   accessKeyId: process.env.MINIO_ACCESS_KEY!,
- *   secretAccessKey: process.env.MINIO_SECRET_KEY!,
+ *   accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
+ *   secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
  *   endpoint: 'http://localhost:9000',
  *   forcePathStyle: true,
+ *   // Without publicUrl, file URLs point at Amazon S3, not the endpoint.
+ *   publicUrl: 'http://localhost:9000/my-bucket',
  *   collections: { media: true }
  * });
  * ```
@@ -91,6 +93,35 @@ import type { S3ObjectACL, S3StorageConfig, ResolvedS3Config } from "./types";
  * come back through Nextly's checked route.
  */
 const PRIVATE_CACHE_CONTROL = "private, no-store";
+
+/**
+ * The directives a setting may hold for its thumbnails to be kept a year in
+ * its place: a scope and a lifetime, and nothing that says anything else.
+ */
+const LIFETIME_AND_SCOPE = new Set(["public", "private", "max-age"]);
+
+/**
+ * The Cache-Control a file whose address never names other bytes is stored
+ * with: a year, `immutable`, in the scope the adapter's own setting gives.
+ * Only a setting made of nothing but a scope and a lifetime is replaced: one
+ * that says `private` stays private, since widening it to `public` would let
+ * a CDN keep a copy the bucket keeps out of shared caches, and a setting with
+ * any other directive (one asking caches to revalidate, `no-transform`, an
+ * extension) or none at all is kept exactly as it is, so nothing an operator
+ * set is dropped.
+ *
+ * @param configured - The adapter's Cache-Control for originals
+ */
+function immutableCacheControl(configured: string): string {
+  // Each directive by its name alone, so `private="Set-Cookie"` reads as
+  // `private` and `max-age=600` as `max-age`.
+  const names = configured
+    .split(",")
+    .map(directive => directive.split("=")[0].trim().toLowerCase());
+  if (!names.every(name => LIFETIME_AND_SCOPE.has(name))) return configured;
+  const scope = names.includes("private") ? "private" : "public";
+  return `${scope}, max-age=31536000, immutable`;
+}
 
 /** What a signed direct upload writes, besides its key and type. */
 interface PresignedPut {
@@ -272,7 +303,9 @@ export class S3StorageAdapter implements IStorageAdapter {
       Key: key,
       Body: buffer,
       ContentType: options.contentType || options.mimeType,
-      CacheControl: this.resolvedConfig.cacheControl,
+      CacheControl: options.immutable
+        ? immutableCacheControl(this.resolvedConfig.cacheControl)
+        : this.resolvedConfig.cacheControl,
     };
 
     // Add ACL if not R2 (R2 ignores ACL settings)
@@ -588,7 +621,7 @@ export class S3StorageAdapter implements IStorageAdapter {
   /**
    * Get storage type identifier.
    *
-   * Returns "s3" for all S3-compatible services (AWS S3, R2, MinIO, etc.)
+   * Returns "s3" for all S3-compatible services (AWS S3, R2, self-hosted servers, etc.)
    * as they all use the S3 API.
    */
   getType(): "s3" {
@@ -618,6 +651,9 @@ export class S3StorageAdapter implements IStorageAdapter {
        * collections in a second `s3Storage` with no `publicUrl`.
        */
       supportsPrivateFiles: !this.resolvedConfig.publicUrl,
+      // Said only when refused: the fix is in this adapter's own terms.
+      privateFilesHint:
+        "A bucket with a publicUrl serves every key in it. Keep private files in a second s3Storage with no publicUrl, ideally on its own bucket.",
     };
   }
 
@@ -964,7 +1000,7 @@ export class S3StorageAdapter implements IStorageAdapter {
    * The object's bytes, refusing once more than `cap` have actually arrived.
    *
    * `ContentLength` is OPTIONAL in the SDK's response type, and this adapter
-   * explicitly supports MinIO, R2 and other compatible services — any of which
+   * explicitly supports R2 and other S3-compatible services — any of which
    * may omit it or report it wrongly. A preflight check against metadata is
    * therefore a courtesy that fails OPEN: trusting it alone leaves the cap
    * unenforced exactly where an unusual backend is involved, which is where a

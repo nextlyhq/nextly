@@ -190,6 +190,9 @@ export interface StoredFileColumns {
   mimeType: AnyColumn;
   url: AnyColumn;
   thumbnailUrl: AnyColumn;
+  /** The admin thumbnails' URLs: files of the item's as the 480 px one is. */
+  thumbnail96Url: AnyColumn;
+  thumbnail320Url: AnyColumn;
 }
 
 /** How a search for files another item refers to reads the media table. */
@@ -258,6 +261,8 @@ function mayReferTo(
       like(columns.filename, pattern),
       like(columns.url, pattern),
       like(columns.thumbnailUrl, pattern),
+      like(columns.thumbnail96Url, pattern),
+      like(columns.thumbnail320Url, pattern),
       ...(sizesText === undefined ? [] : [sql`${sizesText} like ${pattern}`]),
     ];
   });

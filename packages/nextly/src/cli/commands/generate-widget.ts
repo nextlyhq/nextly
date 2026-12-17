@@ -35,8 +35,9 @@ import {
 /**
  * A cancelled prompt stops the command; nothing has been written by then. It says so in the
  * shape, under its own code, and the run ends as interrupted, exit 130 (`promptCancelled`).
+ * A cancel arrives as clack's `CANCEL_SYMBOL`, so `T` is the answer alone.
  */
-function answered<T>(value: T | symbol): Promise<T> {
+function answered<T>(value: T | typeof clack.CANCEL_SYMBOL): Promise<T> {
   if (clack.isCancel(value)) clack.cancel("Nothing written.");
   return answeredOrCancelled(value, widgetGenerateCancelled());
 }

@@ -11,6 +11,11 @@
  * slug and no status: its slug is fixed by its configuration and is not part
  * of its address on most sites, so it has no address line here.
  *
+ * Not drawn while a past version is on screen: the version leads with its
+ * comparison bar and its changes, and its title and slug are among those
+ * changes when they changed. The live document's title above them would
+ * read as the version's.
+ *
  * @module components/features/entries/EntryForm/DocumentTitleBlock
  */
 
@@ -23,6 +28,7 @@ import { useDocumentHistory } from "@admin/components/features/versions/document
 import { cn } from "@admin/lib/utils";
 
 import { useEntryLocale } from "../EntryLocaleContext";
+import { fieldAdminGates } from "../fields/field-admin-gates";
 
 import { DocumentAddressChip, type DocumentSlug } from "./DocumentAddressChip";
 import { DOCUMENT_COLUMN_INSET } from "./DocumentEditorLayout";
@@ -86,10 +92,8 @@ export function DocumentTitleBlock({
   const address = useEntryDetails(detailsOf)?.address;
   const entryLocale = useEntryLocale();
   const inputRef = useRef<HTMLInputElement | null>(null);
-  // True while the document area is showing a past version rather than the
-  // live document.
+  // A past version on screen rather than the live document.
   const { viewing } = useDocumentHistory();
-  const isReadingHistory = viewing !== null;
 
   // Autofocus the title on create so the cursor is ready for typing. Not in
   // edit mode, where focusing a populated title interrupts reading.
@@ -97,25 +101,24 @@ export function DocumentTitleBlock({
     if (mode === "create") inputRef.current?.focus();
   }, [mode]);
 
-  if (!form) return null;
+  if (!form || viewing !== null) return null;
 
   const title = titleFacts(titleField, entryLocale);
 
   return (
     <div className={cn("pt-6 @4xl/content:pt-8", DOCUMENT_COLUMN_INSET)}>
-      {/* The title is part of the document, so reading a past version locks
-        it with everything else, as a colleague's claim does. Left editable it
-        would change the LIVE document while the version on screen cannot be
-        edited. A size smaller on a phone, where the larger one cut short a
-        title of a few ordinary words. */}
+      {/* A size smaller on a phone, where the larger one cut short a title
+        of a few ordinary words. */}
       <TitleRow status={status}>
         <EntryTitleInput
           className="text-2xl font-bold leading-8 @2xl/content:text-3xl @2xl/content:leading-9"
           name={title.name}
           control={form.control}
           label={title.label}
-          required={title.required && !isReadingHistory}
-          locked={lockIdentity || isReadingHistory || documentLocked}
+          required={title.required}
+          locked={
+            lockIdentity || documentLocked || heldByItsOwnGates(titleField)
+          }
           submitting={isSubmitting}
           rtl={title.rtl}
           inputRef={(element: HTMLInputElement | null) => {
@@ -124,12 +127,33 @@ export function DocumentTitleBlock({
         />
       </TitleRow>
       <DocumentAddressChip
-        slug={slug}
+        slug={heldSlug(slug)}
         address={address}
         published={status === undefined || status.status === "published"}
       />
     </div>
   );
+}
+
+/**
+ * Whether a field's own admin gates (`admin.readOnly`, `admin.disabled`) hold
+ * it read-only. The title and the slug are drawn here rather than by
+ * `FieldRenderer`, so they read the same gates it reads (`fieldAdminGates`):
+ * a field its author declared read-only stays read-only wherever it is drawn.
+ */
+function heldByItsOwnGates(field: FieldConfig | undefined): boolean {
+  if (field === undefined) return false;
+  const gates = fieldAdminGates(field);
+  return gates.readOnly || gates.disabled;
+}
+
+/**
+ * The slug the address chip edits, held read-only where its field's own gates
+ * hold it (`heldByItsOwnGates`).
+ */
+function heldSlug(slug: DocumentSlug | undefined): DocumentSlug | undefined {
+  if (slug === undefined) return undefined;
+  return heldByItsOwnGates(slug.field) ? { ...slug, locked: true } : slug;
 }
 
 /**

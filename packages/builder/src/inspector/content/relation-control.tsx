@@ -22,6 +22,7 @@ import { Button, Input } from "@nextlyhq/ui";
 import { Check } from "lucide-react";
 import * as React from "react";
 
+import { FieldRow } from "../field-row";
 import { propLabel } from "../inspector";
 
 import type { ContentControlProps, FoundEntry } from "./content-controls";
@@ -183,13 +184,12 @@ export function RelationControl({
   const title = useChosenTitle(find, collection, stored, chosen);
   const unavailable = unavailableWords(collection, find);
   return (
-    <div
-      className="nx-inspector__field nx-inspector__field--stacked"
+    <FieldRow
+      type="above"
+      label={label}
+      labelId={`${id}-label`}
       data-content-control="relation"
     >
-      <p className="nx-inspector__field-name" id={`${id}-label`}>
-        {label}
-      </p>
       <div
         className="nx-inspector__relation"
         role="group"
@@ -238,7 +238,7 @@ export function RelationControl({
           <p className="nx-inspector__note">{unavailable}</p>
         )}
       </div>
-    </div>
+    </FieldRow>
   );
 }
 

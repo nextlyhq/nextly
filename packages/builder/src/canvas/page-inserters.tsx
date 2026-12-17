@@ -16,8 +16,28 @@
  * row. `page-gaps.ts` measures them. Each is drawn floating over its gap as
  * chrome, so showing one never moves, resizes or reflows the page.
  *
- * Like the empty-container appenders beside it, this only REPORTS: pressing
- * the start area's "＋ Add a block" calls {@link PageInsertersProps.onStart},
+ * ## "Start typing"
+ *
+ * Where the host hands it an editor (`start.typing`), an empty page's start
+ * area offers "Start typing" first: it adds the page's title as the page's
+ * Heading 1 and an empty Rich text block under it, in a Section at the
+ * site's content width, as one step to undo, selects the text block and,
+ * once the canvas draws it, puts the cursor in it through the host's way
+ * into typing a block's text. Rich text rather
+ * than Text, because a page of words (a privacy policy) needs headings,
+ * lists and links inside it. A page with no title yet gets the text block
+ * alone, never an empty heading. Only a page is offered it: a component, a
+ * section or a template has no title to head it with. An insert a lock
+ * refuses changes nothing, as any refused edit. The start area's button
+ * goes with the page's emptiness, so focus moves on to the text block, or
+ * to the canvas where the host can't open it for typing, rather than being
+ * lost with the button.
+ *
+ * ## Everything else only reports
+ *
+ * Like the empty-container appenders beside it, the rest only REPORTS:
+ * pressing the start area's "＋ Add a block" calls
+ * {@link PageInsertersProps.onStart},
  * and pressing a "+"
  * calls {@link PageInsertersProps.onAddAfter} with the block before its gap
  * and the control itself, which the host opens the in-place picker beside,
@@ -56,16 +76,27 @@
  * @module page-inserters
  */
 
-import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import {
+  expandSlotDefaults,
+  getBlock,
+  makeNode,
+  registryBlockSource,
+  type BlockDocument,
+  type BlockNode,
+} from "@nextlyhq/blocks-engine";
 import { TooltipProvider } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../chrome-tooltip";
 import type { Point } from "../geometry";
+import type { BuilderOp } from "../op-vocabulary";
 import { blockNameOf, type ComponentTitleOf } from "../panels/layers/layers";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
+import type { EditorState } from "../store/editor-state";
 
 import { CANVAS_ROOT_CLASS, CHROME_ATTRIBUTE } from "./canvas";
+import { nodeElement } from "./canvas-addressing";
+import { returnFocusToCanvas } from "./canvas-escape";
 import { useCanvasFrame } from "./canvas-frame-context";
 import { watchCanvasFor } from "./canvas-geometry-watch";
 import { isElement } from "./dom-kind";
@@ -96,14 +127,208 @@ export interface StartOptions {
   /** "＋ Add a block" was pressed; `control` is the button. */
   readonly onStart: (control: HTMLElement) => void;
   /**
-   * "Insert a saved section" was pressed. Absent where a saved section cannot
-   * be inserted, and so is the button.
+   * "Add a section" was pressed. Absent where a saved section cannot
+   * be added, and so is the button.
    */
   readonly onSavedSection?: () => void;
+  /**
+   * "Start typing" on an empty page: the editor the title and the text
+   * block are added through, and the host's way into typing a block's text.
+   * Absent, the button is too.
+   */
+  readonly typing?: StartTyping;
   /** Starter pages an empty page can begin from; none, no row. */
   readonly starters?: readonly StarterPage[];
   /** A starter page was chosen. */
   readonly onStarter?: (id: string) => void;
+}
+
+/**
+ * What "Start typing" adds through, and opens the new text block with.
+ *
+ * @experimental
+ */
+export interface StartTyping {
+  /** The editor the heading and the text block are added through. */
+  readonly editor: Pick<EditorState, "document" | "applyAll" | "select">;
+  /**
+   * The host's way into typing a block's text on the canvas, begun on the
+   * new text block. Without one, or where it can't begin, the text block is
+   * added and selected, and focus goes to the canvas.
+   */
+  readonly onEditText?: ((nodeId: string) => boolean) | undefined;
+  /**
+   * Whether the document accepts a block of this type, where the host's
+   * field names the blocks it accepts; absent, every block. Only what it
+   * accepts is added, as the Add panel offers only that, since the save
+   * refuses a page holding any other.
+   */
+  readonly admits?: ((type: string) => boolean) | undefined;
+}
+
+/** Every block, for a document that names no list of the blocks it accepts. */
+const ADMITS_ANY = (): boolean => true;
+
+/** The block "Start typing" heads the page with. */
+const TYPING_HEADING = "core/heading";
+
+/** The block "Start typing" puts the cursor in. */
+const TYPING_TEXT = "core/rich-text";
+
+/** The band of the page that holds them, at the site's content width. */
+const TYPING_SECTION = "core/section";
+
+/** A new node of a registered block, made as the Add panel makes one. */
+function newNode(
+  type: string,
+  props: Record<string, unknown> = {}
+): BlockNode | undefined {
+  const definition = getBlock(type);
+  if (definition === undefined) return undefined;
+  return makeNode(
+    type,
+    definition.version,
+    structuredClone({
+      ...(definition.defaultProps as Record<string, unknown> | undefined),
+      ...props,
+    }),
+    expandSlotDefaults(type, registryBlockSource())
+  );
+}
+
+/** What "Start typing" adds, and the text block it opens. */
+interface TypingStart {
+  readonly ops: readonly BuilderOp[];
+  readonly textId: string;
+}
+
+/**
+ * Whether "Start typing" is offered on `document`: an empty page whose field
+ * accepts the text block it puts the cursor in.
+ */
+function offersTyping(
+  document: BlockDocument,
+  admits: (type: string) => boolean
+): boolean {
+  return (
+    document.kind === "page" &&
+    document.nodes.length === 0 &&
+    admits(TYPING_TEXT)
+  );
+}
+
+/**
+ * The inserts "Start typing" makes on `document`: the title as a Heading 1,
+ * where there is one, then an empty Rich text block, in a Section at the
+ * page's top. The Section is the page's band at the site's content width,
+ * with its gutter, so the words sit where a page's words do rather than
+ * against the page's edges; on a site with no Section block, the two go at
+ * the top themselves. The text block's own empty value, not the Add panel's
+ * example, so the author types into nothing. One insert, so one undo step.
+ * Only blocks `admits` accepts: no Section, or no heading, where it accepts
+ * none. `undefined` on a document that is not an empty page, or where the
+ * text block is not registered or not accepted.
+ *
+ * @param document - the page the blocks are added to
+ * @param title - the page's title, which heads it
+ */
+function startTypingOps(
+  document: BlockDocument,
+  title: string | undefined,
+  admits: (type: string) => boolean = ADMITS_ANY
+): TypingStart | undefined {
+  if (!offersTyping(document, admits)) return undefined;
+  const text = newNode(TYPING_TEXT);
+  if (text === undefined) return undefined;
+  const named = title?.trim() ?? "";
+  // The page's title is its one Heading 1, as the Heading's level hint asks.
+  const heading =
+    named === "" || !admits(TYPING_HEADING)
+      ? undefined
+      : newNode(TYPING_HEADING, { text: named, level: "h1" });
+  const nodes = heading === undefined ? [text] : [heading, text];
+  const section = admits(TYPING_SECTION) ? newNode(TYPING_SECTION) : undefined;
+  const top =
+    section === undefined
+      ? nodes
+      : [{ ...section, slots: { ...section.slots, children: nodes } }];
+  return {
+    ops: top.map((node, index) => ({
+      kind: "insert",
+      node,
+      at: { index },
+    })),
+    textId: text.id,
+  };
+}
+
+/**
+ * The canvas `layer` sits over, once it draws the block `id`: its frame,
+ * `null` where the canvas shares the editor's document; `undefined` while
+ * the block is not drawn yet.
+ */
+function canvasDrawing(
+  layer: HTMLElement | null,
+  id: string
+): { readonly frame: HTMLIFrameElement | null } | undefined {
+  const space =
+    layer === null ? null : overlaySpaceOf(layer, CANVAS_ROOT_CLASS);
+  if (space === null || nodeElement(space.root, id) === null) return undefined;
+  return { frame: space.frame };
+}
+
+/**
+ * "Start typing" for the start area: what it does when pressed, or
+ * `undefined` where it is not offered (no editor handed, or not an empty
+ * page). Once the canvas draws the new text block, the cursor is put in it.
+ *
+ * Locks are the editor's own answer at the press: `applyAll` refuses an
+ * insert a lock forbids and the host says why, as for every other edit, and
+ * nothing is opened. Judging it here instead would plan the blocks again on
+ * every render of an empty page.
+ */
+function useStartTyping(
+  layer: React.RefObject<HTMLDivElement | null>,
+  title: string | undefined,
+  typing: StartTyping | undefined
+): (() => void) | undefined {
+  const canvasFrame = useCanvasFrame();
+  // The text block just added, opened for typing once the canvas draws it.
+  const [added, setAdded] = React.useState<string | undefined>(undefined);
+  const document = typing?.editor.document;
+  const onEditText = typing?.onEditText;
+
+  React.useLayoutEffect(() => {
+    // Not drawn yet: asked again on the next change of the page.
+    const drawn =
+      added === undefined ? undefined : canvasDrawing(layer.current, added);
+    if (added === undefined || drawn === undefined) return;
+    setAdded(undefined);
+    // The frame the layer is laid over, which is the canvas's own; the
+    // context's where the canvas shares this document.
+    const frame = drawn.frame ?? canvasFrame.frame;
+    // The button went with the page's emptiness, so focus moves to the canvas
+    // first: the host's way into typing answers as soon as it starts loading
+    // the text editor, which then takes focus into the text block, or never
+    // does when its load fails, and focus is not left on nothing either way.
+    // Plainly, without the keyboard outline, which typing would leave drawn.
+    frame?.focus({ preventScroll: true });
+    if (onEditText?.(added) === true) return;
+    if (frame !== null) returnFocusToCanvas(frame);
+  }, [added, document, onEditText, layer, canvasFrame]);
+
+  if (typing === undefined || document === undefined) return undefined;
+  const admits = typing.admits ?? ADMITS_ANY;
+  if (!offersTyping(document, admits)) return undefined;
+  return () => {
+    const { editor } = typing;
+    const plan = startTypingOps(editor.document, title, admits);
+    // One step: a single Undo empties the page again. A refused one (a
+    // lock) changes nothing and opens nothing.
+    if (plan === undefined || editor.applyAll(plan.ops) === null) return;
+    editor.select(plan.textId);
+    setAdded(plan.textId);
+  };
 }
 
 /** @experimental */
@@ -406,6 +631,8 @@ export function PageInserters({
   );
   const nameOf = (id: string): string =>
     blockNameOf(document, id, componentTitle) ?? "this block";
+  const { typing, ...startArea } = start;
+  const onStartTyping = useStartTyping(layer, start.title, typing);
 
   if (hidden) return null;
 
@@ -424,7 +651,8 @@ export function PageInserters({
             document={document}
             place={measured.start}
             dragging={dragging}
-            {...start}
+            {...startArea}
+            onStartTyping={onStartTyping}
           />
         ) : (
           gaps.map(gap => (

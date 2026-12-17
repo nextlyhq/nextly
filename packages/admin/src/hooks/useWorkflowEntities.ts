@@ -14,7 +14,6 @@
  * - a set of slugs: the server's answer.
  *
  * @module hooks/useWorkflowEntities
- * @experimental
  */
 
 import {

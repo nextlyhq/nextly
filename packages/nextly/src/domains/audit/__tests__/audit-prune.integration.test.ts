@@ -34,7 +34,8 @@ async function seed(
   handle: TestNextly,
   table: AuditTable,
   id: string,
-  daysAgo: number
+  daysAgo: number,
+  kind = "login-failed"
 ): Promise<void> {
   const createdAt = new Date(Date.now() - daysAgo * DAY_MS);
   await handle.adapter.insert(
@@ -47,7 +48,7 @@ async function seed(
           collection: "posts",
           createdAt,
         }
-      : { id, kind: "login-failed", createdAt }
+      : { id, kind, createdAt }
   );
 }
 
@@ -74,6 +75,34 @@ describe("pruneAuditData (integration)", () => {
     expect(result).toEqual({ activity: 1, auth: 1 });
     expect(await idsIn(current, "activity_log")).toEqual(["activity-fresh"]);
     expect(await idsIn(current, "audit_log")).toEqual(["auth-fresh"]);
+  });
+
+  it("keeps role, deleted-user and API key rows for the security window", async () => {
+    // Past the activity window and inside the security one, then past both:
+    // these kinds are security rows, kept as long as sign-ins are.
+    current = await createTestNextly({ collections: [] });
+    const kinds = [
+      "role-assigned",
+      "role-revoked",
+      "user-deleted",
+      "api-key-created",
+      "api-key-updated",
+      "api-key-revoked",
+    ];
+    for (const kind of kinds) {
+      await seed(current, "audit_log", `${kind}-100d`, 100, kind);
+      await seed(current, "audit_log", `${kind}-200d`, 200, kind);
+    }
+
+    const result = await pruneAuditData(
+      { adapter: current.adapter },
+      resolveAuditRetentionConfig()
+    );
+
+    expect(result.auth).toBe(kinds.length);
+    expect(await idsIn(current, "audit_log")).toEqual(
+      kinds.map(kind => `${kind}-100d`).sort()
+    );
   });
 
   it("keeps auth history when only the activity window is set", async () => {

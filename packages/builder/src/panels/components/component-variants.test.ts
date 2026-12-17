@@ -192,7 +192,7 @@ describe("editing a component's variants", () => {
     const outcome = setVariantValue(context, "a", "href", "javascript:x");
     expect(outcome.applied).toBe(false);
     expect(outcome.applied ? "" : outcome.reason).toMatch(
-      /^Not saved: this field needs a link/
+      /^Not saved: this property needs a link/
     );
     expect(ops).toEqual([]);
   });

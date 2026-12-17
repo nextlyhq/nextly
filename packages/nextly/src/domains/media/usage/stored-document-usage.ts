@@ -33,10 +33,12 @@ import { toSnakeCase } from "../../schema/services/field-column-descriptor";
 import type { ComponentSchemas } from "../../versions/restore-snapshot";
 import { resolveComponentSchemas } from "../../versions/restore-version";
 
+import { declaredJsonReferencesOf } from "./json-media-references";
 import {
   collectFieldGroupReferences,
   collectMediaReferences,
   type FieldGroupSchemas,
+  type DeclaredJsonReferences,
 } from "./media-references";
 import {
   removeDocumentUsage,
@@ -97,7 +99,8 @@ function mainRowReferences(
   row: Record<string, unknown>,
   fields: readonly FieldConfig[],
   translated: ReadonlySet<string>,
-  schemas: FieldGroupSchemas
+  schemas: FieldGroupSchemas,
+  declared: DeclaredJsonReferences
 ): LocatedMediaReference[] {
   const shared = fields.filter(
     field =>
@@ -109,7 +112,7 @@ function mainRowReferences(
     const name = nameOf(field);
     if (name !== "") values[name] = storedValue(row, name);
   }
-  return collectMediaReferences(shared, values, schemas).map(ref => ({
+  return collectMediaReferences(shared, values, schemas, declared).map(ref => ({
     ...ref,
     locale: "",
   }));
@@ -119,7 +122,8 @@ function mainRowReferences(
 async function translationReferences(
   tx: TransactionContext,
   source: StoredDocumentSource,
-  schemas: FieldGroupSchemas
+  schemas: FieldGroupSchemas,
+  declared: DeclaredJsonReferences
 ): Promise<LocatedMediaReference[]> {
   const translations = source.translations;
   if (translations === null || translations.localizedFields.length === 0) {
@@ -140,7 +144,12 @@ async function translationReferences(
       values[field.name] =
         row[field.name] !== undefined ? row[field.name] : row[field.column];
     }
-    for (const ref of collectMediaReferences(fields, values, schemas)) {
+    for (const ref of collectMediaReferences(
+      fields,
+      values,
+      schemas,
+      declared
+    )) {
       refs.push({ ...ref, locale });
     }
   }
@@ -220,9 +229,12 @@ async function storedDocumentReferences(
   const translated = new Set(
     source.translations?.localizedFields.map(f => f.name) ?? []
   );
+  // What the document's own `json` fields declare they name by id, as this
+  // boot's configuration declares it.
+  const declared = declaredJsonReferencesOf(subject);
   return [
-    ...mainRowReferences(row, source.fields, translated, schemas),
-    ...(await translationReferences(tx, source, schemas)),
+    ...mainRowReferences(row, source.fields, translated, schemas, declared),
+    ...(await translationReferences(tx, source, schemas, declared)),
     ...(await fieldGroupReferences(tx, deps, source, schemas, subject)),
   ];
 }

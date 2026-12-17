@@ -38,7 +38,7 @@ import * as React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { ContentServices, MediaPickerProps } from "./content-services";
-import { useEditorState, type EditorState } from "../../editor-state";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 import { readStyleValue } from "../../styles/style-values";
 

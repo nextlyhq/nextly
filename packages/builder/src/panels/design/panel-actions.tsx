@@ -35,9 +35,11 @@ export function KeepOrRemove({
 }): React.JSX.Element {
   return (
     <div className="nx-vars-editor__actions">
+      {/* Keep backs out, so it is the outline button at Remove's height,
+          as every builder popup's Cancel is. */}
       <Button
         type="button"
-        variant="ghost"
+        variant="outline"
         size="sm"
         className="nx-vars-editor__button"
         disabled={busy}

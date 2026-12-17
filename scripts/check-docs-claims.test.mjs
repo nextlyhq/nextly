@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -562,6 +563,51 @@ describe("refused-claim", () => {
     expect(hit.message).toContain('"No SaaS"');
     expect(hit.message).toContain("MIT licensed, self-hosted");
   });
+});
+
+describe("refused-claim in the Activity log's docs", () => {
+  /**
+   * The log, its page, filters and export are described as included, and nothing about them,
+   * longer retention or streaming included, is promised free for all time. The two phrases are
+   * written out here rather than read from the check's list, so deleting either from that list
+   * fails this. The pages are this repository's own, read from disk at their own paths, so a
+   * change to which files the check reads that drops this folder fails it too.
+   */
+  const PAGES = ["index.mdx", "recorded.mdx", "export.mdx", "append-only.mdx"];
+  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const pages = async () =>
+    Object.fromEntries(
+      await Promise.all(
+        PAGES.map(async name => {
+          const rel = `docs/audit-log/${name}`;
+          return [rel, await readFile(join(repoRoot, rel), "utf-8")];
+        })
+      )
+    );
+  // The repository's own exemptions, as the real run reads them: the grants page quotes SQL that
+  // names row-level security, which is allowlisted there by its lines.
+  const allowlist = async () =>
+    JSON.parse(await readFile(join(repoRoot, "scripts/docs-claims-allowlist.json"), "utf-8"));
+  const refused = findings => findings.filter(f => f.check === "refused-claim");
+
+  it("passes the pages as they are", async () => {
+    expect(refused(await findingsFor(await pages(), { allowlist: await allowlist() }))).toEqual([]);
+  });
+
+  it.each(["The log stays free forever.", "Longer retention is always free."])(
+    "fires on %s added to any of the pages, on its line",
+    async sentence => {
+      const tree = await pages();
+      for (const rel of Object.keys(tree)) {
+        const page = `${tree[rel]}\n${sentence}\n`;
+        const line = page.split("\n").length - 1;
+        const hits = refused(
+          await findingsFor({ ...tree, [rel]: page }, { allowlist: await allowlist() })
+        );
+        expect(hits.map(f => [f.file, f.line])).toEqual([[rel, line]]);
+      }
+    }
+  );
 });
 
 describe("naming-rule", () => {
@@ -1330,6 +1376,63 @@ describe("meta-reachable", () => {
       })
     ).not.toContain("meta-reachable");
   });
+
+  // The menu is read from the root down, as the site builds it: a page listed in its own folder
+  // is still unreachable when no folder above lists that folder. Shaped on the page that broke
+  // every site build, docs/data/archive-format, whose folder the root meta.json never named.
+  it("fires when a page's own folder lists it but the root menu never names the folder", async () => {
+    expect(
+      await checksFor({
+        "docs/meta.json": JSON.stringify({ pages: ["index", "cli"] }),
+        "docs/index.mdx": "# i\n",
+        "docs/cli/meta.json": JSON.stringify({ pages: ["login"] }),
+        "docs/cli/login.mdx": "# l\n",
+        "docs/data/archive-format/meta.json": JSON.stringify({ pages: ["index"] }),
+        "docs/data/archive-format/index.mdx": "# a\n",
+      })
+    ).toContain("meta-reachable");
+  });
+
+  it("does not fire once the root menu lists the folder and the folder lists the page", async () => {
+    expect(
+      await checksFor({
+        "docs/meta.json": JSON.stringify({ pages: ["index", "cli", "data"] }),
+        "docs/index.mdx": "# i\n",
+        "docs/cli/meta.json": JSON.stringify({ pages: ["login"] }),
+        "docs/cli/login.mdx": "# l\n",
+        "docs/data/meta.json": JSON.stringify({ pages: ["archive-format"] }),
+        "docs/data/archive-format/meta.json": JSON.stringify({ pages: ["index"] }),
+        "docs/data/archive-format/index.mdx": "# a\n",
+      })
+    ).not.toContain("meta-reachable");
+  });
+
+  it("does not fire for a folder the root menu takes in with the rest marker", async () => {
+    expect(
+      await checksFor({
+        "docs/meta.json": JSON.stringify({ pages: ["index", "..."] }),
+        "docs/index.mdx": "# i\n",
+        "docs/data/archive-format/index.mdx": "# a\n",
+      })
+    ).not.toContain("meta-reachable");
+  });
+
+  it("names the unreachable page, not its folder", async () => {
+    const { root, files } = await fixture({
+      "docs/meta.json": JSON.stringify({ pages: ["index"] }),
+      "docs/index.mdx": "# i\n",
+      "docs/data/archive-format/index.mdx": "# a\n",
+    });
+    const { findings } = await runChecks({
+      repoRoot: root,
+      files,
+      remoteRefs: REFS,
+      hasLocalCommit: () => true,
+    });
+    expect(findings.filter(f => f.check === "meta-reachable").map(f => f.file)).toEqual([
+      "docs/data/archive-format/index.mdx",
+    ]);
+  });
 });
 
 describe("unreadable metadata", () => {
@@ -1406,7 +1509,7 @@ describe("enumeration comes from the injected file list, not the disk", () => {
 describe("meta.json is consulted only when tracked", () => {
   it("does not invent an orphan from a meta.json the clone will not have", async () => {
     // The file exists in this working tree but not in the index. A clone therefore has no
-    // meta.json for this directory, fumadocs auto-includes its pages, and nothing is orphaned.
+    // meta.json at all, fumadocs includes every page, and nothing is orphaned.
     // Reading the disk here would report a finding that cannot happen on the site.
     const { root } = await fixture({
       "docs/meta.json": JSON.stringify({ pages: ["index"] }),

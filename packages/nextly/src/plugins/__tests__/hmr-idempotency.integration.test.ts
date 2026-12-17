@@ -122,7 +122,11 @@ describe("HMR idempotency (B2/T5)", () => {
 
     const a1 = await freshAdapter();
     await boot(a1, [probe]);
-    await requireNextly().create({ collection: "notes", data: { title: "x" } });
+    await requireNextly().create({
+      overrideAccess: true,
+      collection: "notes",
+      data: { title: "x" },
+    });
     expect(counter.n).toBe(1);
 
     // Simulate HMR: tear services down but keep the global bus + hook registry,
@@ -130,7 +134,11 @@ describe("HMR idempotency (B2/T5)", () => {
     await hmrReset();
     const a2 = await freshAdapter();
     await boot(a2, [probe]);
-    await requireNextly().create({ collection: "notes", data: { title: "y" } });
+    await requireNextly().create({
+      overrideAccess: true,
+      collection: "notes",
+      data: { title: "y" },
+    });
 
     // Without the fix the stale handler also fires -> 3. With it -> 2.
     expect(counter.n).toBe(2);

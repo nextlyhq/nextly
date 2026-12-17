@@ -14,10 +14,11 @@ import { ShortcutProvider, useShortcuts } from "@nextlyhq/ui";
 import * as React from "react";
 import { describe, expect, it } from "vitest";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { PAGE_BUILDER_DOCS } from "./docs-links";
 import { BlockKeyboardActions } from "./keyboard-actions";
 import { HelpDialog, type PanelKeysSetting } from "./help-dialog";
+import { PanelKeysSwitch } from "./panel-keys-switch";
 
 /** Each binding's description as it runs, for asking which one a key ran. */
 let ran: string[] = [];
@@ -149,25 +150,37 @@ describe("HelpDialog with the editor's panel keys", () => {
     expect(text).not.toContain("Open or close Layers");
   });
 
-  it("names in the switch's hint only the keys this editor offers", () => {
+  it("lists the panel keys but has no switch for them, which is in Settings", () => {
     render(
       <Page>
-        <Editor
-          panelKeys={setting(true, [
-            { keys: "a", description: "Open or close Add", layer: LAYER },
-            layers,
-          ])}
-        />
+        <Editor panelKeys={setting(true, [layers])} />
       </Page>
     );
-    const hint = screen.getByRole("switch", {
+    expect(list().textContent).toContain("Open or close Layers");
+    expect(
+      screen.queryByRole("switch", { name: "Single-letter shortcuts" })
+    ).toBeNull();
+  });
+
+  it("names in the switch's one-sentence hint only the keys this editor offers", () => {
+    render(
+      <PanelKeysSwitch
+        setting={setting(true, [
+          { keys: "a", description: "Open or close Add", layer: LAYER },
+          layers,
+        ])}
+      />
+    );
+    const keys = screen.getByRole("switch", {
       name: "Single-letter shortcuts",
     });
-    expect(hint.getAttribute("aria-describedby")).not.toBeNull();
+    expect(keys.getAttribute("aria-checked")).toBe("true");
     const text =
-      document.getElementById(hint.getAttribute("aria-describedby") ?? "")
+      document.getElementById(keys.getAttribute("aria-describedby") ?? "")
         ?.textContent ?? "";
-    expect(text).toMatch(/^A and L open panels\./);
+    expect(text).toBe(
+      "A and L open panels; turn them off if you use speech input or press them by accident."
+    );
   });
 });
 

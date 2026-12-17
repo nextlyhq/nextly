@@ -19,9 +19,14 @@
  * @module components/features/entries/fields/special/rich-text-kit
  */
 import { CodeNode, CodeHighlightNode } from "@lexical/code-core";
+// The rule's node from `@lexical/extension`, not the React subclass in
+// `@lexical/react/LexicalHorizontalRuleNode`, which Lexical deprecated in its
+// favour. Same `horizontalrule` type and the same JSON, so stored documents
+// read unchanged; it draws its `<hr>` from `createDOM`, and the field editor's
+// `HorizontalRuleExtension` adds the click-to-select the React one gave it.
+import { HorizontalRuleNode } from "@lexical/extension";
 import { LinkNode, AutoLinkNode } from "@lexical/link";
 import { ListNode, ListItemNode } from "@lexical/list";
-import { HorizontalRuleNode } from "@lexical/react/LexicalHorizontalRuleNode";
 import { HeadingNode, QuoteNode } from "@lexical/rich-text";
 import { TableCellNode, TableNode, TableRowNode } from "@lexical/table";
 import type { Klass, LexicalNode } from "lexical";
@@ -254,6 +259,62 @@ export const RICH_TEXT_THEME: {
   tableRow: string;
   tableRowStriping: string;
 } = editorTheme;
+
+/**
+ * The class a word format is drawn from where the admin's own stylesheet does
+ * not reach: the page builder's canvas, an iframe holding the site's sheet
+ * and none of the admin's, which draws these classes itself. Spelled here and
+ * in the canvas's sheet (`canvas-frame-sheet.ts` in `@nextlyhq/builder`), and
+ * held to each other by a browser test that draws both.
+ */
+function inlineFormatClass(format: string): string {
+  return `nx-rich-text-${format}`;
+}
+
+/**
+ * The theme the shared inline editor draws a passage with, while an author
+ * edits it in place: on the page builder's canvas, and in the builder's own
+ * fields beside it.
+ *
+ * Derived from {@link RICH_TEXT_THEME} rather than written out again, and
+ * different in two ways, both so a passage looks the same while it is edited
+ * on the canvas as on the published page:
+ *
+ * - A word format the editor draws on an element whose tag says another one
+ *   carries a class of its own beside the admin's. Words bold and italic are
+ *   ONE `<strong>` here, where the page draws `<strong><em>`, so their
+ *   italic is the class alone; the canvas has no admin utilities to read it
+ *   from. Bold has none: the editor always draws it as `<strong>`, as the
+ *   page does, so a class would only add a weight the page does not have.
+ * - Lists, their items and quotes carry no classes, so the page's own styles
+ *   draw their bullets, numbers and quote line on the canvas, exactly as on
+ *   the page, rather than an admin utility a site's sheet may also define
+ *   with another meaning. The builder's own fields draw them in its sheet.
+ *   An item holding a nested list keeps a class, as the page draws it with
+ *   no marker of its own.
+ */
+export const RICH_TEXT_INLINE_THEME: typeof RICH_TEXT_THEME = {
+  ...RICH_TEXT_THEME,
+  text: {
+    ...RICH_TEXT_THEME.text,
+    bold: "",
+    italic: `${RICH_TEXT_THEME.text.italic} ${inlineFormatClass("italic")}`,
+    underline: `${RICH_TEXT_THEME.text.underline} ${inlineFormatClass("underline")}`,
+    strikethrough: `${RICH_TEXT_THEME.text.strikethrough} ${inlineFormatClass("strikethrough")}`,
+  },
+  list: {
+    ...RICH_TEXT_THEME.list,
+    ul: "",
+    ol: "",
+    listitem: "",
+    // The item holding a nested list draws no marker of its own, as the page
+    // draws it; the class says so where the admin's utility does not reach.
+    nested: {
+      listitem: `${RICH_TEXT_THEME.list.nested.listitem} ${inlineFormatClass("nested-item")}`,
+    },
+  },
+  quote: "",
+};
 
 /** What a host needs to build an editor that reads this site's rich text. */
 export interface RichTextEditorKit {

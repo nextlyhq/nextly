@@ -73,3 +73,40 @@ export function entryTitleValue(
   }
   return undefined;
 }
+
+/**
+ * What every screen calls an entry that says nothing about itself, such as a
+ * draft saved before it was given a title. The stored title stays empty; only
+ * the screen says "Untitled", so the word is never mistaken for a title.
+ */
+export const UNTITLED = "Untitled";
+
+/**
+ * What a screen calls this entry: its title by `entryTitleValue`, or
+ * {@link UNTITLED} when it has none. For a loaded entry; a screen still
+ * reading one decides for itself what to show meanwhile.
+ */
+export function entryDisplayTitle(
+  entry: Record<string, unknown>,
+  useAsTitle?: string
+): string {
+  return entryTitleValue(entry, useAsTitle) ?? UNTITLED;
+}
+
+/**
+ * What a related entry is called where it is chosen or shown beside another
+ * (a relationship's chip, its picker, its list cell): its title by
+ * `entryTitleValue`, else its email (a user), else {@link UNTITLED} where it
+ * has a title field that is empty, else its id. `undefined` for an item that
+ * carries none of these.
+ */
+export function relatedEntryLabel(item: object): string | undefined {
+  // Read as a record whatever interface the caller holds it as.
+  const fields: Record<string, unknown> = Object.fromEntries(
+    Object.entries(item)
+  );
+  const named = entryTitleValue(fields) ?? readableText(fields.email);
+  if (named !== undefined) return named;
+  if (typeof fields.title === "string") return UNTITLED;
+  return readableText(fields.id);
+}

@@ -24,6 +24,8 @@ import type {
 } from "../types/hooks/bulk-mutation";
 import type { CapabilitiesResponse } from "../types/permissions";
 
+import { currentUserKey } from "./useDashboardUser";
+
 /** The query key of the user's permission slugs. */
 export const CURRENT_USER_PERMISSIONS_KEY = ["currentUserPermissions"] as const;
 
@@ -139,10 +141,12 @@ export function useIsKnownSingle(slug: string): boolean {
 /**
  * Ask again what the current user may do: after a change to roles, their
  * permissions or someone's role assignments, any of which can change it.
+ * Their own profile too, which names the roles they hold.
  */
 export function invalidateCurrentUserAccess(queryClient: QueryClient): void {
   askAccessAgain(queryClient, CURRENT_USER_PERMISSIONS_KEY);
   askAccessAgain(queryClient, CURRENT_USER_CAPABILITIES_KEY);
+  askAccessAgain(queryClient, currentUserKey);
 }
 
 /**

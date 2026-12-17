@@ -5,6 +5,7 @@
  * renamed in place, its ⋯ menu ("Rename group", "Remove group"), "+ New
  * group", and dragging a colour onto a row or a group's heading.
  *
+ * "+ New group" asks for the name first and makes nothing until it has one.
  * A new group holds no colour yet, and a group is the colours in it, so it
  * lives here, named, until a colour moves into it; from then on the colours
  * carry it. Every change writes only colours' display groups and the colour
@@ -20,12 +21,16 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Input,
 } from "@nextlyhq/ui";
-import { Ellipsis, Plus } from "lucide-react";
+import { Ellipsis, Pencil, Trash2 } from "lucide-react";
 import * as React from "react";
 
+import { DESIGN_ADD_WORDS as WORDS } from "../../glossary/editor-words";
+
+import { AddForm, AddPopover, type AddFormHost } from "./add-popover";
 import {
   colourGroups,
   moveColour,
@@ -33,6 +38,7 @@ import {
   removeColourGroup,
   renameColourGroup,
 } from "./colour-groups";
+import { DesignMenuItem } from "./design-menu-item";
 import { useInPlaceField } from "./in-place-field";
 
 /** What the Colours tab's groups share: the set, its writes, and the drafts. */
@@ -48,7 +54,8 @@ export interface ColourGroupHost {
   /** The group whose ⋯ takes focus back once its rename is ended by a key. */
   readonly refocus: string | null;
   readonly setRefocus: (name: string | null) => void;
-  readonly addPending: () => void;
+  /** Adds a group under the name given it. */
+  readonly addPending: (name: string) => void;
   readonly renamePending: (from: string, to: string) => void;
   readonly dropPending: (name: string) => void;
   /** The colour being dragged, by identity. */
@@ -62,20 +69,16 @@ export interface ColourGroupHost {
     row: { readonly key: string; readonly identity: string },
     next: SiteTokenSet
   ) => void;
+  /**
+   * After a group is made (`from` absent) or renamed: the panel opens the
+   * group under its new name where it was open, as a new one is.
+   */
+  readonly onNamed?: (from: string | undefined, to: string) => void;
 }
 
 export const ColourGroupHostContext: React.Context<
   ColourGroupHost | undefined
 > = React.createContext<ColourGroupHost | undefined>(undefined);
-
-/** The name a new group starts with, unique among the groups there are. */
-function newGroupName(taken: readonly string[]): string {
-  const base = "New group";
-  if (!taken.includes(base)) return base;
-  let n = 2;
-  while (taken.includes(`${base} ${String(n)}`)) n += 1;
-  return `${base} ${String(n)}`;
-}
 
 /** The Colours tab's shared state, for its sections and rows. */
 export function useColourGroupHost(
@@ -102,11 +105,7 @@ export function useColourGroupHost(
     setRenaming,
     refocus,
     setRefocus,
-    addPending: () => {
-      const name = newGroupName([...real, ...pending]);
-      setDrafts([...pending, name]);
-      setRenaming(name);
-    },
+    addPending: name => setDrafts([...pending, name]),
     renamePending: (from, to) =>
       setDrafts(pending.map(name => (name === from ? to : name))),
     dropPending: name => setDrafts(pending.filter(draft => draft !== name)),
@@ -243,7 +242,10 @@ export function ColourGroupHead({
   );
 }
 
-/** The group's ⋯: "Rename group" and "Remove group". */
+/** Why "Remove group" is grayed: a kit's colors are always in a group. */
+const ONLY_GROUP = "The only group can't be removed";
+
+/** The group's ⋯: "Rename group" and "Remove group", drawn as Design's are. */
 function GroupMenu({
   host,
   name,
@@ -285,23 +287,27 @@ function GroupMenu({
           event.preventDefault();
         }}
       >
-        <DropdownMenuItem
+        <DesignMenuItem
+          icon={Pencil}
           onSelect={() => {
             renamed.current = true;
             host.setRenaming(name);
           }}
         >
           Rename group
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={only}
+        </DesignMenuItem>
+        <DropdownMenuSeparator />
+        <DesignMenuItem
+          icon={Trash2}
+          danger
+          reason={only ? ONLY_GROUP : undefined}
           onSelect={() => {
             if (pending) host.dropPending(name);
             else host.commit(removeColourGroup(host.tokens, name));
           }}
         >
           Remove group
-        </DropdownMenuItem>
+        </DesignMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -325,6 +331,13 @@ function acceptedName(
   return refused || next === name || taken.includes(next) ? undefined : next;
 }
 
+/** A group's new name kept: a draft's in the drafts, any other's in the set. */
+function keepName(host: ColourGroupHost, name: string, next: string): void {
+  if (host.pending.includes(name)) host.renamePending(name, next);
+  else host.commit(renameColourGroup(host.tokens, name, next));
+  host.onNamed?.(name, next);
+}
+
 /**
  * The group's name in place: Enter or leaving keeps it, Escape keeps the old
  * one. An empty name, or one another group has, keeps the old one too.
@@ -345,11 +358,7 @@ function GroupNameField({
     done.current = true;
     host.setRenaming(null);
     const next = keep ? acceptedName(host, name, draft) : undefined;
-    if (next !== undefined && host.pending.includes(name)) {
-      host.renamePending(name, next);
-    } else if (next !== undefined) {
-      host.commit(renameColourGroup(host.tokens, name, next));
-    }
+    if (next !== undefined) keepName(host, name, next);
     if (byKey) host.setRefocus(next ?? name);
   };
   return (
@@ -379,21 +388,97 @@ function GroupNameField({
   );
 }
 
+/** The one thing "+ New group" makes. */
+const GROUP = [["group", "Group"]] as const;
+
 /**
- * "+ New group", at the end of the Colours tab, drawn as the add rows are:
- * the plus as an icon beside the words.
+ * "+ New group", at the end of the Colours tab, drawn as the add rows are,
+ * and the form it opens, which asks only for the group's name.
  */
 export function NewGroupButton(): React.JSX.Element | null {
   const host = React.useContext(ColourGroupHostContext);
   if (host === undefined || host.readOnly) return null;
   return (
-    <button
-      type="button"
-      className="nx-vars__add-row nx-colour-group__new"
-      onClick={host.addPending}
+    <AddPopover
+      words={WORDS.forms.group.title}
+      kinds={GROUP}
+      formName={() => WORDS.forms.group.title}
+      lineClass="nx-colours-foot__add"
     >
-      <Plus aria-hidden="true" size={14} />
-      New group
-    </button>
+      {(_kind, form) => <NewGroupForm host={host} form={form} />}
+    </AddPopover>
+  );
+}
+
+/** Why a name can't be a new group's, in words, or nothing. */
+function newGroupIssue(
+  host: ColourGroupHost,
+  name: string
+): string | undefined {
+  if (name === "") return WORDS.groupNeedsName;
+  const taken = [
+    ...colourGroups(host.tokens).map(group => group.name),
+    ...host.pending,
+  ];
+  return taken.includes(name) ? WORDS.groupTaken(name) : tokenLabelIssue(name);
+}
+
+/** The new group's form: its name, and no more. */
+function NewGroupForm({
+  host,
+  form,
+}: {
+  host: ColourGroupHost;
+  form: AddFormHost;
+}): React.JSX.Element {
+  const id = React.useId();
+  const words = WORDS.forms.group;
+  const [name, setName] = React.useState("");
+  const [issue, setIssue] = React.useState<string | undefined>();
+  const issueId = `${id}-issue`;
+  const add = (another: boolean): void => {
+    const named = name.trim();
+    const refused = newGroupIssue(host, named);
+    setIssue(refused);
+    if (refused !== undefined) return;
+    host.addPending(named);
+    host.onNamed?.(undefined, named);
+    // Its ⋯, where a rename leaves focus too: a group has no row of its own.
+    form.added(
+      WORDS.added(named),
+      page =>
+        [...page.querySelectorAll<HTMLElement>("[data-colour-group]")]
+          .find(group => group.dataset.colourGroup === named)
+          ?.querySelector<HTMLElement>(".nx-colour-group__more") ?? null,
+      another
+    );
+  };
+  return (
+    <AddForm
+      title={words.title}
+      add={words.add}
+      host={form}
+      issue={{ id: issueId, text: issue }}
+      onAdd={add}
+    >
+      <div className="nx-vars-editor__field">
+        <label className="nx-vars-editor__label" htmlFor={id}>
+          {WORDS.name}
+        </label>
+        <Input
+          id={id}
+          autoComplete="off"
+          placeholder={WORDS.example(words.example)}
+          value={name}
+          maxLength={MAX_TOKEN_LABEL_LENGTH}
+          aria-invalid={issue === undefined ? undefined : true}
+          aria-describedby={issue === undefined ? undefined : issueId}
+          onChange={event => {
+            setName(event.currentTarget.value);
+            setIssue(undefined);
+          }}
+        />
+      </div>
+    </AddForm>
   );
 }

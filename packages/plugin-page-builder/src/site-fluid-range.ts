@@ -39,16 +39,18 @@ export function isFluidRange(
 
 /**
  * The range a tokens section says the site uses: its own, else the code's,
- * else 360 to 1280, as the editor reads it. `undefined` for a range the
+ * else 360 to 1280, as the editor reads it; the code's where it locks it. `undefined` for a range the
  * validator refuses, so nothing is made again across it.
  *
  * `tokens` is read as stored data, since a write may send anything there.
  */
 export function siteFluidRange(
   tokens: unknown,
-  code: SiteTokenSet | undefined
+  code: SiteTokenSet | undefined,
+  /** Whether the site's code locks the range: then its own is not read. */
+  locked = false
 ): FluidRangeWidths | undefined {
-  const own = isPlainRecord(tokens) ? tokens.fluidRange : undefined;
+  const own = !locked && isPlainRecord(tokens) ? tokens.fluidRange : undefined;
   if (own !== undefined) return isFluidRange(own) ? own : undefined;
   const coded = code?.fluidRange;
   return coded !== undefined && isFluidRange(coded)

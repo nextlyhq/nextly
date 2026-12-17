@@ -18,9 +18,8 @@ import { describe, expect, it } from "vitest";
  * below is a deliberate act with a reason recorded beside it.
  */
 
-// `import.meta.dirname` only exists from Node 20.11; the package floor is
-// Node >=20.0, so derive the directory from the module URL to stay runnable
-// across the whole supported range.
+// The directory from the module URL, which every Node resolves;
+// `import.meta.dirname` would need Node 20.11 or later.
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
 
 /**

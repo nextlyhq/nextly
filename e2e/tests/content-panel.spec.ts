@@ -1,8 +1,9 @@
 /**
  * The Content panel is one list: the rail's Content item opens it with the
  * collections under a Collections heading and the Singles under a Singles
- * heading, each with its count. One search filters both, and a heading the
- * person folds stays folded after a reload.
+ * heading, each with its count, a Single marked in words. One search filters
+ * both, a Single opens straight into its editor, and a heading the person
+ * folds stays folded after a reload.
  *
  * Reads the whole collection set (each heading's count), so it holds the
  * schema lock against a spec creating collections meanwhile.
@@ -89,7 +90,10 @@ test("lists Collections then Singles, each heading with its count", async ({
     contentList(page).getByRole("link", { name: "Posts", exact: true })
   ).toBeVisible();
   await expect(
-    contentList(page).getByRole("link", { name: "Homepage", exact: true })
+    contentList(page).getByRole("link", {
+      name: "Homepage",
+      exact: true,
+    })
   ).toBeVisible();
 });
 
@@ -113,7 +117,10 @@ test("one search filters both headings", async ({ page }) => {
     contentList(page).getByRole("link", { name: "Block Pages", exact: true })
   ).toBeVisible();
   await expect(
-    contentList(page).getByRole("link", { name: "Homepage", exact: true })
+    contentList(page).getByRole("link", {
+      name: "Homepage",
+      exact: true,
+    })
   ).toBeVisible();
   await expect(
     contentList(page).getByRole("link", { name: "Posts", exact: true })
@@ -135,6 +142,21 @@ test("one search filters both headings", async ({ page }) => {
   await expect(page.getByTestId("sub-sidebar").getByRole("status")).toHaveText(
     "Nothing matches “no content is named this”."
   );
+});
+
+test("a Single opens straight into its editor, with no list page first", async ({
+  page,
+}) => {
+  const link = contentList(page).getByRole("link", {
+    name: "Site Settings",
+    exact: true,
+  });
+  await expect(link).toBeVisible();
+  await link.click();
+  await page.waitForURL(/\/admin\/singles\/site-settings$/);
+  // The editor itself, its own field in view, not a list of entries.
+  await expect(page.getByRole("textbox", { name: /Site Name/ })).toBeVisible();
+  await expect(page.getByRole("table")).toHaveCount(0);
 });
 
 test("a folded heading stays folded after a reload", async ({ page }) => {

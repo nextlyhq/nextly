@@ -20,27 +20,32 @@ import { useIsomorphicLayoutEffect } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { EMBED_BLOCK_TYPE, embedLinkOp } from "../canvas/embed-states-model";
-import type { EditorState } from "../editor-state";
 import { applyOps, type BuilderOp } from "../op-vocabulary";
 import {
   useVisitorUnreadable,
   VisitorUnreadableNote,
 } from "../shell/visitor-unreadable-context";
+import type { AskedSetting } from "../store/editor-asks";
+import type { EditorState } from "../store/editor-state";
 
 import {
   PropExposeControl,
   type ComponentFieldsBinding,
 } from "./component-fields-panel";
-import { ACCORDION_BLOCK } from "./content/accordion-icon";
+import { offersFoldIcon } from "./content/accordion-icon";
 import { accordionContentSections } from "./content/accordion-icon-field";
 import { columnsContentSection } from "./content/columns-layout-field";
-import type { ContentServices } from "./content/content-controls";
+import {
+  AskSettingContext,
+  type ContentServices,
+} from "./content/content-controls";
 import { embedSectionBodies } from "./content/embed-sections";
 import { FORM_BLOCK } from "./content/form-picked";
 import { formSectionBodies, formSourceSections } from "./content/form-sections";
 import { useFormSources } from "./content/form-source-control";
 import { galleryContentSections } from "./content/gallery-fields";
 import { commitLinkChanges } from "./content/link-control";
+import { MenuPanelContext } from "./content/menu-phone-control";
 import { PropRefusalContext, type PropRefusal } from "./content/prop-refusal";
 import {
   blockIsReadOnly,
@@ -101,22 +106,41 @@ function DrawnContentTab({
 }): React.JSX.Element {
   // Why a write was refused, for a field that says so (`prop-refusal.ts`).
   const refusal = usePropRefusal(editor);
+  // The block shown and the site's screen sizes, for a Menu's controls.
+  const menuPanel = React.useMemo(
+    () => ({ nodeId: block.nodeId, sizes: around?.breakpoints }),
+    [block.nodeId, around?.breakpoints]
+  );
+  // The way a control takes the author to one of this block's settings on
+  // another tab (an Icon's size, in Style), where the editor can take them.
+  const askSetting = editor.askSetting;
+  const askHere = React.useMemo(
+    () =>
+      askSetting === undefined
+        ? undefined
+        : (setting: AskedSetting) => askSetting(block.nodeId, setting),
+    [askSetting, block.nodeId]
+  );
   return (
-    <PropRefusalContext.Provider value={refusal}>
-      <ContentSurface
-        // Keyed by node, so a custom inspector holding local state does not
-        // carry one block's draft to the next, as the generated fields do not.
-        key={`${block.nodeId}:content`}
-        inspection={block}
-        editor={editor}
-        onCommit={commit}
-        inspectors={inspectors}
-        services={services}
-        reasonId={reasonId}
-        fields={fields}
-        around={around}
-      />
-    </PropRefusalContext.Provider>
+    <AskSettingContext.Provider value={askHere}>
+      <MenuPanelContext.Provider value={menuPanel}>
+        <PropRefusalContext.Provider value={refusal}>
+          <ContentSurface
+            // Keyed by node, so a custom inspector holding local state does not
+            // carry one block's draft to the next, as the generated fields do not.
+            key={`${block.nodeId}:content`}
+            inspection={block}
+            editor={editor}
+            onCommit={commit}
+            inspectors={inspectors}
+            services={services}
+            reasonId={reasonId}
+            fields={fields}
+            around={around}
+          />
+        </PropRefusalContext.Provider>
+      </MenuPanelContext.Provider>
+    </AskSettingContext.Provider>
   );
 }
 
@@ -270,8 +294,9 @@ function builderSectionsOf(
     labels
   );
   if (gallery.length > 0) return gallery;
-  // An Accordion's Icon is drawn after the block's own Behaviour, below.
-  if (inspection.blockName === ACCORDION_BLOCK) return [];
+  // A fold icon (an Accordion's, a Table of contents') is drawn after the
+  // block's own sections, below.
+  if (offersFoldIcon(inspection.blockName)) return [];
   const [label] = labels;
   if (label === undefined) return [];
   const section = columnsContentSection({
@@ -370,6 +395,8 @@ function ContentSurface({
       // A binding's edits, applied as any other edit of the block.
       // Whether the editor took it: a refused edit is said, not assumed.
       onApply={op => editor.apply(op) !== null}
+      // "Show me" under a linked container's Link selects the block it names.
+      onShow={editor.select}
       document={editor.document}
       listView={listViewOf(editor, inspection.nodeId)}
     />

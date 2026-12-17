@@ -67,6 +67,7 @@
  * @module layout-removal/page-reference-guard
  */
 import {
+  DRY_RUN_CONTEXT,
   NextlyError,
   type FieldRewriteRequest,
   type FieldRewriteResult,
@@ -104,7 +105,7 @@ export interface PageReferenceGuardContext {
 }
 
 /** The parts of a page hook context these handlers read. */
-interface PageHookContext {
+export interface PageHookContext {
   operation?: unknown;
   data?: unknown;
   originalData?: unknown;
@@ -191,14 +192,29 @@ async function storedLayoutOf(
   hook: PageHookContext,
   pages: string
 ): Promise<string | null> {
+  const copy = await workingCopyOf(hook, pages);
+  return relationId(copy?.layout);
+}
+
+/**
+ * The copy of a page an update writes to: its working draft, read by id, when
+ * it holds one (a status-less update of a published page lands there);
+ * otherwise the stored row (`originalData`). Null for a create.
+ */
+export async function workingCopyOf(
+  hook: PageHookContext,
+  pages: string
+): Promise<Record<string, unknown> | null> {
   const id = relationId(hook.originalData);
   const nextly = directApiOf(hook);
   if (id !== null && nextly !== null) {
     const current = await currentPage(nextly, pages, id);
-    if (current?._isWorkingDraft === true) return relationId(current.layout);
+    if (current?._isWorkingDraft === true) return current;
   }
-  const original = hook.originalData as { layout?: unknown } | undefined;
-  return relationId(original?.layout);
+  const original = hook.originalData;
+  return typeof original === "object" && original !== null
+    ? (original as Record<string, unknown>)
+    : null;
 }
 
 /**
@@ -598,10 +614,14 @@ async function clearDeletedOnPublish(
     );
     return undefined;
   }
-  args.warn(
-    "[page-builder] a page was published without its Layout because that Layout no longer exists; it uses the site default",
-    { pageId, layoutId: named, reason: DELETED_LAYOUT_CLEARED }
-  );
+  // Said of the publish that is made, not of a dry run of it, which the log
+  // would otherwise report as a page published.
+  if (hook.context?.[DRY_RUN_CONTEXT] !== true) {
+    args.warn(
+      "[page-builder] a page was published without its Layout because that Layout no longer exists; it uses the site default",
+      { pageId, layoutId: named, reason: DELETED_LAYOUT_CLEARED }
+    );
+  }
   return { ...sent, layout: null };
 }
 

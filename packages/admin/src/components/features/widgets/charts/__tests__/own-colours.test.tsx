@@ -21,10 +21,18 @@ import { sizeChartsInTests } from "./chart-env";
 sizeChartsInTests();
 afterEach(() => cleanup());
 
-/** The colours an element sets inline: its text and background colour. */
+/**
+ * The colours an element sets inline: its text and background colour, and the fill and stroke the
+ * engine writes there as well as by attribute (since 3.11 its text paints through its style).
+ */
 function inlineColours(element: Element): string[] {
   const style = (element as HTMLElement).style;
-  return [style?.color, style?.backgroundColor].filter(Boolean) as string[];
+  return [
+    style?.color,
+    style?.backgroundColor,
+    style?.getPropertyValue("fill"),
+    style?.getPropertyValue("stroke"),
+  ].filter(Boolean) as string[];
 }
 
 /** The series variables an element sets, `--color-<key>`, by their values. */

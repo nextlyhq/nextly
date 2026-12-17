@@ -2,8 +2,8 @@
  * Reading bytes back from a storage service that only exposes them over HTTP.
  *
  * The local adapter reads from disk and S3 reads through its own SDK, so
- * neither needs this. The services that address a file by URL — Vercel Blob,
- * UploadThing — all end up doing the same three things, and doing them the same
+ * neither needs this. The services that address a file by URL, such as Vercel
+ * Blob, all end up doing the same three things, and doing them the same
  * way matters more than it looks: each step below is a place where the obvious
  * shortcut reports the wrong thing to a caller who may act on it.
  *
@@ -254,17 +254,17 @@ export function deadlineSignal(
 /**
  * Stop waiting on a promise once the deadline fires.
  *
- * For a lookup whose SDK cannot be cancelled. UploadThing 7.7.4's
- * `getFileUrls` reads only `keyType` and forwards no signal, so handing it one
- * bounds nothing — the option is accepted and ignored, which reads as covered
- * and behaves as absent.
+ * For work that cannot be cancelled: an SDK lookup that forwards no signal, or
+ * a read from a disk that stays blocked. Handing such work a signal bounds
+ * nothing — the option is accepted and ignored, which reads as covered and
+ * behaves as absent.
  *
  * This RACES rather than cancels, and the difference is worth stating plainly:
  * the underlying request keeps running to completion in the background. What it
  * buys is that `read` returns within the deadline it advertised, instead of
  * holding its caller for as long as a stalled backend feels like. That is the
- * promise the contract actually makes; genuinely cancelling the work needs an
- * SDK that accepts cancellation, and this one does not.
+ * promise the contract actually makes; genuinely cancelling the work needs
+ * something that accepts cancellation, and such work does not.
  */
 export async function withDeadline<T>(
   work: Promise<T>,

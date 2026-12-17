@@ -76,6 +76,12 @@ export function productionServerEnv(port) {
     // template's content write and read. It adds no public route: besides
     // collections, only a styling plugin's admin page, behind sign-in.
     NEXTLY_E2E_STYLE_FIXTURE: "1",
+    // The site's environment, said outright. The seed runs outside production
+    // mode and `next start` inside it, so with nothing set the seed stamps the
+    // database `local` and the server, starting `production` on it, is held:
+    // it would send no email and show the held banner on every page. A
+    // deployment says its environment the same way.
+    NEXTLY_ENV: "production",
     // NO harness routes. The dev suite enables them; this one must not, because
     // the demo's claim is about what a VISITOR is served, and a dev-only route
     // reachable in the build under test would falsify exactly that.

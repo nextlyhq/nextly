@@ -464,9 +464,15 @@ describe.each(getConfiguredTestDialects())(
       await expect(
         services!.versions.listEvents(subject, {}, as(outsider))
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
-      // No user: the plugin acting for itself, as the system.
+      // The plugin acting for itself, which it asks for as the system.
       expect(
-        (await services!.versions.listEvents(subject, { limit: 100 })).items
+        (
+          await services!.versions.listEvents(
+            subject,
+            { limit: 100 },
+            { as: "system" }
+          )
+        ).items
       ).toHaveLength(4);
     }, 120_000);
 

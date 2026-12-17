@@ -26,8 +26,8 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { ContentServices } from "./content-controls";
-import type { EditorState } from "../../editor-state";
-import { finishFieldEdit } from "../../field-edit";
+import type { EditorState } from "../../store/editor-state";
+import { finishFieldEdit } from "../../store/field-edit";
 import { moved, openAfterMove } from "./form-fields-control";
 import { InspectorPanel } from "../inspector-panel";
 
@@ -110,9 +110,16 @@ function unfold(name: string): void {
 const fieldsList = (): HTMLElement =>
   screen.getByRole("list", { name: "Fields" });
 
+/** The panel on the form, its Fields unfolded: they come after Form. */
+function mountFields(...form: Parameters<typeof mount>) {
+  const editor = mount(...form);
+  unfold("Fields");
+  return editor;
+}
+
 describe("a Form's Fields", () => {
   it("lists a new form's Name, Email and Message, with their types and marks", () => {
-    mount();
+    mountFields();
     const rows = within(fieldsList()).getAllByRole("listitem");
     expect(rows.map(row => row.textContent)).toEqual([
       expect.stringMatching(/^Name \*, required.*Text$/),
@@ -121,27 +128,106 @@ describe("a Form's Fields", () => {
     ]);
   });
 
-  it("adds a field with '+ Add field', and opens it", () => {
-    const editor = mount();
+  it("adds a field with '+ Add field', its name written as it is added", () => {
+    const editor = mountFields();
     fireEvent.click(screen.getByRole("button", { name: "+ Add field" }));
     const fields = written(editor).fields as unknown[];
     expect(fields).toHaveLength(4);
-    expect(fields[3]).toEqual({ label: "New field", type: "text" });
+    expect(fields[3]).toEqual({
+      label: "New field",
+      name: "new-field",
+      type: "text",
+    });
+  });
+
+  it("numbers each new field, so new rows can be told apart", () => {
+    const base = (form.defaultProps as { fields: unknown[] }).fields;
+    const added = (fields: unknown[]) => {
+      const editor = mountFields({ fields });
+      fireEvent.click(screen.getByRole("button", { name: "+ Add field" }));
+      cleanup();
+      return (written(editor).fields as { label: string; name: string }[]).at(
+        -1
+      );
+    };
+    const second = added([...base, { label: "New field", name: "new-field" }]);
+    expect(second).toEqual({
+      label: "New field 2",
+      name: "new-field-2",
+      type: "text",
+    });
+    const third = added([
+      ...base,
+      { label: "New field", name: "new-field" },
+      { label: "New field 2", name: "new-field-2" },
+    ]);
+    expect(third?.label).toBe("New field 3");
+    expect(third?.name).toBe("new-field-3");
+  });
+
+  it("keeps a field's name when its label is renamed, for a field stored without one", () => {
+    const editor = mountFields({ fields: [{ label: "Email", type: "email" }] });
+    fireEvent.click(screen.getByRole("button", { name: /^Email/ }));
+    const label = screen.getByLabelText("Label");
+    fireEvent.change(label, { target: { value: "Work email" } });
+    fireEvent.blur(label);
+    expect(written(editor).fields).toEqual([
+      { label: "Work email", name: "email", type: "email" },
+    ]);
+  });
+
+  it("moves each field with its own name, for fields of one label stored without one", () => {
+    const editor = mountFields({
+      fields: [{ label: "Email" }, { label: "Email" }],
+    });
+    const [first] = screen.getAllByRole("button", { name: "Move Email" });
+    fireEvent.keyDown(first!, { key: "ArrowDown" });
+    expect(
+      (written(editor).fields as { name: string }[]).map(field => field.name)
+    ).toEqual(["email-2", "email"]);
+  });
+
+  it("keeps a long unbroken label whole on hover", () => {
+    const long = "W".repeat(300);
+    mountFields({
+      fields: [{ label: long, name: "long" }, { label: "Email" }],
+    });
+    const row = within(fieldsList()).getAllByRole("listitem")[0]!;
+    const words = row.querySelector(".nx-form-fields__label");
+    expect(words?.getAttribute("title")).toBe(long);
+    // Cut within the row and reached by Tab: measured in the browser
+    // (`builder-form-long-words.spec.ts`), since jsdom lays nothing out.
+  });
+
+  it("writes the name a field is sent under where the one stored is taken, so a move cannot swap them", () => {
+    const editor = mountFields({
+      fields: [
+        { label: "Email", name: "email" },
+        { label: "Work email", name: "email" },
+      ],
+    });
+    const handle = screen.getByRole("button", { name: "Move Work email" });
+    fireEvent.keyDown(handle, { key: "ArrowUp" });
+    expect(
+      (written(editor).fields as { name: string }[]).map(field => field.name)
+    ).toEqual(["email-2", "email"]);
   });
 
   it("opens a field to edit its label, type and Required", () => {
-    const editor = mount();
+    const editor = mountFields();
     fireEvent.click(screen.getByRole("button", { name: /^Message/ }));
     const label = screen.getByLabelText("Label");
     fireEvent.change(label, { target: { value: "Your question" } });
     fireEvent.blur(label);
     expect((written(editor).fields as unknown[])[2]).toEqual({
       label: "Your question",
+      name: "message",
       type: "textarea",
     });
     fireEvent.click(screen.getByRole("switch", { name: "Required" }));
     expect((written(editor).fields as unknown[])[2]).toEqual({
       label: "Message",
+      name: "message",
       type: "textarea",
       required: true,
     });
@@ -150,7 +236,7 @@ describe("a Form's Fields", () => {
   it("writes a label still being typed when the page is stored", () => {
     // Save pressed from the keyboard, focus still in the label: the label
     // is written as leaving it would write it.
-    const editor = mount();
+    const editor = mountFields();
     fireEvent.click(screen.getByRole("button", { name: /^Message/ }));
     const label = screen.getByLabelText("Label");
     act(() => label.focus());
@@ -160,12 +246,13 @@ describe("a Form's Fields", () => {
     act(() => finishFieldEdit());
     expect((written(editor).fields as unknown[])[2]).toEqual({
       label: "Your question",
+      name: "message",
       type: "textarea",
     });
   });
 
   it("offers every field type by the words an author knows", () => {
-    mount();
+    mountFields();
     fireEvent.click(screen.getByRole("button", { name: /^Message/ }));
     fireEvent.click(screen.getByRole("combobox", { name: "Field type" }));
     expect(
@@ -185,7 +272,7 @@ describe("a Form's Fields", () => {
   });
 
   it("gives a Dropdown and a Choice a list of options to edit", () => {
-    const editor = mount({
+    const editor = mountFields({
       fields: [{ label: "Size", type: "select", options: ["S", "M"] }],
     });
     fireEvent.click(screen.getByRole("button", { name: /^Size/ }));
@@ -204,7 +291,7 @@ describe("a Form's Fields", () => {
   });
 
   it("shows the name each answer is sent under, made from its label and unique", () => {
-    mount({ fields: [{ label: "Your email" }, { label: "Your email" }] });
+    mountFields({ fields: [{ label: "Your email" }, { label: "Your email" }] });
     const names: string[] = [];
     for (const row of within(fieldsList()).getAllByRole("listitem")) {
       fireEvent.click(within(row).getByRole("button", { name: /^Your email/ }));
@@ -215,7 +302,7 @@ describe("a Form's Fields", () => {
   });
 
   it("moves a field by its handle, with the arrow keys", () => {
-    const editor = mount();
+    const editor = mountFields();
     const handle = screen.getByRole("button", { name: "Move Email" });
     fireEvent.keyDown(handle, { key: "ArrowUp" });
     expect(
@@ -227,7 +314,7 @@ describe("a Form's Fields", () => {
   });
 
   it("moves a field by dragging its handle onto another row", () => {
-    const editor = mount();
+    const editor = mountFields();
     const rows = within(fieldsList()).getAllByRole("listitem");
     const handle = screen.getByRole("button", { name: "Move Message" });
     const dataTransfer = {
@@ -258,31 +345,43 @@ describe("a Form's Fields", () => {
   });
 
   it("draws a stored field whose words are not text, rather than failing", () => {
-    mount({ fields: [{ label: 42 }, { label: "Email", type: 7 }] as never });
+    mountFields({
+      fields: [{ label: 42 }, { label: "Email", type: 7 }] as never,
+    });
     expect(within(fieldsList()).getAllByRole("listitem")).toHaveLength(2);
   });
 
   it("shows the name an answer is sent under where the written one is taken", () => {
-    mount({
+    mountFields({
       fields: [
         { label: "Email", name: "email" },
         { label: "Work email", name: "email" },
       ],
     });
     fireEvent.click(screen.getByRole("button", { name: /^Work email/ }));
-    expect(screen.getByText("Sent as email-2.")).toBeDefined();
+    expect(
+      (screen.getByLabelText("Name sent with the form") as HTMLInputElement)
+        .value
+    ).toBe("email-2");
   });
 
-  it("adds no field past the most a form draws", () => {
-    mount({
+  it("adds no field past the most a form draws, and says why beside the button", () => {
+    mountFields({
       fields: Array.from({ length: 100 }, (_, index) => ({
         label: `F${index}`,
       })),
     });
-    expect(
-      (screen.getByRole("button", { name: "+ Add field" }) as HTMLButtonElement)
-        .disabled
-    ).toBe(true);
+    const add = screen.getByRole("button", {
+      name: "+ Add field",
+    }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    const note = screen.getByText("A form holds up to 100 fields.");
+    expect(add.getAttribute("aria-describedby")).toBe(note.id);
+  });
+
+  it("says nothing of the limit below it", () => {
+    mountFields();
+    expect(screen.queryByText("A form holds up to 100 fields.")).toBeNull();
   });
 
   it("moves within the list, and never past either end", () => {
@@ -298,17 +397,21 @@ describe("a Form's After sending", () => {
     unfold("After sending");
     // Named for what it chooses, not the section's own title again.
     expect(
-      screen.queryByRole("radiogroup", { name: "After sending" })
+      screen.queryByRole("combobox", { name: "After sending" })
     ).toBeNull();
-    const choice = screen.getByRole("radiogroup", { name: "Then" });
+    // A menu beside its label, as with a picked form's three choices: the
+    // two choices' words do not both fit beside the label at the panel's
+    // default width, where buttons wrapped and cut "Show a message".
+    expect(screen.queryByRole("radiogroup", { name: "Then" })).toBeNull();
+    const trigger = screen.getByRole("combobox", { name: "Then" });
+    expect(trigger.textContent).toContain("Show a message");
+    fireEvent.click(trigger);
     expect(
-      within(choice)
-        .getAllByRole("radio")
-        .map(radio => [radio.textContent, radio.getAttribute("aria-checked")])
-    ).toEqual([
-      ["Show a message", "true"],
-      ["Go to a page", "false"],
-    ]);
+      screen.getAllByRole("option").map(option => option.textContent)
+    ).toEqual(["Show a message", "Go to a page"]);
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
     // Its own row, with what an empty one says.
     expect(screen.getByLabelText("Message")).toBeDefined();
     expect(
@@ -319,7 +422,8 @@ describe("a Form's After sending", () => {
   it("goes to a page through the shared link setting", () => {
     const editor = mount();
     unfold("After sending");
-    fireEvent.click(screen.getByRole("radio", { name: "Go to a page" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Then" }));
+    fireEvent.click(screen.getByRole("option", { name: "Go to a page" }));
     expect(written(editor).afterSending).toBe("page");
     cleanup();
     mount({ ...(form.defaultProps as object), afterSending: "page" });
@@ -328,7 +432,7 @@ describe("a Form's After sending", () => {
     // address.
     expect(
       screen.getByRole("button", {
-        name: "Page: search or paste a URL",
+        name: "Page: search pages or paste a link",
       })
     ).toBeDefined();
     expect(screen.queryByLabelText("Message")).toBeNull();

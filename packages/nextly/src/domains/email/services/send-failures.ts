@@ -207,6 +207,12 @@ export interface EmailSendOutcome {
    */
   repeat?: true;
   /**
+   * @experimental The site is held, so nothing was sent: the email is kept,
+   * unsent, as a held queued email, until a person chooses what happens to
+   * it. `success` is true, as the email was taken.
+   */
+  held?: true;
+  /**
    * @experimental Some recipients were accepted and the send still did not
    * succeed. Present only then, beside `recipients`.
    */

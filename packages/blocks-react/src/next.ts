@@ -49,6 +49,7 @@ export type {
   CustomCssSource,
   SiteStylesInput,
   SiteStylesProvider,
+  SiteStylesReadContext,
   BlocksPageConfig,
   DerivedPageSeo,
   BlocksSinglePageConfig,
@@ -68,6 +69,7 @@ export {
   createPublicContentPage,
 } from "./next-page-factories";
 export { designMetadataFor } from "./next-content-route";
+export { routeSiteStyles } from "./route-site-styles";
 
 /**
  * `BlockSeoContribution` and `BlockSeoImage` are NOT re-exported here even

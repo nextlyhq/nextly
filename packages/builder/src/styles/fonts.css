@@ -28,9 +28,8 @@
   font-weight: 600;
 }
 
-/* A family's styles, and where it is used, one to a line. */
-.nx-fonts__styles,
-.nx-fonts__uses {
+/* A family's styles, one to a line. */
+.nx-fonts__styles {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -319,6 +318,17 @@
   white-space: nowrap;
 }
 
+/*
+ * In a style row, the Font's value counts for nothing in the least room the
+ * row needs, as a list's chosen value doesn't (\`style-inspector.css\`): a
+ * font named by its role ("Headings font (Bebas Neue)") made the field that
+ * wide at the panel's narrowest, and "Font family" beside it was cut.
+ */
+.nx-style-inspector .nx-font-pick__value {
+  flex: 1 1 0;
+  inline-size: 0;
+}
+
 .nx-font-pick__value[data-placeholder],
 .nx-font-pick[data-unknown] .nx-font-pick__value {
   color: var(--nx-muted-foreground);
@@ -355,6 +365,14 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* A font's name in a font list, drawn in that font once seen: cut with an
+   ellipsis as the option is, its whole name on hover. */
+.nx-font-pick__name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nx-font-pick__option {
@@ -467,6 +485,16 @@
   flex-direction: column;
   gap: 6px;
   margin-bottom: 0.5rem;
+  /* The same inset as the variables body under it (.nx-vars__body), so the
+     Fonts header and its cards line up with the tab's other sections. */
+  padding: 0.5rem 0.75rem 0;
+}
+
+/* Text styles, drawn between Fonts and the variables body: the same inset,
+   so its header lines up with the tab's other sections. */
+.nx-text-styles {
+  margin-bottom: 0.5rem;
+  padding: 0 0.75rem;
 }
 
 .nx-font-roles__item {
@@ -537,23 +565,20 @@ button.nx-font-roles__row:focus-visible {
   white-space: nowrap;
 }
 
-/* Said under the rows, in the panel's own type, when headings fake a bold. */
-.nx-font-roles__note {
-  display: flex;
-  flex-wrap: wrap;
+/* A link on a Text tab section's header ("Manage fonts…", "How text
+   works"): a target of its own, at least 24px tall, as WCAG 2.2 asks. */
+.nx-font-roles__manage,
+.nx-site-text__help {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--radius-md);
-  background: var(--nx-background);
-  font-size: var(--text-xs);
+  min-height: 24px;
 }
 
-.nx-font-roles__note-text {
-  flex: 1 1 100%;
-  margin: 0;
-  overflow-wrap: anywhere;
+/* "Manage fonts…" ends the Fonts header on one line; "How text works" may
+   wrap, as everything in the Default text section does, rather than be cut
+   in a narrow panel. */
+.nx-font-roles__manage {
+  white-space: nowrap;
 }
 
 /*
@@ -580,16 +605,6 @@ button.nx-font-roles__row:focus-visible {
   margin-left: -6px;
 }
 
-/* "Manage fonts…" under the Body and Headings fonts in Design → Type. */
-.nx-fonts-manage {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  /* A target of its own, at least 24px tall, as WCAG 2.2 asks. */
-  min-height: 24px;
-  margin: 2px 0 4px;
-}
-
 /*
  * The screen on the admin's Fonts page, and "Use <font> for" where a font
  * finished adding: a bordered column on the panel's surface.
@@ -604,23 +619,92 @@ button.nx-font-roles__row:focus-visible {
   color: var(--nx-foreground);
 }
 
-/* The admin's page: a panel-wide column, as the builder opens the screen. */
+/* The admin's Fonts: a page's width, as the admin's other lists are. */
 .nx-fonts-page {
-  max-width: 28rem;
+  max-width: 56rem;
+}
+
+/* A link is at least 24px tall, as WCAG 2.2 asks of a target. */
+.nx-fonts-use .nx-vars__link,
+.nx-font-jobs__change,
+.nx-font-table__used .nx-vars__link {
+  min-height: 24px;
+}
+
+/* "Add font", at the end of the screen's top bar. */
+.nx-fonts__bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.75rem;
+}
+
+.nx-fonts__add {
+  gap: 4px;
 }
 
 /*
- * Where a font is used, in its details: "Body font", "Headings font" and
- * "Used in N places", one to a line, each a link where it opens something.
- * A link is at least 24px tall, as WCAG 2.2 asks of a target.
+ * The jobs on top: "Headings · Bebas Neue  Change", one to a line, each
+ * font drawn in itself, in one bordered box.
  */
-.nx-fonts__uses {
-  font-size: var(--text-xs);
+.nx-font-jobs {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-md);
+  background: var(--nx-background);
 }
 
-.nx-fonts__uses .nx-vars__link,
-.nx-fonts-use .nx-vars__link {
-  min-height: 24px;
+.nx-font-jobs__row {
+  display: grid;
+  grid-template-columns: minmax(6rem, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 48px;
+  padding: 0.5rem 0.75rem;
+}
+
+.nx-font-jobs__row + .nx-font-jobs__row {
+  border-top: 1px solid var(--nx-border);
+}
+
+.nx-font-jobs__name {
+  color: var(--nx-muted-foreground);
+  font-size: var(--text-sm);
+}
+
+.nx-font-jobs__font {
+  overflow: hidden;
+  font-size: var(--text-lg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The installed fonts' table: each name drawn in itself, wrapping within its
+   column, even a name with no space to break at. */
+.nx-font-table__name {
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+/* Remove's question, above the table it asks about. */
+.nx-font-table__ask {
+  margin-bottom: 0.75rem;
+}
+
+.nx-font-table__ask:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 2px;
+}
+
+/* A row's details: its sample, its styles and where it came from. */
+.nx-font-table__details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
 }
 
 /* The variables a removal leaves without the font, and what each falls to. */

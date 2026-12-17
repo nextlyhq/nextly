@@ -35,6 +35,7 @@ import type {
 import {
   createStandaloneContext,
   PageRenderer,
+  registeredBlocks,
   type PageRendererProps,
   type PartSheet,
 } from "@nextlyhq/blocks-react";
@@ -46,6 +47,7 @@ import {
   useState,
   type JSX,
   type KeyboardEvent,
+  type MemoExoticComponent,
   type MouseEvent,
   type RefObject,
 } from "react";
@@ -64,6 +66,11 @@ import {
   regionMarkPlacement,
   type RegionMarkPlacement,
 } from "./canvas-region-placement";
+import {
+  REGION_WAITING_ATTRIBUTE,
+  useReservedHeight,
+} from "./canvas-region-reserve";
+import { useDrawnDocument } from "./drawn-document";
 import {
   boxInFrameViewport,
   canvasContentRect,
@@ -115,6 +122,14 @@ export interface CanvasRegion {
 /** The attribute naming a drawn region's area, for a host scrolling to it. */
 export const REGION_ATTRIBUTE = "data-nx-region";
 
+/**
+ * What a region's async block draws while it waits: an empty `<template>`,
+ * which no page's sheet lays out, so the region is drawn exactly as without
+ * one. It tells the canvas the region is still drawing, which keeps its last
+ * height meanwhile (`canvas-region-reserve`).
+ */
+const WAITING_MARK = <template {...{ [REGION_WAITING_ATTRIBUTE]: "" }} />;
+
 /** The attribute a drawn region carries while it is selected. */
 const REGION_SELECTED_ATTRIBUTE = "data-selected";
 
@@ -159,6 +174,9 @@ export function CanvasRegionFrame({
   dimmed: boolean;
 }): JSX.Element {
   const frame = useRef<HTMLDivElement | null>(null);
+  // As tall as it was last drawn whole while its async blocks are on their
+  // way, so the page below it is painted where it stays.
+  useReservedHeight(frame, region);
   const tag = useRef<HTMLSpanElement | null>(null);
   const canvas = useCanvasFrame();
   const place = useMarkPlace(frame, tag, canvas, selected);
@@ -191,6 +209,11 @@ export function CanvasRegionFrame({
       ref={frame}
       className={CANVAS_REGION_CLASS}
       {...{ [CHROME_ATTRIBUTE]: "", [REGION_ATTRIBUTE]: region.area }}
+      // Its own words decide its direction, and the page's direction is
+      // read past it: `dir="auto"` around the content skips an element that
+      // states one, so a site header in English never sets an Urdu page
+      // left to right.
+      dir="auto"
       {...(selected ? { [REGION_SELECTED_ATTRIBUTE]: "" } : {})}
       role="button"
       aria-pressed={selected}
@@ -256,6 +279,9 @@ export function EditedRegionFrame({
     <div
       className={CANVAS_REGION_CLASS}
       {...{ [REGION_ATTRIBUTE]: area, [REGION_EDITED_ATTRIBUTE]: "" }}
+      // As a region not being edited: its own words decide its direction,
+      // never the page's.
+      dir="auto"
     >
       <RegionContent
         document={document}
@@ -285,7 +311,7 @@ function markScheme(region: HTMLElement | null): void {
 const PAGE_SCHEME_ATTRIBUTE = "data-nx-page-scheme";
 
 /** What a region's content is drawn from. */
-interface RegionContentProps {
+export interface RegionContentProps {
   document: BlockDocument;
   definitions: DefinitionsById | undefined;
   rendered: Omit<PageRendererProps, "document" | "siteStyles"> | undefined;
@@ -298,7 +324,9 @@ interface RegionContentProps {
  * The region's own document, drawn with the canvas's inputs, and drawn again
  * only when one of them changes (`sameRegionDraw`).
  */
-const RegionContent = memo(function RegionContent({
+export const RegionContent: MemoExoticComponent<
+  (props: RegionContentProps) => JSX.Element
+> = memo(function RegionContent({
   document,
   definitions,
   rendered,
@@ -313,15 +341,22 @@ const RegionContent = memo(function RegionContent({
   // One context for as long as the region is drawn, where the canvas hands
   // none: what its async blocks drew is kept per context.
   const ownContext = useMemo(() => createStandaloneContext(), []);
+  // Kept on screen while a block's new output is on its way, as the page is,
+  // rather than giving way to the waiting mark for a few frames.
+  const drawn = useDrawnDocument(document, shared.blocks ?? registeredBlocks());
   return (
     <PageRenderer
       {...shared}
       context={shared.context ?? ownContext}
       {...sheet}
-      document={document}
+      document={drawn}
       {...(definitions === undefined || definitions.size === 0
         ? {}
         : { definitions })}
+      // Each async block draws a mark while it waits, which says the region
+      // is still drawing and keeps its last height; nothing is laid out for
+      // the mark itself.
+      blockFallback={WAITING_MARK}
       // An image or a button already drawn stays drawn when the region is
       // drawn again, rather than blinking out while it runs again. Never on
       // a published page, which this is not.
@@ -580,6 +615,8 @@ export function EmptyRegionBand({
     <div
       className="nx-canvas-region-empty"
       {...{ [CHROME_ATTRIBUTE]: "", [EMPTY_REGION_ATTRIBUTE]: area }}
+      // The editor's words, which never decide the page's direction.
+      dir="auto"
       role="group"
       aria-label={area === "header" ? "Site header" : "Site footer"}
       // A press here is the band's, never a selection on the canvas.

@@ -19,7 +19,7 @@ import { render, renderHook } from "@testing-library/react";
 import * as React from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { BlockKeyboardActions } from "../shell/keyboard-actions";
 import { useSelectionActions } from "./selection-actions";
 import { toolbarActions, type ToolbarAction } from "./toolbar-actions";

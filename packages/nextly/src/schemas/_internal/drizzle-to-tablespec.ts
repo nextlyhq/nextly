@@ -52,11 +52,12 @@ function indexSpecOf(candidate: unknown): IndexSpec | undefined {
   if (typeof candidate !== "object" || candidate === null) return undefined;
   const config = (candidate as { config?: unknown }).config;
   if (typeof config !== "object" || config === null) return undefined;
-  const { name, unique, columns, where } = config as {
+  const { name, unique, columns, where, method } = config as {
     name?: unknown;
     unique?: unknown;
     columns?: unknown;
     where?: unknown;
+    method?: unknown;
   };
   if (typeof name !== "string") return undefined;
   // 🔴 PARTIAL indexes are dropped, because `IndexSpec` cannot express one: it
@@ -79,7 +80,12 @@ function indexSpecOf(candidate: unknown): IndexSpec | undefined {
         return typeof columnName === "string" ? [columnName] : [];
       })
     : [];
-  return { name, columns: names, unique: unique === true };
+  // A PostgreSQL hash index keeps its method, so an index the reconcile adds
+  // to an existing database is the one a fresh database gets; a B-tree, the
+  // default, carries none.
+  return method === "hash"
+    ? { name, columns: names, unique: unique === true, method: "hash" }
+    : { name, columns: names, unique: unique === true };
 }
 
 /**

@@ -46,6 +46,7 @@ import type { UseBulkMutationReturn } from "@admin/types/hooks/bulk-mutation";
 import { useBulkMutation } from "../useBulkMutation";
 
 import { refreshRemovedFromCodeSchema } from "./removed-from-code-refusal";
+import { contentMenuKey } from "./useContentMenu";
 
 /**
  * Default table parameters for Single queries
@@ -352,6 +353,9 @@ function clearSingleIdentityCaches(
 ): void {
   if (slugs.length === 0) return;
   void queryClient.invalidateQueries({ queryKey: singleKeys.lists() });
+  // The Content menu's answer lists the Singles too, under the collections' root, so a Single
+  // created or deleted is added to or taken off it.
+  void queryClient.invalidateQueries({ queryKey: contentMenuKey() });
   for (const slug of slugs) {
     void queryClient.resetQueries({ queryKey: singleKeys.detail(slug) });
     void queryClient.resetQueries({ queryKey: singleKeys.schema(slug) });
@@ -437,8 +441,10 @@ export function useUpdateSingle(): UseMutationResult<
       return await singleApi.update(slug, updates);
     },
     onSuccess: (_, { slug }) => {
-      // Invalidate all Single caches including schema
+      // Invalidate all Single caches including schema, and the Content menu's answer, which
+      // holds the Singles too under the collections' root.
       void queryClient.invalidateQueries({ queryKey: singleKeys.all() });
+      void queryClient.invalidateQueries({ queryKey: contentMenuKey() });
       void queryClient.invalidateQueries({ queryKey: singleKeys.detail(slug) });
       void queryClient.invalidateQueries({ queryKey: singleKeys.schema(slug) });
     },
@@ -569,6 +575,29 @@ export const singleDocumentKeys = {
   detail: (slug: string): readonly ["single-documents", "detail", string] =>
     [...singleDocumentKeys.details(), slug] as const,
 };
+
+/**
+ * A Single's document was changed: its own read, every Single document read
+ * and the dashboard refetch. One answer for every path that writes the
+ * document (a save, a restore made from a document view), so none can leave
+ * a read the other refreshed. Resolves once they have, for a caller that must
+ * know when the new copy has arrived.
+ */
+export async function refreshAfterSingleDocumentChange(
+  queryClient: QueryClient,
+  slug: string
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: singleDocumentKeys.detail(slug),
+    }),
+    // Also the general Single documents list.
+    queryClient.invalidateQueries({ queryKey: singleDocumentKeys.all() }),
+    // And the dashboard's reads, the Content overview's among them, which
+    // name who edited each Single last and when.
+    queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+  ]);
+}
 
 /**
  * Single document data type.
@@ -788,17 +817,7 @@ export function useUpdateSingleDocument(
       });
     },
     onSuccess: () => {
-      // Invalidate the document cache
-      void queryClient.invalidateQueries({
-        queryKey: singleDocumentKeys.detail(slug),
-      });
-      // Also invalidate the general single documents list
-      void queryClient.invalidateQueries({
-        queryKey: singleDocumentKeys.all(),
-      });
-      // And the dashboard's reads, the Content overview's among them, which
-      // name who edited each Single last and when.
-      void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      void refreshAfterSingleDocumentChange(queryClient, slug);
     },
     // The editor reports the failure itself. A refusal because the Single was
     // removed from code also reads its schema again, so an editor opened

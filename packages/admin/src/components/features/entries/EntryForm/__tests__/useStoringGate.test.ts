@@ -333,3 +333,162 @@ describe("useStoringGate: the tracked writes alone", () => {
     });
   });
 });
+
+describe("steps run right before the work goes live", () => {
+  /** A handler that gives `step` for a publish, as a plugin's question does. */
+  function givesStep(step: (store: StoreReadiness) => void | Promise<void>) {
+    return (action: string, store: StoreReadiness) => {
+      if (action === "publish") store.beforeGoingLive(step);
+    };
+  }
+
+  it("runs a step after the handlers and before an action that publishes at once", async () => {
+    const { result } = renderGate();
+    const order: string[] = [];
+    act(() => {
+      result.current.registerBeforeAction((_action, store) => {
+        order.push("handler");
+        store.beforeGoingLive(() => {
+          order.push("step");
+        });
+      });
+    });
+
+    await act(async () => {
+      await result.current.storing("publish", async goingLive => {
+        order.push("publish");
+        // Run already: handing them over again runs nothing twice.
+        await goingLive();
+        return { ok: true };
+      })();
+    });
+
+    expect(order).toEqual(["handler", "step", "publish"]);
+  });
+
+  it("runs no step for an action that defers them and never goes live, as a choice opened instead", async () => {
+    const { result } = renderGate();
+    const step = vi.fn();
+    act(() => {
+      result.current.registerBeforeAction(givesStep(step));
+    });
+    const perform = vi.fn(async () => ({ ok: true }) as const);
+
+    await act(async () => {
+      await result.current.storing("publish", perform, {
+        defersGoingLive: true,
+      })();
+    });
+
+    expect(perform).toHaveBeenCalledTimes(1);
+    expect(step).not.toHaveBeenCalled();
+  });
+
+  it("runs a deferred step once, when the action goes live", async () => {
+    const { result } = renderGate();
+    const order: string[] = [];
+    act(() => {
+      result.current.registerBeforeAction((_action, store) => {
+        order.push("handler");
+        store.beforeGoingLive(() => {
+          order.push("step");
+        });
+      });
+    });
+
+    let refused: DocumentActionOutcome | null = null;
+    await act(async () => {
+      await result.current.storing(
+        "publish",
+        async goingLive => {
+          order.push("stored");
+          refused = await goingLive();
+          order.push("publish");
+          return { ok: true };
+        },
+        { defersGoingLive: true }
+      )();
+    });
+
+    expect(order).toEqual(["handler", "stored", "step", "publish"]);
+    expect(refused).toBeNull();
+  });
+
+  it("cancels the action when the author calls a step off", async () => {
+    const { result } = renderGate();
+    act(() => {
+      result.current.registerBeforeAction(
+        givesStep(() => {
+          throw new DOMException("No.", "AbortError");
+        })
+      );
+    });
+    const perform = vi.fn(async () => ({ ok: true }) as const);
+
+    let outcome: DocumentActionOutcome | undefined;
+    await act(async () => {
+      outcome = await result.current.storing("publish", perform)();
+    });
+
+    expect(perform).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({ ok: false, reason: "cancelled" });
+  });
+
+  it("answers a deferred step's refusal to the action, which then publishes nothing", async () => {
+    const { result } = renderGate();
+    act(() => {
+      result.current.registerBeforeAction(
+        givesStep(() => {
+          throw new Error("The parts could not be published.");
+        })
+      );
+    });
+    const publish = vi.fn();
+
+    let outcome: DocumentActionOutcome | undefined;
+    await act(async () => {
+      outcome = await result.current.storing(
+        "publish",
+        async goingLive => {
+          const refused = await goingLive();
+          if (refused !== null) return refused;
+          publish();
+          return { ok: true };
+        },
+        { defersGoingLive: true }
+      )();
+    });
+
+    expect(publish).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({
+      ok: false,
+      reason: "failed",
+      message: "The parts could not be published.",
+    });
+  });
+
+  it("runs a step again when its check finds the work changed after it", async () => {
+    const { result } = renderGate();
+    let edits = 0;
+    const asked: number[] = [];
+    act(() => {
+      result.current.registerBeforeAction(
+        givesStep(store => {
+          const askedAbout = edits;
+          asked.push(askedAbout);
+          // An edit lands while the first answer is on its way.
+          if (asked.length === 1) edits++;
+          store.checkBeforeWrite(() => edits === askedAbout);
+        })
+      );
+    });
+    const perform = vi.fn(async () => ({ ok: true }) as const);
+
+    await act(async () => {
+      await result.current.storing("publish", perform)();
+    });
+
+    expect(asked).toEqual([0, 1]);
+    expect(perform).toHaveBeenCalledTimes(1);
+  });
+});

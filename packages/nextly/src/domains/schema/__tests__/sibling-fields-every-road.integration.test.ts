@@ -3,8 +3,7 @@
  *
  * A decision table: each row is a road that creates or changes a collection's, a Single's or a
  * field group's fields (the Builder's dispatcher saves, previews and applies, the schema REST
- * routes, the root-exported `CollectionService`, a plugin's `ctx.services.collections`, the field
- * group Direct API). On each, a change that creates a NEW pair of sibling fields is refused with
+ * routes, the root-exported `CollectionService`, a plugin's `ctx.services.collections`). On each, a change that creates a NEW pair of sibling fields is refused with
  * `FIELD_NAME_DUPLICATE` and a message naming the entity, the container and both fields, and
  * afterwards nothing is written: the registry row is as it was (none, for a create), the table is
  * as it was (absent, for a create) and no migration file appeared. A clean change on the same
@@ -63,7 +62,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
-import { STORAGE_FORMAT } from "../../../schemas/storage-format";
+import { MIGRATION_TARGET } from "../../../domains/field-groups/migration/target";
 import type { ServiceContainer } from "../../../services";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
@@ -147,8 +146,8 @@ const ENTITY: Record<
   fieldGroup: {
     slug: "promo",
     label: "Field group",
-    registry: STORAGE_FORMAT.registryTable,
-    table: "comp_promo",
+    registry: MIGRATION_TARGET.registryTable,
+    table: "fg_promo",
   },
 };
 
@@ -786,30 +785,6 @@ const ROADS: Road[] = [
         await rest(t, "PATCH", "/api/field-groups/promo", { fields }),
         params("promo")
       ),
-  },
-  {
-    road: "the Direct API's fieldGroups.create",
-    kind: "fieldGroup",
-    creates: true,
-    manifestNames: false,
-    send: (t, fields) =>
-      t.nextly.fieldGroups.create({
-        slug: "promo",
-        label: "Promo",
-        fields: fields as never,
-      }),
-  },
-  {
-    road: "the Direct API's fieldGroups.update",
-    kind: "fieldGroup",
-    creates: false,
-    keepsTable: true,
-    manifestNames: false,
-    send: (t, fields) =>
-      t.nextly.fieldGroups.update({
-        slug: "promo",
-        data: { fields: fields as never },
-      }),
   },
   {
     road: "the Builder's field group preview",

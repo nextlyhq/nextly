@@ -5,6 +5,7 @@
  *
  * @module lib/builder/create-request
  */
+import { namedWorkflow } from "@admin/components/features/schema-builder/builder-settings-modal/workflow-choice";
 import type { BuilderSettingsValues } from "@admin/components/features/schema-builder/BuilderSettingsModal";
 import type { CreateComponentPayload } from "@admin/services/fieldGroupApi";
 import type {
@@ -12,6 +13,12 @@ import type {
   FieldDefinition,
 } from "@admin/types/collection";
 import type { UpdateSinglePayload } from "@admin/types/entities";
+
+/** The review workflow a create sends: the one chosen, or no key for none. */
+function workflowOf(settings: BuilderSettingsValues): { workflow?: string } {
+  const workflow = namedWorkflow(settings);
+  return workflow === null ? {} : { workflow };
+}
 
 export function collectionCreatePayload(
   address: string,
@@ -42,6 +49,9 @@ export function collectionCreatePayload(
     // explicit false is forwarded as off. The server resolves each boolean.
     revalidate: settings.revalidate !== false,
     webhooks: settings.webhooks !== false,
+    // The review workflow chosen at create, only where one is: the server judges it before the
+    // collection is made, and turns on the drafts it keeps.
+    ...workflowOf(settings),
     // The server adds the system columns (id, title, slug, timestamps, status
     // when on); these are the fields the person added, the starting field
     // among them.
@@ -77,6 +87,8 @@ export function singleCreatePayload(
     // explicit opt-out is forwarded; omitting the key keeps the server default.
     ...(settings.revalidate === false ? { revalidate: false } : {}),
     ...(settings.webhooks === false ? { webhooks: false } : {}),
+    // The review workflow chosen at create, only where one is.
+    ...workflowOf(settings),
     // The server adds the system columns; these are the fields the person
     // added, the starting field among them.
     fields,

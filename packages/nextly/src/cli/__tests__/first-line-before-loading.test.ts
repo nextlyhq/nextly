@@ -13,7 +13,7 @@
  * What would separate a correct program from a broken one:
  * - a command that declares no first line;
  * - a first line printed by the command's own code, after it loads;
- * - a database command whose first line is not the `Database: …` line;
+ * - a database command whose first line is not the database line (`● local · …`);
  * - a line printed under `--quiet`, which keeps a run to its errors.
  */
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -25,6 +25,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -35,6 +36,7 @@ import { loadCliEnvironment } from "../environment";
 import { declaredFirstLine } from "../first-line";
 import { createProgram } from "../program";
 
+import { withoutAgentMarkers } from "./helpers/agent-markers";
 import { commandAt } from "./helpers/answer-only-invocations";
 import { hasAction } from "./helpers/first-line-invocations";
 // The same judges the start-up timing script loads, from the one module it loads them from.
@@ -52,6 +54,9 @@ const KEPT = [
   "NODE_ENV",
   "NEXTLY_TELEMETRY_DISABLED",
   "XDG_CONFIG_HOME",
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
 ] as const;
 
 let folder: string;
@@ -70,8 +75,9 @@ beforeAll(() => {
 /**
  * The settings every run here starts from, set once, before the first: the
  * database from the test's own `.env`, which a variable already in the process
- * would win over, and the consent the program's telemetry keeps in a folder of
- * the test's own rather than the user's configuration folder. Once: Next.js's
+ * would win over, and the machine's usage-data setting, which `telemetry
+ * status` reads, in a folder of the test's own on every platform rather than
+ * the user's settings folder. Once: Next.js's
  * loader reads the files on its first call and hands later calls in the same
  * process what it read then, so the variables it set must stay set.
  */
@@ -79,11 +85,21 @@ function isolate(): void {
   delete process.env.DATABASE_URL;
   delete process.env.DB_DIALECT;
   process.env.XDG_CONFIG_HOME = folder;
+  process.env.HOME = folder;
+  process.env.USERPROFILE = folder;
+  process.env.APPDATA = folder;
   process.env.NEXTLY_TELEMETRY_DISABLED = "1";
 }
 
+beforeEach(() => {
+  // A run reads as a person's, so no agent hint comes before a command's own
+  // first line however this suite is run.
+  withoutAgentMarkers();
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 afterAll(() => {
@@ -160,7 +176,7 @@ describe("every command prints its first line before its code loads", () => {
         expect(wrongFirstLine(createProgram(), path, line)).toBeUndefined();
         if (first?.kind === "database") {
           // The database the test's own `.env` names, not one from elsewhere.
-          expect(line).toMatch(/^Database: SQLite .*first-line\.db \(/);
+          expect(line).toMatch(/^● local · .*first-line\.db · SQLite \(/);
         }
       }
     }
@@ -177,9 +193,51 @@ describe("every command prints its first line before its code loads", () => {
       wrongFirstLine(
         program,
         path,
-        "Telemetry is disabled (stdout is not a TTY)."
+        "Telemetry is off: NEXTLY_TELEMETRY_DISABLED is set."
       )
     ).toBeUndefined();
+  });
+
+  it("holds each telemetry command to its own answer, its dry run's and its document's first line", () => {
+    const program = createProgram();
+    const own = {
+      status: "Telemetry is on: no rule turns it off.",
+      enable: "Telemetry enabled. Thanks for helping improve Nextly.",
+      disable: "Telemetry disabled.",
+      reset: "Telemetry consent reset. The first-run notice will show again.",
+    };
+    for (const [verb, line] of Object.entries(own)) {
+      const path = ["telemetry", verb];
+      expect(wrongFirstLine(program, path, line)).toBeUndefined();
+      expect(
+        wrongFirstLine(program, path, `{"schema":"nextly.telemetry.${verb}/1",`)
+      ).toBeUndefined();
+      // Another command's answer, another document, or anything else is not its first line.
+      for (const [other, otherLine] of Object.entries(own)) {
+        if (other === verb) continue;
+        expect(wrongFirstLine(program, path, otherLine)).toBeDefined();
+        expect(
+          wrongFirstLine(
+            program,
+            path,
+            `{"schema":"nextly.telemetry.${other}/1",`
+          )
+        ).toBeDefined();
+      }
+      expect(
+        wrongFirstLine(program, path, "Loading the configuration...")
+      ).toBeDefined();
+    }
+    // The changes offer a dry run, which starts by saying nothing changed; the status has none.
+    for (const verb of ["enable", "disable", "reset"]) {
+      expect(
+        wrongFirstLine(
+          program,
+          ["telemetry", verb],
+          "Dry run: nothing was changed."
+        )
+      ).toBeUndefined();
+    }
   });
 
   it("prints nothing before the action under --quiet", async () => {

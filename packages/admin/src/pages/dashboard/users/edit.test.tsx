@@ -44,6 +44,14 @@ const { state, roles, fields, logout, navigateTo, mutate, meta } = vi.hoisted(
   })
 );
 
+// The grants the signed-in reader holds, set per case: none by default.
+const access = vi.hoisted(() => ({ held: [] as string[] }));
+vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
+  useCurrentUserPermissions: () => ({
+    hasPermission: (slug: string) => access.held.includes(slug),
+  }),
+}));
+
 vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({
   ...(await importOriginal<
     typeof import("@admin/context/providers/BrandingProvider")
@@ -113,6 +121,7 @@ vi.mock("@admin/components/features/users/UserCustomFields", () => ({
 import EditUserPage from "./edit";
 
 beforeEach(() => {
+  access.held = [];
   meta.contributions = undefined;
   state.editedId = SIGNED_IN;
   logout.mockClear();
@@ -274,5 +283,25 @@ describe("EditUserPage's place", () => {
       .map(tab => tab.textContent);
     expect(tabs).toEqual(["Profile", "Billing"]);
     expect(card(container)).toBeTruthy();
+  });
+});
+
+describe("EditUserPage's way into the Activity log", () => {
+  it("offers a holder of “View activity log” this person's activity, their agents' included", () => {
+    access.held = ["read-activity-log"];
+    state.editedId = OTHER;
+    render(<EditUserPage />);
+    const link = screen.getByRole("link", { name: "View activity" });
+    expect(link.getAttribute("href")).toBe(
+      `/admin/settings/activity-log?who=user%3A${OTHER}`
+    );
+  });
+
+  it("offers nothing to a reader without it, the page otherwise the same", () => {
+    access.held = ["read-users", "update-users"];
+    state.editedId = OTHER;
+    const { container } = render(<EditUserPage />);
+    expect(screen.queryByRole("link", { name: "View activity" })).toBeNull();
+    expect(container.querySelector("form#edit-user-form")).toBeTruthy();
   });
 });

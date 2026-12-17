@@ -221,6 +221,8 @@ describe("TransferImport", () => {
     expect(
       await screen.findByText("Used by 2 styles and 1 hide setting")
     ).toBeTruthy();
+    // Named as the builder describes a screen size.
+    expect(screen.getByText("Phone · up to 479px")).toBeTruthy();
     expect(screen.getByText(unmatched.whyNotAdd)).toBeTruthy();
     expect(
       (

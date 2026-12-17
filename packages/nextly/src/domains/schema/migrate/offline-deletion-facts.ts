@@ -10,7 +10,11 @@
  * The columns of the tables a SQLite rebuild rebuilds are read from `schema`,
  * the snapshot of the schema the statements run against, so a column the
  * rebuild leaves out is named. Without a snapshot, or for a table it does not
- * hold, a rebuild is left to the run unless it carries everything.
+ * hold, a rebuild is left to the run unless it carries everything. The
+ * snapshot also gives each column's nullability and, where it records one,
+ * its MySQL collation; it never says a table's character set, so a MySQL move
+ * to a binary collation of a column whose collation it does not record is
+ * left to the run, which reads the column's before any statement applies.
  *
  * @module domains/schema/migrate/offline-deletion-facts
  */
@@ -58,5 +62,29 @@ export function offlineDeletionFacts(
       ])
     ),
     liveColumnTypes: columnTypes,
+    liveNotNull: new Map(
+      (schema?.tables ?? []).map(table => [
+        table.name.toLowerCase(),
+        new Set(
+          table.columns
+            .filter(column => !column.nullable)
+            .map(column => column.name.toLowerCase())
+        ),
+      ])
+    ),
+    // `""` (an older snapshot's "the table's default") names no collation.
+    liveCollations: new Map(
+      (schema?.tables ?? []).map(table => [
+        table.name.toLowerCase(),
+        new Map(
+          table.columns.flatMap(column =>
+            column.collation
+              ? [[column.name.toLowerCase(), column.collation.toLowerCase()]]
+              : []
+          )
+        ),
+      ])
+    ),
+    unseenCollation: "deferred",
   };
 }

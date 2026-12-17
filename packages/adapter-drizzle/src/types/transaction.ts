@@ -159,6 +159,24 @@ export interface TransactionInFlow {
    */
   undone(): boolean;
   /**
+   * Whether a write made where this was asked has since been undone: the
+   * part of the transaction it was made in, or a part that part runs
+   * inside, rolled back to its savepoint, or the transaction's context
+   * rolled back to a savepoint it set before this was asked
+   * (`rollbackToSavepoint`). A rollback of a part the write was not in, or
+   * to a savepoint set after it, leaves it standing, unlike {@link undone}.
+   * Where that cannot be told, it answers true: asked from a part that has
+   * closed (its context's writes land in whatever part is open then), asked
+   * while a part it does not run in is open on the connection (its writes land
+   * inside that part), or after a rollback to a savepoint the transaction has
+   * no record of. A
+   * caller relying on it errs toward a write undone, never toward one kept.
+   * Take this `transactionInFlow()` once the write is made: a savepoint set
+   * before that call counts as holding the write. Retry attempts are told apart by `transaction`
+   * already.
+   */
+  madeHereUndone(): boolean;
+  /**
    * Whether `executor` runs on this transaction's connection: a Drizzle
    * handle a context of this transaction built. A handle on the pool, or on
    * another transaction, answers false.

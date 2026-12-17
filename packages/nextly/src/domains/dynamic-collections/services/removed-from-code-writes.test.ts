@@ -69,6 +69,30 @@ describe("refuseWriteIfRemovedFromCode", () => {
     expect(message).toContain("declare it again");
   });
 
+  /**
+   * A departed plugin's collection is refused as its Single is, and the way
+   * on is the plugin coming back: no step that would drop the data the
+   * plugin keeps.
+   */
+  it("refuses a departed plugin's collection and says to add the plugin back", async () => {
+    publishDeclaredEntities(DECLARED);
+    const lookup = registry([
+      { kind: "collection", slug: "orders", source: "plugin:@acme/shop" },
+    ]);
+    const refusal = await refuseWriteIfRemovedFromCode("collection", "orders", {
+      lookup,
+    }).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({
+      code: "ENTITY_REMOVED_FROM_CODE",
+      publicData: { kind: "collection", slug: "orders" },
+    });
+    const message = (refusal as { publicMessage: string }).publicMessage;
+    expect(message).toContain('"orders"');
+    expect(message).toContain('"@acme/shop"');
+    expect(message).toContain("add the plugin back");
+    expect(message).not.toContain("migrate:create");
+  });
+
   it("lets a declared slug through without reading the registry", async () => {
     publishDeclaredEntities(DECLARED);
     const lookup = registry([]);

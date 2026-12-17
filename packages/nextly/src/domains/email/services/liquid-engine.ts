@@ -95,8 +95,19 @@ export class TrustedHtml extends Drop {
     return this.html;
   }
 
-  /** What the `size` filter measures. */
+  /** The string's length, for whatever reads a mark as array-like. */
   get length(): number {
+    return this.html.length;
+  }
+
+  /**
+   * What the `size` filter measures. liquidjs 10.31 reads a value's `size`
+   * before anything else, and measures any other object by its own keys, of
+   * which a mark has none; without this a captured string measured 0.
+   * Read by liquidjs's filter, which the dead-code gate cannot trace.
+   */
+  // fallow-ignore-next-line unused-class-member
+  get size(): number {
     return this.html.length;
   }
 

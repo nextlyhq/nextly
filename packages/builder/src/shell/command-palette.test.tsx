@@ -23,6 +23,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ShortcutProvider, ShortcutScope, useShortcuts } from "@nextlyhq/ui";
 
+import { INDUSTRY_KEYWORDS } from "../glossary/words";
+
 import { CommandPalette, type BuilderCommand } from "./command-palette";
 
 afterEach(cleanup);
@@ -183,11 +185,17 @@ describe("running a command", () => {
         // unchanged `animationName` as "not animating" and unmounts at once, so a stub
         // reporting one constant name suspends nothing — which is what the real stylesheet
         // avoids by keying `animate-in` and `animate-out` off `data-state`.
-        const name =
-          element.getAttribute("data-state") === "closed" ? "exit" : "enter";
+        //
+        // Read when asked, not when the style is taken: a computed style is
+        // live, and Presence keeps the one it took at mount and reads it again
+        // as the dialog closes.
         return new Proxy(styles, {
           get: (target, key) =>
-            key === "animationName" ? name : Reflect.get(target, key),
+            key === "animationName"
+              ? element.getAttribute("data-state") === "closed"
+                ? "exit"
+                : "enter"
+              : Reflect.get(target, key),
         });
       });
 
@@ -1147,5 +1155,49 @@ describe("the host can drive it", () => {
       /ShortcutProvider/
     );
     quiet.mockRestore();
+  });
+});
+
+describe("the palette's search by an industry word", () => {
+  /** Every industry word, with the plain word it finds. */
+  const PAIRS = Object.entries(INDUSTRY_KEYWORDS).flatMap(
+    ([word, { keywords }]) => keywords.map(keyword => [keyword, word] as const)
+  );
+
+  it.each(PAIRS)("finds a command named for it by %s", (keyword, word) => {
+    mount(
+      <CommandPalette
+        commands={[
+          { id: "named", label: word, run: noop },
+          // Shares no letters in order with any of the words searched.
+          { id: "other", label: "Zoom", run: noop },
+        ]}
+      />
+    );
+    pressPaletteKey();
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: keyword },
+    });
+    expect(screen.getByRole("option", { name: word })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Zoom" })).toBeNull();
+  });
+
+  it("finds the plain word only as a whole word: insert finds no Padding", () => {
+    mount(
+      <CommandPalette
+        commands={[
+          { id: "add", label: "Add", run: noop },
+          { id: "padding", label: "Padding", run: noop },
+          { id: "address", label: "Address", run: noop },
+        ]}
+      />
+    );
+    pressPaletteKey();
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "insert" },
+    });
+    expect(screen.getByRole("option", { name: "Add" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Padding" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Address" })).toBeNull();
   });
 });

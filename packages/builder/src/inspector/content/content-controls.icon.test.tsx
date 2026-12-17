@@ -30,7 +30,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import type { ContentServices } from "./content-controls";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 
 /* Two icons, drawn as one line each: the control's behaviour, not the set's. */
@@ -61,8 +61,9 @@ beforeAll(() => {
   >;
   element.scrollIntoView = function scrollIntoView(): void {};
   // The picker's grid renders only the rows in view, sized from a
-  // ResizeObserver and the scroll box's offset size, neither of which jsdom
-  // provides, so the observer reports once on observe, as a real one does.
+  // ResizeObserver and the scroll box's client size (what
+  // @tanstack/virtual-core 3.20 reads), neither of which jsdom provides, so
+  // the observer reports once on observe, as a real one does.
   globalThis.ResizeObserver = class {
     constructor(private readonly callback: ResizeObserverCallback) {}
     observe(target: Element) {
@@ -80,8 +81,8 @@ beforeAll(() => {
     disconnect() {}
   } as unknown as typeof ResizeObserver;
   for (const [key, size] of [
-    ["offsetHeight", 320],
-    ["offsetWidth", 360],
+    ["clientHeight", 320],
+    ["clientWidth", 360],
   ] as const) {
     Object.defineProperty(HTMLElement.prototype, key, {
       configurable: true,
@@ -231,7 +232,7 @@ describe("an icon prop in the Content tab", () => {
     };
     mount({}, { contentServices: { recentIcons: store } });
     fireEvent.click(
-      await screen.findByRole("button", { name: "Icon: none chosen" })
+      await screen.findByRole("button", { name: "Icon: Choose an icon" })
     );
     expect(
       await screen.findByRole("option", { name: "Truck, recent" })
@@ -253,7 +254,7 @@ describe("an icon prop in the Content tab", () => {
       { contentServices: { recentIcons: store }, props: ["icon", "badge"] }
     );
     const [first, second] = await screen.findAllByRole("button", {
-      name: /: none chosen$/,
+      name: /: Choose an icon$/,
     });
     fireEvent.click(first!);
     fireEvent.click(await screen.findByRole("option", { name: "Truck" }));
@@ -280,7 +281,7 @@ describe("an icon prop in the Content tab", () => {
       { contentServices: { recentIcons: store }, props: ["icon", "badge"] }
     );
     const [first, second] = await screen.findAllByRole("button", {
-      name: /: none chosen$/,
+      name: /: Choose an icon$/,
     });
     fireEvent.click(first!);
     fireEvent.click(await screen.findByRole("option", { name: "Truck" }));
@@ -293,7 +294,7 @@ describe("an icon prop in the Content tab", () => {
   it("offers no Recent row where the host keeps no store", async () => {
     mount({});
     fireEvent.click(
-      await screen.findByRole("button", { name: "Icon: none chosen" })
+      await screen.findByRole("button", { name: "Icon: Choose an icon" })
     );
     await screen.findByRole("option", { name: "Star" });
     expect(screen.queryByText("Recent")).toBeNull();

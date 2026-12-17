@@ -8,6 +8,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 
 import { getPackagesSync } from "@manypkg/get-packages";
 
@@ -360,6 +361,94 @@ export async function fetchRegistryState(name) {
     versions: Object.keys(body.versions ?? {}),
     distTags: body["dist-tags"] ?? {},
   };
+}
+
+/**
+ * The tarball npm serves for one published version, as bytes.
+ *
+ * Read from the registry rather than packed here, because what verification
+ * has to answer is what an install receives: a publish step that changed the
+ * files before packing them (the usage-data stamp) is visible only in the
+ * tarball it uploaded.
+ */
+export async function fetchPublishedTarball(name, version) {
+  const encoded = name.replace("/", "%2F");
+  const response = await fetch(`${REGISTRY}/${encoded}/${version}`, {
+    headers: { "cache-control": "no-cache" },
+  });
+  if (!response.ok) {
+    throw new Error(
+      `registry lookup failed for ${name}@${version}: ${response.status} ${response.statusText}`
+    );
+  }
+  const tarball = (await response.json())?.dist?.tarball;
+  if (typeof tarball !== "string") {
+    throw new Error(`the registry names no tarball for ${name}@${version}`);
+  }
+  const download = await fetch(tarball);
+  if (!download.ok) {
+    throw new Error(
+      `tarball download failed for ${name}@${version}: ${download.status} ${download.statusText}`
+    );
+  }
+  return Buffer.from(await download.arrayBuffer());
+}
+
+/**
+ * The regular files in a gzipped npm tarball, each with its path as the
+ * tarball holds it (`package/...`) and its bytes.
+ *
+ * A reader of the tar format's own, small enough to read whole, rather than a
+ * dependency or the `tar` program: what it needs is ustar's 512-byte headers,
+ * with the long names that a pax header (`x`) or a GNU one (`L`) carries for
+ * the entry after it.
+ */
+export function tarballFiles(gzipped) {
+  const tar = gunzipSync(gzipped);
+  const files = [];
+  let offset = 0;
+  let longName = null;
+  while (offset + 512 <= tar.length) {
+    const entry = tarEntry(tar, offset);
+    if (entry === null) break;
+    offset = entry.next;
+    if (entry.type === "x" || entry.type === "L") {
+      longName = longNameIn(entry);
+      continue;
+    }
+    // A regular file: "0", or empty in the oldest tar format.
+    if (entry.type === "0" || entry.type === "") {
+      files.push({ path: longName ?? entry.name, bytes: Buffer.from(entry.body) });
+    }
+    longName = null;
+  }
+  return files;
+}
+
+/** The tar entry whose header starts at `offset`, or null at the end-of-archive block. */
+function tarEntry(tar, offset) {
+  const header = tar.subarray(offset, offset + 512);
+  if (header.every(byte => byte === 0)) return null;
+  const field = (start, length) => {
+    const raw = header.subarray(start, start + length);
+    const end = raw.indexOf(0);
+    return raw.subarray(0, end === -1 ? length : end).toString("utf8");
+  };
+  const size = Number.parseInt(field(124, 12).trim() || "0", 8);
+  const prefix = field(345, 155);
+  return {
+    type: field(156, 1),
+    name: prefix ? `${prefix}/${field(0, 100)}` : field(0, 100),
+    body: tar.subarray(offset + 512, offset + 512 + size),
+    next: offset + 512 + Math.ceil(size / 512) * 512,
+  };
+}
+
+/** The name a pax (`x`) or GNU (`L`) header gives the entry after it. */
+function longNameIn(entry) {
+  const text = entry.body.toString("utf8");
+  if (entry.type === "L") return text.replace(/\0+$/, "");
+  return /(?:^|\n)\d+ path=([^\n]*)\n/.exec(text)?.[1] ?? null;
 }
 
 /**

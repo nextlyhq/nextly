@@ -50,6 +50,28 @@ const meta = vi.hoisted(() => {
   };
 });
 vi.mock("../di", () => ({ getService: () => meta }));
+// The storage images go to, and the check through it: stood in, so the route's own rules are what
+// is tried. The check itself is tried against each storage in `storage/__tests__/setup-check`.
+const storage = vi.hoisted(() => ({
+  type: "vercel-blob",
+  check: vi.fn(),
+}));
+vi.mock("../storage/storage", () => ({
+  getMediaStorage: () => ({
+    getAdapterForCollection: () => ({
+      getType: () => storage.type,
+      getPublicUrl: (path: string) => `https://media.example.com/${path}`,
+    }),
+    getCollectionConfig: () => ({ prefix: "site-a/" }),
+  }),
+}));
+vi.mock("../storage/setup-check", async importOriginal => ({
+  ...(await importOriginal<typeof import("../storage/setup-check")>()),
+  checkStorage: storage.check,
+}));
+
+import { mediaUploadRoute, storagePlace } from "../storage/setup-check";
+import { getMediaStorage } from "../storage/storage";
 
 import { putDashboardSetup } from "./dashboard-setup";
 
@@ -72,6 +94,8 @@ const retire = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   meta.rows.clear();
+  storage.type = "vercel-blob";
+  seams.readSetupState.mockResolvedValue(untouched);
   seams.changeSetupState.mockResolvedValue(untouched);
 });
 
@@ -140,5 +164,72 @@ describe("a sample answer", () => {
       "seed.current",
       expect.objectContaining({ kind: "decline" })
     );
+  });
+});
+
+describe("the image storage check", () => {
+  const put = (body: unknown) =>
+    putDashboardSetup(
+      new Request("http://localhost/api/dashboard/setup", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    );
+
+  it("records a success for the whole site, naming the storage it went through", async () => {
+    storage.check.mockResolvedValue({ ok: true });
+    const res = await put({ check: "storage" });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { item: { check: unknown } };
+    expect(body.item.check).toEqual({ ok: true });
+    // Where it points, the media collection's folder included, as the card reads it: another
+    // bucket of the type, or another folder of this one, is not this one.
+    const { adapter, folder } = mediaUploadRoute(getMediaStorage());
+    expect(folder).toBe("site-a/");
+    expect(meta.set).toHaveBeenCalledWith("setup.storage-check", {
+      storage: "vercel-blob",
+      place: storagePlace(adapter, folder).place,
+      at: expect.any(String),
+    });
+    expect(storagePlace(adapter, folder)).not.toEqual(storagePlace(adapter));
+    // Under the media collection's own folder, as its uploads are.
+    expect(storage.check).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { folder: "site-a/" }
+    );
+  });
+
+  it("answers a failure with the stage and the variables not set, and records nothing", async () => {
+    storage.check.mockResolvedValue({
+      ok: false,
+      stage: "write",
+      missing: ["BLOB_READ_WRITE_TOKEN"],
+    });
+    const res = await put({ check: "storage" });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { item: { check: unknown } };
+    expect(body.item.check).toEqual({
+      ok: false,
+      stage: "write",
+      missing: ["BLOB_READ_WRITE_TOKEN"],
+    });
+    expect(meta.set).not.toHaveBeenCalled();
+  });
+
+  it("is refused with any other change, before anything is written or checked", async () => {
+    const res = await put({ check: "storage", collapsed: true });
+    expect(res.status).toBe(400);
+    expect(storage.check).not.toHaveBeenCalled();
+    expect(seams.changeSetupState).not.toHaveBeenCalled();
+  });
+
+  it("is refused where images are kept in the project's folder, which has nothing to check", async () => {
+    storage.type = "local";
+    const res = await put({ check: "storage" });
+    expect(res.status).toBe(409);
+    expect(storage.check).not.toHaveBeenCalled();
+    expect(meta.set).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * A Rich text edited on the canvas, with the floating format bar: clicking it
+ * A Rich text edited on the canvas, with its text buttons: clicking it
  * hands its passage to the shared editor (the same one every rich-text field
  * in Nextly uses), the bar offers "B", "I", "Link", "H2", "H3", bullets,
  * numbers, quote and "Turn into", and each button's change is what the page
@@ -20,6 +20,7 @@ import {
   renderHook,
   screen,
 } from "@testing-library/react";
+import type * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -38,10 +39,15 @@ import {
   BlockActionsContext,
   type BlockActions,
 } from "../shell/block-actions-context";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
-import { FORMAT_BAR_WORDS, FormatBar } from "./format-bar";
+import {
+  FORMAT_BAR_WORDS,
+  TextControls,
+  useFormatBarState,
+  useTextActions,
+} from "./format-bar";
 import {
   formatBar,
   RICH_TEXT_FORMAT_ACTIONS,
@@ -151,8 +157,32 @@ function standInSession(onSelection: (state: FormatSelection) => void) {
 }
 
 /**
- * Open the Rich text on the canvas by a click, with the bar drawn in the
- * canvas's overlay, and answer what the edit's write stores.
+ * The text buttons for the passage served, in a toolbar of their own: the
+ * block toolbar's text half, which `block-toolbar-text.test` asserts in the
+ * toolbar itself.
+ */
+function TextBar(): React.JSX.Element | null {
+  const state = useFormatBarState();
+  const text = useTextActions(state.target);
+  if (state.target === null) return null;
+  return (
+    <div role="toolbar" aria-label={FORMAT_BAR_WORDS.bar}>
+      <TextControls
+        state={state}
+        target={state.target}
+        text={text}
+        stopAt={index => ({
+          tabbable: index === 0,
+          onFocusHere: () => undefined,
+        })}
+      />
+    </div>
+  );
+}
+
+/**
+ * Open the Rich text on the canvas by a click, with its text buttons drawn
+ * in the canvas's overlay, and answer what the edit's write stores.
  */
 async function openRichText(turnIntoIn?: BlockActions["turnIntoIn"]) {
   registerRichText();
@@ -197,7 +227,7 @@ async function openRichText(turnIntoIn?: BlockActions["turnIntoIn"]) {
           : ({ turnIntoIn } as unknown as BlockActions)
       }
     >
-      <FormatBar />
+      <TextBar />
     </BlockActionsContext.Provider>,
     { container: layer ?? document.body }
   );
@@ -222,7 +252,7 @@ const press = (name: string | RegExp) =>
   fireEvent.click(screen.getByRole("button", { name }));
 
 describe("the bar a Rich text is offered", () => {
-  it("is served with B, I, Link, H2, H3, bullets, numbers, quote and Turn into", async () => {
+  it("is served with B, I, Link, the two colors, Clear formatting, H2, H3, bullets, numbers, quote and Turn into", async () => {
     const { attach, element } = await openRichText();
     expect(attach).toHaveBeenCalledTimes(1);
     expect(formatBar.get().target?.element).toBe(element);
@@ -231,6 +261,9 @@ describe("the bar a Rich text is offered", () => {
       "bold",
       "italic",
       "link",
+      "colour",
+      "highlight",
+      "clear",
       "h2",
       "h3",
       "bullet",

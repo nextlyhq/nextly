@@ -16,7 +16,8 @@ import {
   transactionControlOf,
 } from "../../domains/schema/migrate/split-sql";
 
-import { registerMigrateCommand, splitSqlStatements } from "./migrate";
+import { splitSqlStatements } from "./migrate";
+import { registerMigrateCommand } from "./migrate.command";
 
 describe("registerMigrateCommand", () => {
   it("registers the migrate command with --dry-run and --step", () => {

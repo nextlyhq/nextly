@@ -73,7 +73,7 @@ import { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { isNextBuildPhase } from "@nextlyhq/adapter-drizzle/build-phase";
 import { assertSchemaName } from "@nextlyhq/adapter-drizzle/schema-name";
 import {
-  isVercelFunction,
+  currentPoolRuntime,
   loadVercelPoolAttacher,
 } from "@nextlyhq/adapter-drizzle/serverless";
 import type {
@@ -114,6 +114,8 @@ import {
   type PostgresProvider,
   type ProviderDefaults,
 } from "./provider";
+// Timestamps are read through these, so a year before 100 reads as written (see the file).
+import { postgresCodecs } from "./timestamp-codecs";
 
 // Re-export types from @nextlyhq/adapter-drizzle for convenience
 export type {
@@ -296,6 +298,56 @@ async function assertSchemaExists(
   });
 }
 
+/** Where the docs say how to run behind a connection pooler. */
+const POOLER_DOCS =
+  "https://nextlyhq.com/docs/database/postgres#behind-a-connection-pooler";
+
+/**
+ * Fails when the connection's schema is not the configured one: the
+ * `search_path` the adapter sends at connect (`buildPoolConfig`) did not take
+ * effect, so unqualified names would be read, and tables created, wherever the
+ * server's own `search_path` points, `public` as a rule.
+ *
+ * Two things drop it without a word: a connection pooler that ignores the
+ * startup parameter (PgBouncer before 1.26 with `options` in
+ * `ignore_startup_parameters`, or any version with `search_path` there), and
+ * an `options` parameter in the connection string, which node-postgres lets
+ * replace the adapter's own. Read once the schema is known to exist, because
+ * `current_schema()` names the first schema on the path that exists and the
+ * role may use.
+ */
+async function assertSearchPathApplied(
+  client: PoolClient,
+  schema: string
+): Promise<void> {
+  const name = assertSchemaName(schema);
+  const result = await client.query<{ schema: string | null }>(
+    "SELECT current_schema() AS schema"
+  );
+  const current = result.rows[0]?.schema ?? null;
+  if (current === name) return;
+  const actual = current === null ? "none" : `"${current}"`;
+  throw createDatabaseError({
+    kind: "connection",
+    message:
+      `The connection's current schema is ${actual}, not the configured schema "${name}": ` +
+      "the search_path the adapter sends at connect did not take effect. A connection pooler " +
+      "that ignores the startup parameter drops it, and an `options` parameter in the " +
+      "connection string replaces it. Set it on the database role, which every server " +
+      `connection starts with whatever the pooler passes on: ALTER ROLE <role> SET search_path = ${name} ` +
+      `(the role needs USAGE on the schema too). See ${POOLER_DOCS}.`,
+  });
+}
+
+/**
+ * PgBouncer's answer to a startup parameter it neither tracks nor ignores
+ * (`ignore_startup_parameters`): `unsupported startup parameter: <name>`, or
+ * `unsupported startup parameter in options: <name>` for one sent inside
+ * `options`. It closes the connection with SQLSTATE 08P01.
+ */
+const REFUSED_STARTUP_PARAMETER =
+  /unsupported startup parameter(?: in options)?: ([A-Za-z_][A-Za-z0-9_.]*)/;
+
 /** Whether the database has a schema of this name. Needs no privilege. */
 async function schemaExists(
   client: PoolClient,
@@ -336,17 +388,35 @@ function isSerializationFailure(error: unknown): boolean {
  *
  * An optional peer: an app outside Vercel never installs it, so the import is
  * dynamic and its failure is a warning (`loadVercelPoolAttacher`), never a
- * module that fails to load. The adapter is a server external package
- * (`withNextly`'s `serverExternalPackages`), so Node resolves this at run time;
- * the comments keep a bundler that bundles the adapter anyway from requiring
- * the package at build time. The `db-connections` subpath loads the attaching
+ * module that fails to load. The `db-connections` subpath loads the attaching
  * alone, not the package's other helpers.
+ *
+ * The specifier is a plain literal, with no `webpackIgnore` or
+ * `turbopackIgnore`, because the build's file trace has to see it. The adapter
+ * is a server external package, so a deployed function holds only the files
+ * the build traced from it. Turbopack, the default `next build` bundler since
+ * Next.js 16, honours `turbopackIgnore` when it traces an external too, so the
+ * package was left out of every function and the pool was never attached on
+ * Vercel. Where the app has not installed the package, the trace has nothing to
+ * add, the build passes, and the import fails at run time into the warning.
  */
 function loadVercelDbConnections(): Promise<unknown> {
-  return import(
-    /* webpackIgnore: true */ /* turbopackIgnore: true */ "@vercel/functions/db-connections"
-  );
+  return import("@vercel/functions/db-connections");
 }
+
+/**
+ * Network failures worth another try at checking out a connection for a
+ * statement: a database waking from auto-suspend (Neon), or several build
+ * workers reaching a cold one together.
+ */
+const CHECKOUT_RETRY_CODES = new Set([
+  "ETIMEDOUT",
+  "ECONNRESET",
+  "ECONNREFUSED",
+]);
+
+/** How many times a statement's checkout is tried, the first included. */
+const CHECKOUT_ATTEMPTS = 3;
 
 /**
  * Delay helper for retry logic.
@@ -520,24 +590,28 @@ export class PostgresAdapter extends DrizzleAdapter {
       return;
     }
 
-    // Auto-detect provider from URL and apply defaults. Inside Vercel
-    // functions the pool size and idle timeout are the serverless ones
-    // (`getProviderDefaults`), which the config still overrides field by field
-    // in `buildPoolConfig`.
-    const url = this.config.url || "";
-    const serverless = isVercelFunction();
+    // Auto-detect provider from the host connected to, the connection
+    // string's or the `host` option's, and apply defaults. Inside Vercel
+    // functions the pool size and idle timeout are the serverless ones, and
+    // inside `next build` the wait for a connection is a build's
+    // (`getProviderDefaults`); the config still overrides each field on its
+    // own in `buildPoolConfig`.
+    const runtime = currentPoolRuntime();
     this.detectedProvider = detectPostgresProvider(
-      url,
+      this.configuredHost(),
       process.env.DB_PROVIDER
     );
     this.providerDefaults = getProviderDefaults(this.detectedProvider, {
-      serverless,
+      serverless: runtime.vercel,
+      build: runtime.build,
     });
 
     // Log detected provider for developer awareness
     if (this.config.logger?.info) {
       const source = process.env.DB_PROVIDER ? "(explicit)" : "(auto-detected)";
-      const pool = serverless ? ", Vercel pool defaults" : "";
+      const pool =
+        (runtime.vercel ? ", Vercel pool defaults" : "") +
+        (runtime.build ? ", build wait for a connection" : "");
       this.config.logger.info(
         `PostgreSQL provider: ${this.detectedProvider} ${source}${pool}`,
         {}
@@ -573,7 +647,8 @@ export class PostgresAdapter extends DrizzleAdapter {
         // fails as busy, not as an unexplained driver error.
         this.pool = reportPoolWaitTimeout(
           new Pool(poolConfig),
-          poolConfig.connectionTimeoutMillis
+          poolConfig.connectionTimeoutMillis,
+          this.config.logger
         );
 
         // Handle pool errors (background errors on idle clients)
@@ -623,6 +698,12 @@ export class PostgresAdapter extends DrizzleAdapter {
           } else if (this.config.schema) {
             await ensureSchemaExists(client, this.config.schema);
           }
+          // And that the connection uses it: a `search_path` dropped on the
+          // way, by a pooler or by the connection string's own `options`,
+          // would put every table in `public` without an error.
+          if (this.config.schema) {
+            await assertSearchPathApplied(client, this.config.schema);
+          }
           await checkDialectVersion(client, "postgresql", {
             // Why: route any future variant warnings through the adapter's
             // logger. PG has no recognized variants today, but this keeps
@@ -656,12 +737,9 @@ export class PostgresAdapter extends DrizzleAdapter {
         if (isRetryable && attempt < maxAttempts) {
           // Exponential back-off with jitter: ~1 s, ~2 s, ~3 s, ~4 s
           const waitMs = 1000 * attempt;
-          const msg = `PostgreSQL connection attempt ${attempt}/${maxAttempts} failed with ${nodeError.code}, retrying in ${waitMs}ms...`;
-          if (this.config.logger?.warn) {
-            this.config.logger.warn(msg);
-          } else {
-            console.warn(`[PostgresAdapter] ${msg}`);
-          }
+          this.warn(
+            `PostgreSQL connection attempt ${attempt}/${maxAttempts} failed with ${nodeError.code}, retrying in ${waitMs}ms...`
+          );
           await delay(waitMs);
           continue;
         }
@@ -737,6 +815,13 @@ export class PostgresAdapter extends DrizzleAdapter {
     } catch (error) {
       throw this.classifyError(error);
     }
+    // A session's connection may be ended while no statement runs on it (by the server, or by
+    // another session's `pg_terminate_backend`), and node-postgres reports that as an `error` event
+    // on the checked-out client, which has no listener while checked out: unheard, it would end the
+    // process. Heard here, the session's next statement fails with it instead, and the client is
+    // destroyed on release rather than pooled.
+    const sessionEnded = (): void => undefined;
+    client.on("error", sessionEnded);
     try {
       return await work({
         execute: async <R = unknown>(
@@ -760,6 +845,7 @@ export class PostgresAdapter extends DrizzleAdapter {
         },
       });
     } finally {
+      client.removeListener("error", sessionEnded);
       client.release(true);
     }
   }
@@ -779,50 +865,82 @@ export class PostgresAdapter extends DrizzleAdapter {
   ): Promise<T[]> {
     const pool = this.ensurePool();
     const startTime = Date.now();
+    // Outside the calling flow's transaction, if it has one (`notePoolAccess`).
+    this.notePoolAccess(sql);
+    const client = await this.checkOutForStatement(pool);
 
-    // Transient network errors that are safe to retry at the query level.
-    // These occur when Neon auto-suspends between the pool smoke-test and the
-    // actual query, or when multiple build workers compete for cold-start.
-    const retryableNodeCodes = new Set([
-      "ETIMEDOUT",
-      "ECONNRESET",
-      "ECONNREFUSED",
-    ]);
-    const maxQueryAttempts = 3;
+    // A connection that ends while the statement runs is reported to the
+    // statement and, as an `error` event, to the client, which has no listener
+    // while checked out: unheard, the event would end the process. pg-pool's
+    // own `query` listens for the same reason.
+    let failure: unknown;
+    const ended = (error: Error) => {
+      failure ??= error;
+    };
+    client.on("error", ended);
+    try {
+      const result = await client.query(sql, params as unknown[]);
+      // Timed from before the checkout, as the caller waited for it too.
+      this.config.logger?.query?.(sql, params, Date.now() - startTime);
+      return result.rows as T[];
+    } catch (error) {
+      failure = error;
+      // Never retried: once sent, the statement may have run, and a write
+      // that committed before the connection broke would run twice.
+      throw this.classifyError(error, sql);
+    } finally {
+      client.removeListener("error", ended);
+      // Destroyed rather than pooled after any failure, as pg-pool's own
+      // `query` does, so a connection in an unknown state serves nobody else.
+      client.release(
+        failure === undefined
+          ? undefined
+          : failure instanceof Error
+            ? failure
+            : true
+      );
+    }
+  }
 
-    for (let attempt = 1; attempt <= maxQueryAttempts; attempt++) {
+  /**
+   * A client for one statement. A transient network failure while it is
+   * checked out (a database waking from suspend, a connection reset while it
+   * opened) is retried, because nothing has been sent yet and nothing can run
+   * twice; the statement itself is not (`executeQuery`).
+   */
+  private async checkOutForStatement(pool: Pool): Promise<PoolClient> {
+    for (let attempt = 1; ; attempt++) {
       try {
-        // Outside the calling flow's transaction, if it has one (`notePoolAccess`).
-        this.notePoolAccess(sql);
-        const result = await pool.query(sql, params as unknown[]);
-
-        // Log query if logger configured
-        if (this.config.logger?.query) {
-          const durationMs = Date.now() - startTime;
-          this.config.logger.query(sql, params, durationMs);
-        }
-
-        return result.rows as T[];
+        return await pool.connect();
       } catch (error) {
-        const nodeError = error as { code?: string };
-        const isRetryable =
-          nodeError.code != null && retryableNodeCodes.has(nodeError.code);
-
-        if (isRetryable && attempt < maxQueryAttempts) {
+        const code: unknown =
+          typeof error === "object" && error !== null
+            ? Reflect.get(error, "code")
+            : undefined;
+        if (
+          typeof code === "string" &&
+          CHECKOUT_RETRY_CODES.has(code) &&
+          attempt < CHECKOUT_ATTEMPTS
+        ) {
           const waitMs = 500 * attempt;
-          console.warn(
-            `[PostgresAdapter] Query attempt ${attempt}/${maxQueryAttempts} failed with ${nodeError.code}, retrying in ${waitMs}ms...`
+          this.warn(
+            `PostgreSQL connection for a query failed with ${code} (attempt ${attempt}/${CHECKOUT_ATTEMPTS}), retrying in ${waitMs}ms...`
           );
           await delay(waitMs);
           continue;
         }
-
-        throw this.classifyError(error, sql);
+        throw this.classifyError(error);
       }
     }
+  }
 
-    // Unreachable — loop always returns or throws
-    throw this.classifyError(new Error("executeQuery: exhausted retries"));
+  /** A warning on the adapter's logger, or on the console when it has none. */
+  private warn(message: string): void {
+    if (this.config.logger?.warn) {
+      this.config.logger.warn(message);
+    } else {
+      console.warn(`[PostgresAdapter] ${message}`);
+    }
   }
 
   /**
@@ -951,7 +1069,9 @@ export class PostgresAdapter extends DrizzleAdapter {
     return this.joinStepsOn(
       () => this.createTransactionContext(client),
       relations =>
-        relations ? drizzle({ client, relations }) : drizzle({ client }),
+        relations
+          ? drizzle({ client, relations, codecs: postgresCodecs })
+          : drizzle({ client, codecs: postgresCodecs }),
       (context, depth) => {
         const name = this.escapeIdentifier(`nextly_sp_${depth}`);
         return {
@@ -1218,7 +1338,9 @@ export class PostgresAdapter extends DrizzleAdapter {
    */
   private poolDrizzle(pool: Pool, relations?: AnyRelations) {
     const onClient = (client: Pool | PoolClient) =>
-      relations ? drizzle({ client, relations }) : drizzle({ client });
+      relations
+        ? drizzle({ client, relations, codecs: postgresCodecs })
+        : drizzle({ client, codecs: postgresCodecs });
     // The handle's own queries go to the pool, so it is handed a view of the
     // pool that reports them (`observedPool`).
     const reported = this.observedPool(pool, ["query"]);
@@ -1275,6 +1397,16 @@ export class PostgresAdapter extends DrizzleAdapter {
       this.providerDefaults.connectionTimeoutMs ??
       DEFAULT_POOL_CONFIG.connectionTimeoutMs;
 
+    // A connection is closed once it has been open this long, when it is next
+    // idle (pg-pool's `maxLifetimeSeconds`, which takes fractions), so a pool
+    // follows a database failover or a load balancer's rebalancing rather than
+    // keeping its first connections for good. Unset or `0`, a connection is
+    // closed only for being idle, as pg-pool does by default.
+    const lifetimeMs = this.config.pool?.maxLifetimeMs;
+    if (lifetimeMs !== undefined && lifetimeMs > 0) {
+      config.maxLifetimeSeconds = lifetimeMs / 1000;
+    }
+
     // TCP keepalive - prevents cloud databases (e.g. Neon) from silently
     // dropping idle connections between the pool smoke-test and the first
     // real query, which manifests as ETIMEDOUT on the query itself.
@@ -1317,7 +1449,9 @@ export class PostgresAdapter extends DrizzleAdapter {
     // pooled connection ran it, so the next checkout would see the default
     // again — and the query that noticed would be whichever one happened to
     // land on a fresh connection, which is the least reproducible failure
-    // this setting could have.
+    // this setting could have. A pooler that cannot pass it on refuses the
+    // connection or drops it, and `connect` checks it took effect
+    // (`assertSearchPathApplied`).
     //
     // Validated before it gets here: the value is interpolated, and a startup
     // option is not a place to discover that it needed quoting.
@@ -1325,15 +1459,15 @@ export class PostgresAdapter extends DrizzleAdapter {
       config.options = `-c search_path=${assertSchemaName(this.config.schema)}`;
     }
 
-    // User config beats provider default; both beat "unset".
-    // Why: provider.ts:58 declared a Neon statementTimeoutMs default but the
-    // adapter previously ignored it, leaving stuck queries to pin pool slots
-    // indefinitely. Wire the fallback chain here so the declared defaults
-    // actually fire.
-    const effectiveStatementTimeout =
-      this.config.statementTimeout ?? this.providerDefaults.statementTimeoutMs;
-    if (effectiveStatementTimeout !== undefined) {
-      config.statement_timeout = effectiveStatementTimeout;
+    // A statement timeout only where the config asks for one. It travels as a
+    // startup parameter, which a transaction-mode pooler refuses unless it
+    // passes it on (PgBouncer: `track_extra_parameters`) or drops unseen when
+    // told to ignore it, so a default chosen here would fail every connect
+    // behind a stock pooler. The pooler-safe place for one is the database
+    // role (`ALTER ROLE … SET statement_timeout`). `0` asks for none and sends
+    // nothing.
+    if (this.config.statementTimeout) {
+      config.statement_timeout = this.config.statementTimeout;
     }
 
     if (this.config.queryTimeout) {
@@ -1435,7 +1569,9 @@ export class PostgresAdapter extends DrizzleAdapter {
     // Built lazily and memoized: transactions that use only raw execute/insert
     // never construct it.
     const txHandles = this.transactionDrizzleHandles(relations =>
-      relations ? drizzle({ client, relations }) : drizzle({ client })
+      relations
+        ? drizzle({ client, relations, codecs: postgresCodecs })
+        : drizzle({ client, codecs: postgresCodecs })
     );
     const txDb = txHandles.bare;
     return {
@@ -1620,6 +1756,20 @@ export class PostgresAdapter extends DrizzleAdapter {
       candidate => typeof candidate.code === "string" && candidate.code !== ""
     );
 
+    // A pooler that refused a startup parameter: said in terms of this
+    // adapter's settings and how to fix it, PgBouncer's own words kept as the
+    // detail.
+    const refused = REFUSED_STARTUP_PARAMETER.exec(pgError.message ?? "");
+    if (refused?.[1] !== undefined) {
+      return createDatabaseError({
+        kind: "connection",
+        message: this.refusedStartupParameterMessage(refused[1]),
+        code: pgError.code,
+        detail: pgError.message,
+        cause: error instanceof Error ? error : undefined,
+      });
+    }
+
     // Determine error kind from PostgreSQL error code
     const kind: DatabaseErrorKind =
       (pgError.code && PG_ERROR_CODES[pgError.code]) || "unknown";
@@ -1641,6 +1791,40 @@ export class PostgresAdapter extends DrizzleAdapter {
       hint: pgError.hint,
       cause: error instanceof Error ? error : undefined,
     });
+  }
+
+  /**
+   * What to tell an operator whose connection pooler refused the startup
+   * parameter `parameter`: why it was sent, and the two ways out, a setting on
+   * the database role or a pooler that passes the parameter on.
+   */
+  private refusedStartupParameterMessage(parameter: string): string {
+    const refused = `The connection pooler refused the startup parameter "${parameter}"`;
+    if (parameter === "statement_timeout" && this.config.statementTimeout) {
+      return (
+        `${refused}, which the adapter sends because \`statementTimeout\` is set. ` +
+        "Set the timeout on the database role and remove `statementTimeout` " +
+        "(ALTER ROLE <role> SET statement_timeout = '15s'), or have the pooler pass the " +
+        "parameter on (PgBouncer: track_extra_parameters = statement_timeout). " +
+        `See ${POOLER_DOCS}.`
+      );
+    }
+    if (parameter === "search_path" && this.config.schema) {
+      return (
+        `${refused}, which the adapter sends inside \`options\` because \`schema\` is set. ` +
+        "Have the pooler pass it on (PgBouncer 1.26 and later track search_path by default), " +
+        `or set it on the database role (ALTER ROLE <role> SET search_path = ${this.config.schema}) ` +
+        "and have the pooler ignore it (PgBouncer: ignore_startup_parameters = options); " +
+        "the adapter checks at connect that the schema took effect. " +
+        `See ${POOLER_DOCS}.`
+      );
+    }
+    return (
+      `${refused}. The adapter does not send it: it came from the connection string or the ` +
+      "environment (PGOPTIONS). Set it on the database role " +
+      `(ALTER ROLE <role> SET ${parameter} = …) and remove it there, or have the pooler pass ` +
+      `it on (PgBouncer: track_extra_parameters = ${parameter}). See ${POOLER_DOCS}.`
+    );
   }
 }
 

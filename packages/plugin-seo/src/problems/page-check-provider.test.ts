@@ -6,8 +6,6 @@
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PAGE_BUILDER_TAB } from "../template/contributions";
-
 import type { ProblemChecks, ProblemListBody } from "./check";
 import { KIND_TEXT, type Problem } from "./contract";
 import { findingOfProblem, seoPageChecks } from "./page-check-provider";
@@ -81,7 +79,15 @@ describe("a problem as a page check finding", () => {
       what: "No search title",
       why: KIND_TEXT.noTitle.explain,
       todo: "Write a title",
-      fix: { settingsTab: PAGE_BUILDER_TAB.id },
+      // The page's own SEO tab, which the builder shows in Details.
+      fix: { settingsTab: "nextlyhq-plugin-seo.tab" },
+    });
+  });
+
+  it("opens a Single's own SEO tab for a Single's problem", () => {
+    const single = { ...noTitle, subject: { ...subject, type: "single:home" } };
+    expect(findingOfProblem(single).fix).toEqual({
+      settingsTab: "nextlyhq-plugin-seo.single-tab",
     });
   });
 

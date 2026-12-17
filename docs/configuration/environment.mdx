@@ -27,8 +27,10 @@ DATABASE_URL=postgresql://user:password@localhost:5432/nextly_dev
 # Generate with: openssl rand -base64 32
 NEXTLY_SECRET=change-me-generate-a-secure-secret
 
-# Application URL
-NEXT_PUBLIC_APP_URL=http://localhost:3000
+# The site's address. Leave it unset while you develop: links are built from
+# the address the site is served on (`next dev -p 3001` gives port 3001).
+# Set it where links must point at one fixed address, such as production.
+# NEXT_PUBLIC_APP_URL=https://example.com
 
 # Development diagnostics (opt-in — see below)
 # NEXTLY_DEV_DIAGNOSTICS=1
@@ -48,26 +50,36 @@ openssl rand -base64 32
 
 Source: `packages/nextly/src/shared/lib/env.ts`.
 
-| Variable                     | Required                                                                  | Default      | Description                                                                                                                                                                                                                                    |
-| ---------------------------- | ------------------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DB_DIALECT`                 | Yes                                                                       | `postgresql` | Database dialect: `postgresql`, `mysql`, or `sqlite`.                                                                                                                                                                                          |
-| `DATABASE_URL`               | Yes for PostgreSQL and MySQL; for SQLite, for the CLI's database commands | —            | Full database connection URL; for `sqlite`, a `file:` URL. The running app falls back to `file:./data/nextly.db` on SQLite, but the CLI commands that use the database (`migrate`, `db:sync`) require it on every dialect. Validated as a URL. |
-| `DB_POOL_MAX`                | No                                                                        | See below    | Max connections in the pool. Min: 1.                                                                                                                                                                                                           |
-| `DB_POOL_MIN`                | No                                                                        | `0`          | Min connections the pool keeps open however long they are idle. Min: 0. The pool does not open connections ahead of demand to reach it.                                                                                                        |
-| `DB_POOL_IDLE_TIMEOUT`       | No                                                                        | See below    | Idle connection timeout in milliseconds. Min: 1000.                                                                                                                                                                                            |
-| `DB_QUERY_TIMEOUT`           | No                                                                        | `15000`      | Query timeout in milliseconds. Min: 1000.                                                                                                                                                                                                      |
-| `DB_HEALTHCHECK_INTERVAL_MS` | No                                                                        | `30000`      | Health-check interval in milliseconds. Min: 1000.                                                                                                                                                                                              |
-| `DB_SNAKE_CASE`              | No                                                                        | `false`      | Use `snake_case` for database column names instead of `camelCase`.                                                                                                                                                                             |
+| Variable                     | Required                                                                  | Default      | Description                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------- | ------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DB_DIALECT`                 | Yes                                                                       | `postgresql` | Database dialect: `postgresql`, `mysql`, or `sqlite`.                                                                                                                                                                                                                                                                           |
+| `DATABASE_URL`               | Yes for PostgreSQL and MySQL; for SQLite, for the CLI's database commands | —            | Full database connection URL; for `sqlite`, a `file:` URL. The deployed app connects with it, so on a pooled provider it is the pooled URL. The running app falls back to `file:./data/nextly.db` on SQLite, but the CLI commands that use the database (`migrate`, `db:sync`) require it on every dialect. Validated as a URL. |
+| `DATABASE_URL_UNPOOLED`      | No                                                                        | —            | The direct connection URL to the database `DATABASE_URL` names, past any pooler. Every `nextly` command, and the app under `next dev`, connect with it; unset, they use `DATABASE_URL`. Neon's Vercel integration sets it.                                                                                                      |
+| `POSTGRES_URL`               | No                                                                        | —            | Read in place of `DATABASE_URL` where that is unset, unless `DB_DIALECT` is `mysql` or `sqlite`. Supabase's Vercel integration sets it, and no `DATABASE_URL`.                                                                                                                                                                  |
+| `POSTGRES_URL_NON_POOLING`   | No                                                                        | —            | The direct URL paired with `POSTGRES_URL`, read only where `POSTGRES_URL` is the app's URL, as `DATABASE_URL_UNPOOLED` is beside `DATABASE_URL`.                                                                                                                                                                                |
+| `DB_POOL_MAX`                | No                                                                        | See below    | Max connections in the pool. Min: 1.                                                                                                                                                                                                                                                                                            |
+| `DB_POOL_MIN`                | No                                                                        | `0`          | Min connections the pool keeps open however long they are idle. Min: 0. The pool does not open connections ahead of demand to reach it.                                                                                                                                                                                         |
+| `DB_POOL_IDLE_TIMEOUT`       | No                                                                        | See below    | Idle connection timeout in milliseconds. Min: 1000.                                                                                                                                                                                                                                                                             |
+| `DB_POOL_CONNECTION_TIMEOUT` | No                                                                        | See below    | How long a request waits for a free connection, and a new connection gets to open, in milliseconds. Min: 1000.                                                                                                                                                                                                                  |
+| `DB_QUERY_TIMEOUT`           | No                                                                        | —            | How long the PostgreSQL driver waits for a query's answer, in milliseconds, before it fails the query (the adapter's `queryTimeout`; the server may still be running it). Unset, it waits without limit. MySQL and SQLite ignore it. Min: 1000.                                                                                 |
+| `DB_PROVIDER`                | No                                                                        | detected     | The PostgreSQL provider whose connection defaults apply: `neon`, `supabase` or `standard`. Unset, the adapter detects it from the database host. See [Provider auto-detection](/docs/database/postgres#provider-auto-detection).                                                                                                |
+| `DB_HEALTHCHECK_INTERVAL_MS` | No                                                                        | `30000`      | Health-check interval in milliseconds. Min: 1000.                                                                                                                                                                                                                                                                               |
+| `DB_SNAKE_CASE`              | No                                                                        | `false`      | Use `snake_case` for database column names instead of `camelCase`.                                                                                                                                                                                                                                                              |
 
-Unset, the pool settings come from the adapter. `DB_POOL_MAX`, `DB_POOL_MIN` and `DB_POOL_IDLE_TIMEOUT` each replace only their own setting, and a `pool` passed to the adapter in code replaces them:
+Unset, the pool settings come from the adapter. `DB_POOL_MAX`, `DB_POOL_MIN`, `DB_POOL_IDLE_TIMEOUT` and `DB_POOL_CONNECTION_TIMEOUT` each replace only their own setting, and a `pool` passed to the adapter in code replaces them:
 
-| Where the app runs                            | Pool max                        | Pool min | Idle timeout              |
-| --------------------------------------------- | ------------------------------- | -------- | ------------------------- |
-| A server, PostgreSQL                          | `10` (`5` on Neon and Supabase) | `0`      | `30000` (`10000` on Neon) |
-| A server, MySQL                               | `10`                            | `0`      | `30000`                   |
-| Vercel (`VERCEL` is set), PostgreSQL or MySQL | `3`                             | `0`      | `5000`                    |
+| Where the app runs                            | Pool max                        | Pool min | Idle timeout              | Wait for a connection     |
+| --------------------------------------------- | ------------------------------- | -------- | ------------------------- | ------------------------- |
+| A server, PostgreSQL                          | `10` (`5` on Neon and Supabase) | `0`      | `30000` (`10000` on Neon) | `15000` (`20000` on Neon) |
+| A server, MySQL                               | `10`                            | `0`      | `30000`                   | `15000`                   |
+| Vercel (`VERCEL` is set), PostgreSQL or MySQL | `3`                             | `0`      | `5000`                    | `5000` (`20000` on Neon)  |
+| `next build`, anywhere                        | as where it runs                | `0`      | as where it runs          | `45000`                   |
 
-On Vercel a suspended function instance keeps the connections it holds open, so the pool is small and closes idle connections quickly. See [Database connections on Vercel](/docs/guides/deployment#database-connections-on-vercel).
+On Vercel a suspended function instance keeps the connections it holds open, so the pool is small and closes idle connections quickly. During `next build` many pages prerender at once on that pool, so a read waits longer for a connection there. See [Database connections on Vercel](/docs/guides/deployment#database-connections-on-vercel).
+
+### Which URL connects what
+
+The deployed app (its functions, `next build`, `next start`) connects with the app's URL: `DATABASE_URL`, else `POSTGRES_URL`. Every `nextly` command, and the app in development, connect with the direct URL paired with it: `DATABASE_URL_UNPOOLED` beside `DATABASE_URL`, `POSTGRES_URL_NON_POOLING` beside `POSTGRES_URL`, else the app's URL. A direct URL alone, or one paired with the other name, is never read. With no URL set, PostgreSQL and MySQL refuse to start and the commands end with [`DATABASE_URL_MISSING`](/docs/cli/errors/database-url-missing). Which names each Vercel Marketplace provider sets: [Pooled and direct connection strings](/docs/guides/deployment#pooled-and-direct-connection-strings).
 
 ### Connection-string formats
 
@@ -86,9 +98,10 @@ DATABASE_URL=file:./dev.db
 
 ## Runtime
 
-| Variable   | Required | Default       | Description                                                                                        |
-| ---------- | -------- | ------------- | -------------------------------------------------------------------------------------------------- |
-| `NODE_ENV` | No       | `development` | Runtime environment: `development`, `production`, or `test`. Affects production-only checks below. |
+| Variable    | Required | Default       | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------- | -------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`  | No       | `development` | Runtime environment: `development`, `production`, or `test`. Affects production-only checks below. `next dev` and `next start` set it; a script run outside Next.js leaves it unset unless you set it. Unset, the validated settings read `development`, but a start applies schema changes to existing tables only when the variable itself is `development`: unset or `test`, a start still creates a table that is missing, and changes no table already there, so a changed definition stays pending until `nextly migrate`.                     |
+| `NEXTLY_AI` | No       | —             | `@experimental` Set to `off` to turn AI off where the site is deployed. Read once at start, and wins over the config's `ai` setting: no config value turns AI back on, nor does anything in the admin. AI's settings are kept. A site whose config lists a plugin that provides AI, such as `@nextlyhq/plugin-ai`, still starts while it's set, with that plugin quiet, as is any plugin that needs AI: none of their start-up or request code runs, and their settings and data are kept. The start's log names the variable and each quiet plugin. |
 
 ---
 
@@ -212,32 +225,32 @@ reason.
 
 ## Application URLs
 
-| Variable              | Required         | Default                     | Description                                                                                                                         |
-| --------------------- | ---------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_APP_URL` | Yes (production) | —                           | Public-facing app URL. Used in client-side code and as the fallback for email-link `baseUrl`. Production startup throws if missing. |
-| `API_BASE_URL`        | No               | `http://localhost:3000/api` | Base URL for API routes. Validated as a URL.                                                                                        |
+| Variable              | Required | Default                     | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------- | -------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_APP_URL` | No       | —                           | Public-facing app URL. Set, it is the address of every outbound link and the fallback for email-link `baseUrl`. Unset, a link uses the address the request came in on when it is your site's own (listed in `NEXTLY_ALLOWED_ORIGINS`, Vercel's own addresses, or `localhost` under `next dev`); otherwise the send is refused with the value to set. An invite is still created: its link is a path the admin completes with the address it is open on, and nothing is emailed. |
+| `API_BASE_URL`        | No       | `http://localhost:3000/api` | Base URL for API routes. Validated as a URL.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 ---
 
 ## Storage (per-adapter)
 
-The default storage backend is **local disk** under `./public/uploads/`. No env vars are needed for default storage.
+The default storage backend is **local disk** under `./.nextly/uploads/`. No env vars are needed for default storage.
 
 Cloud adapters are opt-in. The variables below are read **by the adapter packages**, not by the central env schema, so they only need to exist when you actually configure that adapter in `nextly.config.ts`. Nothing else (env-validation, etc.) checks for them.
 
 ### S3 / S3-compatible — `@nextlyhq/storage-s3`
 
-Works with AWS S3, Cloudflare R2, MinIO, and DigitalOcean Spaces. The plugin accepts these values directly; the env-var names below are the conventional ones used in our examples (and what your `nextly.config.ts` typically references with `process.env.X`).
+Works with Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers). The plugin accepts these values directly; the env-var names below are the conventional ones used in our examples (and what your `nextly.config.ts` typically references with `process.env.X`).
 
-| Variable                | Required  | Description                                                                |
-| ----------------------- | --------- | -------------------------------------------------------------------------- |
-| `S3_BUCKET`             | Yes       | Bucket name.                                                               |
-| `AWS_REGION`            | Yes       | AWS region (e.g. `us-east-1`). Use `auto` for Cloudflare R2.               |
-| `AWS_ACCESS_KEY_ID`     | Yes       | Access key ID.                                                             |
-| `AWS_SECRET_ACCESS_KEY` | Yes       | Secret access key.                                                         |
-| `S3_ENDPOINT`           | Sometimes | Custom endpoint URL. Required for R2 and MinIO.                            |
-| `S3_PUBLIC_URL`         | No        | Public URL prefix (e.g. `https://pub-xxxx.r2.dev` for R2 or a CDN domain). |
-| `S3_FORCE_PATH_STYLE`   | No        | Set `true` for MinIO and other path-style providers.                       |
+| Variable                | Required  | Description                                                            |
+| ----------------------- | --------- | ---------------------------------------------------------------------- |
+| `S3_BUCKET`             | Yes       | Bucket name.                                                           |
+| `S3_REGION`             | Yes       | Region (e.g. `us-east-1`). Use `auto` for Cloudflare R2.               |
+| `AWS_ACCESS_KEY_ID`     | Yes       | Access key ID.                                                         |
+| `AWS_SECRET_ACCESS_KEY` | Yes       | Secret access key.                                                     |
+| `S3_ENDPOINT`           | Sometimes | Custom endpoint URL. Required for R2 and self-hosted servers.          |
+| `S3_PUBLIC_URL`         | Sometimes | Public URL prefix. Required for R2 and self-hosted servers.            |
+| `S3_FORCE_PATH_STYLE`   | No        | Set `true` for path-style providers, such as most self-hosted servers. |
 
 ```typescript title="nextly.config.ts"
 import { s3Storage } from "@nextlyhq/storage-s3";
@@ -245,7 +258,7 @@ import { s3Storage } from "@nextlyhq/storage-s3";
 storage: [
   s3Storage({
     bucket: process.env.S3_BUCKET!,
-    region: process.env.AWS_REGION!,
+    region: process.env.S3_REGION!,
     accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
     endpoint: process.env.S3_ENDPOINT,
@@ -263,12 +276,6 @@ Recommended for Vercel deployments.
 | Variable                | Required | Description                                                                                                             |
 | ----------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `BLOB_READ_WRITE_TOKEN` | Yes      | Vercel Blob token from the Vercel dashboard. The adapter reads this directly when the `token` config option is omitted. |
-
-### UploadThing — `@nextlyhq/storage-uploadthing`
-
-| Variable            | Required | Description                                                                                       |
-| ------------------- | -------- | ------------------------------------------------------------------------------------------------- |
-| `UPLOADTHING_TOKEN` | Yes      | UploadThing API token. The adapter reads this directly when the `token` config option is omitted. |
 
 ---
 
@@ -363,7 +370,9 @@ NEXT_PUBLIC_APP_URL=https://your-domain.com
 BLOB_READ_WRITE_TOKEN=vercel_blob_rw_xxxxxxxxxxxx
 ```
 
-### Development with S3-compatible storage (MinIO)
+### Development with a local S3 server
+
+The Nextly repository's `docker-compose.yml` runs a local S3-compatible server for development (`docker compose --profile with-s3 up -d s3 s3-init`). It listens on `localhost:9000` and creates a `nextly-media` bucket that anyone can read. These variables point the S3 adapter at it, and `S3_PUBLIC_URL` makes file URLs use the bucket's local address:
 
 ```bash
 # Database
@@ -372,15 +381,15 @@ DATABASE_URL=postgresql://postgres:postgres@localhost:5432/nextly_dev
 
 # Auth
 NEXTLY_SECRET=dev-secret-minimum-32-characters-long-replace-in-production
-NEXT_PUBLIC_APP_URL=http://localhost:3000
 
-# Storage (MinIO)
-S3_BUCKET=nextly-dev
-AWS_REGION=us-east-1
-AWS_ACCESS_KEY_ID=minioadmin
-AWS_SECRET_ACCESS_KEY=minioadmin
+# Storage (the local S3 server's dev-only defaults)
+S3_BUCKET=nextly-media
+S3_REGION=us-east-1
+AWS_ACCESS_KEY_ID=nextly-dev
+AWS_SECRET_ACCESS_KEY=nextly-dev-secret
 S3_ENDPOINT=http://localhost:9000
 S3_FORCE_PATH_STYLE=true
+S3_PUBLIC_URL=http://localhost:9000/nextly-media
 ```
 
 ## Next steps

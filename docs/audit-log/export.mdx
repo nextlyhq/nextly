@@ -1,0 +1,135 @@
+---
+title: Exporting the log
+description: Download the records a filtered view of the log holds, as CSV or as versioned JSON, and how each export is recorded.
+---
+
+Settings › Activity log › **Export** saves the records the page's filtered view holds, newest
+first, as a CSV or JSON file. The dialog says what the file will hold, shows how many records have
+come while it runs, and can be cancelled; a cancelled or failed export saves no file, and is still
+recorded. When the file is saved, a message names how many records it holds, and the export's own
+record appears at the top of the log.
+
+Behind it, `POST /api/activity-log/export` writes every record the reader's filtered view of the
+log holds into one file. It is experimental: its body and the CSV's columns may change. The JSON
+format is versioned, and changes only as described below.
+
+```json
+{ "format": "csv", "filters": { "type": "security", "from": "2026-11-07T00:00:00Z" } }
+```
+
+| Field | Means |
+| --- | --- |
+| `format` | `csv` or `json`. Required; anything else is refused |
+| `filters` | The same filters as [`GET /api/activity-log`](/docs/audit-log#reading-the-log), by their parameter names: `type`, `source`, `from`, `to`, `who`, `target`, `action`, the agent filter and a plugin's filters. A value is a string, or a list of strings for a parameter given more than once. Optional |
+
+Any other field is refused, and so are `limit` and `before`: an export always starts at the newest
+record and reads to the oldest. It is a POST because it writes a record, so it is refused from
+another site: a request a session cookie signs must come from the app's own origin (or one
+`NEXTLY_ALLOWED_ORIGINS` names), as every other session-signed write must. Any other method,
+`GET` and `HEAD` included, is refused with `405`. The file holds exactly the records walking the list with the same filters gives the
+same reader, in the same order, checked the same way. A record the reader can't see isn't in the
+file, and owners alone get the IP address and browser of sign-ins.
+
+The answer is a download (`Content-Disposition: attachment`), named
+`activity-log-<date>.csv` or `.json` after the day in the site's time zone. It is streamed: the
+site reads a page of records only once the previous one has been sent, so a long log doesn't
+need the whole file in memory. A refusal or a failure before the first record comes back as an
+ordinary error answer, never as a file.
+
+## From the command line
+
+There is no `nextly activity` command yet: export from **Settings › Activity log**. A script with
+an API key can page through [`GET /api/activity-log`](/docs/audit-log#reading-the-log) instead,
+which records nothing.
+
+## Who may export
+
+A person signed in to the admin, holding **View activity log**. An API key is refused with
+`403`: an agent or a script exporting the log's personal data isn't this route's to allow.
+A key can still page through `GET /api/activity-log`, which records nothing.
+
+## How an export is recorded
+
+Each export adds one security record, **Activity log exported**, filed under **Data and
+system**, before the first byte is sent. It names who exported, with the request's IP address
+and browser, and holds two facts:
+
+| Fact | Holds |
+| --- | --- |
+| `format` | `csv` or `json` |
+| `filters` | The filters the export was made under, as the read parsed them: ids, never names |
+
+The record is written before anything else, so an export stopped by the reader or cut short by
+the host still leaves its trace. For the same reason it holds no row count and no outcome:
+records are never changed once written, and neither is known when it is written. If the record
+can't be stored, the export is refused rather than sent.
+
+Owners see every export record. Everyone else with **View activity log** sees their own exports,
+and only those, whatever else they may read: a record's filters can name a collection, an entry,
+a key or an agent its reader has no right to see.
+
+## Which format to choose
+
+JSON is the format you can check. Its last line says the file is whole (`complete`) and whether
+any records were left out because a check couldn't be answered (`incomplete`); a file without
+`complete` was cut short. A CSV can't say either: a CSV cut short by the host can look like a whole
+one, and nothing in it says records were left out. Use JSON for a file you need to verify.
+
+## CSV
+
+The file starts with a UTF-8 byte-order mark, so a spreadsheet opens accented names as written,
+and each record ends with CRLF. The columns are what a record's details show:
+
+| Column | Holds |
+| --- | --- |
+| When | The time, ISO 8601 with the site's offset |
+| Type, What, Action | The record's Type, its kind, and what happened ("Saved", "Published", "Failed sign-in") |
+| Who | Who acted, in words ("Cursor, for Sara Malik, approved on phone") |
+| Actor kind, Source | The kind of actor and its Source |
+| Agent, For, Door, Key, Session, Approval | For an agent's record: the agent, the person it acted for, how it arrived, the API key it used, its session and the approval behind it. For an automation, For is the person it runs as |
+| Deployment | The deployment's host and short commit |
+| Target, Target kind, Target id | What the record is about |
+| Changed fields | The names of the fields a change touched, separated by `; ` |
+| Details | The record's declared facts, as compact JSON, with the before and after of a safe setting among them |
+| Language | The content language the record names |
+| Reference | The record's id |
+| IP address, Browser | Owners' exports only: anyone else's file has neither column, header included |
+
+Every cell is quoted, with its own quotes doubled. A cell that starts with `=`, `+`, `-`, `@`,
+their full-width forms (`＝` `＋` `－` `＠`), `|`, `%`, a tab, a carriage return or a line feed,
+or with one of them after leading spaces or control characters (which some importers trim), gets
+a leading apostrophe, so a spreadsheet never runs it as a formula
+([OWASP's advice](https://owasp.org/www-community/attacks/CSV_Injection)). The apostrophe stays
+in the data: a tool that needs the exact values should read the JSON export.
+
+## JSON: `nextly-activity/1`
+
+The JSON file is one object, a record to a line:
+
+```json
+{"format":"nextly-activity/1","exportedAt":"2026-12-07T11:31:07.000+05:00","filters":{"types":["security"],"sources":[],"plugin":[]},"owner":false,"rows":[
+{"id":"security:5b3c…","record":"security","at":"2026-12-07T11:20:51.000+05:00","type":{"id":"security","label":"Sign-ins and security"},"kind":{"id":"login-succeeded","label":"Signed in"},"what":{"action":"login-succeeded"},"actor":{"kind":"person","variant":"named","source":"people","words":"Sara Malik","person":{"id":"…","name":"Sara Malik"}},"target":{"kind":"user","id":"…","label":"Sara Malik","exists":true}}
+],"incomplete":false,"complete":true}
+```
+
+| Field | Holds |
+| --- | --- |
+| `format` | `nextly-activity/1`. Always first, so a reader can check the version before reading on |
+| `exportedAt` | When the export began, in the site's time zone |
+| `filters` | The filters, as the read parsed them |
+| `owner` | Whether records may carry `ipAddress` and `userAgent` |
+| `rows` | Each record exactly as `GET /api/activity-log` answers it, times included |
+| `incomplete` | `true` when some records were left out because a check couldn't be answered |
+| `complete` | Written only after the last record. A file without it was cut short |
+
+A version stays `nextly-activity/1` while fields are only added. Removing or renaming a field,
+or changing what one holds, makes `nextly-activity/2`.
+
+## Limits
+
+- There is no cap on rows or dates: the [retention windows](/docs/audit-log#retention) bound
+  the log. An export of 100,000 records took about 5 to 7 seconds on SQLite and 15 on PostgreSQL 17
+  in Nextly's tests; the time depends on the database and the filters.
+- A host that limits how long a request may run can cut a very long export short. A JSON file
+  then ends without `complete`; a CSV just ends, and may be saved as if it were whole. Export in
+  JSON, or narrow the dates and export in parts.

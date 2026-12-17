@@ -29,6 +29,57 @@ function errorsFor(db: unknown) {
   } as CollectionConfig).errors;
 }
 
+describe("validateCollectionConfig: the address rule's options", () => {
+  it("accepts every script's letters, Latin-only, and a fallback that is an address", () => {
+    expect(errorsFor({ slugLetters: "any" })).toEqual([]);
+    expect(errorsFor({ slugLetters: "latin", slugFallback: "page" })).toEqual(
+      []
+    );
+    expect(errorsFor({ slugFallback: "صفحہ" })).toEqual([]);
+  });
+
+  it("refuses a misspelt letters value, which the write path would read as every script", () => {
+    expect(errorsFor({ slugLetters: "ascii" })).toEqual([
+      expect.objectContaining({
+        path: "db.slugLetters",
+        code: "DB_SLUG_LETTERS_INVALID",
+        message: 'db.slugLetters must be "any" or "latin".',
+      }),
+    ]);
+  });
+
+  it("refuses a fallback the collection's rule would store differently, naming the one it would", () => {
+    expect(errorsFor({ slugFallback: "My Page" })).toEqual([
+      expect.objectContaining({
+        path: "db.slugFallback",
+        code: "DB_SLUG_FALLBACK_INVALID",
+        message: expect.stringContaining('use "my-page"'),
+      }),
+    ]);
+    expect(errorsFor({ slugLetters: "latin", slugFallback: "صفحہ" })).toEqual([
+      expect.objectContaining({ code: "DB_SLUG_FALLBACK_INVALID" }),
+    ]);
+    expect(errorsFor({ slugFallback: "" })).toEqual([
+      expect.objectContaining({ code: "DB_SLUG_FALLBACK_INVALID" }),
+    ]);
+    // One the write would refuse: a path the site keeps, or past the column.
+    expect(errorsFor({ slugPaths: true, slugFallback: "admin" })).toEqual([
+      expect.objectContaining({
+        code: "DB_SLUG_FALLBACK_INVALID",
+        message: expect.stringContaining("reserved"),
+      }),
+    ]);
+    expect(
+      errorsFor({ slugLetters: "latin", slugFallback: "a".repeat(256) })
+    ).toEqual([
+      expect.objectContaining({
+        code: "DB_SLUG_FALLBACK_INVALID",
+        message: expect.stringContaining("255"),
+      }),
+    ]);
+  });
+});
+
 describe("validateCollectionConfig: db options", () => {
   it("accepts each offered id type, the id option, and no db options at all", () => {
     expect(errorsFor(undefined)).toEqual([]);

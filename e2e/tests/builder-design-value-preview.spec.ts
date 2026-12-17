@@ -118,11 +118,17 @@ test("a Design size typed slowly is drawn on the canvas before the field is left
   try {
     await seed(page, {
       tokens: [
-        { name: "space.4", kind: "dimension", values: { light: "16px" } },
+        // A spacing value of the site's own: the built-in Space 4 is
+        // listed only while something uses it.
+        { name: "space.trial", kind: "dimension", values: { light: "16px" } },
       ],
+      // First in the Spacing list, so it is on the list's first page.
+      order: ["space.trial"],
     });
     await openNewPage(page);
-    await expect.poll(() => canvasValue(page, "--site-space-4")).toBe("16px");
+    await expect
+      .poll(() => canvasValue(page, "--site-space-trial"))
+      .toBe("16px");
 
     const panel = page.getByRole("region", { name: "Design panel" });
     if (!(await panel.isVisible())) {
@@ -132,7 +138,7 @@ test("a Design size typed slowly is drawn on the canvas before the field is left
         .click();
     }
     await panel.getByRole("tab", { name: /^Spacing/ }).click();
-    await panel.getByRole("button", { name: /^Space 4,/ }).click();
+    await panel.getByRole("button", { name: /^Trial,/ }).click();
     const light = page
       .locator(".nx-vars-editor")
       .getByLabel("Light", { exact: true });
@@ -145,15 +151,19 @@ test("a Design size typed slowly is drawn on the canvas before the field is left
     // author's pause: a value handed to the save as it was typed would be
     // stored part-way through.
     await light.press("2");
-    await expect.poll(() => canvasValue(page, "--site-space-4")).toBe("2px");
+    await expect
+      .poll(() => canvasValue(page, "--site-space-trial"))
+      .toBe("2px");
     await page.waitForTimeout(1_200);
     await light.press("4");
-    await expect.poll(() => canvasValue(page, "--site-space-4")).toBe("24px");
+    await expect
+      .poll(() => canvasValue(page, "--site-space-trial"))
+      .toBe("24px");
     await page.waitForTimeout(1_200);
     // Still in the field: drawn, and nothing stored.
     await expect(light).toBeFocused();
     expect(writes).toEqual([]);
-    expect(await storedValue(page, "space.4")).toBe("16px");
+    expect(await storedValue(page, "space.trial")).toBe("16px");
 
     // Tab first reaches the field's own unit menu, which is part of the same
     // edit: a unit picked there is stored with the number, as one write. So
@@ -165,16 +175,16 @@ test("a Design size typed slowly is drawn on the canvas before the field is left
     await expect(unit).toBeFocused();
     await page.waitForTimeout(1_200);
     expect(writes).toEqual([]);
-    expect(await canvasValue(page, "--site-space-4")).toBe("24px");
-    expect(await storedValue(page, "space.4")).toBe("16px");
+    expect(await canvasValue(page, "--site-space-trial")).toBe("24px");
+    expect(await storedValue(page, "space.trial")).toBe("16px");
 
     // Leaving the field and its unit menu stores it, once.
     await unit.press("Tab");
-    await expect.poll(() => storedValue(page, "space.4")).toBe("24px");
+    await expect.poll(() => storedValue(page, "space.trial")).toBe("24px");
     // Long enough for a second write to have been made.
     await page.waitForTimeout(1_500);
     expect(writes).toHaveLength(1);
-    expect(await canvasValue(page, "--site-space-4")).toBe("24px");
+    expect(await canvasValue(page, "--site-space-trial")).toBe("24px");
   } finally {
     await seed(page, before);
   }

@@ -1,6 +1,6 @@
 /**
  * The Page Builder's own rail item, in a browser: it sits right after Forms,
- * it opens the Page Builder overview, its panel lists the four libraries with
+ * it opens the Page Builder overview, its panel lists the three libraries with
  * their counts and the bindings report under its own headings, and the
  * Plugins panel no longer lists any of them.
  *
@@ -18,24 +18,15 @@ import { test } from "./support/test";
 /** The overview's address under the admin, as the rail item opens it. */
 const OVERVIEW = "/plugins/nextlyhq-plugin-page-builder/overview";
 
-const LIBRARIES = [
-  "Saved sections",
-  "Components",
-  "Header & footer",
-  "Collection templates",
-];
+/** The libraries; headers and footers are components, listed in Components. */
+const LIBRARIES = ["Sections", "Components", "Collection templates"];
 
 /** Each library's card on the overview: its name and its one line. */
 const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
   [
-    "layouts",
-    "Header & footer",
-    'The header and footer around your pages. A site can have more than one set, for example "Main" and "Landing".',
-  ],
-  [
     "patterns",
-    "Saved sections",
-    "Ready-made parts of a page. Insert one, then change it freely. Changes stay on that page.",
+    "Sections",
+    "Ready-made parts of a page. Add one, then change it freely.",
   ],
   [
     "components",
@@ -49,8 +40,12 @@ const OVERVIEW_LINES: ReadonlyArray<readonly [string, string, string]> = [
   ],
 ];
 
-/** The names the libraries no longer go by, anywhere an author reads them. */
-const OLD_NAMES = /\b(?:Layouts?|Patterns?|Templates)\b/;
+/**
+ * The names the libraries no longer go by, anywhere an author reads them,
+ * the retired Header & footer list's among them.
+ */
+const OLD_NAMES =
+  /\b(?:Layouts?|Patterns?|Templates|Saved sections?|[Hh]eaders? & footers?)\b/;
 
 /** The rail's entries, each named by its label. */
 function rail(page: Page): Locator {
@@ -89,17 +84,25 @@ test("sits right after Forms, and opens the overview and its panel", async ({
     page.getByRole("heading", { level: 1, name: "Page Builder" })
   ).toBeVisible();
 
-  // The overview's libraries, each with its count.
-  const library = page.getByRole("region", { name: "Library" });
-  for (const kind of ["patterns", "components", "layouts", "templates"]) {
+  // The overview's libraries, under Linked and Copies, each counted one with
+  // its count.
+  const linked = page.getByRole("region", { name: "Linked" });
+  const copies = page.getByRole("region", { name: "Copies" });
+  for (const kind of ["components", "templates"]) {
     await expect(
-      library
+      linked
         .getByTestId(`overview-library-${kind}`)
         .getByTestId("overview-library-count")
     ).toHaveText(/^\d+$/);
   }
+  await expect(
+    copies
+      .getByTestId("overview-library-patterns")
+      .getByTestId("overview-library-count")
+  ).toHaveText(/^\d+$/);
   // A super-admin may create in each, so each offers New.
-  await expect(library.getByRole("link", { name: /^New / })).toHaveCount(4);
+  await expect(linked.getByRole("link", { name: /^New / })).toHaveCount(2);
+  await expect(copies.getByRole("link", { name: /^New / })).toHaveCount(1);
   // The playground's Pages declare a Page Builder field.
   await expect(
     page
@@ -108,7 +111,8 @@ test("sits right after Forms, and opens the overview and its panel", async ({
   ).toBeVisible();
 
   // The panel beside it: the libraries under Library, each with its number,
-  // then Bindings to fix under Checks, with a badge only while any need it.
+  // then Missing fields under Checks only while any are missing, with their
+  // number as its badge.
   const panel = page.getByTestId("sub-sidebar");
   const libraryGroup = panel.getByRole("group", { name: "Library" });
   for (const label of LIBRARIES) {
@@ -116,24 +120,31 @@ test("sits right after Forms, and opens the overview and its panel", async ({
       libraryGroup.getByRole("link", { name: new RegExp(`^${label}, \\d+`) })
     ).toBeVisible();
   }
-  await expect(
-    panel
-      .getByRole("group", { name: "Checks" })
-      .getByRole("link", { name: /^Bindings to fix(: \d+.*)?$/ })
-  ).toBeVisible();
+  // The numbers above came in the one answer the badge's did, so whether
+  // the item is left out is decided by now. Which way depends on what other
+  // tests left in the run's database: either way, never listed at 0.
+  const missing = panel.getByRole("link", { name: /^Missing fields\b/ });
+  if ((await missing.count()) > 0) {
+    await expect(missing).toHaveAccessibleName(/^Missing fields: [1-9]\d*/);
+  }
 });
 
 test("names each library once, in the panel and on the overview", async ({
   page,
 }) => {
   await gotoAdmin(page, OVERVIEW);
-  const library = page.getByRole("region", { name: "Library" });
+  const families = [
+    page.getByRole("region", { name: "Linked" }),
+    page.getByRole("region", { name: "Copies" }),
+  ];
   for (const [kind, name, line] of OVERVIEW_LINES) {
-    const card = library.getByTestId(`overview-library-${kind}`);
+    const card = page.getByTestId(`overview-library-${kind}`);
     await expect(card.getByRole("link", { name, exact: true })).toBeVisible();
     await expect(card.locator("p")).toHaveText(line);
   }
-  await expect(library).not.toContainText(OLD_NAMES);
+  for (const family of families) {
+    await expect(family).not.toContainText(OLD_NAMES);
+  }
 
   const libraryGroup = page
     .getByTestId("sub-sidebar")
@@ -143,14 +154,18 @@ test("names each library once, in the panel and on the overview", async ({
   await expect(libraryGroup).not.toContainText(OLD_NAMES);
 });
 
-test("reads a new component's area as Use as, Anywhere until chosen", async ({
+test("reads a new component's area as Use as, Anywhere until chosen, and Anywhere a choice", async ({
   page,
 }) => {
   await gotoAdmin(page, "/collections/components/create");
   const useAs = page.locator("main").getByRole("combobox", { name: "Use as" });
   await expect(useAs).toHaveText(/Anywhere/);
   await useAs.click();
-  await expect(page.getByRole("option")).toHaveText(["Header", "Footer"]);
+  await expect(page.getByRole("option")).toHaveText([
+    "Anywhere",
+    "Header",
+    "Footer",
+  ]);
   await page.keyboard.press("Escape");
 });
 
@@ -162,7 +177,7 @@ test("leaves the Plugins panel without the Page Builder's items", async ({
   await expect(panel.getByText("Plugins", { exact: true })).toBeVisible();
   // The control: the panel lists something besides its heading.
   await expect(panel.getByRole("link").first()).toBeVisible();
-  for (const label of [...LIBRARIES, "Bindings to fix"]) {
+  for (const label of [...LIBRARIES, "Missing fields"]) {
     await expect(
       panel.getByRole("link", { name: new RegExp(`^${label}\\b`) })
     ).toHaveCount(0);

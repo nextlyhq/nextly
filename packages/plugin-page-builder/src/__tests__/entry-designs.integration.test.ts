@@ -1,8 +1,10 @@
 /**
- * An entry's own design against a real instance: giving one through the
- * template actions route as a draft copy of the collection's published
- * template, the unique key that keeps one per entry when two gives run at
- * once, removing it, its deletion with its entry, a Direct API create whose
+ * An entry's own design against a real instance. No action gives an entry a
+ * new one any more; a site keeps those made earlier, which are written here
+ * as they were stored, a copy of the collection's published template. What
+ * is proved: no action offers a new one, the unique key that keeps one per
+ * entry when two writes race, removing it, its deletion with its entry, a
+ * Direct API create whose
  * entry is deleted while it is written, a Direct API create whose source
  * template is deleted while it is written, a template a later hook points at
  * a collection the guard refuses, a deleted template's link emptied on a
@@ -29,7 +31,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { PAGES_SLUG } from "../collections/pages";
-import { TEMPLATES_SLUG } from "../collections/templates";
+import { entryDesignKey, TEMPLATES_SLUG } from "../collections/templates";
 import { asOverwrite } from "../document-version";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilderContent } from "../page-content";
@@ -38,11 +40,14 @@ import type { TemplateActionResult } from "../templates/template-actions-contrac
 
 import { grant, holding, person, post, sessionOf } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** Someone who looks after templates and own designs. */
 const DESIGNER = [
   "read-templates",
   "create-templates",
   "update-templates",
+  ...PAGE_EDITOR_PERMISSIONS,
   "delete-templates",
   "publish-templates",
   "read-posts",
@@ -219,9 +224,43 @@ describe.each(getConfiguredTestDialects())(
       const made = await act(cookie, {
         kind: "create-template",
         collection: "posts",
-        publish: true,
       });
-      return (made.body.item as TemplateActionResult).template?.id ?? "";
+      const id = (made.body.item as TemplateActionResult).template?.id ?? "";
+      // A create makes a draft: published on its own.
+      const published = await act(cookie, { kind: "publish-template", id });
+      expect(published.status).toBe(200);
+      return id;
+    }
+
+    /**
+     * An own design of entry `id`, written as the system as one was stored
+     * before new ones stopped being offered: a draft copy of the collection's
+     * published template, named for the entry. Answers its id.
+     */
+    async function ownDesign(t: TestNextly, id: string): Promise<string> {
+      const found = await t.nextly.find({
+        collection: TEMPLATES_SLUG,
+        where: { collection: { equals: "posts" } },
+        status: "published",
+        overrideAccess: true,
+        depth: 0,
+        limit: 1,
+      });
+      const source = (found.items as Record<string, unknown>[])[0];
+      const made = await t.nextly.create({
+        collection: TEMPLATES_SLUG,
+        data: {
+          title: `Design of ${id}`,
+          entry: entryDesignKey("posts", id),
+          entryCollection: "posts",
+          entryId: id,
+          ...(source === undefined
+            ? {}
+            : { forkedFrom: String(source.id), content: source.content }),
+        },
+        overrideAccess: true,
+      });
+      return String((made as { item: { id: unknown } }).item.id);
     }
 
     async function designs(t: TestNextly): Promise<Record<string, unknown>[]> {
@@ -236,29 +275,10 @@ describe.each(getConfiguredTestDialects())(
       return found.items as Record<string, unknown>[];
     }
 
-    it("gives an entry its own design as a draft copy of the published template", async () => {
+    it("offers no action giving an entry a new design of its own", async () => {
       const t = await boot();
       const { cookie } = await holding(t, DESIGNER);
-      const template = await publishedTemplate(t, cookie);
-      // The template as published, then a working draft of it the copy must
-      // not take: the copy is of what visitors see. The first save names its
-      // status, or it too would be held as a working draft.
-      await t.nextly.update({
-        collection: TEMPLATES_SLUG,
-        id: template,
-        data: asOverwrite({
-          content: templateDocument("published-heading"),
-          status: "published",
-        }),
-        overrideAccess: true,
-      });
-      await t.nextly.update({
-        collection: TEMPLATES_SLUG,
-        id: template,
-        data: asOverwrite({ content: templateDocument("draft-heading") }),
-        draft: true,
-        overrideAccess: true,
-      });
+      await publishedTemplate(t, cookie);
       const hello = await entry(t, "Hello world");
 
       const given = await act(cookie, {
@@ -266,77 +286,27 @@ describe.each(getConfiguredTestDialects())(
         collection: "posts",
         entry: hello,
       });
-      expect(given.status).toBe(200);
-      expect((given.body.item as TemplateActionResult).template).toMatchObject({
-        title: "Hello world",
-        collection: "posts",
-        entry: hello,
-        status: "draft",
-      });
-      const [row] = await designs(t);
-      expect(row).toMatchObject({
-        entry: `posts/${hello}`,
-        entryCollection: "posts",
-        entryId: hello,
-        forkedFrom: template,
-        status: "draft",
-      });
-      expect(row?.collection ?? null).toBeNull();
-      expect(
-        (row?.content as { nodes?: { id: string }[] }).nodes?.map(n => n.id)
-      ).toEqual(["published-heading"]);
-
-      // Still one template for the collection: the own design is not one.
-      const second = await act(cookie, {
-        kind: "create-template",
-        collection: "posts",
-      });
-      expect(second.status).toBe(409);
-      expect(JSON.stringify(second.body)).toContain(template);
-    });
-
-    it("refuses an entry's own design while its collection has no published template, and a second one", async () => {
-      const t = await boot();
-      const { cookie } = await holding(t, DESIGNER);
-      const hello = await entry(t, "Hello world");
-      const action = {
-        kind: "give-entry-design",
-        collection: "posts",
-        entry: hello,
-      };
-
-      const early = await act(cookie, action, true);
-      expect((early.body.item as TemplateActionResult).refusals).toEqual([
-        'The collection "posts" has no published template to copy. Publish its template first.',
-      ]);
+      expect(given.status).toBe(400);
       expect(await designs(t)).toEqual([]);
-
-      await publishedTemplate(t, cookie);
-      expect((await act(cookie, action)).status).toBe(200);
-      const again = await act(cookie, action);
-      expect(again.status).toBe(409);
-      expect(await designs(t)).toHaveLength(1);
     });
 
-    it("keeps one own design per entry when two gives run at once", async () => {
+    it("keeps one own design per entry when two writes race for it", async () => {
       const t = await boot();
       const { cookie } = await holding(t, DESIGNER);
       await publishedTemplate(t, cookie);
       const hello = await entry(t, "Hello world");
-      const action = {
-        kind: "give-entry-design",
-        collection: "posts",
-        entry: hello,
-      };
 
-      // Both found no design before writing, and both hold the entry for
-      // share; the second meets the first at the unique key.
-      const answers = await Promise.all([
-        act(cookie, action),
-        act(cookie, action),
+      // Both are judged before either writes; the second meets the first at
+      // the unique key, on every dialect.
+      const answers = await Promise.allSettled([
+        ownDesign(t, hello),
+        ownDesign(t, hello),
       ]);
 
-      expect(answers.map(answer => answer.status).sort()).toEqual([200, 409]);
+      expect(answers.map(answer => answer.status).sort()).toEqual([
+        "fulfilled",
+        "rejected",
+      ]);
       expect(await designs(t)).toHaveLength(1);
     });
 
@@ -377,7 +347,7 @@ describe.each(getConfiguredTestDialects())(
       await publishedTemplate(t, cookie);
       const hello = await entry(t, "Hello world");
       const action = { collection: "posts", entry: hello };
-      await act(cookie, { kind: "give-entry-design", ...action });
+      await ownDesign(t, hello);
 
       const dry = await act(
         cookie,
@@ -407,12 +377,13 @@ describe.each(getConfiguredTestDialects())(
       await grant(t, readerId, ["read-templates", "read-posts"]);
       const reader = { cookie: await sessionOf(t, readerId) };
 
-      const give = await act(reader.cookie, {
-        kind: "give-entry-design",
+      await ownDesign(t, hello);
+      const make = await act(reader.cookie, {
+        kind: "make-entry-design-a-template",
         collection: "posts",
         entry: hello,
       });
-      expect(give.status).toBe(403);
+      expect(make.status).toBe(403);
       const remove = await act(reader.cookie, {
         kind: "remove-entry-design",
         collection: "posts",
@@ -426,11 +397,7 @@ describe.each(getConfiguredTestDialects())(
       const { cookie } = await holding(t, DESIGNER);
       const template = await publishedTemplate(t, cookie);
       const hello = await entry(t, "Hello world");
-      await act(cookie, {
-        kind: "give-entry-design",
-        collection: "posts",
-        entry: hello,
-      });
+      await ownDesign(t, hello);
       expect((await designs(t))[0]?.forkedFrom).toBe(template);
 
       await t.nextly.delete({
@@ -449,11 +416,7 @@ describe.each(getConfiguredTestDialects())(
       const { cookie } = await holding(t, DESIGNER);
       const template = await publishedTemplate(t, cookie);
       const hello = await entry(t, "Hello world");
-      await act(cookie, {
-        kind: "give-entry-design",
-        collection: "posts",
-        entry: hello,
-      });
+      await ownDesign(t, hello);
       await t.nextly.delete({
         collection: TEMPLATES_SLUG,
         id: template,
@@ -474,11 +437,7 @@ describe.each(getConfiguredTestDialects())(
       const { cookie } = await holding(t, DESIGNER);
       await publishedTemplate(t, cookie);
       const hello = await entry(t, "Hello world");
-      await act(cookie, {
-        kind: "give-entry-design",
-        collection: "posts",
-        entry: hello,
-      });
+      await ownDesign(t, hello);
       const removerId = await person(t, "remover");
       await grant(t, removerId, ["read-templates", "delete-templates"]);
       const remover = await sessionOf(t, removerId);
@@ -511,12 +470,7 @@ describe.each(getConfiguredTestDialects())(
       };
       expect((await drawnWith(hello)).id).toBe(template);
 
-      const given = await act(cookie, {
-        kind: "give-entry-design",
-        collection: "posts",
-        entry: hello,
-      });
-      const own = (given.body.item as TemplateActionResult).template?.id ?? "";
+      const own = await ownDesign(t, hello);
       await t.nextly.update({
         collection: TEMPLATES_SLUG,
         id: own,
@@ -707,11 +661,7 @@ describe.each(getConfiguredTestDialects())(
       const hello = await entry(t, "Hello world");
       const other = await entry(t, "Other");
       for (const id of [hello, other]) {
-        await act(cookie, {
-          kind: "give-entry-design",
-          collection: "posts",
-          entry: id,
-        });
+        await ownDesign(t, id);
       }
       const byEntry = new Map(
         (await designs(t)).map(row => [row.entryId, String(row.id)])
@@ -788,16 +738,8 @@ describe.each(getConfiguredTestDialects())(
       await publishedTemplate(t, cookie);
       const hello = await entry(t, "Hello world");
       const kept = await entry(t, "Kept");
-      await act(cookie, {
-        kind: "give-entry-design",
-        collection: "posts",
-        entry: hello,
-      });
-      await act(cookie, {
-        kind: "give-entry-design",
-        collection: "posts",
-        entry: kept,
-      });
+      await ownDesign(t, hello);
+      await ownDesign(t, kept);
 
       await t.nextly.delete({
         collection: "posts",
@@ -823,12 +765,7 @@ describe.each(getConfiguredTestDialects())(
         kind: "address",
       });
 
-      const given = await act(cookie, {
-        kind: "give-entry-design",
-        collection: "posts",
-        entry: hello,
-      });
-      const own = (given.body.item as TemplateActionResult).template?.id ?? "";
+      const own = await ownDesign(t, hello);
       expect(
         (await act(cookie, { kind: "publish-template", id: own })).status
       ).toBe(200);
@@ -891,12 +828,7 @@ describe.each(getConfiguredTestDialects())(
       const template = String((made as { item: { id: unknown } }).item.id);
       const hello = await publishedEntry(t, "Hello");
       const content = pageBuilderContent({ nextly: t.nextly as never });
-      const given = await act(cookie, {
-        kind: "give-entry-design",
-        collection: "posts",
-        entry: hello,
-      });
-      const own = (given.body.item as TemplateActionResult).template?.id ?? "";
+      const own = await ownDesign(t, hello);
       await setStatus(t, own, "published");
       expect(await content.resolveAddress(undefined, "/stories/hello")).toEqual(
         { collection: "posts", id: hello, kind: "address" }

@@ -64,10 +64,23 @@ import type { mergeSetupResultIntoConfig as MergeSetupResultIntoConfig } from ".
 import { createLogger } from "../../cli/utils/logger";
 import { runMigrate } from "../../cli/commands/migrate";
 import { runMigrateCreate } from "../../cli/commands/migrate-create";
-import { defineCollection, defineConfig, text } from "../../config";
+import { writeLegacyFieldGroupMigration } from "../../__tests__/helpers/legacy-field-group-history";
+import {
+  defineCollection,
+  defineConfig,
+  defineFieldGroup,
+  fieldGroup,
+  text,
+} from "../../config";
 import { createAdapter } from "../../database/factory";
 import { shutdownServices } from "../../di/register";
+import { columnsOf } from "../../domains/field-groups/__tests__/helpers/storage-generation-site";
+import {
+  fieldGroupTableNameFor,
+  storageNamesFor,
+} from "../../domains/field-groups/services/field-group-storage-names";
 import { _resetPerLanguageStorage } from "../../domains/i18n/per-language-storage";
+import { col } from "../../domains/schema/extension/dsl";
 import { setNonInteractive } from "../../domains/schema/migrate/can-prompt";
 import { getNextly, shutdownNextly, startSettled } from "../../init";
 import {
@@ -485,6 +498,35 @@ describe.each(getConfiguredTestDialects())(
     }
 
     /**
+     * The database upgrades `url` records: each one's outcome and the files
+     * it applied, as the site's own work. In no order: MySQL keeps whole
+     * seconds, so rows written in one second have none.
+     */
+    async function upgradeRows(
+      url: string
+    ): Promise<{ outcome: unknown; files: unknown }[]> {
+      const adapter = await open(url);
+      try {
+        const rows = await rowsOf(
+          adapter,
+          "SELECT actor_type, user_id, metadata FROM activity_log WHERE action = 'run' AND collection = 'system-runs'"
+        );
+        return rows.map(row => {
+          expect(field(row, "actor_type")).toBe("system");
+          expect(field(row, "user_id")).toBe("system");
+          const facts = JSON.parse(String(field(row, "metadata"))) as Record<
+            string,
+            unknown
+          >;
+          expect(facts.run).toBe("database-upgrade");
+          return { outcome: facts.outcome, files: facts.files };
+        });
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
+    }
+
+    /**
      * One production start of `config` against `url` by the Direct API,
      * recorded until it and the work it leaves running have settled, then a
      * read of `read` through it. The warnings it logged are kept.
@@ -525,7 +567,8 @@ describe.each(getConfiguredTestDialects())(
           config: sanitizeConfig(config as never) as never,
         });
         await startSettled();
-        if (read !== undefined) await nextly.find({ collection: read });
+        if (read !== undefined)
+          await nextly.find({ overrideAccess: true, collection: read });
         return { calls: [...recorder.calls], warnings, logged };
       } catch (refusal) {
         return { calls: [...recorder.calls], warnings, logged, refusal };
@@ -573,6 +616,91 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual([]);
     }, 600_000);
 
+    // The names an empty database starts its field groups on are its history's, at a production
+    // start as in `nextly migrate`, and the compile beside it reads a column the app adds on the same.
+    // (A plugin's cannot be there yet: one with a schema is refused until it is installed.)
+    for (const naming of ["current", "legacy"] as const) {
+      it(`sets an empty database up on the ${naming} field-group names its history keeps, with the app's own column on a group`, async () => {
+        const { registryTable, typeColumn } = storageNamesFor(naming);
+        const group = fieldGroupTableNameFor(naming, "mas_card");
+        const card = defineFieldGroup({
+          slug: "mas_card",
+          fields: [text({ name: "heading" })],
+        });
+        const config = defineConfig({
+          collections: [
+            defineCollection({
+              slug: "mas-placed",
+              access: { read: () => true },
+              fields: [
+                text({ name: "title" }),
+                fieldGroup({ name: "card", component: "mas_card" }),
+              ],
+            }),
+          ],
+          fieldGroups: [card],
+          db: {
+            schema: {
+              extend: [
+                ({ schema }) => {
+                  schema.extendTable(group, {
+                    columns: { marker: col.shortText({ nullable: true }) },
+                  });
+                },
+              ],
+            },
+            migrationsDir: join(state.dir, "migrations"),
+            runMigrationsOnBoot: true,
+          },
+        });
+        const url = await emptyDatabase();
+        use(url);
+        if (naming === "current") {
+          await migrateCreate("initial", config);
+        } else {
+          await writeLegacyFieldGroupMigration({
+            config,
+            projectRoot: state.dir,
+            migrationsDir: join(state.dir, "migrations"),
+            dialect,
+            name: "initial",
+          });
+        }
+
+        const started = await productionStart(url, config, "mas-placed");
+
+        expect(started.refusal).toBeUndefined();
+        const adapter = await open(url);
+        try {
+          expect(await adapter.tableExists(registryTable)).toBe(true);
+          expect(
+            await adapter.tableExists(
+              storageNamesFor(naming === "current" ? "legacy" : "current")
+                .registryTable
+            )
+          ).toBe(false);
+          const columns = await columnsOf(adapter, dialect, group);
+          expect(columns).toContain(typeColumn);
+          expect(columns).toContain("marker");
+        } finally {
+          await adapter.disconnect().catch(() => undefined);
+        }
+      }, 600_000);
+    }
+
+    it("sets an empty database up on the current names where the project has no history", async () => {
+      const url = await emptyDatabase();
+      const started = await productionStart(url, migratedAtStart());
+      expect(started.refusal).toBeUndefined();
+      const adapter = await open(url);
+      try {
+        expect(await adapter.tableExists("dynamic_field_groups")).toBe(true);
+        expect(await adapter.tableExists("dynamic_components")).toBe(false);
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
+    }, 600_000);
+
     it("applies a pending migration as nextly migrate does", async () => {
       const viaStart = await emptyDatabase();
       const viaCommand = await emptyDatabase();
@@ -601,6 +729,31 @@ describe.each(getConfiguredTestDialects())(
       expect(
         started.warnings.filter(line => line.includes("Run `nextly migrate`"))
       ).toEqual([]);
+
+      // Each upgrade that applied a file is one activity row, the site's own,
+      // with the files it applied: the command's and the start's alike.
+      for (const url of [viaStart, viaCommand]) {
+        expect(await upgradeRows(url)).toEqual([
+          { outcome: "finished", files: 1 },
+          { outcome: "finished", files: 1 },
+        ]);
+      }
+      // An upgrade that finds nothing to apply writes none, and leaves no
+      // marker for a later start to take for a stopped run.
+      await migrate(viaCommand, migratedByCommand(POSTS, ADDED));
+      expect(await upgradeRows(viaCommand)).toHaveLength(2);
+      const adapter = await open(viaCommand);
+      try {
+        const q = dialect === "mysql" ? "`" : '"';
+        expect(
+          await rowsOf(
+            adapter,
+            `SELECT ${q}key${q} AS k FROM nextly_meta WHERE ${q}key${q} LIKE 'activity.run.%'`
+          )
+        ).toEqual([]);
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
     }, 600_000);
 
     it("orphans a permission an applied migration drops, as nextly migrate does", async () => {

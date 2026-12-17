@@ -109,6 +109,8 @@ export function buildAccounts(
     // build carries every API it calls.
     nextly: `>=${PLUGIN_VERSION}`,
     schemaVersion: SCHEMA_VERSION,
+    // Its list of accounts sits with the site's own people, under Users.
+    admin: { placement: "users" },
     contributes: {
       schema: accountsSchema,
       // The limit rules every flow reserves on, from the site's settings;

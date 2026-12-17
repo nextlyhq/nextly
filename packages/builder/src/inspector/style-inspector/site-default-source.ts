@@ -26,15 +26,23 @@ const SITE_DEFAULTS: Readonly<Record<string, string>> = {
   "space.gutter-roomy": "Section spacing",
 };
 
+/**
+ * The custom property a written value reads whole, `--site-space-gutter` for
+ * `var(--site-space-gutter)`, or `undefined` for any other value.
+ */
+export function wholeVariableRead(value: string): string | undefined {
+  return /^var\((--[a-z0-9-]+)\)$/.exec(value.trim())?.[1];
+}
+
 /** The variable a written value reads whole, `var(--site-space-gutter)`. */
 export function variableRead(
   value: string,
   tokenPrefix: string
 ): string | undefined {
-  const match = /^var\((--[a-z0-9-]+)\)$/.exec(value.trim());
-  if (match === null) return undefined;
-  const property = match[1] ?? "";
-  if (!property.startsWith(tokenPrefix)) return undefined;
+  const property = wholeVariableRead(value);
+  if (property === undefined || !property.startsWith(tokenPrefix)) {
+    return undefined;
+  }
   // A token name is dotted where its custom property is dashed, so the name
   // is found by reading the property back from each candidate.
   return Object.keys(SITE_DEFAULTS).find(

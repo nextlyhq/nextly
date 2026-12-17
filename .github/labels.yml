@@ -116,6 +116,9 @@
 - name: "ci:all-os"
   color: "0e8a16"
   description: "Add the Windows and macOS legs to this pull request's CI, from its next push"
+- name: "ci:advisory-checks"
+  color: "0e8a16"
+  description: "Run admin speed, builder speed and Cache Components off on this pull request"
 
 # ── GitHub-native labels ── platform treats these specially in the UI
 - name: "good first issue"

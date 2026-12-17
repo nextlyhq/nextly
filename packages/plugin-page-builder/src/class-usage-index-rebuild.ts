@@ -42,6 +42,7 @@ import { classUsageIndex } from "./class-usage-reconcile";
 import { usageTarget, type UsageTarget } from "./class-usage-write";
 import type { ClassUsageVariant } from "./collections/class-usage-index";
 import { componentUsageIndex } from "./component-usage";
+import { formUsageIndex } from "./form-usage";
 import { walkPages } from "./paged-walk";
 import { tokenUsageIndex } from "./token-usage";
 import { isSupersededRun } from "./usage-bookkeeping";
@@ -657,6 +658,11 @@ export interface PageBuilderRebuildArgs {
    */
   tokenIndex: ClassUsageIndexStore;
   /**
+   * Where the FORM index's rows live, for the same reason: a repair that
+   * skipped it would leave every form reading as placed on no page.
+   */
+  formIndex: ClassUsageIndexStore;
+  /**
    * Whether `collection` names a collection or a Single; a collection when
    * absent. A Single's rows are filed with an empty `entityKey`, and its
    * document store answers with its one document.
@@ -682,7 +688,7 @@ export async function walkPageBuilderUsageIndexes(
   args: PageBuilderRebuildArgs,
   resume?: UsageWalkResume
 ): Promise<{ report: ClassUsageRebuildReport; finished: boolean }> {
-  const { classIndex, componentIndex, tokenIndex, ...rest } = args;
+  const { classIndex, componentIndex, tokenIndex, formIndex, ...rest } = args;
   return walkUsageIndexes(
     {
       ...rest,
@@ -690,6 +696,7 @@ export async function walkPageBuilderUsageIndexes(
         usageTarget(classUsageIndex, classIndex),
         usageTarget(componentUsageIndex, componentIndex),
         usageTarget(tokenUsageIndex, tokenIndex),
+        usageTarget(formUsageIndex, formIndex),
       ],
     },
     resume

@@ -35,8 +35,11 @@ import {
   isLook,
   isTextStyle,
   isUsableNamedClass,
-  // The colour order's one rule, which a design token file's is read by too.
+  // The stored order's one rule (colours, the other variables and text
+  // styles, each list reading its own), which a design token file's is read
+  // by too.
   isColourOrder,
+  isTokenPurpose,
   ownLooksRead,
   namedClassesRead,
   newStyleIssueBudget,
@@ -45,6 +48,7 @@ import {
   sameSiteToken,
   SITE_TEXT_ROLES,
   siteTextIssues,
+  styleIconIssue,
   tokenIdentity,
   tokenLabelIssue,
   usableNamedClasses,
@@ -68,9 +72,12 @@ import { isFluidRange } from "./site-fluid-range";
 import {
   BUILT_IN_NAME_FIELDS,
   configuredClassesAt,
+  isFormerBuiltInLabel,
   resolveSiteStyle,
+  SITE_SETTING_KEYS,
   siteStyleOf,
   withBuiltInNames,
+  type SiteSettingKey,
   type SiteStyleData,
 } from "./site-style";
 import { readStoredJson } from "./stored-json";
@@ -155,6 +162,8 @@ interface StoredTokenShape {
   label?: string;
   /** Judged by the label rule, which refuses one that is no name. */
   group?: unknown;
+  /** Judged apart: one this version does not know costs no value. */
+  purpose?: unknown;
   kind: string;
   values: { light: string; dark?: string };
   description?: string;
@@ -205,22 +214,33 @@ function isFluidSizes(
 }
 
 /**
- * One stored token, read and checked: the token as it is kept, or why it is
- * refused. Display text (a label, a colour's group) is judged here too.
+ * One stored token, read and checked: the token as it is kept, and why a save
+ * of it is refused. Display text (a label, a colour's group) is judged here
+ * too.
+ *
+ * Both at once for a purpose this version does not know, as one a newer
+ * version stored: a read keeps the value without it, so no page loses a
+ * variable over what an editor's list offers it by, and a save is refused,
+ * so a mistyped one is never dropped from a write that reports success.
  */
 function readStoredToken(
   entry: unknown,
   index: number
-): { readonly token: SiteToken } | { readonly issue: string } {
+): { readonly token?: SiteToken; readonly issue?: string } {
   if (!isStoredTokenShape(entry)) {
     return {
       issue: `tokens[${index}] is not a token: it needs a string name, a kind (${TOKEN_KINDS.join(", ")}), and values with a light string (dark optional). An id, when present, must be a string, extensions must be an object, and a fluid size's two sizes must be positive numbers of px.`,
     };
   }
   const textIssue = displayTextIssue(entry, index);
-  return textIssue === undefined
-    ? { token: storedTokenOf(entry) }
-    : { issue: textIssue };
+  if (textIssue !== undefined) return { issue: textIssue };
+  const token = storedTokenOf(entry);
+  return entry.purpose === undefined || isTokenPurpose(entry.purpose)
+    ? { token }
+    : {
+        token,
+        issue: `tokens[${index}] has a purpose that cannot be used: it must be padding, margin, gap or any.`,
+      };
 }
 
 /**
@@ -270,6 +290,7 @@ function storedTokenOf(entry: StoredTokenShape): SiteToken {
   }
   return {
     ...kept,
+    ...(isTokenPurpose(entry.purpose) ? { purpose: entry.purpose } : {}),
     name: entry.name,
     kind: entry.kind as TokenKind,
     values: {
@@ -331,7 +352,7 @@ const SETTING_READERS: readonly ((
       : {
           kept: {},
           issue:
-            "The colour order must be a list of different code names, each used once.",
+            "The order must be a list of different code names, each used once.",
         };
   },
   ({ builtInColoursShown }) => {
@@ -395,8 +416,8 @@ export function checkStoredTokens(
   const tokens: SiteToken[] = [];
   raw.tokens.forEach((entry: unknown, index) => {
     const read = readStoredToken(entry, index);
-    if ("issue" in read) issues.push(read.issue);
-    else tokens.push(read.token);
+    if (read.issue !== undefined) issues.push(read.issue);
+    if (read.token !== undefined) tokens.push(read.token);
   });
 
   const settings = storedSettingsOf(raw);
@@ -1029,6 +1050,24 @@ function withUsableFluidSizes(
 }
 
 /**
+ * A class entry with its icon checked by the engine's one rule
+ * (`styleIconIssue`): an icon id and its place, on a block style. One that
+ * cannot be used adds an issue, which refuses a write, and is left out, with
+ * its place, of the entry a read keeps.
+ */
+function withUsableIcon(
+  entry: NamedClass,
+  index: number,
+  issues: string[]
+): NamedClass {
+  const issue = styleIconIssue(entry);
+  if (issue === undefined) return entry;
+  issues.push(`classes[${index}] ${issue}`);
+  const { icon: _icon, iconPlace: _place, ...rest } = entry;
+  return rest;
+}
+
+/**
  * The stored class library.
  *
  * Usability per entry is the engine's `isUsableNamedClass` — the same
@@ -1140,7 +1179,15 @@ export function checkStoredClasses(
     issues.push(...blockStyleMarkIssues(named, index));
     issues.push(...builtInRenameIssues(entry, index, policy));
     classes.push(
-      withUsableFluidSizes(withUsableMarks(entry, index, issues), index, issues)
+      withUsableIcon(
+        withUsableFluidSizes(
+          withUsableMarks(entry, index, issues),
+          index,
+          issues
+        ),
+        index,
+        issues
+      )
     );
   });
   issues.push(...mergedLibraryIssues(classes, policy));
@@ -1200,7 +1247,10 @@ function builtInRenameIssues(
   const same = BUILT_IN_NAME_FIELDS.every(
     field =>
       entry[field] === code[field] ||
-      (field === "label" && entry.label === undefined)
+      // Left out, or the name the code gave it before: no rename either way.
+      (field === "label" &&
+        (entry.label === undefined ||
+          isFormerBuiltInLabel(entry.id, entry.label)))
   );
   return same
     ? []
@@ -1332,6 +1382,10 @@ export function configuredClassesOver(
  * Reading posture: keep what the checkers could type, drop what they could
  * not, and say nothing — the engine reports and skips value-level problems at
  * compile, so re-reporting them per render would say the same thing twice.
+ *
+ * Also how the editor reads the code tier the admin's `clientConfig` sends,
+ * so the settings it locks are kept: only the known ones. A stored record
+ * holds none, and its own would lock nothing: only the code tier's are read.
  */
 export function readSiteStyleRecord(doc: unknown): SiteStyleData {
   if (!isPlainRecord(doc)) return {};
@@ -1340,5 +1394,16 @@ export function readSiteStyleRecord(doc: unknown): SiteStyleData {
     fonts: checkStoredFonts(doc.fonts).value,
     classes: checkStoredClasses(doc.classes).value,
     breakpoints: checkStoredBreakpoints(doc.breakpoints).value,
+    ...lockedIn(doc.locked),
   });
+}
+
+/** The known settings a `locked` list names, or nothing. */
+function lockedIn(raw: unknown): Pick<SiteStyleData, "locked"> {
+  if (!Array.isArray(raw)) return {};
+  const known = new Set<string>(SITE_SETTING_KEYS);
+  const locked = raw.filter(
+    (key): key is SiteSettingKey => typeof key === "string" && known.has(key)
+  );
+  return locked.length === 0 ? {} : { locked };
 }

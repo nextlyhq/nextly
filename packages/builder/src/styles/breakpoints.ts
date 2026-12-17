@@ -43,6 +43,30 @@ import {
   type BreakpointSet,
 } from "@nextlyhq/blocks-engine";
 
+import { CONTAINER_WIDTH_WORDS, SCREEN_SIZE_WORDS } from "../glossary/words";
+
+/**
+ * What one definition on `axis` is called in a message: a screen size on the
+ * window's axis, a container width on the container's, so a container width
+ * row is never told about a screen size.
+ */
+function oneOn(axis: BreakpointAxis): string {
+  return (
+    axis === "viewport"
+      ? SCREEN_SIZE_WORDS.screenSize
+      : CONTAINER_WIDTH_WORDS.containerWidth
+  ).toLowerCase();
+}
+
+/** The plural of {@link oneOn}: "screen sizes", "container widths". */
+function manyOn(axis: BreakpointAxis): string {
+  return (
+    axis === "viewport"
+      ? SCREEN_SIZE_WORDS.screenSizes
+      : CONTAINER_WIDTH_WORDS.containerWidths
+  ).toLowerCase();
+}
+
 /**
  * Re-exported from the engine, not restated.
  *
@@ -126,6 +150,18 @@ export function storedLimitFor(axis: BreakpointAxis): number {
 }
 
 /**
+ * How many an axis may hold as an author counts them: every screen size,
+ * Desktop included, which is the compiler's own cap on both axes. Said by
+ * the editor's one stated limit and by the message for a row past it, so
+ * the two give the same number.
+ *
+ * @experimental
+ */
+export function shownLimitFor(axis: BreakpointAxis): number {
+  return axis === "viewport" ? storedLimitFor(axis) + 1 : storedLimitFor(axis);
+}
+
+/**
  * Whether two sets describe the same breakpoints.
  *
  * By CONTENT, never by object identity. The prop contract does not promise a
@@ -171,16 +207,20 @@ export function isUsableWidth(width: number | undefined): width is number {
  */
 function claimLabel(
   label: string,
-  seen: Set<string>
+  seen: Set<string>,
+  axis: BreakpointAxis
 ): { code: BreakpointIssueCode; message: string } | undefined {
   const key = label.trim().toLowerCase();
   if (key.length === 0) {
-    return { code: "label-required", message: "Give this breakpoint a label." };
+    return {
+      code: "label-required",
+      message: `Give this ${oneOn(axis)} a name.`,
+    };
   }
   if (seen.has(key)) {
     return {
       code: "label-duplicate",
-      message: `Another breakpoint is already called "${label.trim()}".`,
+      message: `Another ${oneOn(axis)} is already called "${label.trim()}".`,
     };
   }
   seen.add(key);
@@ -241,7 +281,7 @@ export function validateBreakpoints(set: BreakpointSet): BreakpointIssue[] {
       // is not editable the author would have no way to answer either.
       const id = def.id;
       if (id.length === 0) {
-        at("id", "id-required", "Give this breakpoint an id.");
+        at("id", "id-required", `Give this ${oneOn(axis)} an id.`);
       } else if (id.length > MAX_BREAKPOINT_ID_LENGTH) {
         /*
          * The COMPILER's limit, not one chosen here. `namedDefinition` drops a
@@ -259,19 +299,19 @@ export function validateBreakpoints(set: BreakpointSet): BreakpointIssue[] {
         at(
           "id",
           "id-reserved",
-          `"${BASE_BREAKPOINT}" is the built-in unconditional breakpoint. Choose another id.`
+          `"${BASE_BREAKPOINT}" is the built-in screen size every style starts from. Choose another id.`
         );
       } else if (claimedIds.has(id)) {
         at(
           "id",
           "id-duplicate",
-          `Another breakpoint already uses the id "${id}". Ids must be unique across both axes.`
+          `Another ${oneOn(axis)} already uses the id "${id}". Ids must be unique across screen sizes and container widths.`
         );
       } else {
         claimedIds.add(id);
       }
 
-      const labelIssue = claimLabel(def.label, labelsSeen);
+      const labelIssue = claimLabel(def.label, labelsSeen, axis);
       if (labelIssue) at("label", labelIssue.code, labelIssue.message);
 
       if (def.maxWidth === undefined) {
@@ -281,13 +321,13 @@ export function validateBreakpoints(set: BreakpointSet): BreakpointIssue[] {
           at(
             "maxWidth",
             "width-required",
-            "A viewport breakpoint needs a maximum width. Without one it would apply at every width and override the base."
+            `${SCREEN_SIZE_WORDS.needsLargestWidth} Without one it would apply at every width and override the base.`
           );
         } else if (unboundedSeen) {
           at(
             "maxWidth",
             "second-unbounded-container",
-            "Another container breakpoint is already unbounded. Two cover the same range and one would silently win."
+            "Another container width already has no largest width. Two cover the same range and one would silently win."
           );
         } else {
           unboundedSeen = true;
@@ -302,7 +342,7 @@ export function validateBreakpoints(set: BreakpointSet): BreakpointIssue[] {
         at(
           "maxWidth",
           "width-duplicate",
-          `Another ${axis} breakpoint already ends at ${def.maxWidth}px. Both would produce the same query and one would silently win.`
+          `Another ${oneOn(axis)} already ends at ${def.maxWidth}px. Both would produce the same query and one would silently win.`
         );
       } else {
         widthsSeen.add(def.maxWidth);
@@ -312,7 +352,7 @@ export function validateBreakpoints(set: BreakpointSet): BreakpointIssue[] {
         at(
           "id",
           "over-axis-limit",
-          `An axis holds at most ${limit} breakpoints, widest kept. This one would be dropped.`
+          `A site can have at most ${shownLimitFor(axis)} ${manyOn(axis)}, widest kept. This one would be dropped.`
         );
       }
     });
@@ -528,4 +568,17 @@ export function breakpointQueries(
     if (condition !== context.atRule) queries.push(condition);
   }
   return queries;
+}
+
+/**
+ * Every viewport tier the page's styles are written for, in their order, the
+ * base (widest) first, as the engine answers it: the order a target's own
+ * values cascade in, though the switcher offers one tier of each width.
+ */
+export function compiledViewportOrder(
+  breakpoints: BreakpointSet | undefined
+): string[] {
+  return breakpointContexts(breakpoints)
+    .filter(context => context.axis === "viewport")
+    .map(context => context.id);
 }

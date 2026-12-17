@@ -1,30 +1,31 @@
 # @nextlyhq/plugin-mcp
 
-**Experimental.** This is the package that exposes a Nextly install to AI agents
-over the [Model Context Protocol](https://modelcontextprotocol.io).
+A [Model Context Protocol](https://modelcontextprotocol.io) endpoint for AI agents, for
+[Nextly](https://nextlyhq.com).
 
-It is off by default. A client that connects finds a server advertising `tools`
-and nothing else: no resource and no prompt. Its five tools read, and one of
-them also writes, and only to submit for review:
+> [!IMPORTANT]
+> Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
+> This package is experimental: its tools, inputs and answers may change between alpha releases.
 
-- `get_initial_context`: what the connecting credential may read, and how this
-  CMS expects to be asked.
-- `get_workflow`: the review workflow of a collection or Single, its stages and
-  steps.
-- `get_review_state`: where a document stands in review, language by language.
-- `list_waiting_for_review`: what waits for the caller.
-- `submit_for_review`: submit parts of a document for review, with a comment.
+An experimental MCP plugin, off by default: an agent with an API key can read what its key may
+read and where documents stand in review, and can submit a document for review. No tool
+approves, publishes or changes content. A person reviews what an agent submits.
 
-No tool approves, requests changes, publishes, publishes without review,
-assigns or changes a workflow. A person reviews what an agent submits.
+It serves five tools: `get_initial_context`, `get_workflow`, `get_review_state`,
+`list_waiting_for_review` and `submit_for_review`. It offers no resources and no prompts.
 
 ## Install
 
-```sh
-pnpm add @nextlyhq/plugin-mcp@alpha
+```bash
+npm install --save-exact @nextlyhq/plugin-mcp@alpha @nextlyhq/plugin-sdk@alpha
 ```
 
-## Use
+Use the same version as your other Nextly packages. `@nextlyhq/plugin-sdk` is a peer dependency
+that a new Nextly project does not have.
+
+## Usage
+
+Turn it on in your Nextly config:
 
 ```ts
 import { mcpPlugin } from "@nextlyhq/plugin-mcp";
@@ -35,29 +36,10 @@ export default defineConfig({
 });
 ```
 
-`enabled` defaults to `false` and stays that way while the surface is
-experimental. While it is off the plugin contributes no route at all. Turned
-on, it answers any client that can reach it with a valid credential, so turning
-it on is an operator's decision rather than something a version bump does.
+A scaffolded project then answers at `https://<your-host>/admin/api/mcp`. Pass `path` to move it
+within the Nextly route. Connect an agent with an API key:
 
-## Where it answers
-
-The endpoint is a Nextly route, so it lives under wherever the app mounts its
-Nextly handler. A scaffolded project serves that from `/admin/api`, which makes
-the endpoint:
-
-```
-https://<your-host>/admin/api/mcp
-```
-
-Pass `path` to move it within that mount.
-
-## Authentication
-
-The endpoint is authenticated like every other Nextly route: a signed-in
-session, or an API key.
-
-```sh
+```bash
 export NEXTLY_API_KEY=...   # never paste the key into the command itself
 
 curl https://cms.example.com/admin/api/mcp \
@@ -67,62 +49,55 @@ curl https://cms.example.com/admin/api/mcp \
   --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
 ```
 
-A key is judged on the grants stamped on the key itself, not on what the person
-who minted it can reach, so an agent is bounded by the key you give it.
+The answer names the server and says it offers tools.
 
-Authentication runs before the address check below, so a request with no
-credential is answered `401` whatever address it used. That is a refusal either
-way, and it is the reason a client that is simply missing its key sees `401`
-rather than a protocol error.
+## Before you use it
 
-## Which hostnames it answers on
+- **Off by default.** While `enabled` is `false` the plugin adds no route at all. Turned on, it
+  answers any client that reaches it with a valid credential, so turning it on is your decision.
+- **An agent is bounded by its key.** The endpoint is authenticated like every other Nextly
+  route: a signed-in session or an API key. A key is judged on the grants stamped on the key,
+  not on the roles of whoever made it. A request with no credential gets `401`.
+- **Hostnames.** A request addressed to a hostname you have not published gets `403`. This is
+  the DNS-rebinding defence the protocol asks for. By default the endpoint answers on the
+  hostname of `NEXT_PUBLIC_APP_URL`. Without it, it answers on the hostnames in
+  `NEXTLY_ALLOWED_ORIGINS` and Vercel's own addresses for the deployment, and failing those on
+  `localhost` only. Name them yourself with `allowedHosts`:
 
-A request addressed to a name you have not published is refused with `403`. That
-is what makes a name an attacker controls useless even when it has been made to
-resolve to your server, which is the attack the protocol's transport
-specification requires a server to defend against.
+  ```ts
+  mcpPlugin({
+    enabled: true,
+    allowedHosts: ["cms.example.com", "cms.staging.example.com"],
+  });
+  ```
 
-By default the endpoint answers on the hostname of `NEXT_PUBLIC_APP_URL`, and on
-localhost if that is unset. Name them yourself when the install answers on more
-than one:
+  Each entry is reduced to its hostname, so `https://cms.example.com` and `cms.example.com:3000`
+  are the same entry. IPv6 needs brackets: `[::1]`. `allowedHosts` replaces the default, so
+  `localhost` is not kept, and a list that resolves to nothing refuses every request.
 
-```ts
-import { mcpPlugin } from "@nextlyhq/plugin-mcp";
-import { defineConfig } from "nextly/config";
+- **Protocol revisions.** The endpoint serves `2026-07-28`, `2025-11-25` and `2025-06-18`, with
+  no session between requests. A `2026-07-28` client starts with `server/discover`; a 2025
+  client with `initialize`, and one offering an older revision is offered `2025-11-25`. After
+  `initialize`, a request without the `MCP-Protocol-Version` header gets `400`. `GET` and
+  `DELETE` get `405`.
+- **Limits.** A request body may be up to 4 MiB; a larger one gets `413`. One tool call's
+  arguments may hold up to 10,000 array elements and object members, counted together at every
+  depth.
 
-export default defineConfig({
-  plugins: [
-    mcpPlugin({
-      enabled: true,
-      allowedHosts: ["cms.example.com", "cms.staging.example.com"],
-    }),
-  ],
-});
-```
+## Documentation
 
-Any form of an address works and is reduced to its hostname, so
-`https://cms.example.com`, `cms.example.com` and `cms.example.com:3000` are one
-entry. IPv6 needs its brackets: `[::1]`. Setting `allowedHosts` replaces the
-default rather than adding to it, so localhost is not silently kept.
-
-## Protocol revisions
-
-Clients speaking the 2025 revisions (`2025-03-26` through `2025-11-25`) are
-served statelessly, which is every shipping client today. `GET` and `DELETE` on
-the endpoint answer `405`: they were the session operations, and the `2026-07-28`
-revision removed them.
-
-## Status
-
-Experimental. One tool writes, `submit_for_review`, and it only submits for
-review. See the [MCP plugin docs](https://nextlyhq.com/docs/plugins/mcp) for each
-tool's input and answer.
+- [MCP plugin](https://nextlyhq.com/docs/plugins/mcp): each tool's input and answer, and what an
+  agent cannot do
+- [API keys](https://nextlyhq.com/docs/api-reference/rest-api#api-key-server-to-server)
 
 ## Related packages
 
-- [`@nextlyhq/plugin-sdk`](../plugin-sdk) — the SDK this plugin is built on
-- [`nextly`](../nextly) — the core whose schema and content this exposes
+- [`nextly`](https://www.npmjs.com/package/nextly): the CMS core
+- [`@nextlyhq/plugin-sdk`](https://www.npmjs.com/package/@nextlyhq/plugin-sdk): the SDK this
+  plugin is built on
 
-## Licence
+## License
 
-MIT
+[MIT](https://github.com/nextlyhq/nextly/blob/main/LICENSE.md). Part of
+[Nextly](https://github.com/nextlyhq/nextly): [Discussions](https://github.com/nextlyhq/nextly/discussions) ·
+[Contributing](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md)

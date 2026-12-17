@@ -94,6 +94,57 @@ describe("collectDocumentReferences", () => {
     expect(sorted(into.tokens)).toEqual(["content.wide"]);
   });
 
+  it("carries the site's colours words take, in a block, a placement and a variant", () => {
+    const words = (id: string) => ({
+      root: {
+        type: "root",
+        children: [
+          {
+            type: "paragraph",
+            children: [
+              { type: "text", text: "word", style: `color: site-color(${id})` },
+            ],
+          },
+        ],
+      },
+    });
+    const document: ComponentDocument = {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "text",
+          type: "core/rich-text",
+          version: 1,
+          props: {
+            content: words("color.block"),
+            label: "color: site-color(color.typed)",
+          },
+        },
+        {
+          id: "copy",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: {
+            componentId: "c-1",
+            overrides: { body: words("color.copy") },
+          },
+        },
+      ],
+      exposed: [],
+      variants: {
+        loud: { label: "Loud", overrides: { body: words("color.variant") } },
+      },
+    };
+    const into = emptyReferences();
+    collectDocumentReferences(document, into, { mediaProps });
+    expect(sorted(into.tokens)).toEqual([
+      "color.block",
+      "color.copy",
+      "color.variant",
+    ]);
+  });
+
   it("carries the variables `$token` names and no var() in a value's CSS text", () => {
     // A shadow keeps its colour as `var()` of the colour's custom property.
     // An export's variables are the ones `$token` names; the usage index's
@@ -364,5 +415,52 @@ describe("registryMediaProps", () => {
       "photo",
     ]);
     expect(registryMediaProps(blocks, "test/not-registered")).toEqual([]);
+  });
+});
+
+describe("a component's block style values", () => {
+  it("carries the styles a copy and a variant choose, and not the block's own look", () => {
+    const definition: ComponentDocument = {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "chip",
+          type: "core/button",
+          version: 1,
+          props: {},
+          classes: ["chip-dark"],
+        },
+        {
+          id: "nested",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: { componentId: "badge", overrides: { tone: "badge-loud" } },
+        },
+      ],
+      exposed: [
+        {
+          id: "look",
+          label: "Style",
+          nodeId: "chip",
+          propPath: "blockStyle",
+          type: "style",
+        },
+      ],
+      variants: {
+        active: { label: "Active", overrides: { look: "chip-yellow" } },
+        plain: { label: "Plain", overrides: { look: "" } },
+      },
+    };
+    const into = emptyReferences();
+    collectDocumentReferences(definition, into, {
+      mediaProps,
+      styleExposures: id => new Set(id === "badge" ? ["tone"] : []),
+    });
+    expect(sorted(into.classes)).toEqual([
+      "badge-loud",
+      "chip-dark",
+      "chip-yellow",
+    ]);
   });
 });

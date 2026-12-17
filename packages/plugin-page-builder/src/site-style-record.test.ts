@@ -1132,6 +1132,59 @@ describe("colour groups and the colour order", () => {
     }
   });
 
+  it("keeps what a spacing value is for, and refuses to save a use there is none of", () => {
+    const card = {
+      name: "space.card",
+      kind: "dimension",
+      values: { light: "24px" },
+    };
+    for (const purpose of ["padding", "margin", "gap", "any"]) {
+      const checked = checkStoredTokens({ tokens: [{ ...card, purpose }] });
+      expect(checked.issues).toEqual([]);
+      expect(checked.value?.tokens[0]?.purpose).toBe(purpose);
+    }
+    // Nothing is added to a value that doesn't say.
+    expect(
+      checkStoredTokens({ tokens: [card] }).value?.tokens[0]
+    ).not.toHaveProperty("purpose");
+    for (const purpose of ["later", "toString", 7, null]) {
+      expect(
+        checkStoredTokens({ tokens: [{ ...card, purpose }] }).issues,
+        String(purpose)
+      ).toEqual([
+        "tokens[0] has a purpose that cannot be used: it must be padding, margin, gap or any.",
+      ]);
+    }
+  });
+
+  it("reads a value whose stored purpose a newer version wrote, without the purpose", () => {
+    const card = {
+      name: "space.card",
+      kind: "dimension",
+      values: { light: "24px" },
+    };
+    const read = readSiteStyleRecord({
+      tokens: { tokens: [{ ...card, purpose: "later" }, brand] },
+    });
+    expect(read.tokens?.tokens).toEqual([card, brand]);
+  });
+
+  it("keeps an order that lists every kind, and an older one of colours only", () => {
+    const space = {
+      name: "space.card",
+      kind: "dimension",
+      values: { light: "24px" },
+    };
+    const mixed = ["space.card", "color.brand", "radius.md", "t-eyebrow"];
+    const checked = checkStoredTokens({ tokens: [brand, space], order: mixed });
+    expect(checked.issues).toEqual([]);
+    expect(checked.value?.order).toEqual(mixed);
+    expect(
+      checkStoredTokens({ tokens: [brand], order: ["color.brand"] }).value
+        ?.order
+    ).toEqual(["color.brand"]);
+  });
+
   it("refuses an order that is not a list of different code names", () => {
     for (const order of [
       "color.brand",

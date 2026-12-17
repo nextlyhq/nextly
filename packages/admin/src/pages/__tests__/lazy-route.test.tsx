@@ -236,4 +236,27 @@ describe("lazyRoute", () => {
 
     await waitFor(() => expect(screen.getByTestId("page")).toBeTruthy());
   });
+
+  it("starts the page's first read beside its code when preloaded, before the page has loaded", () => {
+    // A click, or a tab opening on the address, preloads the route: the read
+    // the page will make first goes out in the same round as its code.
+    const loader = vi.fn((): Promise<RouteModule> => new Promise(() => {}));
+    const firstRead = vi.fn();
+    const Route = lazyRoute(loader, firstRead);
+
+    Route.preload();
+
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(firstRead).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads the page's code even when its first read throws", () => {
+    const loader = vi.fn((): Promise<RouteModule> => new Promise(() => {}));
+    const Route = lazyRoute(loader, () => {
+      throw new Error("not this time");
+    });
+
+    expect(() => Route.preload()).not.toThrow();
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
 });

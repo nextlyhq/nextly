@@ -1,26 +1,23 @@
 /**
- * The Fonts tab of the Design panel: the fonts on this site, the site's font
- * variables, and the two ways a font gets here — from the Google Fonts
+ * The Fonts screen: the font each job uses on top ("Headings", "Body
+ * text", each with "Change"), then the site's installed fonts in the admin's
+ * standard table, and the two ways a font gets here: from the Google Fonts
  * catalogue, downloaded to the site, or uploaded as a file.
  *
- * Drawn in the Variables tab's language: a search, small-caps groups, compact
- * rows, and each row's details in a 240px editor beside the panel.
+ * ## One answer to "which font are my headings"
  *
- * ## Every family is drawn in itself
- *
- * A row's "Aa" and each style in its details are set in the face they name,
- * so a family the site has no file for shows the fallback, and an author sees
- * the substitution rather than reading about it.
+ * The jobs read and write the same setting Design → Type's rows do, through
+ * the same list of fonts (`site-font-roles`), so the screen and the panel
+ * never disagree.
  *
  * ## It authors no variables
  *
- * The Variables tab creates and edits `fontFamily` variables. This tab lists
- * them with a note when one asks first for a font the site has no file for,
- * and sends the author to Variables to change it: one editor for one question.
+ * The Variables tab creates and edits `fontFamily` variables. This screen
+ * counts the places they reach as where a font is used, and says which of
+ * them fall back when a font is removed.
  *
  * @module fonts-panel
  */
-import { cssString, tokenDisplayLabel } from "@nextlyhq/blocks-engine";
 import type {
   FontFaceDef,
   NamedClass,
@@ -33,42 +30,25 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  Input,
   Popover,
-  PopoverAnchor,
-  PopoverContent,
-  PopoverTrigger,
 } from "@nextlyhq/ui";
-import { ArrowLeft, Plus, Search } from "lucide-react";
+import { ArrowLeft, ChevronDown } from "lucide-react";
 import * as React from "react";
 
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 
 import { FontCatalogueView, type FontCatalogue } from "./font-catalogue-view";
-import {
-  cutName,
-  familyDescription,
-  fontTokenRows,
-  siteFamilies,
-  SPECIMEN,
-  specimenText,
-  specimenWeight,
-  tokenNotes,
-  type FontTokenRow,
-  type SiteFamily,
-} from "./font-library";
+import { siteFamilies, type SiteFamily } from "./font-library";
+import { FontTable } from "./font-table";
 import { FontUploadEditor, type FontFaceUpload } from "./font-upload-editor";
 import {
-  FallbackList,
-  RoleRefusal,
   UseForQuestion,
   useFamiliesUses,
   useUseFor,
-  WhereUsed,
   type FamilyUsesHere,
 } from "./font-uses-view";
-import { KeepOrRemove, Refusal, useRefusableWrite } from "./panel-actions";
-import type { FontRole } from "./site-font-roles-model";
+import { FontJobs } from "./site-font-roles";
+import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
 import type { VariablesAccess } from "./variable-usage";
 
 export type { FontFaceUpload } from "./font-upload-editor";
@@ -116,13 +96,6 @@ export interface FontsPanelProps {
    * @experimental Settles with the Fonts screen.
    */
   usage?: VariablesAccess;
-  /**
-   * Open the Body or Headings font's picker, where a font's "Body font" or
-   * "Headings font" links. Absent, those are said, not linked.
-   *
-   * @experimental Settles with the Fonts screen.
-   */
-  onOpenRole?: (role: FontRole) => void;
   /**
    * Write the site's variables, so a font that finishes adding can be made
    * the Body or Headings font at once. Absent, that is not asked.
@@ -221,14 +194,11 @@ export function FontsScreen({
 }
 
 /**
- * The tab's place names inside a sentence, from the editor's one catalogue of
+ * The screen's name inside a sentence, from the editor's one catalogue of
  * them, so a rename of the tab moves its sentences with it.
  */
-function words(): { fonts: string; variables: string } {
-  return {
-    fonts: EDITOR_WORDS.fonts.toLowerCase(),
-    variables: EDITOR_WORDS.variables.toLowerCase(),
-  };
+function words(): { fonts: string } {
+  return { fonts: EDITOR_WORDS.fonts.toLowerCase() };
 }
 
 /** What the tab shows: the site's fonts, or the catalogue in their place. */
@@ -246,7 +216,6 @@ export function FontsPanel({
   onRemoveFamily,
   catalogue,
   usage,
-  onOpenRole,
   onTokensChange,
   suppliedText,
   // The rest is what a host's studio adds: its text styles and a failed save.
@@ -306,13 +275,15 @@ export function FontsPanel({
       uploading={uploading}
       setUploading={setUploading}
       faces={faces}
+      codeFaces={codeFaces}
       tokens={tokens}
       readOnly={readOnly}
       issue={studio.issue}
       addButton={addButton}
       onOpenTokens={onOpenTokens}
-      onOpenRole={onOpenRole}
       usesOf={usesOf}
+      onTokensChange={onTokensChange}
+      suppliedText={suppliedText}
       onRemoveFamily={removalDismissing(onRemoveFamily, useFor.dismiss)}
       onBrowse={browseOf(readOnly, catalogue, setView)}
       upload={uploadAsking(readOnly, onAddFace, acceptFiles, useFor.ask)}
@@ -382,16 +353,19 @@ function uploadAsking(
   };
 }
 
-/** The site's fonts and font variables: the tab's list view. */
+/**
+ * The list view: "Add font", the font each job uses, then the installed
+ * fonts in the admin's table.
+ */
 function FontsList({
   families,
   faces,
+  codeFaces,
   tokens,
   readOnly,
   issue,
   addButton,
   onOpenTokens,
-  onOpenRole,
   usesOf,
   question,
   uploading,
@@ -399,6 +373,8 @@ function FontsList({
   onRemoveFamily,
   onBrowse,
   upload,
+  onTokensChange,
+  suppliedText,
 }: {
   families: readonly SiteFamily[];
   /**
@@ -411,83 +387,68 @@ function FontsList({
   uploading: boolean;
   setUploading: (open: boolean) => void;
   faces: readonly FontFaceDef[];
+  codeFaces: readonly FontFaceDef[];
   tokens: SiteTokenSet | undefined;
   readOnly: boolean;
   issue: string | undefined;
   addButton: React.RefObject<HTMLButtonElement | null>;
   onOpenTokens: (() => void) | undefined;
-  onOpenRole: FontsPanelProps["onOpenRole"];
   /** Where each family is used, by its key. */
   usesOf: (key: string) => FamilyUsesHere;
   onRemoveFamily: FontsPanelProps["onRemoveFamily"];
   onBrowse: ((query?: string) => void) | undefined;
   upload: ListUpload | undefined;
+  onTokensChange: FontsPanelProps["onTokensChange"];
+  suppliedText: FontsPanelProps["suppliedText"];
 }): React.JSX.Element {
-  const [query, setQuery] = React.useState("");
-  const search = React.useRef<HTMLInputElement>(null);
-  const needle = query.trim().toLowerCase();
-  const shownFamilies = families.filter(family =>
-    family.family.toLowerCase().includes(needle)
-  );
-  const rows = matchingRows(tokens, faces, needle);
-  const { fonts } = words();
+  // The bar "Add font" is on, which the upload editor opens beside.
+  const bar = React.useRef<HTMLDivElement>(null);
+  // Where focus goes once a removed font's row is gone and there is no
+  // "Add font" to take it: the list itself, rather than nothing.
+  const list = React.useRef<HTMLDivElement>(null);
   const openUpload =
     upload === undefined ? undefined : () => setUploading(true);
 
   return (
     <div
+      ref={list}
+      tabIndex={-1}
       className="nx-vars nx-fonts"
       data-read-only={readOnly ? "" : undefined}
     >
-      <div className="nx-vars__search">
-        <Search aria-hidden="true" size={16} />
-        <Input
-          ref={search}
-          type="search"
-          aria-label={`Search ${fonts}`}
-          placeholder={`Search ${fonts}`}
-          value={query}
-          onChange={event => setQuery(event.target.value)}
-        />
-      </div>
       <div className="nx-vars__body">
-        {uploading ? null : question}
-        <ListNotes readOnly={readOnly} issue={issue} />
         <Popover open={uploading} onOpenChange={setUploading} modal>
-          <section className="nx-vars__group" aria-labelledby="nx-fonts-site">
-            <PopoverAnchor asChild>
-              <div className="nx-vars__group-head">
-                <h3 className="nx-vars__group-name" id="nx-fonts-site">
-                  On this site
-                </h3>
-                <AddFontMenu
-                  trigger={addButton}
-                  onBrowse={onBrowse}
-                  onUpload={openUpload}
-                />
-              </div>
-            </PopoverAnchor>
-            <SiteFamilies
-              families={shownFamilies}
-              searching={needle !== ""}
-              query={query.trim()}
-              readOnly={readOnly}
-              usesOf={usesOf}
-              opens={{ onOpenRole, onOpenTokens }}
-              onRemoveFamily={onRemoveFamily}
-              onRemoved={() => search.current?.focus()}
+          <div className="nx-fonts__bar" ref={bar}>
+            <BesidePanelAnchor row={bar} />
+            <AddFontMenu
+              trigger={addButton}
               onBrowse={onBrowse}
               onUpload={openUpload}
             />
-          </section>
+          </div>
           <UploadEditor upload={upload} question={question} />
         </Popover>
-        <FontVariables
-          rows={rows}
+        {uploading ? null : question}
+        <ListNotes readOnly={readOnly} issue={issue} />
+        <FontJobs
+          tokens={tokens}
           faces={faces}
-          searching={needle !== ""}
-          onOpenTokens={onOpenTokens}
+          fromCode={codeFaces}
+          onChange={readOnly ? undefined : onTokensChange}
+          supplied={suppliedText}
         />
+        {families.length === 0 ? (
+          <NoFonts onBrowse={onBrowse} onUpload={openUpload} />
+        ) : (
+          <FontTable
+            families={families}
+            usesOf={usesOf}
+            readOnly={readOnly}
+            onRemoveFamily={onRemoveFamily}
+            onOpenTokens={onOpenTokens}
+            onRemoved={() => (addButton.current ?? list.current)?.focus()}
+          />
+        )}
         <p className="nx-vars__note nx-fonts__privacy">
           Fonts are stored on your site. Visitors&rsquo; browsers never contact
           Google.
@@ -510,10 +471,7 @@ function UploadEditor({
 }): React.JSX.Element | null {
   if (upload === undefined) return null;
   return (
-    <PopoverContent
-      side="right"
-      align="start"
-      sideOffset={12}
+    <BesidePanelContent
       className="nx-vars-editor"
       aria-label="Upload a font file"
     >
@@ -522,7 +480,7 @@ function UploadEditor({
         onAddFace={upload.onAddFace}
         acceptFiles={upload.acceptFiles}
       />
-    </PopoverContent>
+    </BesidePanelContent>
   );
 }
 
@@ -591,8 +549,8 @@ function Unread({
 }
 
 /**
- * The group's "+": a menu of the ways a font can be added, or nothing where
- * there is none.
+ * "Add font": a menu of the ways a font can be added, or nothing where there
+ * is none.
  */
 function AddFontMenu({
   trigger,
@@ -615,15 +573,16 @@ function AddFontMenu({
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <button
+        <Button
           ref={trigger}
           type="button"
-          className="nx-vars__icon-button nx-vars__add"
-          aria-label="Add a font"
-          title="Add a font"
+          variant="outline"
+          size="sm"
+          className="nx-fonts__add"
         >
-          <Plus aria-hidden="true" size={14} />
-        </button>
+          Add font
+          <ChevronDown aria-hidden="true" size={14} />
+        </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
@@ -648,449 +607,31 @@ function AddFontMenu({
   );
 }
 
-/** The site's families as rows, or what to say when there are none. */
-function SiteFamilies({
-  families,
-  searching,
-  query,
-  readOnly,
-  usesOf,
-  opens,
-  onRemoveFamily,
-  onRemoved,
+/** What a site with no fonts is told, with both ways to add one. */
+function NoFonts({
   onBrowse,
   onUpload,
 }: {
-  families: readonly SiteFamily[];
-  searching: boolean;
-  query: string;
-  readOnly: boolean;
-  usesOf: (key: string) => FamilyUsesHere;
-  opens: UsesOpeners;
-  onRemoveFamily: FontsPanelProps["onRemoveFamily"];
-  onRemoved: () => void;
   onBrowse: ((query?: string) => void) | undefined;
   onUpload: (() => void) | undefined;
 }): React.JSX.Element {
-  const [openKey, setOpenKey] = React.useState<string | null>(null);
-  const { fonts } = words();
-  if (families.length === 0 && searching) {
-    return (
-      <p className="nx-vars__empty">
-        {`No ${fonts} on this site match this search.`}
-        {onBrowse === undefined ? null : (
-          <button
-            type="button"
-            className="nx-vars__link"
-            onClick={() => onBrowse(query)}
-          >
-            {`Search Google Fonts for “${query}”`}
-          </button>
-        )}
-      </p>
-    );
-  }
-  if (families.length === 0) {
-    return (
-      <p className="nx-vars__empty">
-        {`No ${fonts} on this site yet, so pages use the system font.`}
-        {onBrowse === undefined ? null : (
-          <button
-            type="button"
-            className="nx-vars__link"
-            onClick={() => onBrowse()}
-          >
-            Add from Google Fonts
-          </button>
-        )}
-        {onUpload === undefined ? null : (
-          <button type="button" className="nx-vars__link" onClick={onUpload}>
-            Upload a font file
-          </button>
-        )}
-      </p>
-    );
-  }
   return (
-    <ul className="nx-vars__list">
-      {families.map(family => (
-        <FamilyRow
-          key={family.key}
-          family={family}
-          open={openKey === family.key}
-          onOpenChange={open => setOpenKey(open ? family.key : null)}
-          here={usesOf(family.key)}
-          opens={opens}
-          onRemove={
-            readOnly || !family.removable || onRemoveFamily === undefined
-              ? undefined
-              : async () => {
-                  const refusal = await onRemoveFamily(family);
-                  if (refusal === undefined) {
-                    setOpenKey(null);
-                    onRemoved();
-                  }
-                  return refusal;
-                }
-          }
-        />
-      ))}
-    </ul>
-  );
-}
-
-/** A face's own descriptors, so a specimen draws in that exact face. */
-function faceStyle(face: FontFaceDef): React.CSSProperties {
-  const weight = specimenWeight(face.weight);
-  return {
-    // Escaped as the site sheet writes the same name, or a legal family with
-    // a quote in it would draw in the fallback.
-    fontFamily: `"${cssString(face.family)}"`,
-    ...(weight === undefined ? {} : { fontWeight: weight }),
-    ...(face.style === undefined ? {} : { fontStyle: face.style }),
-  };
-}
-
-/** One family: a row that opens its details beside the panel. */
-function FamilyRow({
-  family,
-  open,
-  onOpenChange,
-  here,
-  opens,
-  onRemove,
-}: {
-  family: SiteFamily;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  here: FamilyUsesHere;
-  opens: UsesOpeners;
-  onRemove: (() => Promise<string | undefined>) | undefined;
-}): React.JSX.Element {
-  return (
-    <li>
-      <Popover open={open} onOpenChange={onOpenChange} modal>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            className="nx-vars__row"
-            aria-label={familyDescription(family)}
-            data-font-family={family.key}
-          >
-            <span
-              className="nx-vars__specimen nx-fonts__lead"
-              aria-hidden="true"
-              style={{ fontFamily: `"${cssString(family.family)}"` }}
-            >
-              Aa
-            </span>
-            {/* Cut with an ellipsis when long, so the name is whole on hover. */}
-            <span className="nx-vars__name" title={family.family}>
-              {family.family}
-            </span>
-            <span className="nx-vars__chip" aria-hidden="true">
-              {family.styles}
-            </span>
-          </button>
-        </PopoverTrigger>
-        <PopoverContent
-          side="right"
-          align="start"
-          sideOffset={12}
-          className="nx-vars-editor"
-          aria-label={family.family}
+    <p className="nx-vars__empty">
+      {`No ${words().fonts} on this site yet, so pages use the system font.`}
+      {onBrowse === undefined ? null : (
+        <button
+          type="button"
+          className="nx-vars__link"
+          onClick={() => onBrowse()}
         >
-          <FamilyDetails
-            family={family}
-            here={here}
-            opens={opens}
-            onRemove={onRemove}
-          />
-        </PopoverContent>
-      </Popover>
-    </li>
-  );
-}
-
-/** Where a family came from, as its details say it. */
-function sourceLine(family: SiteFamily): string {
-  if (family.origin === "code") return "Set in your site’s code";
-  if (family.origin === "upload") return "Uploaded";
-  return family.licence === undefined
-    ? "From Google Fonts"
-    : `From Google Fonts · ${family.licence}`;
-}
-
-/** A family's details: its name and sample in itself, each style, its source. */
-function FamilyDetails({
-  family,
-  here,
-  opens,
-  onRemove,
-}: {
-  family: SiteFamily;
-  here: FamilyUsesHere;
-  opens: UsesOpeners;
-  onRemove: (() => Promise<string | undefined>) | undefined;
-}): React.JSX.Element {
-  const first = family.faces[0];
-  const cuts = new Map<string, FontFaceDef>();
-  for (const face of family.faces) {
-    const name = cutName(face.weight, face.style);
-    if (!cuts.has(name)) cuts.set(name, face);
-  }
-  return (
-    <div className="nx-vars-editor__body">
-      <div className="nx-fonts__heading">
-        <span
-          className="nx-fonts__title"
-          style={first === undefined ? undefined : faceStyle(first)}
-        >
-          {family.family}
-        </span>
-        <span
-          className="nx-fonts__sample"
-          style={first === undefined ? undefined : faceStyle(first)}
-        >
-          {first === undefined ? SPECIMEN : specimenText(first)}
-        </span>
-      </div>
-      <div className="nx-vars-editor__field">
-        <span className="nx-vars-editor__label">Styles</span>
-        <ul className="nx-fonts__styles">
-          {[...cuts].map(([name, face]) => (
-            <li key={name} style={faceStyle(face)}>
-              {name}
-            </li>
-          ))}
-        </ul>
-      </div>
-      <p className="nx-fonts__meta">{sourceLine(family)}</p>
-      <WhereUsed
-        here={here}
-        onOpenRole={opens.onOpenRole}
-        onOpenTokens={opens.onOpenTokens}
-      />
-      {onRemove === undefined ? null : (
-        <RemoveFamily
-          family={family.family}
-          keepsCode={family.origin === "code"}
-          here={here}
-          onOpenRole={opens.onOpenRole}
-          onRemove={onRemove}
-        />
-      )}
-    </div>
-  );
-}
-
-/** Where a family's details send the author: a role's picker, the variables. */
-interface UsesOpeners {
-  readonly onOpenRole: FontsPanelProps["onOpenRole"];
-  readonly onOpenTokens: (() => void) | undefined;
-}
-
-/**
- * Remove, behind a confirmation naming what happens to the text and files:
- * refused for the Body or Headings font, which must be changed first, and
- * naming each font variable that loses the font with what it falls back to.
- */
-function RemoveFamily({
-  family,
-  keepsCode,
-  here,
-  onOpenRole,
-  onRemove,
-}: {
-  family: string;
-  /** Whether the site's code supplies some of its styles, which stay. */
-  keepsCode: boolean;
-  here: FamilyUsesHere;
-  onOpenRole: FontsPanelProps["onOpenRole"];
-  onRemove: () => Promise<string | undefined>;
-}): React.JSX.Element {
-  const [confirming, setConfirming] = React.useState(false);
-  const { busy, refusal, run } = useRefusableWrite();
-  // The styles the site's code supplies stay, so the family keeps its uses.
-  const refused = !keepsCode && here.uses.roles.length > 0;
-  return (
-    <>
-      <Refusal refusal={refusal} />
-      {confirming && refused ? (
-        <RoleRefusal
-          family={family}
-          roles={here.uses.roles}
-          onOpenRole={onOpenRole}
-          onBack={() => setConfirming(false)}
-        />
-      ) : confirming ? (
-        <div
-          className="nx-vars-editor__confirm"
-          role="group"
-          aria-label={`Remove ${family}`}
-        >
-          {keepsCode ? (
-            <p>
-              Remove the <strong>{family}</strong> styles you added here? Styles
-              from your site&rsquo;s code stay. The files stay in your media
-              library.
-            </p>
-          ) : here.uses.variables.length > 0 ? (
-            <FallbackList family={family} here={here} />
-          ) : (
-            <p>
-              Remove <strong>{family}</strong>? Text set in it falls back to the
-              next font in its list. The files stay in your media library.
-            </p>
-          )}
-          <KeepOrRemove
-            busy={busy}
-            onKeep={() => setConfirming(false)}
-            onRemove={() => void run(onRemove)}
-            removeLabel={`Remove ${family}`}
-          />
-        </div>
-      ) : (
-        <div className="nx-vars-editor__actions">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="nx-vars-editor__button nx-vars-editor__remove"
-            onClick={() => setConfirming(true)}
-          >
-            Remove
-          </Button>
-        </div>
-      )}
-    </>
-  );
-}
-
-/** The font variables whose plain or code name holds the search. */
-function matchingRows(
-  tokens: SiteTokenSet | undefined,
-  faces: readonly FontFaceDef[],
-  needle: string
-): FontTokenRow[] {
-  return fontTokenRows(tokens, faces).filter(
-    row =>
-      labelOf(row).toLowerCase().includes(needle) ||
-      row.token.name.toLowerCase().includes(needle)
-  );
-}
-
-/** A font variable's plain name. */
-function labelOf(row: FontTokenRow): string {
-  // The name Variables shows for it, never the code name.
-  return tokenDisplayLabel(row.token);
-}
-
-/**
- * The site's font variables, each with a note when its first font has no
- * file; nothing while a search matches none of them.
- */
-function FontVariables({
-  rows,
-  faces,
-  searching,
-  onOpenTokens,
-}: {
-  rows: readonly FontTokenRow[];
-  faces: readonly FontFaceDef[];
-  searching: boolean;
-  onOpenTokens: (() => void) | undefined;
-}): React.JSX.Element | null {
-  if (searching && rows.length === 0) return null;
-  return (
-    <section className="nx-vars__group" aria-labelledby="nx-fonts-variables">
-      <div className="nx-vars__group-head">
-        <h3 className="nx-vars__group-name" id="nx-fonts-variables">
-          {`Font ${words().variables}`}
-        </h3>
-      </div>
-      {rows.length === 0 ? (
-        <p className="nx-vars__empty">
-          {`No font ${words().variables} yet. ${EDITOR_WORDS.variables} creates them.`}
-        </p>
-      ) : (
-        <ul className="nx-vars__list">
-          {rows.map(row => (
-            <VariableRow
-              key={row.token.id ?? row.token.name}
-              row={row}
-              faces={faces}
-              onOpenTokens={onOpenTokens}
-            />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-/** One font variable: drawn in its whole stack, with its first family named. */
-function VariableRow({
-  row,
-  onOpenTokens,
-}: {
-  row: FontTokenRow;
-  faces: readonly FontFaceDef[];
-  onOpenTokens: (() => void) | undefined;
-}): React.JSX.Element {
-  const label = labelOf(row);
-  const first = row.reading.firstChoice?.family ?? row.token.values.light;
-  const notes = tokenNotes(row);
-  const named = row.darkReading !== undefined;
-  const content = (
-    <>
-      {/* The whole stack, so what is drawn is what the page draws. */}
-      <span
-        className="nx-vars__specimen nx-fonts__lead"
-        aria-hidden="true"
-        style={{ fontFamily: row.token.values.light }}
-      >
-        Aa
-      </span>
-      <span className="nx-vars__name" title={label} aria-hidden="true">
-        {label}
-      </span>
-      <span className="nx-vars__chip" aria-hidden="true">
-        {first}
-      </span>
-      {/* The row's name, in one element: the name it shows, then the stack
-          its chip begins. Text rather than an aria-label, which must hold
-          every drawn word, the "Aa" included; one element, so no browser
-          puts a space before its comma. */}
-      <span className="nx-sr-only">{`${label}, ${row.token.values.light}`}</span>
-    </>
-  );
-  return (
-    <li>
-      {onOpenTokens === undefined ? (
-        <div className="nx-vars__row nx-fonts__static-row">{content}</div>
-      ) : (
-        <button type="button" className="nx-vars__row" onClick={onOpenTokens}>
-          {content}
+          Add from Google Fonts
         </button>
       )}
-      {notes.map(note => (
-        <p className="nx-fonts__attention" key={note.mode}>
-          {named ? `In ${note.mode} mode: ${note.text}` : note.text}
-          {onOpenTokens === undefined ? null : (
-            <>
-              {" "}
-              <button
-                type="button"
-                className="nx-vars__link"
-                onClick={onOpenTokens}
-              >
-                Edit this variable
-              </button>
-            </>
-          )}
-        </p>
-      ))}
-    </li>
+      {onUpload === undefined ? null : (
+        <button type="button" className="nx-vars__link" onClick={onUpload}>
+          Upload a font file
+        </button>
+      )}
+    </p>
   );
 }

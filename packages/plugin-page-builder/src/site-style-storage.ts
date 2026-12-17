@@ -37,15 +37,33 @@ import {
 import { restoreClasses } from "./breakpoint-removal/restore";
 import { stripClass } from "./breakpoint-removal/strip";
 import { documentVersionOf } from "./document-version";
+import { holdsDesignSystemRight } from "./fields/role-rights";
 import {
   SHARED_STYLE_IN_USE_CODE,
   type StoredSiteStyle,
 } from "./library-contract";
 import {
+  codeLocks,
+  codeSiteStyle,
   resolveSiteStyle,
+  sameSettingValue,
   siteCssPrefix,
+  siteSetting,
+  type SiteSettingKey,
   type SiteStyleData,
+  type SiteStyleOptions,
 } from "./site-style";
+import {
+  DESIGN_CHANGES_FIELD,
+  designChangesIssues,
+  designSectionsAfter,
+  designSectionsOf,
+  draftedChanges,
+  publishedSections,
+  readDesignChanges,
+  type StoredDesignChanges,
+  liveWrittenChanges,
+} from "./site-style-drafts";
 import { fluidClassesFollowRange } from "./site-style-fluid-classes";
 import {
   checkStoredBreakpoints,
@@ -57,6 +75,7 @@ import {
   type SectionCheck,
   type SectionPolicy,
 } from "./site-style-record";
+import { SITE_STYLE_SLUG } from "./site-style-slug";
 import { siteTextReasons } from "./site-text-uses";
 import { readStoredJson, sameStoredValue } from "./stored-json";
 import {
@@ -67,7 +86,7 @@ import {
 import { newUndefinedIds } from "./undefined-references";
 
 /** The single the stored tier lives in. One document per site, by design. */
-export const SITE_STYLE_SLUG = "site-style";
+export { SITE_STYLE_SLUG };
 
 /**
  * A field `validate` that fails closed over one section checker.
@@ -98,7 +117,7 @@ export const SITE_SETTINGS_WRITE_CONTEXT: Readonly<Record<string, unknown>> = {
 
 /** What any other write that changes the site's breakpoints is told. */
 export const BREAKPOINTS_OUTSIDE_SETTINGS =
-  "The site's breakpoints are changed in the page builder's Settings.";
+  "The site's screen sizes are changed in the page builder's Settings.";
 
 /**
  * Refuse a write to this Single that changes its breakpoints, unless the
@@ -130,6 +149,99 @@ export function refuseBreakpointsOutsideSettings(hook: {
     publicMessage: BREAKPOINTS_OUTSIDE_SETTINGS,
     logContext: { reason: "site-breakpoints-outside-settings" },
   });
+}
+
+/** What a refused change to a setting the site's code locks is told, by setting. */
+const LOCKED_SETTING_WORDS: Readonly<Record<SiteSettingKey, string>> = {
+  breakpoints:
+    "Screen sizes are set by your developer in the site's code, so they can't be changed here.",
+  prefix:
+    "The CSS variable prefix is set by your developer in the site's code, so it can't be changed here.",
+  fluidRange:
+    "The fluid text range is set by your developer in the site's code, so it can't be changed here.",
+  darkMode:
+    "Dark mode is set by your developer in the site's code, so it can't be changed here.",
+};
+
+/**
+ * The refusal of a change to a setting the site's code locks, from any
+ * route: the Settings routes before they read anything, and the Single's
+ * own guard for every other write.
+ */
+function lockedSettingRefusal(key: SiteSettingKey): NextlyError {
+  return new NextlyError({
+    code: "FORBIDDEN",
+    publicMessage: LOCKED_SETTING_WORDS[key],
+    logContext: { reason: "site-setting-locked-in-code", setting: key },
+  });
+}
+
+/**
+ * Refuse a route's change to `key` where the site's code locks it, before
+ * the route reads or counts anything.
+ */
+export function refuseLockedSetting(
+  defaults: Pick<SiteStyleData, "locked"> | undefined,
+  key: SiteSettingKey
+): void {
+  if (codeLocks(defaults, key)) throw lockedSettingRefusal(key);
+}
+
+/** The section of the Single a setting is stored in. */
+function sectionOfSetting(key: SiteSettingKey): "breakpoints" | "tokens" {
+  return key === "breakpoints" ? "breakpoints" : "tokens";
+}
+
+/** The setting `key` as a stored or sent section holds it, SQLite's text included. */
+function storedSetting(key: SiteSettingKey, section: unknown): unknown {
+  const held = readStoredJson(section);
+  if (key === "breakpoints") {
+    // Read through the section's own check, so a malformed set is left to
+    // the field's validation to refuse, never misread here.
+    const set = checkStoredBreakpoints(held).value;
+    return siteSetting(
+      key,
+      undefined,
+      set === undefined || set === null ? undefined : { breakpoints: set }
+    ).stored;
+  }
+  return isPlainRecord(held) ? held[key] : undefined;
+}
+
+/**
+ * Refuse a write to this Single that stores a value of a setting the site's
+ * code locks, from any door and anyone, the server's own code included: a
+ * lock is the code's say over that setting.
+ *
+ * A write that leaves the setting as stored passes (so a Design save carrying
+ * an older change through is not refused for it, though the site does not
+ * use it), as does one clearing it, and one storing the code's own value,
+ * which changes nothing the site draws.
+ */
+function lockedSettingsGuard(
+  defaults: SiteStyleData | undefined
+): (hook: {
+  data?: Record<string, unknown>;
+  originalData?: Record<string, unknown>;
+}) => void {
+  return hook => {
+    const data = hook.data;
+    if (data === undefined) return;
+    for (const key of defaults?.locked ?? []) {
+      const section = sectionOfSetting(key);
+      if (!Object.hasOwn(data, section)) continue;
+      const next = storedSetting(key, data[section]);
+      if (next === undefined) continue;
+      if (
+        sameSettingValue(key, next, siteSetting(key, defaults, undefined).code)
+      ) {
+        continue;
+      }
+      const before = storedSetting(key, hook.originalData?.[section]);
+      if (before !== undefined && sameSettingValue(key, next, before)) continue;
+      throw lockedSettingRefusal(key);
+    }
+  };
 }
 
 /** What any other write that changes the site's CSS variable prefix is told. */
@@ -525,7 +637,7 @@ function variableRemovalGuard(
  * code's rows included, as the write leaves them, naming each row, as the
  * remove route does.
  */
-function refuseDroppedSiteTextUses(
+export function refuseDroppedSiteTextUses(
   dropped: readonly NamedVariable[],
   merged: SiteTokenSet
 ): void {
@@ -795,6 +907,168 @@ function restoredTier(
   );
 }
 
+/** The mark the publish and discard routes put on their own writes. */
+const DESIGN_CHANGES_WRITE = "pageBuilder.designChangesWrite";
+
+/**
+ * The context the design changes routes write with: the one write that may
+ * set which design changes wait, and that is not itself a design change.
+ */
+export const DESIGN_CHANGES_WRITE_CONTEXT: Readonly<Record<string, unknown>> = {
+  [DESIGN_CHANGES_WRITE]: true,
+};
+
+/** A write's hook call, as the design changes judge it. */
+interface DesignWriteHook {
+  data?: Record<string, unknown>;
+  originalData?: Record<string, unknown>;
+  user?: { id: string };
+  principal?: unknown;
+  context?: Record<string, unknown>;
+}
+
+/** Whether a person (or a key acting for one) made the write. */
+function madeByCaller(hook: DesignWriteHook): boolean {
+  return hook.user !== undefined || hook.principal !== undefined;
+}
+
+/**
+ * Leave out of a caller's write the waiting design changes it sends: what
+ * waits is recorded by the Single from the values a write changes, and moved
+ * only by the publish and discard routes, which judge who may and what the
+ * author was shown. Left out rather than refused, so a write that carries the
+ * field through unread (a restored version's snapshot, a form sending every
+ * field) still stores its sections, which then wait as any change does.
+ * Server code acting as nobody is trusted, as everywhere on this Single.
+ */
+function ignoreDesignChangesOutsideTheirRoutes(
+  hook: DesignWriteHook
+): Record<string, unknown> | undefined {
+  const data = hook.data;
+  if (data === undefined || !Object.hasOwn(data, DESIGN_CHANGES_FIELD)) {
+    return undefined;
+  }
+  if (hook.context?.[DESIGN_CHANGES_WRITE] === true) return undefined;
+  if (!madeByCaller(hook)) return undefined;
+  const { [DESIGN_CHANGES_FIELD]: _ignored, ...rest } = data;
+  return rest;
+}
+
+/**
+ * Whether a write's changes to the design values wait for Publish: a
+ * person's, made from the builder's Design panel or any other door, except
+ * the Settings routes (the site's settings reach the site at once), the
+ * shared-style lock route (a lock is not a design value) and the design
+ * changes routes themselves. Server code acting as nobody (an import's
+ * take-back, a new site's starting values) writes the live site, as before.
+ */
+function designWriteWaits(hook: DesignWriteHook): boolean {
+  if (!madeByCaller(hook)) return false;
+  const context = hook.context ?? {};
+  return (
+    context[SITE_SETTINGS_WRITE] !== true &&
+    context[SHARED_STYLE_LOCK_WRITE] !== true &&
+    context[DESIGN_CHANGES_WRITE] !== true
+  );
+}
+
+/** A stored set's screen size ids, both axes; none where it holds none. */
+function breakpointIdsOf(raw: unknown): Set<string> {
+  const set = checkStoredBreakpoints(readStoredJson(raw)).value;
+  return new Set(
+    [...(set?.viewport ?? []), ...(set?.container ?? [])].map(
+      breakpoint => breakpoint.id
+    )
+  );
+}
+
+/** What a refused change of the screen sizes is told while styles wait. */
+const SIZES_WHILE_STYLES_WAIT =
+  "Some shared style changes aren't published yet. Publish or discard them first, then change the screen sizes: removing one, or undoing a removal, changes those styles too.";
+
+/**
+ * Whether a write moves the site's screen size ids (one removed, one put
+ * back) and rewrites the shared styles in the same write.
+ */
+function movesSizesWithStyles(hook: DesignWriteHook): boolean {
+  const data = hook.data;
+  if (data === undefined) return false;
+  if (!Object.hasOwn(data, "breakpoints") || !Object.hasOwn(data, "classes")) {
+    return false;
+  }
+  const was = breakpointIdsOf(hook.originalData?.breakpoints);
+  const now = breakpointIdsOf(data.breakpoints);
+  const moved = was.size !== now.size || [...was].some(id => !now.has(id));
+  return moved && !sameStoredValue(data.classes, hook.originalData?.classes);
+}
+
+/**
+ * Refuse a caller's write that moves the site's screen sizes and rewrites the
+ * shared styles with them (a removal stripping the sizes' values, an undo
+ * putting them back) while a shared style's change waits for Publish.
+ *
+ * Such a write changes the styles as edited, while the published value of a
+ * waiting style is kept apart; the two could no longer be told apart from
+ * one change, so a removal or its undo would reach the live site for some
+ * styles and not for others. One rule closes that whole case: those changes
+ * are published or discarded first. A write that moves the sizes without
+ * touching the styles (no style holds values under them), or a style change
+ * when none waits, passes. Server code acting as nobody is trusted.
+ */
+function refuseSizesWhileStylesWait(hook: DesignWriteHook): void {
+  if (!madeByCaller(hook) || !movesSizesWithStyles(hook)) return;
+  const waiting = readDesignChanges(
+    hook.originalData?.[DESIGN_CHANGES_FIELD]
+  ).pending;
+  if (!Object.keys(waiting).some(key => key.startsWith("style:"))) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message: SIZES_WHILE_STYLES_WAIT,
+    logContext: { reason: "screen-sizes-while-styles-wait" },
+  });
+}
+
+/**
+ * The Single's last step before a write is stored: each design value an
+ * author's write changes is recorded as waiting for Publish, with the value
+ * the live site keeps using (`site-style-drafts`). After validation, so every
+ * guard and validator has judged the sections as the builder will draw them.
+ * A write that changes no design value stores nothing more.
+ */
+function recordDesignChanges(
+  now: () => Date = () => new Date()
+): (hook: DesignWriteHook) => Record<string, unknown> | undefined {
+  return hook => {
+    const data = hook.data;
+    if (data === undefined || hook.context?.[DESIGN_CHANGES_WRITE] === true) {
+      return undefined;
+    }
+    const touches = ["tokens", "fonts", "classes"].some(section =>
+      Object.hasOwn(data, section)
+    );
+    if (!touches) return undefined;
+    const stored = readDesignChanges(hook.originalData?.[DESIGN_CHANGES_FIELD]);
+    const after = designSectionsAfter(hook.originalData, data);
+    // A write that does not wait changes nothing that waits, except that a
+    // waiting value it puts back to its live value waits no longer.
+    const next = designWriteWaits(hook)
+      ? draftedChanges(stored, {
+          before: designSectionsOf(hook.originalData),
+          after,
+          ...(hook.user === undefined ? {} : { by: hook.user.id }),
+          at: now().toISOString(),
+        })
+      : liveWrittenChanges(stored, {
+          before: designSectionsOf(hook.originalData),
+          after,
+          ...(hook.user === undefined ? {} : { by: hook.user.id }),
+          at: now().toISOString(),
+        });
+    if (sameStoredValue(next, stored)) return undefined;
+    return { ...data, [DESIGN_CHANGES_FIELD]: next };
+  };
+}
+
 /**
  * The Site Style single: the one global, versioned, access-controlled
  * document a site's stored style edits live in.
@@ -804,8 +1078,10 @@ function restoredTier(
  *   accident.
  * - NO code-defined access block, so read and update alike fall through to the
  *   `read-site-style` / `update-site-style` permissions seeded with the single.
- *   A published render is unaffected: it reads through the Direct API, whose
- *   `overrideAccess` default returns before any rule is consulted.
+ *   A published render is unaffected: its loaders read the stored sections
+ *   as the server, since every published page compiles them into the public
+ *   CSS a visitor is served. Nothing else the permission guards (the version
+ *   list, a version, a diff or the autosave) is read that way.
  * - Plain `json` fields rather than structured ones, because the shapes are
  *   the ENGINE's contracts and the style studios that will edit them write
  *   whole sections at a time; a field-per-property schema here would be a
@@ -819,7 +1095,13 @@ export function siteStyleSingle(
    * The in-use check a write dropping a variable is judged by, once the
    * plugin is installed; absent, such a write is not judged.
    */
-  variablesInUse?: () => VariablesInUseCheck | undefined
+  variablesInUse?: () => VariablesInUseCheck | undefined,
+  /**
+   * The variables the record holds when it is first created: a new site's
+   * starter values (`site-style-starter`), or nothing. Read by core only
+   * when it creates the row, so a stored record is never changed by it.
+   */
+  firstTokens?: () => unknown
 ): SingleConfig {
   return defineSingle({
     slug: SITE_STYLE_SLUG,
@@ -829,7 +1111,11 @@ export function siteStyleSingle(
     // change is made rather than what is wrong with a value it may not set.
     hooks: {
       beforeValidate: [
-        // First, so every guard below judges the classes it remakes: a text
+        // A setting the site's code locks is refused before anything else
+        // judges the write: whichever door it came through, the answer is
+        // that the code sets it.
+        lockedSettingsGuard(policy.defaults),
+        // Next, so every guard below judges the classes it remakes: a text
         // style's fluid size follows a change of the range in this same write.
         fluidClassesFollowRange(policy.defaults, sharedStyleName),
         refuseBreakpointsOutsideSettings,
@@ -838,36 +1124,64 @@ export function siteStyleSingle(
         sharedStyleGuard(openRemoval, policy.defaults),
         variableRemovalGuard(variablesInUse, policy.defaults),
         sharedStyleVariableGuard(policy.defaults),
+        // What waits for Publish moves only through its routes.
+        ignoreDesignChangesOutsideTheirRoutes,
+        // A removal of a screen size, or its undo, waits for the shared
+        // style changes to be published or discarded first.
+        refuseSizesWhileStylesWait,
       ],
+      // Last, on the sections every guard above has judged: an author's
+      // change of a design value waits for Publish.
+      beforeChange: [recordDesignChanges()],
     },
-    // No `access` block, deliberately: read and update both fall through to
-    // the `read-site-style` / `update-site-style` permissions seeded with the
-    // single and granted to super_admin, so a role reaches this document only
-    // by being given one.
+    // Updating it also asks the role's "Edit the design system" switch, on
+    // every door to the Single (its REST route, the Direct API as a person),
+    // as the Design routes ask it: a rule only narrows, after the
+    // `update-site-style` permission it sits behind.
+    access: { update: holdsDesignSystemRight },
+    // No read rule, deliberately: read falls through to the
+    // `read-site-style` permission seeded with the single and granted to
+    // super_admin, so a role reaches this document only by being given one.
     //
     // A code-defined read rule cannot serve the anonymous render it would be
     // written for. A signed-in check refuses an absent user before consulting
     // any rule, singles are not public endpoints, and the published page does not
-    // use the route at all — `loadSiteStyle` reads through the Direct API,
-    // whose `overrideAccess` default returns from `checkSingleAccess` before
-    // the rule is reached. What such a rule DOES reach is every authenticated
+    // use the route at all — `loadSiteStyle` asks the Direct API for the
+    // server's trust in so many words, which returns from `checkSingleAccess`
+    // before the rule is reached. That trust is sound because the loader
+    // returns only the sections every published page compiles into public
+    // CSS (tokens, fonts, classes, breakpoints) and the document's version.
+    // What such a rule DOES reach is every authenticated
     // principal, returning ahead of the permission lookup, and the `read`
     // action spans more than the published document: the version list, a
     // version, a version diff and the autosave recovery point all resolve to
     // `read` on this slug. None of those is emitted into a public page.
     admin: {
+      // Kept out of the admin's Content menu and table: its form shows these
+      // settings as JSON text, and they are edited in the builder's Design
+      // panel and Settings instead. Hidden only from navigation; the Single
+      // keeps its route, its API and its permissions, as the plugin's other
+      // two Singles do.
+      hidden: true,
       icon: "Palette",
       description:
-        "Site-wide design tokens, fonts, classes and breakpoints for pages built from blocks.",
+        "Site-wide variables, fonts, shared styles and screen sizes for pages built from blocks.",
     },
     fields: [
       json({
         name: "tokens",
-        label: "Design tokens",
+        label: "Variables",
         validate: refusing(raw => checkStoredTokens(raw, policy)),
+        // Answering nothing leaves the column empty, as no default does:
+        // core stores a default only where one is given.
+        ...(firstTokens === undefined
+          ? {}
+          : {
+              defaultValue: firstTokens as () => Record<string, unknown>,
+            }),
         admin: {
           description:
-            'A token set: { tokens: [{ id?, name, label?, kind, values: { light, dark? }, fluid?: { small, large }, group? }], prefix?, darkMode?, fluidRange?: { min, max }, order?: [identity], builtInColoursShown?: boolean, siteText?: { body?, h1?…h6?, link?, button?, caption? } }. Values are per mode; "light" is what a reader with no mode set resolves. `id` is the token\'s stable identity — set it once and a later rename of `name` leaves every page that references the token working; omit it and the name is the identity. `fluid` is the two sizes in px a fluid size was made from, and `fluidRange` the screen widths in px it grows between (360 to 1280 when absent). `group` is the named group a colour is listed under and `order` the identities of the colours in the order they are listed, both display-only. `builtInColoursShown: false` leaves the built-in colours the site does not use out of the Design panel and the colour pickers; they are still written on every page. `siteText` sets the text of every page: each row holds `fontFamily`, `fontSize` and `lineHeight` (a variable reference such as { $token: "font-size.h2" } or a value; the Body font is `body.fontFamily` set to { $token: "font.body" } and the Headings font is `fontFamily` set to { $token: "font.heading" } on every heading row), and the `link` row `color`, `hoverColor` and `underline` ("always", "hover" or "never") instead; a row left out keeps its built-in value.',
+            'The site\'s variables: { tokens: [{ id?, name, label?, kind, values: { light, dark? }, fluid?: { small, large }, group?, purpose? }], prefix?, darkMode?, fluidRange?: { min, max }, order?: [identity], builtInColoursShown?: boolean, siteText?: { body?, h1?…h6?, link?, button?, caption? } }. Values are per mode; "light" is what a reader with no mode set resolves. `id` is the variable\'s stable identity — set it once and a later rename of `name` leaves every page that references the variable working; omit it and the name is the identity. `fluid` is the two sizes in px a fluid size was made from, and `fluidRange` the screen widths in px it grows between (360 to 1280 when absent). `group` is the named group a color is listed under and `order` the identities of the colors in the order they are listed, both display-only. `purpose` is what a spacing value is for ("padding", "margin", "gap" or "any"), which the editor\'s lists offer it by; it changes no page. `builtInColoursShown: false` leaves the built-in colors the site does not use out of the Design panel and the color pickers; they are still written on every page. `siteText` sets the text of every page: each row holds `fontFamily`, `fontSize` and `lineHeight` (a variable reference such as { $token: "font-size.h2" } or a value; the Body font is `body.fontFamily` set to { $token: "font.body" } and the Headings font is `fontFamily` set to { $token: "font.heading" } on every heading row), and the `link` row `color`, `hoverColor` and `underline` ("always", "hover" or "never") instead; a row left out keeps its built-in value.',
         },
       }),
       json({
@@ -894,12 +1208,24 @@ export function siteStyleSingle(
         },
       }),
       json({
+        name: DESIGN_CHANGES_FIELD,
+        label: "Design changes waiting to be published",
+        validate: (value: unknown): string | true => {
+          const issues = designChangesIssues(value);
+          return issues.length === 0 ? true : issues.join(" ");
+        },
+        admin: {
+          description:
+            'The design changes waiting to be published: { pending: { [value]: { had, before?, by?, at } }, published: { [value]: { by?, at } } }. A value is "token:<identity>", "text:<row>", "tokens:<setting>", "font:<face>" or "style:<id>". A published page reads the sections above with each waiting value put back to `before` (absent where `had` is false). Written by the Single itself and by the publish and discard routes; empty on a site with nothing waiting.',
+        },
+      }),
+      json({
         name: "breakpoints",
-        label: "Breakpoints",
+        label: "Screen sizes",
         validate: refusing(checkStoredBreakpoints),
         admin: {
           description:
-            "The site's breakpoints: { viewport: [{ id, label, maxWidth? }], container: [...] }. Ids must be unique across both axes; the base breakpoint has no maxWidth.",
+            "The site's screen sizes: { viewport: [{ id, label, maxWidth? }], container: [...] }. Ids must be unique across both axes; the base screen size has no maxWidth.",
         },
       }),
     ],
@@ -943,10 +1269,11 @@ function storedSiteStyleOf(doc: unknown): StoredSiteStyle {
  * editor's route answers as it is.
  *
  * Read with whatever access posture the reader has, unless `overrideAccess` is
- * set. Only the editor's route sets it, after deciding who may ask: every
- * published page compiles these sections into the CSS a visitor is served.
- * The published render does not, so a host handing it a reader that enforces
- * access keeps that enforcement.
+ * set. The published render's loaders set it ({@link loadSiteStyle} and the
+ * package root's), since every published page compiles these sections into
+ * the CSS a visitor is served; a route sets it after deciding who may ask.
+ * What this returns is those four sections and the version, never the
+ * Single's version list, a diff or the autosave.
  */
 export async function readStoredSiteStyle(args: {
   nextly: SiteStyleReader;
@@ -964,12 +1291,57 @@ export async function readStoredSiteStyle(args: {
  */
 export async function readStoredSiteStyleVersioned(
   args: Parameters<typeof readStoredSiteStyle>[0]
-): Promise<{ stored: StoredSiteStyle; rev: string | undefined }> {
+): Promise<{
+  stored: StoredSiteStyle;
+  rev: string | undefined;
+  /** The design changes waiting to be published, as the same read gave them. */
+  changes: StoredDesignChanges;
+}> {
   const doc = await args.nextly.findSingle({
     slug: args.slug ?? SITE_STYLE_SLUG,
     ...(args.overrideAccess === true ? { overrideAccess: true } : {}),
   });
-  return { stored: storedSiteStyleOf(doc), rev: documentVersionOf(doc) };
+  return {
+    stored: storedSiteStyleOf(doc),
+    rev: documentVersionOf(doc),
+    changes: readDesignChanges(
+      typeof doc === "object" && doc !== null
+        ? (doc as Record<string, unknown>)[DESIGN_CHANGES_FIELD]
+        : undefined
+    ),
+  };
+}
+
+/**
+ * The stored site style as the live site uses it: each design change still
+ * waiting put back to the value the site published. The stored record as it
+ * is where nothing waits, so a site with no unpublished design change pays
+ * nothing for this, and nothing an author is still trying reaches a visitor.
+ */
+export function publishedStoredSiteStyle(
+  stored: StoredSiteStyle,
+  changes: StoredDesignChanges
+): StoredSiteStyle {
+  if (Object.keys(changes.pending).length === 0) return stored;
+  return { ...stored, ...publishedSections(stored, changes) };
+}
+
+/**
+ * The stored site style a published page is drawn with: one read of the
+ * Single, past its own read permission for the reason {@link loadSiteStyle}
+ * gives, with the design changes still waiting left out.
+ */
+export async function readPublishedSiteStyle(args: {
+  nextly: SiteStyleReader;
+  /** The Single's RESOLVED slug, where a host renamed it. */
+  slug?: string;
+}): Promise<StoredSiteStyle> {
+  const { stored, changes } = await readStoredSiteStyleVersioned({
+    nextly: args.nextly,
+    overrideAccess: true,
+    ...(args.slug === undefined ? {} : { slug: args.slug }),
+  });
+  return publishedStoredSiteStyle(stored, changes);
 }
 
 /**
@@ -987,7 +1359,11 @@ export async function readStoredSiteStyleVersioned(
  */
 export async function loadSiteStyle(args: {
   nextly: SiteStyleReader;
-  defaults?: SiteStyleData;
+  /**
+   * The site style the site's code states, as `pageBuilder({ siteStyle })`
+   * takes it: hand both the same object.
+   */
+  defaults?: SiteStyleOptions;
   /** The Single's RESOLVED slug, where a host renamed it. */
   slug?: string;
 }): Promise<SiteStyleData> {
@@ -1001,13 +1377,22 @@ export async function loadSiteStyle(args: {
 export async function loadSiteStyleVersioned(
   args: Parameters<typeof loadSiteStyle>[0]
 ): Promise<{ style: SiteStyleData; rev: string | undefined }> {
-  // The slug alone, never an access override: this is published, and its
-  // read keeps the posture of the reader it was handed.
+  // Read as the server, whoever the page is drawn for: this returns only the
+  // stored tokens, fonts, classes and breakpoints and the document's version,
+  // and every published page compiles those sections into the public CSS a
+  // signed-out visitor is served. Nothing else the Single's read permission
+  // guards (its version list, a version, a diff or the autosave) is read
+  // here. The trust stays inside this loader; a caller has no option to
+  // change it.
   const { stored, rev } = await readStoredSiteStyleVersioned({
     nextly: args.nextly,
+    overrideAccess: true,
     ...(args.slug === undefined ? {} : { slug: args.slug }),
   });
-  return { style: resolvedSiteStyleOf(stored, args.defaults), rev };
+  return {
+    style: resolvedSiteStyleOf(stored, codeSiteStyle(args.defaults)),
+    rev,
+  };
 }
 
 /** The site style a stored record resolves to over the code's defaults. */

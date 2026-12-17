@@ -215,10 +215,13 @@ describe("the errors a command can end with", () => {
   it("no command ends with exit 1 except through the error shape", () => {
     // `exitWithError` prints the shape and exits; a run exits after `reportCliError` (`run.ts`),
     // and the entry point's last handler covers the CLI failing to load before any command exists.
+    // `exitRun` is the run's way out for a code a caller already decided, once its usage data
+    // is sent; it decides no status of its own.
     const allowed = new Set([
       join("cli", "errors", "report.ts"),
       join("cli", "run.ts"),
       join("cli", "nextly.ts"),
+      join("cli", "usage-data", "exit.ts"),
     ]);
     const literal = /process\.exit\(\s*1\s*\)|process\.exitCode\s*=\s*1\b/;
     // A status worked out at run time ends a command too. Each is a command's own verdict, and

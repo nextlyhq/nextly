@@ -1,0 +1,25 @@
+---
+title: PLUGIN_DOES_NOT_FIT
+description: "The version of a plugin `nextly plugins add` would add does not fit this site: its Nextly versions, its databases, the plugins it requires, or the plugins it can't run beside."
+---
+
+## Cause
+
+The version of a plugin `nextly plugins add` would add does not fit this site: its Nextly versions, its databases, the plugins it requires, or the plugins it can't run beside.
+
+Before anything is installed, `nextly plugins add` reads the declaration of the version it would add (the `nextly` key of its package.json) and checks it against your site: the Nextly versions it works with, the databases it supports, the plugins it requires (present and in range), the plugins it works with (in range where you have them), and the plugins it can't run beside. The version it would add fails at least one of those checks, and the message names each reason. Where an earlier published version fits, the message names it and the command that adds it. Your package.json, lockfile and `node_modules` were not changed.
+
+## Fix
+
+- Where the message names an earlier version that fits, run the command it gives: `nextly plugins add <name>@<version>`.
+- For a Nextly version out of range, upgrade Nextly with `nextly upgrade`, or add a version of the plugin made for your release.
+- For a database, a required plugin or a conflicting plugin, change what the reason names, then run the command again; or ask the plugin's author for a version that fits.
+
+## Example
+
+```text
+✗ @acme/seo 2.0.0 doesn't fit this site.
+  Why:  It needs Nextly >=0.1.0, and this site has 0.0.2-alpha.88. Nothing was installed or changed.
+  Next: Version 1.4.0 fits this site. Run `nextly plugins add @acme/seo@1.4.0` to add it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-does-not-fit  (PLUGIN_DOES_NOT_FIT)
+```

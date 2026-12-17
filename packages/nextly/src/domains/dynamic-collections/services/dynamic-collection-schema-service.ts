@@ -68,6 +68,7 @@ import {
   junctionTableNameFor,
   junctionTablesOf,
   usesJunctionTable,
+  asDraftRowColumnField,
   asSingleRowColumnField,
   fieldsStoredOnRow,
   getColumnDescriptor,
@@ -1801,6 +1802,26 @@ ${allColumnDefs.join(",\n")}
         tableName,
         singleOld ?? oldFields,
         singleNew ?? newFields,
+        options
+      );
+    }
+    // A collection's columns before and after, as a table keeping drafts stores them: its required
+    // fields' columns accept NULL (`draftRowFields`), so making one required tightens no column.
+    const draftOld = this.draftRowFields(
+      tableName,
+      oldFields,
+      options?.wasStatus === true
+    );
+    const draftNew = this.draftRowFields(
+      tableName,
+      newFields,
+      (options?.hasStatus ?? options?.wasStatus) === true
+    );
+    if (draftOld || draftNew) {
+      return this.generateAlterTableMigration(
+        tableName,
+        draftOld ?? oldFields,
+        draftNew ?? newFields,
         options
       );
     }
@@ -4203,13 +4224,55 @@ CREATE INDEX IF NOT EXISTS ${q(j.idxTarget)} ON ${q(j.table)}(${q(j.targetColumn
   private rowColumnFields(
     tableName: string,
     fields: FieldDefinition[],
-    options?: { isSingle?: boolean }
+    options?: { isSingle?: boolean; hasStatus?: boolean }
   ): FieldDefinition[] {
     // Those inside a group with no name are stored where it sits, as the runtime table and the
     // desired schema read them (`fieldsStoredOnRow`): handed the group itself, column naming read
-    // its missing name and stopped. A Single's, those included, in its table's shape.
+    // its missing name and stopped. A Single's, those included, in its table's shape, and a
+    // collection's keeping drafts in its (`draftRowFields`).
     const stored = fieldsStoredOnRow(fields);
-    return this.singleRowFields(tableName, stored, options?.isSingle) ?? stored;
+    return (
+      this.singleRowFields(tableName, stored, options?.isSingle) ??
+      (options?.isSingle === true
+        ? null
+        : this.draftRowFields(
+            tableName,
+            stored,
+            options?.hasStatus === true
+          )) ??
+      stored
+    );
+  }
+
+  /**
+   * A collection's fields as its table stores them while it keeps drafts (`asDraftRowColumnField`):
+   * a required field's column accepts NULL, since a draft may leave it empty and publishing holds
+   * the entry to `required`. A required relationship keeps the delete action its `required`
+   * resolves to (`relationOnDelete`: restrict), stated on the copy, so only the column's nullability moves.
+   * Null when the table is a Single's, the collection keeps no drafts, or no field changes, so the
+   * caller goes on with the list it has.
+   */
+  private draftRowFields(
+    tableName: string,
+    fields: FieldDefinition[],
+    keepsDrafts: boolean
+  ): FieldDefinition[] | null {
+    if (!keepsDrafts || tableName.startsWith("single_")) return null;
+    const shaped = fields.map(field => {
+      const relaxed = asDraftRowColumnField(field, true);
+      if (relaxed === field || field.options?.onDelete !== undefined) {
+        return relaxed;
+      }
+      return field.type === "relationship"
+        ? {
+            ...relaxed,
+            // What `relationOnDelete` resolves a required relationship with no
+            // declared action to.
+            options: { ...field.options, onDelete: "restrict" as const },
+          }
+        : relaxed;
+    });
+    return shaped.some((field, i) => field !== fields[i]) ? shaped : null;
   }
 
   /**

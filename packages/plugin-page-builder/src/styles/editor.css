@@ -23,6 +23,21 @@
  */
 @import "@nextlyhq/builder/styles.css";
 
+/*
+ * The editor's own areas, one sheet each, beside the folders of
+ * `src/admin/editor/` they style. Imported here, after the builder's sheet and
+ * before any rule, so this file stays the one stylesheet a host loads.
+ */
+@import "./editor/pages-panel.css";
+@import "./editor/settings.css";
+@import "./editor/site-code.css";
+@import "./editor/page-settings.css";
+@import "./editor/header-footer.css";
+@import "./editor/templates.css";
+@import "./editor/site-settings.css";
+@import "./editor/top-bar.css";
+@import "./editor/page-history.css";
+
 /* ------------------------------------------------------------------ shell */
 .nx-pb-editor {
   display: flex;
@@ -132,7 +147,18 @@
   flex-direction: column;
   min-height: 0;
 }
+/* While its tabs show, the panel is as tall as the side it sits in, and only
+   the open tab's content scrolls: the title, the tabs and the search stay
+   where they are however far down a tab the author is. The Fonts screen,
+   drawn in the same place without the tabs, scrolls with the side itself. */
+.nx-pb-design--tabs {
+  height: 100%;
+}
+.nx-pb-design__tabs-root {
+  flex: 1 1 auto;
+}
 .nx-pb-design__head {
+  flex: none;
   display: grid;
   gap: 8px;
   padding: 10px 12px 8px;
@@ -186,8 +212,40 @@
   outline-offset: 1px;
 }
 .nx-pb-design__body.nx-pb-design__body {
+  --nx-pb-design-group-head: 2.5rem;
+  flex: 1 1 auto;
   margin-top: 0;
   min-height: 0;
+  overflow-y: auto;
+  /* The scrollbar's room is kept whether a tab scrolls or not, so the rows
+     keep their width from tab to tab. */
+  scrollbar-gutter: stable;
+  /* A row brought into view stops clear of the heading held over it. */
+  scroll-padding-top: var(--nx-pb-design-group-head);
+}
+/* Clear of what the Colors tab pins under its list, too. */
+.nx-pb-design__body:has(.nx-colours-foot, .nx-colour-selection) {
+  scroll-padding-bottom: 8rem;
+}
+/* The one scroller is the tab's: a list inside it that scrolled on its own
+   would hold its headings to itself rather than to the panel. */
+.nx-pb-design__body .nx-vars__body {
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+/* The heading of the group being read is held under the panel's head while
+   its rows pass under it, until the next group's takes its place. On the
+   panel's own surface, above the rows and what they draw over themselves. */
+.nx-pb-design__body .nx-vars__group-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--nx-builder-surface);
+}
+/* A group brought into view starts at the top, its own heading the one held
+   there, so it takes none of the room kept above a row. */
+.nx-pb-design__body [data-group] {
+  scroll-margin-top: calc(-1 * var(--nx-pb-design-group-head));
 }
 
 /* ------------------------------------------------------------ generic btn */
@@ -836,4 +894,206 @@
 .nx-pb-hf-picture .nx-picture {
   height: 100%;
   aspect-ratio: auto;
+}
+
+/* ---------------------------------------------- overview's two families */
+/*
+ * The Page Builder overview's "Linked" and "Copies": one above the other in
+ * a narrow content area, side by side once it is wide enough, the linked
+ * libraries taking three parts of four and the copies one. Read
+ * against the admin's `content` container, as its own layouts are.
+ */
+.nx-pb-overview-families,
+.nx-pb-overview-linked,
+.nx-pb-overview-copies {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.nx-pb-overview-families {
+  gap: 1.25rem;
+}
+
+.nx-pb-overview-linked,
+.nx-pb-overview-copies {
+  gap: 0.75rem;
+}
+
+@container content (min-width: 36rem) {
+  .nx-pb-overview-linked,
+  .nx-pb-overview-copies {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container content (min-width: 48rem) {
+  .nx-pb-overview-families {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  }
+
+  .nx-pb-overview-copies {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Three across once each card is wide enough for "Collection templates". */
+@container content (min-width: 60rem) {
+  .nx-pb-overview-linked {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* ------------------------------------------------ publish design changes */
+/* "Publish design changes · N", its own row under the Design panel's title
+   while design changes wait, and the list it opens: each change's name, its
+   old and new value, and its Discard. */
+.nx-pb-design-changes__button {
+  display: flex;
+  width: 100%;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--nx-primary-foreground);
+  background: var(--nx-primary);
+}
+.nx-pb-design-changes__button:hover {
+  background: var(--nx-primary-hover, var(--nx-primary));
+}
+.nx-pb-design-changes__button:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 2px;
+}
+.nx-pb-design-changes__button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.nx-pb-design-changes__list-pop.nx-pb-design-changes__list-pop {
+  display: grid;
+  gap: 8px;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  padding: 12px;
+}
+.nx-pb-design-changes__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--nx-foreground);
+}
+.nx-pb-design-changes__hint,
+.nx-pb-design-changes__ask {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--nx-muted-foreground);
+}
+.nx-pb-design-changes__ask {
+  flex: 1 1 100%;
+  color: var(--nx-foreground);
+}
+.nx-pb-design-changes__rows {
+  display: grid;
+  max-height: 280px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border-top: 1px solid var(--nx-border);
+}
+.nx-pb-design-changes__row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--nx-border);
+}
+.nx-pb-design-changes__change {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.nx-pb-design-changes__name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nx-foreground);
+  overflow-wrap: anywhere;
+}
+.nx-pb-design-changes__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--nx-muted-foreground);
+  overflow-wrap: anywhere;
+}
+.nx-pb-design-changes__part {
+  color: var(--nx-foreground);
+}
+.nx-pb-design-changes__to {
+  color: var(--nx-foreground);
+}
+.nx-pb-design-changes__arrow {
+  flex: none;
+}
+.nx-pb-design-changes__discard {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  cursor: pointer;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius);
+  color: var(--nx-foreground);
+  background: transparent;
+}
+.nx-pb-design-changes__discard:hover {
+  background: var(--nx-muted);
+}
+.nx-pb-design-changes__discard:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+.nx-pb-design-changes__discard:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.nx-pb-design-changes__problem {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--nx-destructive);
+}
+.nx-pb-design-changes__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* The page's Publish, offering the design changes waiting. */
+.nx-pb-design-changes__offer.nx-pb-design-changes__offer {
+  max-width: 34rem;
+}
+.nx-pb-design-changes__offer .nx-pb-design-changes__footer {
+  flex-wrap: nowrap;
+}
+/* The design changes a refused screen-size change waits on, in its step. */
+.nx-pb-waiting-changes {
+  display: grid;
+  gap: 8px;
+}
+.nx-pb-waiting-changes > p {
+  margin: 0;
+}
+.nx-pb-waiting-changes__rows.nx-pb-waiting-changes__rows {
+  max-height: 240px;
 }

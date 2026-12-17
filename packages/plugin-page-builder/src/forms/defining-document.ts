@@ -42,12 +42,7 @@ import {
 } from "@nextlyhq/blocks-react";
 
 import { PAGES_CONTENT_FIELD } from "../collections/pages";
-import {
-  entryDesignKey,
-  TEMPLATE_COLLECTION_FIELD,
-  TEMPLATE_CONTENT_FIELD,
-  TEMPLATE_ENTRY_FIELD,
-} from "../collections/templates";
+import { TEMPLATE_CONTENT_FIELD } from "../collections/templates";
 import {
   AS_THE_SYSTEM,
   asDocument,
@@ -55,6 +50,7 @@ import {
   type StoreSourceDirectApi,
   type SystemReading,
 } from "../component-store-source";
+import { readEntryDesign } from "../page-content";
 
 /** The document a post names as the one defining its form. */
 export type DefiningDocument =
@@ -125,6 +121,8 @@ export interface PublishedReadApi extends StoreSourceDirectApi<SystemReading> {
 export interface DefiningStores {
   readonly pages: string;
   readonly templates: string;
+  /** Where entries' picks of an alternate template are kept. */
+  readonly picks: string;
   readonly layouts: string;
   /** The component store: its collection and the field holding a document. */
   readonly components: { readonly collection: string; readonly field: string };
@@ -281,7 +279,7 @@ async function onePublished(
 
 /**
  * A collection entry's page as drawn: its design, its own published design
- * first and else its collection's, with the entry's blocks composed into the
+ * first, else the alternate it picked, else its collection's, with the entry's blocks composed into the
  * design's Entry content, each read as the public reads them, as the
  * entry's page is.
  */
@@ -298,27 +296,16 @@ async function entryDrawnNodes(
     ...language,
   });
   if (entry === null) return null;
-  const own = entryDesignKey(document.collection, document.id);
-  const { items } = await api.find({
-    collection: stores.templates,
-    where: {
-      or: [
-        { [TEMPLATE_ENTRY_FIELD]: { equals: own } },
-        { [TEMPLATE_COLLECTION_FIELD]: { equals: document.collection } },
-      ],
-    },
-    status: "published",
-    overrideAccess: false,
-    limit: 2,
-    depth: 0,
-    ...language,
-  } as never);
-  const rows = items as readonly Record<string, unknown>[];
-  // Compared again exactly, the own design first, as the route draws it.
-  const design =
-    rows.find(row => row[TEMPLATE_ENTRY_FIELD] === own) ??
-    rows.find(row => row[TEMPLATE_COLLECTION_FIELD] === document.collection);
-  const drawn = asDocument(design?.[TEMPLATE_CONTENT_FIELD]);
+  // The design the entry's page shows, through the same read the content
+  // route draws it with: its own, else the alternate it picked, else the
+  // default, each as the public reads it.
+  const design = await readEntryDesign(
+    api,
+    { templates: stores.templates, picks: stores.picks },
+    document,
+    locale
+  );
+  const drawn = asDocument(design?.document);
   if (drawn === null) return null;
   // Cut under the site's limits, where the entry's page cuts it: under the
   // defaults, a form past them would be drawn and then never found here.

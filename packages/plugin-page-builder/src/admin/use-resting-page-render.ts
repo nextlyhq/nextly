@@ -36,7 +36,7 @@ import {
   useComponentLibrary,
   type ComponentLibraryState,
 } from "./component-library-client";
-import { usePictureContext } from "./editor/canvas-page-context";
+import { usePictureContext } from "./editor/canvas/canvas-page-context";
 import {
   pageRenderInputs,
   readDocumentLimits,

@@ -31,8 +31,8 @@ const EVERY_KIND = [
 /** The collections this test's reader may create in. */
 let mayCreate: string[] = [];
 
-vi.mock("@admin/hooks/queries/useCollections", () => ({
-  useEveryNavCollection: () => ({
+vi.mock("@admin/hooks/queries/useContentMenu", () => ({
+  useContentMenuCollections: () => ({
     data: offered,
     isLoading: false,
     error: null,

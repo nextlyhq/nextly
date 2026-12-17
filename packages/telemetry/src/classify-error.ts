@@ -1,4 +1,14 @@
-import type { ErrorCode } from "./events.js";
+import type { INSTALL_ERROR_CODES } from "./usage/catalog.js";
+
+/**
+ * The installer's fixed error codes for a failure. A cancel is not one, nor
+ * is a refusal for missing answers: the installer sends those two itself,
+ * where they happen, so no error is ever classified as either.
+ */
+export type ErrorCode = Exclude<
+  (typeof INSTALL_ERROR_CODES)[number],
+  "cancelled" | "answers_missing"
+>;
 
 export type ClassifyScope =
   | "install"

@@ -46,7 +46,7 @@ describe("GeneralTab description write path", () => {
     const onChange = vi.fn();
     render(<Controlled initial={baseField} onChange={onChange} />);
 
-    const desc = screen.getByLabelText(/^description$/i);
+    const desc = screen.getByLabelText(/^help text$/i);
     await user.type(desc, "Used in lists and SEO");
 
     const last = onChange.mock.lastCall?.[0] as BuilderField;
@@ -64,7 +64,7 @@ describe("GeneralTab description write path", () => {
     };
     render(<Controlled initial={seeded} onChange={onChange} />);
 
-    const desc = screen.getByLabelText(/^description$/i);
+    const desc = screen.getByLabelText(/^help text$/i);
     await user.type(desc, "Hint text");
 
     const last = onChange.mock.lastCall?.[0] as BuilderField;
@@ -80,7 +80,7 @@ describe("GeneralTab description write path", () => {
     };
     render(<Controlled initial={seeded} />);
 
-    const desc = screen.getByLabelText(/^description$/i) as HTMLTextAreaElement;
+    const desc = screen.getByLabelText(/^help text$/i) as HTMLTextAreaElement;
     expect(desc.value).toBe("Existing hint");
   });
 
@@ -98,7 +98,7 @@ describe("GeneralTab description write path", () => {
     };
     render(<Controlled initial={seeded} />);
 
-    const desc = screen.getByLabelText(/^description$/i) as HTMLTextAreaElement;
+    const desc = screen.getByLabelText(/^help text$/i) as HTMLTextAreaElement;
     expect(desc.value).toBe("Canonical value");
   });
 });

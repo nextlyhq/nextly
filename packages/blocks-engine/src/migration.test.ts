@@ -1132,6 +1132,59 @@ describe("a step's drops", () => {
     });
   });
 
+  it("keep a style exposure whatever a step renames or drops", () => {
+    // A block style is worn in the node's classes, not in the prop its fixed
+    // path names, so a step renaming or dropping a prop of that name leaves
+    // the property and its variant values as they were.
+    const component: ComponentDocument = {
+      formatVersion: 1,
+      kind: "component",
+      nodes: [
+        {
+          id: "chip",
+          type: "x/chip",
+          version: 1,
+          props: { blockStyle: "kept" },
+          classes: ["chip-dark"],
+        },
+      ],
+      exposed: [
+        {
+          id: "look",
+          label: "Style",
+          nodeId: "chip",
+          propPath: "blockStyle",
+          type: "style",
+        },
+      ],
+      variants: {
+        active: { label: "Active", overrides: { look: "chip-yellow" } },
+      },
+    };
+    const renaming = {
+      version: 2,
+      migrate: { 1: same },
+      renames: { 1: { blockStyle: "tone" } },
+    };
+    const renamed = migrateDocument(
+      component,
+      source({ "x/chip": renaming })
+    ).doc;
+    expect(exposedOf(renamed)).toEqual(component.exposed);
+    const dropped = migrateDocument(
+      component,
+      source({
+        "x/chip": {
+          version: 2,
+          migrate: { 1: same },
+          drops: { 1: ["blockStyle"] },
+        },
+      })
+    ).doc;
+    expect(exposedOf(dropped)).toEqual(component.exposed);
+    expect(variantsOf(dropped)).toEqual(component.variants);
+  });
+
   it("keep a variant's value for an id another exposure still carries", () => {
     // Stored data can hold one id on two rows; while one remains, the field
     // is live and its variant values stay.

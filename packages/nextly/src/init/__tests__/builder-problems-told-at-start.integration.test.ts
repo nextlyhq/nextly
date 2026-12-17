@@ -182,7 +182,7 @@ describe.each(getConfiguredTestDialects())(
         adapter: await adapterFor(),
       } as never);
       await startSettled();
-      return nextly.find({ collection: "cases" });
+      return nextly.find({ overrideAccess: true, collection: "cases" });
     }
 
     it("in production says it once, in names and codes, and serves the collection", async () => {
@@ -231,7 +231,7 @@ describe.each(getConfiguredTestDialects())(
       // read already: each of the others once, and nothing more for the warning.
       expect(loaderReads(withProblem)).toEqual([
         "dynamic_singles",
-        "dynamic_components",
+        "dynamic_field_groups",
       ]);
       expect(said(AT_START)).toHaveLength(1);
     }, 300_000);

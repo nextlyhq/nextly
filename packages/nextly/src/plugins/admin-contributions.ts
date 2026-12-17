@@ -58,7 +58,8 @@ export type HeaderButtonId = "github" | "discord" | "docs" | "notifications";
  *
  * - `"bar"`, the top bar's right end, on every page (the default);
  * - `"rail-foot"`, the icon rail's foot, just above the Inbox;
- * - `"menu"`, the person's menu, under "Help and community".
+ * - `"menu"`, the person's menu: the first two plugins' items under their
+ *   own divider, and any more in the rail's Help menu and the command palette.
  *
  * The bar and the rail's foot take a component and keep it mounted for as long
  * as the bar is, so it may draw nothing and only register what a page needs.
@@ -128,7 +129,10 @@ export interface PluginHeaderSlotContributions extends PluginHeaderHideOptions {
 export interface PluginHeaderUserMenuContributions
   extends PluginHeaderHideOptions {
   place: "menu";
-  /** The entry drawn under "Help and community" while the menu is open. */
+  /**
+   * The entry drawn while the person's menu is open, or, past the menu's two,
+   * in the rail's Help menu and the command palette.
+   */
   item: PluginUserMenuItem;
   slot?: never;
 }
@@ -148,25 +152,29 @@ export type PluginHeaderContributions =
   | PluginHeaderUserMenuContributions;
 
 /**
- * @experimental Where a plugin's admin surfaces appear in the sidebar.
+ * @experimental Where one of a plugin's menu items, or one of its pages,
+ * appears in the admin menu: `"standalone"` in the main menu, as the plugin's
+ * own item and panel (drawn with the icon it declares in
+ * `contributes.admin.appearance`); inside `"collections"`, `"singles"`,
+ * `"users"` (the Users group of the Settings menu) or `"settings"`; or
+ * `"none"`, in no menu, by choice.
  *
  * A closed vocabulary rather than a free string, so a typo is a compile error
- * instead of a page that quietly appears nowhere. `"standalone"` gives the
- * plugin its own top-level entry, drawn with the icon it declares in
- * `contributes.admin.appearance`.
+ * instead of a page that quietly appears nowhere. There is no Plugins place.
  *
  * Omitting it is the common case and is not the same as choosing a default:
  * an absent value defers to the plugin's own `placement`, so a plugin that has
- * already said where it lives does not repeat itself per page.
+ * already said where it lives does not repeat itself per item. An item whose
+ * plugin names no place either gets no menu link, and a development start
+ * warns about its page.
  */
 export type PluginNavSection =
-  | "dashboard"
+  | "standalone"
   | "collections"
   | "singles"
-  | "media"
-  | "plugins"
+  | "users"
   | "settings"
-  | "standalone";
+  | "none";
 
 /**
  * @experimental A heading in a standalone plugin's own panel, which the items
@@ -236,6 +244,7 @@ type PluginMenuItemNumber =
        */
       count?: PluginItemCount;
       badge?: never;
+      hidesAtZero?: never;
     }
   | {
       /**
@@ -244,6 +253,15 @@ type PluginMenuItemNumber =
        * standalone panel, on a top-level item.
        */
       badge?: PluginItemCount;
+      /**
+       * @experimental Leave the whole item out of the panel while its badge
+       * reads 0: an item that is only worth a visit while something needs
+       * doing, such as a list of problems to fix. Shown while the number is
+       * still being read, or could not be read, so a slow or failed count
+       * never hides a way in. Absent, the item is always shown, as before.
+       * Taken only with `badge`.
+       */
+      hidesAtZero?: boolean;
       count?: never;
     };
 
@@ -297,11 +315,19 @@ export interface PluginMenuItemFields {
   icon?: string;
   /** Sort order within the plugin's items; lower = higher. Default 100. */
   order?: number;
-  /** Hide the item unless the current user holds this permission (client-gated, D36). */
-  requiredPermission?: PermissionSlug;
   /**
-   * @experimental Which sidebar section lists this item. Defers to the
-   * plugin's own `placement` when omitted.
+   * Hide the item unless the current user holds this permission, or any one
+   * of them where a list is given (client-gated, D36). An empty list or an
+   * empty text stops the start: leave the field out for an item everyone may
+   * see.
+   */
+  requiredPermission?: PermissionSlug | readonly PermissionSlug[];
+  /**
+   * @experimental The place this item is drawn in (`PluginNavSection`),
+   * chosen per item. Defers to the plugin's own `placement` when omitted. A
+   * site can move it in `admin.pluginOverrides[<plugin>].items[<to>]`. A
+   * place never grants access: `requiredPermission` and the page's own
+   * permission decide who sees it.
    */
   section?: PluginNavSection;
   /**
@@ -324,11 +350,19 @@ export interface PluginAdminPage {
   path: string;
   /** Component rendered for this page. */
   component: ComponentPath;
-  /** Required permission to view the page (route-level RBAC, D36). */
-  requiredPermission?: PermissionSlug;
+  /**
+   * Required permission to view the page (route-level RBAC, D36): one, or a
+   * list of which any one opens it. An empty list or an empty text stops the
+   * start: leave the field out for a page every signed-in user may open.
+   */
+  requiredPermission?: PermissionSlug | readonly PermissionSlug[];
   /**
    * @experimental Which sidebar section is selected while this page is open.
-   * Defers to the plugin's own `placement` when omitted.
+   * When omitted, the page takes the place of a menu item linking to it, and
+   * without one, the plugin's own `placement`. A page that lands in no place
+   * this way, and does not name `"none"`, is warned about at a development
+   * start: it opens only by its address, from links inside the plugin's own
+   * pages, and, as the plugin's main page, from its "Open".
    *
    * The page's URL is namespaced under the plugin, so without this the rail
    * could only ever say "Plugins" — a plugin that lives under Settings would
@@ -402,6 +436,17 @@ export interface PluginCollectionView {
    */
   documentActions?: PluginDocumentActionOverrides;
   /**
+   * @experimental Where the admin asks, for entries of this collection, why
+   * a built-in action can't run on one of them now, or what the admin's
+   * question before it should say: a route of the plugin's own (see
+   * `PluginActionHoldsDeclaration`). The admin asks it once for the entries
+   * a list shows and once for a document on screen, and draws each held
+   * action disabled with the reason. Where the route fails, the admin draws
+   * the actions as it does without one: the write's own checks stay the
+   * guard. One plugin per collection; a second is refused at boot.
+   */
+  actionHolds?: PluginActionHoldsDeclaration;
+  /**
    * @experimental Sections added to this collection's document panel, after
    * Details, in the order given: see `PluginPanelSection`.
    */
@@ -416,6 +461,42 @@ export interface PluginCollectionView {
    * nothing moves when the screen arrives.
    */
   foldedPanel?: boolean;
+}
+
+/**
+ * @experimental The route a collection's action holds are read from
+ * (`views[slug].actionHolds`): a GET of the plugin's own, asked with the
+ * entries' ids in {@link ACTION_HOLDS_IDS_PARAM} (comma-separated), which
+ * answers {@link PluginActionHoldsAnswer}.
+ */
+export interface PluginActionHoldsDeclaration {
+  /** The route's path within its mount, starting with `/`. */
+  path: string;
+  /** Where the route answers: its plugin's namespace (the default) or the root. */
+  mount?: PluginRouteMount;
+}
+
+/** @experimental The query parameter an action holds read names the ids in. */
+export const ACTION_HOLDS_IDS_PARAM = "ids";
+
+/**
+ * @experimental One entry's hold on one built-in action: for `"delete"`, the
+ * reason it can't run, which the admin shows beside the disabled action; for
+ * `"unpublish"`, the title and text of the question the admin asks before
+ * it, in place of its own.
+ */
+export type PluginActionHold =
+  | { readonly id: string; readonly action: "delete"; readonly reason: string }
+  | {
+      readonly id: string;
+      readonly action: "unpublish";
+      readonly title: string;
+      readonly text: string;
+    };
+
+/** @experimental What an action holds route answers. */
+export interface PluginActionHoldsAnswer {
+  readonly items: readonly PluginActionHold[];
 }
 
 /**
@@ -511,6 +592,17 @@ export interface PluginDocumentView {
    * else. Refused at boot when it names no component.
    */
   createDialog?: ComponentPath;
+  /**
+   * @experimental `true`: the view draws a document read-only for someone who
+   * may read it but not change it, so the admin opens it for them as it
+   * does for everyone else, rather than the form. The view is then handed
+   * `readOnly` with `readOnlyBecause: "access"` for as long as it is open, and
+   * no lock is claimed for them. Without it, such a reader opens the form.
+   * Who may change the document is still decided on the server, which refuses
+   * a reader's write whatever a view draws. Refused at boot when it is not
+   * `true` or `false`.
+   */
+  opensForReaders?: boolean;
 }
 
 /**
@@ -534,15 +626,20 @@ export interface PluginFieldTypeDocumentView extends PluginDocumentView {
   fieldType: string;
   /**
    * @experimental `"mainField"`: open a collection's entries, or a Single, in
-   * this view when its main field is of this view's field type, unless it
-   * says where it opens (`admin.opensIn`). The main field
-   * is the first top-level field, reading into unnamed groups as the form lays
-   * them out, that is not hidden, not the title and not `slug`.
+   * this view, on its main field, unless it says where it opens
+   * (`admin.opensIn`). The main field is its one shown top-level field
+   * (reading into unnamed groups as the form lays them out) of a type such a
+   * view opens first for, wherever that field sits, first, last or in
+   * between; or, where it has several, the one it names
+   * (`admin.mainField`). Boot refuses a collection or Single with several
+   * that names none; one made in the Schema Builder after boot opens in this
+   * view with no field named, which asks the author which one.
    *
    * Allowed only on a view scoped to a field type, and on one such view per
    * field type; boot refuses anything else. The admin still opens the form
-   * for a reader who may not update the entry, and for an entry opened in a
-   * language other than the default.
+   * for a reader who may not update the entry, unless the view also declares
+   * `opensForReaders`, and for an entry opened in a language other than the
+   * default.
    */
   opensFirst?: "mainField";
 }
@@ -752,8 +849,18 @@ export type AdminColumnContribution = AdminContributionBase & {
   kind: "column";
   label: string;
 } & (
-    | { field: string; component?: never }
-    | { component: ComponentPath; field?: never }
+    | { field: string; component?: never; beside?: never }
+    | {
+        component: ComponentPath;
+        field?: never;
+        /**
+         * @experimental `"title"` draws the cell beside each row's title, in
+         * the list's title column, rather than as a column of its own: a
+         * mark that belongs to the row's name, such as a badge. `label` then
+         * names it nowhere on screen.
+         */
+        beside?: "title";
+      }
   );
 
 /** @experimental An action on one row of a collection's entry list. */

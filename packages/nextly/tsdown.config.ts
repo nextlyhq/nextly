@@ -76,6 +76,7 @@ const serverEntries = [
   "src/api/versions-diff.ts",
   "src/api/email-providers.ts",
   "src/api/email-provider-types.ts",
+  "src/api/email-provider-descriptor-types.ts",
   "src/api/email-template-preview-types.ts",
   "src/api/dashboard-summary-types.ts",
   "src/api/jobs-list-types.ts",
@@ -177,6 +178,7 @@ const clientEntries = [
   // uses them from builds SQL — so a client reaching the list through it would
   // reach the ORM, and one writing its own copy would drift from the server.
   "src/domains/i18n/translation-filter-states.ts",
+  "src/domains/i18n/translation-queue-states.ts",
   // The keys a filter may carry only at its top level, as their own entry. The
   // admin keeps exactly these at the top level beside its own filters, and the
   // module the server judges them in imports the shape check's graph -- so a
@@ -229,6 +231,13 @@ const clientEntries = [
   // it, and the module holds types alone, so the admin takes nothing more.
   // Internal: not a public API.
   "src/domains/widgets/core-widgets/data.ts",
+  // The AI contract's names and shapes, as their own entry: the admin types
+  // its AI status and run targets by them and a package that provides AI
+  // implements them, and the module imports nothing. Not re-exported from
+  // `nextly/runtime`: that entry's declarations import Next's types, and a
+  // re-export there moves them into the declaration chunk the client-safe
+  // entries share. Experimental, as the contract is.
+  "src/domains/ai/ai-contract.ts",
   // The query-parameter formats, so a caller writes one with the same code the
   // server reads it with. Imported by the admin's API Playground and by plugin
   // admin components, which is why it is a leaf rather than a root export.
@@ -291,6 +300,9 @@ export const NEVER_BUNDLE = [
   // Native binaries that can't be bundled
   "sharp",
   "esbuild",
+  // The system keychain's binding, loaded only when the command line keeps
+  // a sign-in, so a platform without its prebuilt binary still starts.
+  "@napi-rs/keyring",
   // Database adapter packages - installed separately based on user's DB choice
   "@nextlyhq/adapter-drizzle",
   "@nextlyhq/adapter-mysql",

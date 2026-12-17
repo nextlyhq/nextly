@@ -36,9 +36,19 @@ const KEY: ApiKeyMeta = {
 };
 
 const onEditSpy = vi.fn();
+const { navigateTo } = vi.hoisted(() => ({ navigateTo: vi.fn() }));
+vi.mock("@admin/lib/navigation", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/lib/navigation")>()),
+  navigateTo,
+}));
 
-function renderTable(gates: { canEdit: boolean; canRevoke: boolean }) {
+function renderTable(gates: {
+  canEdit: boolean;
+  canRevoke: boolean;
+  activityHrefOf?: (key: ApiKeyMeta) => string;
+}) {
   onEditSpy.mockClear();
+  navigateTo.mockClear();
   render(
     <ApiKeyTable
       data={[KEY]}
@@ -47,6 +57,9 @@ function renderTable(gates: { canEdit: boolean; canRevoke: boolean }) {
       canEdit={gates.canEdit}
       canRevoke={gates.canRevoke}
       ownersVisible
+      {...(gates.activityHrefOf
+        ? { activityHrefOf: gates.activityHrefOf }
+        : {})}
     />
   );
 }
@@ -59,7 +72,13 @@ async function openRowMenu() {
   const triggers = screen.getAllByRole("button");
   for (const trigger of triggers) {
     await user.click(trigger);
-    if (screen.queryByText("Edit") || screen.queryByText("Revoke")) return true;
+    if (
+      screen.queryByText("Edit") ||
+      screen.queryByText("Revoke") ||
+      screen.queryByRole("menuitem", { name: /^Activity/ })
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -117,5 +136,57 @@ describe("ApiKeyTable row actions", () => {
     await openRowMenu();
     await waitFor(() => expect(screen.getByText("Revoke")).toBeInTheDocument());
     expect(screen.queryByText("Edit")).toBeNull();
+  });
+
+  it("offers a key's own activity where the page gives a link, named with the key, to a read-only viewer too", async () => {
+    renderTable({
+      canEdit: false,
+      canRevoke: false,
+      activityHrefOf: key => `/admin/settings/activity-log?who=key%3A${key.id}`,
+    });
+    expect(await openRowMenu()).toBe(true);
+    const item = await screen.findByRole("menuitem", {
+      name: "Activity of CI Deploy",
+    });
+    // A link, so it opens in a new tab like any other; a click still routes.
+    expect(item.tagName).toBe("A");
+    expect(item).toHaveAttribute(
+      "href",
+      `/admin/settings/activity-log?who=key%3A${KEY.id}`
+    );
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    await user.click(item);
+    expect(navigateTo).toHaveBeenCalledWith(
+      `/admin/settings/activity-log?who=key%3A${KEY.id}`
+    );
+  });
+
+  it("offers no activity where the page gives no link", async () => {
+    renderTable({ canEdit: true, canRevoke: false });
+    // The positive control: the menu opened, so the item's absence is the gate.
+    await openRowMenu();
+    await waitFor(() => expect(screen.getByText("Edit")).toBeInTheDocument());
+    expect(screen.queryByRole("menuitem", { name: /^Activity/ })).toBeNull();
+  });
+
+  it("offers a revoked key its activity alone, nothing to edit or revoke", async () => {
+    render(
+      <ApiKeyTable
+        data={[{ ...KEY, isActive: false }]}
+        onEdit={onEditSpy}
+        onRevoke={vi.fn()}
+        canEdit
+        canRevoke
+        ownersVisible
+        activityHrefOf={key =>
+          `/admin/settings/activity-log?who=key%3A${key.id}`
+        }
+      />
+    );
+    expect(await openRowMenu()).toBe(true);
+    const items = (await screen.findAllByRole("menuitem")).map(
+      item => item.textContent
+    );
+    expect(items).toEqual(["Activity of CI Deploy"]);
   });
 });

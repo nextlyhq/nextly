@@ -32,6 +32,7 @@ const EVERY_SETTING = {
   versionsMaxPerDoc: 10 as number | false,
   revalidate: false,
   webhooks: false,
+  workflow: "review",
   startingFieldType: "text",
 };
 
@@ -75,6 +76,31 @@ describe("the projection carries every setting the manifest declares", () => {
     expect(collection.versionsMaxPerDoc).toBe(10);
     expect(collection.revalidate).toBe(false);
     expect(collection.webhooks).toBe(false);
+  });
+
+  it("leaves the workflow and its drafts to the server's own save: a mirror write after adding then removing one carries neither key", () => {
+    // The server's Builder save writes both keys to the definition file, and a mirror write
+    // without them keeps what it stored. Rebuilt here from the page's settings, they could be
+    // stale (drafts a removed workflow kept), and the full replace would write the stale ones.
+    for (const kind of ["collection", "single"] as const) {
+      const entityOf =
+        kind === "collection"
+          ? collectionEntityFromSettings
+          : singleEntityFromSettings;
+      const added = entityOf("posts", EVERY_SETTING, FIELDS);
+      const removed = entityOf(
+        "posts",
+        { ...EVERY_SETTING, workflow: null },
+        FIELDS
+      );
+      for (const entity of [added, removed]) {
+        expect(entity).not.toHaveProperty("workflow");
+        expect(entity).not.toHaveProperty("drafts");
+      }
+      // The control: the mirror still carries the settings it owns.
+      expect(added.versions).toBe(true);
+      expect(added.status).toBe(true);
+    }
   });
 
   it("keeps version retention through an EDIT, not only a create", () => {

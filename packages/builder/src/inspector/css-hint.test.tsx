@@ -34,7 +34,7 @@ import {
 } from "vitest";
 
 import { keyboardFocus, withNavigationNoted } from "./css-hint";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -149,7 +149,7 @@ describe("a control's tooltip says what it writes", () => {
     mount();
     openTab("Style");
     openSection("size");
-    const screenChoice = screen.getAllByRole("radio", {
+    const screenChoice = screen.getAllByRole("button", {
       name: "Full screen",
     })[0];
     if (screenChoice === undefined) throw new Error("no Full screen choice");
@@ -170,7 +170,7 @@ describe("a control's tooltip says what it writes", () => {
     openSection("html");
     expect(
       await hintOn(screen.getByRole("textbox", { name: "Anchor (ID)" }))
-    ).toBe("id");
+    ).toBe("Lets a link jump here: #your-idid");
   });
 
   it("on Content width's Boxed, as the class it puts on the block", async () => {
@@ -188,9 +188,10 @@ describe("a control's tooltip says what it writes", () => {
     openTab("Style");
     openSection("layout");
     const modes = screen.getByRole("radiogroup", { name: "Arrange" });
+    // The choice's name first, then what it does, then what it writes.
     expect(
       await hintOn(within(modes).getByRole("radio", { name: "Grid" }))
-    ).toBe("display: grid");
+    ).toBe("GridBlocks in columns and rows.display: grid");
   });
 });
 
@@ -216,7 +217,7 @@ describe("Inside its parent's hints", () => {
     const width = screen.getByRole("radiogroup", { name: "Width" });
     expect(
       await hintOn(within(width).getByRole("radio", { name: "Fit" }))
-    ).toBe("width: fit-content");
+    ).toBe("FitAs wide as its content.width: fit-content");
   });
 });
 
@@ -229,7 +230,8 @@ describe("the tooltip on keyboard focus", () => {
     fireEvent.keyDown(document.body, { key: "Tab" });
     act(() => anchor.focus());
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
-    expect(tip.textContent).toBe("id");
+    // What it is for, then what it writes.
+    expect(tip.textContent).toBe("Lets a link jump here: #your-idid");
   });
 
   it("stays closed when focus is only handed back, as after a menu closes", async () => {
@@ -292,6 +294,19 @@ describe("Show CSS names", () => {
         .getAttribute("aria-checked")
     ).toBe("false");
   });
+
+  it("is the menu's one switch for code: there is no For developers switch", () => {
+    mount();
+    const options = screen.getByRole("button", { name: "Panel options" });
+    fireEvent.keyDown(options, { key: "Enter" });
+    const menu = screen.getByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitemcheckbox")
+        .map(item => item.textContent)
+    ).toEqual(["Show CSS names"]);
+    expect(within(menu).queryByText(/developer/i)).toBeNull();
+  });
 });
 
 describe("keyboard navigation, noted in the control's own document", () => {
@@ -318,5 +333,42 @@ describe("keyboard navigation, noted in the control's own document", () => {
       new KeyboardEvent("keydown", { key: "Tab", bubbles: true })
     );
     expect(keyboardFocus(control)).toBe(false);
+  });
+});
+
+describe("a setting's plain tooltip", () => {
+  /** Hover an element, and read its tooltip's plain line and its code. */
+  async function partsOn(
+    element: Element
+  ): Promise<{ plain: string | undefined; code: string | undefined }> {
+    fireEvent.pointerMove(element);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    return {
+      plain: tip.querySelector(".nx-css-hint__summary")?.textContent,
+      code: tip.querySelector(".nx-css-hint__code")?.textContent,
+    };
+  }
+
+  it("says what Padding does on its rows, and no CSS while CSS names are off", async () => {
+    mount();
+    openTab("Style");
+    openSection("spacing");
+    const row = document.querySelector(
+      '[data-property="padding"] .nx-spacing-row'
+    );
+    if (row === null) throw new Error("no padding row");
+    const { plain, code } = await partsOn(row);
+    expect(plain).toBe("Space inside the block's edges.");
+    expect(code).toBeUndefined();
+  });
+
+  it("says what Max width does, never the engine's note", async () => {
+    mount();
+    openTab("Style");
+    openSection("size");
+    const { plain, code } = await partsOn(fieldOf("Max width"));
+    expect(plain).toBe("The widest this block may get.");
+    expect(plain).not.toMatch(/Upper bound/);
+    expect(code).toBe("max-width");
   });
 });

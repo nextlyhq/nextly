@@ -88,10 +88,11 @@ describe("the admin's stylesheet", () => {
   it("is left as an import by the build, for the app's bundler to load", () => {
     // Bundled, the import would be rewritten or dropped and the copied sheet,
     // whose `@import` of the builder's own sheet the app's bundler resolves,
-    // would never be loaded.
+    // would never be loaded. Read from `deps.neverBundle`, the name tsdown
+    // gives what it leaves out of the bundle.
     const external = [config]
       .flat()
-      .flatMap(entry => [entry.external ?? []].flat());
+      .flatMap(entry => [entry.deps?.neverBundle ?? []].flat());
     const keeps = (specifier: string) =>
       external.some(rule =>
         rule instanceof RegExp ? rule.test(specifier) : rule === specifier

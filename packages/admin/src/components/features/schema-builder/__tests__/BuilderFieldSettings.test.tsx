@@ -86,7 +86,7 @@ function Builder({
         fieldId={fieldId}
         savedFieldIds={new Set(saved)}
         readOnly={readOnly}
-        docked={false}
+        opensAs="over"
         onFieldChange={next => {
           onUpdate(next);
           setFields(all => all.map(f => (f.id === next.id ? next : f)));
@@ -99,12 +99,12 @@ function Builder({
 }
 
 describe("BuilderFieldSettings", () => {
-  it("opens on a field nested in repeating rows, with its API path", () => {
+  it("opens on a field nested in repeating rows, with its path", () => {
     render(<Builder initial={[slides]} fieldId="f-caption" />);
     expect(
       screen.getByRole("heading", { name: "Caption" })
     ).toBeInTheDocument();
-    expect(screen.getByText("slides[].caption")).toBeInTheDocument();
+    expect(screen.getByText("slides › caption")).toBeInTheDocument();
   });
 
   it("renders nothing for a field that is gone", () => {
@@ -231,7 +231,9 @@ describe("BuilderFieldSettings", () => {
   it("offers no delete for a system field", () => {
     render(<Builder initial={[systemTitle]} fieldId="system_title" />);
     expect(screen.queryByRole("button", { name: /delete field/i })).toBeNull();
-    expect(screen.getByLabelText(/^Name$/)).toBeDisabled();
+    expect(
+      screen.getByLabelText(/^Name in the database and API/)
+    ).toBeDisabled();
   });
 
   it("shows a code-first entity's field read-only, with no delete", () => {
@@ -251,12 +253,12 @@ describe("BuilderFieldSettings", () => {
     expect(screen.queryByRole("button", { name: /delete field/i })).toBeNull();
   });
 
-  it("adds Unique and Localized to Advanced, Unique held inside repeating rows", async () => {
+  it("adds Unique and Translatable to Advanced, Unique held inside repeating rows", async () => {
     const user = userEvent.setup();
     render(<Builder initial={[slides]} fieldId="f-caption" />);
     await user.click(screen.getByRole("tab", { name: "Advanced" }));
     expect(screen.getByRole("switch", { name: "Unique" })).toBeDisabled();
-    expect(screen.getByRole("switch", { name: "Localized" })).toBeEnabled();
+    expect(screen.getByRole("switch", { name: "Translatable" })).toBeEnabled();
   });
 
   it("leaves Unique open at the top level", async () => {
@@ -269,14 +271,19 @@ describe("BuilderFieldSettings", () => {
   // The header names the field's type the way the picker that created it did,
   // not by the internal id that stored data uses.
   describe("type name", () => {
+    // The line under the label: the plain type name, then the field's path.
     const headerType = () =>
-      screen.getByText("Type:").parentElement?.textContent;
+      screen
+        .getByTestId("field-type-mark")
+        .closest("header")
+        ?.querySelector("p")
+        ?.textContent?.split(" · ")[0];
 
     it("shows the plain type name", () => {
       render(
         <Builder initial={[{ ...excerpt, type: "richText" }]} fieldId="f-1" />
       );
-      expect(headerType()).toBe("Type: Rich text");
+      expect(headerType()).toBe("Rich text");
     });
 
     it("names a plugin-contributed type by the label the picker shows", () => {
@@ -298,7 +305,7 @@ describe("BuilderFieldSettings", () => {
             fieldId="f-1"
           />
         );
-        expect(headerType()).toBe("Type: Colour swatch");
+        expect(headerType()).toBe("Colour swatch");
       } finally {
         branding.current = {};
       }

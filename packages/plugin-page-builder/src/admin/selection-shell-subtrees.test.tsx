@@ -172,6 +172,24 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
       draggingBlockName: null,
     }),
     useInlineText: () => ({ onDoubleClick: () => {} }),
+    // The rail's gear opens the site's Settings; this file is about Page
+    // settings, which the editor's own requests open. The shell is told
+    // every opening is such a request, through one function for as long
+    // as the editor hands the same one, so what it memoises stays kept.
+    BuilderShell: (
+      props: React.ComponentProps<typeof real.BuilderShell>
+    ): React.JSX.Element => {
+      const render = props.renderSettings;
+      const asRequest = React.useMemo(
+        () =>
+          render === undefined
+            ? undefined
+            : (dialog: Parameters<typeof render>[0]) =>
+                render({ ...dialog, openedBy: "request" }),
+        [render]
+      );
+      return <real.BuilderShell {...props} renderSettings={asRequest} />;
+    },
   };
 });
 
@@ -194,7 +212,7 @@ vi.mock("@nextlyhq/ui", async importOriginal => {
 });
 
 // Page settings: counted, keeping whether it is open and the page it names.
-vi.mock("./editor/settings-dialog", () => ({
+vi.mock("./editor/page-settings/settings-dialog", () => ({
   SettingsDialog: (props: {
     open: boolean;
     pageTitle: string | undefined;
@@ -220,6 +238,20 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // No history offered here: the editor draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
+  // No share, no publish holds and no rows for the page's menu here: each
+  // has its own component's tests.
+  DocumentSharePreview: ({ children }: { children: unknown }) => children,
+  useCanSharePreview: () => false,
+  useDocumentPublishHolds: () => null,
+  useDocumentMenuActions: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   useDocumentOpensIn: () => null,
   PIN_TO_DASHBOARD_ACTION: "pin-to-dashboard",
   useMediaResolver: (
@@ -243,6 +275,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   loadInlineRichTextEditor: () => new Promise<never>(() => {}),
   usePluginClientConfig: () => undefined,
   useDocumentIdentity: () => null,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   useDocumentLocale: () => null,
   usePluginRoute: () => ({
@@ -263,6 +299,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   useTrackedWrite: () => () => {},
   useBeforeDocumentAction: () => {},
   useDocumentSession: () => closedDocumentSession(),
+  DocumentLanguages: () => null,
   // Saying whether there is work to save, as the admin's does.
   DocumentSaveAndPublish: () => (
     <p data-testid="save-state">

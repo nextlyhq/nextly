@@ -22,6 +22,7 @@ import {
   submitHeld,
   submitInvalid,
   submitMoved,
+  submitRestarted,
   type SubmitOutcome,
 } from "./submit-outcome";
 
@@ -86,9 +87,10 @@ export async function submitDocument(args: {
   // validation's transforms: what is compared afterwards to find what the
   // author typed while the save was in flight.
   const submitted = structuredClone(form.getValues());
-  // Validation decides which callback runs, and only one does; the default
-  // covers neither running, which RHF does not do today.
-  let outcome: SubmitOutcome = submitInvalid;
+  // Validation decides which callback runs, and at most one does: React Hook
+  // Form runs neither when the form is reset while it validates, abandoning
+  // the submission, which is told apart below.
+  let outcome: SubmitOutcome | undefined;
   await form.handleSubmit(
     async validated => {
       // A recovery point already on its way lands first, so this save, which
@@ -142,5 +144,11 @@ export async function submitDocument(args: {
       outcome = submitInvalid;
     }
   )(args.event);
-  return outcome;
+  if (outcome !== undefined) return outcome;
+  // Abandoned: the form started again while it validated, so nothing was
+  // written. Told as the gates the write would have asked tell it: the
+  // document held, the editor moved, or otherwise the document changed.
+  if (mayWrite && !mayWrite()) return submitHeld;
+  if (stillShown && !stillShown()) return submitMoved;
+  return submitRestarted;
 }

@@ -7,8 +7,12 @@
 import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { deleteFormsAfterThisFile } from "./support/made-forms";
 import { ok } from "./support/releases-api";
 import { test } from "./support/test";
+
+// The forms this file makes go when it ends (`support/made-forms`).
+const made = deleteFormsAfterThisFile();
 
 const API = "/admin/api";
 
@@ -67,6 +71,7 @@ test("seeds a job application with three submissions", async ({ page }) => {
     })
   );
   formId = form.item.id;
+  made.add(formId);
   for (const [index, name] of names.entries()) {
     await ok(
       await page.request.post(`${API}/collections/form-submissions/entries`, {

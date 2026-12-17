@@ -70,6 +70,7 @@ import {
 } from "./declarations";
 import type { SiteTextMap } from "./site-text";
 import { checkTokenKind, tokenKindExample } from "./site-token-kind";
+import type { TokenPurpose } from "./token-purpose";
 import { typeSizeDefaultTokens } from "./type-size-defaults";
 
 /** The marker a host sets to choose a mode, written with the dark sheet. */
@@ -150,6 +151,11 @@ export interface SiteToken {
    * group never changes the code name, so moving a colour moves no CSS.
    */
   group?: string;
+  /**
+   * What a spacing value is for, which the editor's padding, margin and gap
+   * lists offer it by. Display-only, as `group` is. Absent, its name says.
+   */
+  purpose?: TokenPurpose;
   /**
    * Fields found under THIS system's own extension key that this build does not
    * read, kept so it can write them back out.
@@ -632,19 +638,47 @@ function typeInstead(kind: TokenKind): string {
  * be a design system would be a set most sites delete.
  */
 /**
+ * Whether `label` is a name a built-in token was shown under before its
+ * current one. A site that gave one its own value stored the whole token, the
+ * name of the day with it; a name matched here was the code's, never the
+ * site's. Compared, never looked up, so a site's token named after a key
+ * every object inherits ("constructor") matches nothing, and the former
+ * names stay matched, never shown.
+ */
+function isFormerDefaultLabel(name: string, label: string): boolean {
+  switch (name) {
+    case "space.stack":
+      return label === "Space between blocks";
+    case "space.columns":
+      return label === "Space between columns";
+    default:
+      return false;
+  }
+}
+
+/**
  * A site's own token over the one it replaces, keeping the replaced token's
  * group and label where the site's says neither: a built-in colour the site
  * gave its own value to before colours had groups and these names is still
- * listed where, and as, the built-in one is. Display only, as both are.
+ * listed where, and as, the built-in one is. A label the code gave the
+ * built-in before reads as the one it gives it now; a label the site typed
+ * is kept. Display only, as both are: the name and every key stay as stored.
  */
 function withDefaultWords(
   token: SiteToken,
   replaced: SiteToken | undefined
 ): SiteToken {
   const group = token.group ?? replaced?.group;
-  const label = token.label ?? replaced?.label;
+  const former =
+    replaced !== undefined &&
+    token.label !== undefined &&
+    isFormerDefaultLabel(replaced.name, token.label);
+  // A former name is left out, not carried, so the built-in's name of now
+  // (its own label, or the plain name the display derives) is what shows.
+  const { label: _stored, ...rest } = token;
+  const label = (former ? undefined : token.label) ?? replaced?.label;
   return {
-    ...token,
+    ...rest,
     ...(group === undefined ? {} : { group }),
     ...(label === undefined ? {} : { label }),
   };
@@ -731,7 +765,7 @@ export function defaultSiteTokens(): SiteToken[] {
       name: "content.width",
       kind: "dimension",
       values: { light: "72rem" },
-      description: "How wide a centred container may grow.",
+      description: "How wide a centered container may grow.",
     },
     // The brand colour first: the Design panel lists the site's colours in
     // this order, and "Brand" comes before "Text and surfaces".
@@ -902,7 +936,8 @@ interface SpacingDefault {
 const SPACING_DEFAULTS: readonly SpacingDefault[] = [
   {
     name: "space.stack",
-    label: "Space between blocks",
+    // Named as the panel names a gap: the space between a container's blocks.
+    label: "Default gap",
     value: { min: "1rem", preferred: "0.875rem + 0.5vw", max: "1.25rem" },
     description: "The space a container puts between the blocks it holds.",
   },
@@ -947,7 +982,7 @@ const SPACING_DEFAULTS: readonly SpacingDefault[] = [
   },
   {
     name: "space.columns",
-    label: "Space between columns",
+    label: "Gap between columns",
     value: { min: "1rem", preferred: "0.5rem + 2vw", max: "2rem" },
     description: "The space between columns, and between gallery images.",
   },

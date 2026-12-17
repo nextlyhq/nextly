@@ -1,0 +1,201 @@
+---
+title: Environments
+description: Every Nextly site is in one environment, local, staging or production, set by its deploy and remembered by its database.
+---
+
+<Callout type="info">
+  Environments are `@experimental`: the names and the stamp's shape may still
+  change before the feature is finished.
+</Callout>
+
+Every running Nextly site is in exactly one **environment**. The environment says which copy of
+the site this is, so the site can behave safely in it: a staging site shouldn't email real
+customers or call production's webhooks.
+
+## The three environments
+
+| Environment  | What it is                                                                |
+| ------------ | ------------------------------------------------------------------------- |
+| `local`      | The database is on your machine, for development                          |
+| `staging`    | A copy of production for testing and preparing content, previews included |
+| `production` | The live site. There is exactly one                                       |
+
+## How a site gets its environment
+
+The environment is decided once, when the site starts, in this order:
+
+1. **`NEXTLY_ENV`**, when it holds one of the three environments. Set it in your deploy's
+   environment variables: `NEXTLY_ENV=staging`.
+2. **The host's own signal**, when there is no `NEXTLY_ENV`. On Vercel:
+   - `VERCEL_ENV=production` is `production`;
+   - `VERCEL_ENV=preview` is `staging`, a custom environment's deployments included;
+   - `VERCEL_ENV=development` (`vercel dev`, `vercel env pull`) is `local`.
+
+   Other hosts are added once their signals have been checked. Until then, set `NEXTLY_ENV`
+   there.
+
+3. **Where the database is**, when neither says anything. A database on this machine (a SQLite
+   file, a Unix socket, `localhost`, a loopback address or `host.docker.internal`) is `local` under
+   `next dev` and `production` under `next start`. Any other database is `production`.
+
+So a site on one server, beside its own database, is `production` under `next start` with nothing
+set, and keeps sending its email. On a server whose environment you know, set `NEXTLY_ENV`
+anyway: it says so plainly, wherever the database is.
+
+The start-up log says the environment and where it came from:
+
+```text
+Site environment: staging, from NEXTLY_ENV; the database's stamp agrees.
+```
+
+### A value that isn't an environment
+
+If `NEXTLY_ENV` holds anything else (`prod`, `Production`, `preview`), the site doesn't guess. It
+takes its environment from the host or the database as above, starts **held**, and the start-up
+log names the value and the three environments.
+
+## The stamp
+
+The first time a site starts on a database, it **stamps** the database with:
+
+- its environment, and where the environment came from;
+- the site ID;
+- the time;
+- the host's identity for the project, where the host gives one (Vercel's `VERCEL_PROJECT_ID`);
+- a fingerprint of where the site keeps its media, never the place itself;
+- a fingerprint of the database it was written in (the server's own identity, its address and the
+  database's name), never the address itself. A copy of the database has another, so a site
+  started on production's database itself can be told from one started on a copy of it.
+
+On a host that runs `nextly migrate` in its build, the deploy's first `migrate` writes the stamp
+instead, when `NEXTLY_ENV` or the host names the environment. Where only the database's place
+would decide, the first start writes it, since the environment then depends on `next dev` or
+`next start`.
+
+The stamp stays with the database: a copy of the database carries it. A database stamped
+`production` or `staging` keeps that environment wherever it goes. Nothing relabels a stamp: no
+command, import, copy, restore or setting writes it.
+
+An existing site is stamped by its first start on this release, the same way, and is not held for
+want of a stamp.
+
+### Commands on a production database that looks local
+
+A `nextly` command run on your own machine treats a database as local by its address, and runs
+everything without asking there. An address can look local and still reach production: an SSH
+tunnel, a cloud SQL proxy or a forwarded port all answer at `127.0.0.1`. So a command also reads
+the stamp the database itself carries. On a database stamped `production`:
+
+- a critical run, or one that removes data for good, is refused, naming the stamp, with exit
+  code 2 and nothing changed;
+- reads and ordinary writes still run;
+- `--production-database` on that one command lets it run. It is never read from a file or a
+  setting, so it can't be given for every run. It acts only on a database reached on this
+  machine: with `--site` it is refused, since a site's own rules decide there.
+
+A stamp that couldn't be read (the read failed, or the stamp is in a form this release can't read)
+is treated the same way, since it may be production's. A database with no table for the stamp, no
+stamp, or one stamped `local` or `staging`, runs everything as before. A production site's
+database is stamped by the site's first `next start` with nothing else set, or by a deploy's first
+`nextly migrate` where `NEXTLY_ENV` or the host names the environment, as above. See
+[`PRODUCTION_DATABASE_REFUSED`](/docs/cli/errors/production-database-refused).
+
+## Held
+
+A site starts **held** when:
+
+- its environment differs from its database's stamp, such as a copy of production's database
+  started as staging, a Vercel preview pointed at production's database, or a database stamped
+  `production` by its server started under `next dev`;
+- both say `production`, but the host's project is another one, such as production's database
+  deployed to a second Vercel project;
+- `NEXTLY_ENV` isn't an environment.
+
+The stamp is never changed by a held start. A held site keeps its email and webhook deliveries
+waiting, unsent, and every admin page shows a banner saying why: see
+[Held mode](/docs/environments/held-mode). The start-up log names the stamp and this start's
+environment:
+
+```text
+This database is stamped production; this start says local. The stamp is unchanged. The site started held.
+```
+
+## In the admin
+
+Every admin page shows the site's environment to everyone signed in, in words and in colour:
+
+- **local**: a blue strip across the top of the window, reading "Local";
+- **staging**: an amber strip, reading "Staging";
+- **production**: no strip, a calm "Live" label at the left of the top bar;
+- a **held** site, whatever its environment: the strip turns red and reads "HELD" beside the
+  environment's name. Red means held and nothing else.
+
+Select the strip or the Live label to see where the environment came from, the stamp, whether
+the site is held, and what it does differently, such as sending email to the test inbox. System
+health's Environment fact names the environment the same way.
+
+The site's own name for its environment, `admin.environment.label` in the config, shows beside
+the environment's name. It never changes the colour, which always comes from the environment:
+
+```typescript title="nextly.config.ts"
+import { defineConfig } from "nextly/config";
+
+export default defineConfig({
+  admin: {
+    environment: { label: process.env.NEXTLY_ENV_LABEL ?? "Main" },
+  },
+});
+```
+
+## The environment and the run mode
+
+The environment is not the run mode. `next dev` and `next start` keep deciding what they decide
+today: the Schema Builder is off under `next start`, whatever the environment, and build output
+and caching follow the run mode. A staging site runs in production mode.
+
+The run mode decides the environment in one case only: a database on this machine with nothing
+set, as above.
+
+| You run                                         | Environment  |
+| ----------------------------------------------- | ------------ |
+| `next dev` on a local SQLite file               | `local`      |
+| `next start` on the same server as the database | `production` |
+| `next start` with `NEXTLY_ENV=staging`          | `staging`    |
+| A Vercel preview deployment                     | `staging`    |
+| `next dev` on a remote database, nothing set    | `production` |
+
+## In plugins
+
+A plugin reads the environment, whether the site is held and its production addresses through its
+context, and can't change any of them:
+
+```ts
+import { definePlugin } from "@nextlyhq/plugin-sdk";
+
+export default definePlugin({
+  name: "@acme/nextly-plugin-pings",
+  version: "1.0.0",
+  nextly: ">=0.0.2-alpha.87",
+  async init(ctx) {
+    const { environment, held } = await ctx.site.read();
+    if (environment !== "production" || held) {
+      ctx.logger.info("Search pings wait: this isn't a live production site.");
+    }
+  },
+});
+```
+
+`ctx.site.productionAddresses` lists the origins the deploy names in
+`NEXTLY_PRODUCTION_ADDRESSES` (in order, each once; none where it is unset). It needs no database,
+so a plugin may read it anywhere, inside a save included, and never reads the variable itself.
+
+The types are `PluginSiteView`, `PluginSiteReading` and `SiteEnvironment` from
+`@nextlyhq/plugin-sdk`.
+
+## Next
+
+- [Held mode](/docs/environments/held-mode): what a held site keeps waiting, and what ends it.
+- [Safety defaults](/docs/environments/safety-defaults): what each environment does with email,
+  webhooks and search.
+- [Copying between sites](/docs/environments/copying): what a copy carries, and what the site it
+  goes into keeps of its own.

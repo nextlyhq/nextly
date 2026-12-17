@@ -52,6 +52,14 @@ export type SettingsSource = "code" | "builder";
 export interface RecordedEntitySettings {
   source: SettingsSource;
   settings: SettingsObject;
+  /**
+   * The plugin that contributes the entity, by name, where a plugin does. A plugin's entity is
+   * declared in the configuration like the app's own, so only this says, once the plugin has left
+   * the configuration, that the entity is the plugin's and stays (`departed-plugin-entities.ts`).
+   * Never compared as a setting: it changes nothing stored with the entity. Absent from a record
+   * written before it was kept, and from every entity of the app's own.
+   */
+  plugin?: string;
 }
 
 /** The three kinds of entity a snapshot records settings for. */
@@ -363,6 +371,12 @@ export function settingsChangesBetween(
 }
 
 /** One entity's changes; see `settingsChanges` for what each word means. */
+/**
+ * The one change named for an entity whose previous snapshot predates recording settings: what it
+ * declares is recorded for the first time, which is no change of what it declared before.
+ */
+export const SETTINGS_RECORDED = "settings recorded";
+
 function entityChanges(
   was: RecordedEntitySettings | undefined,
   now: RecordedEntitySettings | undefined,
@@ -370,7 +384,7 @@ function entityChanges(
   declaredNow: boolean
 ): string[] {
   if (now === undefined) return declaredNow ? [] : ["removed"];
-  if (!previousKnown) return ["settings recorded"];
+  if (!previousKnown) return [SETTINGS_RECORDED];
   if (was === undefined) return ["added"];
   return [
     ...(was.source !== now.source ? ["source"] : []),

@@ -1,18 +1,21 @@
 /**
- * The types the New button and the palette offer come from every page of
- * collections, not the first.
+ * The types the New button and the palette offer come from the Content menu's
+ * own read, which is whole rather than paged and leaves out the types a site
+ * or plugin declares `internal`.
  *
- * The collections list is paged a hundred at a time. A reader with more than a
- * hundred collections would otherwise never be offered one past the first
- * page, and a recent type there would be dropped from the New button.
+ * A type the general collections list still carries, such as a plugin's
+ * internal record of sends, is never offered for creation: the Content menu
+ * does not list it, so nothing else may offer it either.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type React from "react";
 import { describe, expect, it, vi } from "vitest";
 
+const fetchContentMenu = vi.hoisted(() => vi.fn());
 const fetchCollections = vi.hoisted(() => vi.fn());
 vi.mock("@admin/services/collectionApi", () => ({
+  fetchContentMenu,
   collectionApi: { fetchCollections },
 }));
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
@@ -38,16 +41,14 @@ const named = (from: number, count: number) =>
     label: `C${from + i}`,
   }));
 
+const collection = (name: string) => ({ id: name, name, label: name });
+
 describe("the creatable collections", () => {
-  it("are read from every page, past the first hundred", async () => {
-    fetchCollections.mockImplementation(
-      (params: { pagination: { page: number } }) =>
-        Promise.resolve(
-          params.pagination.page === 0
-            ? { items: named(0, 100), meta: { hasNext: true } }
-            : { items: named(100, 5), meta: { hasNext: false } }
-        )
-    );
+  it("are every collection the Content menu lists, past the first hundred", async () => {
+    fetchContentMenu.mockResolvedValue({
+      collections: named(0, 105),
+      singles: [],
+    });
     const { result } = renderHook(() => useCreatableCollections(), {
       wrapper,
     });
@@ -55,16 +56,23 @@ describe("the creatable collections", () => {
     const names = result.current.collections.map(c => c.name);
     expect(names).toHaveLength(105);
     expect(names.at(-1)).toBe("c104");
-    // Each page asked once, in order, at the navigation's page size.
-    expect(
-      fetchCollections.mock.calls.map(
-        call =>
-          (call[0] as { pagination: { page: number; pageSize: number } })
-            .pagination
-      )
-    ).toEqual([
-      { page: 0, pageSize: 100 },
-      { page: 1, pageSize: 100 },
-    ]);
+  });
+
+  it("never offer an internal type the general list still carries", async () => {
+    // The general list answers the plugin's internal records too; the
+    // Content menu's read has already left them out.
+    fetchCollections.mockResolvedValue({
+      items: [collection("forms"), collection("submission-sends")],
+      meta: { hasNext: false },
+    });
+    fetchContentMenu.mockResolvedValue({
+      collections: [collection("forms")],
+      singles: [],
+    });
+    const { result } = renderHook(() => useCreatableCollections(), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+    expect(result.current.collections.map(c => c.name)).toEqual(["forms"]);
   });
 });

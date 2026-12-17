@@ -23,6 +23,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { afterOverrunLines } from "./__tests__/overrun-quiet";
 
 import { coreBlocks } from "./blocks";
+import type { BlocksLayoutsProvider } from "./next-layouts";
 import { createBlockResolver } from "./resolver";
 import { throughBoundary } from "./__tests__/through-boundary";
 
@@ -99,6 +100,13 @@ interface Site {
   page: Record<string, unknown>;
   layouts?: Record<string, LayoutRow>;
   components?: Record<string, unknown>;
+  /** Components with no published row: a published read does not find them. */
+  draftOnly?: readonly string[];
+  /**
+   * Components and Layouts the first list read finds and every later one does
+   * not: a cached answer gone stale, then the fresh one a bounded read gets.
+   */
+  goneAfterFirstRead?: readonly string[];
 }
 
 const doc = (nodes: unknown[]): BlockDocument => ({
@@ -145,6 +153,8 @@ const COMPONENTS: Record<string, unknown> = {
   "main-header": definition([heading("mh", "Main header")]),
   "main-footer": definition([heading("mf", "Main footer")]),
   "landing-header": definition([heading("lh", "Landing header")]),
+  "promo-header": definition([heading("ph", "Promo header")]),
+  "new-footer": definition([heading("nf", "New footer")]),
 };
 
 const LAYOUT_ROWS: Record<string, LayoutRow> = {
@@ -167,6 +177,14 @@ function siteReader(site: Site) {
   const byId: { collection: string; id: string; draft?: boolean }[] = [];
   const layouts = site.layouts ?? LAYOUT_ROWS;
   const components = site.components ?? COMPONENTS;
+  const listed = new Set<string>();
+  // False for an id in `goneAfterFirstRead` once a list read has found it.
+  const stillThere = (id: string): boolean => {
+    if (!(site.goneAfterFirstRead ?? []).includes(id)) return true;
+    if (listed.has(id)) return false;
+    listed.add(id);
+    return true;
+  };
   return {
     calls,
     byId,
@@ -179,6 +197,12 @@ function siteReader(site: Site) {
           return {
             items: ids
               .filter(id => Object.hasOwn(components, id))
+              .filter(
+                id =>
+                  args.status !== "published" ||
+                  !(site.draftOnly ?? []).includes(id)
+              )
+              .filter(stillThere)
               .map(id => ({ id, content: components[id] })),
             meta: {},
           };
@@ -190,6 +214,7 @@ function siteReader(site: Site) {
               .filter(
                 id => args.status !== "published" || layouts[id]!.published
               )
+              .filter(stillThere)
               .map(id => ({ id, areas: layouts[id]!.areas })),
             meta: {},
           };
@@ -227,10 +252,26 @@ function siteReader(site: Site) {
   };
 }
 
-function provider(defaultLayout: string | null) {
+/** Where these pages store each part's choice, as the plugin names them. */
+const PART_FIELDS = {
+  header: "header",
+  noHeader: "noHeader",
+  footer: "footer",
+  noFooter: "noFooter",
+};
+
+function provider(
+  defaultLayout: string | null,
+  parts?: Record<string, unknown>,
+  partFields: false | typeof PART_FIELDS = PART_FIELDS
+) {
   return {
     readDefault: vi.fn(async () => defaultLayout),
+    ...(parts === undefined
+      ? {}
+      : { readPartDefaults: vi.fn(async () => parts) }),
     singles: [SETTINGS],
+    ...(partFields === false ? {} : { pageFields: partFields }),
   };
 }
 
@@ -240,6 +281,10 @@ async function render(
   site: Site,
   options: {
     defaultLayout?: string | null;
+    /** What the provider says each part's default is. */
+    parts?: Record<string, unknown>;
+    /** `false`: a provider that names no part fields, as a custom one may. */
+    partFields?: false;
     layouts?: false;
     extra?: Record<string, unknown>;
   } = {}
@@ -249,7 +294,9 @@ async function render(
   routeConfigs.mockClear();
   const r = siteReader(site);
   const layouts = provider(
-    options.defaultLayout === undefined ? "main" : options.defaultLayout
+    options.defaultLayout === undefined ? "main" : options.defaultLayout,
+    options.parts,
+    options.partFields
   );
   const route = createBlocksPage({
     collections: ["pages"],
@@ -728,6 +775,195 @@ describe("a page drawn inside its Layout", () => {
   });
 });
 
+describe("a page that chooses its header and its footer separately", () => {
+  const headerOf = (html: string) =>
+    /<header data-nextly-region="header">(.*?)<\/header>/s.exec(html)?.[1] ??
+    "";
+  const footerOf = (html: string) =>
+    /<footer data-nextly-region="footer">(.*?)<\/footer>/s.exec(html)?.[1] ??
+    "";
+
+  it("draws the Promo header with the site's footer", async () => {
+    const { html } = await render({
+      page: { content: PAGE_BODY, header: "promo-header" },
+    });
+    expect(headerOf(html)).toContain("Promo header");
+    expect(footerOf(html)).toContain("Main footer");
+  });
+
+  it("draws the site's new default footer on a page that chose its own header", async () => {
+    const { html, tags } = await render(
+      { page: { content: PAGE_BODY, header: "promo-header" } },
+      { parts: { defaultFooter: "new-footer" } }
+    );
+    expect(headerOf(html)).toContain("Promo header");
+    expect(footerOf(html)).toContain("New footer");
+    // The footer came from the settings, so a later change of the default
+    // footer must reach this cached page through the settings' tag.
+    for (const tag of nextlySingleTags(SETTINGS)) expect(tags).toContain(tag);
+  });
+
+  it("draws no footer for a page that chose None for it, and keeps the site's header", async () => {
+    const { html } = await render(
+      { page: { content: PAGE_BODY, noFooter: true } },
+      { parts: { defaultFooter: "new-footer" } }
+    );
+    expect(headerOf(html)).toContain("Main header");
+    expect(html).not.toContain('data-nextly-region="footer"');
+  });
+
+  it("draws no header where the site's default header is None", async () => {
+    const { html } = await render(
+      { page: { content: PAGE_BODY } },
+      { parts: { noDefaultHeader: true } }
+    );
+    expect(html).not.toContain('data-nextly-region="header"');
+    expect(footerOf(html)).toContain("Main footer");
+  });
+
+  it("falls back to the site's header for a page naming one that is not published", async () => {
+    const { html, tags } = await render({
+      page: { content: PAGE_BODY, header: "promo-header" },
+      draftOnly: ["promo-header"],
+    });
+    expect(headerOf(html)).toContain("Main header");
+    expect(html).not.toContain("Promo header");
+    // Publishing the Promo header later must refresh this page.
+    expect(tags).toContain(entryIdTag("components", "promo-header"));
+    // So must a change of the site's header it fell back to.
+    for (const tag of nextlySingleTags(SETTINGS)) expect(tags).toContain(tag);
+  });
+
+  it("asks a host's own component source whether a part's component is there, and reads no collection", async () => {
+    const custom = new Map<string, BlockDocument>([
+      [
+        "host-header",
+        definition([heading("hh", "Host header")]) as BlockDocument,
+      ],
+    ]);
+    const resolveComponents = vi.fn(
+      async (ids: readonly string[]) =>
+        new Map([...custom].filter(([id]) => ids.includes(id)))
+    );
+    const { html, calls } = await render(
+      { page: { content: PAGE_BODY, header: "host-header" } },
+      { extra: { resolveComponents } }
+    );
+    expect(headerOf(html)).toContain("Host header");
+    expect(resolveComponents).toHaveBeenCalledWith(
+      expect.arrayContaining(["host-header"])
+    );
+    // A host supplying the source owns the reads: none of the collection's.
+    expect(calls.filter(call => call.collection === "components")).toEqual([]);
+  });
+
+  it("reads nothing about the default for a page that chose both parts, and carries no settings tag", async () => {
+    const { html, tags, readDefault } = await render({
+      page: {
+        content: PAGE_BODY,
+        header: "promo-header",
+        footer: "new-footer",
+      },
+    });
+    expect(headerOf(html)).toContain("Promo header");
+    expect(footerOf(html)).toContain("New footer");
+    expect(readDefault).not.toHaveBeenCalled();
+    for (const tag of nextlySingleTags(SETTINGS))
+      expect(tags).not.toContain(tag);
+    expect(tags).toContain(entryIdTag("components", "promo-header"));
+  });
+
+  it("reads no default Layout for a part the page already draws, only for one still waiting on it", async () => {
+    // The page draws its own published header and the site chose its footer,
+    // so neither part is drawn from the default Layout: reading it would only
+    // spend the page's query allowance.
+    const both = await render(
+      { page: { content: PAGE_BODY, header: "promo-header" } },
+      { parts: { defaultFooter: "new-footer" } }
+    );
+    expect(headerOf(both.html)).toContain("Promo header");
+    expect(footerOf(both.html)).toContain("New footer");
+    expect(layoutReads(both.calls)).toEqual([]);
+
+    // Control: the page's header is a draft, so the header falls back to the
+    // site's default, which the site left to its default Layout.
+    const fallsBack = await render(
+      {
+        page: { content: PAGE_BODY, header: "promo-header" },
+        draftOnly: ["promo-header"],
+      },
+      { parts: { defaultFooter: "new-footer" } }
+    );
+    expect(headerOf(fallsBack.html)).toContain("Main header");
+    expect(footerOf(fallsBack.html)).toContain("New footer");
+    expect(layoutReads(fallsBack.calls)).not.toEqual([]);
+    // Answered by the ordinary reads: the bounded re-read, which reads the
+    // site's defaults a second time, was not needed.
+    expect(fallsBack.readDefault).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads no default Layout on the bounded re-read for a part the page already draws", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // The site's chosen footer is a draft, so the footer has no usable
+    // default and the bounded re-read runs; the page's own header is drawn
+    // whatever the default Layout holds, so nothing reads the Layout.
+    const { html, calls, readDefault } = await render(
+      {
+        page: { content: PAGE_BODY, header: "promo-header" },
+        draftOnly: ["new-footer"],
+      },
+      { parts: { defaultFooter: "new-footer" } }
+    );
+    expect(headerOf(html)).toContain("Promo header");
+    expect(html).not.toContain('data-nextly-region="footer"');
+    expect(readDefault).toHaveBeenCalledTimes(2);
+    expect(layoutReads(calls)).toEqual([]);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("reads no part off an entry for a provider that names no part fields", async () => {
+    // A collection of someone else's may mean something else by these common
+    // names (a `header` image, a `noFooter` checkbox of its own): unnamed,
+    // they are not read, and the entry draws the site's parts as before.
+    const { html, calls } = await render(
+      { page: { content: PAGE_BODY, header: "promo-header", noFooter: true } },
+      { partFields: false }
+    );
+    expect(headerOf(html)).toContain("Main header");
+    expect(footerOf(html)).toContain("Main footer");
+    expect(
+      calls.some(
+        call =>
+          (call as { collection?: string }).collection === "components" &&
+          JSON.stringify(call).includes("promo-header")
+      )
+    ).toBe(false);
+  });
+
+  it("lets a part the page chose win over the Layout it still names", async () => {
+    const { html } = await render({
+      page: { content: PAGE_BODY, layout: "landing", footer: "new-footer" },
+    });
+    expect(headerOf(html)).toContain("Landing header");
+    expect(footerOf(html)).toContain("New footer");
+  });
+
+  it("asks nothing about the components of a Layout it draws, as before", async () => {
+    const { calls } = await render({
+      page: { content: PAGE_BODY, layout: "landing" },
+    });
+    // The published check reads ids alone; the read that draws the header
+    // reads the whole component, as it always has.
+    expect(
+      calls.filter(
+        call =>
+          call.collection === "components" &&
+          JSON.stringify(call.select) === JSON.stringify({ id: true })
+      )
+    ).toEqual([]);
+  });
+});
+
 describe("a site whose stored style still names a spacing model, through the route", () => {
   const box = (id: string, children: unknown[]) => ({
     id,
@@ -899,6 +1135,70 @@ describe("a page with no usable default", () => {
       });
     }
   });
+
+  // The bounded reads' answer is the one drawn, so a row they no longer find
+  // must not survive from the ordinary read that found it first.
+  it("draws no header a bounded read no longer finds published", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const site = (goneAfterFirstRead: readonly string[]) => ({
+      page: { content: PAGE_BODY, header: "promo-header" },
+      goneAfterFirstRead,
+    });
+    await withRelease(false, async () => {
+      // Control: found by every read, the page's own header is drawn.
+      const kept = await render(site([]), { defaultLayout: null, parts: {} });
+      expect(kept.html).toContain("Promo header");
+      const gone = await render(site(["promo-header"]), {
+        defaultLayout: null,
+        parts: {},
+      });
+      expect(gone.html).not.toContain("Promo header");
+      expect(gone.html).not.toContain('data-nextly-region="header"');
+    });
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("draws no footer from the page's own Layout once a bounded read no longer finds it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // The page names "main", which is also the site's default; its own header
+    // and the site's are not published, so the bounded reads run and re-read
+    // "main" as the default.
+    const site = (goneAfterFirstRead: readonly string[]) => ({
+      page: { content: PAGE_BODY, layout: "main", header: "promo-header" },
+      draftOnly: ["promo-header"],
+      goneAfterFirstRead,
+    });
+    const options = { parts: { defaultHeader: "promo-header" } };
+    await withRelease(false, async () => {
+      // Control: still found, so the page's Layout keeps drawing its footer.
+      const kept = await render(site([]), options);
+      expect(kept.html).toContain("Main footer");
+      const gone = await render(site(["main"]), options);
+      expect(gone.html).not.toContain("Main footer");
+      expect(gone.html).not.toContain('data-nextly-region="footer"');
+    });
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("draws no footer from a default Layout a bounded read no longer finds", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // The site's own default header is not published, so the header has no
+    // usable default and the bounded reads run; the footer comes from "main".
+    const site = (goneAfterFirstRead: readonly string[]) => ({
+      page: { content: PAGE_BODY },
+      draftOnly: ["promo-header"],
+      goneAfterFirstRead,
+    });
+    const options = { parts: { defaultHeader: "promo-header" } };
+    await withRelease(false, async () => {
+      const kept = await render(site([]), options);
+      expect(kept.html).toContain("Main footer");
+      const gone = await render(site(["main"]), options);
+      expect(gone.html).not.toContain("Main footer");
+      expect(gone.html).not.toContain('data-nextly-region="footer"');
+    });
+    expect(warn).toHaveBeenCalled();
+  });
 });
 
 /**
@@ -999,27 +1299,86 @@ describe("the layouts option at boot", () => {
       })
     ).toThrow(/singles/);
   });
+});
 
-  it("is not taken by a Single's route", async () => {
+describe("a Single drawn inside the site's default", () => {
+  /** A Single's route over `single`, with the default named, or none. */
+  async function renderSingle(
+    single: Record<string, unknown>,
+    defaultLayout: string | null | false,
+    given?: BlocksLayoutsProvider
+  ) {
+    cached.mockClear();
     const r = siteReader({ page: {} });
-    const layouts = provider("main");
+    const layouts =
+      given ?? provider(defaultLayout === false ? null : defaultLayout);
     const route = createSinglePage({
-      slug: "homepage",
+      slug: "landing-page",
       field: "content",
-      // No blocks registered, as the page needs none.
-      blocks: createBlockResolver([]),
+      blocks: createBlockResolver(coreBlocks),
+      styleContext: { breakpoints: BREAKPOINTS },
       nextly: {
         ...(r.nextly as object),
-        findSingle: async () => ({ id: "h", content: PAGE_BODY }),
+        findSingle: async () => ({ id: "s", content: PAGE_BODY, ...single }),
       } as never,
-      ...({ layouts } as object),
+      ...(defaultLayout === false ? {} : { layouts }),
     });
     const element = await throughBoundary(route.SinglePage());
-    expect(renderToStaticMarkup(element as ReactElement)).not.toContain(
-      "data-nextly-region"
+    return {
+      html: renderToStaticMarkup(element as ReactElement),
+      tags: cached.mock.calls.flatMap(
+        call => (call[0] as { tags: string[] }).tags
+      ),
+    };
+  }
+
+  it("draws the default's header, the Single, then its footer, tagged by the default", async () => {
+    const { html, tags } = await renderSingle({}, "main");
+
+    const header = html.indexOf('<header data-nextly-region="header">');
+    const body = html.indexOf("Page body");
+    const footer = html.indexOf('<footer data-nextly-region="footer">');
+    expect(header).toBeGreaterThanOrEqual(0);
+    expect(body).toBeGreaterThan(header);
+    expect(footer).toBeGreaterThan(body);
+    for (const tag of DEFAULT_TAGS) expect(tags).toContain(tag);
+  });
+
+  it("offers a Single no choice: its own fields never pick or drop the set", async () => {
+    // Fields named as a page's picker and switch, on a Single that happens to
+    // hold them: neither chooses anything there.
+    const named = await renderSingle({ layout: "landing" }, "main");
+    expect(named.html).toContain("Main header");
+    expect(named.html).not.toContain("Landing header");
+
+    const off = await renderSingle({ noHeaderFooter: true }, "main");
+    expect(off.html).toContain("Main header");
+  });
+
+  it("takes a provider whose read is a method of its own class", async () => {
+    // A provider is any object of the right shape, a class instance among
+    // them: its read lives on the prototype and reads the instance's state.
+    class SettingsProvider implements BlocksLayoutsProvider {
+      readonly singles = [SETTINGS];
+      constructor(private readonly id: string) {}
+      async readDefault(): Promise<string | null> {
+        return this.id;
+      }
+    }
+    const { html } = await renderSingle(
+      {},
+      "main",
+      new SettingsProvider("main")
     );
-    expect(layouts.readDefault).not.toHaveBeenCalled();
-    expect(layoutReads(r.calls)).toEqual([]);
+    expect(html).toContain("Main header");
+  });
+
+  it("draws the Single exactly as before while the site has no default", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const none = await renderSingle({}, null);
+    const before = await renderSingle({}, false);
+    expect(none.html).not.toContain("data-nextly-region");
+    expect(none.html).toBe(before.html);
   });
 });
 

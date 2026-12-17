@@ -11,16 +11,26 @@ import {
   isOneParagraphProp,
   isRichTextValue,
   richTextToPlainText,
+  takesLineBreaks,
   toOneParagraph,
   type BlockDocument,
+  type RichTextNode,
   type RichTextValue,
 } from "@nextlyhq/blocks-engine";
 import { Button } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { droppedNote } from "../../canvas/format-actions";
+import type { FormatInlineStyles } from "../../canvas/format-bar-state";
 import { richTextChanged } from "../../canvas/inline-rich-text";
-import { TypingCancel } from "../../live-draft";
-import { joinTyping } from "../../typing-run";
+import {
+  useCustomWordColours,
+  useWordColourForms,
+} from "../../canvas/word-colours";
+import { TypingCancel } from "../../store/live-draft";
+import { joinTyping } from "../../store/typing-run";
+import { composingKey } from "../commit-on-enter";
+import { FieldRow } from "../field-row";
 import { propLabel } from "../inspector";
 
 import type { ContentControlProps, ContentServices } from "./content-services";
@@ -46,10 +56,6 @@ function canvasOnlyNote(oneParagraph: boolean): string {
     ? "Text is edited on the canvas here."
     : "Rich text is edited on the canvas here.";
 }
-
-/** What a paste that lost formatting says under a one-paragraph field. */
-export const ONE_PARAGRAPH_DROPPED =
-  "Text keeps words, bold, italic and links. Use Rich text for headings and lists";
 
 /**
  * A passage as one string, to tell one stored passage from another; empty
@@ -93,18 +99,23 @@ function typedLive(
   };
 }
 
-/** Attach the shared editor, with the one-paragraph mode where there is one. */
+/**
+ * Attach the shared editor, with the one-paragraph mode where there is one and
+ * how the words' own colours are held where the site has some.
+ */
 function attachField(
   editor: Awaited<
     ReturnType<NonNullable<ContentServices["loadRichTextEditor"]>>
   >,
   element: HTMLElement,
   value: unknown,
-  mode: ParagraphMode | undefined
+  mode: ParagraphMode | undefined,
+  styles: FormatInlineStyles | undefined
 ) {
-  return mode === undefined
+  const options = styles === undefined ? mode : { ...mode, styles };
+  return options === undefined
     ? editor.attach(element, value)
-    : editor.attach(element, value, mode);
+    : editor.attach(element, value, options);
 }
 
 /**
@@ -118,6 +129,169 @@ function passageToWrite(
 ): unknown {
   if (!oneParagraph || run === null) return read;
   return toOneParagraph(read).value;
+}
+
+/**
+ * Whether the passage left in the editor differs from the one stored. A
+ * one-paragraph value is compared as the restriction reads both: a heading
+ * saved as plain words, as every heading was before it took formatting, is
+ * the same words as the paragraph the editor reads back, and leaving it
+ * untouched writes nothing (writing would turn the string into a paragraph
+ * and mark the page changed with no edit made).
+ */
+function passageChanged(
+  stored: unknown,
+  left: unknown,
+  oneParagraph: boolean
+): boolean {
+  if (!oneParagraph) return richTextChanged(stored, left);
+  // The stored words go through the restriction a second time, as rich text,
+  // as the editor's did: a string is read as its paragraph without a budget,
+  // so a very long one, left untouched, would otherwise differ from what the
+  // editor gives back by the lines the budget cuts, and be written short.
+  return richTextChanged(
+    toOneParagraph(toOneParagraph(stored).value).value,
+    toOneParagraph(left).value
+  );
+}
+
+/** The nodes of `text` as runs of one paragraph: each `\n` a line break. */
+function runsOf(text: string): RichTextNode[] {
+  return toOneParagraph(text).value.root.children[0]?.children ?? [];
+}
+
+/** A paragraph holding `children`, shaped as the engine's restriction makes one. */
+function paragraphOf(children: RichTextNode[]): RichTextNode {
+  return {
+    ...(toOneParagraph("").value.root.children[0] ?? { type: "paragraph" }),
+    children,
+  };
+}
+
+/**
+ * Inline elements whose end takes no typed text: a key typed at the end of a
+ * link goes after it, not into it (Lexical's `canInsertTextAfter` is false
+ * for a link), so the walk below stops beside one rather than entering it.
+ */
+const ENDS_OUTSIDE = new Set(["link", "autolink"]);
+
+/**
+ * The root's blocks with `runs` added where the attached editor's caret goes
+ * when it is focused with no offset: Lexical's `selectEnd`, which descends
+ * through each last child to the deepest last element (the end of a nested
+ * list's last item, a table's last cell) and selects its end. A root whose
+ * last block holds no children (a decorator) gets a paragraph after it.
+ */
+function endingWith(
+  blocks: readonly RichTextNode[],
+  runs: RichTextNode[]
+): RichTextNode[] {
+  const last = blocks.at(-1);
+  if (last === undefined || !Array.isArray(last.children)) {
+    return [...blocks, paragraphOf(runs)];
+  }
+  return [
+    ...blocks.slice(0, -1),
+    { ...last, children: atEnd(last.children, runs) },
+  ];
+}
+
+/**
+ * `children` with `runs` at their deepest end, as {@link endingWith} says.
+ * The spine of last children is walked with a loop and rebuilt from the
+ * bottom up, since a stored passage may nest without bound.
+ */
+function atEnd(
+  children: readonly RichTextNode[],
+  runs: RichTextNode[]
+): RichTextNode[] {
+  const spine: { siblings: readonly RichTextNode[]; last: RichTextNode }[] = [];
+  let level = children;
+  for (;;) {
+    const last = level.at(-1);
+    if (
+      last === undefined ||
+      !Array.isArray(last.children) ||
+      ENDS_OUTSIDE.has(last.type)
+    ) {
+      break;
+    }
+    spine.push({ siblings: level, last });
+    level = last.children;
+  }
+  let rebuilt: RichTextNode[] = [...level, ...runs];
+  for (const { siblings, last } of spine.reverse()) {
+    rebuilt = [...siblings.slice(0, -1), { ...last, children: rebuilt }];
+  }
+  return rebuilt;
+}
+
+/**
+ * The passage with the keys typed while its editor loaded put where they
+ * would have gone had it been attached: after the stored words, where the
+ * attached editor's caret goes. A new line is a line break in a value held to
+ * one paragraph, as the editor makes one there, and a new paragraph in a
+ * whole passage. Built fresh: the stored passage is not changed.
+ */
+export function withTyped(
+  passage: unknown,
+  typed: string,
+  oneParagraph: boolean
+): unknown {
+  if (typed === "") return passage;
+  const base =
+    isRichTextValue(passage) && passage.root.children.length > 0
+      ? passage
+      : toOneParagraph("").value;
+  if (oneParagraph) {
+    const next = {
+      root: {
+        ...base.root,
+        children: endingWith(base.root.children, runsOf(typed)),
+      },
+    };
+    return toOneParagraph(next).value;
+  }
+  const [first = "", ...rest] = typed.split("\n");
+  return {
+    root: {
+      ...base.root,
+      children: [
+        ...endingWith(base.root.children, runsOf(first)),
+        ...rest.map(line => paragraphOf(runsOf(line))),
+      ],
+    },
+  };
+}
+
+/**
+ * What a key pressed in the field before its editor attaches does to the
+ * keys kept for it, or `undefined` for a key it does not take: one with
+ * Ctrl, Meta or Alt (AltGr types a character, and is taken), one an input
+ * method is composing, and every key that types nothing (Tab, arrows,
+ * Escape), which go on as they did.
+ */
+function earlyKey(
+  typed: string,
+  key: {
+    key: string;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    altKey: boolean;
+    isComposing: boolean;
+    altGraph: boolean;
+  }
+): string | undefined {
+  if (key.isComposing || key.key === "Process" || key.key === "Dead") {
+    return undefined;
+  }
+  if ((key.ctrlKey || key.metaKey || key.altKey) && !key.altGraph) {
+    return undefined;
+  }
+  // By code point, so a character outside the basic plane goes whole.
+  if (key.key === "Backspace") return [...typed].slice(0, -1).join("");
+  if (key.key === "Enter") return `${typed}\n`;
+  return [...key.key].length === 1 ? typed + key.key : undefined;
 }
 
 /**
@@ -149,6 +323,10 @@ export function RichTextControl({
   services,
 }: ContentControlProps): React.JSX.Element {
   const oneParagraph = isOneParagraphProp(prop.schema);
+  // Words that take their line breaks on Shift+Enter (a heading's), where
+  // Enter alone ends the edit, as it does in the heading's line on the
+  // canvas.
+  const enterEnds = oneParagraph && takesLineBreaks(prop.schema);
   const label = propLabel(prop.name, prop.schema);
   const write = (value: unknown) => onCommit(prop.name, value);
   // Why a write of this prop was refused, where the panel can say.
@@ -156,13 +334,12 @@ export function RichTextControl({
   const refusalOf =
     why === undefined ? undefined : (value: unknown) => why(prop.name, value);
   return (
-    <div
-      className="nx-inspector__field"
+    <FieldRow
+      type="above"
+      label={label}
+      labelId={`${id}-label`}
       data-content-control={prop.schema.type}
     >
-      <p className="nx-inspector__field-name" id={`${id}-label`}>
-        {label}
-      </p>
       <RichTextField
         id={id}
         labelledBy={`${id}-label`}
@@ -172,6 +349,7 @@ export function RichTextControl({
         refusalOf={refusalOf}
         services={services}
         oneParagraph={oneParagraph}
+        enterEnds={enterEnds}
       />
       {oneParagraph || services?.loadRichTextEditor === undefined ? null : (
         <FullEditorEntry
@@ -183,7 +361,7 @@ export function RichTextControl({
           services={services}
         />
       )}
-    </div>
+    </FieldRow>
   );
 }
 
@@ -284,6 +462,7 @@ export function RichTextField({
   refusalOf,
   services,
   oneParagraph = false,
+  enterEnds = false,
 }: {
   id: string;
   /** The id of the element naming the field. */
@@ -295,6 +474,11 @@ export function RichTextField({
    * as they go in.
    */
   oneParagraph?: boolean;
+  /**
+   * Enter ends the edit, and Shift+Enter is the line break (a heading's
+   * words), rather than Enter breaking the line as it does in a Text.
+   */
+  enterEnds?: boolean;
   /** The passage stored, or `undefined` for none. */
   value: unknown;
   disabled: boolean;
@@ -310,7 +494,13 @@ export function RichTextField({
   refusalOf?: ((value: unknown) => PropRefusal) | undefined;
   services: ContentServices | undefined;
 }): React.JSX.Element {
-  const field = React.useRef<HTMLDivElement>(null);
+  const field = React.useRef<HTMLDivElement | null>(null);
+  // The field as state too: what is drawn in it follows the theme it sits in.
+  const [drawnField, setDrawnField] = React.useState<HTMLElement | null>(null);
+  const holdField = React.useCallback((element: HTMLDivElement | null) => {
+    field.current = element;
+    setDrawnField(element);
+  }, []);
   const session = React.useRef<RichTextSession | null>(null);
   // Whether the field still has focus, so an editor that finishes loading
   // after the author has moved on is not attached to a field nobody is in.
@@ -333,9 +523,23 @@ export function RichTextField({
   // A one-paragraph value is read through its restriction, so an older
   // string opens as its words and line breaks.
   const passage = oneParagraph ? toOneParagraph(value).value : value;
+  // The latest render's passage, for a write made after this render (the
+  // field going before its editor arrived).
+  const passageNow = React.useRef(passage);
+  passageNow.current = passage;
   // The run of typing this attachment's writes join, one per attachment.
   const typing = React.useRef<object | null>(null);
   const [dropped, setDropped] = React.useState(false);
+  // How words given one of the site's colours are held and drawn here.
+  const colours = useWordColourForms(drawnField);
+  const custom = useCustomWordColours();
+  // The keys typed while the editor loads, each new line a `\n`: kept here,
+  // since the field takes no typing itself, and handed to the editor with
+  // the stored passage once it attaches.
+  const typed = React.useRef("");
+  // Whether an editor is being loaded for this field now, which the keys
+  // are kept for.
+  const awaiting = React.useRef(false);
 
   // Loaded as soon as the field is drawn, so focusing it attaches at once
   // rather than after a fetch the author would type through.
@@ -350,26 +554,43 @@ export function RichTextField({
     const element = field.current;
     if (!editable || element === null || session.current !== null) return;
     setLoading(true);
+    // Keys are kept for the editor only while it is on its way: once it has
+    // attached, or refused, the field takes none (see `takeEarlyKey`).
+    awaiting.current = true;
     let editor: Awaited<ReturnType<typeof load>>;
     try {
       editor = await load();
     } catch {
-      // The editor could not be loaded: the field stays as it is, read-only.
+      // The editor could not be loaded: the field stays as it is, read-only,
+      // and the keys typed while it loaded are written without it.
+      awaiting.current = false;
+      writeTyped();
       return;
     } finally {
+      awaiting.current = false;
       setLoading(false);
     }
     if (!focused.current || session.current !== null) return;
     typing.current = {};
+    // The keys typed while it loaded go in with the stored passage, where
+    // the caret goes once it is focused below: at the end.
+    const early = typed.current;
+    typed.current = "";
     const attachment = attachField(
       editor,
       element,
-      passage,
+      // The passage the page holds NOW: an undo or a reset while the editor
+      // loaded is what the kept keys are added to, not the one at focus.
+      withTyped(passageNow.current, early, oneParagraph),
       typedLive(oneParagraph, typing.current, setDropped, next =>
         latestWrite.current(next)
-      )
+      ),
+      colours.forms
     );
     if (attachment.status === "refused") {
+      // Not editable here: the typed keys go with the edit, and the field
+      // shows what the page holds, beside the note saying why.
+      element.textContent = previewNow.current;
       setRefused(attachment.reason);
       return;
     }
@@ -380,6 +601,64 @@ export function RichTextField({
     release.current =
       services?.openPassages?.hold(() => latestFinish.current()) ?? null;
     attachment.session.focus();
+    // A one-paragraph value is written as it is typed, so the keys typed
+    // while the editor loaded are written now, in the attachment's run.
+    const run = typing.current;
+    if (early !== "" && oneParagraph && run !== null) {
+      const next = passageToWrite(attachment.session.read(), true, run);
+      joinTyping(run, () => latestWrite.current(next));
+    }
+  };
+
+  /**
+   * Write the keys typed while the editor loaded, without it: the author
+   * left, or the field went, before it arrived, or it could not be loaded.
+   * Where the page refuses the write (a size cap, a lock), the keys are kept
+   * and shown, with the reason, as a refused passage's words are: focusing
+   * the field again hands them to the editor with the passage, to shorten or
+   * let go with Escape. A field that has gone has no one to keep them for.
+   */
+  const writeTyped = (): void => {
+    const early = typed.current;
+    if (early === "") return;
+    // Cleared before the write: a written passage is drawn as the stored
+    // one, and the keys shown after it again would show twice.
+    typed.current = "";
+    const next = withTyped(passageNow.current, early, oneParagraph);
+    if (latestWrite.current(next) !== null) return;
+    typed.current = early;
+    if (field.current !== null) {
+      field.current.textContent = previewNow.current + early;
+    }
+    setRefused("unsaved");
+    setReason(refusalOf?.(next));
+  };
+
+  /**
+   * A key pressed in the field while its editor loads: kept for the editor
+   * when it is one the field takes, and shown, so the author sees it land.
+   * Taken only from the field itself, and kept from the builder's shortcuts.
+   */
+  const takeEarlyKey = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    // Only while an editor is on its way to this field: one that refused it
+    // (held on the canvas) is protecting words a direct write would replace.
+    if (!awaiting.current || session.current !== null || !focused.current) {
+      return;
+    }
+    if (event.target !== event.currentTarget) return;
+    const next = earlyKey(typed.current, {
+      key: event.key,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+      isComposing: event.nativeEvent.isComposing,
+      altGraph: event.getModifierState("AltGraph"),
+    });
+    if (next === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    typed.current = next;
+    event.currentTarget.textContent = previewNow.current + next;
   };
 
   const finish = (): BlockDocument | null | void => {
@@ -388,6 +667,8 @@ export function RichTextField({
     if (live === null) {
       release.current?.();
       release.current = null;
+      // Left before the editor arrived: the keys typed for it are written.
+      writeTyped();
       return null;
     }
     // Read and written BEFORE letting go: the words exist in the editor alone.
@@ -397,7 +678,7 @@ export function RichTextField({
     // or the passage was not changed. Written again, the edit changes nothing,
     // which the page refuses, and that refusal is not one: the words are on
     // the page. The canvas's own passages are let go the same way.
-    if (!richTextChanged(storedNow.current, next)) {
+    if (!passageChanged(storedNow.current, next, oneParagraph)) {
       letGo(live);
       return undefined;
     }
@@ -470,7 +751,8 @@ export function RichTextField({
       latestLetGo.current(live);
     }
     if (session.current === null && field.current !== null) {
-      field.current.textContent = preview;
+      // With the keys typed for an editor still loading, still shown.
+      field.current.textContent = preview + typed.current;
     }
   }, [storedKey, preview]);
 
@@ -501,8 +783,9 @@ export function RichTextField({
     <>
       <div
         id={id}
-        ref={field}
+        ref={holdField}
         className="nx-inspector__rich-text"
+        style={colours.properties}
         role="textbox"
         aria-multiline="true"
         aria-labelledby={labelledBy}
@@ -510,14 +793,28 @@ export function RichTextField({
         aria-busy={loading}
         // Not editable until the shared editor attaches and makes it so:
         // keys typed into the bare element would be replaced by the stored
-        // passage the moment the editor took the element over.
+        // passage the moment the editor took the element over. Keys typed
+        // before then are kept by the field instead (`takeEarlyKey`), and
+        // handed to the editor with the passage.
         tabIndex={0}
         onFocus={() => {
           focused.current = true;
           void attach();
         }}
         onBlur={finish}
+        // Heard in the capture phase, before the editor's own key handling
+        // on the field, which would type Enter as a line break; Shift+Enter
+        // is still the break. Not while an input method is composing, Safari's
+        // confirming Enter included.
+        onKeyDownCapture={event => {
+          if (!enterEnds || event.key !== "Enter") return;
+          if (event.shiftKey || composingKey(event.nativeEvent)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.blur();
+        }}
         onKeyDown={event => {
+          takeEarlyKey(event);
           // Escape discards a change the document refused, deliberately.
           if (event.key !== "Escape" || refused !== "unsaved") return;
           const live = session.current;
@@ -537,7 +834,7 @@ export function RichTextField({
       )}
       {dropped ? (
         <p className="nx-inspector__note" role="status">
-          {ONE_PARAGRAPH_DROPPED}
+          {droppedNote(custom)}
         </p>
       ) : null}
       {load === undefined ? (

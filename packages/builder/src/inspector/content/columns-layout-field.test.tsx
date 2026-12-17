@@ -21,7 +21,7 @@ import {
   columnsContentSection,
 } from "./columns-layout-field";
 import type { AppliedAt } from "../../canvas/columns-layout";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<

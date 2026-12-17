@@ -9,7 +9,7 @@
  * refreshed within a minute of a visit, and nextly says so once, with the
  * setting that lifts it.
  *
- * Next.js 16.4 loads both handlers before it renders anything. A request's
+ * Next.js 16 loads both handlers before it renders anything. A request's
  * `getIncrementalCache` (`next/dist/server/next-server.js`) imports
  * `cacheHandler`, registers every `cacheHandlers` entry through
  * `loadCustomCacheHandlers`, and only then constructs the request's

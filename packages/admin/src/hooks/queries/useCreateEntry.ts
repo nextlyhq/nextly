@@ -40,6 +40,7 @@
 import {
   useMutation,
   useQueryClient,
+  type QueryClient,
   type UseMutationResult,
 } from "@tanstack/react-query";
 import type { UseFormSetError, FieldValues } from "react-hook-form";
@@ -62,6 +63,23 @@ import type { Entry } from "@admin/types/collection";
 
 import { drawnFieldPath } from "./drawn-field-path";
 import { refreshRemovedFromCodeSchema } from "./removed-from-code-refusal";
+
+/**
+ * What a new entry of `collectionSlug` makes stale: the collection's lists
+ * and counts, and the dashboard's stats and recent entries. One answer for
+ * every way an entry is created (the form's create, a duplicate), so a list
+ * returned to always shows the new one.
+ */
+export function refreshAfterCreate(
+  queryClient: QueryClient,
+  collectionSlug: string
+): void {
+  void queryClient.invalidateQueries({
+    queryKey: entryKeys.listsByCollection(collectionSlug),
+  });
+  void queryClient.invalidateQueries({ queryKey: entryKeys.counts() });
+  void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+}
 
 /**
  * Options for useCreateEntry hook
@@ -218,18 +236,7 @@ export function useCreateEntry<
 
     onSuccess: result => {
       const data = result.item;
-      // Invalidate entry list queries for this collection
-      void queryClient.invalidateQueries({
-        queryKey: entryKeys.listsByCollection(collectionSlug),
-      });
-
-      // Invalidate count queries for this collection
-      void queryClient.invalidateQueries({
-        queryKey: entryKeys.counts(),
-      });
-
-      // Invalidate dashboard caches so stats/recent-entries refresh immediately
-      void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      refreshAfterCreate(queryClient, collectionSlug);
 
       if (showToast) {
         // The row IS written even when a post-commit hook failed, so this stays

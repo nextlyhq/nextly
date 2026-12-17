@@ -68,12 +68,14 @@ import {
 import { z } from "nextly/zod";
 
 import { documentVersionOf, withVersionFrom } from "./document-version";
+import { withDesignSystemRight } from "./fields/role-rights";
 import {
   VARIABLE_CLEAN_UP_ROUTE_PATH,
   VARIABLE_ID_PARAM,
   VARIABLE_PAGE_PARAM,
   VARIABLE_REMOVE_ROUTE_PATH,
   VARIABLE_TOGETHER_PARAM,
+  VARIABLE_UNCOUNTED_ROUTE_PATH,
   VARIABLE_USAGE_GROUPS_MAX,
   VARIABLE_USAGE_IDS_MAX,
   VARIABLE_USAGE_ROUTE_PATH,
@@ -82,6 +84,7 @@ import {
   SHARED_STYLE_WHERE_USED_PAGES_MAX,
   type VariableRemoveRequest,
   type VariablesTogetherUsage,
+  type VariablesUncountedResponse,
   type VariablesUsageResponse,
   type VariableUsage,
   type VariableUseItem,
@@ -407,6 +410,35 @@ export async function uncoveredReasons(
     });
   }
   return reasons;
+}
+
+/**
+ * What the pages the usage index does not cover say of some variables, for
+ * the Colours tab's clean-up on a site whose index stays a floor: the ones
+ * found on such a page, every variable asked in one pass, read within the
+ * removal's time box (`REMOVAL_COUNT_MS`) by the removal's own reading
+ * (`variablesOnUncoveredPages`). `checked` false where a page was not listed
+ * or read in that time, so nothing is called unused on a guess.
+ */
+export async function checkUncountedVariables(
+  ids: readonly string[],
+  pages: UncoveredPages,
+  variables: Pick<SiteTokenSet, "prefix">,
+  now: () => number = () => Date.now()
+): Promise<VariablesUncountedResponse> {
+  const outcome = await variablesOnUncoveredPages({
+    asked: askedOf(ids, variables),
+    pages,
+    deadline: now() + REMOVAL_COUNT_MS,
+    now,
+  });
+  if (outcome.kind === "unread" || outcome.kind === "unlisted") {
+    return { checked: false };
+  }
+  return {
+    checked: true,
+    used: outcome.kind === "clear" ? [] : [...outcome.uses.keys()].sort(),
+  };
 }
 
 /**
@@ -974,11 +1006,17 @@ export interface VariableRouteSetup {
     ctx: PluginRouteContext,
     readNamed: ReadNamedDocuments
   ) => VariableRemovalChecks;
+  /**
+   * The pages the usage index does not cover, for this request; without
+   * them, the uncounted read answers unchecked.
+   */
+  readonly uncovered?: (ctx: PluginRouteContext) => UncoveredPages;
 }
 
 /**
- * The three variable routes. The two reads are Design's read, asked in the
- * handler before anything is read; the removal declares Design's update. A
+ * The variable routes. The reads (usage, the uncounted pages, where used)
+ * are Design's read, asked in the handler before anything is read; the
+ * removal and the clean-up declare Design's update. A
  * count of the site's pages is the shared-style count route, since one sweep
  * fills every usage index.
  */
@@ -1044,19 +1082,20 @@ export function variableRoutes(setup: VariableRouteSetup): {
       method: "POST",
       path: VARIABLE_REMOVE_ROUTE_PATH,
       requiredPermission: siteStylePermission("update"),
-      handler: async (req, ctx) =>
+      handler: withDesignSystemRight(async (req, ctx) =>
         removeVariables(
           req,
           siteStyleVariableStore(ctx, await getCachedNextly(), setup.defaults),
           suppliedVariableIds(setup.defaults),
           setup.inUse(ctx, namedDocumentsReader(ctx))
-        ),
+        )
+      ),
     },
     {
       method: "POST",
       path: VARIABLE_CLEAN_UP_ROUTE_PATH,
       requiredPermission: siteStylePermission("update"),
-      handler: async (req, ctx) =>
+      handler: withDesignSystemRight(async (req, ctx) =>
         cleanUpVariables(
           req,
           cleanUpEach(
@@ -1073,7 +1112,26 @@ export function variableRoutes(setup: VariableRouteSetup): {
                 { variableId: id, error }
               )
           )
-        ),
+        )
+      ),
+    },
+    {
+      method: "GET",
+      path: VARIABLE_UNCOUNTED_ROUTE_PATH,
+      checksAccess: true, // The handler judges each caller.
+      handler: async (req, ctx) => {
+        await admitVariableReader(ctx);
+        const ids = usageIds(req.url);
+        const answer: VariablesUncountedResponse =
+          setup.uncovered === undefined
+            ? { checked: false }
+            : await checkUncountedVariables(
+                ids,
+                setup.uncovered(ctx),
+                (await siteStyleOf(ctx)()).variables
+              );
+        return respondDoc(answer);
+      },
     },
   ];
 }

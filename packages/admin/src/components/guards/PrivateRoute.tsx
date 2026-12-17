@@ -21,6 +21,7 @@ import {
   redirectToLogin,
   refreshAccessToken,
 } from "@admin/lib/api/refreshInterceptor";
+import { signInAddress } from "@admin/lib/auth/return-address";
 import {
   getCurrentUserId,
   invalidateSessionCache,
@@ -140,6 +141,8 @@ interface GuardReading {
   email: string | null;
   /** The busy server's refusal, for the busy screen. */
   busy: ServerBusyWait | null;
+  /** Why Nextly could not start, where the server said so; otherwise null. */
+  notStarted: string | null;
 }
 
 /**
@@ -176,6 +179,9 @@ function readGuard(
 ): GuardReading {
   const { data, status, fetchStatus, error } = query;
   const busy = busyRefusal(error);
+  // Why Nextly could not start, when the query failed with the server saying so.
+  const notStarted =
+    error instanceof SessionUnavailableError ? error.startFailure : null;
   const session = status === "success" ? data : undefined;
   const redirect = session ? redirectFor(session) : null;
   // A visitor already on the sign-in form stays on it when the server says
@@ -200,6 +206,7 @@ function readGuard(
     isAuthenticated: session ? session.isAuthenticated : null,
     email: session?.email ?? null,
     busy,
+    notStarted,
   };
 }
 
@@ -247,13 +254,25 @@ export function PrivateRoute({
   // Read once per visit: it chooses the first screen, and the answer below
   // decides everything after it.
   const [signedInHere] = useState(hasSignedInHere);
-  const { screen, redirect, signInInPlace, isAuthenticated, email, busy } =
-    readGuard(query, signedInHere);
+  const {
+    screen,
+    redirect,
+    signInInPlace,
+    isAuthenticated,
+    email,
+    busy,
+    notStarted,
+  } = readGuard(query, signedInHere);
 
   useDeviceMemory(isAuthenticated);
 
   useEffect(() => {
-    if (redirect && !signInInPlace) navigateTo(redirect.path);
+    if (!redirect || signInInPlace) return;
+    // To sign-in, asked to come back here: a visitor whose session ended
+    // returns to this page, its query included, rather than to the dashboard.
+    navigateTo(
+      redirect.path === ROUTES.LOGIN ? signInAddress() : redirect.path
+    );
   }, [redirect, signInInPlace]);
 
   const retry = () => void restartSessionCheck(queryClient);
@@ -286,6 +305,7 @@ export function PrivateRoute({
       onSignOut={() => void logout()}
       email={email}
       busy={busy}
+      notStarted={notStarted}
       destination={redirect?.destination ?? "login"}
     />
   );
@@ -304,6 +324,7 @@ function GuardScreenView({
   onSignOut,
   email,
   busy,
+  notStarted,
   destination,
 }: {
   screen: GuardScreen;
@@ -316,12 +337,14 @@ function GuardScreenView({
   email: string | null;
   /** The busy server's refusal, for the busy screen. */
   busy: ServerBusyWait | null;
+  /** Why Nextly could not start, where the server said so; otherwise null. */
+  notStarted: string | null;
   /** Where a settled answer that is not a session sends the visitor. */
   destination: string;
 }): React.JSX.Element {
   switch (screen) {
     case "unavailable":
-      return <AdminUnavailable onRetry={onRetry} />;
+      return <AdminUnavailable onRetry={onRetry} startFailure={notStarted} />;
     case "busy":
       // Chosen only with a refusal in hand; the check keeps the type honest.
       return busy ? (

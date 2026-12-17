@@ -361,6 +361,11 @@ export const PLUGIN_CONFIG_CODES = defineCodes({
         ),
         why: "A plugin's menu items link only to the collections the plugin itself contributes.",
       })),
+      ...resolved("admin-permission-list-invalid", error => ({
+        what: detail(error),
+        why: "`requiredPermission` on a menu item or an admin page takes one permission or a list, any one of which is enough. An empty list would hide it from everyone, and anything that is not a permission slug can't be checked.",
+        next: "Name at least one permission, each by its slug, or remove `requiredPermission` if every signed-in user may see it.",
+      })),
       ...resolved("settings-permission-without-settings", error => ({
         what: detail(error),
         why: "`settingsPermission` guards the plugin's settings, and the plugin declares no `contributes.settings`.",
@@ -655,6 +660,26 @@ export const PLUGIN_CONFIG_CODES = defineCodes({
         why: "Each `capabilities.net.outbound` entry is a hostname, with an optional port, such as `api.example.com:443`; not a URL or an IP address.",
         next: `Replace "${field(error, "host")}" with the hostname alone, and its port if it needs one.`,
       })),
+      {
+        code: "PLUGIN_RESOLUTION_ERROR",
+        reason: "invalid-outbound-timeout",
+        when: error => error.logContext?.problem === "without-outbound",
+        describe: error => ({
+          what: detail(error),
+          why: "The time limit is how long `ctx.fetch` may wait on the hosts in `capabilities.net.outbound`, so without hosts it limits nothing.",
+          next: "Declare the hosts the plugin calls under `capabilities.net.outbound`, or remove `capabilities.net.timeoutSeconds`.",
+        }),
+      },
+      ...resolved("invalid-outbound-timeout", error => {
+        const parts = cut(detail(error), "; ");
+        return {
+          what: parts === undefined ? detail(error) : `${parts[0]}.`,
+          why: asSentence(
+            parts?.[1] ?? "It must be a whole number of seconds from 1 to 300"
+          ),
+          next: "Set `capabilities.net.timeoutSeconds` to a whole number from 1 to 300, or remove it for the 30-second default.",
+        };
+      }),
       ...resolved("secrets-without-settings", error => ({
         what: detail(error),
         why: "A secret path names a setting to encrypt, so without `contributes.settings` it names nothing.",
@@ -719,6 +744,18 @@ export const PLUGIN_CONFIG_CODES = defineCodes({
         why: `The provider's version is outside the range in the \`requires\` of "${field(error, "plugin")}".`,
         next: `Install a version of "${field(error, "provider")}" in ${field(error, "range")}, or a release of "${field(error, "plugin")}" that accepts ${field(error, "providerVersion")}.`,
       })),
+      ...resolved("ai-plugin-with-setup", error => {
+        const named = names(error, "plugins");
+        const quotedNames = named.map(name => `"${name}"`).join(" and ");
+        return {
+          what: detail(error),
+          why: "A plugin that provides AI stays quiet while AI is turned off, and none of its start-up or request code runs then, `setup` included, so everything it adds to the site must be declared in `contributes`, which core reads and keeps.",
+          next:
+            named.length > 1
+              ? `Move what the \`setup\` functions of ${quotedNames} add into their \`contributes\`, then remove each \`setup\`, or install releases of them that do.`
+              : `Move what the \`setup\` of ${quotedNames} adds into its \`contributes\`, then remove \`setup\`, or install a release of it that does.`,
+        };
+      }),
     ],
   },
 

@@ -30,6 +30,8 @@ import type {
   TimeseriesResult,
   CreateArgs,
   CreateFromSourceArgs,
+  CollectionReadRow,
+  StatusOption,
   RowFromCollectionSlug,
   DeleteArgs,
   DeleteResult,
@@ -54,6 +56,7 @@ import {
   createErrorFromSingleResult,
   isNotFoundError,
   mergeConfig,
+  suppliedByCall,
 } from "./helpers";
 import { hiddenFieldRead } from "./hidden-fields";
 
@@ -68,10 +71,13 @@ import { hiddenFieldRead } from "./hidden-fields";
  *
  * @throws {NextlyError} If the operation fails.
  */
-export async function find<TSlug extends CollectionSlug>(
+export async function find<
+  TSlug extends CollectionSlug,
+  TStatus extends StatusOption | undefined = undefined,
+>(
   ctx: NextlyContext,
-  args: FindArgs<TSlug>
-): Promise<ListResult<RowFromCollectionSlug<TSlug>>> {
+  args: FindArgs<TSlug> & { status?: TStatus }
+): Promise<ListResult<CollectionReadRow<TSlug, TStatus>>> {
   const config = mergeConfig(ctx.defaultConfig, args);
   // One per call: the refusal and every row returned read each source's
   // declarations once.
@@ -118,7 +124,9 @@ export async function find<TSlug extends CollectionSlug>(
   // the canonical ListResult envelope (`{ items, meta }`). Default missing
   // pagination fields so this still produces a valid meta block when the
   // service returns a slim payload (some test fixtures omit them).
-  const legacy = result.data as PaginatedResponse<RowFromCollectionSlug<TSlug>>;
+  const legacy = result.data as PaginatedResponse<
+    CollectionReadRow<TSlug, TStatus>
+  >;
   const total = legacy.totalDocs ?? legacy.docs.length;
   const limit = legacy.limit ?? args.limit ?? legacy.docs.length;
   const page = legacy.page ?? args.page ?? 1;
@@ -147,10 +155,14 @@ export async function find<TSlug extends CollectionSlug>(
 /**
  * Find a single document by ID.
  */
-export async function findByID<TSlug extends CollectionSlug>(
+export async function findByID<
+  TSlug extends CollectionSlug,
+  TStatus extends StatusOption | undefined = undefined,
+  TDraft extends boolean | undefined = undefined,
+>(
   ctx: NextlyContext,
-  args: FindByIDArgs<TSlug>
-): Promise<RowFromCollectionSlug<TSlug> | null> {
+  args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }
+): Promise<CollectionReadRow<TSlug, TStatus, TDraft> | null> {
   const config = mergeConfig(ctx.defaultConfig, args);
   try {
     const result = await ctx.collectionsHandler.getEntry({
@@ -187,7 +199,7 @@ export async function findByID<TSlug extends CollectionSlug>(
     }
 
     return await hiddenFieldRead(config).without(
-      result.data as RowFromCollectionSlug<TSlug>,
+      result.data as CollectionReadRow<TSlug, TStatus, TDraft>,
       { kind: "collection", slug: args.collection }
     );
   } catch (error) {
@@ -786,7 +798,9 @@ export async function rewriteField(
   ctx: NextlyContext,
   args: RewriteFieldArgs | RewriteSingleFieldArgs
 ): Promise<MutationResult<FieldRewriteResult>> {
-  const config = mergeConfig(ctx.defaultConfig, args);
+  // Read as the access check reads a call: an `undefined` it forwards keeps
+  // the instance's setting rather than replacing it.
+  const config = mergeConfig(ctx.defaultConfig, suppliedByCall(args));
   // The request is the call's own fields alone: the instance's default
   // language would otherwise reach a shared field, which takes none.
   const request = parseFieldRewrite({
@@ -802,8 +816,8 @@ export async function rewriteField(
   const access = accessOptions(config);
   const caller = {
     user: access.user,
-    // Trusted unless the call says otherwise, as every Direct API call is.
-    overrideAccess: access.overrideAccess !== false,
+    // Trusted only where asked, as every Direct API call is.
+    overrideAccess: access.overrideAccess === true,
     authenticatedScope: access.authenticatedScope,
   };
   // A Single's rewrite goes through the Single's own write path.

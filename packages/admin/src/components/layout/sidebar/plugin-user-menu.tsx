@@ -1,12 +1,13 @@
 "use client";
 
 /**
- * Plugins' declared items in the person's menu, under "Help and community",
- * and what activating one does.
+ * Plugins' declared items for the person's menu, and what activating one
+ * does. The menu draws the first two after its theme row; the rest are drawn
+ * in the rail's Help menu after the help links.
  *
- * An item is data, never a component: the menu's contents are mounted only
+ * An item is data, never a component: a menu's contents are mounted only
  * while it is open. A link goes to an admin path in place or to an absolute
- * URL in a new tab, as the help links beside it do. An action runs through the
+ * URL in a new tab, as the help links do. An action runs through the
  * runner the entry list's declared actions use, on no rows: one that calls the
  * plugin's route says it ran, and one that opens the plugin's component is
  * drawn in a dialog outside the menu, which has closed by then.
@@ -19,7 +20,7 @@ import {
   DialogTitle,
   DropdownMenuItem,
 } from "@nextlyhq/ui";
-import { useCallback, useRef, useState, type JSX } from "react";
+import { useCallback, useId, useRef, useState, type JSX } from "react";
 
 import { runDeclaredAction } from "@admin/components/features/entries/EntryList/declared-actions";
 import { resolveIconName } from "@admin/components/features/widgets/archetypes/icon";
@@ -49,19 +50,32 @@ function LinkItem({
   to: string;
 }): JSX.Element {
   const external = isExternalHref(to);
+  // Described as leaving the admin, as the help links beside it are.
+  const newTabNote = useId();
   return (
     <DropdownMenuItem asChild className="cursor-pointer text-sm">
       <Link
         href={to}
-        {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+        {...(external
+          ? {
+              target: "_blank",
+              rel: "noopener noreferrer",
+              "aria-describedby": newTabNote,
+            }
+          : {})}
       >
         <ItemIcon name={item.icon} />
         {item.label}
         {external && (
-          <ExternalLink
-            className="ml-auto h-3.5 w-3.5 text-muted-foreground"
-            aria-hidden="true"
-          />
+          <>
+            <ExternalLink
+              className="ml-auto h-3.5 w-3.5 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <span id={newTabNote} hidden>
+              Opens in a new tab
+            </span>
+          </>
         )}
       </Link>
     </DropdownMenuItem>

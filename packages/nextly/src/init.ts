@@ -47,9 +47,11 @@ import {
 } from "./di/service-access";
 import { installLegacyFieldGroupsNamespaceGuard } from "./direct-api/legacy-field-groups-namespace";
 import { requireNextly as getDirectAPI } from "./direct-api/nextly";
+import type { RegistryReadAdapter } from "./domains/field-groups/services/field-group-stored-tables";
 import { recordBuildSchemaVersion } from "./domains/schema/build-schema-version";
 import { NextlyError } from "./errors/nextly-error";
 import {
+  bootApplyEnabled,
   markNotInLine,
   recordStartFingerprints,
   runBootTimeApplyIfDev,
@@ -80,6 +82,7 @@ import {
 } from "./init/seed-permissions";
 import { markStartFailure } from "./init/start-failure";
 import {
+  awaitPluginsReady,
   awaitStartInFlight,
   clearStart,
   publishStart,
@@ -263,12 +266,19 @@ function buildNextlyInstance(
     // stops at the class is absent from the documented `await getNextly()`
     // path, which is the one the REST handlers use.
     releases: directAPI.releases,
+    // The webhook endpoints, read only, forwarded for the same reason.
+    webhooks: directAPI.webhooks,
     // A subject's content events, forwarded for the same reason.
     contentEvents: directAPI.contentEvents,
+    // Deleted entries (@experimental), forwarded for the same reason.
+    trash: directAPI.trash,
     // A collection's private files, the checked download, for the same reason.
     files: directAPI.files,
     // A person's own notices, forwarded for the same reason.
     notices: directAPI.notices,
+    // AI: run, stream, embed, status and the usage hook, forwarded for the
+    // same reason.
+    ai: directAPI.ai,
 
     // A translated field and its source, forwarded for the same reason.
     translations: directAPI.translations,
@@ -434,6 +444,8 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
     // Released once this boot has seeded, or by the `finally` on any other way
     // out, so a boot waiting on the gate is never left waiting.
     let releaseSeeding: (() => void) | undefined;
+    // Whether this start held the plugins' `onReady` pass for its apply.
+    let readyHeld = false;
     try {
       // INSIDE the published promise, never before it. An `await` above this
       // point yields after the `startInFlight()` check but before the
@@ -462,8 +474,14 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
         // waits on this hold rather than serving.
         releaseSeeding = holdBootSeeding();
         // A start, so in production it writes no bookkeeping
-        // (`isProductionStart`).
-        await registerServices(finalConfig, { start: true });
+        // (`isProductionStart`). In development the plugins' `onReady` waits
+        // for this start's schema apply, below, which may add a column an
+        // `onReady` reads.
+        readyHeld = bootApplyEnabled();
+        await registerServices(finalConfig, {
+          start: true,
+          readyAfterBootApply: readyHeld,
+        });
         // What these services hold, so the request path can tell an
         // unchanged `localization` block from an edited one rather than
         // registering them again on its first request.
@@ -519,7 +537,8 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
               single => !unchangedSinceLastStart("single", single.slug)
             )
           );
-          const changedFieldGroups = driftCheckFieldGroups(
+          const changedFieldGroups = await fieldGroupsForDriftCheck(
+            adapter,
             (config.fieldGroups ?? []).filter(
               group => !unchangedSinceLastStart("fieldGroup", group.slug)
             )
@@ -655,10 +674,20 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
 
       return instance;
     } finally {
-      releaseSeeding?.();
-      // Always clear the in-flight promise so future calls use the cached
-      // instance (or retry on failure).
-      clearStart();
+      try {
+        // The `onReady` pass this start held, where a step before its apply
+        // failed and never ran it: no plugin is left started but never ready.
+        // Before the seeding is released, so nothing is served before it.
+        if (readyHeld) {
+          const { readyPluginsAfterBootApply } = await import("./di/register");
+          await readyPluginsAfterBootApply();
+        }
+      } finally {
+        releaseSeeding?.();
+        // Always clear the in-flight promise so future calls use the cached
+        // instance (or retry on failure).
+        clearStart();
+      }
     }
   })();
 
@@ -701,6 +730,10 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
  */
 export async function awaitStartOrRetry(): Promise<void> {
   await awaitStartInFlight();
+  // A development start registered from a request runs its plugins' `onReady`
+  // after its schema apply, once the services already read as registered:
+  // wait for that pass too, so a reader never writes before a plugin's hooks.
+  await awaitPluginsReady();
   if (isServicesRegistered()) return;
   const failed = globalForInit.__nextly_failedStartOptions;
   if (failed !== undefined) await getNextly(failed);
@@ -959,6 +992,16 @@ function beginStart(config: SanitizedNextlyConfig, host: RegisterHost): void {
     // failed start would be an unhandled rejection, which ends the process.
     // The start's own options are kept for a retry (`getCachedNextly`), so
     // the next read that needs the database starts Nextly again.
+    //
+    // A `NextlyError`'s `message` is its public one, which in production is
+    // generic; its log message says what happened and, for a failure with a
+    // remedy, what to run, on lines of its own. So it is the logged line
+    // itself, not a field the console would print with its line breaks
+    // escaped.
+    if (NextlyError.is(error) && error.logMessage) {
+      consoleLogger.error(`Nextly failed to start. ${error.logMessage}`);
+      return;
+    }
     consoleLogger.error("Nextly failed to start", {
       detail: error instanceof Error ? error.message : String(error),
     });
@@ -1035,4 +1078,21 @@ export async function shutdownNextly(): Promise<void> {
   if (globalForInit.__nextly_cachedInstance) {
     await globalForInit.__nextly_cachedInstance.shutdown();
   }
+}
+
+/**
+ * The field groups a start's drift check previews, each under the table its registry row names
+ * (`driftCheckFieldGroups`). Where the registry cannot be read, which table a group is in is not
+ * known, and its preview is left out rather than made of a guessed name.
+ */
+async function fieldGroupsForDriftCheck(
+  adapter: RegistryReadAdapter,
+  groups: Parameters<typeof driftCheckFieldGroups>[0]
+): Promise<ReturnType<typeof driftCheckFieldGroups>> {
+  if (groups.length === 0) return [];
+  const { readStoredFieldGroupTables } = await import(
+    "./domains/field-groups/services/field-group-stored-tables"
+  );
+  const stored = await readStoredFieldGroupTables(adapter);
+  return stored.usable ? driftCheckFieldGroups(groups, stored) : [];
 }

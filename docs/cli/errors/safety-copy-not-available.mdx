@@ -1,0 +1,25 @@
+---
+title: SAFETY_COPY_NOT_AVAILABLE
+description: "The run would change more than 25 items at once, or remove data for good, on a site not on this machine, and needs a safety copy first that this version can't take, so nothing was changed."
+---
+
+## Cause
+
+The run would change more than 25 items at once, or remove data for good, on a site not on this machine, and needs a safety copy first that this version can't take, so nothing was changed.
+
+On a staging or live site, a run that changes more than 25 items at once (as its plan counts them), or removes data for good, takes a copy of the data at risk first so it can be put back. A run that removes data, and whose plan doesn't say whether it's for good, counts as for good; a delete into the trash says it isn't. This version of Nextly can't take that copy yet, so such a run is refused before anything changes, whoever asks through the site's doors. On the machine the database is on, none is asked for.
+
+## Fix
+
+- Change 25 items or fewer at a time.
+- Or run it on the machine the database is on, against a copy of the data.
+- Or wait for a version of Nextly that takes safety copies.
+
+## Example
+
+```text
+✗ This run changes more than 25 items at once or removes data for good, which needs a safety copy first, and this version of Nextly can't take one yet, so nothing was changed.
+  Why:  A bulk change, or one that removes data for good, on a staging or live site takes a copy of the data at risk first, so it can be put back; this version can't take that copy, so it refuses the run rather than make it without one.
+  Next: Change fewer items at a time, run it on the machine the database is on, or wait for a version of Nextly that takes safety copies.
+  Docs: https://nextlyhq.com/docs/cli/errors/safety-copy-not-available  (SAFETY_COPY_NOT_AVAILABLE)
+```

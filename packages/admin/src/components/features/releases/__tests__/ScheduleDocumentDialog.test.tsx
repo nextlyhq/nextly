@@ -20,7 +20,8 @@ import { fireEvent, render, screen, waitFor } from "@admin/__tests__/utils";
 
 import { SCHEDULE_OUTCOME_ATTRIBUTE } from "../dialog-opener";
 import { instantFor, readerZone, wallTimeIn } from "../release-timezone";
-import { defaultScheduleWall } from "../schedule-publish";
+import { defaultScheduleWall } from "../schedule-dialog";
+import { quickChoiceWall } from "../schedule-quick-choices";
 import { ScheduleDocumentDialog } from "../ScheduleDocumentDialog";
 
 const NOW = new Date("2026-10-30T12:00:00Z");
@@ -38,6 +39,16 @@ const { grants } = vi.hoisted(() => ({
 
 vi.mock("@admin/hooks/useCan", () => ({
   useCan: (slug: string) => !grants.missing.includes(slug),
+}));
+
+// Whether scheduled work is running is its own read, answered here so the
+// requests asserted below are the schedule's alone.
+const { scheduledWork } = vi.hoisted(() => ({
+  scheduledWork: { answer: undefined as unknown },
+}));
+vi.mock("@admin/hooks/queries/useScheduledWork", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useScheduledWork: () => ({ data: scheduledWork.answer }),
 }));
 
 function answer(status: number, body: unknown): Response {
@@ -66,6 +77,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockResolvedValue(answer(201, SCHEDULED));
   grants.missing = [];
+  scheduledWork.answer = undefined;
   vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -94,15 +106,20 @@ function open(
   return { onOpenChange };
 }
 
-const dateField = () =>
-  screen.getByLabelText("Date and time") as HTMLInputElement;
+const dateField = () => screen.getByLabelText("Date") as HTMLInputElement;
+const timeField = () => screen.getByLabelText("Time") as HTMLInputElement;
+/** The moment the date and time fields hold, as `YYYY-MM-DDTHH:mm`. */
+const wallShown = () => `${dateField().value}T${timeField().value}`;
 /** The confirm button on its own, which names the moment it schedules for. */
 const submit = () =>
   screen.getByRole("button", {
     name: /^Schedule( for .+)?$/,
   }) as HTMLButtonElement;
-const setWall = (value: string) =>
-  fireEvent.change(dateField(), { target: { value } });
+const setWall = (value: string) => {
+  const [date = "", time = ""] = value.split("T");
+  fireEvent.change(dateField(), { target: { value: date } });
+  fireEvent.change(timeField(), { target: { value: time } });
+};
 
 /** The bodies of every request sent, by path. */
 function requests(): { path: string; method: string; body: unknown }[] {
@@ -125,12 +142,56 @@ async function chooseZone(search: string, name: RegExp) {
   await userEvent.click(await screen.findByRole("option", { name }));
 }
 
+describe("the moment, asked as the release's dialog asks it", () => {
+  it("has a date, a time, the searchable time zone and the two quick choices", () => {
+    open();
+    expect(dateField().type).toBe("date");
+    expect(timeField().type).toBe("time");
+    expect(screen.getByRole("button", { name: /^Time zone/ })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: /time ?zone/i })).toBeNull();
+    const quick = screen.getByRole("group", { name: "Quick choices" });
+    expect(
+      Array.from(quick.querySelectorAll("button")).map(b => b.textContent)
+    ).toEqual(["Tomorrow 09:00", "Monday 09:00"]);
+  });
+
+  it("fills the date and time from a quick choice, and leaves both editable", async () => {
+    open();
+    setWall("2026-12-01T15:45");
+    fireEvent.click(screen.getByRole("button", { name: "Monday 09:00" }));
+    expect(wallShown()).toBe(
+      quickChoiceWall("monday", NOW.getTime(), readerZone())
+    );
+    fireEvent.change(timeField(), { target: { value: "10:30" } });
+    expect(timeField().value).toBe("10:30");
+    expect(wallShown()).toBe(
+      `${quickChoiceWall("monday", NOW.getTime(), readerZone()).slice(0, 10)}T10:30`
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Tomorrow 09:00" }));
+    expect(wallShown()).toBe(
+      quickChoiceWall("tomorrow", NOW.getTime(), readerZone())
+    );
+  });
+
+  it("reads a quick choice on the chosen zone's calendar", async () => {
+    open();
+    await chooseZone("Tokyo", /Asia\/Tokyo/);
+    fireEvent.click(screen.getByRole("button", { name: "Monday 09:00" }));
+    expect(wallShown()).toBe(
+      quickChoiceWall("monday", NOW.getTime(), "Asia/Tokyo")
+    );
+  });
+
+  it("greys out the days already gone, since a passed time is refused here", () => {
+    open();
+    expect(dateField().min).toBe(wallTimeIn(NOW, readerZone()).slice(0, 10));
+  });
+});
+
 describe("what the dialog opens on", () => {
   it("tomorrow at nine, in the reader's own zone, read back in words", () => {
     open();
-    expect(dateField().value).toBe(
-      defaultScheduleWall(NOW.getTime(), readerZone())
-    );
+    expect(wallShown()).toBe(defaultScheduleWall(NOW.getTime(), readerZone()));
     expect(
       screen.getByRole("button", { name: /time zone/i }).textContent
     ).toContain(readerZone().replace(/_/g, " "));
@@ -237,19 +298,19 @@ describe("the request", () => {
     );
   });
 
-  it("says, to a person who cannot see releases, who can check", async () => {
-    // They may schedule, but the Publishing section and the banner both read
-    // releases, so neither is drawn for them: pointing there sends them
-    // nowhere, and a retry may schedule the document twice.
+  it("points a person without the read grant to the document's releases too, as scheduling implies reading them", async () => {
+    // They may schedule, so they may read releases: the banner and the
+    // Publishing section both list the document's releases for them.
     grants.missing = ["read-content-releases"];
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     open();
     await userEvent.click(submit());
 
     const alert = (await screen.findByRole("alert")).textContent ?? "";
-    expect(alert).toMatch(/may have been scheduled/);
-    expect(alert).not.toMatch(/Publishing section/);
-    expect(alert).toMatch(/someone who can see releases/);
+    expect(alert).toMatch(
+      /may have been scheduled\. Check the releases listed on this document/
+    );
+    expect(alert).not.toMatch(/someone who can see releases/);
   });
 });
 
@@ -703,5 +764,56 @@ describe("every language", () => {
     unmount();
     open();
     expect(screen.queryByText(/Every language moves together/)).toBeNull();
+  });
+});
+
+describe("while scheduled work isn't running", () => {
+  const line = () => screen.queryByTestId("scheduled-work-schedule-note");
+
+  it("says so before the schedule is confirmed, and still schedules it", async () => {
+    scheduledWork.answer = { access: "releases", level: "late" };
+    open();
+    expect(line()).toHaveTextContent(
+      "Scheduled publishing isn’t running right now, so this won’t go out on time until it’s fixed. You can still schedule it."
+    );
+    expect(line()).toHaveTextContent("Ask an administrator to fix it.");
+    expect(line()).toHaveAttribute("role", "note");
+    // Nothing on it for a person who can't fix it: no time, no way in.
+    expect(line()?.querySelector("a")).toBeNull();
+
+    setWall("2026-10-31T09:00");
+    expect(submit().disabled).toBe(false);
+    await userEvent.click(submit());
+    await waitFor(() =>
+      expect(requests().map(r => `${r.method} ${r.path}`)).toContain(
+        "POST /admin/api/releases/schedule-document"
+      )
+    );
+  });
+
+  it("tells someone who can fix it when it last ran, and leads to Background Jobs", () => {
+    scheduledWork.answer = {
+      access: "manage",
+      level: "not-running",
+      lastPassStartedAt: null,
+      missedReleases: 1,
+    };
+    open();
+    expect(line()).toHaveTextContent("Never ran.");
+    expect(line()).not.toHaveTextContent("Ask an administrator");
+    expect(
+      screen.getByRole("link", { name: "Open Background Jobs" })
+    ).toHaveAttribute("href", "/admin/settings/background-jobs");
+  });
+
+  it("says nothing while scheduled work is running, or in development, where the read reports nothing", () => {
+    scheduledWork.answer = {
+      access: "manage",
+      level: "none",
+      lastPassStartedAt: "2026-10-30T11:58:00.000Z",
+      missedReleases: 0,
+    };
+    open();
+    expect(line()).toBeNull();
   });
 });

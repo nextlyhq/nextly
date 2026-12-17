@@ -286,13 +286,18 @@ describeEachDialect("ctx.services.collections.withTransaction", dialect => {
         tx,
         "posts",
         { title: "inside" },
-        {}
+        { as: "system" }
       );
     });
     if (!kept) throw new Error("the transaction's work did not run");
 
     const refused = await collections
-      .createEntryInTransaction(kept, "posts", { title: "late" }, {})
+      .createEntryInTransaction(
+        kept,
+        "posts",
+        { title: "late" },
+        { as: "system" }
+      )
       .catch((error: unknown) => error);
 
     expect(refused).toSatisfy(isFinished);
@@ -313,14 +318,14 @@ describeEachDialect("ctx.services.collections.withTransaction", dialect => {
           tx,
           "posts",
           { title: "longer than the twenty characters allowed" },
-          {}
+          { as: "system" }
         )
         .catch((error: unknown) => error);
       await collections.createEntryInTransaction(
         tx,
         "posts",
         { title: "kept" },
-        {}
+        { as: "system" }
       );
     });
 

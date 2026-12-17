@@ -12,6 +12,15 @@
 import type * as React from "react";
 
 /**
+ * Whether a key belongs to an input method composing text, whose Enter picks
+ * a word rather than ending anything: `isComposing`, or the keyCode 229 Safari
+ * sends for the Enter that confirms a candidate without marking it composing.
+ */
+export function composingKey(event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
+
+/**
  * Whether this key event was the commit, having performed it. An Enter an
  * input method is composing with is not one.
  *
@@ -26,10 +35,8 @@ export function commitOnEnter(
 ): boolean {
   if (event.key !== "Enter") return false;
   // The Enter that confirms an input method's candidate belongs to the IME:
-  // committing on it would write the characters still being composed. Safari
-  // reports that keydown by keyCode 229 rather than `isComposing`.
-  const native = event.nativeEvent;
-  if (native.isComposing || native.keyCode === 229) return false;
+  // committing on it would write the characters still being composed.
+  if (composingKey(event.nativeEvent)) return false;
   event.preventDefault();
   commit();
   return true;

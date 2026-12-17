@@ -46,6 +46,38 @@ describe("validatePluginNames", () => {
     });
   });
 
+  // Core's own one-purpose secrets, the first administrator's sign-in link among them, are kept
+  // under the owner `nextly`; a plugin of that name would reach them through its own context.
+  it.each(["nextly", "Nextly", "NEXTLY"])(
+    "refuses a plugin named %s, the owner core's own secrets are kept under",
+    name => {
+      expect(refusal([plugin("@acme/seo"), plugin(name)])).toEqual({
+        code: "PLUGIN_RESOLUTION_ERROR",
+        reason: "plugin-name-reserved",
+        plugin: name,
+      });
+    }
+  );
+
+  // The reserved names are looked up by the plugin's name, which is anyone's to choose: one that
+  // is also an object's own built-in key is still an ordinary name.
+  it.each(["constructor", "__proto__", "toString", "hasOwnProperty"])(
+    "accepts a plugin named %s",
+    name => {
+      expect(refusal([plugin(name)])).toBeUndefined();
+    }
+  );
+
+  it("accepts names that only contain a reserved one", () => {
+    expect(
+      refusal([
+        plugin("nextly-seo"),
+        plugin("@nextlyhq/plugin-seo"),
+        plugin("apps"),
+      ])
+    ).toBeUndefined();
+  });
+
   it("names the plugin and says the name is reserved for the site's own permissions", () => {
     let logMessage: string | undefined;
     try {

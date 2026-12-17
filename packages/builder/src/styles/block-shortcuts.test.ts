@@ -14,10 +14,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   fullWidthOf,
-  heightOf,
+  fullScreenOf,
   iconSizeOf,
   planFullWidth,
-  planHeight,
+  planFullScreen,
   planIconSize,
   planSize,
   reachingBeneath,
@@ -71,7 +71,7 @@ function node(type: string, styles?: BlockNode["styles"]): BlockNode {
 }
 
 /** The node after the op, through the real store. */
-function applied(before: BlockNode, op: ReturnType<typeof planHeight>) {
+function applied(before: BlockNode, op: ReturnType<typeof planFullScreen>) {
   if (op === null) return before;
   const document = applyOp(
     {
@@ -84,27 +84,40 @@ function applied(before: BlockNode, op: ReturnType<typeof planHeight>) {
   return document.nodes[0] as BlockNode;
 }
 
-describe("a Section's height", () => {
-  it("is Full screen as min-height 100svh at the edited device, Auto clearing it", () => {
+describe("a Section's Full screen", () => {
+  it("is min-height 100svh at the edited device, as before, and off clears it", () => {
     const section = node("core/section");
-    expect(heightOf(section, at)).toBe("auto");
-    const tall = applied(section, planHeight(section, "screen", mobile));
+    expect(fullScreenOf(section, at)).toBe(false);
+    const tall = applied(section, planFullScreen(section, true, mobile));
+    // What the old Full screen wrote, so stored Sections render the same.
     expect(tall.styles).toEqual({ base: { sm: { minHeight: "100svh" } } });
-    expect(heightOf(tall, mobile)).toBe("screen");
-    // At the base it is still Auto: written where the author edits.
-    expect(heightOf(tall, at)).toBe("auto");
+    expect(fullScreenOf(tall, mobile)).toBe(true);
+    // At the base it is still off: written where the author edits.
+    expect(fullScreenOf(tall, at)).toBe(false);
     expect(
-      applied(tall, planHeight(tall, "auto", mobile)).styles ?? {}
+      applied(tall, planFullScreen(tall, false, mobile)).styles ?? {}
     ).toEqual({});
   });
 
-  it("reads as neither for any other min height", () => {
+  it("is off for any other min height", () => {
     expect(
-      heightOf(
+      fullScreenOf(
         node("core/section", { base: { base: { minHeight: "40rem" } } }),
         at
       )
-    ).toBeUndefined();
+    ).toBe(false);
+  });
+
+  it("turned off over a style's own min height, clears it so that one shows again", () => {
+    // A Hero's 60vh beneath this device's own Full screen.
+    const tall = node("core/section", {
+      base: { sm: { minHeight: "100svh" } },
+    });
+    const hero = (cssProperty: string) =>
+      cssProperty === "min-height" ? "60vh" : undefined;
+    expect(
+      applied(tall, planFullScreen(tall, false, mobile, hero)).styles ?? {}
+    ).toEqual({});
   });
 });
 
@@ -183,16 +196,16 @@ describe("a shortcut over a value reaching from a wider device", () => {
     (cssProperty: string): string | undefined =>
       values[cssProperty];
 
-  it("shows the preset that reaches, and overrides it with an explicit reset", () => {
+  it("shows Full screen that reaches, and turns it off with an explicit auto", () => {
     const section = node("core/section");
     const tall = reaching({ "min-height": "100svh" });
-    expect(heightOf(section, mobile, tall)).toBe("screen");
+    expect(fullScreenOf(section, mobile, tall)).toBe(true);
     // A clear would leave the wider device's 100svh in force.
     expect(
-      applied(section, planHeight(section, "auto", mobile, tall)).styles
+      applied(section, planFullScreen(section, false, mobile, tall)).styles
     ).toEqual({ base: { sm: { minHeight: "auto" } } });
-    // With nothing reaching, Auto still just clears.
-    expect(planHeight(section, "auto", mobile)).toBeNull();
+    // With nothing reaching and nothing set, off writes nothing.
+    expect(planFullScreen(section, false, mobile)).toBeNull();
   });
 
   /** Each padding side as a scaled token compiles, under a site's prefix. */
@@ -312,13 +325,13 @@ describe("what reaches beneath a shortcut set here", () => {
 });
 
 describe("a reset written over a value from elsewhere, read back", () => {
-  it("reads Auto for the min height it wrote over a wider Full screen", () => {
+  it("reads Full screen off for the auto it wrote over a wider Full screen", () => {
     const section = node("core/section", {
       base: { sm: { minHeight: "auto" } },
     });
     const tall = (cssProperty: string) =>
       cssProperty === "min-height" ? "100svh" : undefined;
-    expect(heightOf(section, mobile, tall)).toBe("auto");
+    expect(fullScreenOf(section, mobile, tall)).toBe(false);
   });
 
   it("reads Medium for the button's own padding and inherited text it wrote", () => {
