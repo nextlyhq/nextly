@@ -25,6 +25,12 @@ How a run started is recorded as `agent` when an agent acted and `api` otherwise
 
 Rows are kept for the current month and the 13 full months before it, by UTC month. A nightly job rolls older rows into monthly totals, by month, person, task, provider and model, adding up the runs, tokens and cost (a run with no price counts as zero), and then deletes those rows. It works in batches that fit the time a job is given, carries on where it stopped, and never counts a row twice when it runs again.
 
+### Spend counters
+
+Beside the ledger, the package keeps a running total of each month's spend for the site, each person and each task (the `ai__spend` table). Each run adds to its three totals in the same transaction that writes its ledger row, under the row's own UTC month, so the totals and the ledger always agree. A budget check reads these totals, at most three rows, however many runs the month has had. Rolling rows into monthly totals leaves them as they are, and so does settling a run's result later, since its cost was spent when the model answered.
+
+The totals are worked out from the ledger, so no export, backup or copy to another site carries them. When an import or a restore ends, the package makes them again from this site's ledger.
+
 ### The usage routes
 
 Both ask for "Manage AI settings", and answer under `/admin/api/plugins/@nextlyhq/plugin-ai`:
@@ -46,7 +52,7 @@ No budget is set on a new site. You can set three, each optional, in US dollars 
 - **Per person**: each person's own runs, with the same limit for everyone. Runs made by trusted server code, for no person, don't count against it.
 - **Per task**: one task's runs, by its plugin and name, so two plugins' tasks of the same name have separate budgets.
 
-Before a run reads or sends anything, its cost is estimated and added to what the budget's runs have cost this month, from the ledger. A run that would go past a limit is refused with [`AI_BUDGET_USED_UP`](/docs/cli/errors/ai-budget-used-up), naming the budget, how much of it is used, and the day it starts again: the 1st of next month, UTC. A run that uses a budget exactly to its limit still goes ahead.
+Before a run reads or sends anything, its cost is estimated and added to what the budget's runs have cost this month, from the spend counters. A run that would go past a limit is refused with [`AI_BUDGET_USED_UP`](/docs/cli/errors/ai-budget-used-up), naming the budget, how much of it is used, and the day it starts again: the 1st of next month, UTC. A run that uses a budget exactly to its limit still goes ahead.
 
 The estimate is the task's tokens at the price of the role's model, and of its fallback where it has one, whichever is dearer. The tokens are the task's own cost hint (`costHint`) where Nextly passes it on, which this version doesn't yet, so every run is estimated at **2,000 tokens in and 1,000 out**: about a task's instructions, the site's and one entry's fields, and more than a short answer such as alt text needs. A run is often estimated above what it really uses, so a budget near its limit refuses a run slightly early rather than late. The ledger records what each run really used.
 
@@ -95,4 +101,3 @@ A price you set for a provider's model wins over the list's, whatever the date. 
 
 - **Two runs at once near a limit.** Each run is checked against what is recorded so far, so two runs that start together can each find room for themselves and both go ahead. A budget can then be passed by up to one run's cost for each run in flight at the time. The ledger records what each really cost, and the next run is refused.
 - **Estimates, not bills.** Costs come from the price list or your prices, not from your provider's invoice.
-- **Reading a month adds up its rows.** A budget check and the usage route read the month's ledger rows to add them up, so they take longer as a month's runs grow into the tens of thousands.
