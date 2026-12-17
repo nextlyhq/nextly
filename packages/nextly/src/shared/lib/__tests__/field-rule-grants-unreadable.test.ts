@@ -22,6 +22,11 @@ vi.mock("../../../services/lib/permissions", async importOriginal => ({
   >()),
   listRoleSlugsForUser: vi.fn(() => lookup.roles()),
   listEffectiveGrants: vi.fn(() => lookup.grants()),
+  // Decided from the roles, so it fails when they cannot be read, as the real check refuses.
+  isSuperAdminOrRefuse: vi.fn(async () => {
+    await lookup.roles();
+    return false;
+  }),
 }));
 
 import {

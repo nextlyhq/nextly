@@ -239,7 +239,10 @@ describe("publish enforcement on the dispatcher path (RBAC wiring)", () => {
     // companion `en` `_status` published.
     const created = await handler.createEntry(
       { collectionName: "docs", overrideAccess: true, locale: "en" },
-      { heading: "H", status: "published" }
+      // A title too: the collection declares none, so the publish is refused
+      // by the title's required rule since an untitled draft stays untitled
+      // (#6010).
+      { title: "H", heading: "H", status: "published" }
     );
     const id = (created.data as { id: string }).id;
 
