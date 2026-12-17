@@ -39,6 +39,11 @@ import {
   getComponentRowColumnDescriptor,
 } from "../../schema/services/field-column-descriptor";
 import { buildOverlaySeedStatements } from "../migration/generate-up";
+import { resolveTransitionStore } from "../migration/transition-recorder";
+import {
+  readI18nSeedPending,
+  recordI18nSeedPending,
+} from "../migration/transition-state";
 import { reconcileCompanionColumns } from "../runtime/companion-io";
 import { expireCompanionReadiness } from "../runtime/companion-readiness";
 
@@ -362,8 +367,11 @@ describeEachDialect(
         : data.subtitle;
     }
 
-    /** The reconcile a development start runs for the entity. */
-    function developmentStart(layout: Layout) {
+    /** The reconcile a development start runs for the entity, over the app's own records. */
+    async function developmentStart(layout: Layout) {
+      const transitionStore = await resolveTransitionStore(
+        adapter() as unknown as Parameters<typeof resolveTransitionStore>[0]
+      );
       return reconcileCompanionColumns(adapter(), {
         builtBy: layout.fieldGroup ? "fieldGroup" : "collection",
         slug: layout.fieldGroup ? "lug_parts" : "posts",
@@ -372,6 +380,8 @@ describeEachDialect(
         dialect,
         status: false,
         defaultLocale: "en",
+        kind: layout.fieldGroup ? "fieldGroup" : "collection",
+        transitionStore,
       });
     }
 
@@ -453,6 +463,52 @@ describeEachDialect(
         expect(await onMain(layout)).toBe("Kept");
       });
     }
+
+    it("a collection: a development start finishes a copy a crash interrupted, and leaves a row that exists alone", async () => {
+      const layout = await seedCollection();
+      // Spanish has its own heading: a row that exists stays as it is, whatever the main column
+      // holds.
+      await query(
+        `INSERT INTO ${q("dc_posts_locales")} (${q("_parent")}, ${q("_locale")}, ${q("heading")}) VALUES ('${layout.row}', 'es', 'Hola')`
+      );
+      // The crash, as the crashed run left it: the columns were recorded seed-pending before its
+      // statements ran, the ADD landed, and the process died before the seed.
+      const transitionStore = await resolveTransitionStore(
+        adapter() as unknown as Parameters<typeof resolveTransitionStore>[0]
+      );
+      await recordI18nSeedPending(
+        transitionStore,
+        "collection",
+        "posts",
+        ["subtitle"],
+        "en"
+      );
+      const shared = getColumnDescriptor(
+        { name: "subtitle", type: "text", localized: false } as Parameters<
+          typeof getColumnDescriptor
+        >[0],
+        dialect,
+        "collection"
+      );
+      if (!shared) throw new Error("subtitle has no column");
+      await query(
+        `ALTER TABLE ${q("dc_posts_locales")} ADD COLUMN ${q("subtitle")} ${shared.dialectType}`
+      );
+
+      await developmentStart(layout);
+
+      // English's value is copied; Spanish's row exists and is left as it is.
+      expect(await translated(`${layout.main}_locales`, layout.row)).toEqual({
+        en: "Kept",
+        es: null,
+      });
+      // A start still drops nothing.
+      expect(await onMain(layout)).toBe("Kept");
+      // The seed the record owed was given, and the record says so.
+      expect(
+        await readI18nSeedPending(transitionStore, "collection", "posts")
+      ).toBeUndefined();
+    });
 
     it("a column added to an existing translations table never overwrites a translation already there", async () => {
       const layout = await seedCollection();

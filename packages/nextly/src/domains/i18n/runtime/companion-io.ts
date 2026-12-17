@@ -57,7 +57,12 @@ import {
   type RecordedEntities,
   type RecordedEntity,
 } from "../migration/recorded-before";
-import { claimGuardCondition } from "../migration/transition-state";
+import {
+  claimGuardCondition,
+  clearI18nSeedPending,
+  readI18nSeedPending,
+  recordI18nSeedPending,
+} from "../migration/transition-state";
 import type {
   I18nTransitionKind,
   TransitionStateStore,
@@ -977,6 +982,14 @@ export async function reconcileCompanionColumns(
      * (`buildOverlaySeedStatements`). Left out, nothing is seeded.
      */
     defaultLocale?: string;
+    /**
+     * Which kind of entity this is, with the store below: the two name the seed-pending record
+     * (`recordI18nSeedPending`). Given both and a default locale, the columns the reconcile adds
+     * are recorded before any statement runs and cleared once their seed lands, and a record a
+     * crashed run left behind re-seeds here.
+     */
+    kind?: I18nTransitionKind;
+    transitionStore?: TransitionStateStore;
   },
   onError?: (error: unknown) => void,
   /** Told of a column left as it is that cannot hold its field, which fails nothing. */
@@ -1108,6 +1121,66 @@ export async function reconcileCompanionColumns(
     // version scope emits no back-fill at all, so for it this stays a plain early return.
     const columnsInStep =
       hasUpdatedAt && desired.every(f => present.has(toColumn(f.name)));
+
+    // A copy a crash interrupted is finished here, ahead of the in-step check below: a column
+    // whose ADD landed and whose seed never ran is present, so the check would otherwise leave
+    // it unseeded for good. The seed is re-issued with `keepWritten`, the same guard the
+    // original seed had — a value written or deliberately cleared since the add is kept, and
+    // only what the interrupted copy still owed is filled. The locale comes from the record,
+    // never from today's configuration.
+    const pending =
+      args.transitionStore && args.kind
+        ? await readI18nSeedPending(args.transitionStore, args.kind, args.slug)
+        : undefined;
+    if (
+      (pending?.columns ?? []).length > 0 &&
+      args.defaultLocale !== undefined
+    ) {
+      const liveMain = await liveColumnsOf(adapter, args.tableName);
+      const onMainNow = new Set(liveMain.map(c => c.name));
+      const interrupted = (pending?.columns ?? []).filter(
+        column =>
+          present.has(column) &&
+          onMainNow.has(column) &&
+          desired.some(f => toColumn(f.name) === column)
+      );
+      if (interrupted.length > 0) {
+        try {
+          const { buildOverlaySeedStatements } = await import(
+            "../migration/generate-up"
+          );
+          for (const stmt of buildOverlaySeedStatements(
+            {
+              dialect: args.dialect,
+              mainTable: args.tableName,
+              companionTable: companionTableName,
+              defaultLocale:
+                pending?.sourceLocale !== "" && pending?.sourceLocale
+                  ? pending.sourceLocale
+                  : (args.defaultLocale ?? ""),
+            },
+            interrupted,
+            { status: hasStatus && onMainNow.has("status") }
+          )) {
+            await adapter.executeQuery(stmt);
+          }
+          if (args.transitionStore && args.kind) {
+            await clearI18nSeedPending(
+              args.transitionStore,
+              args.kind,
+              args.slug,
+              interrupted
+            );
+          }
+        } catch (error) {
+          // These columns were not born here, so they cannot be taken back out: the run fails
+          // and the next one re-issues the seed again.
+          fail(error);
+          return !failed;
+        }
+      }
+    }
+
     if (columnsInStep && args.versionScope === undefined) return !failed;
 
     // Feed the canonical builder the columns that already exist as `oldLocalized`, so what it
@@ -1134,6 +1207,19 @@ export async function reconcileCompanionColumns(
       versionScope: args.versionScope,
       companionExists: true,
     });
+    // The columns the statements below add are recorded as seed-pending before any of them runs:
+    // MySQL commits DDL implicitly, so an add and its seed cannot be made atomic, and a process
+    // that dies between them leaves the column present and unseeded — which every later run
+    // would read as in step, and never copy the default language's value into.
+    if (args.transitionStore && args.kind && args.defaultLocale !== undefined) {
+      await recordI18nSeedPending(
+        args.transitionStore,
+        args.kind,
+        args.slug,
+        desired.map(f => toColumn(f.name)).filter(c => !present.has(c)),
+        args.defaultLocale
+      );
+    }
     for (const stmt of statements) {
       await adapter.executeQuery(stmt);
     }
@@ -1153,14 +1239,14 @@ export async function reconcileCompanionColumns(
       const added = desired
         .map(f => toColumn(f.name))
         .filter(column => !present.has(column));
+      const onMain = new Set(
+        (await liveColumnsOf(adapter, args.tableName)).map(c => c.name)
+      );
+      const seeded = added.filter(column => onMain.has(column));
+      const { buildOverlaySeedStatements } = await import(
+        "../migration/generate-up"
+      );
       if (added.length > 0) {
-        const onMain = new Set(
-          (await liveColumnsOf(adapter, args.tableName)).map(c => c.name)
-        );
-        const seeded = added.filter(column => onMain.has(column));
-        const { buildOverlaySeedStatements } = await import(
-          "../migration/generate-up"
-        );
         try {
           for (const stmt of buildOverlaySeedStatements(
             {
@@ -1174,9 +1260,18 @@ export async function reconcileCompanionColumns(
           )) {
             await adapter.executeQuery(stmt);
           }
+          if (args.transitionStore && args.kind) {
+            await clearI18nSeedPending(
+              args.transitionStore,
+              args.kind,
+              args.slug,
+              seeded
+            );
+          }
         } catch (error) {
           // Not left to the catch below, which takes the columns' presence as success: here the
-          // columns are present and the seed they were added for is not done.
+          // columns are present and the seed they were added for is not done. The pending record
+          // stays, so the next run seeds them again after taking them out.
           fail(
             await withdrawUnseededOverlays(
               adapter,
