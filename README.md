@@ -81,6 +81,8 @@ import { defineConfig, defineCollection, text, richText } from "nextly";
 const Posts = defineCollection({
   slug: "posts",
   fields: [text({ name: "title", required: true }), richText({ name: "body" })],
+  // Visitors may read posts, so a page can show them without a signed-in user.
+  access: { read: true },
 });
 
 export default defineConfig({
@@ -88,12 +90,11 @@ export default defineConfig({
 });
 ```
 
-Editors manage posts in the admin. Your page code reads them with the Direct API:
+Editors manage posts in the admin. Your page code reads them with the Direct API (`@nextly-config` is the path alias new projects have for `nextly.config.ts`):
 
 ```ts
 import { getNextly } from "nextly";
-
-import config from "../../nextly.config";
+import config from "@nextly-config";
 
 const nextly = await getNextly({ config });
 const posts = await nextly.find({ collection: "posts", limit: 10 });
