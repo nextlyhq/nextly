@@ -44,9 +44,13 @@ import {
   hasAppStreamTables,
   type AppStreamTables,
 } from "./app-stream";
-import type { OwnerPermissions } from "./declared-permissions";
+import {
+  declaredPermissionsOf,
+  type PermissionRecord,
+} from "./declared-permissions";
 import {
   departedPluginEntities,
+  withKeptPluginPermissions,
   withPluginProvenance,
   type EntityProvenance,
 } from "./departed-plugin-entities";
@@ -173,11 +177,12 @@ export interface AppMigrationInputs {
   /** Whether there is nothing a migration could be generated from (`nothingToGenerate`). */
   nothing: boolean;
   /**
-   * The permissions of each plugin the newest snapshot records and the configuration no longer
-   * lists, kept as recorded: a caller recording the configuration's permissions adds them
-   * (`withKeptPluginPermissions`), so a departed plugin's permissions are never read as removed.
+   * Every permission a migration from these inputs records, by owner: what the configuration
+   * declares for the entities above (`declaredPermissionsOf`), with each departed plugin's own
+   * permissions kept as the newest snapshot records them (`withKeptPluginPermissions`). One record
+   * for every writer and check, so a departed plugin's permissions are never read as removed.
    */
-  keptPluginPermissions: Record<string, OwnerPermissions>;
+  permissions: PermissionRecord;
 }
 
 /**
@@ -412,7 +417,10 @@ export async function appMigrationInputs(
     latest,
     fieldGroupNaming,
     nothing,
-    keptPluginPermissions: departed.permissions,
+    permissions: withKeptPluginPermissions(
+      declaredPermissionsOf(config, { collections, singles }),
+      departed.permissions
+    ),
   };
 }
 

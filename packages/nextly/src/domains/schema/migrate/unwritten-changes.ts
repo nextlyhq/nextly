@@ -38,13 +38,11 @@ import {
   type AppMigrationInputsArgs,
 } from "../migrate-create/app-migration-inputs";
 import {
-  declaredPermissionsOf,
   permissionChanges,
   type OwnerPermissions,
   type PermissionChange,
   type PermissionRecord,
 } from "../migrate-create/declared-permissions";
-import { withKeptPluginPermissions } from "../migrate-create/departed-plugin-entities";
 import {
   settingsChangesFor,
   type EntitySettingsChange,
@@ -526,14 +524,8 @@ export async function unwrittenChangesOf(
     (latest.template !== true &&
       (latest.data.entities === undefined ||
         latest.data.permissions === undefined));
-  // With a departed plugin's own permissions kept as recorded (`withKeptPluginPermissions`).
-  const permissions = withKeptPluginPermissions(
-    declaredPermissionsOf(args.config, {
-      collections: inputs.collections,
-      singles: inputs.singles,
-    }),
-    inputs.keptPluginPermissions
-  );
+  // With a departed plugin's own permissions kept as recorded (`appMigrationInputs`).
+  const { permissions } = inputs;
   // The table changes as `migrate:create` plans them from these inputs, so this refusal names
   // what that run would write, and nothing it would not.
   const pending = await pendingChanges({

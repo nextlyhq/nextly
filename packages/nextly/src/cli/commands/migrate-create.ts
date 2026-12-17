@@ -78,11 +78,7 @@ import {
 } from "../../domains/schema/migrate/plugin/plugin-migration";
 import { appMigrationInputs } from "../../domains/schema/migrate-create/app-migration-inputs";
 import { contributedElementsOf } from "../../domains/schema/migrate-create/app-stream";
-import { declaredPermissionsOf } from "../../domains/schema/migrate-create/declared-permissions";
-import {
-  withKeptPluginPermissions,
-  type EntityProvenance,
-} from "../../domains/schema/migrate-create/departed-plugin-entities";
+import type { EntityProvenance } from "../../domains/schema/migrate-create/departed-plugin-entities";
 import {
   formatBlankFile,
   migrationBaseName,
@@ -1088,14 +1084,8 @@ export async function runMigrateCreate(
     // Every permission the config declares, by owner, which every snapshot records; a plugin
     // release that only adds or removes one is a migration of its own. Read before the empty-schema
     // check: an app with no table yet may still declare permissions, which travel as a migration.
-    // A departed plugin's own permissions are kept as recorded (`withKeptPluginPermissions`).
-    const permissions = withKeptPluginPermissions(
-      declaredPermissionsOf(configResult.config, {
-        collections,
-        singles,
-      }),
-      inputs.keptPluginPermissions
-    );
+    // A departed plugin's own permissions are kept as recorded (`appMigrationInputs`).
+    const { permissions } = inputs;
     // Either side counts: the config declaring one now, or the newest snapshot recording one the
     // config no longer declares, whose removal is a change too.
     const ownsAny = (record: { app: object; plugins: object } | undefined) =>
