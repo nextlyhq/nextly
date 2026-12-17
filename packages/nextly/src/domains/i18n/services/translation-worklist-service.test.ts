@@ -330,6 +330,29 @@ describe("hasTranslatableFields", () => {
   it("refuses a collection with no fields at all", () => {
     expect(hasTranslatableFields([])).toBe(false);
   });
+
+  // A group with no name is layout only: the fields it holds are stored on the row and are
+  // translated like top-level ones. Read at the top level alone, an entity whose ONLY
+  // translatable field sits in such a group is left out of the translation worklists entirely.
+  it("accepts a collection whose only translatable field sits in a group with no name", () => {
+    expect(
+      hasTranslatableFields([
+        { type: "number", name: "count" },
+        { type: "group", fields: [{ type: "text", name: "subtitle" }] },
+      ] as never)
+    ).toBe(true);
+  });
+
+  it("refuses a collection whose group child opted out", () => {
+    expect(
+      hasTranslatableFields([
+        {
+          type: "group",
+          fields: [{ type: "text", name: "sku", localized: false }],
+        },
+      ] as never)
+    ).toBe(false);
+  });
 });
 
 describe("worklistTotal", () => {

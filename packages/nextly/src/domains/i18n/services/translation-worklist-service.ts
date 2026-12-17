@@ -40,6 +40,7 @@
  */
 
 import { PAGINATION_DEFAULTS } from "../../../types/pagination";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 import { resolveLocalizedFieldNames } from "../classify-fields";
 import type { TranslationFilterState } from "../companion-join";
 
@@ -71,7 +72,9 @@ export const MAX_WORKLIST_COLLECTIONS = 20;
 export function hasTranslatableFields(fields: readonly unknown[]): boolean {
   return (
     resolveLocalizedFieldNames(
-      fields as Parameters<typeof resolveLocalizedFieldNames>[0],
+      fieldsStoredOnRow(
+        fields as Parameters<typeof resolveLocalizedFieldNames>[0]
+      ),
       true
     ).length > 0
   );
