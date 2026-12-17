@@ -178,6 +178,59 @@ const star = writeOperation({
   }),
 });
 
+/** The title `starTitled` looks for when its call sends no input. */
+const DEFAULT_TITLE = "The default post";
+
+/**
+ * A critical star of the post with a title, whose input has a default: a call
+ * that sends none stars the post titled {@link DEFAULT_TITLE}. The default
+ * applies to a missing input only, never to `null`.
+ */
+const starTitled = writeOperation({
+  id: `${FIXTURE_POSTS}.starTitled`,
+  command: [FIXTURE_POSTS, "star-titled"],
+  level: "critical",
+  input: z.object({ title: z.string() }).default({ title: DEFAULT_TITLE }),
+  output: z.object({ state: z.unknown() }),
+  examples: [{ summary: "Star the default post", input: {} }],
+  permission: { kind: "permission", name: `update-${FIXTURE_POSTS}` },
+  plan: async (context: OperationContext, input: unknown) => {
+    const { title } = input as { title: string };
+    const found = await nextlyOf(context).find({
+      collection: FIXTURE_POSTS,
+      where: { title: { equals: title } },
+      limit: 1,
+    });
+    const entry = found.items[0] as Record<string, unknown>;
+    const id = String(entry.id);
+    return {
+      steps: [`Star "${title}"`],
+      triggers: [],
+      target: { id, title, state: entry.state ?? null },
+      version: { collection: FIXTURE_POSTS, id, rev: String(entry._rev) },
+      summary: {
+        action: "Star",
+        count: 1,
+        unit: { one: "post", other: "posts" },
+      },
+    };
+  },
+  run: vi.fn(async (context: OperationRunContext, input: unknown) => {
+    const { title } = input as { title: string };
+    const found = await nextlyOf(context).find({
+      collection: FIXTURE_POSTS,
+      where: { title: { equals: title } },
+      limit: 1,
+    });
+    const updated = await nextlyOf(context).update({
+      collection: FIXTURE_POSTS,
+      id: String((found.items[0] as { id: unknown }).id),
+      data: { state: "starred" },
+    });
+    return { state: (updated.item as { state?: unknown }).state ?? null };
+  }),
+});
+
 for (const dialect of getConfiguredTestDialects()) {
   describe(`approval requests — ${dialect}`, () => {
     let t: TestNextly;
@@ -343,7 +396,7 @@ for (const dialect of getConfiguredTestDialects()) {
       await signIn("ed", "ed");
       await signIn("ada", "ada2");
 
-      const list = await assembleOperationList({ core: [star] });
+      const list = await assembleOperationList({ core: [star, starTitled] });
       const kinds = new RunKindRegistry();
       dataRuns = new DataRuns({
         adapter: t.adapter,
@@ -727,8 +780,13 @@ for (const dialect of getConfiguredTestDialects()) {
     }
 
     /** One step of request `id`'s data run, taken from `next`, as the jobs runner takes it. */
-    function stepAt(runId: string, id: string, next: number) {
-      return approvalRunKind(() => Promise.resolve(deps)).step({
+    function stepAt(
+      runId: string,
+      id: string,
+      next: number,
+      using: ApprovedRunDeps = deps
+    ) {
+      return approvalRunKind(() => Promise.resolve(using)).step({
         runId,
         runnerId: `runner-${Math.random()}`,
         input: { requestId: id },
@@ -1056,6 +1114,65 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(ended?.errorCode).toBe("APPROVAL_CALLER_REVOKED");
       expect(star.run).not.toHaveBeenCalled();
       expect(await stateOf(postId)).toBe("draft");
+    });
+
+    it("asks the approved run without an input where the call sent none, so the operation's default applies", async () => {
+      const postId = await post(DEFAULT_TITLE);
+      const answer = await serve({ operation: starTitled.id }, tokens.ada);
+      expect(answer.status).toBe(202);
+      const id = (answer.body.approval as { id: string }).id;
+      expect("input" in ((await requests.get(id))?.items[0] ?? {})).toBe(false);
+      await approve(id);
+
+      const ran = await runApproved(deps, id);
+
+      expect(ran).toMatchObject({ state: "ran", errorCode: null });
+      expect(starTitled.run).toHaveBeenCalledTimes(1);
+      expect(await stateOf(postId)).toBe("starred");
+    });
+
+    it("ends a request whose caller's standing cannot be read once it is taken up, rather than leaving it running", async () => {
+      const postId = await post("Standing unreadable");
+      const id = await held(postId, tokens["ada-pass"]);
+      await approve(id);
+      const unreadable = new Proxy(deps.credentials, {
+        get: () => () =>
+          Promise.reject(new Error("the credential store is down")),
+      });
+
+      const ended = await runApproved({ ...deps, credentials: unreadable }, id);
+
+      expect(ended).toMatchObject({
+        state: "failed",
+        errorCode: "INTERNAL_ERROR",
+        result: [],
+      });
+      expect(ended?.inputsClearedAt).not.toBeNull();
+      expect(star.run).not.toHaveBeenCalled();
+      expect(await stateOf(postId)).toBe("draft");
+      expect((await runApproved(deps, id))?.state).toBe("failed");
+    });
+
+    it("ends a long plan's request when a check before its next item cannot be made, keeping what ran", async () => {
+      await signIn("ada", "ada-unlisted");
+      const { id, runId } = await approvedLongPlan("ada-unlisted");
+      expect((await runApproved(deps, id))?.state).toBe("running");
+      await stepAt(runId, id, 0);
+
+      await stepAt(runId, id, 1, {
+        ...deps,
+        operations: () =>
+          Promise.reject(new Error("the operation list could not be built")),
+      });
+
+      const ended = await requests.get(id);
+      expect(ended).toMatchObject({
+        state: "failed",
+        errorCode: "INTERNAL_ERROR",
+      });
+      expect(ended?.result).toHaveLength(1);
+      expect(ended?.inputsClearedAt).not.toBeNull();
+      expect(star.run).toHaveBeenCalledTimes(1);
     });
   });
 }

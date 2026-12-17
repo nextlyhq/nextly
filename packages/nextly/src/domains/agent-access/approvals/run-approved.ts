@@ -125,6 +125,23 @@ function errorOf(error: unknown): { code: string; message: string } {
 }
 
 /**
+ * The end of a request whose run failed before its next item started: the
+ * items that ran before it keep their results, and the error's code says why.
+ *
+ * @experimental
+ */
+export function failedEnd(
+  results: readonly ApprovalItemResult[],
+  error: unknown
+): ApprovalRunEnd {
+  return {
+    state: "failed",
+    result: [...results],
+    errorCode: errorOf(error).code,
+  };
+}
+
+/**
  * How one item's run ended, as the request keeps it.
  *
  * @experimental
@@ -313,8 +330,15 @@ export async function runApproved(
   const held = await deps.requests.withLongRun(request);
   if (!(await deps.requests.claim(id))) return deps.requests.get(id);
   // After the claim, so a pass revoked up to the moment this runner took the
-  // request still stops it; nothing has run yet.
-  const fallen = await standingEnd(deps, held, []);
+  // request still stops it; nothing has run yet. A check that could not be
+  // made ends the request too: claimed, it would otherwise stay running, and
+  // every later call would find it so and leave it.
+  let fallen: ApprovalRunEnd | null;
+  try {
+    fallen = await standingEnd(deps, held, []);
+  } catch (error) {
+    fallen = failedEnd([], error);
+  }
   if (fallen !== null) return deps.requests.finish(id, fallen);
   if (held.runId !== null) return releaseLongRun(deps, held.id, held.runId);
   let end: ApprovalRunEnd;
@@ -323,11 +347,7 @@ export async function runApproved(
   } catch (error) {
     // A failure outside any item's run (the caller could not be read, the
     // list could not be built): nothing ran past it.
-    end = {
-      state: "failed",
-      result: [],
-      errorCode: errorOf(error).code,
-    };
+    end = failedEnd([], error);
   }
   return deps.requests.finish(id, end);
 }

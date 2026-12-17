@@ -274,8 +274,11 @@ function holdAtPage(
         {
           operation: question.operation.id,
           command: question.operation.command,
-          // The body is JSON, so its input is too.
-          input: (input ?? null) as JsonValue,
+          // The body is JSON, so its input is too. Left out where the call
+          // sent none, so the approved run is asked without one, as this call
+          // was: a default in the operation's schema applies to a missing
+          // input, not to `null`.
+          ...(input === undefined ? {} : { input: input as JsonValue }),
           planId: question.heldPlan.id,
           fingerprint: question.heldPlan.fingerprint,
           level: question.level,

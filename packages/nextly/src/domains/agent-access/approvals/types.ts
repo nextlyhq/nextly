@@ -52,7 +52,12 @@ export interface ApprovalItem {
   readonly operation: string;
   /** The command's words, `["posts", "purge"]`, for the page and the Inbox. */
   readonly command: readonly string[];
-  readonly input: JsonValue | null;
+  /**
+   * The input as the call sent it. Absent where the call sent none, which an
+   * operation's schema may tell apart from `null` (a default applies only to
+   * a missing input), so the approved run is asked exactly as the call was.
+   */
+  readonly input?: JsonValue | null;
   readonly planId: string;
   readonly fingerprint: string;
   readonly level: RiskLevel;

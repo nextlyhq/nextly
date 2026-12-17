@@ -21,8 +21,10 @@ import {
 
 import type { ApprovalLongRuns, ApprovalRunEnd } from "./approval-requests";
 import {
+  failedEnd,
   itemResultOf,
   itemRunnerFor,
+  type ItemRunner,
   standingEnd,
   stoppedEnd,
   wentOn,
@@ -129,6 +131,31 @@ function settledAt(
 }
 
 /**
+ * What item `next` of `request` meets before it starts: the end of the
+ * request, or the runner to run it with. Its caller must still stand, and the
+ * first step checks every item against its plan. A check that cannot be made
+ * (the caller cannot be read, the operations cannot be listed) ends the
+ * request failed with what ran before this item: none of it has run, and left
+ * running behind a failed data run, the request would read as approved.
+ */
+async function beforeItem(
+  deps: ApprovedRunDeps,
+  request: ApprovalRequestRow,
+  next: number,
+  results: readonly ApprovalItemResult[]
+): Promise<{ readonly end: ApprovalRunEnd } | { readonly runner: ItemRunner }> {
+  try {
+    const fallen = await standingEnd(deps, request, results);
+    if (fallen !== null) return { end: fallen };
+    const runner = await itemRunnerFor(deps, request);
+    const stale = next === 0 ? await runner.check() : null;
+    return stale === null ? { runner } : { end: stale };
+  } catch (error) {
+    return { end: failedEnd(results, error) };
+  }
+}
+
+/**
  * Run item `next` of `request`, once: its caller must still stand (a pass
  * revoked or its sign-in signed out between steps ends the request, as before
  * the first), the first step checks every item against its plan, and the item
@@ -143,13 +170,9 @@ async function runItem(
   const { requests } = deps;
   const item = request.items[next];
   const results = (request.result ?? []).slice(0, next);
-  const fallen = await standingEnd(deps, request, results);
-  if (fallen !== null) return finish(fallen);
-  const runner = await itemRunnerFor(deps, request);
-  if (next === 0) {
-    const stale = await runner.check();
-    if (stale !== null) return finish(stale);
-  }
+  const before = await beforeItem(deps, request, next, results);
+  if ("end" in before) return finish(before.end);
+  const { runner } = before;
   const started = [
     ...results,
     { operation: item.operation, status: "running", exitCode: 0 },
