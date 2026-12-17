@@ -276,7 +276,7 @@ A saved value must have the id's shape: a set and a name, each of lowercase lett
 
 ### password
 
-Masked text input for passwords. Values should be hashed before storage using a `beforeChange` hook, and `read` access should return `false` so hashed values don't escape the database.
+Masked text input for passwords. Nextly hashes the value with bcrypt before it stores it, on every create and update, and never returns it: no read, list or save response includes the field, and `select` cannot add it back. Don't hash the value yourself; a value you hash first is hashed again and the password never verifies.
 
 ```typescript
 password({
@@ -301,16 +301,11 @@ password({
   name: "password",
   required: true,
   minLength: 8,
-  access: { read: () => false },
-  hooks: {
-    beforeChange: [
-      async ({ value }) => (value ? await bcrypt.hash(value, 10) : value),
-    ],
-  },
+  admin: { showStrengthIndicator: true },
 });
 ```
 
-**Gotchas:** there is no built-in hashing — the field type stores whatever you give it. Always pair with a hashing hook and a `read: () => false` field-level access rule.
+**On update:** leave the field out, or send an empty or whitespace-only string, to keep the stored password. Send `null` to clear an optional password; a required one refuses `null`. Any other value replaces it, and must pass the field's rules, such as `minLength`.
 
 ---
 
