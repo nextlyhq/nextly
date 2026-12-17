@@ -20,6 +20,8 @@
  */
 
 import { nextly } from "../../direct-api/nextly";
+import { APPROVAL_WAITING_NOTICE } from "../../domains/agent-access/approvals/approval-notice";
+import { approvalRunKind } from "../../domains/agent-access/approvals/approval-run-kind";
 import { createApiKeyExpiryAlertsJob } from "../../domains/auth/api-key-expiry-alerts";
 import { heldRunEffects } from "../../domains/data/held-effects/end-held-run";
 import { createHeldReleaseJob } from "../../domains/data/held-effects/release-job";
@@ -198,6 +200,8 @@ export function registerJobServices(ctx: RegistrationContext): void {
   // And the one the durable events dispatch job raises when it gives up on
   // a delivery to a plugin.
   registerNoticeKind(PLUGIN_EVENT_ABANDONED_NOTICE);
+  // The For-you item a person gets while a run waits for their approval.
+  registerNoticeKind(APPROVAL_WAITING_NOTICE);
 
   // Collected EAGERLY, here, rather than inside the registry factory below.
   // `registerSingleton` stores a factory and runs it on first `get`, and the
@@ -233,9 +237,17 @@ export function registerJobServices(ctx: RegistrationContext): void {
   // reads or steers a run uses this record, so a kind registered once runs
   // everywhere and a cancel from any door releases the run's held side
   // effects the same way.
-  container.registerSingleton<RunKindRegistry>("dataRunKinds", () =>
-    coreRunKinds()
-  );
+  container.registerSingleton<RunKindRegistry>("dataRunKinds", () => {
+    const kinds = coreRunKinds();
+    // A long approved plan's run, one item a step. Its steps reach the
+    // command door's operations and callers, loaded when a step runs.
+    kinds.register(
+      approvalRunKind(async () =>
+        (await import("../../api/approvals/live")).liveApprovedRunDeps()
+      )
+    );
+    return kinds;
+  });
   container.registerSingleton<DataRuns>(
     "dataRuns",
     () =>
