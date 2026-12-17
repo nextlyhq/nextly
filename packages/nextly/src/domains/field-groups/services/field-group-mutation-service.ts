@@ -278,6 +278,13 @@ export interface SaveComponentDataParams {
    * than dropped or hashed. Absent for every other write.
    */
   exact?: boolean;
+
+  /**
+   * The component `fields` belongs to, where the level is an instance's: its
+   * placements' read rules are its own, asked on a removal (`writeNested`).
+   * Absent at the entry's own level, whose rules are the host write's entity's.
+   */
+  componentSlug?: string;
 }
 
 /**
@@ -293,13 +300,26 @@ interface NestedParent {
   tableName: string;
   fields: FieldConfig[];
   data: Record<string, unknown>;
+  /** The component the fields belong to, for its placements' read rules. */
+  slug?: string;
 }
 
 /** What a write carries down unchanged from one level to the next. */
 type NestedWriteParams = Pick<
   SaveComponentDataParams,
-  "locale" | "req" | "write" | "assembledFromStorage"
+  "locale" | "req" | "write" | "assembledFromStorage" | "componentSlug"
 >;
+
+/**
+ * One placement a removed instance is stored beneath: the component it hangs
+ * from, and the field of it that holds it. A removal asks each placement's
+ * read rule with the levels above it, so a refusal names nothing of a
+ * placement the writer may not read.
+ */
+interface RemovedPlacement {
+  slug: string;
+  placement: string;
+}
 
 /** What the cascading delete reads and deletes through: the transaction, or the pooled adapter. */
 interface RowStore {
@@ -394,11 +414,20 @@ interface WriteScope {
   exact?: boolean;
   /**
    * The field-group placements this write sits under, the entry's field first
-   * and each level's field after it. A removal asks the entry's field's read
+   * and each level's field after it. A removal asks each placement's read
    * rule, so a refusal about what the write removes names nothing of a
-   * placement the writer may not read (`refuseRemovedInstances`).
+   * placement the writer may not read (`removedInstanceIssues`).
    */
   placements: string[];
+  /**
+   * The entity each placement of `placements` is declared on, level by level:
+   * the entry's own at the root, and each component's a level down. A
+   * placement's read rule is asked of the entity that declares it.
+   */
+  placementEntities: {
+    kind: "collection" | "single" | "fieldGroup";
+    slug: string;
+  }[];
 }
 
 const writeScope = new AsyncLocalStorage<WriteScope>();
@@ -517,6 +546,7 @@ function newWriteScope(
     nested: new Map(),
     stored: new Map(),
     placements: [],
+    placementEntities: [],
     ...connection,
   };
 }
@@ -1250,53 +1280,67 @@ export class FieldGroupMutationService extends BaseService {
   ): Promise<void> {
     const { parentId, parentTable, fields, data, locale, req, write } = params;
     const { assembledFromStorage } = params;
-    await this.eachFieldGroupWrite(fields, data, {
-      clear: async f => {
-        await this.refuseClearing(write, f, { parentId, parentTable }, req);
-        await this.deleteFieldComponentData(parentId, parentTable, f.name, f);
-      },
-      save: async (f, fieldData) => {
-        if (f.components && f.components.length > 0) {
-          await this.saveMultiComponents({
-            parentId,
-            parentTable,
-            fieldName: f.name,
-            field: f,
-            data: fieldData,
-            locale,
-            req,
-            write,
-            assembledFromStorage,
-          });
-        } else if (f.component) {
-          if (f.repeatable) {
-            await this.saveRepeatableComponents({
+    // The level's entity is on the chain for as long as the level writes, so
+    // a removal here can ask every placement above it by its own entity.
+    const scope = writeScope.getStore();
+    scope?.placementEntities.push(
+      params.componentSlug !== undefined
+        ? { kind: "fieldGroup", slug: params.componentSlug }
+        : isNotAnEntryWrite(write)
+          ? { kind: "collection", slug: "" }
+          : { kind: write.kind, slug: write.slug }
+    );
+    try {
+      await this.eachFieldGroupWrite(fields, data, {
+        clear: async f => {
+          await this.refuseClearing(write, f, { parentId, parentTable }, req);
+          await this.deleteFieldComponentData(parentId, parentTable, f.name, f);
+        },
+        save: async (f, fieldData) => {
+          if (f.components && f.components.length > 0) {
+            await this.saveMultiComponents({
               parentId,
               parentTable,
               fieldName: f.name,
-              componentSlug: f.component,
+              field: f,
               data: fieldData,
               locale,
               req,
               write,
               assembledFromStorage,
             });
-          } else {
-            await this.saveSingleComponent({
-              parentId,
-              parentTable,
-              fieldName: f.name,
-              componentSlug: f.component,
-              data: fieldData as ComponentInstanceData,
-              locale,
-              req,
-              write,
-              assembledFromStorage,
-            });
+          } else if (f.component) {
+            if (f.repeatable) {
+              await this.saveRepeatableComponents({
+                parentId,
+                parentTable,
+                fieldName: f.name,
+                componentSlug: f.component,
+                data: fieldData,
+                locale,
+                req,
+                write,
+                assembledFromStorage,
+              });
+            } else {
+              await this.saveSingleComponent({
+                parentId,
+                parentTable,
+                fieldName: f.name,
+                componentSlug: f.component,
+                data: fieldData as ComponentInstanceData,
+                locale,
+                req,
+                write,
+                assembledFromStorage,
+              });
+            }
           }
-        }
-      },
-    });
+        },
+      });
+    } finally {
+      scope?.placementEntities.pop();
+    }
   }
 
   /**
@@ -1475,46 +1519,46 @@ export class FieldGroupMutationService extends BaseService {
   ): Promise<void> {
     const { parentId, parentTable, fields, data, locale, req, write } = params;
     const { assembledFromStorage } = params;
-    await this.eachFieldGroupWrite(fields, data, {
-      clear: async f => {
-        // What the cleared instances held is judged as dropped; nothing else
-        // of a clear is validated.
-        await this.refuseClearing(write, f, { parentId, parentTable }, req, tx);
-        if (validateOnly) return;
-        await this.deleteFieldComponentDataInTx(
-          tx,
-          parentId,
-          parentTable,
-          f.name,
-          f
-        );
-      },
-      save: async (f, fieldData) => {
-        if (f.components && f.components.length > 0) {
-          await this.saveMultiComponentsInTx(
-            tx,
-            {
-              parentId,
-              parentTable,
-              fieldName: f.name,
-              field: f,
-              data: fieldData,
-              locale,
-              req,
-              write,
-              assembledFromStorage,
-            },
-            validateOnly
+    // The level's entity is on the chain for as long as the level writes, so
+    // a removal here can ask every placement above it by its own entity.
+    const scope = writeScope.getStore();
+    scope?.placementEntities.push(
+      params.componentSlug !== undefined
+        ? { kind: "fieldGroup", slug: params.componentSlug }
+        : isNotAnEntryWrite(write)
+          ? { kind: "collection", slug: "" }
+          : { kind: write.kind, slug: write.slug }
+    );
+    try {
+      await this.eachFieldGroupWrite(fields, data, {
+        clear: async f => {
+          // What the cleared instances held is judged as dropped; nothing else
+          // of a clear is validated.
+          await this.refuseClearing(
+            write,
+            f,
+            { parentId, parentTable },
+            req,
+            tx
           );
-        } else if (f.component) {
-          if (f.repeatable) {
-            await this.saveRepeatableComponentsInTx(
+          if (validateOnly) return;
+          await this.deleteFieldComponentDataInTx(
+            tx,
+            parentId,
+            parentTable,
+            f.name,
+            f
+          );
+        },
+        save: async (f, fieldData) => {
+          if (f.components && f.components.length > 0) {
+            await this.saveMultiComponentsInTx(
               tx,
               {
                 parentId,
                 parentTable,
                 fieldName: f.name,
-                componentSlug: f.component,
+                field: f,
                 data: fieldData,
                 locale,
                 req,
@@ -1523,26 +1567,46 @@ export class FieldGroupMutationService extends BaseService {
               },
               validateOnly
             );
-          } else {
-            await this.saveSingleComponentInTx(
-              tx,
-              {
-                parentId,
-                parentTable,
-                fieldName: f.name,
-                componentSlug: f.component,
-                data: fieldData as ComponentInstanceData,
-                locale,
-                req,
-                write,
-                assembledFromStorage,
-              },
-              validateOnly
-            );
+          } else if (f.component) {
+            if (f.repeatable) {
+              await this.saveRepeatableComponentsInTx(
+                tx,
+                {
+                  parentId,
+                  parentTable,
+                  fieldName: f.name,
+                  componentSlug: f.component,
+                  data: fieldData,
+                  locale,
+                  req,
+                  write,
+                  assembledFromStorage,
+                },
+                validateOnly
+              );
+            } else {
+              await this.saveSingleComponentInTx(
+                tx,
+                {
+                  parentId,
+                  parentTable,
+                  fieldName: f.name,
+                  componentSlug: f.component,
+                  data: fieldData as ComponentInstanceData,
+                  locale,
+                  req,
+                  write,
+                  assembledFromStorage,
+                },
+                validateOnly
+              );
+            }
           }
-        }
-      },
-    });
+        },
+      });
+    } finally {
+      scope?.placementEntities.pop();
+    }
   }
 
   /**
@@ -2002,8 +2066,20 @@ export class FieldGroupMutationService extends BaseService {
       }
       // The field groups placed directly in it, as rows whose parent is this one.
       await this.writeNestedPooled(
-        { id: instanceId, tableName, fields: componentFields, data },
-        { locale, req, write: params.write, assembledFromStorage }
+        {
+          id: instanceId,
+          tableName,
+          slug: componentSlug,
+          fields: componentFields,
+          data,
+        },
+        {
+          locale,
+          req,
+          write: params.write,
+          assembledFromStorage,
+          componentSlug,
+        }
       );
     } catch (error) {
       throw await this.saveFailure(error);
@@ -2070,14 +2146,25 @@ export class FieldGroupMutationService extends BaseService {
         params.write,
         assembledFromStorage
       );
-      const nested = { tableName, fields: componentFields, data };
+      const nested = {
+        tableName,
+        slug: componentSlug,
+        fields: componentFields,
+        data,
+      };
       // Validation only: the instance, and the field groups placed directly in it, have been
       // judged as the write would judge them, and nothing is stored.
       if (validateOnly) {
         await this.writeNestedInTx(
           tx,
           { ...nested, id: existing[0]?.id },
-          { locale, req, write: params.write, assembledFromStorage },
+          {
+            locale,
+            req,
+            write: params.write,
+            assembledFromStorage,
+            componentSlug,
+          },
           true
         );
         return;
@@ -2139,7 +2226,13 @@ export class FieldGroupMutationService extends BaseService {
       await this.writeNestedInTx(
         tx,
         { ...nested, id: instanceId },
-        { locale, req, write: params.write, assembledFromStorage },
+        {
+          locale,
+          req,
+          write: params.write,
+          assembledFromStorage,
+          componentSlug,
+        },
         false
       );
     } catch (error) {
@@ -2256,8 +2349,19 @@ export class FieldGroupMutationService extends BaseService {
         // one it added carries the id it was given here.
         instance.id = written.id;
         await this.writeNestedPooled(
-          { ...written, fields: componentFields, data: instance },
-          { locale, req, write: params.write, assembledFromStorage }
+          {
+            ...written,
+            slug: componentSlug,
+            fields: componentFields,
+            data: instance,
+          },
+          {
+            locale,
+            req,
+            write: params.write,
+            assembledFromStorage,
+            componentSlug,
+          }
         );
       }
 
@@ -2363,6 +2467,7 @@ export class FieldGroupMutationService extends BaseService {
         );
         const nested = {
           tableName,
+          slug: componentSlug,
           fields: componentFields,
           data: instance,
         };
@@ -2371,6 +2476,7 @@ export class FieldGroupMutationService extends BaseService {
           req,
           write: params.write,
           assembledFromStorage,
+          componentSlug,
         };
         // Validation only: judge every instance, and the field groups placed directly in it, store
         // none.
@@ -2600,8 +2706,19 @@ export class FieldGroupMutationService extends BaseService {
         // one it added carries the id it was given here.
         instance.id = written.id;
         await this.writeNestedPooled(
-          { ...written, fields: componentFields, data: instance },
-          { locale, req, write: params.write, assembledFromStorage }
+          {
+            ...written,
+            slug: componentType,
+            fields: componentFields,
+            data: instance,
+          },
+          {
+            locale,
+            req,
+            write: params.write,
+            assembledFromStorage,
+            componentSlug: componentType,
+          }
         );
       }
 
@@ -2751,6 +2868,7 @@ export class FieldGroupMutationService extends BaseService {
           req,
           write: params.write,
           assembledFromStorage,
+          componentSlug: componentType,
         };
         // Validation only: judge every instance, and the field groups placed directly in it, store
         // none.
@@ -3735,54 +3853,16 @@ export class FieldGroupMutationService extends BaseService {
       return;
     }
     const issues = await this.removalIssues(host, removed, req ?? {}, tx);
-    if (issues.length > 0) {
-      throw NextlyError.validation({
-        errors: await this.removalIssuesTheWriterMaySee(issues, host),
-      });
-    }
-  }
-
-  /**
-   * The removal's issues, where the writer may read what the write removes: a
-   * placement field the entry's read rules hide from them is asked before the
-   * issues are told, so a refusal about what it held names nothing of it. A
-   * rule that needs the entry to decide holds here too, as on a query
-   * (`readableWithoutEntry`).
-   */
-  private async removalIssuesTheWriterMaySee(
-    issues: ValidationIssue[],
-    host: EntryWriteContext
-  ): Promise<ValidationIssue[]> {
-    const scope = writeScope.getStore();
-    if (scope === undefined || scope.access.overrideAccess === true) {
-      return issues;
-    }
-    // The entry's own field is the only placement a read asks a rule of: a
-    // component's fields carry none its reads enforce, so the levels below
-    // contribute nothing to ask.
-    const root = scope.placements[0];
-    if (root === undefined) return issues;
-    const field = getFieldFunctions(host.kind, host.slug)?.[root];
-    if (field === undefined) return issues;
-    const readable = await readableWithoutEntry(field, {
-      ...(scope.access.user === undefined ? {} : { user: scope.access.user }),
-      grants:
-        scope.access.grants ??
-        callerAccessGrants(
-          scope.access.user,
-          scope.access.authenticatedScope,
-          scope.executor,
-          scope.access.visitor
-        ),
-      target: fieldRuleTarget(host.kind, host.slug),
-    });
-    return readable ? issues : [UNREADABLE_FIELD_ISSUE];
+    if (issues.length > 0) throw NextlyError.validation({ errors: issues });
   }
 
   /**
    * {@link refuseRemovedInstances}' issues, at every depth: each level's
    * instances judged, then what is stored beneath all of them read together,
    * a level at a time, with the field groups listed once for the removal.
+   * `ancestors` carries, for an instance of this level, the placements it is
+   * stored beneath — the component each hangs from and the field of it that
+   * holds it — so its issues are asked by every placement above it too.
    */
   private async removalIssues(
     host: EntryWriteContext,
@@ -3790,7 +3870,8 @@ export class FieldGroupMutationService extends BaseService {
     req: Record<string, unknown>,
     tx: TransactionContext | undefined,
     reached: Set<string> = new Set(),
-    groups?: readonly StoredDefinition[]
+    groups?: readonly StoredDefinition[],
+    ancestors: ReadonlyMap<string, readonly RemovedPlacement[]> = new Map()
   ): Promise<ValidationIssue[]> {
     const fresh = removed.filter(({ tableName, row }) => {
       const key = `${tableName}:${String(row.id)}`;
@@ -3799,7 +3880,7 @@ export class FieldGroupMutationService extends BaseService {
       return true;
     });
     if (fresh.length === 0) return [];
-    const issues = await this.removedLevelIssues(host, fresh, req);
+    const issues = await this.removedLevelIssues(host, fresh, req, ancestors);
     // What is stored beneath them goes with them, found as their delete
     // finds it (`deleteNestedInstances`): by their identity as its parent,
     // in every field group's table, whatever the definitions place now.
@@ -3807,8 +3888,31 @@ export class FieldGroupMutationService extends BaseService {
       groups ??
       (await this.registryService.getAllDefinitionsOn(tx?.getDrizzle()));
     const beneath = await this.storedBeneath(fresh, listed, tx);
+    const byParent = new Map(fresh.map(f => [String(f.row.id), f]));
+    const below: Map<string, RemovedPlacement[]> = new Map();
+    for (const held of beneath) {
+      const parent = byParent.get(
+        String(held.row[STORAGE_FORMAT.columns.parentId])
+      );
+      if (parent === undefined) continue;
+      below.set(String(held.row.id), [
+        ...(ancestors.get(String(parent.row.id)) ?? []),
+        {
+          slug: parent.slug,
+          placement: String(held.row[STORAGE_FORMAT.columns.parentField] ?? ""),
+        },
+      ]);
+    }
     issues.push(
-      ...(await this.removalIssues(host, beneath, req, tx, reached, listed))
+      ...(await this.removalIssues(
+        host,
+        beneath,
+        req,
+        tx,
+        reached,
+        listed,
+        below
+      ))
     );
     return issues;
   }
@@ -3855,7 +3959,8 @@ export class FieldGroupMutationService extends BaseService {
   private async removedLevelIssues(
     host: EntryWriteContext,
     removed: readonly RemovedInstance[],
-    req: Record<string, unknown>
+    req: Record<string, unknown>,
+    ancestors: ReadonlyMap<string, readonly RemovedPlacement[]>
   ): Promise<ValidationIssue[]> {
     const issues: ValidationIssue[] = [];
     for (const [slug, { fields, ids }] of instancesBySlug(removed)) {
@@ -3873,7 +3978,8 @@ export class FieldGroupMutationService extends BaseService {
               nested,
               languages: languages.get(storedId) ?? [],
             },
-            req
+            req,
+            ancestors.get(storedId) ?? []
           ))
         );
       }
@@ -3895,7 +4001,8 @@ export class FieldGroupMutationService extends BaseService {
       nested: ComponentFieldResolver | undefined;
       languages: readonly StoredLanguage[];
     },
-    req: Record<string, unknown>
+    req: Record<string, unknown>,
+    ancestors: readonly RemovedPlacement[]
   ): Promise<ValidationIssue[]> {
     const { slug, fields, storedId, nested } = instance;
     const issues: ValidationIssue[] = [];
@@ -3908,20 +4015,76 @@ export class FieldGroupMutationService extends BaseService {
         ...(nested === undefined ? {} : { componentFields: nested }),
         ...instanceValidationWrite(host, fields),
       });
+      const told = await this.instanceIssuesTheWriterMaySee(found, {
+        instance: values,
+        componentFields: fields,
+        slug,
+        storedId,
+        // A translation's issues by that language's read rules.
+        ...(locale === undefined
+          ? {}
+          : { readLanguage: this.languageOf(locale) }),
+      });
+      // The placements the instance hangs by, entry root first: each level of
+      // the write it sits in, then each ancestor it was stored beneath, its
+      // placement field last. One the writer may not read collapses what the
+      // instance held, as its own fields' rules collapse what they hold.
       issues.push(
-        ...(await this.instanceIssuesTheWriterMaySee(found, {
-          instance: values,
-          componentFields: fields,
-          slug,
-          storedId,
-          // A translation's issues by that language's read rules.
-          ...(locale === undefined
-            ? {}
-            : { readLanguage: this.languageOf(locale) }),
-        }))
+        ...((await this.placementsReadable(host, ancestors))
+          ? told
+          : [UNREADABLE_FIELD_ISSUE])
       );
     }
     return issues;
+  }
+
+  /**
+   * Whether the writer may read every placement the removed instance hangs
+   * by: the write's own levels, entry root first, and each ancestor it was
+   * stored beneath. Each placement's read rule is asked of the entity that
+   * declares it, as a read of the instance asks it (`readableWithoutEntry`):
+   * a rule that needs the entry to decide holds here too. A placement the
+   * writer may not read hides what it held, so a refusal about it names
+   * nothing of it.
+   */
+  private async placementsReadable(
+    host: EntryWriteContext,
+    ancestors: readonly RemovedPlacement[]
+  ): Promise<boolean> {
+    const scope = writeScope.getStore();
+    if (scope === undefined || scope.access.overrideAccess === true) {
+      return true;
+    }
+    const ask = async (
+      kind: "collection" | "single" | "fieldGroup",
+      slug: string,
+      name: string
+    ): Promise<boolean> => {
+      const field = getFieldFunctions(kind, slug)?.[name];
+      if (field === undefined) return true;
+      return readableWithoutEntry(field, {
+        ...(scope.access.user === undefined ? {} : { user: scope.access.user }),
+        grants:
+          scope.access.grants ??
+          callerAccessGrants(
+            scope.access.user,
+            scope.access.authenticatedScope,
+            scope.executor,
+            scope.access.visitor
+          ),
+        target: fieldRuleTarget(kind, slug),
+      });
+    };
+    for (const [at, name] of scope.placements.entries()) {
+      const entity = scope.placementEntities[at];
+      if (entity === undefined || entity.slug === "") continue;
+      if (!(await ask(entity.kind, entity.slug, name))) return false;
+    }
+    for (const { slug, placement } of ancestors) {
+      if (placement === "") continue;
+      if (!(await ask("fieldGroup", slug, placement))) return false;
+    }
+    return true;
   }
 
   /**
@@ -4444,6 +4607,7 @@ export class FieldGroupMutationService extends BaseService {
         parentTable: instance.tableName,
         fields: instance.fields,
         data: instance.data,
+        componentSlug: params.componentSlug ?? instance.slug,
       },
       validateOnly
     );
@@ -4461,6 +4625,7 @@ export class FieldGroupMutationService extends BaseService {
       parentTable: instance.tableName,
       fields: instance.fields,
       data: instance.data,
+      componentSlug: params.componentSlug ?? instance.slug,
     });
   }
 

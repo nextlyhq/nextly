@@ -842,3 +842,126 @@ describe.each(getConfiguredTestDialects())(
     });
   }
 );
+describe.each(getConfiguredTestDialects())(
+  "a removal judged against every placement above it (%s)",
+  (dialect: TestDialect) => {
+    let current: TestNextly | undefined;
+
+    afterEach(async () => {
+      await current?.destroy();
+      current = undefined;
+    });
+
+    async function boot(): Promise<TestNextly> {
+      current = await createTestNextly({
+        dialect,
+        plugins: [pageBuilder()],
+        seedPublic: true,
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "framed",
+            fields: [
+              {
+                // The child's placement inside the parent hides it from a
+                // reader the rule refuses.
+                ...fieldGroup({ name: "inset", component: "kid" }),
+                access: { read: () => false },
+              } as never,
+            ],
+          }),
+          defineFieldGroup({
+            slug: "unveiled-parent",
+            fields: [fieldGroup({ name: "inset", component: "kid" })],
+          }),
+          defineFieldGroup({
+            slug: "kid",
+            fields: [
+              text({ name: "caption" }),
+              { name: "body", type: BLOCKS_TYPE } as never,
+            ],
+          }),
+        ],
+        collections: [
+          {
+            slug: SLUG,
+            fields: [
+              { name: "title", type: "text" },
+              fieldGroup({ name: "framed", component: "framed" }),
+              fieldGroup({ name: "openparent", component: "unveiled-parent" }),
+            ],
+          } as never,
+        ],
+      });
+      await current.nextly.users.create({
+        email: "owner@example.com",
+        password: "Password123!",
+        data: { name: "Owner", isActive: true },
+      });
+      return current;
+    }
+
+    const save = (t: TestNextly, who: string, id: string, data: Values) =>
+      t.nextly
+        .update({
+          collection: SLUG,
+          id,
+          data: { ...data, _overwrite: true },
+          user: { id: who },
+          overrideAccess: false,
+        } as never)
+        .then(
+          () => "saved",
+          (error: unknown) => JSON.stringify(error)
+        );
+
+    async function made(t: TestNextly, extra: Values): Promise<string> {
+      const created = (await t.nextly.create({
+        collection: SLUG,
+        data: { title: "A story", ...extra },
+        overrideAccess: true,
+      })) as unknown as { item: { id: string } };
+      return String(created.item.id);
+    }
+
+    async function holding(
+      t: TestNextly,
+      ...rights: (keyof typeof ROLE_RIGHTS)[]
+    ): Promise<string> {
+      const id = await person(t, "writer");
+      await grant(t, id, [
+        `read-${SLUG}`,
+        `update-${SLUG}`,
+        ...rights.map(roleRightSlug),
+      ]);
+      return id;
+    }
+
+    /** A person whose role holds every Page Builder switch. */
+    const everyOf = (t: TestNextly) =>
+      holding(t, ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[]));
+
+    it("names nothing of a child component the parent's placement hides", async () => {
+      const t = await boot();
+      const every = await everyOf(t);
+      const id = await made(t, {
+        framed: { inset: { caption: "c", body: lockedPage("Hidden inside") } },
+      });
+      const said = await save(t, every, id, { framed: null });
+      expect(said).not.toBe("saved");
+      expect(said).not.toContain("Hidden inside");
+    });
+
+    it("still names the lock of a child placement the reader may read", async () => {
+      const t = await boot();
+      const every = await everyOf(t);
+      const id = await made(t, {
+        openparent: {
+          inset: { caption: "c", body: lockedPage("Shown inside") },
+        },
+      });
+      const said = await save(t, every, id, { openparent: null });
+      expect(said).not.toBe("saved");
+      expect(said).toContain("Shown inside");
+    });
+  }
+);
