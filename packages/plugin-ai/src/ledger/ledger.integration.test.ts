@@ -162,23 +162,49 @@ describe.each(getConfiguredTestDialects())(
       async () => {
         const db = t.ledger().db;
         const errors = vi.spyOn(t.ledger().logger, "error");
+        const real = db.transaction.bind(db);
+        /**
+         * Transactions run as they do, except that the insert of a ledger
+         * row fails with `failure` while `fails` says so: the write itself
+         * fails, whatever other transactions the run opens around it.
+         */
+        const failRowWrites = (failure: Error, fails: () => boolean) =>
+          vi.spyOn(db, "transaction").mockImplementation((work, options) =>
+            real(
+              tx =>
+                work(
+                  new Proxy(tx, {
+                    get: (target, key) =>
+                      key === "insert"
+                        ? (...args: Parameters<typeof target.insert>) =>
+                            args[0] === usageTable && fails()
+                              ? Promise.reject(failure)
+                              : target.insert(...args)
+                        : Reflect.get(target, key),
+                  })
+                ),
+              options
+            )
+          );
         try {
           // A lock race the database ended once: tried again, and written.
-          const raced = vi
-            .spyOn(db, "transaction")
-            .mockRejectedValueOnce(
-              Object.assign(new Error("deadlock detected"), { code: "40P01" })
-            );
+          let raced = 0;
+          const once = failRowWrites(
+            Object.assign(new Error("deadlock detected"), { code: "40P01" }),
+            () => (raced += 1) === 1
+          );
           expect((await t.run("describe")).code).toBeNull();
-          raced.mockRestore();
+          once.mockRestore();
+          expect(raced).toBe(2);
           expect(await t.rows()).toHaveLength(1);
           expect(errors).not.toHaveBeenCalled();
 
           // A failure no second try mends: the run, paid and done, still
           // answers; its row is missing, and the log names it by its id.
-          const failing = vi
-            .spyOn(db, "transaction")
-            .mockRejectedValue(new Error(`disk full near ${PHRASE}`));
+          const failing = failRowWrites(
+            new Error(`disk full near ${PHRASE}`),
+            () => true
+          );
           const ran = await t.run("describe");
           failing.mockRestore();
           expect(ran.code).toBeNull();
