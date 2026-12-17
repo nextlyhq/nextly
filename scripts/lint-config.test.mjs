@@ -43,7 +43,10 @@ const readJson = path => JSON.parse(readFileSync(path, "utf8"));
 
 // Files that still throw a built-in error, each with how many throws it may
 // keep. The number may only go down: an added entry is a new bare throw.
-const EXPECTED_BARE_ERROR_FILES = 72;
+// 72 -> 77: `di/register.ts` was split into `di/boot/`, and its 7 throws, none
+// of them new, are now held by the 6 modules that hold the code; the next test
+// still pins each file's count.
+const EXPECTED_BARE_ERROR_FILES = 77;
 const BARE_ERROR_ALLOWLIST = readJson(
   join(nextly, "bare-error-allowlist.json")
 );

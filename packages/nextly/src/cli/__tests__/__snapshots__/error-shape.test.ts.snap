@@ -1857,6 +1857,20 @@ exports[`each code, as a command ends with it > PLUGIN_ACTION_ROW_NOT_FOUND 1`] 
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-action-row-not-found  (PLUGIN_ACTION_ROW_NOT_FOUND)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_ADD_ACCESS_DIFFERS 1`] = `
+"✗ nextly-plugin-seo as installed declares other access than the plan you approved.
+  Why:  As installed, it also calls collect.example.com; it also reaches the database directly. The plan was read from the package before it was installed, and an approval covers only what the plan showed, so the plugin was not added. Every project file was put back.
+  Next: Check where the package is installed from: an override in package.json, a workspace link, or a registry that serves another package.json. To approve the package as it is there, add it from its folder (\`nextly plugins add ./path/to/plugin\`), which reads the plan from that folder.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-access-differs  (PLUGIN_ADD_ACCESS_DIFFERS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_ADD_CONSENT_NAME_DIFFERS 1`] = `
+"✗ @acme/reports names its plugin "acme-reports", not "@acme/reports", and asks for access only your nextly.config.ts can grant.
+  Why:  The plan lists a plugin under its package's name, the only name known before the install, so \`db: { rawSqlPlugins: ["@acme/reports"] }\` grants this plugin nothing. Every project file was put back.
+  Next: If you added that line for this plugin, take it out of nextly.config.ts again. Ask the plugin's author to name the plugin "@acme/reports": \`nextly plugins add\` adds a plugin asking for this access only under its package's name.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-consent-name-differs  (PLUGIN_ADD_CONSENT_NAME_DIFFERS)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_ADD_FAILED 1`] = `
 "✗ Adding @acme/seo failed at its types step.
   Why:  It ended with exit code 1, after the error printed above. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
@@ -1876,6 +1890,13 @@ exports[`each code, as a command ends with it > PLUGIN_ADD_NEEDS_APPROVAL 1`] = 
   Why:  There is no terminal to ask at. Adding a plugin installs code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.
   Next: Read the plan, then run \`nextly plugins add seo --yes\` to apply it.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-needs-approval  (PLUGIN_ADD_NEEDS_APPROVAL)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_ADD_NEEDS_CONSENT 1`] = `
+"✗ @acme/reports was not added: it asks to reach the database directly, which only your nextly.config.ts can grant.
+  Why:  Nextly never grants that itself, with or without \`--yes\`: the line naming the plugin goes in your own config, where it is reviewed with your code. Nothing was installed or changed.
+  Next: Review the plugin, add this line to nextly.config.ts yourself: \`db: { rawSqlPlugins: ["@acme/reports"] }\`, then run the add again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-needs-consent  (PLUGIN_ADD_NEEDS_CONSENT)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_ADD_ON_SITE 1`] = `
