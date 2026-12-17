@@ -259,7 +259,11 @@ describe.each(getConfiguredTestDialects())(
       expect(
         await save(t, writer, id, { sections: [before.sections[1]] })
       ).toBe("saved");
-      expect((await stored(t, id)).sections).toHaveLength(1);
+      const after = await stored(t, id);
+      expect(after.sections).toHaveLength(1);
+      // The row kept is the one the write sent, not its neighbour: the first
+      // row held nothing and was dropped.
+      expect(after.sections[0].id).toBe(before.sections[1].id);
     });
 
     it("refuses dropping a row holding a locked block, even to a role holding every permission", async () => {
