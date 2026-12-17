@@ -4,8 +4,11 @@
  * line with what their rules now resolve to preserves what a role holds of
  * it, so the upgrade that drops it from a preset takes nothing a role had
  * away. A role that never held it gets none, a new install's presets
- * included; and the twin declared without the flag is taken back from a role
- * the presets no longer name, as the re-sync always has.
+ * included; the twin declared without the flag is taken back from a role the
+ * presets no longer name, as the re-sync always has; a drop the site's own
+ * collection opening decides is not undone; and a removal an administrator
+ * commits while the seeding runs is never answered with a re-add from an
+ * earlier read.
  *
  * The harness boots a real Nextly on in-memory SQLite; the core RBAC tables
  * are bootstrapped here, and the boot's own seeding is then run again by
@@ -15,6 +18,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 
+import { RolePermissionService } from "../../domains/auth/services/role-permission-service";
 import { ServiceContainer } from "../../services";
 import { generateSqliteCoreTableStatements } from "../../database/sqlite-core-tables";
 import { seedPermissionsAndRolePresets } from "../../init/seed-permissions";
@@ -56,6 +60,26 @@ const keeperPlugin = definePlugin({
   },
 });
 
+// The flagged permission sits on the collection's own resource, so the
+// collection's opening reaches it: the site closing the collection to a
+// preset closes the permission too, and the keep must not reopen it.
+const postKeeperPlugin = definePlugin({
+  name: "@acme/post-keeper",
+  version: "1.0.0",
+  nextly: ">=0.0.1",
+  contributes: {
+    permissions: [
+      {
+        action: "use",
+        resource: "posts",
+        label: "Use posts",
+        presets: ["admin", "editor", "author"],
+        keepWhenPresetsDropIt: true,
+      },
+    ],
+  },
+});
+
 /** The slug of every permission the preset role `slug` holds. */
 async function heldSlugs(
   services: ServiceContainer,
@@ -68,21 +92,51 @@ async function heldSlugs(
   ).map(p => `${String(p.action)}-${String(p.resource)}`);
 }
 
+/** A booted install with its core tables and one seeding behind it. */
+async function boot(options: {
+  plugins: NonNullable<Parameters<typeof createTestNextly>[0]>["plugins"];
+  collections?: NonNullable<
+    Parameters<typeof createTestNextly>[0]
+  >["collections"];
+}): Promise<ServiceContainer> {
+  current = await createTestNextly({
+    ...(options.collections === undefined
+      ? {}
+      : { collections: options.collections }),
+    plugins: options.plugins,
+  });
+  for (const statement of generateSqliteCoreTableStatements()) {
+    await current.adapter.executeQuery(statement);
+  }
+  await seedPermissionsAndRolePresets();
+  return new ServiceContainer(current.adapter);
+}
+
+/** Give the preset role `roleSlug` the permission `permissionSlug` by hand. */
+async function grantToPreset(
+  services: ServiceContainer,
+  roleSlug: string,
+  permissionSlug: string
+): Promise<void> {
+  const role = await services.roles.findRoleIdBySlug(roleSlug);
+  if (!role) throw new Error(`the ${roleSlug} preset was not seeded`);
+  const all = await services.permissions.listPermissions({ limit: 100000 });
+  const permission = all.data.find(
+    p => `${p.action}-${p.resource}` === permissionSlug
+  );
+  if (!permission) throw new Error(`${permissionSlug} is not seeded`);
+  const held = await services.rolePermissions.listRolePermissions(
+    String(role.id)
+  );
+  await services.rolePermissions.setRolePermissions(String(role.id), [
+    ...held.map(p => String(p.id)),
+    String(permission.id),
+  ]);
+}
+
 describe("a preset role keeps what it holds of a permission the presets drop", () => {
   it("keeps the flagged permission for the role that held it, takes the unflagged twin back, and grants neither to a role without them", async () => {
-    current = await createTestNextly({ plugins: [keeperPlugin] });
-    for (const statement of generateSqliteCoreTableStatements()) {
-      await current.adapter.executeQuery(statement);
-    }
-    await seedPermissionsAndRolePresets();
-
-    const services = new ServiceContainer(current.adapter);
-    const find = async (slug: string) => {
-      const all = await services.permissions.listPermissions({ limit: 100000 });
-      const found = all.data.find(p => `${p.action}-${p.resource}` === slug);
-      if (!found) throw new Error(`${slug} is not seeded`);
-      return found;
-    };
+    const services = await boot({ plugins: [keeperPlugin] });
     const author = await services.roles.findRoleIdBySlug("author");
     if (!author) throw new Error("the author preset was not seeded");
 
@@ -91,12 +145,16 @@ describe("a preset role keeps what it holds of a permission the presets drop", (
     const held = await services.rolePermissions.listRolePermissions(
       String(author.id)
     );
-    const keeper = await find("use-keeper");
-    const twin = await find("use-twin");
+    const all = await services.permissions.listPermissions({ limit: 100000 });
+    const bySlug = (slug: string) => {
+      const found = all.data.find(p => `${p.action}-${p.resource}` === slug);
+      if (!found) throw new Error(`${slug} is not seeded`);
+      return String(found.id);
+    };
     await services.rolePermissions.setRolePermissions(String(author.id), [
       ...held.map(p => String(p.id)),
-      String(keeper.id),
-      String(twin.id),
+      bySlug("use-keeper"),
+      bySlug("use-twin"),
     ]);
     const before = await heldSlugs(services, "author");
     expect(before).toContain("use-keeper");
@@ -115,5 +173,82 @@ describe("a preset role keeps what it holds of a permission the presets drop", (
     const viewer = await heldSlugs(services, "viewer");
     expect(viewer).not.toContain("use-keeper");
     expect(viewer).not.toContain("use-twin");
+  });
+
+  it("does not keep a flagged permission the site's closed collection takes back", async () => {
+    const services = await boot({
+      plugins: [postKeeperPlugin],
+      // The site's word: the collection is closed to the Author. A flagged
+      // permission on its resource is closed with it, whatever its own
+      // `presets` name.
+      collections: [
+        {
+          slug: "posts",
+          fields: [{ name: "title", type: "text" }],
+          grants: { presets: ["admin", "editor"] },
+        },
+      ],
+    });
+
+    // The state before the closure: an Author role held the permission.
+    await grantToPreset(services, "author", "use-posts");
+    expect(await heldSlugs(services, "author")).toContain("use-posts");
+
+    // The next boot's seeding: the closure is the site's own decision, and
+    // the keep must not reopen what it closed.
+    await seedPermissionsAndRolePresets();
+
+    expect(await heldSlugs(services, "author")).not.toContain("use-posts");
+    // The presets the collection stays open to hold it still.
+    expect(await heldSlugs(services, "editor")).toContain("use-posts");
+  });
+
+  it("does not re-add a kept permission an administrator removed while the seeding ran", async () => {
+    const services = await boot({ plugins: [keeperPlugin] });
+    const author = await services.roles.findRoleIdBySlug("author");
+    if (!author) throw new Error("the author preset was not seeded");
+    await grantToPreset(services, "author", "use-keeper");
+
+    // The removal, armed where the seeding reads the role's holdings: the
+    // admin's removal commits right after that answer was read. A keep
+    // decided from an earlier read would re-add what the removal took away;
+    // one decided from what the role holds when its grants are written —
+    // under the role's lock, as the replacement reads it — respects it.
+    const prototype = RolePermissionService.prototype as unknown as {
+      readAssignments: (
+        this: RolePermissionService,
+        roleId: string
+      ) => Promise<unknown>;
+    };
+    const original = prototype.readAssignments;
+    let fired = false;
+    prototype.readAssignments = async function (roleId: string) {
+      const rows = await original.call(this, roleId);
+      if (!fired && String(roleId) === String(author.id)) {
+        fired = true;
+        // A second container, as another server's write would be: the
+        // author's grants, minus the kept permission, committed now.
+        const other = new ServiceContainer(current?.adapter as never);
+        const held = await other.rolePermissions.listRolePermissions(
+          String(author.id)
+        );
+        const without = held.filter(
+          p => `${String(p.action)}-${String(p.resource)}` !== "use-keeper"
+        );
+        await other.rolePermissions.setRolePermissions(String(author.id), [
+          ...without.map(p => String(p.id)),
+        ]);
+      }
+      return rows;
+    };
+    try {
+      await seedPermissionsAndRolePresets();
+    } finally {
+      prototype.readAssignments = original;
+    }
+    expect(fired).toBe(true);
+
+    // The removal stands: the seeding did not answer it with a re-add.
+    expect(await heldSlugs(services, "author")).not.toContain("use-keeper");
   });
 });
