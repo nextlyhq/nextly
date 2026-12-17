@@ -92,39 +92,43 @@ async function countersPresent(
 
 /**
  * Makes sure `month` has a counter, at zero, for each of `keys`, before the
- * transaction that adds to them: read, and the missing ones added, in a
- * transaction of their own. Its own, because on SQLite's one connection a
- * statement made outside a transaction while another flow's is open runs
- * inside that one, and is undone if it rolls back; a transaction waits its
- * turn behind it instead. Not the run's, because on PostgreSQL a failed
- * insert ends the transaction it is in.
+ * transaction that adds to them: read in a transaction, and each missing
+ * one added in a transaction of its own. In transactions, because on
+ * SQLite's one connection a statement made outside one while another flow's
+ * is open runs inside that one, and is undone if it rolls back; a
+ * transaction waits its turn behind it instead. Not the run's, because on
+ * PostgreSQL a failed insert ends the transaction it is in.
  *
- * Two first runs of a month and scope both try to add one; the unique key
- * on month and scope keeps one, and the run whose insert lost tries once
- * more, finding the winner's row. A counter added for a run that then fails
- * stays at zero, which counts nothing.
+ * One counter to a transaction, so two first runs of a month race for one
+ * key at a time: the unique key on month and scope keeps one row, and the
+ * run whose insert lost tries once more, finding the winner's committed row.
+ * A counter added for a run that then fails stays at zero, which counts
+ * nothing.
  */
 export async function ensureCounters(
   db: Db,
   month: string,
   keys: readonly string[]
 ): Promise<void> {
-  const add = () =>
-    db.transaction(async tx => {
-      const present = await countersPresent(tx, month, keys);
-      const missing = keys.filter(key => !present.has(key));
-      if (missing.length === 0) return;
-      await tx.insert(
-        spendTable,
-        missing.map(scope => ({ month, scope, runs: 0, costMicroUsd: 0 }))
-      );
-    });
-  try {
-    await add();
-  } catch {
-    // Another run's insert took the unique key first: its row is the one,
-    // and the second try reads it. A failure of any other kind fails it too.
-    await add();
+  const present = await db.transaction(tx => countersPresent(tx, month, keys));
+  for (const scope of keys.filter(key => !present.has(key))) {
+    const add = () =>
+      db.transaction(async tx => {
+        if ((await countersPresent(tx, month, [scope])).has(scope)) return;
+        await tx.insert(spendTable, {
+          month,
+          scope,
+          runs: 0,
+          costMicroUsd: 0,
+        });
+      });
+    try {
+      await add();
+    } catch {
+      // Another run's insert took the unique key first: its row is the
+      // one, and the second try reads it. Any other failure fails it too.
+      await add();
+    }
   }
 }
 

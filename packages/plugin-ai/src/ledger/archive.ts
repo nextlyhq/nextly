@@ -8,7 +8,7 @@ import {
 import { asc, gt, inArray } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
-import { settings } from "../schema/tables";
+import type { settings } from "../schema/tables";
 
 import { MONTH } from "./month";
 import { usageMonthlyTable, usageTable } from "./tables";

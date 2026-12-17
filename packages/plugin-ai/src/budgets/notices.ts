@@ -8,10 +8,9 @@ import { z } from "zod";
 
 import { monthName, monthOf, MONTH, startsAgainOn } from "../ledger/month";
 import { personIdsOf, scopeKey } from "../ledger/spend";
-import { spendTable } from "../ledger/tables";
-import { allOf, wholeNumber } from "../ledger/totals";
 import { ledgerOf, type LedgerSite } from "../ledger/started";
-import type { SpendScope } from "../ledger/totals";
+import { spendTable } from "../ledger/tables";
+import { allOf, wholeNumber, type SpendScope } from "../ledger/totals";
 import { AI_PLUGIN_NAME } from "../name";
 import { AI_PERMISSION_REFS } from "../permissions";
 import type { AIRuntime } from "../runtime";
