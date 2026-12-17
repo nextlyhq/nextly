@@ -44,7 +44,7 @@ function tableExistsQuery(
               WHERE table_schema = COALESCE($1, (
                 SELECT n.nspname FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE c.oid = to_regclass($2)
+                WHERE c.oid = to_regclass(quote_ident($2))
               ))
               AND table_name = $2
             ) as exists
@@ -55,6 +55,10 @@ function tableExistsQuery(
         // further along it. `to_regclass` resolves exactly as the statements do, so the
         // lookup and the ALTER cannot disagree about which table is meant. A caller that
         // reads "absent" as "nothing to conflict with" would otherwise act on the wrong one.
+        // The name is quoted (`quote_ident`) before it is resolved, as a statement quotes
+        // it: unquoted, a name with capitals is folded to lower case and resolves to
+        // another table or none, so a table named that way read as absent; quoted, a
+        // name with a hyphen is read whole too.
         params: [schema ?? null, tableName],
       };
     case "mysql":

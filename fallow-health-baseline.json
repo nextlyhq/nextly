@@ -1556,12 +1556,14 @@
     "packages/create-nextly-app/src/utils/template.ts": {
       "complexity_high": {
         "count": 1
-      },
+      }
+    },
+    "packages/create-nextly-app/src/utils/template/shipped-names.ts": {
       "complexity_moderate": {
         "count": 2
       },
       "crap_moderate": {
-        "count": 2
+        "count": 1
       }
     },
     "packages/create-nextly-app/tsdown.config.ts": {
