@@ -37,7 +37,9 @@ The totals are worked out from the ledger, so no export, backup or copy to anoth
 
 ### In backups
 
-The ledger and its monthly totals are this site's own record, so they go into the site's backups, and a restore brings them back, into an empty database too; the spend totals are then made again from them. An export to another site carries none of it: that site's spend is its own.
+The ledger and its monthly totals are this site's own record, so they go into the site's backups, and a restore brings them back, into an empty database too; the spend totals are then made again from them. The AI settings go into the backups as well: the budgets, the model prices, the model each role is mapped to in the AI settings, and the never-send list, so a restored site keeps its limits, its prices, its roles, and the fields it never sends to a model. Saved provider keys are not part of a backup; a restored site asks for them again.
+
+An export to another site carries the never-send list, which names collections and fields by slug and guards their content, because that content travels in the same export. It carries none of the rest: the other site's spend, limits, prices and roles are its own.
 
 ### The usage routes
 
