@@ -14,9 +14,10 @@ It ships as a plugin, `@nextlyhq/plugin-page-builder`.
 
 ## What you get
 
-- **23 blocks out of the box.** Layout (section, box, columns, column, card, accordion,
+- **24 blocks out of the box.** Layout (section, box, columns, column, card, accordion,
   question, spacer, divider), content (heading, paragraph, rich text, table of
-  contents, list, quote, image, gallery, icon, button, embed, form), one that reads
+  contents, list, quote, image, gallery, icon, button, embed, form), Menu (links to your
+  site's pages, for a header or a footer), one that reads
   from your content ([Collection list](#reading-content-into-a-page)), and Entry content,
   offered only in a collection's template, where it draws the entry's own blocks.
 - **Icons.** The Icon block draws one icon from the built-in [Lucide](https://lucide.dev)
@@ -568,7 +569,7 @@ loads:
 - **The editor stays in the admin.** `@nextlyhq/builder` and the plugin's editor code run
   only on the admin's builder screen. Your page route imports `@nextlyhq/blocks-react`, a
   server renderer with no client components, so none of the editor is sent to visitors.
-- **The core blocks add no JavaScript of their own.** None of the 20 core blocks is a
+- **The core blocks add no JavaScript of their own.** None of the 24 core blocks is a
   client component. The accordion is a native `<details>`, and the form block is a plain
   HTML form that posts where you point it.
 - **The page still loads Next.js.** Every App Router page carries the Next.js and React
