@@ -290,6 +290,30 @@ describe("a preset role keeps what it holds of a permission the presets drop", (
     expect(await heldSlugs(services, "author")).toContain("use-keeper");
   });
 
+  it("keeps a held grant on a collection's resource when the declaration omits `presets`, whatever the collection's opening says", async () => {
+    // The flag alone decides for a declaration with no list, and the
+    // resolution consults no collection's opening for one: a closure is
+    // not a reason the resolution would refuse the permission, so it is
+    // not a reason the keep gives a held grant up.
+    const services = await boot({
+      plugins: [keeperOmittedPlugin],
+      collections: [
+        {
+          slug: "keeper",
+          fields: [{ name: "title", type: "text" }],
+          grants: { presets: ["editor"] },
+        },
+      ],
+    });
+
+    await grantToPreset(services, "author", "use-keeper");
+    expect(await heldSlugs(services, "author")).toContain("use-keeper");
+
+    await seedPermissionsAndRolePresets();
+
+    expect(await heldSlugs(services, "author")).toContain("use-keeper");
+  });
+
   it("keeps an app-owned flagged grant whatever a collection's opening says", async () => {
     // The app's own declaration is exempt from the collection's opening in
     // the reach: presetReachOf asks the collection only of a plugin's

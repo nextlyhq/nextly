@@ -69,7 +69,9 @@ A permission whose `presets` stop naming a role takes what that role had away at
 seeding. Where it should not — the Page Builder's design-system switch, dropped from Author
 so a new Author reads Design read-only — set `keepWhenPresetsDropIt: true` (`@experimental`):
 a preset role that holds the permission keeps it, a role that never held it gets none, and
-taking it away by hand keeps it away.
+taking it away by hand keeps it away. A declaration that names no `presets` at all consults
+no collection's opening: the resolution of a listless permission never asks one, so a closed
+collection keeps grants that preset roles already hold.
 
 A collection your plugin contributes reaches no preset role until it is opened to one by
 name, by its own `grants.presets` or by the app's `presetGrants` (see
