@@ -882,14 +882,19 @@ function withFillsOptional(
  * held back, or undefined when nothing is held: their columns reach the main table empty and are
  * filled by the companion's restore, so a setting applied with the column would refuse it.
  */
-function translatedSettingsDeferred(
+export function translatedSettingsDeferred(
   oldFields: readonly FieldDefinition[],
   fields: readonly FieldDefinition[],
   wasLocalized: boolean,
   isLocalized: boolean
 ): FieldDefinition[] | undefined {
   if (!wasLocalized || isLocalized) return undefined;
-  const translated = new Set(resolveLocalizedFieldNames([...oldFields], true));
+  // The fields a row holds: a group with no name's child that stops being translated has its
+  // setting held back with the top-level ones, or the push lays its main column out still
+  // required before the copy runs.
+  const translated = new Set(
+    resolveLocalizedFieldNames(fieldsStoredOnRow([...oldFields]), true)
+  );
   const deferred = withoutLeavingConstraints(fields, translated);
   return deferred.some((field, index) => field !== fields[index])
     ? deferred
