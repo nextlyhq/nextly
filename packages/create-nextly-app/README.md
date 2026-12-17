@@ -49,7 +49,7 @@ After scaffolding, `pnpm dev` runs the project. Visit [http://localhost:3000/adm
 | Template   | Description                                                                         |
 | ---------- | ----------------------------------------------------------------------------------- |
 | **blank**  | Empty config. Define your own collections from scratch.                             |
-| **blog**   | Posts, categories, tags, frontend pages, RSS, sitemap, and admin-editable homepage. |
+| **website** | The default. This release makes it as a Blank project with Page Builder, SEO and Forms added. |
 | **plugin** | A publishable Nextly plugin package, with a playground app to try it in.            |
 
 More templates (portfolio, e-commerce, SaaS admin) are planned.
