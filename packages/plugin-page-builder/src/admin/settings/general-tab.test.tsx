@@ -2,15 +2,20 @@
 /**
  * Settings' General tab: the homepage, "Site header" and "Site footer", each
  * picker offering the components marked for its part and None, all saved by
- * the tab's one Save; nothing is written until Save, and "Discard changes"
- * puts the saved values back. A site that draws its header and footer in
+ * the tab's one Save, with the switch for colours on words that are not the
+ * site's; nothing is written until Save, and "Discard changes" puts the saved
+ * values back. A site that draws its header and footer in
  * code shows neither picker.
  */
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SitePartsRead, SitePartsRequest } from "../../library-contract";
+import type {
+  SitePartsRead,
+  SitePartsRequest,
+  SiteWordColours,
+} from "../../library-contract";
 
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("@nextlyhq/ui", async importOriginal => ({
@@ -71,6 +76,18 @@ vi.mock("./site-parts-client", async importOriginal => ({
   saveSiteParts: (request: SitePartsRequest) => saved(request),
 }));
 
+let wordColoursRead: SiteWordColours | undefined;
+const rereadWordColours = vi.fn();
+const savedWordColours =
+  vi.fn<(allowed: boolean) => Promise<SiteWordColours>>();
+vi.mock("./word-colours-client", () => ({
+  useSavedWordColours: () => ({
+    data: wordColoursRead,
+    refetch: rereadWordColours,
+  }),
+  saveCustomWordColours: (allowed: boolean) => savedWordColours(allowed),
+}));
+
 // What Radix's select reaches for and jsdom lacks.
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => {};
@@ -99,6 +116,12 @@ beforeEach(() => {
   toasts.error.mockReset();
   refetch.mockReset();
   askChoicesAgain.mockReset();
+  savedWordColours.mockReset();
+  savedWordColours.mockImplementation(async allowed => ({
+    customWordColours: allowed,
+  }));
+  rereadWordColours.mockReset();
+  wordColoursRead = undefined;
 });
 afterEach(cleanup);
 
@@ -274,5 +297,83 @@ describe("Settings' General tab", () => {
     expect(
       screen.getByText("This site draws its header and footer in code.")
     ).toBeTruthy();
+  });
+});
+
+describe("the switch for colors on words that are not the site's", () => {
+  const theSwitch = () =>
+    screen.getByRole("switch", { name: "Custom colors for words" });
+  const isOn = () => theSwitch().getAttribute("aria-checked");
+
+  it("is not drawn until it is read, then shows what is saved", () => {
+    const page = render(<GeneralTab />);
+    expect(screen.queryByRole("switch")).toBeNull();
+    wordColoursRead = { customWordColours: false };
+    page.rerender(<GeneralTab />);
+    expect(isOn()).toBe("false");
+    wordColoursRead = { customWordColours: true };
+    page.rerender(<GeneralTab />);
+    expect(isOn()).toBe("true");
+  });
+
+  it("is written by Save alone, read again, and stays as saved until that arrives", async () => {
+    wordColoursRead = { customWordColours: false };
+    const page = render(<GeneralTab />);
+    await userEvent.click(theSwitch());
+    expect(isOn()).toBe("true");
+    expect(savedWordColours).not.toHaveBeenCalled();
+
+    const save = screen.getByRole("button", { name: "Save" });
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(toasts.success).toHaveBeenCalledWith("Settings saved.")
+    );
+    expect(savedWordColours.mock.calls).toEqual([[true]]);
+    // Nothing else was chosen, so nothing else is written.
+    expect(saved).not.toHaveBeenCalled();
+    expect(setHomePage).not.toHaveBeenCalled();
+    expect(rereadWordColours).toHaveBeenCalledTimes(1);
+    // The read still says off: the save's own answer is shown.
+    expect(isOn()).toBe("true");
+    expect(save).toHaveProperty("disabled", true);
+    // Then whatever is read next, such as someone else's change.
+    wordColoursRead = { customWordColours: false };
+    page.rerender(<GeneralTab />);
+    expect(isOn()).toBe("false");
+  });
+
+  it("is not read again by a save that left it alone", async () => {
+    wordColoursRead = { customWordColours: false };
+    render(<GeneralTab />);
+    await userEvent.click(screen.getByRole("button", { name: "Homepage: h" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(setHomePage).toHaveBeenCalledWith("a"));
+    await waitFor(() => expect(refetch).toHaveBeenCalled());
+    expect(savedWordColours).not.toHaveBeenCalled();
+    expect(rereadWordColours).not.toHaveBeenCalled();
+  });
+
+  it("goes back to what is saved on Discard changes", async () => {
+    wordColoursRead = { customWordColours: true };
+    render(<GeneralTab />);
+    await userEvent.click(theSwitch());
+    expect(isOn()).toBe("false");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard changes" })
+    );
+    expect(isOn()).toBe("true");
+    expect(savedWordColours).not.toHaveBeenCalled();
+  });
+
+  it("says why its save was refused, and keeps the choice", async () => {
+    savedWordColours.mockRejectedValue(new Error("You can't change this."));
+    wordColoursRead = { customWordColours: false };
+    render(<GeneralTab />);
+    await userEvent.click(theSwitch());
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith("You can't change this.")
+    );
+    expect(isOn()).toBe("true");
   });
 });

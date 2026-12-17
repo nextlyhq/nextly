@@ -162,6 +162,7 @@ describe("the Page Builder's archive hook", () => {
           "fonts-folder",
           "empty-seed-pages-moved",
           "spacing-mode",
+          "custom-word-colours",
         ].map(name => [name, siteOptionLabel(name)])
       )
     ).toEqual({
@@ -176,6 +177,7 @@ describe("the Page Builder's archive hook", () => {
       "fonts-folder": "runtime",
       "empty-seed-pages-moved": "runtime",
       "spacing-mode": "runtime",
+      "custom-word-colours": "settings",
     });
   });
 
