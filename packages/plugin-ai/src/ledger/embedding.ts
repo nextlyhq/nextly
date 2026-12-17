@@ -7,7 +7,6 @@ import type {
 import { checkSpend } from "../budgets/check";
 import { AI_PLUGIN_NAME } from "../name";
 import { recordSpend } from "../pipeline/steps/usage";
-import type { ResolvedRole } from "../roles/resolve";
 import type { AIRuntime } from "../runtime";
 
 import { monthOf } from "./month";
@@ -44,31 +43,28 @@ function embeddingEstimate(texts: readonly string[]): {
   };
 }
 
-/** The provider that answered: the fallback's, where its model answered and the role's didn't. */
-function providerOf(role: ResolvedRole, model: string | null): string {
-  return role.fallback !== undefined &&
-    model === role.fallback.model &&
-    model !== role.model
-    ? role.fallback.provider
-    : role.provider;
+/** The provider and model that answered an embedding, as the call reported them. */
+export interface EmbeddingAnswered {
+  readonly outcome: AIProviderEmbedOutcome;
+  readonly answeredBy: { readonly provider: string; readonly model: string };
 }
 
 /**
- * Records an embedding as `result`, having used `usage`: priced by the
- * tokens it was sent alone, as an embedding answers no tokens. A row that
- * can't be written is logged by the recorder and leaves the embedding as
- * it is.
+ * Records an embedding as `result`, answered by `answeredBy` (the role's own
+ * model where none answered) and having used `usage`: priced at that
+ * provider's price for the tokens it was sent alone, as an embedding answers
+ * no tokens. A row that can't be written is logged by the recorder and
+ * leaves the embedding as it is.
  */
 async function recordEmbedding(
   ledger: LedgerSite,
   runtime: AIRuntime,
   request: AIProviderEmbedRequest,
-  role: ResolvedRole,
+  answeredBy: { readonly provider: string; readonly model: string },
   result: "kept" | "failed",
   usage: AIRunUsage
 ): Promise<number | null> {
-  const provider = providerOf(role, usage.model);
-  const model = usage.model ?? role.model;
+  const { provider, model } = answeredBy;
   try {
     const recorded = await recordSpend(
       ledger,
@@ -122,10 +118,10 @@ async function recordEmbedding(
 export async function meteredEmbed(
   runtime: AIRuntime,
   request: AIProviderEmbedRequest,
-  embed: (request: AIProviderEmbedRequest) => Promise<AIProviderEmbedOutcome>
+  embed: (request: AIProviderEmbedRequest) => Promise<EmbeddingAnswered>
 ): Promise<AIProviderEmbedOutcome> {
   const ledger = ledgerOf(runtime);
-  if (ledger === undefined) return embed(request);
+  if (ledger === undefined) return (await embed(request)).outcome;
   const role = await runtime.role("embedding");
   await checkSpend(
     ledger.db,
@@ -138,9 +134,9 @@ export async function meteredEmbed(
     },
     new Date()
   );
-  let outcome: AIProviderEmbedOutcome;
+  let answered: EmbeddingAnswered;
   try {
-    outcome = await embed(request);
+    answered = await embed(request);
   } catch (error) {
     await recordEmbedding(ledger, runtime, request, role, "failed", {
       model: role.model,
@@ -150,11 +146,12 @@ export async function meteredEmbed(
     });
     throw error;
   }
+  const { outcome } = answered;
   const cost = await recordEmbedding(
     ledger,
     runtime,
     request,
-    role,
+    answered.answeredBy,
     "kept",
     outcome.usage
   );

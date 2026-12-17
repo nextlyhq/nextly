@@ -93,6 +93,34 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "prices an embedding its fallback answered at the fallback's price, though both name one model",
+      async () => {
+        t.models.failEmbeddings = true;
+        try {
+          const embedded = await t.embed(["a red bicycle"]);
+          expect(embedded.code).toBeNull();
+          // The fallback's price: 6 tokens at $3,000 per million.
+          expect(embedded.usage?.estimatedCostMicroUsd).toBe(
+            EMBED_TOKENS * 3_000
+          );
+        } finally {
+          t.models.failEmbeddings = false;
+        }
+        expect(
+          (await t.rows()).map(row => [
+            row.provider,
+            row.model,
+            wholeNumber(row.costMicroUsd),
+          ])
+        ).toEqual([["backup", "vectors", EMBED_TOKENS * 3_000]]);
+        expect(
+          await monthSpends(t.ledger().db, month(), [{ kind: "site" }])
+        ).toEqual([EMBED_TOKENS * 3_000]);
+      },
+      SLOW
+    );
+
+    it(
       "refuses an embedding a budget has no room for before anything is sent, with 429 and Retry-After",
       async () => {
         try {

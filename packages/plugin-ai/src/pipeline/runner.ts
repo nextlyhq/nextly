@@ -2,7 +2,7 @@ import type { Tracer } from "@opentelemetry/api";
 import type { AIProviderRunRequest } from "nextly/ai-contract";
 
 import { meteredEmbed } from "../ledger/embedding";
-import { pipelinePendingRunner } from "../provider";
+import { embedAnswered, pipelinePendingRunner } from "../provider";
 import type { AIRunner, AIRuntime } from "../runtime";
 
 import { CALL_LIMITS, callModel, type CallLimits } from "./call";
@@ -115,6 +115,6 @@ export function pipelineRunner(
     stream: request => pending.stream(request),
     // Held to the budgets and recorded in the ledger as a run is.
     embed: request =>
-      meteredEmbed(runtime, request, next => pending.embed(next)),
+      meteredEmbed(runtime, request, next => embedAnswered(runtime, next)),
   };
 }

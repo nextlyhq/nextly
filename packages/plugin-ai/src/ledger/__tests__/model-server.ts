@@ -29,6 +29,8 @@ export interface LedgerModels {
   readonly baseURL: string;
   /** Every request, in order. */
   readonly requests: ModelRequest[];
+  /** Whether embeddings fail, with a 503 a fallback answers. */
+  failEmbeddings: boolean;
   close(): Promise<void>;
 }
 
@@ -55,6 +57,7 @@ export async function startLedgerModels(
   answer: unknown
 ): Promise<LedgerModels> {
   const requests: ModelRequest[] = [];
+  const state = { failEmbeddings: false };
   const handle = (request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -65,6 +68,11 @@ export async function startLedgerModels(
       const path = request.url ?? "";
       requests.push({ path, body });
       response.setHeader("content-type", "application/json");
+      if (path.endsWith("/embeddings") && state.failEmbeddings) {
+        response.statusCode = 503;
+        response.end(JSON.stringify({ error: { message: "busy" } }));
+        return;
+      }
       if (path.endsWith("/embeddings")) {
         const texts = Array.isArray(body.input) ? body.input : [body.input];
         response.end(
@@ -110,6 +118,12 @@ export async function startLedgerModels(
   return {
     baseURL: `http://localhost:${port}/v1`,
     requests,
+    get failEmbeddings() {
+      return state.failEmbeddings;
+    },
+    set failEmbeddings(fail: boolean) {
+      state.failEmbeddings = fail;
+    },
     close: async () => {
       await Promise.all(servers.map(closed));
     },

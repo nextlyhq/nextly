@@ -69,6 +69,13 @@ export const PRICE: {
       inUsdPerMillion: 1_000,
       outUsdPerMillion: 0,
     },
+    // The fallback's model has the same name and a dearer price: 18,000.
+    {
+      provider: "backup",
+      model: "vectors",
+      inUsdPerMillion: 3_000,
+      outUsdPerMillion: 0,
+    },
   ],
 };
 
@@ -140,8 +147,12 @@ function refusal(error: unknown): Answered {
 export interface LedgerTestSite {
   readonly site: TestNextly;
   readonly models: LedgerModels;
+  /** The embedding role's fallback, on another provider with a model of the same name. */
+  readonly backup: LedgerModels;
   /** The ledger as the package's steps reach it. */
   readonly ledger: () => LedgerSite;
+  /** The package's runtime, as the plugin started it. */
+  readonly runtime: () => AIRuntime;
   /** The site's first account, its super admin, and its full-access key. */
   readonly ownerId: string;
   readonly ownerKey: string;
@@ -200,6 +211,7 @@ export async function startLedgerSite(
 ): Promise<LedgerTestSite> {
   vi.stubEnv("AI_STUB_KEY", "sk-stub-ledger");
   const models = await startLedgerModels({ alt: ANSWER });
+  const backup = await startLedgerModels({ alt: ANSWER });
   let runtime: AIRuntime | undefined;
   const ai = aiPlugin(
     {
@@ -210,10 +222,20 @@ export async function startLedgerSite(
           baseURL: models.baseURL,
           apiKeyEnv: "AI_STUB_KEY",
         },
+        {
+          kind: "openai-compatible",
+          id: "backup",
+          baseURL: backup.baseURL,
+          apiKeyEnv: "AI_STUB_KEY",
+        },
       ],
       roles: {
         fast: { provider: "stub", model: "small" },
-        embedding: { provider: "stub", model: "vectors" },
+        embedding: {
+          provider: "stub",
+          model: "vectors",
+          fallback: { provider: "backup", model: "vectors" },
+        },
       },
     },
     started => {
@@ -315,7 +337,12 @@ export async function startLedgerSite(
 
   const tested: LedgerTestSite = {
     site,
+    runtime: () => {
+      if (runtime === undefined) throw new Error("the AI plugin never started");
+      return runtime;
+    },
     models,
+    backup,
     ledger,
     ownerId,
     ownerKey: await keyOf(ownerId),
@@ -376,6 +403,7 @@ export async function startLedgerSite(
       vi.unstubAllEnvs();
       await site.destroy();
       await models.close();
+      await backup.close();
     },
   };
   const priced = await route("PUT", "prices", tested.ownerKey, PRICE);
