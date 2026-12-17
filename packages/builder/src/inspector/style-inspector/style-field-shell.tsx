@@ -307,7 +307,9 @@ function inheritedSourceOf(
   editing: EditedAddress,
   descendant: string | undefined,
   tokenPrefix: string,
-  variable: string | undefined
+  variable: string | undefined,
+  /** Whether the control names that variable itself, so the tag need not. */
+  namedInField: boolean
 ): SourceTagWords | undefined {
   if (inherited === undefined) return undefined;
   const described = describeProvenance(
@@ -317,7 +319,7 @@ function inheritedSourceOf(
     tokenPrefix
   );
   return described?.kind === "inherited"
-    ? sourceWords(described, variable)
+    ? sourceWords(described, variable, namedInField)
     : undefined;
 }
 
@@ -493,7 +495,8 @@ export function StyleControlField({
     editing,
     control.leaf.descendant,
     tokenPrefix,
-    variable?.label
+    variable?.label,
+    namedInField
   );
   const labelId = `${id}-label`;
   // Computed once and used by both the control and its message: two spellings

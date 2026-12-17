@@ -85,7 +85,8 @@ describe("create-nextly-app --yes --features page-builder,seo,forms", () => {
           "@nextlyhq/plugin-page-builder",
           "@nextlyhq/plugin-seo",
           "@nextlyhq/plugin-form-builder",
-        ].map(pkg => `${runner} nextly plugins add ${pkg}`)
+          // --yes: the feature ticked at install is the approval of its plan.
+        ].map(pkg => `${runner} nextly plugins add ${pkg} --yes`)
       );
       // After the install, which the project's own CLI needs, and in the
       // project rather than the folder the command ran in.

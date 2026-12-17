@@ -19,6 +19,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { addThrough } from "./add-form.fixture";
 import { TokensPanel } from "./tokens-panel";
 import { DESIGN_TAB_GROUPS, variableGroups } from "./tokens-studio";
 
@@ -299,12 +300,15 @@ describe("a long list after a move, then an add", () => {
     // A move on the first page, which stays there.
     fireEvent.keyDown(rowButton("R1"), { key: "ArrowDown", altKey: true });
     await waitFor(() => expect(document.activeElement).toBe(rowButton("R1")));
-    fireEvent.click(screen.getByRole("button", { name: "Add radius" }));
-    await screen.findByRole("dialog", { name: "Edit New radius" });
+    await addThrough(
+      screen.getByRole("button", { name: "Add radius" }),
+      "New radius",
+      "Add radius",
+      { Name: "Pill", Value: "99" }
+    );
     expect(
-      document.querySelector('[data-variable-key="radius.new-radius"]')
+      document.querySelector('[data-variable-key="radius.pill"]')
     ).not.toBeNull();
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   });
 });
 

@@ -25,9 +25,10 @@ import { AI_PLUGIN_NAME } from "./name";
 import { registerOperations } from "./operations/register";
 import { resolveOptions } from "./options";
 import { AI_PERMISSIONS } from "./permissions";
-import { registerPipeline } from "./pipeline/register";
+import { pipelineSiteOf, registerPipeline } from "./pipeline/register";
+import { pipelineRunner } from "./pipeline/runner";
 import { gatherContributions, type FolderRegister } from "./plugin-builder";
-import { createAIProvider, pipelinePendingRunner } from "./provider";
+import { createAIProvider } from "./provider";
 import { providerHost, type FetchFunction } from "./providers/catalog";
 import { registerRoles } from "./roles/register";
 import { createAIRuntime, type AIRunner, type AIRuntime } from "./runtime";
@@ -55,6 +56,14 @@ const FOLDERS: readonly FolderRegister[] = [
   registerOperations,
   registerAdmin,
 ];
+
+/**
+ * How long core's transport lets one provider request run: one try's 60
+ * seconds (`CALL_LIMITS.perAttemptMs`) and a margin. Declared in the
+ * package's `access.timeoutSeconds` too, where a site reads it before it
+ * installs the package.
+ */
+const OUTBOUND_TIMEOUT_SECONDS = 75;
 
 /**
  * The transport core gives the plugin at its start, `ctx.fetch`. Core gives it
@@ -89,10 +98,12 @@ function transportOf(ctx: PluginContext): FetchFunction {
  */
 export function aiPlugin(
   options: unknown,
-  // The runner a run starts with: the pipeline-pending one, which refuses a
-  // task until the pipeline replaces it. The package's own tests pass the
-  // direct runner here to reach a provider through core's run.
-  initialRunner: (runtime: AIRuntime) => AIRunner = pipelinePendingRunner
+  // The runner every run goes through: the run pipeline, over the site the
+  // plugin started in, made at the first run, after the start. Given here
+  // rather than set at the start, so a test can pass the pipeline with its
+  // own limits, or the direct runner, and keep it.
+  initialRunner: (runtime: AIRuntime) => AIRunner = runtime =>
+    pipelineRunner(runtime, { site: pipelineSiteOf(runtime) })
 ): PluginDefinition {
   const resolved = resolveOptions(options);
   const runtime = createAIRuntime(resolved, initialRunner);
@@ -109,9 +120,16 @@ export function aiPlugin(
     provides: [AI_CAPABILITY],
     schemaVersion: SCHEMA_VERSION,
     // The configured providers' hosts, each once: the only hosts `ctx.fetch`
-    // may reach, listed where a reviewer reads them.
+    // may reach, listed where a reviewer reads them. The time limit covers
+    // one try at a model, 60 seconds and a margin: the pipeline stops each
+    // try itself at 60 seconds and the whole call at 150, so this is only
+    // the transport's backstop, set past the pipeline's own limit so the
+    // pipeline's, which it can retry within, is the one that fires.
     capabilities: {
-      net: { outbound: [...new Set(resolved.providers.map(providerHost))] },
+      net: {
+        outbound: [...new Set(resolved.providers.map(providerHost))],
+        timeoutSeconds: OUTBOUND_TIMEOUT_SECONDS,
+      },
     },
     contributes: contributions,
     init: async ctx => {

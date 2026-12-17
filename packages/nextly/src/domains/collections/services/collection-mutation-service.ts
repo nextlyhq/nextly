@@ -4182,7 +4182,10 @@ export class CollectionMutationService extends BaseService {
           // Who the write is made as, from the reader its access is judged
           // by, for a field type whose values only some callers may change;
           // asked on the write's transaction where it has one.
-          caller: fieldWriteCaller(args.reader, args.tx?.getDrizzle()),
+          caller: fieldWriteCaller(
+            { ...args.reader, visitor: this.accessService.fieldRuleVisitor },
+            args.tx?.getDrizzle()
+          ),
           // The entry a create copies, where the caller's read of it minted
           // one; nothing else reaches a validator as a copy.
           ...(args.copiedFrom === undefined

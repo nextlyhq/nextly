@@ -87,6 +87,21 @@ function shownNumber(
   return number === undefined ? { kind } : { kind, number };
 }
 
+/**
+ * Whether an item asks to be left out at 0 and its badge has read 0. Only an
+ * answered 0: while the number is read, or where it could not be, the item
+ * is shown, so a slow or failed count never hides a way in.
+ */
+function hiddenAtZero(
+  item: PluginMenuItemMeta,
+  numbers: ReadonlyMap<number, PanelItemNumber>
+): boolean {
+  if (item.hidesAtZero !== true || item.badge === undefined) return false;
+  const place = panelPlaceOf(item);
+  const number = place === undefined ? undefined : numbers.get(place);
+  return number !== undefined && number.value === 0 && !number.atLeast;
+}
+
 function DeclaredPanelItems({
   plugin,
   section,
@@ -100,12 +115,12 @@ function DeclaredPanelItems({
   // The items the panel lists for the reader, by the same filter and order
   // every panel lists plugin items with, each marked with its place among the
   // published menu first, which its number is keyed by.
+  const numbers = usePluginPanelCounts(plugin);
   const items = resolveVisibleMenuItems(
     [{ ...plugin, menu: withPanelPlaces(plugin.menu ?? []) }],
     hasPermission,
     section
-  );
-  const numbers = usePluginPanelCounts(plugin);
+  ).filter(item => !hiddenAtZero(item, numbers));
   const { ungrouped, groups } = panelItemsByGroup(
     items,
     plugin.panel?.groups ?? []

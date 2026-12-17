@@ -272,6 +272,13 @@ const SLUG_EXACT_COLLATION =
 const SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE =
   "The slug of a collection with Draft/Published moves to utf8mb4_0900_bin so addresses compare exactly (#5914), and becomes nullable so a draft may be saved without one (#5919). Neither converts or changes a stored value: the character set stays utf8mb4, and dropping NOT NULL keeps every value.";
 
+/**
+ * Why the site style gains the design changes waiting for "Publish design
+ * changes", added by the waiting design changes work.
+ */
+const DESIGN_CHANGES_KEPT =
+  'The site style gains a nullable column holding the design changes waiting for "Publish design changes". It is new and NULL on the site style an installation holds, which reads as no changes waiting, so the published design and every value it held stay as they were.';
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_trash",
@@ -2018,5 +2025,20 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
       "create index single_page_builder_settings.idx_single_page_builder_settings_default_header: btree (default_header)",
     dialects: ["mysql"],
     reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation: "add column single_site_style.design_changes: text null",
+    dialects: ["sqlite"],
+    reason: DESIGN_CHANGES_KEPT,
+  },
+  {
+    operation: "add column single_site_style.design_changes: jsonb null",
+    dialects: ["postgresql"],
+    reason: DESIGN_CHANGES_KEPT,
+  },
+  {
+    operation: "add column single_site_style.design_changes: json null",
+    dialects: ["mysql"],
+    reason: DESIGN_CHANGES_KEPT,
   },
 ];

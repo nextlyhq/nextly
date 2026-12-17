@@ -40,14 +40,22 @@ function validateAgainst(declaration: { blocks?: unknown }, value: unknown) {
   const type = blocksFieldType(undefined, undefined, createBlockRegistry()) as {
     validate: (
       value: unknown,
-      args: { data: object; req: object; field: unknown; path: string }
+      args: {
+        data: object;
+        req: object;
+        field: unknown;
+        path: string;
+        notAnEntryWrite: true;
+      }
     ) => true | { code?: string }[];
   };
+  // What the create form seeds, judged on its own: no entry write is behind it.
   return type.validate(value, {
     data: {},
     req: {},
     field: declaration,
     path: "content",
+    notAnEntryWrite: true,
   });
 }
 

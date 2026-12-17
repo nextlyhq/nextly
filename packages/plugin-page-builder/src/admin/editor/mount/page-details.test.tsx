@@ -22,11 +22,17 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   DocumentDetailsBody: ({
     tabs,
     unsaved,
+    drawsField = false,
   }: {
     tabs: { id: string }[];
     unsaved?: { path: string; value: unknown };
+    drawsField?: boolean;
   }) => (
-    <p data-testid="body" data-unsaved={JSON.stringify(unsaved ?? null)}>
+    <p
+      data-testid="body"
+      data-unsaved={JSON.stringify(unsaved ?? null)}
+      data-draws-field={String(drawsField)}
+    >
       {tabs.map(tab => tab.id).join(",")}
     </p>
   ),
@@ -56,18 +62,13 @@ const canvas = {
   regionBar: undefined as unknown,
 };
 
-function useView(kind: "page" | "component" | "template", setScreen = false) {
-  return usePageDetailsView(
-    { initialDocument: { kind } },
-    setScreen ? {} : undefined,
-    null,
-    {
-      pages: { openSettings: () => {} },
-      page: { selection: { ids: canvas.selected } },
-      openPanelRequest: canvas.panelRequest,
-      regionEditing: { topBar: canvas.regionBar },
-    }
-  );
+function useView(kind: "page" | "component" | "template") {
+  return usePageDetailsView({ initialDocument: { kind } }, null, {
+    pages: { openSettings: () => {} },
+    page: { selection: { ids: canvas.selected } },
+    openPanelRequest: canvas.panelRequest,
+    regionEditing: { topBar: canvas.regionBar },
+  });
 }
 
 describe("a page's Details in the editor", () => {
@@ -89,12 +90,11 @@ describe("a page's Details in the editor", () => {
   });
 
   it.each([
-    ["a component", "component", false],
-    ["a design", "template", false],
-    ["a header and footer set's screen", "page", true],
-  ] as const)("is not offered on %s", (_case, kind, setScreen) => {
+    ["a component", "component"],
+    ["a design", "template"],
+  ] as const)("is not offered on %s", (_case, kind) => {
     sdk.details = { shown: true, show: () => {} };
-    const { result } = renderHook(() => useView(kind, setScreen));
+    const { result } = renderHook(() => useView(kind));
 
     expect(result.current.details).toBeNull();
     expect(result.current.shell).toEqual({});
@@ -161,5 +161,19 @@ describe("a page's Details in the editor", () => {
     expect(
       JSON.parse(screen.getByTestId("body").dataset.unsaved ?? "null")
     ).toEqual({ path: "layout", value: design });
+  });
+
+  it("has the page's own field drawn only with the canvas's blocks to say it by", () => {
+    const design = { formatVersion: 1, kind: "page", nodes: [] };
+    const { rerender } = render(
+      <PageDetails
+        place={{ tabProps: { design } } as never}
+        fieldName="layout"
+      />
+    );
+    expect(screen.getByTestId("body").dataset.drawsField).toBe("true");
+
+    rerender(<PageDetails place={null} fieldName="layout" />);
+    expect(screen.getByTestId("body").dataset.drawsField).toBe("false");
   });
 });

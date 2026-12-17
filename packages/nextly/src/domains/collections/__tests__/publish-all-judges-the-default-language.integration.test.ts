@@ -74,7 +74,9 @@ describe("publishing every language of an entry", () => {
     const { t, entries } = await boot();
     const created = await entries.createEntry(
       { collectionName: "notices", overrideAccess: true, locale: "en" },
-      { heading: "Notice", tag: "general", status: "draft" }
+      // A title too: publishing is refused by the title's required rule
+      // since an untitled draft stays untitled (#6010).
+      { title: "Notice", heading: "Notice", tag: "general", status: "draft" }
     );
     expect(created.success, JSON.stringify(created)).toBe(true);
     const id = String((created.data as { id: unknown }).id);
@@ -111,7 +113,8 @@ describe("publishing every language of an entry, with a language since removed",
     const { t, entries } = await boot();
     const created = await entries.createEntry(
       { collectionName: "notices", overrideAccess: true, locale: "en" },
-      { heading: "Notice", tag: "general", status: "draft" }
+      // A title too, as above.
+      { title: "Notice", heading: "Notice", tag: "general", status: "draft" }
     );
     const id = String((created.data as { id: unknown }).id);
     // A German draft whose heading falls back to English, as a translation

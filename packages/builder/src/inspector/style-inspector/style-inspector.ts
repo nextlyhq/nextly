@@ -254,6 +254,16 @@ export interface StyleSection {
   readonly properties: readonly InspectedStyleProperty[];
 }
 
+/**
+ * How many of a section's properties hold a value where they are edited: what
+ * its heading says, and what its dot is drawn from.
+ */
+export function setCount(
+  properties: readonly Pick<InspectedStyleProperty, "set">[]
+): number {
+  return properties.filter(property => property.set).length;
+}
+
 /** The selected block, as something to style. */
 export interface StyleInspection {
   readonly nodeId: string;

@@ -305,35 +305,20 @@ function holding(...grants: string[]) {
   };
 }
 
-const LAYOUTS = [
-  { id: "main", title: "Main" },
-  { id: "bare", title: "No header or footer" },
-];
-
-/** The Direct API slice the read uses, recording what it was asked. */
-function siteData(
-  defaultLayout: string | null,
-  layouts: ReadonlyArray<{ id: string; title: string }> = LAYOUTS,
-  pageSize = 100
-) {
+/**
+ * The Direct API slice the read uses, recording every listing it asks for:
+ * the site style Single holds the stored screen sizes.
+ */
+function siteData() {
   const finds: Array<Record<string, unknown>> = [];
   return {
     finds,
     nextly: {
       findSingle: async (args: { slug: string }) =>
-        args.slug === "site_style" ? { breakpoints: SET } : { defaultLayout },
+        args.slug === "site_style" ? { breakpoints: SET } : {},
       find: async (args: Record<string, unknown>) => {
         finds.push(args);
-        const where = args.where as { id?: { in?: string[] } } | undefined;
-        const only = where?.id?.in;
-        const all = layouts.filter(
-          l => only === undefined || only.includes(l.id)
-        );
-        const page = (args.page as number | undefined) ?? 1;
-        return {
-          items: all.slice((page - 1) * pageSize, page * pageSize),
-          meta: { hasNext: page * pageSize < all.length },
-        };
+        return { items: [], meta: { hasNext: false } };
       },
     } as unknown as Parameters<typeof readSiteSettings>[1],
   };
@@ -342,11 +327,11 @@ function siteData(
 describe("what the Site tab reads", () => {
   it("shows the built-in screen sizes to a site that states none", async () => {
     const { caller } = holding("manage-page-builder-site");
-    const data = siteData("main");
+    const data = siteData();
     const nextly = {
       ...data.nextly,
-      findSingle: async (args: { slug: string }) =>
-        args.slug === "site_style" ? {} : { defaultLayout: "main" },
+      // A site style Single that states no screen sizes.
+      findSingle: async () => ({}),
     } as unknown as Parameters<typeof readSiteSettings>[1];
     const read = await readSiteSettings(route({ caller }), nextly);
     // The set the canvas and the published page draw with, so the list of
@@ -356,96 +341,39 @@ describe("what the Site tab reads", () => {
 
   it("tells a caller without the site permission nothing, whatever else it holds", async () => {
     const { caller } = holding("update-site_layouts", "publish-site_layouts");
-    const data = siteData("main");
+    const data = siteData();
     expect(await readSiteSettings(route({ caller }), data.nextly)).toEqual({
       mayManageSite: false,
-      mayChooseDefaultLayout: false,
-      defaultLayout: null,
       breakpoints: null,
-      layouts: [],
     });
     expect(data.finds).toEqual([]);
   });
 
-  it("names the current default, and says the caller may choose it, to a caller who may", async () => {
+  it("shows a caller who may manage the site its settings, and reads no header & footer sets", async () => {
     const all = holding(
       "manage-page-builder-site",
       "update-site_layouts",
       "publish-site_layouts"
     );
-    const data = siteData("main");
+    const data = siteData();
     expect(
       await readSiteSettings(route({ caller: all.caller }), data.nextly)
     ).toEqual({
       mayManageSite: true,
-      mayChooseDefaultLayout: true,
-      defaultLayout: "main",
       breakpoints: SET,
       // The stored set, and no code set it could have changed.
       breakpointsFromCode: { changed: false, locked: false },
-      // The default only: the tab names it, and the list of sets is where
-      // another is chosen.
-      layouts: [{ id: "main", title: "Main" }],
       // Nothing sets a prefix here, so the pages are written under --site-.
       prefix: { current: "--site-" },
     });
-    // Published only, from the RESOLVED Layouts collection, by id.
-    expect(data.finds).toEqual([
-      expect.objectContaining({
-        collection: "site_layouts",
-        status: "published",
-        where: { id: { in: ["main"] } },
-      }),
-    ]);
-  });
-
-  it("names only the current default to a caller who may not choose it", async () => {
-    for (const grants of [
-      ["manage-page-builder-site"],
-      ["manage-page-builder-site", "update-site_layouts"],
-      ["manage-page-builder-site", "publish-site_layouts"],
-    ]) {
-      const data = siteData("bare");
-      const read = await readSiteSettings(
-        route({ caller: holding(...grants).caller }),
-        data.nextly
-      );
-      expect(read).toEqual({
-        mayManageSite: true,
-        mayChooseDefaultLayout: false,
-        defaultLayout: "bare",
-        breakpoints: SET,
-        breakpointsFromCode: { changed: false, locked: false },
-        layouts: [{ id: "bare", title: "No header or footer" }],
-        prefix: { current: "--site-" },
-      });
-    }
-  });
-
-  it("reads no sets for a site with no default, whoever asks", async () => {
-    for (const grants of [
-      ["manage-page-builder-site"],
-      [
-        "manage-page-builder-site",
-        "update-site_layouts",
-        "publish-site_layouts",
-      ],
-    ]) {
-      const data = siteData(null);
-      const read = await readSiteSettings(
-        route({ caller: holding(...grants).caller }),
-        data.nextly
-      );
-      expect(read.layouts).toEqual([]);
-      expect(data.finds).toEqual([]);
-    }
+    expect(data.finds).toEqual([]);
   });
 
   it("tells nobody nothing", async () => {
-    const data = siteData("main");
+    const data = siteData();
     expect(
       await readSiteSettings(route({ caller: null }), data.nextly)
-    ).toMatchObject({ mayManageSite: false, layouts: [] });
+    ).toEqual({ mayManageSite: false, breakpoints: null });
   });
 
   it("reports the removals still holding what they removed: the open one first, then the newest done ones", async () => {
@@ -474,7 +402,7 @@ describe("what the Site tab reads", () => {
     ]);
     const read = await readSiteSettings(
       route({ caller: holding("manage-page-builder-site").caller }),
-      siteData("main").nextly,
+      siteData().nextly,
       undefined,
       removal
     );
@@ -524,7 +452,7 @@ describe("what the Site tab reads", () => {
       const { removal, defaults } = removalOver(locked);
       return readSiteSettings(
         route({ caller: holding("manage-page-builder-site").caller }),
-        siteData("main").nextly,
+        siteData().nextly,
         defaults,
         removal
       );
@@ -552,7 +480,7 @@ describe("what the Site tab reads", () => {
     const { removal, holdingAsked } = removals([]);
     const read = await readSiteSettings(
       route({ caller: holding().caller }),
-      siteData("main").nextly,
+      siteData().nextly,
       undefined,
       removal
     );
@@ -565,7 +493,7 @@ describe("what the Site tab reads", () => {
     const { removal } = removals(new Error("runs unreadable"), logError);
     const read = await readSiteSettings(
       route({ caller: holding("manage-page-builder-site").caller }),
-      siteData("main").nextly,
+      siteData().nextly,
       undefined,
       removal
     );

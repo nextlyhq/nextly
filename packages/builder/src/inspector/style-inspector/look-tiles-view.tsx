@@ -355,7 +355,7 @@ const BLOCK_STYLE_NOTICE = "block-style-changed";
 const BLOCK_STYLE_KEY = "block-style";
 
 /**
- * The Block style section as "Find a setting" and "Only changed" read it:
+ * The Block style section as "Find a setting" and "Set here" read it:
  * one setting, found by its name and by each style's, and changed while the
  * block wears a style other than its own. None where the section isn't drawn.
  */

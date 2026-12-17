@@ -496,7 +496,7 @@ const WIDTH_SLOT_IDS: readonly string[] = [CHILD_SIZE_IDS.width, "width"];
 /**
  * Size's Height row in the settings search: its choices by their id and its
  * field by the height's own, filed in Size by the index, so a search or
- * "Only changed" that keeps either keeps the row, choices or field.
+ * "Set here" that keeps either keeps the row, choices or field.
  */
 export const HEIGHT_SLOT_IDS: readonly string[] = [
   CHILD_SIZE_IDS.height,

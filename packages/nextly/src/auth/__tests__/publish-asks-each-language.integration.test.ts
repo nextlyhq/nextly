@@ -454,7 +454,9 @@ async function draftArticle(
 ): Promise<string> {
   const created = await t.nextly.create({
     collection: ARTICLES,
-    data: { heading: "en", status: "draft" },
+    // A title too: publishing is refused by the title's required rule since
+    // an untitled draft stays untitled (#6010).
+    data: { title: "en", heading: "en", status: "draft" },
   });
   const { id } = created.item;
   if (typeof id !== "string") throw new TypeError("a created entry has an id");
@@ -609,7 +611,9 @@ describe.each(getConfiguredTestDialects())(
       // a rule refusing anything that involves French allows the publish.
       const created = await t.nextly.create({
         collection: FRENCH_INVOLVED_ARTICLES,
-        data: { heading: "en", status: "draft" },
+        // A title too: publishing is refused by the title's required rule
+        // since an untitled draft stays untitled (#6010).
+        data: { title: "en", heading: "en", status: "draft" },
       });
       const { id } = created.item;
       if (typeof id !== "string")
@@ -1088,7 +1092,9 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot(dialect);
       const created = await t.nextly.create({
         collection: GROWING_ARTICLES,
-        data: { heading: "en", status: "draft" },
+        // A title too, as above: the publish below must be refused by the
+        // rule's conflict, not by the title's required rule (#6010).
+        data: { title: "en", heading: "en", status: "draft" },
       });
       const { id } = created.item;
       if (typeof id !== "string")
@@ -1152,7 +1158,9 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot(dialect);
       const created = await t.nextly.create({
         collection: GROWING_ARTICLES,
-        data: { heading: "en", status: "draft" },
+        // A title too, as above: the publish below must be refused by the
+        // rule's conflict, not by the title's required rule (#6010).
+        data: { title: "en", heading: "en", status: "draft" },
       });
       const { id } = created.item;
       if (typeof id !== "string")

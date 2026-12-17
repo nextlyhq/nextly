@@ -179,4 +179,13 @@ describe("an instance's view of its host write", () => {
     expect(view.caller?.kind).toBe("system");
     await expect(view.caller?.can("manage", "anything")).resolves.toBe(true);
   });
+
+  it("names a caller on every instance write: the host's where no access is handed, and nobody signed in where neither says, never trusted code", () => {
+    const named = { kind: "user" as const, can: () => Promise.resolve(false) };
+    expect(instanceWriteOf(host({ caller: named }), OWN).caller).toBe(named);
+    // Nobody signed in, asked by the Public role's grants
+    // (`field-write-caller.test.ts`), never trusted code.
+    const nobody = instanceWriteOf(host(), OWN).caller;
+    expect(nobody.kind).toBe("visitor");
+  });
 });

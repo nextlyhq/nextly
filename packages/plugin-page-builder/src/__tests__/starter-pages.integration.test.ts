@@ -49,6 +49,8 @@ import {
   type StarterPagesResponse,
 } from "../starter-pages/starter-pages-contract";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** The plugin's own page collection. */
 const PAGES = "pages";
 
@@ -200,6 +202,8 @@ describe.each(getConfiguredTestDialects())(
     beforeAll(async () => {
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
+        // Seeded as a start seeds, so the plugin's own permissions exist.
+        seedPublic: true,
         plugins: [
           pageBuilder({
             pagePreviewPath: "/{slug}",
@@ -220,9 +224,11 @@ describe.each(getConfiguredTestDialects())(
           isActive: true,
         },
       });
-      const seeded = await direct.permissions.find({ limit: 500 });
-      const ids = ["create", "read", "update"].map(action => {
-        const slug = `${action}-${PAGES}`;
+      const seeded = await direct.permissions.find({ limit: 1000 });
+      const ids = [
+        ...["create", "read", "update"].map(action => `${action}-${PAGES}`),
+        ...PAGE_EDITOR_PERMISSIONS,
+      ].map(slug => {
         const found = seeded.items.find(item => item.slug === slug);
         if (found === undefined) throw new Error(`${slug} is not seeded`);
         return found.id;
