@@ -43,7 +43,7 @@ Register it before Nextly's statements run on the connection. Without it, those 
 - [`nextly`](https://www.npmjs.com/package/nextly): the CMS core
 - [`@nextlyhq/adapter-postgres`](https://www.npmjs.com/package/@nextlyhq/adapter-postgres): the PostgreSQL adapter
 - [`@nextlyhq/adapter-mysql`](https://www.npmjs.com/package/@nextlyhq/adapter-mysql): the MySQL adapter
-- [`@nextlyhq/adapter-sqlite`](https://www.npmjs.com/package/@nextlyhq/adapter-sqlite): the SQLite adapter. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
+- [`@nextlyhq/adapter-sqlite`](https://www.npmjs.com/package/@nextlyhq/adapter-sqlite): the SQLite adapter. SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.
 
 ## License
 

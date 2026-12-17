@@ -5,7 +5,7 @@ The SQLite database adapter for [Nextly](https://nextlyhq.com).
 > [!IMPORTANT]
 > Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
 
-SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL. The database is one file beside your app, so it needs no database server.
+SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL. The database is one file beside your app, so it needs no database server.
 
 ## Install
 
