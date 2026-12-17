@@ -292,32 +292,31 @@ function itemHref(
 /** A Single's form, where one opens when nothing says it opens elsewhere. */
 const singleForm = (slug: string) => buildRoute(ROUTES.SINGLE_EDIT, { slug });
 
+/** One run of a heading: consecutive items of one kind, drawn through that kind's list. */
+export interface ContentRun {
+  kind: ContentMenuItem["kind"];
+  items: ContentMenuItem[];
+}
+
 /**
- * The item a heading draws first, of the items it draws, passing over one
- * `skipped` (the Single being left): its runs of one kind in order, pinned
- * rows first within each, as the panel draws them (`pinnedFirst`).
- *
- * The runs are found before anything is passed over, as the panel finds them
- * from every row it draws: leaving a Single out first would join the runs on
- * either side of it, and a pin in the later one would jump ahead.
+ * The runs a heading draws, in the server's order: its items the reader's
+ * lists hold (`held`, as `everydayContentKeys` gives them), split wherever the
+ * kind changes. The Content panel draws each run through its kind's list, the
+ * pinned rows first (`pinnedFirst`), and where Content lands reads the same
+ * runs, so the item it opens first is the row the panel draws first.
  */
-function firstDrawn(
-  items: readonly ContentMenuItem[],
-  isPinned: (item: ContentMenuItem) => boolean,
-  skipped: (item: ContentMenuItem) => boolean
-): ContentMenuItem | undefined {
-  let start = 0;
-  while (start < items.length) {
-    const kind = items[start]?.kind;
-    const after = items.slice(start).findIndex(item => item.kind !== kind);
-    const end = after === -1 ? items.length : start + after;
-    const first = pinnedFirst(items.slice(start, end), isPinned).find(
-      item => !skipped(item)
-    );
-    if (first !== undefined) return first;
-    start = end;
+export function headingRuns(
+  group: ContentMenuGroup,
+  held: ReadonlySet<string>
+): ContentRun[] {
+  const runs: ContentRun[] = [];
+  for (const item of group.items) {
+    if (!held.has(contentItemKey(item))) continue;
+    const last = runs.at(-1);
+    if (last?.kind === item.kind) last.items.push(item);
+    else runs.push({ kind: item.kind, items: [item] });
   }
-  return undefined;
+  return runs;
 }
 
 /**
@@ -355,15 +354,14 @@ function firstUnderHeadings(
 ): ContentMenuItem | undefined {
   const everyday = everydayContentKeys(lists, available);
   for (const group of groups) {
-    const drawn = group.items.filter(item =>
-      everyday.has(contentItemKey(item))
-    );
-    const first = firstDrawn(
-      drawn,
-      isPinned,
-      item => contentItemKey(item) === left
-    );
-    if (first !== undefined) return first;
+    // The runs as the panel draws them, found before the Single being left is
+    // passed over: leaving it out first would join the runs either side of it.
+    for (const run of headingRuns(group, everyday)) {
+      const first = pinnedFirst(run.items, isPinned).find(
+        item => contentItemKey(item) !== left
+      );
+      if (first !== undefined) return first;
+    }
   }
   return undefined;
 }

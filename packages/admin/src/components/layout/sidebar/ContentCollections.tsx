@@ -28,8 +28,9 @@ import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { pluginDisplayName } from "@admin/lib/plugins/plugin-display-name";
 import {
-  contentItemKey,
   everydayContentKeys,
+  headingRuns,
+  type ContentRun,
 } from "@admin/lib/sidebar-landing";
 import type {
   ContentMenuGroup,
@@ -117,7 +118,7 @@ export function ContentCollections({
           held,
         });
         if (view === null) return null;
-        const { items, count, final } = view;
+        const { runs, count, final } = view;
         const heading = headingOf(group, branding?.plugins);
         return (
           <ContentFold
@@ -131,23 +132,24 @@ export function ContentCollections({
             folds={group.kind === "plugin" ? openedFolds : folds}
           >
             <SidebarMenu>
-              {runsOf(items).map(run =>
-                run.kind === "collection" ? (
+              {runs.map(run => {
+                const slugs = run.items.map(item => item.slug);
+                return run.kind === "collection" ? (
                   <DynamicCollectionNav
-                    key={`collection:${run.slugs[0]}`}
+                    key={`collection:${slugs[0]}`}
                     isActive={isActive}
-                    slugs={run.slugs}
+                    slugs={slugs}
                     removed="kept"
                   />
                 ) : (
                   <DynamicSingleNav
-                    key={`single:${run.slugs[0]}`}
+                    key={`single:${slugs[0]}`}
                     isActive={isActive}
-                    slugs={run.slugs}
+                    slugs={slugs}
                     markKind
                   />
-                )
-              )}
+                );
+              })}
               {group.kind === "collections" || group.kind === "singles" ? (
                 <PluginMenuItems isActive={isActive} section={group.kind} />
               ) : null}
@@ -204,13 +206,16 @@ function headingView(
     complete: ByKind<boolean>;
     held: ReadonlySet<string>;
   }
-): { items: ContentMenuItem[]; count: number; final: boolean } | null {
+): { runs: ContentRun[]; count: number; final: boolean } | null {
   const { all, available, complete, held } = lists;
-  const items = group.items.filter(item => held.has(contentItemKey(item)));
-  const count = items.length + pluginItemCount(group, all, available);
+  // The runs where Content lands reads too (`headingRuns`), so its first item
+  // is the row drawn first here.
+  const runs = headingRuns(group, held);
+  const listed = runs.reduce((sum, run) => sum + run.items.length, 0);
+  const count = listed + pluginItemCount(group, all, available);
   if (count === 0) return null;
   return {
-    items,
+    runs,
     count,
     final: headingComplete(group, available, complete),
   };
@@ -279,19 +284,6 @@ function withPluginItemHeadings(
     arranged.splice(firstOf("plugin"), 0, { kind: "singles", items: [] });
   }
   return arranged;
-}
-
-/** A heading's items as runs of one kind, so each run draws through its kind's list. */
-function runsOf(
-  items: readonly ContentMenuItem[]
-): Array<{ kind: ContentMenuItem["kind"]; slugs: string[] }> {
-  const runs: Array<{ kind: ContentMenuItem["kind"]; slugs: string[] }> = [];
-  for (const item of items) {
-    const last = runs.at(-1);
-    if (last?.kind === item.kind) last.slugs.push(item.slug);
-    else runs.push({ kind: item.kind, slugs: [item.slug] });
-  }
-  return runs;
 }
 
 /** The key the Removed fold is remembered under, while it is open. */

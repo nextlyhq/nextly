@@ -21,6 +21,7 @@
  * @module hooks/useContentLanding
  */
 
+import { isExternalHref } from "@admin/components/ui/link";
 import {
   useBranding,
   useBrandingStatus,
@@ -192,16 +193,26 @@ function singleAddress(
   };
 }
 
-/** The first plugin menu item placed under Collections or Singles, or `null`. */
+/**
+ * The first plugin menu item placed under Collections or Singles that opens
+ * in the admin, or `null`. An item linking outside it (an absolute or
+ * protocol-relative URL) is passed over: a click on Content never takes the
+ * reader off the admin, and its forward would read such a link as an admin path.
+ */
 function pluginMenuHref(
   plugins: Parameters<typeof resolveVisibleMenuItems>[0],
   hasPermission: Parameters<typeof resolveVisibleMenuItems>[1]
 ): string | null {
+  const items = [
+    ...resolveVisibleMenuItems(plugins, hasPermission, "collections"),
+    ...resolveVisibleMenuItems(plugins, hasPermission, "singles"),
+  ];
+  // Each item's own link, as the panel's row for it opens it.
+  const links = items.map(item => firstMenuLink([item]));
   return (
-    firstMenuLink([
-      ...resolveVisibleMenuItems(plugins, hasPermission, "collections"),
-      ...resolveVisibleMenuItems(plugins, hasPermission, "singles"),
-    ]) ?? null
+    links.find(
+      (link): link is string => link !== undefined && !isExternalHref(link)
+    ) ?? null
   );
 }
 

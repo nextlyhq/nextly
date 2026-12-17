@@ -13,7 +13,12 @@ import {
   contentLeaving,
   singleOnPath,
 } from "../content-address";
-import { contentLanding, singleLeftFrom } from "../sidebar-landing";
+import {
+  contentLanding,
+  everydayContentKeys,
+  headingRuns,
+  singleLeftFrom,
+} from "../sidebar-landing";
 
 function collection(name: string, removedFromCode = false): ApiCollection {
   return {
@@ -216,6 +221,49 @@ describe("where a click on Content lands", () => {
         pluginItemHref: "/admin/plugins/shop/orders",
       })
     ).toEqual({ kind: "open", href: "/admin/plugins/shop/orders" });
+  });
+});
+
+describe("Content's first item is the row the panel draws first", () => {
+  // Pages, then the Homepage, then Posts: three runs, as the panel draws them,
+  // each its own kind's list. The Homepage and Posts are pinned: a pin lifts a
+  // row within its run, never above the run before it.
+  const mixed: ContentMenuGroup[] = [
+    {
+      kind: "group",
+      key: "site",
+      name: "Site",
+      items: [
+        { kind: "collection", slug: "pages" },
+        { kind: "single", slug: "homepage" },
+        { kind: "collection", slug: "posts" },
+      ],
+    },
+  ];
+  const pinned = (item: { slug: string }) =>
+    item.slug === "homepage" || item.slug === "posts";
+
+  it("splits a heading into the panel's runs, wherever the kind changes", () => {
+    const held = everydayContentKeys(EVERYTHING, BOTH);
+    expect(
+      headingRuns(mixed[0] as ContentMenuGroup, held).map(run => [
+        run.kind,
+        run.items.map(item => item.slug),
+      ])
+    ).toEqual([
+      ["collection", ["pages"]],
+      ["single", ["homepage"]],
+      ["collection", ["posts"]],
+    ]);
+  });
+
+  it("opens the first row of the first run, whatever is pinned in the runs after it", () => {
+    // Fails against splitting the runs apart from the panel's: one run of the
+    // three would put the pinned Homepage first.
+    expect(land(null, { groups: mixed, isPinned: pinned })).toEqual({
+      kind: "open",
+      href: "/admin/collections/pages",
+    });
   });
 });
 

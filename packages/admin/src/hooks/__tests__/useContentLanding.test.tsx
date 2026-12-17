@@ -34,6 +34,11 @@ const state = vi.hoisted(() => ({
     { id: "2", name: "posts", label: "Posts" },
   ] as unknown as ApiCollection[],
   metadataPending: false,
+  readableSingles: [
+    { id: "3", slug: "homepage", label: "Homepage" },
+  ] as unknown as ApiSingle[],
+  /** The plugin menu items placed under Collections, as the admin resolves them. */
+  pluginCollectionItems: [] as Array<{ label: string; to: string }>,
 }));
 
 const GROUPS: ContentMenuGroup[] = [
@@ -72,9 +77,7 @@ vi.mock("@admin/hooks/useSidebarContentLists", () => ({
   useSidebarCollectionPins: () => ({ isPinned: () => false }),
   useSidebarSingleList: () => ({
     isPinned: () => false,
-    items: [
-      { id: "3", slug: "homepage", label: "Homepage" },
-    ] as unknown as ApiSingle[],
+    items: state.readableSingles,
     isComplete: true,
     error: null,
     retry: () => {},
@@ -114,6 +117,17 @@ vi.mock("@admin/hooks/queries/useWaitingForMe", () => ({
   }),
 }));
 
+// The plugin menu items a reader may see, by panel: those under Collections
+// as the case gives them, none under Singles.
+vi.mock("@admin/lib/plugins/menu", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/lib/plugins/menu")>()),
+  resolveVisibleMenuItems: (
+    _plugins: unknown,
+    _can: unknown,
+    panel?: string
+  ) => (panel === "collections" ? state.pluginCollectionItems : []),
+}));
+
 import { useContentLanding } from "../useContentLanding";
 
 function landing(options?: Parameters<typeof useContentLanding>[0]) {
@@ -142,6 +156,10 @@ beforeEach(() => {
     { id: "2", name: "posts", label: "Posts" },
   ] as unknown as ApiCollection[];
   state.metadataPending = false;
+  state.readableSingles = [
+    { id: "3", slug: "homepage", label: "Homepage" },
+  ] as unknown as ApiSingle[];
+  state.pluginCollectionItems = [];
 });
 
 describe("where a click on Content lands, as the page has it", () => {
@@ -272,6 +290,31 @@ describe("where a click on Content lands, as the page has it", () => {
     expect(landing()).toEqual({
       status: "settled",
       landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
+  it("never lands outside the admin: an external plugin item is passed over for the next one", () => {
+    // Nothing of the reader's own to open: a plugin's item under Collections is.
+    state.readableCollections = [];
+    state.readableSingles = [];
+    state.pluginCollectionItems = [
+      { label: "Docs", to: "https://example.com/docs" },
+      { label: "Status", to: "//status.example.com" },
+      { label: "Orders", to: "/admin/plugins/shop/orders" },
+    ];
+    // Fails against landing on the first item: an address outside the
+    // admin, which Content's own forward would turn into an admin path.
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/plugins/shop/orders" },
+    });
+    // Only external items: there is nothing in the admin to open.
+    state.pluginCollectionItems = [
+      { label: "Docs", to: "https://example.com/docs" },
+    ];
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "nothing-to-open" },
     });
   });
 
