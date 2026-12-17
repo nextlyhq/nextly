@@ -19,7 +19,11 @@ When a run ends, the package records one row: when it ran, the task and its vers
 
 A run refused before it was let through (by a permission, the target, or a budget) spends nothing and has no row. The ledger keeps **no prompt, content or answer**: only what ran, what it used and what it cost.
 
-How a run started is recorded as `agent` when an agent acted and `api` otherwise. Newer versions of Nextly say more on the run (the admin, the command line, a bulk job and its ID), and the ledger records that once they do. It is for attribution only: no permission, budget or limit depends on it.
+How a run started is stored as Nextly gives it: `admin`, `cli`, `agent`, `bulk` (with the bulk job's ID) or `api`. Nextly keeps a caller's claim only where it can stand behind it, so a claim it can't check is stored as `api`. It is for attribution only: no permission, budget or limit depends on it.
+
+### Embeddings
+
+Turning text into vectors (`nextly.ai.embed`) is held to the same budgets and recorded in the same ledger, as the package's own task `@nextlyhq/plugin-ai/embedding`, with the `embedding` role. It counts towards the site's and the person's budgets, and a budget for that task applies to embeddings alone. Before it runs, it is estimated at one token for every four characters of its texts; it is priced by the tokens it sends, since an embedding answers no tokens. A refused embedding answers `AI_BUDGET_USED_UP`, or `AI_MODEL_NOT_PRICED` while a budget applies and the embedding model has no price, to the code that asked for it.
 
 ### Monthly totals
 
@@ -42,7 +46,7 @@ Both ask for "Manage AI settings", and answer under `/admin/api/plugins/@nextlyh
 
 Each amount is a whole number of micro-dollars (millionths of a dollar) in a field named `estimatedCostMicroUsd`, and `meta.note` says it is an estimate. For the current month, `meta.budgets` lists each budget's limit, what is used, the percentage, and which of the 80% and 100% marks it has reached.
 
-The CSV's columns are `month`, `at`, `task_owner`, `task_name`, `task_version`, `provider`, `model`, `role`, `person_id`, `agent_id`, `started_by`, `job_id`, `result`, `runs`, `tokens_in`, `tokens_out`, `estimated_cost_micro_usd` and `estimated_cost_usd`. A monthly total leaves a run's own columns empty and gives its run count. A cell that starts with `=`, `+`, `-` or `@` is written with a leading `'` so a spreadsheet opens it as text, not a formula; a task owner such as `@acme/seo` appears as `'@acme/seo`.
+The CSV's columns are `month`, `at`, `task_owner`, `task_name`, `task_version`, `provider`, `model`, `role`, `person_id`, `agent_id`, `started_by`, `job_id`, `result`, `runs`, `tokens_in`, `tokens_out`, `estimated_cost_micro_usd` and `estimated_cost_usd`. A monthly total leaves a run's own columns empty and gives its run count. A cell that starts with `=`, `+`, `-` or `@` is written with a leading `'` so a spreadsheet opens it as text, not a formula; a task owner such as `@acme/seo` appears as `'@acme/seo`. The download is streamed a page at a time as it is read, so a month of any size is never held whole.
 
 ## Budgets
 
@@ -52,13 +56,13 @@ No budget is set on a new site. You can set three, each optional, in US dollars 
 - **Per person**: each person's own runs, with the same limit for everyone. Runs made by trusted server code, for no person, don't count against it.
 - **Per task**: one task's runs, by its plugin and name, so two plugins' tasks of the same name have separate budgets.
 
-Before a run reads or sends anything, its cost is estimated and added to what the budget's runs have cost this month, from the spend counters. A run that would go past a limit is refused with [`AI_BUDGET_USED_UP`](/docs/cli/errors/ai-budget-used-up), naming the budget, how much of it is used, and the day it starts again: the 1st of next month, UTC. A run that uses a budget exactly to its limit still goes ahead.
+Before a run reads or sends anything, its cost is estimated and added to what the budget's runs have cost this month, from the spend counters. A run that would go past a limit is refused with [`AI_BUDGET_USED_UP`](/docs/cli/errors/ai-budget-used-up), naming the budget, how much of it is used, and the day it starts again: the 1st of next month, UTC. Over the API, its `Retry-After` header gives the seconds until then. A run that uses a budget exactly to its limit still goes ahead.
 
 The estimate is the task's tokens at the price of the role's model, and of its fallback where it has one, whichever is dearer. The tokens are the task's own cost hint (`costHint`) where Nextly passes it on, which this version doesn't yet, so every run is estimated at **2,000 tokens in and 1,000 out**: about a task's instructions, the site's and one entry's fields, and more than a short answer such as alt text needs. A run is often estimated above what it really uses, so a budget near its limit refuses a run slightly early rather than late. The ledger records what each run really used.
 
 ### Alerts at 80% and 100%
 
-When a run's row takes a budget to 80% of its limit in a month, and again at 100%, everyone who holds "Manage AI settings" gets an alert in the Inbox's Alerts, once per budget, mark and month. The alerts close when the month changes, or when the budget is raised above what is used or removed.
+When a run's row takes a budget across 80% of its limit in a month, and again across 100%, everyone who holds "Manage AI settings" gets an alert in the Inbox's Alerts, once per budget, mark and month: only the run that crossed the mark raises it, so the runs after it write nothing more. The alerts close when the month changes, or when the budget is raised above what is used or removed. Saving the budgets brings this month's alerts in line with the new limits: a budget lowered to a mark already used gets its alert, opened again if it had been closed by an earlier raise.
 
 ### Test my key
 
@@ -101,3 +105,5 @@ A price you set for a provider's model wins over the list's, whatever the date. 
 
 - **Two runs at once near a limit.** Each run is checked against what is recorded so far, so two runs that start together can each find room for themselves and both go ahead. A budget can then be passed by up to one run's cost for each run in flight at the time. The ledger records what each really cost, and the next run is refused.
 - **Estimates, not bills.** Costs come from the price list or your prices, not from your provider's invoice.
+- **A download of an old month while it is rolled up.** The CSV reads each page on its own, so a month older than the 13 kept, downloaded while the nightly job is rolling it into totals, can list a run both as a row and in a total.
+- **Test my key and who runs it.** The test task's exemption from budgets is by the task alone: the package can't yet check that the person running it may manage the AI settings.
