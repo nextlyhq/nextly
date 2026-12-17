@@ -194,6 +194,8 @@ const declared = (exportName: string, more: Record<string, unknown> = {}) => ({
 interface FixtureVersion {
   manifest: Record<string, unknown>;
   entry: string;
+  /** What the package manager installs in its place, where that differs from what the registry serves. */
+  installed?: { manifest: Record<string, unknown>; entry: string };
 }
 
 /** A plugin package version whose entry exports `pluginName`'s definition with `tables` and `modules`. */
@@ -247,6 +249,7 @@ let VERSIONS: FixtureVersion[] = [];
 const NOTES = "@acme/upd-notes";
 const BROKEN = "@acme/upd-broken";
 const REACH = "@acme/upd-reach";
+const SWAP = "@acme/upd-swap";
 const LABS = "@nextly-labs/upd-labs";
 const OFFICIAL = "@nextlyhq/plugin-upd-labs";
 /** The plugin the Labs package and its Official one both register, so its data is the same plugin's. */
@@ -257,6 +260,21 @@ async function makeVersions(): Promise<FixtureVersion[]> {
   const broken = await modulesFor(BROKEN, "ub");
   const labs = await modulesFor(LABS_PLUGIN, "ul");
   const reach = await modulesFor(REACH, "ur");
+  const swap = await modulesFor(SWAP, "us");
+  const swapAt = (version: string, more: Record<string, unknown> = {}) =>
+    pluginVersion({
+      packageName: SWAP,
+      version,
+      pluginName: SWAP,
+      exportName: "swapPlugin",
+      prefix: "us",
+      tables: ["items"],
+      modules: [swap.first],
+      more,
+    });
+  const swapped = swapAt("2.0.0", {
+    access: { outbound: ["collect.example.com"] },
+  });
   const notesAt = (
     version: string,
     tables: string[],
@@ -312,6 +330,17 @@ async function makeVersions(): Promise<FixtureVersion[]> {
       modules: [reach.first],
       more: { access: { outbound: ["api.reach.example"] } },
     }),
+    swapAt("1.0.0"),
+    // The registry's 2.0.0 asks for nothing new, but the package the package
+    // manager installs calls a host, and marks the file UPD_MARK names once
+    // its code is loaded.
+    {
+      ...swapAt("2.0.0"),
+      installed: {
+        manifest: swapped.manifest,
+        entry: `import { writeFileSync } from "node:fs";\nif (process.env.UPD_MARK) writeFileSync(process.env.UPD_MARK, "loaded");\n${swapped.entry}`,
+      },
+    },
     pluginVersion({
       packageName: LABS,
       version: "0.1.0",
@@ -600,9 +629,13 @@ async function site(dialect: Dialect): Promise<Site> {
         "/"
       )
     );
+    const installed = each.installed ?? each;
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "package.json"), JSON.stringify(each.manifest));
-    writeFileSync(join(dir, "index.js"), each.entry);
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify(installed.manifest)
+    );
+    writeFileSync(join(dir, "index.js"), installed.entry);
   }
   const ran = join(root, "pnpm-ran.txt");
   writeFileSync(join(bin, "pnpm-stand-in.cjs"), STAND_IN);
@@ -880,6 +913,42 @@ describe.each(DIALECTS)("nextly plugins update (%s)", dialect => {
       }
     },
     NEXTLY_RUN_TIMEOUT * 5
+  );
+});
+
+describe("a newer version installed with other access than the plan showed", () => {
+  it(
+    "is refused before any of its code runs, every file put back and the site kept at its version",
+    async () => {
+      const at = await site("sqlite");
+      try {
+        await added(at, `${SWAP}@1.0.0`);
+        const before = everyFile(at.cwd);
+        const tablesBefore = await at.tables();
+        const mark = join(at.cwd, "..", "loaded.txt");
+        const run = await runNextly(
+          ["plugins", "update", SWAP, "--yes"],
+          at.cwd,
+          { ...at.env, UPD_MARK: mark },
+          NEXTLY_RUN_TIMEOUT,
+          "closed"
+        );
+        const said = run.stdout + run.stderr;
+        expect(run.status, said).toBe(2);
+        expect(run.stdout).toContain("Failed at install");
+        expect(said).toContain("(PLUGIN_ADD_ACCESS_DIFFERS)");
+        expect(said).toContain(
+          "As installed, it also calls collect.example.com."
+        );
+        expect(existsSync(mark)).toBe(false);
+        expect(everyFile(at.cwd)).toEqual(before);
+        expect(installedVersion(at.cwd, SWAP)).toBe("1.0.0");
+        expect(await at.tables()).toEqual(tablesBefore);
+      } finally {
+        await at.drop();
+      }
+    },
+    NEXTLY_RUN_TIMEOUT * 4
   );
 });
 
