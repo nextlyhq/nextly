@@ -1,0 +1,161 @@
+/**
+ * The running site's approval requests, and what the server runs an
+ * approved one with: its database, Inbox, credential store and data runs,
+ * and the command door's own operation list, caller and rules.
+ *
+ * Built on each call from the site's services, so a reloaded site is the one
+ * a request is held on and run against.
+ *
+ * @module api/approvals/live
+ * @experimental
+ */
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
+import type { VerifiedCliCredential } from "../../auth/cli-credentials/service";
+import { cliCredentialStore } from "../../auth/cli-credentials/store";
+import { getService } from "../../di";
+import { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
+import { approvalLongRuns } from "../../domains/agent-access/approvals/approval-run-kind";
+import type {
+  ApprovedRunCaller,
+  ApprovedRunDeps,
+} from "../../domains/agent-access/approvals/run-approved";
+import type { ApprovalRequestRow } from "../../domains/agent-access/approvals/types";
+import type { PolicyEnvironment } from "../../domains/agent-access/policy/policy";
+import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
+import type { MetaService } from "../../domains/meta/services/meta-service";
+import { NextlyError } from "../../errors/nextly-error";
+import type { OperationList } from "../../operations/list";
+import type { OperationRunRecord } from "../../operations/long/runs";
+import type { CommandDoorCaller } from "../command-door/authenticate";
+import {
+  approvedRunApprovals,
+  type CommandDoorActor,
+} from "../command-door/run";
+import type { CommandDoorSiteReads } from "../command-door/site-state";
+
+/**
+ * The approval requests kept in `adapter`'s database.
+ *
+ * @experimental
+ */
+export function approvalRequestsOn(
+  adapter: DrizzleAdapter,
+  runs?: () => {
+    start: OperationRunRecord["start"];
+    get: OperationRunRecord["get"];
+    resume: OperationRunRecord["resume"];
+    cancel: OperationRunRecord["cancel"];
+  }
+): ApprovalRequests {
+  return new ApprovalRequests({
+    db: adapter,
+    notices: () => getService("noticesService"),
+    credentials: cliCredentialStore(adapter),
+    ...(runs === undefined ? {} : { longRuns: () => approvalLongRuns(runs) }),
+    logger: getService("logger"),
+  });
+}
+
+/**
+ * What builds the runner's dependencies on a site: its database, how a caller
+ * runs there, its operations, its AI access level, its environment and its
+ * run record.
+ *
+ * @experimental
+ */
+export interface ApprovedRunSite {
+  adapter: DrizzleAdapter;
+  meta: Pick<MetaService, "getEntry">;
+  operations: () => Promise<OperationList>;
+  actorFor: (caller: CommandDoorCaller) => Promise<CommandDoorActor>;
+  siteState: Pick<CommandDoorSiteReads, "environment">;
+  runs: () => OperationRunRecord;
+}
+
+/**
+ * The credential a request was made with, as the door would have verified
+ * it: read from its row, never from a token.
+ */
+async function credentialOf(
+  adapter: DrizzleAdapter,
+  request: ApprovalRequestRow
+): Promise<VerifiedCliCredential> {
+  const [row] = await cliCredentialStore(adapter).find([request.credentialId]);
+  if (row === undefined) {
+    throw NextlyError.notFound({
+      logContext: { reason: "approval-caller-gone", id: request.id },
+    });
+  }
+  return {
+    credentialId: row.id,
+    purpose: row.purpose,
+    userId: row.userId,
+    familyId: row.familyId,
+    parentId: row.parentId,
+    agentName: row.agentName,
+    machine: row.machine,
+  };
+}
+
+/**
+ * The runner's dependencies on `site`, the door's own: its caller as the
+ * door makes it, and the door's rules asked at the AI access level, lock and
+ * environment read now.
+ *
+ * @experimental
+ */
+export function approvedRunDepsOn(site: ApprovedRunSite): ApprovedRunDeps {
+  const requests = approvalRequestsOn(site.adapter, site.runs);
+  return {
+    requests,
+    credentials: cliCredentialStore(site.adapter),
+    operations: site.operations,
+    runs: site.runs,
+    longRuns: () => approvalLongRuns(site.runs),
+    async callerFor(request): Promise<ApprovedRunCaller> {
+      const credential = await credentialOf(site.adapter, request);
+      const actor = await site.actorFor({ kind: "cli", credential });
+      const { level, lockedBy } = await effectiveAIAccessLevel(site.meta);
+      let environment: PolicyEnvironment;
+      try {
+        environment = await site.siteState.environment();
+      } catch {
+        environment = "unknown";
+      }
+      return {
+        caller: actor.caller,
+        site: actor.site,
+        activity: actor.activity,
+        // Only the plans this request's approval covers go ahead past the page.
+        approval: approvedRunApprovals(
+          actor.credential,
+          { level, locked: lockedBy !== null },
+          environment,
+          request.items.map(item => item.fingerprint)
+        ),
+      };
+    },
+  };
+}
+
+/**
+ * The runner's dependencies on the running site.
+ *
+ * @experimental
+ */
+export async function liveApprovedRunDeps(): Promise<ApprovedRunDeps> {
+  const adapter = getService("adapter");
+  const { siteActorFor, siteOperationList } = await import(
+    "../command-door/site-actor"
+  );
+  const { commandDoorSiteReads } = await import("../command-door/site-state");
+  return approvedRunDepsOn({
+    adapter,
+    meta: getService("metaService"),
+    operations: siteOperationList,
+    actorFor: siteActorFor(adapter),
+    siteState: commandDoorSiteReads,
+    runs: () => getService("dataRuns"),
+  });
+}
