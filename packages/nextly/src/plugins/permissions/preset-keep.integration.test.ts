@@ -100,6 +100,25 @@ const postKeeperClosedPlugin = definePlugin({
   },
 });
 
+// Omitted `presets`, the flag standing alone: the public contract promises
+// the retention whether the presets list dropped the role by naming others,
+// by naming none, or by being gone.
+const keeperOmittedPlugin = definePlugin({
+  name: "@acme/keeper-omitted",
+  version: "1.0.0",
+  nextly: ">=0.0.1",
+  contributes: {
+    permissions: [
+      {
+        action: "use",
+        resource: "keeper",
+        label: "Use keeper",
+        keepWhenPresetsDropIt: true,
+      },
+    ],
+  },
+});
+
 /** The slug of every permission the preset role `slug` holds. */
 async function heldSlugs(
   services: ServiceContainer,
@@ -247,6 +266,22 @@ describe("a preset role keeps what it holds of a permission the presets drop", (
     // are the same removal. The presets' drop does not outrun the closure.
     expect(await heldSlugs(services, "author")).not.toContain("use-posts");
     expect(await heldSlugs(services, "editor")).toContain("use-posts");
+  });
+
+  it("keeps a held grant when the declaration omits `presets` beside the flag", async () => {
+    const services = await boot({ plugins: [keeperOmittedPlugin] });
+
+    // The state an upgraded install starts from: an earlier release's rule
+    // gave the Author role the grant, and the declaration now names no
+    // presets at all, the flag standing alone.
+    await grantToPreset(services, "author", "use-keeper");
+    expect(await heldSlugs(services, "author")).toContain("use-keeper");
+
+    await seedPermissionsAndRolePresets();
+
+    // Retention is the flag's promise, not the `presets` list's: a role
+    // that holds it keeps it, whatever shape the drop took.
+    expect(await heldSlugs(services, "author")).toContain("use-keeper");
   });
 
   it("does not re-add a kept permission an administrator removed while the seeding ran", async () => {

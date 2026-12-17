@@ -195,12 +195,13 @@ interface PresetGrants {
  * would lose every existing collection's grants at the first run after the
  * upgrade.
  *
- * A declared permission whose presets stop naming a role is kept by whoever
- * holds it (`keepWhenPresetsDropIt`): the keys of the ones this preset's own
- * `presets` dropped travel with the grants, and the write keeps what the
- * role holds of them, decided under the role's lock. A role without them —
- * a new install's preset included — is given none, and a drop the
- * collection's opening decides is the site's word, not undone.
+ * A declared permission whose presets stop naming a role — or which names
+ * none at all, the flag standing alone — is kept by whoever holds it
+ * (`keepWhenPresetsDropIt`): the keys of the ones dropped travel with the
+ * grants, and the write keeps what the role holds of them, decided under
+ * the role's lock. A role without them — a new install's preset included —
+ * is given none, and a drop the collection's opening decides is the site's
+ * word, not undone.
  */
 async function resolvePresetGrants(
   adapter: DrizzleAdapter,
@@ -297,14 +298,16 @@ async function resolvePresetGrants(
   return ROLE_PRESETS.map(preset => {
     const matched = resolvePreset(preset, permissions, reach, isWorkflow);
     // The flagged permissions this preset's own `presets` dropped: the ones
-    // the seeding keeps for whoever holds them — and only where the reach
-    // still permits the role. A drop the collection's opening decides,
-    // alone or stacked on the presets' drop, is the site's word, and none
-    // of these.
+    // the seeding keeps for whoever holds them — and, where a list exists,
+    // only where the reach still permits the role. A drop the collection's
+    // opening decides, alone or stacked on the presets' drop, is the site's
+    // word, and none of these. A declaration with no list at all consults
+    // neither: retention is the flag's promise there.
     const keep = new Set(
       [...declarations.kept].filter(key => {
         const named = declarations.permissions.get(key);
-        if (named === undefined || named.includes(preset.slug)) return false;
+        if (named === undefined) return true;
+        if (named.includes(preset.slug)) return false;
         const resource = resourceByKey.get(key);
         const slug =
           resource === undefined ? undefined : collectionByLower.get(resource);
