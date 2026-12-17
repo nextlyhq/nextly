@@ -102,6 +102,7 @@ import {
 } from "../../domains/schema/migrate/unwritten-changes";
 import { reportMigrationAddresses } from "../../domains/schema/migrate-create/addresses";
 import { withFieldGroupTables } from "../../domains/schema/migrate-create/app-migration-inputs";
+import { departedPluginEntities } from "../../domains/schema/migrate-create/departed-plugin-entities";
 import { describeSettingsChange } from "../../domains/schema/migrate-create/entity-settings";
 import type { MinimalConfigEntity } from "../../domains/schema/migrate-create/generate";
 import { reportMigrationSiblingFields } from "../../domains/schema/migrate-create/sibling-fields";
@@ -361,6 +362,9 @@ export async function runMigrateCheck(
       dialect,
     }),
     definitions,
+    configuredPlugins: new Set(
+      (configResult.config.plugins ?? []).map(plugin => plugin.name)
+    ),
     earlier,
     // Asked again, its notices already given once.
     beforeVerdict: () => refuseLeftSave(() => undefined),
@@ -616,6 +620,12 @@ export async function runChecks(args: {
    * checked.
    */
   definitions?: BuilderDefinitions;
+  /**
+   * Every plugin the configuration lists, by name: a collection the newest snapshot records for a
+   * plugin no longer among them is kept (`departedPluginEntities`), so a Builder relationship to it
+   * is judged as `migrate:create` judges it. Omitted, none is taken for kept.
+   */
+  configuredPlugins?: ReadonlySet<string>;
   /** What the command found before these checks ran, reported with theirs. */
   earlier?: readonly CheckFinding[];
   /**
@@ -728,7 +738,7 @@ export async function runChecks(args: {
     });
   }
   if (latest !== undefined) {
-    findings.push(...againstLatest(args, latest, logger));
+    findings.push(...(await againstLatest(args, latest, logger)));
   }
 
   const withheld = findings.find(
@@ -757,19 +767,36 @@ export async function runChecks(args: {
  * What the checks against the newest snapshot find: the Builder's definitions, the addresses and
  * the sibling fields, each judged as `migrate:create` judges them.
  */
-function againstLatest(
-  args: Pick<Parameters<typeof runChecks>[0], "definitions" | "entities">,
+async function againstLatest(
+  args: Pick<
+    Parameters<typeof runChecks>[0],
+    "definitions" | "entities" | "configuredPlugins"
+  >,
   latest: Awaited<ReturnType<typeof loadLatestSnapshot>>,
   logger: CommandContext["logger"]
-): CheckFinding[] {
+): Promise<CheckFinding[]> {
   const findings: CheckFinding[] = [];
   // The Builder's definitions, judged before the drift that would show a lost
   // entity as a drop: `migrate:create` refuses each of these with this message.
   if (args.definitions !== undefined) {
     try {
+      // The collections a departed plugin keeps, as `migrate:create` carries them with no
+      // database: a relationship to one still has its table.
+      const kept =
+        args.configuredPlugins === undefined
+          ? []
+          : (
+              await departedPluginEntities({
+                recorded: latest?.data.entities,
+                permissions: undefined,
+                declared: args.definitions.merged,
+                configured: args.configuredPlugins,
+              })
+            ).collections.map(collection => collection.slug);
       judgeBuilderDefinitions({
         definitions: args.definitions,
         recorded: latest?.data.entities,
+        keptCollections: kept,
       });
     } catch (error) {
       findings.push(findingOrExit(error, logger));

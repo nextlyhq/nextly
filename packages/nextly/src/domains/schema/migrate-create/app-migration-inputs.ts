@@ -297,6 +297,8 @@ export async function appMigrationInputs(
     definitions,
     recorded: latest?.data.entities,
     ...(input.judged === undefined ? {} : { judged: input.judged }),
+    // A departed plugin's collections are carried above, so a relationship to one keeps its table.
+    keptCollections: departed.collections.map(collection => collection.slug),
   });
 
   // Before the app stream compiles: a plugin hook still extending a removed
