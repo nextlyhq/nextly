@@ -25,6 +25,7 @@ import { missingSchemaObject } from "../../../database/missing-column";
 // and rethrow guards use `NextlyError.is(...)` so an error travelling through
 // the shim keeps its original type.
 import { NextlyError } from "../../../errors";
+import type { PluginStoredValue } from "../../../plugins/contributions";
 import type { DynamicFieldGroupRecord } from "../../../schemas/dynamic-field-groups/types";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import type { FieldGroupRegistryService } from "../../../services/field-groups/field-group-registry-service";
@@ -703,6 +704,103 @@ function instanceValidationWrite(
       writeScope.getStore()?.executor
     ),
   };
+}
+
+/** An instance's drop judgement, narrowed to the update it judges. */
+type JudgeableDropTarget = {
+  mode: "update";
+  slug: string;
+  storedId: string;
+  nested: ComponentFieldResolver | undefined;
+  req: Record<string, unknown>;
+  write: EntryWriteContext;
+};
+
+/**
+ * The write an instance's dropped containers are judged in, where the
+ * instance updates a stored one and its write is an entry write; nowhere
+ * otherwise.
+ */
+function judgeableDropTarget(at: {
+  mode: "create" | "update";
+  slug: string | undefined;
+  storedId: string | undefined;
+  nested: ComponentFieldResolver | undefined;
+  req: Record<string, unknown>;
+  write: EntryWriteContext | NotAnEntryWrite;
+}): JudgeableDropTarget | undefined {
+  const host = at.write as EntryWriteContext | NotAnEntryWrite | undefined;
+  if (
+    at.mode !== "update" ||
+    at.slug === undefined ||
+    at.storedId === undefined ||
+    host === undefined ||
+    isNotAnEntryWrite(host)
+  ) {
+    return undefined;
+  }
+  return {
+    mode: at.mode,
+    slug: at.slug,
+    storedId: at.storedId,
+    nested: at.nested,
+    req: at.req,
+    write: host,
+  };
+}
+
+/** The named containers `values` holds, as the stored reader hands them. */
+function heldContainers(
+  values: Record<string, unknown>,
+  names: readonly string[]
+): ReadonlyMap<string, PluginStoredValue> {
+  return new Map(
+    names.flatMap(name =>
+      Object.hasOwn(values, name)
+        ? [[name, { kind: "value" as const, value: values[name] }] as const]
+        : []
+    )
+  );
+}
+
+/**
+ * The drops one stored form of the instance judges, as the writer may see
+ * them: in another language only what the update removes.
+ */
+async function variantDropIssues(
+  instance: ComponentInstanceData,
+  fields: FieldConfig[],
+  at: {
+    nested: ComponentFieldResolver | undefined;
+    req: Record<string, unknown>;
+    write: EntryWriteContext;
+  },
+  values: Record<string, unknown>,
+  locale: string | undefined,
+  names: readonly string[],
+  ownHeld: ReadonlyMap<string, PluginStoredValue> | undefined
+): Promise<ValidationIssue[]> {
+  const held = heldContainers(values, names);
+  const dropped = droppedFields(
+    instance,
+    fields,
+    held,
+    at.nested,
+    locale === undefined ? undefined : ownHeld
+  );
+  return validateDroppedFields(
+    // In another language only what the update removes is taken.
+    locale === undefined ? dropped : dropped.filter(d => d.structural),
+    {
+      mode: "update",
+      req: at.req,
+      ...(at.nested === undefined ? {} : { componentFields: at.nested }),
+      ...instanceValidationWrite(at.write, fields),
+    },
+    instance,
+    storedDocument(held),
+    locale
+  );
 }
 
 /**
@@ -3873,68 +3971,56 @@ export class FieldGroupMutationService extends BaseService {
       write: EntryWriteContext | NotAnEntryWrite;
     }
   ): Promise<ValidationIssue[]> {
-    const host = at.write as typeof at.write | undefined;
-    if (
-      at.mode !== "update" ||
-      at.slug === undefined ||
-      at.storedId === undefined ||
-      host === undefined ||
-      isNotAnEntryWrite(host)
-    ) {
-      return [];
-    }
-    const names = watchedContainers(instance, fields, at.nested);
+    const target = judgeableDropTarget(at);
+    if (target === undefined) return [];
+    const names = watchedContainers(instance, fields, target.nested);
     if (names.length === 0) return [];
-    // Every language it is stored in where a container shared by them holds
-    // a judging field kept per language (of the same containers the drop
-    // walk reads); its stored containers otherwise.
-    const translated = sendsTranslatedJudged(instance, fields, at.nested);
-    // Read assembled, each container's structure with its language's text
-    // laid over it (`storedInstance`), never the raw overlay alone.
-    const variants: StoredLanguage[] = translated
-      ? ((await this.storedLanguagesOf(at.slug, [at.storedId], fields)).get(
-          at.storedId
-        ) ?? [])
-      : [{ values: await this.storedInstance(at.slug, at.storedId, fields) }];
-    const heldIn = (values: Record<string, unknown>) =>
-      new Map(
-        names.flatMap(name =>
-          Object.hasOwn(values, name)
-            ? [[name, { kind: "value" as const, value: values[name] }] as const]
-            : []
-        )
-      );
+    const variants = await this.dropVariantsOf(instance, fields, target);
     // The sent rows' ids are given against the write's own language, as the
     // write stores them, and reused for every other language.
     const own = variants.find(variant => variant.locale === undefined);
-    const ownHeld = own === undefined ? undefined : heldIn(own.values);
+    const ownHeld =
+      own === undefined ? undefined : heldContainers(own.values, names);
     const found: ValidationIssue[] = [];
     for (const { values, locale } of variants) {
-      const held = heldIn(values);
-      const dropped = droppedFields(
-        instance,
-        fields,
-        held,
-        at.nested,
-        locale === undefined ? undefined : ownHeld
-      );
       found.push(
-        ...(await validateDroppedFields(
-          // In another language only what the update removes is taken.
-          locale === undefined ? dropped : dropped.filter(d => d.structural),
-          {
-            mode: "update",
-            req: at.req,
-            ...(at.nested === undefined ? {} : { componentFields: at.nested }),
-            ...instanceValidationWrite(host, fields),
-          },
+        ...(await variantDropIssues(
           instance,
-          storedDocument(held),
-          locale
+          fields,
+          target,
+          values,
+          locale,
+          names,
+          ownHeld
         ))
       );
     }
     return distinctIssues(found);
+  }
+
+  /**
+   * The stored forms one instance is judged against: every language it is
+   * stored in where a container shared by them holds a judging field kept per
+   * language (of the same containers the drop walk reads); its stored
+   * containers otherwise.
+   */
+  private async dropVariantsOf(
+    instance: ComponentInstanceData,
+    fields: FieldConfig[],
+    at: {
+      slug: string;
+      storedId: string;
+      nested: ComponentFieldResolver | undefined;
+    }
+  ): Promise<StoredLanguage[]> {
+    const translated = sendsTranslatedJudged(instance, fields, at.nested);
+    // Read assembled, each container's structure with its language's text
+    // laid over it (`storedInstance`), never the raw overlay alone.
+    return translated
+      ? ((await this.storedLanguagesOf(at.slug, [at.storedId], fields)).get(
+          at.storedId
+        ) ?? [])
+      : [{ values: await this.storedInstance(at.slug, at.storedId, fields) }];
   }
 
   /** A write clearing a field-group field, judged as removing what it held. */
