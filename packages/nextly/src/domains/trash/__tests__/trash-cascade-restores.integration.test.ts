@@ -736,40 +736,46 @@ describe.each(getConfiguredTestDialects())(
       expect(await states()).toBe(1);
     });
 
-    it("leaves the review state of an entry it would take where a batch delete is refused after the copy", async () => {
-      const t = await boot(dialect);
-      const { desk, states } = await deskWithDraftInReview(t);
-      // An entry that keeps the desk from being deleted, whose key refuses
-      // the delete only once the desk's row is asked to go.
-      await builderCollection(BLOCKERS, [
-        { name: "name", type: "text" },
-        pointsAt("desk", DESKS, "restrict"),
-      ]);
-      await make(t, BLOCKERS, { name: "Keeps it", desk });
+    // SQLite and MySQL keep a transaction usable after a refused statement,
+    // so a batch that goes on past a failed item commits the rest; on
+    // PostgreSQL the refusal aborts the whole transaction, which rolls back.
+    it.skipIf(dialect === "postgresql")(
+      "leaves the review state of an entry it would take where a batch delete is refused after the copy",
+      async () => {
+        const t = await boot(dialect);
+        const { desk, states } = await deskWithDraftInReview(t);
+        // An entry that keeps the desk from being deleted, whose key refuses
+        // the delete only once the desk's row is asked to go.
+        await builderCollection(BLOCKERS, [
+          { name: "name", type: "text" },
+          pointsAt("desk", DESKS, "restrict"),
+        ]);
+        await make(t, BLOCKERS, { name: "Keeps it", desk });
 
-      // The batch that goes on past a failed item, on one transaction.
-      const entries = (
-        t.getService("collectionsHandler" as never) as unknown as {
-          getEntryService(): {
-            deleteEntries(
-              params: { collectionName: string; user: { id: string } },
-              ids: string[],
-              options: { stopOnError: boolean }
-            ): Promise<{ failed: number }>;
-          };
-        }
-      ).getEntryService();
-      const admin = await superAdminUser(t, "trashgrp-batch-admin");
-      const batch = await entries.deleteEntries(
-        { collectionName: DESKS, user: { id: admin } },
-        [desk],
-        { stopOnError: false }
-      );
-      expect(batch.failed).toBe(1);
+        // The batch that goes on past a failed item, on one transaction.
+        const entries = (
+          t.getService("collectionsHandler" as never) as unknown as {
+            getEntryService(): {
+              deleteEntries(
+                params: { collectionName: string; user: { id: string } },
+                ids: string[],
+                options: { stopOnError: boolean }
+              ): Promise<{ failed: number }>;
+            };
+          }
+        ).getEntryService();
+        const admin = await superAdminUser(t, "trashgrp-batch-admin");
+        const batch = await entries.deleteEntries(
+          { collectionName: DESKS, user: { id: admin } },
+          [desk],
+          { stopOnError: false }
+        );
+        expect(batch.failed).toBe(1);
 
-      expect(await read(t, DESKS, desk)).toBeDefined();
-      expect(await states()).toBe(1);
-    });
+        expect(await read(t, DESKS, desk)).toBeDefined();
+        expect(await states()).toBe(1);
+      }
+    );
 
     it("restores an entry of a collection renamed since the delete", async () => {
       const t = await boot(dialect);
