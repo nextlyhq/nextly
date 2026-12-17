@@ -242,6 +242,7 @@ import {
 import type { RunProdMigrationsArgs } from "../init/prod-migrations";
 import { isProductionStart } from "../init/production-start";
 import { bootSeedingFollows } from "../init/seed-permissions";
+import { holdPluginsReady } from "../init/start-in-flight";
 import { unwrittenSlugs } from "../init/sync-outcome";
 import {
   startCompanionReadinessWarmUp,
@@ -850,11 +851,13 @@ const globalForReg = globalThis as unknown as {
    * The plugins' `onReady` pass of a development start that runs its schema
    * apply after registering (`readyAfterBootApply`), held until that apply
    * has run (`readyPluginsAfterBootApply`). With whether a failure releases
-   * the adapter, which a caller who handed it in keeps.
+   * the adapter, which a caller who handed it in keeps, and the hold that
+   * keeps waiting readers off the services until the pass has run.
    */
   __nextly_pendingPluginReady?: {
     ready: () => Promise<void>;
     disconnectAdapter: boolean;
+    releaseReaders: () => void;
   };
   /** Resolved plugins + their contexts, for reverse-order destroy on shutdown (D4). */
   __nextly_pluginTeardown?: Array<{
@@ -6697,9 +6700,13 @@ async function readyNowOrAfterApply(
     await ready();
     return;
   }
+  // Taken before the services read as registered, so a reader that waits for
+  // the start (`awaitStartOrRetry`) also waits for this pass, as it did when
+  // the pass ran inside registration.
   globalForReg.__nextly_pendingPluginReady = {
     ready,
     disconnectAdapter: readyLater.disconnectAdapter,
+    releaseReaders: holdPluginsReady(),
   };
 }
 
@@ -6823,6 +6830,10 @@ export async function readyPluginsAfterBootApply(): Promise<void> {
     globalForReg.__nextly_pluginTeardown = undefined;
     await releaseServices({ disconnectAdapter: pending.disconnectAdapter });
     throw error;
+  } finally {
+    // After a failure's release, so a waiting reader finds the services
+    // unregistered rather than serving without the plugins.
+    pending.releaseReaders();
   }
 }
 
@@ -6883,7 +6894,9 @@ function resetRegistrationGlobals(): void {
   // runs the dead instance's alongside the new one.
   clearActiveHookRegistry();
   // A held `onReady` pass belongs to the services released with it: run later,
-  // it would start plugins on a registration that is gone.
+  // it would start plugins on a registration that is gone. Its readers are
+  // let go: they find the services unregistered.
+  globalForReg.__nextly_pendingPluginReady?.releaseReaders();
   globalForReg.__nextly_pendingPluginReady = undefined;
 }
 

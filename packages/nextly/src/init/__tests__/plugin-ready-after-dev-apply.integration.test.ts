@@ -13,7 +13,9 @@
  *   they always have;
  * - a failing `onReady` still leaves nothing registered, and the next call
  *   starts again;
- * - a request arriving while the pass runs waits for it;
+ * - a request arriving while the pass runs waits for it, and so does a
+ *   Direct API reader where the request path registered the services itself,
+ *   with no start of `getNextly` to wait on;
  * - a start with nothing to apply runs the pass once, before it resolves.
  *
  * The configuration is a file on disk, read at every load as the loader reads
@@ -120,16 +122,23 @@ import { createScratchDatabase } from "../../__tests__/helpers/fresh-database";
 import { clearConfigCache, loadConfig } from "../../cli/utils/config-loader";
 import { createAdapter } from "../../database/factory";
 import { isServicesRegistered } from "../../di";
-import { shutdownServices } from "../../di/register";
+import {
+  readyPluginsAfterBootApply,
+  registerServices,
+  shutdownServices,
+} from "../../di/register";
 import { SchemaEventsRepository } from "../../domains/schema/events/schema-events-repository";
 import { recordPluginLifecycle } from "../../domains/schema/ownership/plugin-lifecycle-state";
-import { getNextly, startSettled } from "../../init";
+import { awaitStartOrRetry, getNextly, startSettled } from "../../init";
 import {
   createTestNextly,
   getConfiguredTestDialects,
   type TestDialect,
 } from "../../plugins/test-nextly";
-import { ensureServicesInitialized } from "../../route-handler/auth-handler";
+import {
+  ensureServicesInitialized,
+  requestPathServiceConfig,
+} from "../../route-handler/auth-handler";
 import { _resetEnvCache } from "../../shared/lib/env";
 
 /** The configuration file: `notes` with `fields`, and how the plugin behaves. */
@@ -358,6 +367,44 @@ describe.each(getConfiguredTestDialects())(
       }
       await request;
       expect(served).toBe(true);
+      expect(probe.read).toEqual([[]]);
+    }, 300_000);
+
+    it("keeps a Direct API reader waiting until a held onReady has run, with no start to wait on", async () => {
+      await startedApp(["title"]);
+      vi.stubEnv("NODE_ENV", "development");
+      let release!: () => void;
+      probe.gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+
+      // What the request path does when it registers the services itself (no
+      // stored config, or a development change to \`localization\`): no start
+      // of \`getNextly\` is published for a reader to wait on.
+      const { config } = await loadConfig();
+      await registerServices(requestPathServiceConfig(config), {
+        start: true,
+        readyAfterBootApply: true,
+      });
+      expect(isServicesRegistered()).toBe(true);
+      expect(probe.registeredAtReady).toEqual([]);
+
+      let readerThrough = false;
+      const reader = awaitStartOrRetry().then(() => {
+        readerThrough = true;
+      });
+      const pass = readyPluginsAfterBootApply();
+      try {
+        // Long enough for a reader that does not wait to get through.
+        await new Promise(resolve => setTimeout(resolve, 200));
+        expect(readerThrough).toBe(false);
+      } finally {
+        // Let the held onReady finish whatever the check above found.
+        release();
+        await pass.catch(() => undefined);
+      }
+      await reader;
+      expect(readerThrough).toBe(true);
       expect(probe.read).toEqual([[]]);
     }, 300_000);
 

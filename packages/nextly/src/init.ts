@@ -82,6 +82,7 @@ import {
 } from "./init/seed-permissions";
 import { markStartFailure } from "./init/start-failure";
 import {
+  awaitPluginsReady,
   awaitStartInFlight,
   clearStart,
   publishStart,
@@ -729,6 +730,10 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
  */
 export async function awaitStartOrRetry(): Promise<void> {
   await awaitStartInFlight();
+  // A development start registered from a request runs its plugins' `onReady`
+  // after its schema apply, once the services already read as registered:
+  // wait for that pass too, so a reader never writes before a plugin's hooks.
+  await awaitPluginsReady();
   if (isServicesRegistered()) return;
   const failed = globalForInit.__nextly_failedStartOptions;
   if (failed !== undefined) await getNextly(failed);
