@@ -376,9 +376,9 @@ nextly plugins update --all
   and project files, new tables with their migrations (back up your database first), the commands
   and agent tools it adds, and any access the record in `nextly.plugins.json` doesn't hold.
 - **Your config entry stays as you wrote it.** A plugin that takes options keeps its entry, such as
-  `notesPlugin({ color: "blue" })`, and the newer version is checked with the values it gives. If
-  the newer version needs an option the entry doesn't give as a plain value, the update is refused
-  before anything is installed and names what to set
+  `notesPlugin({ color: "blue" })` or `notesPlugin({ color: process.env.NOTES_COLOR })`, and the
+  newer version runs with what it sets. If the newer version needs an option the entry doesn't set
+  at all, the update is refused before anything is installed and names what to add
   ([`PLUGIN_UPDATE_OPTION_NOT_SET`](/docs/cli/errors/plugin-update-option-not-set)).
 - **New access is asked about again.** If the newer version may access something you haven't
   approved, such as a new outside host, a new secret, direct database access or deciding who is

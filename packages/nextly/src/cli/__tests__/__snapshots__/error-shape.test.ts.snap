@@ -2441,9 +2441,9 @@ exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEW_ACCESS 1`] = `
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_UPDATE_OPTION_NOT_SET 1`] = `
-"✗ @acme/notes 2.0.0 needs color, which the notesPlugin(...) entry in nextly.config.ts does not give as a plain value.
-  Why:  An update keeps the plugin's entry in your configuration as you wrote it, and checks the newer version with the values it gives. Nothing was changed.
-  Next: Give notesPlugin(...) in nextly.config.ts \`color: "<value>"\`, then run \`nextly plugins update @acme/notes\` again.
+"✗ @acme/notes 2.0.0 needs color, which the notesPlugin(...) entry in nextly.config.ts does not set.
+  Why:  An update keeps the plugin's entry in your configuration as you wrote it and never adds to it, and the newer version can't run without it. Nothing was changed.
+  Next: Add \`color\` to the notesPlugin(...) entry in nextly.config.ts, then run \`nextly plugins update @acme/notes\` again.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-option-not-set  (PLUGIN_UPDATE_OPTION_NOT_SET)"
 `;
 

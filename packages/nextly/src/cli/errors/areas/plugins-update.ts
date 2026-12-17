@@ -30,7 +30,7 @@ export const PLUGIN_UPDATE_CODES = defineCodes({
   },
   PLUGIN_UPDATE_OPTION_NOT_SET: {
     cause:
-      "`nextly plugins update` found that the newer version needs an option its entry in the configuration does not give as a plain value, so it changed nothing.",
+      "`nextly plugins update` found that the newer version needs an option the plugin's entry in the configuration does not set, so it changed nothing.",
   },
   PLUGIN_UPDATE_FAILED: {
     cause:
@@ -102,9 +102,9 @@ export function pluginUpdateNewAccess(
 }
 
 /**
- * The newer version needs options its entry in the configuration does not
- * give as plain values. An update keeps the entry as the person wrote it and
- * checks the newer version with the values it gives, so the person sets them.
+ * The newer version needs options the plugin's entry in the configuration
+ * does not set in any form. An update never adds to that entry, so the
+ * person adds them.
  */
 export function pluginUpdateOptionNotSet(args: {
   name: string;
@@ -115,9 +115,9 @@ export function pluginUpdateOptionNotSet(args: {
 }): CliError {
   const list = args.options.join(", ");
   return new CliError("PLUGIN_UPDATE_OPTION_NOT_SET", {
-    what: `${args.name} ${args.version} needs ${list}, which the ${args.local}(...) entry in ${args.file} does not give as a plain value.`,
-    why: "An update keeps the plugin's entry in your configuration as you wrote it, and checks the newer version with the values it gives. Nothing was changed.",
-    next: `Give ${args.local}(...) in ${args.file} ${args.options.map(option => `\`${option}: "<value>"\``).join(", ")}, then run \`nextly plugins update ${args.name}\` again.`,
+    what: `${args.name} ${args.version} needs ${list}, which the ${args.local}(...) entry in ${args.file} does not set.`,
+    why: "An update keeps the plugin's entry in your configuration as you wrote it and never adds to it, and the newer version can't run without it. Nothing was changed.",
+    next: `Add ${args.options.map(option => `\`${option}\``).join(", ")} to the ${args.local}(...) entry in ${args.file}, then run \`nextly plugins update ${args.name}\` again.`,
   });
 }
 

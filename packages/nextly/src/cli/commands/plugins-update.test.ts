@@ -618,10 +618,11 @@ describe("an option the newer version asks for", () => {
   });
 
   for (const [what, entry] of [
-    ["does not give it", "optsPlugin()"],
-    ["gives it as an expression", "optsPlugin({ color: process.env.COLOR })"],
+    ["from the environment", "optsPlugin({ color: process.env.COLOR })"],
+    ["from a variable", "optsPlugin({ color: theColor })"],
+    ["through an object built elsewhere", "optsPlugin(settings)"],
   ] as const) {
-    it(`refuses, before anything changes, where the entry ${what}`, async () => {
+    it(`counts an option the entry sets ${what} as set, and updates`, async () => {
       await listedAs(entry);
       const before = await files();
       const { run } = update(
@@ -629,14 +630,34 @@ describe("an option the newer version asks for", () => {
         { yes: true },
         { "@acme/opts": "1.0.0" }
       );
-      await expect(run).rejects.toMatchObject({
-        code: "PLUGIN_UPDATE_OPTION_NOT_SET",
-        what: "@acme/opts 2.0.0 needs color, which the optsPlugin(...) entry in nextly.config.ts does not give as a plain value.",
-      });
-      expect(asked.ownRuns).toEqual([]);
-      expect(await files()).toEqual(before);
+      const outcome = await run;
+      expect(outcome.error).toBeUndefined();
+      expect(outcome.result.plugins[0]?.outcome).toBe("applied");
+      // The add's apply gets a stand-in of the option's format for its
+      // declaration check; the config keeps the expression it loads with.
+      expect(asked.ownRuns[0]?.join(" ")).toContain("--option color=");
+      expect((await files())["nextly.config.ts"]).toBe(
+        before["nextly.config.ts"]
+      );
     });
   }
+
+  it("refuses, before anything changes, where the entry does not set a newly required option", async () => {
+    await listedAs("optsPlugin()");
+    const before = await files();
+    const { run } = update(
+      "@acme/opts",
+      { yes: true },
+      { "@acme/opts": "1.0.0" }
+    );
+    await expect(run).rejects.toMatchObject({
+      code: "PLUGIN_UPDATE_OPTION_NOT_SET",
+      what: "@acme/opts 2.0.0 needs color, which the optsPlugin(...) entry in nextly.config.ts does not set.",
+      next: "Add `color` to the optsPlugin(...) entry in nextly.config.ts, then run `nextly plugins update @acme/opts` again.",
+    });
+    expect(asked.ownRuns).toEqual([]);
+    expect(await files()).toEqual(before);
+  });
 });
 
 describe("the access record of an applied update", () => {
