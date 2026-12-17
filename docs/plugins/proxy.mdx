@@ -3,8 +3,6 @@ title: Proxy handlers
 description: Answer a request before its page is served, or add headers to every page, prerendered ones included, from a plugin.
 ---
 
-# Proxy handlers
-
 > **Alpha (`0.x`) — `@experimental`.** `contributes.proxy`, `createNextlyProxy`, `composeProxy` and `nextlyProxyMatcher` are new and may change.
 
 Some work has to happen before a page is served, whatever the page is: sending an old address on to a new one, or marking every response from a staging host as not for search engines. A plugin does that with a proxy handler. The site's Proxy (Next.js's `proxy.ts`) asks every handler about each request it matches, before the page is rendered or taken from its prerendered store.
