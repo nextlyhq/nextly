@@ -1303,5 +1303,53 @@ for (const dialect of getConfiguredTestDialects()) {
       expect((await dataRuns.get(runId))?.state).toBe("queued");
       expect(star.run).not.toHaveBeenCalled();
     });
+
+    it("leaves no Inbox item for a request decided while it was asked for again", async () => {
+      const postId = await post("Decided while asked again");
+      const asking = {
+        caller: {
+          kind: "cli-sign-in" as const,
+          credentialId: ids.ada,
+          familyId: ids.ada,
+          personId: "ada",
+          agentName: null,
+          machine: null,
+        },
+        door: "site" as const,
+        environment: "production" as const,
+        items: [await itemFor(postId)],
+      };
+      const first = await requests.hold(asking);
+      expect(await waitingItems(first.id)).toEqual([{ userId: "ada" }]);
+      // Asked again: the request is read as waiting, and the person approves
+      // it before its item is recorded again.
+      const racing = new ApprovalRequests({
+        db: t.adapter,
+        notices: () => {
+          const real = t.getService("noticesService");
+          return new Proxy(real, {
+            get(target, name) {
+              if (name === "record") {
+                return async (...args: Parameters<typeof real.record>) => {
+                  await approve(first.id);
+                  return target.record(...args);
+                };
+              }
+              const value = Reflect.get(target, name) as unknown;
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+        },
+        credentials: cliCredentialStore(t.adapter),
+        longRuns: () => approvalLongRuns(() => dataRuns),
+        now: () => clock,
+      });
+
+      const again = await racing.hold(asking);
+
+      expect(again.id).toBe(first.id);
+      expect(again.state).toBe("approved");
+      expect(await waitingItems(first.id)).toEqual([]);
+    });
   });
 }

@@ -574,6 +574,18 @@ export class ApprovalRequests {
         actor: null,
       })
     );
+    // A decision or withdrawal between reading the request and recording its
+    // item took any item away before this one was recorded: read the request
+    // again, and take this one away too where it no longer waits.
+    const current = await this.mustGet(row.id);
+    if (current.state !== "waiting") {
+      await this.tell(() =>
+        this.deps
+          .notices()
+          .remove({ kind: APPROVAL_WAITING_NOTICE, subjectId: row.id })
+      );
+      return current;
+    }
     return held;
   }
 
