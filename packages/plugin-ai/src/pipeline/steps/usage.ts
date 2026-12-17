@@ -2,8 +2,8 @@ import { alertBudgetsReached } from "../../budgets/notices";
 import { runCostMicroUsd } from "../../budgets/price-store";
 import { monthOf } from "../../ledger/month";
 import { ledgerRowOf, writeLedgerRow } from "../../ledger/record";
-import { runStartOf } from "../../ledger/started-by";
 import { ledgerOf } from "../../ledger/started";
+import { runStartOf } from "../../ledger/started-by";
 import type { RunRecord } from "../types";
 
 import type { StepDeps } from "./deps";

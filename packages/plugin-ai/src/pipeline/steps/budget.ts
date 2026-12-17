@@ -1,6 +1,6 @@
 import { checkRunBudget } from "../../budgets/check";
-import { noteRunStart } from "../../ledger/started-by";
 import { ledgerOf } from "../../ledger/started";
+import { noteRunStart } from "../../ledger/started-by";
 import type { PipelineRun } from "../types";
 
 import type { StepDeps } from "./deps";
