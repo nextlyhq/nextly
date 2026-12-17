@@ -150,15 +150,17 @@ const WRITER_PRESETS: readonly PresetSlug[] = ["admin", "editor", "author"];
  * switch and reads Design read-only. An author writes content, and one
  * design change affects every page at once — the reach the Author preset
  * claims for itself, "minus the actions that change what the public sees".
- * An existing role keeps the switch it holds: seeding takes nothing away,
- * and the switch still goes, on the one boot that creates it, to whoever
- * may change the site's design.
+ * A role that holds the switch keeps it across the seeding that drops it
+ * from the Author preset (`keepWhenPresetsDropIt`), so an Author role from
+ * before the change keeps the design system it had, while a new install's
+ * Author — which never held it — reads Design read-only.
  */
 const DESIGN_PRESETS: readonly PresetSlug[] = ["admin", "editor"];
 
 /**
  * The switches as the plugin declares them, re-applied to the preset roles
- * at every seeding; Viewer none, the design switch Admin and Editor only.
+ * at every seeding; Viewer none, the design switch Admin and Editor only,
+ * kept by whoever holds it.
  */
 export const ROLE_RIGHT_DECLARATIONS: readonly PluginPermission[] =
   Object.values(ROLE_RIGHTS).map(right => ({
@@ -174,6 +176,11 @@ export const ROLE_RIGHT_DECLARATIONS: readonly PluginPermission[] =
       right === ROLE_RIGHTS.designSystem
         ? [...HELD_BY_EDITORS, ...HELD_BY_DESIGNERS]
         : HELD_BY_EDITORS,
+    // The design switch is the one the presets drop from an Author: whoever
+    // holds it keeps it, so an upgrade takes nothing away.
+    ...(right === ROLE_RIGHTS.designSystem
+      ? { keepWhenPresetsDropIt: true }
+      : {}),
   }));
 
 /** The permission slug of a switch, as a role holds it (`edit-page-builder-layout`). */

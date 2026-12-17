@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A new Author reads Design read-only: the design-system switch is no longer among the Author preset's page editor permissions, since one design change affects every page, so an author cannot change the site's design or publish a design change, and the Design panel shows read-only; a role that holds a permission keeps it, so an upgrade takes nothing away, and Admin and Editor keep all six.
+A new Author reads Design read-only: the design-system switch is no longer among the Author preset's page editor permissions, since one design change affects every page, so an author cannot change the site's design or publish a design change, and the Design panel shows read-only; a role that holds a permission keeps it when the presets stop naming it (a declared permission may now say `keepWhenPresetsDropIt`), so an upgrade takes nothing away — an Author role from before this change keeps the design system it had — and Admin and Editor keep all six.

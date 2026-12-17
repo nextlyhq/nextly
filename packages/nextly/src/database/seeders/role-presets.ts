@@ -18,6 +18,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import {
   formatPresetReachNotice,
+  permissionKey,
   presetDeclarationsOf,
   presetReachNotice,
   presetReachOf,
@@ -186,6 +187,12 @@ interface PresetGrants {
  * where this database has none yet: set by difference first, the presets
  * would lose every existing collection's grants at the first run after the
  * upgrade.
+ *
+ * A declared permission whose presets stop naming a role is kept by whoever
+ * holds it (`keepWhenPresetsDropIt`): each preset role's own holdings add
+ * the kept ones back, so the re-sync takes nothing a role had of those away,
+ * while a role without them — a new install's preset included — is given
+ * none.
  */
 async function resolvePresetGrants(
   adapter: DrizzleAdapter,
@@ -235,9 +242,10 @@ async function resolvePresetGrants(
       return holdings;
     },
   });
+  const declarations = presetDeclarationsOf(declared);
   const inputs = {
     collectionSlugs,
-    declarations: presetDeclarationsOf(declared),
+    declarations,
     grandfathered,
   };
   tellPresetReach(formatPresetReachNotice(presetReachNotice(inputs)), logger);
@@ -251,6 +259,8 @@ async function resolvePresetGrants(
     owner: p.owner ?? null,
     group: p.group ?? null,
   }));
+  const keyOf = (p: (typeof permissions)[number]) =>
+    permissionKey(p.action, p.resource);
 
   // The permissions workflows seed, which no preset grants: those the published workflows seed
   // (boot publishes them before it seeds the presets), and any row stored under the workflow
@@ -266,13 +276,38 @@ async function resolvePresetGrants(
   const isWorkflow = (p: (typeof permissions)[number]) =>
     attached(p) || isWorkflowSeededRow(p);
 
+  // What each preset role holds now, by permission key: the kept ones among
+  // them are what the re-sync must carry over. A role read here and written
+  // below in one run, so a seeding never works from another's writes.
+  const heldKeysBySlug = new Map<string, ReadonlySet<string>>();
+  for (const { slug, id } of await presetRoleIds()) {
+    heldKeysBySlug.set(
+      slug,
+      new Set(
+        (await container.rolePermissions.listRolePermissions(id)).map(p =>
+          permissionKey(String(p.action), String(p.resource))
+        )
+      )
+    );
+  }
+
   return ROLE_PRESETS.map(preset => {
     const matched = resolvePreset(preset, permissions, reach, isWorkflow);
+    const held = heldKeysBySlug.get(preset.slug);
+    const keptIds =
+      held === undefined
+        ? []
+        : permissions
+            .filter(p => declarations.kept.has(keyOf(p)) && held.has(keyOf(p)))
+            .map(p => p.id);
     return {
       preset,
-      permissionIds: permissions
-        .filter(p => matched.includes(p))
-        .map(p => p.id),
+      permissionIds: [
+        ...new Set([
+          ...permissions.filter(p => matched.includes(p)).map(p => p.id),
+          ...keptIds,
+        ]),
+      ],
     };
   });
 }

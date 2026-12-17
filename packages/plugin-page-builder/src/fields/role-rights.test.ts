@@ -69,6 +69,12 @@ describe("the Page Builder's page editor permissions", () => {
           ? [...editors, { action: "update", resource: "site-style" }]
           : editors
       );
+      // The design switch is the one the presets drop from an Author, and
+      // the only one kept for whoever holds it: an upgrade takes nothing
+      // away, a new install's Author never gets it.
+      expect(declared.keepWhenPresetsDropIt === true).toBe(
+        declared.resource === "page-builder-design-system"
+      );
       // None is an action an Author's preset never takes.
       expect(["manage", "publish", "delete"]).not.toContain(declared.action);
     }

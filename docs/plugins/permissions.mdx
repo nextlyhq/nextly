@@ -65,6 +65,12 @@ definePlugin({
 });
 ```
 
+A permission whose `presets` stop naming a role takes what that role had away at the next
+seeding. Where it should not — the Page Builder's design-system switch, dropped from Author
+so a new Author reads Design read-only — set `keepWhenPresetsDropIt: true` (`@experimental`):
+a preset role that holds the permission keeps it, a role that never held it gets none, and
+taking it away by hand keeps it away.
+
 A collection your plugin contributes reaches no preset role until it is opened to one by
 name, by its own `grants.presets` or by the app's `presetGrants` (see
 [Roles and Permissions](/docs/permissions#the-preset-roles-reach-a-collection-only-once-it-is-opened-to-them)).

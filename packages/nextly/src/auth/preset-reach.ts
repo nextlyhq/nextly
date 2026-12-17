@@ -46,13 +46,19 @@ export interface CollectionGrants {
 export interface PresetDeclarationSource {
   collections?: ReadonlyArray<{ slug: string; grants?: CollectionGrants }>;
   permissions?: ReadonlyArray<
-    Pick<PluginPermission, "action" | "resource" | "presets">
+    Pick<
+      PluginPermission,
+      "action" | "resource" | "presets" | "keepWhenPresetsDropIt"
+    >
   >;
   plugins?: ReadonlyArray<{
     contributes?: {
       collections?: ReadonlyArray<{ slug: string; grants?: CollectionGrants }>;
       permissions?: ReadonlyArray<
-        Pick<PluginPermission, "action" | "resource" | "presets">
+        Pick<
+          PluginPermission,
+          "action" | "resource" | "presets" | "keepWhenPresetsDropIt"
+        >
       >;
     };
   }>;
@@ -66,10 +72,17 @@ export interface PresetDeclarations {
   collections: ReadonlyMap<string, readonly string[]>;
   /** By declared permission, `action:resource` in lower case: the presets it names. */
   permissions: ReadonlyMap<string, readonly string[]>;
+  /**
+   * By declared permission, `action:resource` in lower case: the ones a
+   * preset role that holds it keeps when `presets` stops naming it
+   * (`keepWhenPresetsDropIt`), so the seeding that drops it from a preset
+   * takes nothing a role had away.
+   */
+  kept: ReadonlySet<string>;
 }
 
 /** The key a declared permission is matched by, as the seeder matches rows. */
-function permissionKey(action: string, resource: string): string {
+export function permissionKey(action: string, resource: string): string {
   return `${action.toLowerCase()}:${resource.toLowerCase()}`;
 }
 
@@ -83,6 +96,7 @@ export function presetDeclarationsOf(
 ): PresetDeclarations {
   const collections = new Map<string, readonly string[]>();
   const permissions = new Map<string, readonly string[]>();
+  const kept = new Set<string>();
   const fromCollection = (collection: {
     slug: string;
     grants?: CollectionGrants;
@@ -95,12 +109,15 @@ export function presetDeclarationsOf(
     }
   };
   const fromPermission = (
-    permission: Pick<PluginPermission, "action" | "resource" | "presets">
+    permission: Pick<
+      PluginPermission,
+      "action" | "resource" | "presets" | "keepWhenPresetsDropIt"
+    >
   ) => {
+    const key = permissionKey(permission.action, permission.resource);
+    if (permission.keepWhenPresetsDropIt === true) kept.add(key);
     if (permission.presets === undefined) return;
-    permissions.set(permissionKey(permission.action, permission.resource), [
-      ...permission.presets,
-    ]);
+    permissions.set(key, [...permission.presets]);
   };
   for (const collection of config.collections ?? []) fromCollection(collection);
   for (const permission of config.permissions ?? []) fromPermission(permission);
@@ -115,7 +132,7 @@ export function presetDeclarationsOf(
   for (const [slug, presets] of Object.entries(config.presetGrants ?? {})) {
     collections.set(slug, [...presets]);
   }
-  return { collections, permissions };
+  return { collections, permissions, kept };
 }
 
 /** Everything the reach is worked out from. */

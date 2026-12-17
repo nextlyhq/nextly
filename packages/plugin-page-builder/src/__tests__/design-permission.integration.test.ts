@@ -398,8 +398,9 @@ describe.each(getConfiguredTestDialects())(
     it("seeds a new Author Design read-only: no design switch, the site style's read and update kept", async () => {
       const t = await boot();
       const holds = await presetHolds(t, "author");
-      // The switch Authors held until now is theirs no more: an author
-      // writes content, and one design change affects every page.
+      // A new site's Author holds no switch: an author writes content, and
+      // one design change affects every page. A role that held it keeps it
+      // (the seeding preserves what is held); this install never held one.
       expect(holds).not.toContain(roleRightSlug("designSystem"));
       // Reading Design is what read-only needs, and the Single's update is
       // kept, so the refusals in the next test are the switch's doing, not

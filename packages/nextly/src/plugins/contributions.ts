@@ -103,6 +103,19 @@ export interface PluginPermission {
    * @experimental
    */
   grantOnCreationToHoldersOf?: readonly PermissionHolding[];
+  /**
+   * A preset role that holds this permission keeps it when `presets` stops
+   * naming it: the seeding that brings the preset roles back in line with
+   * their rules preserves what a role holds of it, so the change that drops
+   * it from a preset takes nothing a role had away. A role that never held
+   * it gets none, a new install's presets included — keeping is not
+   * granting — and taking it away by hand sticks, since the next seeding
+   * preserves only what is still held. Only the preset roles are revisited;
+   * a custom role's grants were never the seeding's to change.
+   *
+   * @experimental
+   */
+  keepWhenPresetsDropIt?: boolean;
 }
 
 /**
