@@ -9,9 +9,9 @@
  * whatever its type (its name, styles, block style, visibility, conditions);
  * these say only what the words become, and what is lost.
  *
- * - Text → Rich text keeps the words, bold, italic and links.
- * - Text or Rich text → Heading keeps the words, their bold, italic and
- *   links, and their line breaks: a heading holds what a Text holds, one
+ * - Text → Rich text keeps the words, bold, italic, links and colours.
+ * - Text or Rich text → Heading keeps the words, their bold, italic, links and
+ *   colours, and their line breaks: a heading holds what a Text holds, one
  *   paragraph restricted by the same rule (`toOneParagraph`).
  * - Rich text → Text or Heading only when it is one paragraph or one heading,
  *   and otherwise says why. A heading's level is kept; what one paragraph
@@ -46,7 +46,7 @@ export const HEADING_BLOCK = "core/heading";
 
 /** What a turn says it loses, or why it refuses. */
 export const TURN_INTO_WORDS = {
-  onlyLightMarks: "Only bold, italic and links are kept",
+  onlyLightMarks: "Only bold, italic, links and colors are kept",
   linkRemoved: "The link is removed",
   relRemoved: "The link's relationship is removed",
   notOneBlockToText:

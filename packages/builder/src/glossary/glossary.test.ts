@@ -34,6 +34,7 @@ import {
   SIZE_WORDS,
   VARIABLE_WORDS,
   VERB_WORDS,
+  WORD_COLOUR_WORDS,
   changeForThis,
   connectedTo,
   connectionNoLongerFits,
@@ -547,6 +548,17 @@ describe("the glossary", () => {
         "nosnippet",
         "search preview",
       ],
+    });
+  });
+});
+
+describe("the colors selected words can have", () => {
+  it("are named, each with its way back to none", () => {
+    expect(WORD_COLOUR_WORDS).toEqual({
+      textColour: "Text color",
+      ownColour: "The text's own color",
+      highlight: "Highlight",
+      noHighlight: "No highlight",
     });
   });
 });

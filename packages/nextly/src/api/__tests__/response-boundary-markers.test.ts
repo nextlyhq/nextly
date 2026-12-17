@@ -12,7 +12,13 @@ import { SKIP_DATE_FORMATTING_HEADER } from "../response-shapes";
 import { SKIP_TIMEZONE_FORMAT_HEADER } from "../../shared/lib/date-formatting";
 import { _applyGlobalDateFormattingForTest as atBoundary } from "../../routeHandler";
 
-const iso = { items: [{ props: { heading: "2026-09-08T12:34Z" } }] };
+const iso = {
+  items: [
+    {
+      props: { heading: "2026-09-08T12:34Z", createdAt: "2026-09-08T12:34:56" },
+    },
+  ],
+};
 
 describe("internal markers never reach a client", () => {
   it("strips the timezone marker from a NON-JSON body", async () => {
@@ -66,13 +72,21 @@ describe("internal markers never reach a client", () => {
 
   it("REWRITES an unmarked JSON body, which is what makes the above mean something", async () => {
     // The positive control. Without it every assertion here is satisfied by a
-    // boundary that formats nothing at all.
+    // boundary that formats nothing at all. The pass judges a value by its
+    // key: the timestamp-keyed `createdAt` re-renders, while the date-looking
+    // `heading` beside it is kept as stored — so the marker is what stands
+    // between an opaque body and the re-render of its timestamp keys.
     const json = new Response(JSON.stringify(iso), {
       headers: { "content-type": "application/json" },
     });
 
     const out = await atBoundary(json);
 
-    expect(await out.json()).not.toEqual(iso);
+    const body = (await out.json()) as typeof iso;
+    expect(body).not.toEqual(iso);
+    expect(body.items[0].props.heading).toBe(iso.items[0].props.heading);
+    expect(body.items[0].props.createdAt).not.toBe(
+      iso.items[0].props.createdAt
+    );
   });
 });

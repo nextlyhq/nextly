@@ -458,6 +458,18 @@ export const SEARCH_SNIPPET_WORDS = {
 } as const;
 
 /**
+ * The two colours selected words can have, each with the way back to having
+ * none: the words then take the color of the text they are in again, with
+ * nothing behind them.
+ */
+export const WORD_COLOUR_WORDS = {
+  textColour: "Text color",
+  ownColour: "The text's own color",
+  highlight: "Highlight",
+  noHighlight: "No highlight",
+} as const;
+
+/**
  * Where a click goes, against a page's own web address. "URL" is said only in
  * hints.
  */

@@ -15,25 +15,34 @@
 import { describe, expect, it } from "vitest";
 
 import type { RichTextValue } from "../../../collections/fields/types/rich-text";
-import { convertRichTextToHtml } from "../rich-text-html";
+import {
+  convertRichTextToHtml,
+  type RichTextHtmlOptions,
+} from "../rich-text-html";
 
 const TEXT_FORMAT = { BOLD: 1, UNDERLINE: 8, HIGHLIGHT: 128 } as const;
 
-const html = (node: Record<string, unknown>): string =>
+const html = (
+  node: Record<string, unknown>,
+  options: RichTextHtmlOptions = {}
+): string =>
   // `?? ""` rather than a non-null assertion: the serializer answers `null` for
   // a value it cannot read, and a test that threw on that would report a shape
   // problem as a failure of whatever it was asserting.
-  convertRichTextToHtml({
-    root: {
-      type: "root",
-      children: [
-        {
-          type: "paragraph",
-          children: [{ type: "text", text: "Hi", ...node }],
-        },
-      ],
-    },
-  } as unknown as RichTextValue) ?? "";
+  convertRichTextToHtml(
+    {
+      root: {
+        type: "root",
+        children: [
+          {
+            type: "paragraph",
+            children: [{ type: "text", text: "Hi", ...node }],
+          },
+        ],
+      },
+    } as unknown as RichTextValue,
+    options
+  ) ?? "";
 
 describe("an inline style beside a format wrapper", () => {
   it("puts the style inside the wrapper, where the author's choice applies", () => {
@@ -107,5 +116,42 @@ describe("an inline style beside a format wrapper", () => {
     expect(html({ text: "<img src=x>", style: "color: #fff" })).not.toContain(
       "<img"
     );
+  });
+});
+
+describe("text in a color the site defines", () => {
+  const style =
+    "color: site-color(color.brand); background-color: site-color(sun)";
+
+  it("is written as the site's own variable, under its prefix", () => {
+    expect(html({ style })).toContain(
+      'style="color:var(--site-color-brand);background-color:var(--site-sun)"'
+    );
+    expect(html({ style }, { tokenPrefix: "--acme-" })).toContain(
+      'style="color:var(--acme-color-brand);background-color:var(--acme-sun)"'
+    );
+    // The author's own choice, so class-only HTML keeps it as well.
+    expect(
+      html({ style }, { styles: "none", tokenPrefix: "--acme-" })
+    ).toContain("color:var(--acme-color-brand)");
+  });
+
+  it("is written under the default prefix where the one given could end the declaration", () => {
+    expect(
+      html({ style }, { tokenPrefix: '--x);background:url(//evil)"' })
+    ).toContain(
+      'style="color:var(--site-color-brand);background-color:var(--site-sun)"'
+    );
+  });
+
+  it("is dropped when it is anything but one whole reference", () => {
+    for (const value of [
+      "site-color(x;y)",
+      "site-color(var(--x))",
+      "site-color(a) red",
+      "var(--site-color-brand)",
+    ]) {
+      expect(html({ style: `color: ${value}` })).not.toContain("<span");
+    }
   });
 });
