@@ -177,7 +177,9 @@ test("a reader with nothing to open is told so at all three addresses, with no e
   await nothingInTheMenu(page);
   await gotoAdmin(page, "/");
   await waitForShellAnswers(page);
-  // The stub took: the playground's plugin is gone from the rail too.
+  // The stub took: the playground's plugin is gone from the rail too, once
+  // the rail is drawn (a count of none would pass before it is).
+  await expect(railLink(page, "Dashboard")).toBeVisible();
   await expect(railLink(page, "Places")).toHaveCount(0);
   // The dashboard owns no panel: its column starts at the rail's edge.
   const atTheRail = await mainColumnBox(page);
