@@ -37,7 +37,7 @@ import {
 } from "./__tests__/site";
 import { updateRunResult } from "./record";
 import { rollUpOldUsage } from "./rollup";
-import { monthSpends, rebuildSpend, scopeKey } from "./spend";
+import { ensureCounters, monthSpends, rebuildSpend, scopeKey } from "./spend";
 import { spendTable, usageMonthlyTable, usageTable } from "./tables";
 import { wholeNumber } from "./totals";
 
@@ -154,6 +154,41 @@ describe.each(getConfiguredTestDialects())(
             cost: ROW_COST,
           });
         }
+      },
+      SLOW
+    );
+
+    it.runIf(dialect === "sqlite")(
+      "adds a counter that stays when another flow's transaction, open meanwhile on SQLite's one connection, rolls back",
+      async () => {
+        const db = t.ledger().db;
+        let release = (): void => undefined;
+        const held = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        // Another flow's transaction, open while the counter is made, which
+        // then rolls back.
+        const other = db
+          .transaction(async tx => {
+            await tx.select(usageTable).limit(1).all();
+            await held;
+            throw new Error("rolled back");
+          })
+          .then(
+            () => "committed",
+            () => "rolled back"
+          );
+        const ensuring = ensureCounters(db, "2026-08", ["site"]);
+        // Time for whatever doesn't wait its turn to run inside it.
+        await new Promise(resolve => setTimeout(resolve, 100));
+        release();
+        expect(await other).toBe("rolled back");
+        await ensuring;
+        const made = await db
+          .select(spendTable)
+          .where(eq(db.table(spendTable).month, "2026-08"))
+          .all();
+        expect(made.map(row => row.scope)).toEqual(["site"]);
       },
       SLOW
     );
