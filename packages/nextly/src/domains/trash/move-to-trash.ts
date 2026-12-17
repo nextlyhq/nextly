@@ -34,7 +34,7 @@ import { fieldHasReadRule } from "./field-read-rule";
 import { keptColumn } from "./kept-values";
 import { requiredTargets } from "./put-back-order";
 import { referrerIntents, registryLookup } from "./referrers";
-import { idHeld, relationColumnsOf } from "./restore-relations";
+import { idFolding, idHeld, relationColumnsOf } from "./restore-relations";
 import { trashActorColumns } from "./trash-actor";
 
 /** How long an item stays in the trash before it leaves for good. */
@@ -195,7 +195,8 @@ export async function moveEntryToTrash(
         relationColumnsOf(
           { tableName: input.tableName, fields: input.fields },
           []
-        )
+        ),
+        idFolding(db.getCapabilities().dialect)
       ),
     },
     {

@@ -48,6 +48,7 @@ import {
   idHeld,
   relationColumnsOf,
   targetKey,
+  type IdFold,
   type RelationColumns,
 } from "./restore-relations";
 import type {
@@ -173,15 +174,19 @@ export function restoringOf(
 }
 
 /** `member` as an entry of the group to order: its key, and what its required relations name. */
-function memberNode(member: RestoreMember): PutBackNode<RestoreMember> {
+function memberNode(
+  member: RestoreMember,
+  fold: IdFold
+): PutBackNode<RestoreMember> {
   return {
     item: member,
-    key: targetKey(member.slug, member.kept.entryId),
+    key: targetKey(member.slug, member.kept.entryId, fold),
     needs: requiredTargets(
       member.kept.stored.tables.find(
         kept => kept.table === member.kept.tableName
       ),
-      member.columns
+      member.columns,
+      fold
     ),
   };
 }
@@ -204,15 +209,19 @@ export class HeldRelations {
   private readonly notBack: Set<string>;
   private readonly held: HeldBack[] = [];
 
-  constructor(restoring: readonly { slug: string; id: string }[]) {
+  /** `fold` is how the database compares ids, so any spelling of one is known. */
+  constructor(
+    restoring: readonly { slug: string; id: string }[],
+    private readonly fold: IdFold
+  ) {
     this.notBack = new Set(
-      restoring.map(entry => targetKey(entry.slug, entry.id))
+      restoring.map(entry => targetKey(entry.slug, entry.id, fold))
     );
   }
 
   /** `slug`'s entry `id` is back. */
   arrived(slug: string, id: string): void {
-    this.notBack.delete(targetKey(slug, id));
+    this.notBack.delete(targetKey(slug, id, this.fold));
   }
 
   /** Empties, on `row` of `table`, each relation to an entry not back yet, to write later. */
@@ -228,7 +237,7 @@ export class HeldRelations {
     for (const [column, { slug, required }] of targets) {
       const id = idHeld(row[column]);
       if (id === undefined || required) continue;
-      if (!this.notBack.has(targetKey(slug, id))) continue;
+      if (!this.notBack.has(targetKey(slug, id, this.fold))) continue;
       this.held.push({ table, rowId, column, value: id });
       row[column] = null;
     }
@@ -316,6 +325,8 @@ export interface MemberPutBackContext {
   holds: ReadonlyMap<string, (kept: KeptIncoming) => boolean>;
   restoring: readonly { slug: string; id: string; tableName: string }[];
   held: HeldRelations;
+  /** How the database compares ids ({@link idFolding}). */
+  fold: IdFold;
 }
 
 /**
@@ -357,7 +368,9 @@ function memberStep(
     stored: member.kept.stored,
     columns: member.columns,
     jsonColumns: member.jsonColumns,
-    holds: context.holds.get(targetKey(member.slug, member.kept.entryId)),
+    holds: context.holds.get(
+      targetKey(member.slug, member.kept.entryId, context.fold)
+    ),
     ownTable: member.kept.tableName,
     label: field => `${member.slug}.${field}`,
   };
@@ -381,7 +394,8 @@ async function putBackKept(
     stored,
     columns,
     context.targetTables,
-    context.restoring
+    context.restoring,
+    context.fold
   );
   for (const table of stored.tables) {
     const rows = table.rows.map(row => {
@@ -389,7 +403,13 @@ async function putBackKept(
         ...collection,
         slug: step.slug,
       });
-      for (const field of clearGone(table.table, back, columns, gone)) {
+      for (const field of clearGone(
+        table.table,
+        back,
+        columns,
+        gone,
+        context.fold
+      )) {
         cleared.add(step.label(field));
       }
       context.held.hold(table.table, back, columns);
@@ -428,16 +448,17 @@ async function putBackRows(
           label: field => field,
         },
       },
-      key: targetKey(entry.slug, entry.id),
+      key: targetKey(entry.slug, entry.id, context.fold),
       needs: requiredTargets(
         entry.stored.tables.find(
           kept => kept.table === entry.collection.tableName
         ),
-        entry.columns
+        entry.columns,
+        context.fold
       ),
     },
     ...members.map(member => ({
-      ...memberNode(member),
+      ...memberNode(member, context.fold),
       item: { step: memberStep(member, context) },
     })),
   ]);

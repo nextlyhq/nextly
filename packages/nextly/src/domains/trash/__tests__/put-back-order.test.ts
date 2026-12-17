@@ -25,6 +25,8 @@ import {
 } from "../restore-relations";
 
 const AUTHORS = "authors";
+/** Ids compared as written, as PostgreSQL and SQLite compare them. */
+const AS_WRITTEN = (id: string) => id;
 const REVIEWS = "reviews";
 const CHAPTERS = "chapters";
 
@@ -58,10 +60,11 @@ function node(
   const table = `dc_${slug}`;
   return {
     item: id,
-    key: targetKey(slug, id),
+    key: targetKey(slug, id, AS_WRITTEN),
     needs: requiredTargets(
       { table, rows: [keepRow({ id, ...row })] },
-      columnsOf(slug, required)
+      columnsOf(slug, required),
+      AS_WRITTEN
     ),
   };
 }
@@ -151,5 +154,29 @@ describe("requiredFieldsOf", () => {
       },
     ];
     expect([...requiredFieldsOf(fields)]).toEqual(["title", "owner"]);
+  });
+});
+
+describe("putBackOrder, with ids compared without case (MySQL)", () => {
+  it("orders by a required relation that holds another spelling of a member's id", () => {
+    const fold = (id: string) => id.toLowerCase();
+    const review: PutBackNode<string> = {
+      item: "r1",
+      key: targetKey(REVIEWS, "r1", fold),
+      needs: requiredTargets(
+        {
+          table: `dc_${REVIEWS}`,
+          rows: [keepRow({ id: "r1", aboutChapter: "C1" })],
+        },
+        columnsOf(REVIEWS, ["aboutChapter"]),
+        fold
+      ),
+    };
+    const chapter: PutBackNode<string> = {
+      item: "c1",
+      key: targetKey(CHAPTERS, "c1", fold),
+      needs: [],
+    };
+    expect(order([review, chapter])).toEqual(["c1", "r1"]);
   });
 });

@@ -73,6 +73,7 @@ import {
   type RestoreMember,
 } from "./restore-members";
 import {
+  idFolding,
   incomingStillHolding,
   relationColumnsOf,
   targetKey,
@@ -1298,11 +1299,14 @@ export async function restoreTrashedEntry(
     first.scopeSlug,
     deps.entityFieldsOf
   );
+  // How the database compares ids: on MySQL a relation may hold another
+  // spelling of an id the group keeps.
+  const fold = idFolding(deps.adapter.getCapabilities().dialect);
   // Whether each reference to a member still holds, decided as the entry's own are.
   const memberHolds = new Map<string, (kept: KeptIncoming) => boolean>();
   for (const member of members) {
     memberHolds.set(
-      targetKey(member.slug, member.kept.entryId),
+      targetKey(member.slug, member.kept.entryId, fold),
       await incomingStillHolding(
         member.kept.stored.incoming ?? [],
         member.slug,
@@ -1381,7 +1385,7 @@ export async function restoreTrashedEntry(
       );
     }
     // Its relations to entries deleted with it are written once they are back.
-    const held = new HeldRelations(restoring);
+    const held = new HeldRelations(restoring, fold);
     // The entry and what the deletion took with it, each after the entries
     // its required relations name: the entry first where it requires none,
     // so what points at it has it to point at. A relation to a target gone
@@ -1399,6 +1403,7 @@ export async function restoreTrashedEntry(
         holds: memberHolds,
         restoring,
         held,
+        fold,
       },
       {
         slug: record.scopeSlug,

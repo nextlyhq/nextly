@@ -14,7 +14,12 @@
 import type { KeptRow } from "../../schemas/trash";
 
 import { keptColumn } from "./kept-values";
-import { idHeld, targetKey, type RelationColumns } from "./restore-relations";
+import {
+  idHeld,
+  targetKey,
+  type IdFold,
+  type RelationColumns,
+} from "./restore-relations";
 
 /** An entry of the group: its key ({@link targetKey}), and the keys its required relations name. */
 export interface PutBackNode<T> {
@@ -29,18 +34,20 @@ export type PutBackOrder<T> = { order: T[] } | { cycle: T[] };
 /**
  * The entries the required relations of an entry's own row name, by
  * {@link targetKey}: `own` is its own table's rows, `columns` its relation
- * columns by table, each saying whether it is required.
+ * columns by table, each saying whether it is required; `fold` how the
+ * database compares ids.
  */
 export function requiredTargets(
   own: { table: string; rows: readonly KeptRow[] } | undefined,
-  columns: RelationColumns
+  columns: RelationColumns,
+  fold: IdFold
 ): string[] {
   const targets = own === undefined ? undefined : columns.get(own.table);
   if (own === undefined || targets === undefined) return [];
   return own.rows.flatMap(row =>
     [...targets].flatMap(([column, { slug, required }]) => {
       const id = required ? idHeld(keptColumn(row, column)) : undefined;
-      return id === undefined ? [] : [targetKey(slug, id)];
+      return id === undefined ? [] : [targetKey(slug, id, fold)];
     })
   );
 }

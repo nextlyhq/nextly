@@ -44,7 +44,7 @@ import {
   requiredTargets,
   type PutBackNode,
 } from "./put-back-order";
-import { relationColumnsOf, targetKey } from "./restore-relations";
+import { idFolding, relationColumnsOf, targetKey } from "./restore-relations";
 
 /** The most entries one delete may take with it into the trash. */
 const MAX_MEMBERS = 500;
@@ -336,7 +336,7 @@ export async function captureDeletedWith(
   const placed = putBackOrder([
     {
       item: root.slug,
-      key: targetKey(root.slug, root.entryId),
+      key: targetKey(root.slug, root.entryId, idFolding(context.dialect)),
       needs: root.needs,
     },
     ...walk.nodes,
@@ -377,13 +377,14 @@ async function takeChildren(
     walk.members.push(member);
     walk.nodes.push({
       item: at.child.slug,
-      key: targetKey(at.child.slug, entryId),
+      key: targetKey(at.child.slug, entryId, idFolding(context.dialect)),
       needs: requiredTargets(
         member.stored.tables.find(kept => kept.table === at.key.table),
         relationColumnsOf(
           { tableName: at.key.table, fields: at.child.fields },
           []
-        )
+        ),
+        idFolding(context.dialect)
       ),
     });
     walk.revalidation.push(revalidationOf(member, at.child.revalidate));

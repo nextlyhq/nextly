@@ -520,6 +520,27 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
+    it.runIf(dialect === "mysql")(
+      "restores a group whose required relation holds another spelling of an id it took",
+      async () => {
+        const t = await boot(dialect);
+        const { owner, pet } = await ownerWithFavouritePet(t);
+        // The same pet, named in other case: MySQL compares ids without it.
+        await t.nextly.update({
+          collection: OWNERS,
+          id: owner,
+          data: { favourite: pet.toUpperCase(), _overwrite: true },
+        });
+        await t.nextly.delete({ collection: OWNERS, id: owner });
+
+        const restored = (await t.nextly.trash.restore({ id: owner })).item;
+        expect(restored).not.toHaveProperty("notPutBack");
+        expect(
+          String(idOf((await read(t, OWNERS, owner))?.favourite)).toLowerCase()
+        ).toBe(pet.toLowerCase());
+      }
+    );
+
     it("is refused, deleting nothing, where entries it would take each require another of them", async () => {
       const t = await boot(dialect);
       const { owner, pet } = await ownerWithFavouritePet(t);
