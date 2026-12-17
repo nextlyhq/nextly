@@ -224,6 +224,12 @@ export interface AuthContext {
    */
   apiKeyId?: string;
   /**
+   * Whether the authenticating API key is one an admin marked as an agent's,
+   * present only for `api-key` requests: the request is then an agent's,
+   * acting for the key, and is recorded so.
+   */
+  apiKeyForAgent?: boolean;
+  /**
    * Verified non-canonical claims from the caller's token.
    *
    * A stored `custom` access rule may decide on a claim this framework knows
@@ -289,6 +295,8 @@ export async function requireApiKeyAuth(req: Request): Promise<
       keyHoldsSuperAdminUntil?: number;
       keyStandingAskedAt?: number;
       apiKeyId: string;
+      /** Whether an admin marked the key as an agent's. */
+      forAgent: boolean;
     }
   | ErrorResponse
   | null
@@ -360,6 +368,9 @@ export async function requireApiKeyAuth(req: Request): Promise<
       : { keyHoldsSuperAdminUntil }),
     ...(keyStandingAskedAt === undefined ? {} : { keyStandingAskedAt }),
     apiKeyId: keyAuth.id,
+    // Whether the key is an agent's travels with it too, so every door
+    // that takes the key classifies it the same way.
+    forAgent: keyAuth.forAgent,
   };
 }
 
@@ -485,6 +496,7 @@ export async function requireAuthentication(
       ? {}
       : { keyStandingAskedAt: apiKeyResult.keyStandingAskedAt }),
     apiKeyId: apiKeyResult.apiKeyId,
+    ...(apiKeyResult.forAgent ? { apiKeyForAgent: true } : {}),
   };
 }
 

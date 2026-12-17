@@ -52,6 +52,7 @@ import {
 import { accountIsActive } from "../../../auth/session/session-standing";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
+import { isMissingColumnError } from "../../../database/missing-column";
 import { getService } from "../../../di";
 import { NextlyError } from "../../../errors/nextly-error";
 import { permissionSlug } from "../../../schemas/_zod/rbac";
@@ -161,6 +162,8 @@ interface KeyStandingRow {
   expiresAt: Date | number | null;
   lastUsedAt: Date | number | null;
   isActive: boolean | number;
+  /** Whether an admin marked the key as an agent's. */
+  forAgent: boolean | number;
 }
 
 /** A key's row as judged: refused with its cause, or active. */
@@ -193,6 +196,8 @@ interface ApiKeyRecorded {
   tokenType: ApiKeyTokenType;
   roleId: string | null;
   expiresAt: Date | string | null;
+  /** Whether the key is marked as an agent's, as the change leaves it. */
+  forAgent: boolean;
 }
 
 // Re-exported where the key, role and account services have always found
@@ -251,6 +256,9 @@ async function recordApiKeyChange(
           expiresAt === null || Number.isNaN(expiresAt.getTime())
             ? null
             : expiresAt.toISOString(),
+        // Whether the key is an agent's, so the log shows a key marked
+        // when it was made, and a mark put on or taken off since.
+        forAgent: key.forAgent,
         ...(changed ? { changed: [...changed] } : {}),
         ...(actorMetadata.apiKeyId === undefined
           ? {}
@@ -288,6 +296,14 @@ export interface ApiKeyMeta {
   /** ISO 8601 string of the last request that used this key, or null if never used. */
   lastUsedAt: string | null;
   isActive: boolean;
+  /**
+   * Whether an admin marked the key as an agent's: its calls count as an
+   * agent's, acting for the key, under the rules agents follow.
+   *
+   * Always set by the service. Optional in the type, so a value built before
+   * the field existed (a test double, an adapter) still type-checks.
+   */
+  forAgent?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -302,12 +318,19 @@ export interface CreateApiKeyInput {
   /** Required when tokenType is "role-based". Must be absent for other token types. */
   roleId?: string | null;
   expiresIn: ExpiresIn;
+  /** Whether the key is made for an agent. Omitted, an ordinary key. */
+  forAgent?: boolean;
 }
 
-/** Input for updating an existing API key. Only name and description can change. */
+/**
+ * Input for updating an existing API key. Only the name, the description and
+ * the agent mark can change.
+ */
 export interface UpdateApiKeyInput {
   name?: string;
   description?: string | null;
+  /** Mark the key as an agent's, or take the mark off. Omit to keep it. */
+  forAgent?: boolean;
 }
 
 /**
@@ -583,6 +606,7 @@ interface ApiKeyRow {
   expiresAt: Date | number | null;
   lastUsedAt: Date | number | null;
   isActive: boolean | number;
+  forAgent: boolean | number;
   createdAt: Date | number | string;
   updatedAt: Date | number | string;
 }
@@ -775,6 +799,7 @@ export class ApiKeyService extends BaseService {
           expiresAt,
           lastUsedAt: null,
           isActive: true,
+          forAgent: input.forAgent === true,
           createdAt: now,
           updatedAt: now,
         });
@@ -784,6 +809,7 @@ export class ApiKeyService extends BaseService {
           tokenType: input.tokenType,
           roleId: input.roleId ?? null,
           expiresAt,
+          forAgent: input.forAgent === true,
         });
       });
     } catch (error) {
@@ -987,7 +1013,7 @@ export class ApiKeyService extends BaseService {
    *
    * @param id - The API key ID
    * @param userId - The requesting user's ID (the key owner, without `allUsers`)
-   * @param input - Fields to update (name, description)
+   * @param input - Fields to update (name, description, the agent mark)
    * @param opts.allUsers - When true, skips the ownership check
    * @param opts.by - Who is making the change, for its security row: omitted,
    *   `userId` is the person acting; `null`, trusted server code.
@@ -1014,6 +1040,7 @@ export class ApiKeyService extends BaseService {
     if (input.name !== undefined) updateData.name = input.name;
     if (input.description !== undefined)
       updateData.description = input.description;
+    if (input.forAgent !== undefined) updateData.forAgent = input.forAgent;
 
     try {
       // The change and its security row in one transaction. The row names
@@ -1042,8 +1069,11 @@ export class ApiKeyService extends BaseService {
             tokenType: existing.tokenType,
             roleId: left ? left.roleId : (existing.role?.id ?? null),
             expiresAt: existing.expiresAt,
+            forAgent: left
+              ? Boolean(left.forAgent)
+              : (input.forAgent ?? existing.forAgent === true),
           },
-          (["name", "description"] as const).filter(
+          (["name", "description", "forAgent"] as const).filter(
             field => input[field] !== undefined
           )
         );
@@ -1080,19 +1110,27 @@ export class ApiKeyService extends BaseService {
   private async keyAsLeftIn(
     tx: unknown,
     id: string
-  ): Promise<{ name: string; roleId: string | null } | undefined> {
+  ): Promise<
+    | { name: string; roleId: string | null; forAgent: boolean | number }
+    | undefined
+  > {
     const [current] = (await readUnderRowLock(
       (tx as ActorLockDb)
         .select({
           name: this.apiKeysTable.name,
           roleId: this.apiKeysTable.roleId,
+          forAgent: this.apiKeysTable.forAgent,
         })
         .from(this.apiKeysTable)
         .where(eq(this.apiKeysTable.id, id))
         .limit(1),
       rowLockServer(this.adapter, this.dialect),
       "exclusive"
-    )) as Array<{ name: string; roleId: string | null }>;
+    )) as Array<{
+      name: string;
+      roleId: string | null;
+      forAgent: boolean | number;
+    }>;
     return current;
   }
 
@@ -1158,6 +1196,7 @@ export class ApiKeyService extends BaseService {
           tokenType: existing.tokenType,
           roleId: left ? left.roleId : (existing.role?.id ?? null),
           expiresAt: existing.expiresAt,
+          forAgent: left ? Boolean(left.forAgent) : existing.forAgent === true,
         });
       });
     } catch (error) {
@@ -1548,6 +1587,11 @@ export class ApiKeyService extends BaseService {
      * authority a scope made from it carries ends there too.
      */
     expiresAt: number | null;
+    /**
+     * Whether an admin marked the key as an agent's, so the request is
+     * classified as an agent's, acting for the key.
+     */
+    forAgent: boolean;
   } | null> {
     const judged = await this.judgedKey(
       eq(this.apiKeysTable.keyHash, hashApiKey(rawKey))
@@ -1567,6 +1611,7 @@ export class ApiKeyService extends BaseService {
       roleId: row.roleId ?? null,
       standingAskedAt,
       expiresAt: expiresAt === null ? null : expiresAt.getTime(),
+      forAgent: Boolean(row.forAgent),
     };
   }
 
@@ -1615,21 +1660,7 @@ export class ApiKeyService extends BaseService {
    * on the day they were written and drift after.
    */
   private async judgedKey(where: SQL): Promise<JudgedKey> {
-    const rows = (await this.db
-      .select({
-        id: this.apiKeysTable.id,
-        userId: this.apiKeysTable.userId,
-        tokenType: this.apiKeysTable.tokenType,
-        roleId: this.apiKeysTable.roleId,
-        expiresAt: this.apiKeysTable.expiresAt,
-        lastUsedAt: this.apiKeysTable.lastUsedAt,
-        // Read rather than filtered on, so a revoked key is told from one
-        // that was never issued.
-        isActive: this.apiKeysTable.isActive,
-      })
-      .from(this.apiKeysTable)
-      .where(where)
-      .limit(1)) as KeyStandingRow[];
+    const rows = await this.keyStandingRows(where);
 
     if (rows.length === 0) return { verdict: "unknown" };
 
@@ -1656,6 +1687,43 @@ export class ApiKeyService extends BaseService {
       return { verdict: "creator-inactive" };
     }
     return { verdict: "active", row, expiresAt, standingAskedAt };
+  }
+
+  /**
+   * The row of the key `where` finds, in the columns it is judged by.
+   *
+   * A database `nextly migrate` has not yet given the agent mark holds no
+   * marked key, so there its keys are read as ordinary ones: every key keeps
+   * authenticating as it did, rather than every keyed request failing on
+   * the missing column. Any other failure throws.
+   */
+  private async keyStandingRows(where: SQL): Promise<KeyStandingRow[]> {
+    const columns = {
+      id: this.apiKeysTable.id,
+      userId: this.apiKeysTable.userId,
+      tokenType: this.apiKeysTable.tokenType,
+      roleId: this.apiKeysTable.roleId,
+      expiresAt: this.apiKeysTable.expiresAt,
+      lastUsedAt: this.apiKeysTable.lastUsedAt,
+      // Read rather than filtered on, so a revoked key is told from one
+      // that was never issued.
+      isActive: this.apiKeysTable.isActive,
+    };
+    try {
+      return (await this.db
+        .select({ ...columns, forAgent: this.apiKeysTable.forAgent })
+        .from(this.apiKeysTable)
+        .where(where)
+        .limit(1)) as KeyStandingRow[];
+    } catch (error) {
+      if (!isMissingColumnError(error)) throw error;
+      const rows = (await this.db
+        .select(columns)
+        .from(this.apiKeysTable)
+        .where(where)
+        .limit(1)) as Omit<KeyStandingRow, "forAgent">[];
+      return rows.map(row => ({ ...row, forAgent: false }));
+    }
   }
 
   /**
@@ -1736,6 +1804,7 @@ export class ApiKeyService extends BaseService {
         expiresAt: this.apiKeysTable.expiresAt,
         lastUsedAt: this.apiKeysTable.lastUsedAt,
         isActive: this.apiKeysTable.isActive,
+        forAgent: this.apiKeysTable.forAgent,
         createdAt: this.apiKeysTable.createdAt,
         updatedAt: this.apiKeysTable.updatedAt,
       })
@@ -1786,6 +1855,7 @@ export class ApiKeyService extends BaseService {
             : String(row.lastUsedAt)
           : null,
       isActive: Boolean(row.isActive),
+      forAgent: Boolean(row.forAgent),
       createdAt:
         row.createdAt instanceof Date
           ? row.createdAt.toISOString()

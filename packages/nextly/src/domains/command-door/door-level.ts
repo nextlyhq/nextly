@@ -9,7 +9,7 @@
  *
  * Some acts are kept for a person ({@link personOnlyRefusal}): an operation
  * marked `personOnly` runs only for a person's own sign-in, and is refused to
- * an agent pass and an API key at every level.
+ * an agent pass and an API key, an agent's or not, at every level.
  *
  * No agent pass is issued while the level in force is Off, set so or held
  * there by the AI lock ({@link agentPassIssuanceRefusal}).
@@ -31,13 +31,16 @@ import type { AIAccessLevel } from "../ai/ai-contract";
 
 /**
  * The credentials the command door takes: a person's CLI sign-in, an agent
- * pass made from one, and an API key.
+ * pass made from one, an API key an admin marked as an agent's, and any
+ * other API key. Each is the approval policy's caller of the same name, so
+ * an agent's key is capped by the AI access level as an agent pass is.
  *
  * @experimental
  */
 export const COMMAND_DOOR_CREDENTIALS = [
   "cli-sign-in",
   "agent-pass",
+  "agent-key",
   "api-key",
 ] as const;
 
@@ -52,7 +55,7 @@ export type CommandDoorCredentialKind =
  * changes in a workflow, publishing without review, making preview links,
  * accepting a translation suggestion, marks in a document's history) are
  * refused to every agent, whatever its person may do and at every AI access
- * level, and to an API key, as the REST API refuses a key each of them.
+ * level, and to every API key, as the REST API refuses a key each of them.
  *
  * Asked by the command door's approval rules before the approval policy,
  * before anything is changed.
