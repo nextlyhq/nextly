@@ -187,12 +187,14 @@ const DEFAULT_TITLE = "The default post";
  * applies to a missing input only, never to `null`.
  */
 const starTitled = writeOperation({
-  id: `${FIXTURE_POSTS}.starTitled`,
+  id: `${FIXTURE_POSTS}.star-titled`,
   command: [FIXTURE_POSTS, "star-titled"],
   level: "critical",
   input: z.object({ title: z.string() }).default({ title: DEFAULT_TITLE }),
   output: z.object({ state: z.unknown() }),
-  examples: [{ summary: "Star the default post", input: {} }],
+  examples: [
+    { summary: "Star the default post", input: { title: DEFAULT_TITLE } },
+  ],
   permission: { kind: "permission", name: `update-${FIXTURE_POSTS}` },
   plan: async (context: OperationContext, input: unknown) => {
     const { title } = input as { title: string };
