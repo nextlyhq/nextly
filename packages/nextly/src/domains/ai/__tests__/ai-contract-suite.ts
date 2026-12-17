@@ -704,17 +704,32 @@ export function describeAIContract(dialect: TestDialect): void {
 
           it("refuses a job id given without a bulk claim, asking the provider nothing", async () => {
             const writer = await personWith(t, "ai-started-lonejob", WRITES);
-            for (const startedBy of [undefined, "admin", "api"] as const) {
-              const error = await refusal(
-                t.nextly.ai.run({ ...altText(writer), startedBy, jobId: "j1" })
-              );
-              expect(error.code).toBe("VALIDATION_ERROR");
-              expect(error.publicMessage).toBe("Validation failed.");
-              expect(error.publicData).toMatchObject({
-                errors: [{ path: "jobId" }],
-              });
+            // How each refused run ends, as its usage event records it.
+            const heard: string[] = [];
+            const stop = t.nextly.ai.onUsage(event => {
+              heard.push(event.result);
+            });
+            try {
+              for (const startedBy of [undefined, "admin", "api"] as const) {
+                const error = await refusal(
+                  t.nextly.ai.run({
+                    ...altText(writer),
+                    startedBy,
+                    jobId: "j1",
+                  })
+                );
+                expect(error.code).toBe("VALIDATION_ERROR");
+                expect(error.publicMessage).toBe("Validation failed.");
+                expect(error.publicData).toMatchObject({
+                  errors: [{ path: "jobId" }],
+                });
+              }
+            } finally {
+              stop();
             }
             expect(ai.asked).toEqual([]);
+            // Core's own answer, so each run ends refused, not failed.
+            expect(heard).toEqual(["refused", "refused", "refused"]);
           });
 
           it("refuses a job id outside its safe characters or longer than the ledger keeps, and a claim that is none of the five", async () => {
