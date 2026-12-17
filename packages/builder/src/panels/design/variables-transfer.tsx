@@ -178,6 +178,12 @@ function asStored(answer: boolean | VariablesStored): VariablesStored {
   return answer;
 }
 
+/** Runs one of several writes that are one step of the host's history. */
+type WithinOneStep = <T>(write: () => T) => T;
+
+/** Each write as the step its host makes of it. */
+const apart: WithinOneStep = write => write();
+
 /**
  * The transfer controls and their state.
  *
@@ -192,6 +198,7 @@ export function useVariablesTransfer({
   currentClasses,
   onEditClasses,
   storeTokensNow,
+  oneStep,
   catalogue,
   breakpoints,
   starter,
@@ -216,6 +223,13 @@ export function useVariablesTransfer({
    * styles.
    */
   storeTokensNow?: (tokens: SiteTokenSet) => Promise<boolean | VariablesStored>;
+  /**
+   * Begins one step of the host's history: every write run through what it
+   * answers is taken back by one Undo. An import stores several, one after
+   * another, and is one change to the author. Absent: each write is the step
+   * its host makes of it.
+   */
+  oneStep?: () => WithinOneStep;
   /** The Google Fonts catalogue, which a missing font is added from. */
   catalogue?: ImportCatalogue;
   /**
@@ -262,6 +276,7 @@ export function useVariablesTransfer({
     currentClasses,
     onEditClasses,
     storeTokensNow,
+    oneStep,
     breakpoints,
     starter,
   });
@@ -272,6 +287,7 @@ export function useVariablesTransfer({
       currentClasses,
       onEditClasses,
       storeTokensNow,
+      oneStep,
       breakpoints,
       starter,
     };
@@ -389,12 +405,19 @@ export function useVariablesTransfer({
         lines: result.skipped,
       });
     };
-    const { onEditClasses: edit, storeTokensNow: storeNow } = latest.current;
-    if (storeNow === undefined) {
-      latest.current.onChange(result.tokens);
+    const within = latest.current.oneStep?.() ?? apart;
+    const write = (tokens: SiteTokenSet): void =>
+      within(() => latest.current.onChange(tokens));
+    const { onEditClasses: edit, storeTokensNow } = latest.current;
+    if (storeTokensNow === undefined) {
+      write(result.tokens);
       done(result.textStyles ?? 0);
       return;
     }
+    const storeNow = (
+      tokens: SiteTokenSet
+    ): Promise<boolean | VariablesStored> =>
+      within(() => storeTokensNow(tokens));
     if (result.classes === undefined || edit === undefined) {
       // No text styles to store after them, but the variables still go
       // through the write that answers what it stored, so a save the site
@@ -410,7 +433,11 @@ export function useVariablesTransfer({
       // The rows laid over the variables as they are by then, so an edit
       // made meanwhile isn't lost.
       rows: () => withRows(latest.current.currentTokens() ?? into, result.rows),
-      writers: { storeNow, edit, onChange: latest.current.onChange },
+      writers: {
+        storeNow,
+        edit: compose => within(() => edit(compose)),
+        onChange: write,
+      },
       refuse,
     }).then(stored => {
       // "nothing" was said by the step that stopped.
@@ -518,7 +545,11 @@ export function useVariablesTransfer({
   // last opened, which it, the import and the Colours tab's add start on.
   const paste = usePasteColours({
     currentTokens: () => latest.current.currentTokens(),
-    onChange: next => latest.current.onChange(next),
+    // Its own step, whatever edit was still waiting to be stored before it.
+    onChange: next => {
+      const within = latest.current.oneStep?.() ?? apart;
+      within(() => latest.current.onChange(next));
+    },
     readOnly,
   });
   const menu = (
@@ -749,7 +780,12 @@ function ImportPreview({
           />
           <NameList
             title={WORDS.textStyles}
-            names={[...styles.added, ...styles.updated].map(sharedStyleName)}
+            names={[
+              ...styles.added.map(sharedStyleName),
+              ...styles.updated.map(
+                style => `${sharedStyleName(style)} (updated)`
+              ),
+            ]}
           />
           {alsoInFile.length === 0 ? null : (
             <section className="nx-vars-import__section">
@@ -886,13 +922,13 @@ async function storeVariables(
 }
 
 /**
- * An import with text styles, stored in three steps, each a step of the
- * history: the variables (and the site's other design data) first, since
- * the site refuses a text style naming a variable it doesn't hold; then the
- * text styles; then the Site text rows, which may follow them. Undo takes
- * them back in the opposite order, which the site accepts at each step: it
- * refuses to remove a text style while a row still follows it. Answers what
- * was stored: everything, the variables only, or nothing beyond what
+ * An import with text styles, stored in three writes the host keeps as one
+ * step of its history (`oneStep`): the variables (and the site's other
+ * design data) first, since the site refuses a text style naming a variable
+ * it doesn't hold; then the text styles; then the Site text rows, which may
+ * follow them. One Undo takes them back in the opposite order, which the site
+ * accepts at each write: it refuses to remove a text style while a row still
+ * follows it. Answers what was stored: everything, the variables only, or nothing beyond what
  * {@link storeVariables} has said.
  */
 async function importInSteps(steps: {

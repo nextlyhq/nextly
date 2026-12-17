@@ -20,6 +20,7 @@ import type {
   SharedStylesUsage,
   SharedStyleUsesPage,
 } from "../../styles/shared-style-library";
+import type { FirstStepHost } from "../panel-help";
 
 import type { LookKey } from "./block-look-rows";
 import type { GroupFolds } from "./tokens-panel";
@@ -74,6 +75,12 @@ export interface PageClassBlocks {
 }
 
 export interface SharedStylesPanelProps {
+  /**
+   * What the empty list's button needs: the block verbs, so it can save the
+   * selected block's styles, and a way to open Layers to choose a block while
+   * none that may be saved is selected. Without it, no button.
+   */
+  firstStep?: FirstStepHost;
   /** The site's class library, or `undefined` while it is being read. */
   library: readonly NamedClass[] | undefined;
   /** Why the library is absent, when it is. */

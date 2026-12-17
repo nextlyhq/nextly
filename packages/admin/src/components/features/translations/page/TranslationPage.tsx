@@ -66,7 +66,6 @@ import {
   dismissTranslationSuggestion,
   type TranslationUnit,
 } from "@admin/services/translationUnits";
-import type { ReleaseDocumentRef } from "@admin/types/releases";
 
 import {
   TranslationHistoryBody,
@@ -120,6 +119,7 @@ import {
   type TranslationSchema,
 } from "./useTranslationDocument";
 import {
+  reviewedDocument,
   useTranslationForm,
   type TranslationForm as TranslationFormState,
 } from "./useTranslationForm";
@@ -346,15 +346,6 @@ function otherLanguages(live: DocumentRow | undefined): ValuesPerLanguage {
 /** The document's id, as its read answers it. */
 function idOf(document: DocumentRow): string {
   return typeof document.id === "string" ? document.id : "";
-}
-
-/** The document, as its review is kept for; a Single is named by its slug. */
-function reviewedDocument(document: TranslatedDocument): ReleaseDocumentRef {
-  return {
-    scopeKind: document.kind,
-    scopeSlug: document.slug,
-    entryId: document.kind === "collection" ? document.id : "",
-  };
 }
 
 /** The stage the language stands in, and who it waits for, in words. */

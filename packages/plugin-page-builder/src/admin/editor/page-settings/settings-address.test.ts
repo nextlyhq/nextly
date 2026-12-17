@@ -23,7 +23,11 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   },
 }));
 
-import { useSavedAddress, type SettingsAddress } from "./settings-address";
+import {
+  beforeSlug,
+  useSavedAddress,
+  type SettingsAddress,
+} from "./settings-address";
 
 const saved = (savedRevision: number): SettingsAddress => ({
   page: { collection: "pages", id: "p1" },
@@ -60,5 +64,27 @@ describe("the saved address read", () => {
     expect(refetch).not.toHaveBeenCalled();
     rerender({ revision: 1 });
     expect(refetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("what an address has before its slug", () => {
+  it.each([
+    ["a page at the site's root", "/home", "home", "/"],
+    ["pages a host serves beneath a path", "/blog/hello", "hello", "/blog/"],
+    // The parent is stored in the slug, so it is in the field already.
+    ["a page beneath another page", "/docs/start", "docs/start", "/"],
+    ["a slug the address encodes", "/caf%C3%A9-menu", "café-menu", "/"],
+  ])("gives it for %s", (_name, path, slug, before) => {
+    expect(beforeSlug(path, slug)).toBe(before);
+  });
+
+  it.each([
+    ["no address", null, "home"],
+    ["no saved slug", "/home", undefined],
+    ["an empty slug", "/", ""],
+    ["an address that does not end with the slug", "/p/12", "home"],
+    ["a slug that only ends a longer word", "/my-home", "home"],
+  ])("gives nothing for %s", (_name, path, slug) => {
+    expect(beforeSlug(path, slug)).toBeUndefined();
   });
 });

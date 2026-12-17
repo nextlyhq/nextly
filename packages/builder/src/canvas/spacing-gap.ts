@@ -141,13 +141,16 @@ export function gapReadingOf(block: Element): GapReading {
 }
 
 /**
- * Whether a computed length is zero in whatever unit it is in: `0px`, and
- * also `0%`, which a percentage gap keeps as its computed value. Read through
- * the one parse of a measurement, so a unit is never compared as a string.
+ * Whether a computed gap is no space: zero in whatever unit it is in (`0px`,
+ * and also `0%`, which a percentage gap keeps as its computed value), or
+ * `normal`, which a computed gap keeps as the keyword and the page spaces
+ * blocks in flow by nothing for. Read through the one parse of a
+ * measurement, so a unit is never compared as a string.
  */
 function isZeroLength(value: string | undefined): boolean {
   // A DOM that computes no gap (a test's) has nothing to read as zero.
-  return value !== undefined && measurementOfText(value)?.number === 0;
+  if (value === undefined) return false;
+  return value === "normal" || measurementOfText(value)?.number === 0;
 }
 
 /**

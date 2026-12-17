@@ -44,6 +44,13 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   // No history offered here: the bar draws no History.
   useDocumentViewHistory: () => null,
   DocumentHistoryPanel: () => null,
+  // No share, no publish holds and no rows for the page's menu here: each
+  // has its own component's tests.
+  DocumentSharePreview: ({ children }: { children: React.ReactNode }) =>
+    children,
+  useCanSharePreview: () => false,
+  useDocumentPublishHolds: () => null,
+  useDocumentMenuActions: () => null,
 }));
 vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
   // The real shell draws the bar, back control first; only what the bar's
@@ -81,16 +88,15 @@ vi.mock("../header-footer/region-done-dialog", () => ({
 }));
 vi.mock("../page-checks/page-read-meter", () => ({ PageReadMeter: nothing }));
 
-/** The editor's view, as much of it as the bar reads: a page's, or a set's. */
-function view(of: "page" | "set"): EditorView {
+/** The editor's view, as much of it as the bar reads: a page's. */
+function view(): EditorView {
   return {
-    editor: { document: { kind: of === "page" ? "page" : "header-footer" } },
-    page: { document: { kind: of === "page" ? "page" : "header-footer" } },
+    editor: { document: { kind: "page" } },
+    page: { document: { kind: "page" } },
     requestPanel: () => {},
     search: { setOpen: () => {} },
     chooseDevice: () => {},
     setPreviewWidth: () => {},
-    set: of === "set" ? {} : undefined,
     userId: "author-1",
     documentDirty: false,
     previewMode: false,
@@ -174,8 +180,8 @@ function memoryStore(): { read(): string | null; write(next: string): void } {
 }
 
 /** The builder's real shell, with the editor's own bar columns. */
-function Editor({ of }: { of: "page" | "set" }): React.JSX.Element {
-  const topBar = useEditorTopBar(view(of), PAGE);
+function Editor(): React.JSX.Element {
+  const topBar = useEditorTopBar(view(), PAGE);
   return (
     <BuilderShell
       onExit={() => {}}
@@ -198,13 +204,10 @@ function before(a: Element, b: Element): boolean {
 }
 
 describe("the builder's bar places the site's environment", () => {
-  it.each([
-    ["page", "title"],
-    ["set", "builder-set-title"],
-  ] as const)(
+  it.each([["page", "title"]] as const)(
     "right after the back control and before the title and status, on a %s's bar",
-    (of, titleId) => {
-      render(<Editor of={of} />);
+    (_of, titleId) => {
+      render(<Editor />);
       const back = screen.getByRole("button", { name: "Back to Pages" });
       const mark = screen.getByTestId("environment");
       const title = screen.getByTestId(titleId);

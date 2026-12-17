@@ -211,7 +211,7 @@ export function HiddenStatus({
 /**
  * "Change": the Advanced tab shown, its Visibility section opened, and focus
  * on Hide on's first toggle once it is on screen. A search that would keep
- * Hide on out is cleared first; "Only changed" keeps it, since a hidden block
+ * Hide on out is cleared first; "Set here" keeps it, since a hidden block
  * holds a value there. `undefined` where there is no other tab to go from.
  */
 function useToHideOn(

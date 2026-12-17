@@ -28,6 +28,7 @@ import type * as React from "react";
 import { computeFieldsBeside } from "@admin/lib/builder/takeoverLayout";
 
 import { effectiveFieldGate } from "../fields/field-admin-gates";
+import { FieldIdScopeContext } from "../fields/field-id-scope";
 
 import { DocumentAddressChip } from "./DocumentAddressChip";
 import { useEntryDetails, type EntryDetailsTarget } from "./entry-details-read";
@@ -60,6 +61,18 @@ export interface EntryFieldsOptions {
   group?: EntryFieldsGroup;
   /** Top-level field names drawn nowhere here. */
   leaveOut?: readonly string[];
+  /**
+   * @experimental Top-level field names drawn here, for a surface with room
+   * for a few: the form draws them in its own order, by its own rules, and no
+   * other. An empty list draws none; left out, every field of the group is.
+   */
+  only?: readonly string[];
+  /**
+   * @experimental A prefix for the fields' element ids, for a surface drawing
+   * fields another part of the screen draws as well: without one, a label
+   * here names, and moves the focus to, the other drawing's control.
+   */
+  idScope?: string;
   /**
    * @experimental For the dialog: the label the slug is drawn under as the
    * entry's address, where the surface names that address otherwise (it
@@ -436,6 +449,17 @@ function withoutLeftOut<T extends { name?: string }>(
   return fields.filter(f => !out.has(f.name ?? ""));
 }
 
+/** The fields a surface asks for: all but those it leaves out, or only some. */
+function askedFor<T extends { name?: string }>(
+  fields: T[],
+  { leaveOut, only }: Pick<EntryFieldsOptions, "leaveOut" | "only">
+): T[] {
+  const kept = withoutLeftOut(fields, leaveOut);
+  if (only === undefined) return kept;
+  const names = new Set(only);
+  return kept.filter(f => f.name !== undefined && names.has(f.name));
+}
+
 /**
  * The panel for one asking field, or NULL when it would have nothing in it.
  *
@@ -467,16 +491,14 @@ export function fieldsBesidePanel(
 ): React.ReactNode | null {
   const beside = computeFieldsBeside(allFields, excludePath, options.values);
   const group = options.group;
-  const page =
-    group === "content" ? [] : withoutLeftOut(beside.page, options.leaveOut);
-  const content =
-    group === "page" ? [] : withoutLeftOut(beside.content, options.leaveOut);
+  const page = group === "content" ? [] : askedFor(beside.page, options);
+  const content = group === "page" ? [] : askedFor(beside.content, options);
   if (page.length === 0 && content.length === 0) return null;
   // Warned about only where the slug is actually offered AND the document has
   // an address to break: a notice on a document nobody can reach is noise, and
   // one beside a field this panel is not showing points at nothing.
   const slug = page.find(f => f.name === "slug");
-  return (
+  const panel = (
     <EntryFieldsPanel
       page={page}
       content={content}
@@ -497,5 +519,11 @@ export function fieldsBesidePanel(
           : undefined
       }
     />
+  );
+  if (options.idScope === undefined) return panel;
+  return (
+    <FieldIdScopeContext.Provider value={options.idScope}>
+      {panel}
+    </FieldIdScopeContext.Provider>
   );
 }

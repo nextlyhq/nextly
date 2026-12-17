@@ -112,8 +112,10 @@ function styleInBox(
     block.parentElement?.classList.contains(CHILD_GAP_CLASS) === true;
   const late = moves && block.style.transitionProperty === "";
   // A margin is read in px, as a browser computes it: a gap of zero in any
-  // unit (`0%`, `0rem`) draws a margin of `0px`.
-  const drawnGap = Number.parseFloat(gap) === 0 ? "0px" : gap;
+  // unit (`0%`, `0rem`) draws a margin of `0px`, and so does `normal`, which
+  // the page writes as no space in flow.
+  const drawnGap =
+    gap === "normal" || Number.parseFloat(gap) === 0 ? "0px" : gap;
   const taken = spaced || late ? drawnGap : "0px";
   return {
     display: "block",
@@ -207,6 +209,14 @@ describe("whose space a block's top margin is", () => {
       expect(gapReadingOf(third)).toEqual({ kind: "none" });
       vi.restoreAllMocks();
     }
+  });
+
+  it("is no one's where the gap is normal, which is no space between blocks", () => {
+    // A computed `row-gap` keeps the keyword, and the page spaces blocks in
+    // flow by nothing for it.
+    const [, second, third] = boxDrawn("block", { gap: "normal" });
+    expect(gapReadingOf(second)).toEqual({ kind: "none" });
+    expect(gapReadingOf(third)).toEqual({ kind: "none" });
   });
 
   it("is the block's own where the gap is a small length, not zero", () => {

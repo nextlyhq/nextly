@@ -6,12 +6,12 @@
  * gear opens in a dialog, so an admin who never opens the builder finds them
  * and the two cannot disagree.
  *
- * Registered with no permission of its own, since a page asks one permission
- * and its tabs answer to two: General, Screen sizes and Code show to those
- * who may manage the site (`manage-page-builder-site`), Fonts to those who
- * may change its design (`update-site-style`), and someone holding neither
- * is told so in place of the tabs. Every write on it asks its own permission
- * at the server, whoever opened the page.
+ * Registered for either permission its tabs answer to: General, Screen sizes
+ * and Code show to those who may manage the site
+ * (`manage-page-builder-site`), Fonts to those who may change its design
+ * (`update-site-style`), and someone holding neither is refused the page.
+ * Every write on it asks its own permission at the server, whoever opened the
+ * page.
  *
  * @module admin/settings/SettingsPage
  */
@@ -41,6 +41,7 @@ import {
 } from "../editor/site-settings/settings-site";
 import { PageBuilderBreadcrumb } from "../page-breadcrumb";
 
+import { askedSettingsTab } from "./settings-address";
 import {
   SETTINGS_TITLE,
   settingsIntro,
@@ -95,17 +96,14 @@ function useDiscardsHere(): StyleReplay {
 }
 
 /**
- * Page Builder → Settings.
+ * Page Builder → Settings. It opens on the tab its address asks for, where
+ * this person sees it, and on the first one they see otherwise.
  *
- * @param props.initialTab - The tab it opens on, where this person sees it:
- *   Fonts from the Fonts menu item; General otherwise
  * @returns The page
  */
-export function PageBuilderSettingsPage({
-  initialTab,
-}: {
-  initialTab?: SettingsTab;
-} = {}): JSX.Element {
+export function PageBuilderSettingsPage(): JSX.Element {
+  // Read once: the tabs keep which one is shown from there.
+  const [initialTab] = useState(() => askedSettingsTab(window.location.search));
   const config = usePluginClientConfig(PLUGIN_SOURCE);
   // The host's code-stated style, which a stored set of breakpoints sits
   // over and which an emptied set would bring back.

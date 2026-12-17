@@ -267,7 +267,7 @@ function RowContent({
   );
 }
 
-/** A row's count, muted while it is a zero not counted yet. */
+/** A row's count, muted while it is a zero that is not whole. */
 export function ReachChip({
   reach,
 }: {

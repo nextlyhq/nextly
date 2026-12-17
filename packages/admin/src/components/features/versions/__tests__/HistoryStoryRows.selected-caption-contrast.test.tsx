@@ -275,6 +275,50 @@ function expectReadableHovered(caption: HTMLElement, row: HTMLElement): void {
   ).toBeGreaterThanOrEqual(SMALL_TEXT);
 }
 
+/**
+ * The fill an unselected row paints while hovered, from its classes as
+ * written: its one `hover:bg-*` class, with its opacity.
+ */
+function unselectedHoverFill(row: HTMLElement): {
+  token: string;
+  opacity: number;
+} {
+  const found = /(?:^|\s)hover:bg-([a-z-]+)(?:\/(\d+))?(?=\s|$)/.exec(
+    row.getAttribute("class") ?? ""
+  );
+  const token = found?.[1];
+  if (!token || !scale.has(`--color-${token}`)) {
+    throw new Error("no hover fill on the row");
+  }
+  return { token, opacity: found[2] ? Number(found[2]) / 100 : 1 };
+}
+
+/** A caption's own ink on the unselected row's hovered fill, lowest first. */
+function expectReadableOnHover(caption: HTMLElement, row: HTMLElement): void {
+  const ink = nearestColour(caption, "text");
+  const fill = unselectedHoverFill(row);
+  const measured = Object.entries(CONTEXTS).flatMap(([state, ctx]) =>
+    SURFACES.map(surface => {
+      const ground = compositeOver(
+        paint(fill, ctx),
+        paint({ token: surface, opacity: 1 }, ctx)
+      );
+      const words = compositeOver(paint(ink, ctx), ground);
+      return {
+        ratio: contrastRatio(words, ground),
+        where: `hovered ${state} ${surface}`,
+      };
+    })
+  );
+  measured.sort((a, b) => a.ratio - b.ratio);
+  const [lowest] = measured;
+  if (!lowest) throw new Error("nothing measured");
+  expect(
+    lowest.ratio,
+    `"${caption.textContent}" in text-${ink.token} reads ${lowest.ratio.toFixed(2)}:1 on ${lowest.where}`
+  ).toBeGreaterThanOrEqual(SMALL_TEXT);
+}
+
 const scope: VersionScope = {
   kind: "collection",
   slug: "posts",
@@ -360,5 +404,49 @@ describe("the selected version row's muted captions", () => {
     const lead = row.querySelector("time");
     if (!lead) throw new Error("no lead time in the row");
     expectReadableHovered(lead, row);
+  });
+});
+
+describe("an unselected version row while hovered", () => {
+  // The hover only says "this row can be chosen": the row keeps its own
+  // inks, so the fill under them must carry those inks in every state. A
+  // brand recolours the accent to any colour, and a translucent accent under
+  // the muted caption fell to about 2.2:1 in dark mode under the e2e brand.
+  function renderUnselectedRow(): HTMLElement {
+    render(
+      <VersionStoryRow
+        scope={scope}
+        entry={{
+          version: version(3, 3),
+          parts: [],
+          publish: false,
+          folded: [],
+        }}
+        previous={() => FIRST}
+        partsLabel={(): string => ""}
+        summarised={false}
+        selected={null}
+        onSelect={vi.fn()}
+      />
+    );
+    return screen.getByRole("button", { name: /Version 3/ });
+  }
+
+  it("keeps the version number and the changed-fields line readable", () => {
+    const row = renderUnselectedRow();
+    const number = screen.getByText("Version").parentElement;
+    if (!number) throw new Error("no version-number caption");
+    expect(bareClasses(number)).toContain("text-muted-foreground");
+    expectReadableOnHover(number, row);
+    const summary = within(row).getByText("The first recorded version");
+    expect(bareClasses(summary)).toContain("text-muted-foreground");
+    expectReadableOnHover(summary, row);
+  });
+
+  it("keeps the lead text readable", () => {
+    const row = renderUnselectedRow();
+    const lead = row.querySelector("time");
+    if (!lead) throw new Error("no lead time in the row");
+    expectReadableOnHover(lead, row);
   });
 });

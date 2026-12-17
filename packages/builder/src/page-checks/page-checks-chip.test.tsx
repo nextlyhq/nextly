@@ -121,14 +121,16 @@ describe("the count beside Publish", () => {
     const word = chip().querySelector("[data-topbar-word]");
     expect(word?.textContent).toBe(" checks");
     expect(chip().textContent).toBe("2 checks");
-    expect(screen.getByRole("button", { name: "2 checks" })).toBe(chip());
+    expect(
+      screen.getByRole("button", { name: "2 checks: 2 suggestions" })
+    ).toBe(chip());
     // Its tooltip says the word a pointer cannot see once it steps aside.
-    expect(chip().getAttribute("title")).toBe("2 checks");
+    expect(chip().getAttribute("title")).toBe("2 checks: 2 suggestions");
     redraw(page({ a: undefined, b: "Two" }));
     expect(chip().querySelector("[data-topbar-word]")?.textContent).toBe(
       " check"
     );
-    expect(chip().getAttribute("title")).toBe("1 check");
+    expect(chip().getAttribute("title")).toBe("1 check: 1 suggestion");
   });
 
   it("CONTROL: keeps Checks whole at none, with nothing to set aside", () => {

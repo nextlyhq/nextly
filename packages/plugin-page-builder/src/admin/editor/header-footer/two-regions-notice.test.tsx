@@ -18,9 +18,33 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { LayoutArea } from "../../../collections/areas";
 
+/** The right panel around the notice, and which row it was asked to show. */
+const panel = vi.hoisted(() => ({
+  history: null as { open: boolean; setOpen: (open: boolean) => void } | null,
+  show: vi.fn(),
+  focusPart: vi.fn(),
+}));
+
+vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useDocumentViewHistory: () => panel.history,
+}));
+vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useShowInspector: () => panel.show,
+}));
+vi.mock("../page-settings/page-part-focus", () => ({
+  focusPagePart: panel.focusPart,
+}));
+
 import { pageAsDrawn, TwoRegionsNotices } from "./two-regions-notice";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  panel.history = null;
+  panel.show.mockReset();
+  panel.focusPart.mockReset();
+});
 
 const section = (id: string, as: string): BlockNode => ({
   id,
@@ -64,7 +88,7 @@ function draw({
   pageId = "page-1",
   componentArea = (): LayoutArea | undefined => undefined,
   onSelect = vi.fn(),
-  onOpenSettings = vi.fn(),
+  onLeaveSelection = vi.fn(),
 }: {
   nodes: BlockNode[];
   regionCards?: ReturnType<typeof cards>;
@@ -72,7 +96,7 @@ function draw({
   pageId?: string | null;
   componentArea?: (id: string) => LayoutArea | undefined;
   onSelect?: (id: string) => void;
-  onOpenSettings?: () => void;
+  onLeaveSelection?: () => void;
 }) {
   const props = {
     nodes,
@@ -81,7 +105,7 @@ function draw({
     pageId,
     store,
     onSelect,
-    onOpenSettings,
+    onLeaveSelection,
   };
   const view = render(<TwoRegionsNotices {...props} />);
   return {
@@ -144,14 +168,43 @@ describe("TwoRegionsNotices", () => {
     expect(onSelect).toHaveBeenCalledWith("own-header");
   });
 
-  it("opens Page settings for the header & footer choice", () => {
-    const onOpenSettings = vi.fn();
-    draw({ nodes: [section("own-header", "header")], onOpenSettings });
+  it("brings the page's settings into the right panel, and lands on the area's own row", () => {
+    const onLeaveSelection = vi.fn();
+    const change = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Change in Page settings" })
+      );
+    draw({ nodes: [section("own-header", "header")], onLeaveSelection });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Change in Page settings" })
-    );
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    change();
+    expect(onLeaveSelection).toHaveBeenCalledTimes(1);
+    // Shown first where the author hid it.
+    expect(panel.show).toHaveBeenCalledTimes(1);
+    expect(panel.focusPart).toHaveBeenCalledExactlyOnceWith("header");
+
+    cleanup();
+    draw({ nodes: [section("own-footer", "footer")] });
+    change();
+    expect(panel.focusPart).toHaveBeenLastCalledWith("footer");
+  });
+
+  it("closes the list of saved versions, which takes the panel's place, only where it is open", () => {
+    const setOpen = vi.fn();
+    panel.history = { open: true, setOpen };
+    const nodes = [section("own-header", "header")];
+    draw({ nodes });
+    const change = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Change in Page settings" })
+      );
+    change();
+    expect(setOpen).toHaveBeenCalledExactlyOnceWith(false);
+
+    cleanup();
+    panel.history = { open: false, setOpen };
+    draw({ nodes });
+    change();
+    expect(setOpen).toHaveBeenCalledTimes(1);
   });
 
   it("stays dismissed for this page and person, after a reload too", () => {

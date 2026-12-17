@@ -42,6 +42,7 @@ import {
 import type { StyleControl } from "../../styles/style-controls";
 import { logicalSideGroup, type SideBox } from "../../styles/style-sides";
 import { readStyleValue } from "../../styles/style-values";
+import { valuesForField } from "../../styles/style-variables";
 import { withSectionFold } from "../panel-folds";
 import { usePanelFolds } from "../panel-folds-context";
 
@@ -249,12 +250,17 @@ function rowText(shown: RowShown, named: Named): string {
   return named.custom ? customSpacing(named.name) : named.name;
 }
 
-/** A row's list: None and a Section's steps first, then the site's values. */
+/**
+ * A row's list: None and a Section's steps first, then the site's values for
+ * the row's kind of spacing, and apart from them the ones for another.
+ */
 function stepsFor(
   control: StyleControl,
   reading: RowReading,
   tokens: SiteTokenSet,
-  mode: ReturnType<typeof useCanvasTokenMode>
+  mode: ReturnType<typeof useCanvasTokenMode>,
+  /** The variable the row holds, listed whatever it is for. */
+  held: string | undefined
 ): SpacingSteps {
   const none: SpacingStep = {
     key: "none",
@@ -284,18 +290,19 @@ function stepsFor(
   const presets = spacingPresets(control, tokens, mode).filter(
     variable => !own.has(variable.identity)
   );
-  const rest = presets.map(
-    (variable): SpacingStep => ({
-      key: variableKey(variable.identity),
-      label: variableLabel(variable, presets),
-      value: { $token: variable.identity },
-      size: stepRange(variable),
-    })
-  );
+  const stepOf = (variable: SiteVariable): SpacingStep => ({
+    key: variableKey(variable.identity),
+    label: variableLabel(variable, presets),
+    value: { $token: variable.identity },
+    size: stepRange(variable),
+  });
+  const values = valuesForField(presets, control.leaf.cssProperty, held);
+  const fitting = values.fitting.map(stepOf);
+  const more = values.rest.map(stepOf);
   // Without a Section's steps the site's values are the steps themselves.
   return axis === undefined
-    ? { lead: [...lead, ...rest], rest: [] }
-    : { lead, rest };
+    ? { lead: [...lead, ...fitting], rest: undefined, more }
+    : { lead, rest: fitting, more };
 }
 
 /** What a side's value in force is read with. */
@@ -792,7 +799,13 @@ function GroupRow({
       text={rowText(shown, named)}
       own={own}
       chosen={chosen}
-      steps={stepsFor(control, reading, group.tokens, group.mode)}
+      steps={stepsFor(
+        control,
+        reading,
+        group.tokens,
+        group.mode,
+        chosen === undefined ? undefined : named.variable?.identity
+      )}
       control={control}
       custom={custom}
       inForce={inForceHint(shown, named, width)}

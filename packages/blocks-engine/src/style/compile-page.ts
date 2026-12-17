@@ -85,6 +85,12 @@ import {
   DEFAULT_TOKEN_PREFIX,
 } from "./declarations";
 import {
+  flowGapRules,
+  flowReadingOwnGap,
+  flowWithOwnGap,
+  typesWithOwnFlowGap,
+} from "./flow-gap";
+import {
   classNameOf,
   isDefaultLook,
   isLook,
@@ -464,6 +470,33 @@ export function compilePageCss(
     }
   }
 
+  // The library is one site-settings record read by every page compile, and it arrives whether or
+  // not anything validated it. A non-array — `{}` from a corrupt row — reaches a spread inside
+  // `orderedNamedClasses` and throws, which would take down rendering for every page on the site
+  // rather than costing the styling of the classes nobody can read.
+  const storedLibrary: unknown = ctx.namedClasses;
+  // Bounded BEFORE anything copies, sorts or scans it. The library is site-level persisted data
+  // read on every page render, and a corrupt settings row holding a very large array would be
+  // allocated and sorted in full each time — the document walk is capped and the warnings are
+  // capped, so this was the one unbounded read left on the path.
+  const wholeLibrary: readonly NamedClass[] = Array.isArray(storedLibrary)
+    ? (storedLibrary as readonly NamedClass[])
+    : [];
+  const library = namedClassesRead(wholeLibrary);
+
+  // The container types whose blocks take a gap of their own in block flow,
+  // read before any tier is written: the type's flow rule then spaces through
+  // the property each tier's gap sets (`flow-gap`). Every other type writes
+  // exactly what it wrote before.
+  const ownFlowGapTypes = typesWithOwnFlowGap({
+    nodes,
+    spaces: type => Object.hasOwn(ctx.childGaps ?? {}, type),
+    bases,
+    library,
+    contexts,
+    tokenPrefix,
+  });
+
   // The space each container puts between its children. After every block
   // default rather than beside each one, so no child type's own margin reset —
   // which sorts after its container's type as often as before it — can cancel
@@ -513,7 +546,13 @@ export function compilePageCss(
     const typeClass = `.${escapeIdentifier(blockTypeClassName(type))}`;
     // The type AND the marker, so the marker alone switches the gap off.
     const container = `${typeClass}.${CHILD_GAP_CLASS}`;
-    flowGaps.set(type, flow.declarations);
+    // Where the type's blocks take a gap of their own, every flow margin the
+    // tiers write reads it, with the type's gap where none is in force.
+    const ownGap = ownFlowGapTypes.has(type);
+    const flowMargin = ownGap
+      ? flowReadingOwnGap(flow.declarations)
+      : flow.declarations;
+    flowGaps.set(type, flowMargin);
     // A part that takes the root's `display` holds the blocks it lays out
     // (an Accordion item's body), so their space is written there too; the
     // root's own children stay spaced as they were.
@@ -526,7 +565,9 @@ export function compilePageCss(
           `${container} ${FLOW_CHILDREN}`,
           ...laidOut,
         ].join(", ")})`,
-        declarations: flow.declarations,
+        declarations: ownGap
+          ? flowWithOwnGap(flow.declarations)
+          : flow.declarations,
       },
       {
         selector: `${defaultsAnchor} :where(${[typeClass, ...spacedIn].join(", ")})`,
@@ -539,13 +580,25 @@ export function compilePageCss(
       ...layoutModeRules(
         Object.hasOwn(bases, type) ? bases[type] : undefined,
         container,
-        flow.declarations,
+        flowMargin,
         contexts,
         defaultsAnchor,
         tokenPrefix,
         stateSelectorsOfCompile,
         routes
-      )
+      ),
+      // The gap the type's own defaults state, after the reset above.
+      ...(ownGap
+        ? flowGapRules(
+            Object.hasOwn(bases, type) ? bases[type] : undefined,
+            container,
+            contexts,
+            defaultsAnchor,
+            tokenPrefix,
+            stateSelectorsOfCompile,
+            routes
+          )
+        : [])
     );
   }
 
@@ -584,19 +637,6 @@ export function compilePageCss(
   // and sharing one budget across the whole tier lets a single unreferenced entry spend it before
   // any later class is read. Either way one bad entry strips styling from a page that never
   // referenced it.
-  // The library is one site-settings record read by every page compile, and it arrives whether or
-  // not anything validated it. A non-array — `{}` from a corrupt row — reaches a spread inside
-  // `orderedNamedClasses` and throws, which would take down rendering for every page on the site
-  // rather than costing the styling of the classes nobody can read.
-  const storedLibrary: unknown = ctx.namedClasses;
-  // Bounded BEFORE anything copies, sorts or scans it. The library is site-level persisted data
-  // read on every page render, and a corrupt settings row holding a very large array would be
-  // allocated and sorted in full each time — the document walk is capped and the warnings are
-  // capped, so this was the one unbounded read left on the path.
-  const wholeLibrary: readonly NamedClass[] = Array.isArray(storedLibrary)
-    ? (storedLibrary as readonly NamedClass[])
-    : [];
-  const library = namedClassesRead(wholeLibrary);
   if (library.length < wholeLibrary.length) {
     pushBoundedWarning(warningAllowance, warnings, {
       path: "/classes",
@@ -720,6 +760,7 @@ export function compilePageCss(
       wearers: readings,
       containers,
       flowGaps,
+      ownFlowGapTypes,
       defaultsAnchor,
       stateSelectors: stateSelectorsOfCompile,
     })
@@ -779,17 +820,30 @@ export function compilePageCss(
     for (const type of [...(classWearers.get(cls.id) ?? [])].sort()) {
       const flow = flowGaps.get(type);
       if (flow === undefined) continue;
+      const wearer = `.${escapeIdentifier(blockTypeClassName(type))}.${CHILD_GAP_CLASS}${classSelector}`;
       rules.push(
         ...layoutModeRules(
           cls.styles,
-          `.${escapeIdentifier(blockTypeClassName(type))}.${CHILD_GAP_CLASS}${classSelector}`,
+          wearer,
           flow,
           contexts,
           defaultsAnchor,
           tokenPrefix,
           stateSelectorsOfCompile,
           layoutRoutesOf(routing, type)
-        )
+        ),
+        // And its gap, where the type's blocks take one in flow.
+        ...(ownFlowGapTypes.has(type)
+          ? flowGapRules(
+              cls.styles,
+              wearer,
+              contexts,
+              defaultsAnchor,
+              tokenPrefix,
+              stateSelectorsOfCompile,
+              layoutRoutesOf(routing, type)
+            )
+          : [])
       );
     }
   }
@@ -889,6 +943,18 @@ export function compilePageCss(
         stateSelectorsOfCompile,
         layoutRoutesOf(routing, node.type)
       ),
+      // The block's own gap, spacing its blocks in flow; last, so it wins.
+      ...(flowGaps.has(node.type) && ownFlowGapTypes.has(node.type)
+        ? flowGapRules(
+            node.styles,
+            `.${className}.${CHILD_GAP_CLASS}`,
+            contexts,
+            defaultsAnchor,
+            tokenPrefix,
+            stateSelectorsOfCompile,
+            layoutRoutesOf(routing, node.type)
+          )
+        : []),
     ];
     // Held out of the sheet when the node can be pruned at read time. Serialized on its own, so
     // each entry carries whatever at-rules its own contexts opened and a reader can append it
@@ -1155,6 +1221,8 @@ interface StarredLookCompile {
   readonly containers: ContainerReading;
   /** The flow margins each container type in the document writes, by type. */
   readonly flowGaps: ReadonlyMap<string, readonly Declaration[]>;
+  /** The container types whose blocks take a gap of their own in flow. */
+  readonly ownFlowGapTypes: ReadonlySet<string>;
   readonly defaultsAnchor: string;
   readonly stateSelectors: Parameters<typeof layoutModeRules>[6];
 }
@@ -1272,14 +1340,30 @@ function starredLayoutRules(
 ): CssRule[] {
   const flow = about.flowGaps.get(type);
   if (flow === undefined) return [];
-  return layoutModeRules(
-    look.styles,
-    `${selector}.${CHILD_GAP_CLASS}`,
-    flow,
-    about.contexts,
-    about.defaultsAnchor,
-    about.tokenPrefix,
-    about.stateSelectors,
-    layoutRoutesOf(about.routing, type)
-  );
+  const container = `${selector}.${CHILD_GAP_CLASS}`;
+  const routes = layoutRoutesOf(about.routing, type);
+  return [
+    ...layoutModeRules(
+      look.styles,
+      container,
+      flow,
+      about.contexts,
+      about.defaultsAnchor,
+      about.tokenPrefix,
+      about.stateSelectors,
+      routes
+    ),
+    // And its gap, where the type's blocks take one in flow.
+    ...(about.ownFlowGapTypes.has(type)
+      ? flowGapRules(
+          look.styles,
+          container,
+          about.contexts,
+          about.defaultsAnchor,
+          about.tokenPrefix,
+          about.stateSelectors,
+          routes
+        )
+      : []),
+  ];
 }

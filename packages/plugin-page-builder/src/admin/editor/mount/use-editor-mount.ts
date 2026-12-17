@@ -50,7 +50,14 @@ import {
 // and sonner keeps its queue in module state, so a toast published into another
 // bundled copy would never reach it.
 import { toast } from "@nextlyhq/ui";
-import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import type { ComponentFromSelectionAction } from "../../../library-contract";
 import { useEditorNotices } from "../../carry-over-notice";
@@ -69,9 +76,14 @@ import {
 } from "../../pattern-capability-client";
 import { useEditedComponentVariants } from "../../variant-use-client";
 import { useConnectStyleHistory } from "../design/site-style-history";
+import {
+  EditorReadOnlyContext,
+  type EditorReadOnly,
+} from "../editor-read-only";
 
 import { shellPreferenceStore } from "./editor-preference-stores";
 import { useKeptEditor, type KeptEditorMount } from "./kept-editor";
+import { useReadOnlyGuard } from "./read-only-guard";
 import { useRestorableEditorState } from "./restore-as-edit";
 import { documentFrom, PLUGIN_SOURCE } from "./stored-document";
 import { finishInlineEdit } from "./use-host-commit";
@@ -410,14 +422,7 @@ export function useEditorMount(
    * The field's value as last loaded or saved, which locks keep against;
    * undefined for an entry never saved.
    */
-  savedValue?: unknown,
-  /**
-   * Said when an edit is asked of a page that has none of its own: on a
-   * header & footer set's screen, whose page is a placeholder, every edit of
-   * it is refused with these words, whichever surface asked. Absent, the
-   * page is edited as always.
-   */
-  pageless?: string
+  savedValue?: unknown
 ): EditorMount {
   // The core blocks and every block a plugin contributed, before anything
   // reads the registry. Inside the component that mounts the editor rather
@@ -473,7 +478,7 @@ export function useEditorMount(
   const judged = useJudgedEdits(documentLimits, componentLibrary, notices);
   // With a recovery point's restore as one edit, so the author can undo it,
   // and a history kept while the read-only page was drawn (`kept-editor`).
-  const { page, editing, kept } = useEditedState(
+  const { page, editing, kept, readOnly } = useEditedState(
     {
       initialDocument,
       ...judged,
@@ -486,8 +491,7 @@ export function useEditorMount(
       stored,
     },
     kinds,
-    judged,
-    { sentence: pageless, raise: notices.raise }
+    judged
   );
   /*
    * Which document the editor edits: the page, or a header or footer of its
@@ -571,6 +575,7 @@ export function useEditorMount(
     componentVariants,
     offerEditComponent,
     kept,
+    readOnly,
   };
 }
 
@@ -614,6 +619,11 @@ export type EditorMount = {
   offerEditComponent: (open: OpenComponent | undefined) => void;
   /** The page's save point kept with its history (`useKeptEditor`). */
   kept: KeptEditorMount;
+  /**
+   * Why the page may only be looked at, for as long as the editor is open,
+   * or `undefined` where it is edited: each part leaves out what edits.
+   */
+  readOnly: EditorReadOnly | undefined;
 };
 
 /**
@@ -625,60 +635,29 @@ export type EditorMount = {
 function useEditedState(
   args: Parameters<typeof useRestorableEditorState>[0],
   kinds: readonly DocumentKind[] | undefined,
-  judged: RegionStateArgs,
-  pageless: {
-    readonly sentence: string | undefined;
-    readonly raise: (sentence: string) => void;
-  }
-): { page: EditorState; editing: EditingTargetState; kept: KeptEditorMount } {
+  judged: RegionStateArgs
+): {
+  page: EditorState;
+  editing: EditingTargetState;
+  kept: KeptEditorMount;
+  readOnly: EditorReadOnly | undefined;
+} {
+  // Why the page may only be looked at, for as long as the editor is open,
+  // as the view that opened it says: every edit of it is then refused,
+  // whichever surface asked (`read-only-guard`).
+  const readOnly = useContext(EditorReadOnlyContext);
   // Started from a history kept while the builder's view drew the read-only
   // page, on the same page, and this editor's own kept as it leaves.
   const kept = useKeptEditor(args.initialDocument);
-  const page = usePagelessGuard(
+  // Refusing every edit for someone who may only look at the page, before
+  // anything is handed it, so no surface can reach an edit around the guard.
+  const page = useReadOnlyGuard(
     useRestorableEditorState({ ...args, keeping: kept.keeping }, kinds),
-    usePagelessRefusal(pageless.sentence, pageless.raise)
+    readOnly
   );
   const editing = useEditingTarget(page, judged);
   useConnectStyleHistory(editing.active.recordStep);
-  return { page, editing, kept };
-}
-
-/** How an edit of a page that has none of its own is refused. */
-interface PagelessRefusal {
-  readonly sentence: string;
-  readonly raise: (sentence: string) => void;
-}
-
-/** The refusal for a pageless screen, one object while its parts are the same. */
-function usePagelessRefusal(
-  sentence: string | undefined,
-  raise: (sentence: string) => void
-): PagelessRefusal | undefined {
-  return useMemo(
-    () => (sentence === undefined ? undefined : { sentence, raise }),
-    [sentence, raise]
-  );
-}
-
-/**
- * The page's state, with every edit of it refused where the page is a
- * placeholder: its apply answers nothing, as a refused edit does, and says
- * why. Everything else (selection, history, the style steps) is the state's
- * own. A header or footer edited in place has a state of its own, which this
- * leaves alone.
- */
-export function usePagelessGuard(
-  page: EditorState,
-  pageless: PagelessRefusal | undefined
-): EditorState {
-  return useMemo(() => {
-    if (pageless === undefined) return page;
-    const refuse = (): null => {
-      pageless.raise(pageless.sentence);
-      return null;
-    };
-    return { ...page, apply: refuse, applyAll: refuse };
-  }, [page, pageless]);
+  return { page, editing, kept, readOnly };
 }
 
 /**

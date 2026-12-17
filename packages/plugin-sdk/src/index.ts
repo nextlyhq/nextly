@@ -419,6 +419,8 @@ export { PENDING_CHANGE_KEY } from "nextly/reserved-filter-keys";
  *   a warning, or not run, with a warning saying why) — are also
  *   `@experimental`, as are `PluginFieldCodegen` / `PluginFieldCodegenImport`:
  *   the codegen callbacks are new and unexercised by a first-party plugin.
+ *   `PermissionHolding` (a permission's `grantOnCreationToHoldersOf`) is
+ *   `@experimental` too.
  */
 export type {
   PluginDefinition,
@@ -428,6 +430,7 @@ export type {
   PluginContext,
   PluginHookRegistry,
   PluginPermission,
+  PermissionHolding,
   PluginRole,
   PluginEmailProvider,
   PluginEmailTemplate,
