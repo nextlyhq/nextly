@@ -80,8 +80,25 @@ export interface ChoicesReadCarryDeps {
   readonly warn: (message: string, meta?: Record<string, unknown>) => void;
 }
 
-/** The Direct API surface the carry reads and writes through. */
-export type ChoicesReadCarryDirectApi = Pick<Nextly, "roles" | "permissions">;
+/**
+ * The Direct API surface the carry reads and writes through. The write is
+ * stated structurally: `roles.addPermission` adds under the lock on the
+ * role's row (the Direct API's own roles writer for one permission), and the
+ * integration test drives it through the real instance.
+ */
+export type ChoicesReadCarryDirectApi = Omit<
+  Pick<Nextly, "roles" | "permissions">,
+  "roles"
+> & {
+  roles: Pick<Nextly["roles"], "find" | "getPermissions"> & {
+    addPermission(args: {
+      roleId: string;
+      action: string;
+      resource: string;
+      overrideAccess: true;
+    }): Promise<{ added: boolean }>;
+  };
+};
 
 /**
  * Carry the components' read once the boot has finished. NOT awaited by the
@@ -116,7 +133,12 @@ export function lastCarryAtStart(): Promise<void> | undefined {
 async function carryAtStart(deps: ChoicesReadCarryDeps): Promise<void> {
   try {
     const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
-    await carryChoicesRead({ ...deps, nextly: await getCachedNextly() });
+    // The instance answers the structural surface above; the assertion names
+    // the seam, and the integration test drives it through the real API.
+    await carryChoicesRead({
+      ...deps,
+      nextly: (await getCachedNextly()) as unknown as ChoicesReadCarryDirectApi,
+    });
   } catch (error) {
     deps.warn(
       "[page-builder] the components' read could not be carried to the roles holding the retired layouts read; the next start will try again",
@@ -139,10 +161,11 @@ export async function carryChoicesRead(
   // Nothing to grant where the components have no read: a permission no row
   // names can sit on no role, so there is nothing to carry and nothing a
   // retry would do differently. Marked done, like an install whose cleanup
-  // has already retired the old read.
-  const componentsRead = await readComponentsRead(deps);
-  if (componentsRead !== null) {
-    await carryToRoles(deps, componentsRead);
+  // has already retired the old read. The add below names the permission by
+  // its action and resource and creates no row, so the read must be here
+  // before any role is granted it.
+  if ((await readComponentsRead(deps)) !== null) {
+    await carryToRoles(deps);
   }
   // LAST, in the seed's own order (`ensure-default`): a carry that fails
   // part way writes no marker, so the next start retries whole.
@@ -190,8 +213,7 @@ async function readComponentsRead(
  * the state an upgraded site's custom role is in.
  */
 async function carryToRoles(
-  deps: ChoicesReadCarryDeps & { readonly nextly: ChoicesReadCarryDirectApi },
-  componentsRead: HeldRead
+  deps: ChoicesReadCarryDeps & { readonly nextly: ChoicesReadCarryDirectApi }
 ): Promise<void> {
   for (let page = 1; ; page += 1) {
     const roles = await deps.nextly.roles.find({
@@ -215,23 +237,22 @@ async function carryToRoles(
           permission.resource.toLowerCase() === deps.components.toLowerCase()
       );
       if (!heldRetiredRead || heldComponentsRead) continue;
-      // The set is a replace, so the role is set to what it holds plus the
-      // one read it should gain: the writer writes only the difference, so
-      // nothing else about the role moves.
-      await deps.nextly.roles.setPermissions({
+      // Added, not replaced: the writer reads what the role holds under the
+      // lock on the role's row and adds the one read to that, so an
+      // administrator's change landing while the carry runs is kept — a
+      // replace from the list this loop read would take it back off.
+      const { added } = await deps.nextly.roles.addPermission({
         roleId: role.id,
-        permissionIds: [
-          ...new Set([
-            ...held.map(permission => permission.id),
-            componentsRead.id,
-          ]),
-        ],
+        action: "read",
+        resource: deps.components,
         overrideAccess: true,
       });
-      deps.warn(
-        "[page-builder] a role holding the retired layouts read was granted the components' read, which the header & footer choices are read by",
-        { role: role.slug }
-      );
+      if (added) {
+        deps.warn(
+          "[page-builder] a role holding the retired layouts read was granted the components' read, which the header & footer choices are read by",
+          { role: role.slug }
+        );
+      }
     }
     if (!roles.meta.hasNext) return;
   }

@@ -241,6 +241,32 @@ export interface SetRolePermissionsArgs extends DirectAPIConfig {
 }
 
 /**
+ * Arguments for adding one permission to a role, without naming the role's
+ * other permissions: what the role holds when the add runs is what it keeps.
+ *
+ * @example
+ * ```typescript
+ * await nextly.roles.addPermission({
+ *   roleId: 'role-123',
+ *   action: 'read',
+ *   resource: 'posts',
+ * });
+ * ```
+ */
+export interface AddRolePermissionArgs extends DirectAPIConfig {
+  /** Role ID (required) */
+  roleId: string;
+  /** The permission's action (required) */
+  action: string;
+  /** The permission's resource (required) */
+  resource: string;
+  /** The permission's name, when this add creates the permission */
+  name?: string;
+  /** The permission's slug, when this add creates the permission */
+  slug?: string;
+}
+
+/**
  * Arguments for finding multiple permissions.
  *
  * @example

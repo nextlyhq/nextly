@@ -386,5 +386,59 @@ describe.each(getConfiguredTestDialects())(
       expect(await held(t, layoutsOnly)).toContain("read-site-components");
       expect((await choicesFor(cookie)).status).toBe(200);
     });
+
+    it("adds the read under the role's lock, so a change made while it runs survives", async () => {
+      const t = await boot();
+      await forgetCarry();
+      const { layoutsOnly } = await upgradedRoles(t);
+      const patterns = await t.nextly.permissions.find({
+        action: "read",
+        resource: PATTERNS_SLUG,
+        limit: 500,
+      });
+      const patternsRead = patterns.items.find(
+        permission =>
+          permission.action === "read" && permission.resource === PATTERNS_SLUG
+      );
+      if (patternsRead === undefined) {
+        throw new Error("read-patterns is not seeded");
+      }
+
+      // An administrator grants the role another permission in the window
+      // between the carry's read of the role and its write: the proxy answers
+      // the carry's read and performs the administrator's change, so the
+      // write that follows the read lands after it, as a real race does.
+      let raced = false;
+      const racing = {
+        ...t.nextly,
+        roles: {
+          ...t.nextly.roles,
+          async getPermissions(args: { id: string }) {
+            const held = await t.nextly.roles.getPermissions(args);
+            if (!raced && args.id === layoutsOnly) {
+              raced = true;
+              const current = await t.nextly.roles.getPermissions({
+                id: layoutsOnly,
+              });
+              await t.nextly.roles.setPermissions({
+                roleId: layoutsOnly,
+                permissionIds: [
+                  ...new Set([...current.map(p => p.id), patternsRead.id]),
+                ],
+              });
+            }
+            return held;
+          },
+        },
+      };
+
+      await carryOn(t, COMPONENTS_SLUG, racing as ChoicesReadCarryDirectApi);
+
+      // The carry's own grant is there, and the administrator's grant the
+      // carry's read never saw is still there too.
+      const after = await held(t, layoutsOnly);
+      expect(after).toContain("read-components");
+      expect(after).toContain("read-patterns");
+    });
   }
 );
