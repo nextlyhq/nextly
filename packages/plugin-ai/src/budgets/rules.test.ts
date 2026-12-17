@@ -31,11 +31,17 @@ const ALL: Budgets = {
     { owner: "@acme/seo", name: "meta", limitMicroUsd: 2_000_000 },
     { owner: "@acme/seo", name: "other", limitMicroUsd: 9_000_000 },
   ],
+  savedAt: "2026-12-17T10:00:00.000Z",
 };
 
 describe("a new site's budgets", () => {
   it("are none: no site, per-person or task budget", async () => {
-    expect(NO_BUDGETS).toEqual({ site: null, perPerson: null, tasks: [] });
+    expect(NO_BUDGETS).toEqual({
+      site: null,
+      perPerson: null,
+      tasks: [],
+      savedAt: null,
+    });
     // Read from a site whose settings hold nothing, as a new one's do.
     expect(await readBudgets(startContext(undefined).db)).toEqual(NO_BUDGETS);
     expect(budgetsFor(NO_BUDGETS, SUBJECT)).toEqual([]);

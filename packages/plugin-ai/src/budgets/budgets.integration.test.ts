@@ -10,7 +10,15 @@ import {
   getConfiguredTestDialects,
   type TestDialect,
 } from "@nextlyhq/plugin-sdk/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import {
   ESTIMATE,
@@ -20,7 +28,7 @@ import {
   startLedgerSite,
   type LedgerTestSite,
 } from "../ledger/__tests__/site";
-import { startsAgainOn } from "../ledger/month";
+import { secondsUntilNextMonth, startsAgainOn } from "../ledger/month";
 import { AI_PLUGIN_NAME } from "../name";
 
 import { BUDGET_NOTICE_KEY } from "./notices";
@@ -125,6 +133,14 @@ describe.each(getConfiguredTestDialects())(
             await setBudgets(edge.set("43.999999"));
             const refused = await t.run("describe");
             expect(refused.code).toBe("AI_BUDGET_USED_UP");
+            // A quota that frees itself on the 1st: 429, with Retry-After.
+            expect(refused.status).toBe(429);
+            expect(
+              Math.abs(
+                (refused.retryAfterSeconds ?? 0) -
+                  secondsUntilNextMonth(new Date())
+              )
+            ).toBeLessThan(30);
             expect(refused.message).toContain(edge.words);
             expect(refused.message).toContain(
               "$40.00 of $44.00 is used this month (estimated)"
@@ -261,6 +277,86 @@ describe.each(getConfiguredTestDialects())(
           await setBudgets({ ...NONE, site: 500 });
           expect(await alerts(true)).toEqual([]);
           expect(await siteAlerts()).toHaveLength(2);
+        } finally {
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
+
+    /** The budget alerts open for the owner, by title. */
+    async function openAlerts(): Promise<string[]> {
+      return (
+        await t.site.nextly.notices.find({
+          userId: t.ownerId,
+          tab: "alerts",
+          kind: BUDGET_NOTICE_KEY,
+          open: true,
+        })
+      ).items
+        .map(each => each.title)
+        .sort();
+    }
+
+    it(
+      "records an alert once, from the run that crossed the mark, and nothing from the runs after it",
+      async () => {
+        const notices = t.ledger().notices;
+        if (notices === undefined) throw new Error("the Inbox isn't reachable");
+        const record = vi.spyOn(notices, "record");
+        try {
+          await setBudgets({ ...NONE, site: 100 });
+          await t.seed({ costMicroUsd: 79_995_000 });
+          record.mockClear();
+          for (let run = 0; run < 5; run += 1) {
+            expect((await t.run("describe")).code).toBeNull();
+          }
+          expect(record).toHaveBeenCalledTimes(1);
+          expect(await openAlerts()).toEqual([
+            "The site's monthly AI budget is 80% used",
+          ]);
+        } finally {
+          record.mockRestore();
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
+
+    it(
+      "opens an alert again when a raised budget is lowered back to the limit it was raised from",
+      async () => {
+        try {
+          await t.seed({ costMicroUsd: 85_000_000 });
+          // Saved below what is used: the save itself raises the alert.
+          await setBudgets({ ...NONE, site: 100 });
+          expect(await openAlerts()).toEqual([
+            "The site's monthly AI budget is 80% used",
+          ]);
+          // Raised above it: fixed.
+          await setBudgets({ ...NONE, site: 500 });
+          expect(await openAlerts()).toEqual([]);
+          // Lowered back to the same limit, spend still past 80%: open again.
+          await setBudgets({ ...NONE, site: 100 });
+          expect(await openAlerts()).toEqual([
+            "The site's monthly AI budget is 80% used",
+          ]);
+        } finally {
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
+
+    it(
+      "alerts a person's budget on a save that sets it below what the person has used this month",
+      async () => {
+        try {
+          await t.seed({ costMicroUsd: 90_000_000 });
+          await setBudgets({ ...NONE, perPerson: 100 });
+          expect(await openAlerts()).toEqual([
+            `The monthly AI budget of the person ${t.ownerId} is 80% used`,
+          ]);
         } finally {
           await setBudgets(NONE);
         }

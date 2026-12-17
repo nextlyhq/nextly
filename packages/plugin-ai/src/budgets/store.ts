@@ -92,6 +92,7 @@ export async function saveBudgets(
     site: parsed.data.site,
     perPerson: parsed.data.perPerson,
     tasks,
+    savedAt: new Date().toISOString(),
   };
   await writeSetting(db, BUDGETS_KEY, budgets, actorUserId);
   return budgets;

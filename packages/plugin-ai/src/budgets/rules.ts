@@ -16,6 +16,11 @@ export interface Budgets {
   readonly site: number | null;
   readonly perPerson: number | null;
   readonly tasks: readonly TaskBudget[];
+  /**
+   * When they were last saved (ISO 8601), or null for a site that never
+   * saved any: what tells one save's budget alerts from another's.
+   */
+  readonly savedAt: string | null;
 }
 
 /** A task's monthly budget, by the task's owner and name. */
@@ -26,7 +31,12 @@ export interface TaskBudget {
 }
 
 /** A site with no budget set: what a new site has, and every run may spend. */
-export const NO_BUDGETS: Budgets = { site: null, perPerson: null, tasks: [] };
+export const NO_BUDGETS: Budgets = {
+  site: null,
+  perPerson: null,
+  tasks: [],
+  savedAt: null,
+};
 
 /** A limit in micro-dollars: a whole number, zero (nothing may be spent) or more. */
 const LIMIT = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -51,6 +61,12 @@ export const STORED_BUDGETS: z.ZodType<Budgets> = z.strictObject({
   tasks: z
     .array(z.strictObject({ ...TASK_NAMED, limitMicroUsd: LIMIT }))
     .max(500),
+  // Absent from budgets saved before it was kept, which read as never saved.
+  savedAt: z
+    .string()
+    .nullable()
+    .optional()
+    .transform(value => value ?? null),
 });
 
 /** A budget that applies to one run: what it is for, and its limit. */

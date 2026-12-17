@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import {
   defineNoticeKind,
   pluginAdminSlug,
@@ -8,6 +6,7 @@ import {
 import { z } from "zod";
 
 import { monthName, monthOf, MONTH, startsAgainOn } from "../ledger/month";
+import { scopeKey } from "../ledger/spend";
 import { ledgerOf, type LedgerSite } from "../ledger/started";
 import type { SpendScope } from "../ledger/totals";
 import { AI_PLUGIN_NAME } from "../name";
@@ -18,6 +17,7 @@ import { formatUsd } from "./money";
 import {
   BUDGET_MARKS,
   budgetsFor,
+  marksReached,
   type AppliedBudget,
   type BudgetMark,
   type Budgets,
@@ -31,9 +31,11 @@ export const BUDGET_NOTICE_KEY: string = `${pluginAdminSlug(AI_PLUGIN_NAME)}.bud
 
 /**
  * What a budget alert records: which budget (the site's, one person's, one
- * task's), the month, the mark it reached and the limit then. Never what was
- * run or sent, and nothing that changes while the alert stands, so a repeat
- * of the same mark records nothing new.
+ * task's), the month, the mark it reached, the limit then, and when the
+ * budgets it was raised under were saved. Never what was run or sent. The
+ * time of the save is what reopens an alert fixed by a raise once a later
+ * save lowers the budget to the same limit again: core reopens an alert
+ * whose snapshot changed, and only that.
  */
 interface BudgetNoticeData {
   scope: "site" | "person" | "task";
@@ -43,6 +45,7 @@ interface BudgetNoticeData {
   month: string;
   mark: BudgetMark;
   limitMicroUsd: number;
+  budgetsSavedAt: string | null;
 }
 
 // Typed by the interface above, so the declaration names the data without
@@ -55,6 +58,7 @@ const BUDGET_NOTICE_DATA: z.ZodType<BudgetNoticeData> = z.object({
   month: z.string().regex(MONTH),
   mark: z.union([z.literal(80), z.literal(100)]),
   limitMicroUsd: z.number().int().nonnegative(),
+  budgetsSavedAt: z.string().nullable(),
 });
 
 /** The budget alerts' kind, as the plugin declares it. */
@@ -64,32 +68,10 @@ export type BudgetNoticeKind = Extract<
 >;
 
 /**
- * A task's budget as an alert's subject names it: a hash of its owner and
- * name, as the two together can be longer than a subject's id may be.
- */
-function taskKey(owner: string, name: string): string {
-  return createHash("sha256")
-    .update(`${owner}\n${name}`)
-    .digest("hex")
-    .slice(0, 40);
-}
-
-/** A budget, as an alert's subject names it. */
-function scopeKey(scope: SpendScope): string {
-  switch (scope.kind) {
-    case "site":
-      return "site";
-    case "person":
-      return `person:${scope.personId}`;
-    case "task":
-      return `task:${taskKey(scope.owner, scope.name)}`;
-  }
-}
-
-/**
  * The subject of one budget's alert for one mark in one month: one alert per
  * budget, per mark, per month, so a run recorded again, or two runs reaching
- * a mark at once, never make a second.
+ * a mark at once, never make a second. The budget is named as its spend
+ * counter is.
  */
 function subjectOf(month: string, mark: BudgetMark, scope: SpendScope): string {
   return `${month}|${mark}|${scopeKey(scope)}`;
@@ -197,11 +179,12 @@ export function budgetNoticeKind(runtime: AIRuntime): BudgetNoticeKind {
   return kind;
 }
 
-/** An alert's snapshot for `budget` reaching `mark` in `month`. */
+/** An alert's snapshot for `budget` reaching `mark` in `month`, under budgets saved at `savedAt`. */
 function dataOf(
   budget: AppliedBudget,
   month: string,
-  mark: BudgetMark
+  mark: BudgetMark,
+  savedAt: string | null
 ): BudgetNoticeData {
   const { scope } = budget;
   return {
@@ -212,22 +195,22 @@ function dataOf(
     month,
     mark,
     limitMicroUsd: budget.limitMicroUsd,
+    budgetsSavedAt: savedAt,
   };
 }
 
 /**
- * Brings `applied`'s alerts for `month` in line with what is used: an alert
- * for each mark a budget has reached, and, with `fixUnreached`, each mark it
- * hasn't marked fixed. Recording is idempotent (one alert per budget, mark
- * and month), so it is asked whenever a mark may stand, never only when it
- * was just crossed: two runs crossing it at once, or a retry, still make one.
+ * Brings the alerts of `budgets` that apply in `month` in line with what is
+ * used: an alert for each mark a budget has reached, and each mark it hasn't
+ * marked fixed. Recording is idempotent (one alert per budget, mark and
+ * month), so what a save finds standing is recorded again harmlessly.
  */
 async function bringAlertsInLine(
   ledger: LedgerSite,
   runtime: AIRuntime,
   month: string,
-  applied: readonly AppliedBudget[],
-  fixUnreached: boolean
+  budgets: Budgets,
+  applied: readonly AppliedBudget[]
 ): Promise<void> {
   const notices = ledger.notices;
   if (notices === undefined || applied.length === 0) return;
@@ -239,9 +222,9 @@ async function bringAlertsInLine(
         await notices.record(kind, {
           subjectId,
           occurrence: "reached",
-          data: dataOf(status.budget, month, mark),
+          data: dataOf(status.budget, month, mark, budgets.savedAt),
         });
-      } else if (fixUnreached) {
+      } else {
         await notices.resolve(kind, { subjectId });
       }
     }
@@ -249,20 +232,46 @@ async function bringAlertsInLine(
 }
 
 /**
- * After a run's row is written: an alert for each budget that applies to it
- * and has reached a mark this month. Never throws: the alert tells the owner
- * about the run and is no part of it, so a failure is logged and the run
- * stands.
+ * After a run's row is written: an alert for each mark this run took a
+ * budget that applies to it across, and for no other. `costsAfter` is each
+ * counter's cost after the run's add, read under the lock the add took, so
+ * of runs at once exactly one sees each mark crossed; a mark already
+ * reached records nothing more, the save of the budgets and the alerts' own
+ * check catching up whatever a run could not. Never throws: the alert tells
+ * the owner about the run and is no part of it, so a failure is logged and
+ * the run stands.
  */
-export async function alertBudgetsReached(
+export async function alertMarksCrossed(
   ledger: LedgerSite,
   runtime: AIRuntime,
   subject: BudgetSubject,
-  month: string
+  month: string,
+  run: {
+    readonly costMicroUsd: number;
+    readonly costsAfter: ReadonlyMap<string, number>;
+  }
 ): Promise<void> {
   try {
-    const applied = budgetsFor(await readBudgets(ledger.db), subject);
-    await bringAlertsInLine(ledger, runtime, month, applied, false);
+    const notices = ledger.notices;
+    if (notices === undefined || run.costMicroUsd <= 0) return;
+    const budgets = await readBudgets(ledger.db);
+    const kind = budgetNoticeKind(runtime);
+    for (const budget of budgetsFor(budgets, subject)) {
+      const after = run.costsAfter.get(scopeKey(budget.scope));
+      if (after === undefined) continue;
+      const before = marksReached(
+        after - run.costMicroUsd,
+        budget.limitMicroUsd
+      );
+      for (const mark of marksReached(after, budget.limitMicroUsd)) {
+        if (before.includes(mark)) continue;
+        await notices.record(kind, {
+          subjectId: subjectOf(month, mark, budget.scope),
+          occurrence: "reached",
+          data: dataOf(budget, month, mark, budgets.savedAt),
+        });
+      }
+    }
   } catch (error) {
     ledger.logger.warn("An AI budget alert could not be recorded", {
       kind: "ai-budget-alert-not-recorded",
@@ -295,7 +304,7 @@ export async function alertBudgetsSaved(
     const gone = budgetsInMonth(before, personIds).filter(
       budget => !kept.has(scopeKey(budget.scope))
     );
-    await bringAlertsInLine(ledger, runtime, month, now, true);
+    await bringAlertsInLine(ledger, runtime, month, after, now);
     const notices = ledger.notices;
     if (notices === undefined) return;
     const kind = budgetNoticeKind(runtime);
@@ -308,7 +317,7 @@ export async function alertBudgetsSaved(
     }
   } catch (error) {
     // The budgets are saved either way; their alerts catch up at the next
-    // run recorded, or when the Inbox next reads them.
+    // save, or when the Inbox next reads them.
     ledger.logger.warn("The AI budget alerts could not be brought up to date", {
       kind: "ai-budget-alerts-not-updated",
       error: error instanceof Error ? error.message : String(error),

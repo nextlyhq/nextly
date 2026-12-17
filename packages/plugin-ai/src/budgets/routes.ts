@@ -7,7 +7,7 @@ import {
 import { changeBy, jsonBody, MANAGE_AI_SETTINGS } from "../keys/routes";
 import { monthOf } from "../ledger/month";
 import { ledgerOf } from "../ledger/started";
-import { monthTotals } from "../ledger/totals";
+import { personIdsOf } from "../ledger/spend";
 import type { AIRuntime } from "../runtime";
 
 import { alertBudgetsSaved } from "./notices";
@@ -58,16 +58,15 @@ export function budgetRoutes(runtime: AIRuntime): PluginRoute[] {
         const ledger = ledgerOf(runtime);
         if (ledger !== undefined) {
           const month = monthOf(new Date());
-          const people = (await monthTotals(ctx.db, month)).byPerson.flatMap(
-            line => (line.personId === null ? [] : [line.personId])
-          );
+          // The people who used AI this month, from their spend counters:
+          // the only ones a per-person budget can have alerts for.
           await alertBudgetsSaved(
             ledger,
             runtime,
             month,
             before,
             after,
-            people
+            await personIdsOf(ctx.db, month)
           );
         }
         return respondMutation("The AI budgets are saved.", budgetsView(after));
