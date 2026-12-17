@@ -104,7 +104,7 @@ describe("only configuration changes a window", () => {
       // The publisher, a config reload, and the container's teardown, which
       // passes nothing and so restores the configured windows.
       publishRetentionPolicies: [
-        "di/register.ts",
+        "di/boot/teardown.ts",
         "domains/retention/published-policies.ts",
         "init/reload-config.ts",
       ],
