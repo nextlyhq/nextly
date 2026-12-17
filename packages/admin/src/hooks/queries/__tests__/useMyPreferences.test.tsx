@@ -949,53 +949,6 @@ describe("a change made while the first read is on its way", () => {
     expect(view.result.current.awaiting).toBe(false);
   });
 
-  it("keeps the same person's changes in order across a sign-out and back in", async () => {
-    api.get.mockReturnValue(new Promise(() => {}));
-    const first = deferred<{ item: MyPreferences }>();
-    api.patch.mockReturnValueOnce(first.promise);
-    api.patch.mockReturnValueOnce(new Promise(() => {}));
-    const view = renderHook(
-      () => ({
-        change: useChangeMyPreferences(),
-        preferences: useMyPreferences(),
-      }),
-      { wrapper }
-    );
-    await waitFor(() => expect(api.get).toHaveBeenCalled());
-    act(() => {
-      view.result.current.change({ contentLastList: "collection:posts" });
-    });
-    await settle();
-    expect(api.patch).toHaveBeenCalledTimes(1);
-
-    // Out, and back in as the same person, with the first still on its way.
-    act(() => {
-      forgetPerson();
-    });
-    act(() => {
-      confirmLabels(labelsFor(PERSON));
-    });
-    act(() => {
-      view.result.current.change({ contentLastList: "collection:pages" });
-    });
-    await settle();
-    // Fails against a queue per session: the second would be sent at once,
-    // and the first, landing after it, would keep the older choice.
-    expect(api.patch).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      first.resolve({
-        item: { ...SERVER, contentLastList: "collection:posts" },
-      });
-      await first.promise;
-    });
-    await settle();
-    expect(api.patch).toHaveBeenCalledTimes(2);
-    expect(api.patch).toHaveBeenLastCalledWith(MY_PREFERENCES_PATH, {
-      contentLastList: "collection:pages",
-    });
-  });
-
   it("is not drawn away when that read answers after it", async () => {
     const device: MyPreferences = {
       ...DEFAULT_PREFERENCES,

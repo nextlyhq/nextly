@@ -387,14 +387,6 @@ export function deviceMemoryRevision(): number {
 }
 
 /**
- * The person this tab confirmed as signed in, by the server's answer; `null`
- * before one is confirmed and after they are forgotten.
- */
-export function confirmedPerson(): string | null {
-  return state.person;
-}
-
-/**
  * Which of the person's sessions this page is in. Read when asking the
  * server something whose answer is labelled or kept, and handed back with
  * the answer, so an answer that arrives after the person was forgotten is

@@ -78,6 +78,10 @@ async function openContent(page: Page): Promise<void> {
     headers: { origin: new URL(page.url()).origin },
   });
   expect(kept.ok(), await kept.text()).toBe(true);
+  // The page read the preferences once, before that write: loaded again, it
+  // reads the list just kept.
+  await gotoAdmin(page, "/");
+  await waitForShellAnswers(page);
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Content", exact: true })

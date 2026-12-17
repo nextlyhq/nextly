@@ -40,7 +40,7 @@ import {
   useSidebarSingleList,
 } from "@admin/hooks/useSidebarContentLists";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
-import { resolveVisibleMenuItems } from "@admin/lib/plugins/menu";
+import { menuLinks, resolveVisibleMenuItems } from "@admin/lib/plugins/menu";
 import {
   contentLanding,
   type ContentLanding,
@@ -234,14 +234,10 @@ function pluginMenuHrefs(
     ...resolveVisibleMenuItems(plugins, hasPermission, "collections"),
     ...resolveVisibleMenuItems(plugins, hasPermission, "singles"),
   ];
-  // Each item's links in the order the panel offers them: a branch's
-  // children first, then its own address. A branch whose first child links
-  // out may still have one that opens in the admin.
-  const links = items.flatMap(item => [
-    ...(item.children ?? []).map(child => child.to),
-    item.to,
-  ]);
-  return links.filter(link => !isExternalHref(link));
+  // Each link as the panel draws it: a branch's children, never the branch's
+  // own address, which the panel offers as no link. A branch whose first
+  // child links out may still have one that opens in the admin.
+  return menuLinks(items).filter(link => !isExternalHref(link));
 }
 
 export function useContentLanding({

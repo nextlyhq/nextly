@@ -347,6 +347,20 @@ describe("where a click on Content lands, as the page has it", () => {
       status: "settled",
       landing: { kind: "open", href: "/admin/plugins/shop/orders" },
     });
+    // A branch is a button that opens its children, not a link to its own
+    // address: with only an external child, nothing of it opens here. Fails
+    // against offering the branch's own address after its children.
+    state.pluginCollectionItems = [
+      {
+        label: "Shop",
+        to: "/admin/plugins/shop",
+        children: [{ label: "Docs", to: "https://docs.example.com" }],
+      },
+    ];
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "nothing-to-open" },
+    });
     // Only external items: there is nothing in the admin to open.
     state.pluginCollectionItems = [
       { label: "Docs", to: "https://example.com/docs" },

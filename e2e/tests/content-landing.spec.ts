@@ -62,7 +62,20 @@ test("Content opens the list last opened from its panel, and so do its three old
   expect(kept).not.toBe(lists[0]);
 
   // The click keeps the list on the server; the reloads below read it there,
-  // so they wait for that write to be answered.
+  // so they wait for that write to be answered. A click on the list already
+  // kept writes nothing, so the first is kept through the API first and the
+  // page loaded again to read it: the click below always writes.
+  const firstKey = `collection:${lists[0]?.split("/").at(-1) ?? ""}`;
+  const reset = await page.request.patch("/admin/api/me/preferences", {
+    data: { contentLastList: firstKey },
+    headers: { origin: new URL(page.url()).origin },
+  });
+  expect(reset.ok(), await reset.text()).toBe(true);
+  await page.reload();
+  await waitForShellAnswers(page);
+  await expect
+    .poll(async () => (await panelCollectionLists(page)).length)
+    .toBeGreaterThan(1);
   const keptKey = `collection:${kept.split("/").at(-1) ?? ""}`;
   const keptOnServer = page.waitForResponse(
     response =>
