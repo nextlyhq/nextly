@@ -289,12 +289,18 @@ describe("a preset role keeps what it holds of a permission the presets drop", (
     const author = await services.roles.findRoleIdBySlug("author");
     if (!author) throw new Error("the author preset was not seeded");
     await grantToPreset(services, "author", "use-keeper");
+    // The unflagged twin, which the presets do not want: with it held, the
+    // settled check cannot answer that the role already holds exactly what
+    // the seeding would set, so the seeding must take the locked
+    // replacement path — and this test can see it run.
+    await grantToPreset(services, "author", "use-twin");
 
     // The removal, armed where the seeding reads the role's holdings: the
-    // admin's removal commits right after that answer was read. A keep
-    // decided from an earlier read would re-add what the removal took away;
-    // one decided from what the role holds when its grants are written —
-    // under the role's lock, as the replacement reads it — respects it.
+    // admin's removal commits right after that answer was read, taking the
+    // kept permission and leaving the twin. A keep decided from an earlier
+    // read would re-add what the removal took away; one decided from what
+    // the role holds when its grants are written — under the role's lock,
+    // as the replacement reads it — respects it.
     const prototype = RolePermissionService.prototype as unknown as {
       readAssignments: (
         this: RolePermissionService,
@@ -331,5 +337,8 @@ describe("a preset role keeps what it holds of a permission the presets drop", (
 
     // The removal stands: the seeding did not answer it with a re-add.
     expect(await heldSlugs(services, "author")).not.toContain("use-keeper");
+    // And the replacement ran: the twin, held and unwanted by the presets,
+    // is gone — a seeding that returned as settled would have left it.
+    expect(await heldSlugs(services, "author")).not.toContain("use-twin");
   });
 });
