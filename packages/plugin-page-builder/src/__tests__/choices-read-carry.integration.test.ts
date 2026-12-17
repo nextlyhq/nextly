@@ -38,18 +38,28 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
+import { ServiceContainer } from "nextly";
+import { buildClaims, signAccessToken } from "nextly/auth";
+import { defineCollection, text } from "nextly/config";
+import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
   carryChoicesRead,
   CHOICES_READ_CARRIED_OPTION,
+  type ChoicesReadCarryDirectApi,
   lastCarryAtStart,
 } from "../choices-read-carry";
 import { COMPONENTS_SLUG } from "../collections/components";
+import { PATTERNS_SLUG } from "../collections/patterns";
+import { LAYOUT_CHOICES_ROUTE_PATH } from "../layout-choices-contract";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import { siteOptions } from "../schema/tables";
 import { readSiteOption } from "../site-option-read";
+import { person } from "./transfer-harness";
+
+const ORIGIN = "http://localhost";
 
 /** What a probe plugin reaches: the page builder's own tables. */
 interface Probe {
@@ -57,13 +67,30 @@ interface Probe {
   dialect?: Parameters<typeof isUniqueViolation>[0];
 }
 
-/** The probe, so the tests reach the plugin's own options table. */
-function probePlugin(probe: Probe): PluginDefinition {
+/** The probe, so the tests reach the plugin's own options table — and, when
+ * asked, the host collection whose components a site may keep instead. */
+function probePlugin(probe: Probe, hostCollection = false): PluginDefinition {
   return definePlugin({
     name: "@test/choices-read-carry-probe",
     version: "1.0.0",
     nextly: ">=0.0.0",
     dependsOn: { [PAGE_BUILDER_PLUGIN_NAME]: "*" },
+    ...(hostCollection
+      ? {
+          contributes: {
+            collections: [
+              defineCollection({
+                slug: "site-components",
+                labels: {
+                  singular: "Site component",
+                  plural: "Site components",
+                },
+                fields: [text({ name: "title", label: "Title" })],
+              }),
+            ],
+          },
+        }
+      : {}),
     init(ctx) {
       probe.db = ctx.db;
       probe.dialect = ctx.dialect;
@@ -183,6 +210,68 @@ describe.each(getConfiguredTestDialects())(
         .where(eq(db().table(siteOptions).name, CHOICES_READ_CARRIED_OPTION));
     }
 
+    /** The session cookie of `userId`, holding `roleIds`. */
+    async function sessionOf(
+      t: TestNextly,
+      userId: string,
+      roleIds: string[]
+    ): Promise<string> {
+      const user = await t.nextly.users.findByID({ id: userId });
+      if (user === null) throw new Error(`no user ${userId}`);
+      const token = await signAccessToken(
+        buildClaims({
+          userId,
+          email: user.email,
+          name: user.name ?? "",
+          image: null,
+          roleIds,
+          sessionEpoch: 0,
+        }),
+        process.env.NEXTLY_SECRET ?? ""
+      );
+      return `nextly_session=${token}`;
+    }
+
+    /** The choices route's answer for a session cookie. */
+    async function choicesFor(
+      cookie: string
+    ): Promise<{ status: number; body: Record<string, unknown> }> {
+      const handlers = createDynamicHandlers();
+      const sub = LAYOUT_CHOICES_ROUTE_PATH.split("/").filter(Boolean);
+      const url = `${ORIGIN}/api/plugins/${PAGE_BUILDER_PLUGIN_NAME}/${sub.join("/")}`;
+      const response = await handlers.GET(
+        new Request(url, { headers: { cookie, origin: ORIGIN } }),
+        {
+          params: Promise.resolve({
+            params: ["plugins", ...PAGE_BUILDER_PLUGIN_NAME.split("/"), ...sub],
+          }),
+        }
+      );
+      const text = await response.text();
+      let body: Record<string, unknown> = {};
+      try {
+        body = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        body = {};
+      }
+      return { status: response.status, body };
+    }
+
+    /** The carry, handed the database the probe reached. */
+    function carryOn(
+      t: TestNextly,
+      components: string,
+      nextly: ChoicesReadCarryDirectApi
+    ): Promise<void> {
+      return carryChoicesRead({
+        components,
+        db: db(),
+        dialect: probe.dialect!,
+        warn: () => {},
+        nextly,
+      });
+    }
+
     it("grants the components' read to a role holding the retired read alone", async () => {
       const t = await boot();
       await forgetCarry();
@@ -251,6 +340,51 @@ describe.each(getConfiguredTestDialects())(
       for (const role of (await t.nextly.roles.find({ limit: 500 })).items) {
         expect(await held(t, role.id)).not.toContain("read-layouts");
       }
+    });
+
+    it("carries the read the choices route admits by, on a site whose components live in another collection", async () => {
+      // This site keeps its components in a collection of its own
+      // (`componentReadiness.collection`, declared by the probe), so the
+      // choices route admits that collection's read
+      // (layout-choices-route's admission), not the plugin's own components
+      // read — and the carry must grant the one the wiring hands it.
+      current = await createTestNextly({
+        dialect,
+        plugins: [
+          pageBuilder({
+            componentReadiness: { collection: "site-components" },
+          }),
+          probePlugin(probe, true),
+        ],
+      });
+      await lastCarryAtStart();
+      await forgetCarry();
+      const t = current;
+      const { layoutsOnly } = await upgradedRoles(t);
+      const who = await person(t, "sets-reader");
+      const assigned = await new ServiceContainer(
+        t.adapter
+      ).userRoles.assignRoleToUser(who, layoutsOnly);
+      expect(assigned.success).toBe(true);
+      const cookie = await sessionOf(t, who, [layoutsOnly]);
+
+      // The old wiring's target, the plugin's own components read: granted,
+      // and the store's read — the one the choices route's admission asks
+      // for, on a site whose components live elsewhere — is still missing.
+      // That is the finding: the route reaches this role only past its
+      // drawing fallback, never as its own reader.
+      await carryOn(t, COMPONENTS_SLUG, t.nextly);
+      expect(await held(t, layoutsOnly)).toContain("read-components");
+      expect(await held(t, layoutsOnly)).not.toContain(
+        "read-site-components"
+      );
+
+      // The wiring's target now, the collection the admission names: the
+      // role holds the read the route asks for, and the route answers.
+      await forgetCarry();
+      await carryOn(t, "site-components", t.nextly);
+      expect(await held(t, layoutsOnly)).toContain("read-site-components");
+      expect((await choicesFor(cookie)).status).toBe(200);
     });
   }
 );

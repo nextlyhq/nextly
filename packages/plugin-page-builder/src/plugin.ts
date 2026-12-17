@@ -463,9 +463,15 @@ export const pageBuilder = (
       if (setup !== null) void seedDefaultLayoutAtStart(setup);
       // The components' read, carried once to the roles that held the
       // retired layouts read. Deliberately not awaited: the carry catches
-      // every failure itself (`choices-read-carry`).
+      // every failure itself (`choices-read-carry`). The collection named
+      // here is the one the choices route admits by — the component store's
+      // own first, as `layoutChoicesAdmission` reads it — so the carried
+      // read is the read that reaches the route.
       void carryChoicesReadAtStart({
-        components: ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
+        components:
+          componentStoreOf(opts).collection ??
+          ctx.self.collections[COMPONENTS_SLUG] ??
+          COMPONENTS_SLUG,
         db: ctx.db,
         dialect: ctx.dialect,
         warn: (message, meta) => ctx.logger.warn(message, meta),
