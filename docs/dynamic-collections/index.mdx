@@ -1,10 +1,10 @@
 ---
 title: Dynamic Collections
-description: What the Visual Schema Builder creates, and how it coexists with collections defined in code.
+description: What the Schema Builder creates, and how it coexists with collections defined in code.
 ---
 
 A collection defined in `nextly.config.ts` exists because you wrote it. A collection built
-in the [Visual Schema Builder](/docs/schema-builder) exists because someone created it in
+in the [Schema Builder](/docs/schema-builder) exists because someone created it in
 the admin, and its definition lives in the database. The second kind is a **dynamic
 collection**.
 
@@ -16,7 +16,7 @@ stored and who can change it.
 
 | | |
 |---|---|
-| Built in | Created through the Visual Schema Builder at `/admin/builder/collections` |
+| Built in | Created through the Schema Builder at `/admin/builder/collections` |
 | Where | Outside production only: the Builder is off in production, and a collection made with it reaches production as a migration ([Production migrations](/docs/guides/production-migrations)) |
 | Permission | Creating and editing schema is an admin capability, separate from editing content |
 
@@ -82,6 +82,6 @@ code-first collection that has been synced shows read-only in the Schema Builder
 
 ## Related
 
-- [Visual Schema Builder](/docs/schema-builder) — the interface that creates these
+- [Schema Builder](/docs/schema-builder) — the interface that creates these
 - [Collections](/docs/configuration/collections) — the code-first equivalent
 - [Production migrations](/docs/guides/production-migrations)

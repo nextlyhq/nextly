@@ -164,7 +164,7 @@ Files Nextly keeps on local disk: the default media store in `.nextly/uploads/` 
 
 ### `src/types/generated/`
 
-Generated TypeScript types for your content schema. The output path is configured in `nextly.config.ts` under `typescript.outputFile`. Saving `nextly.config.ts` or a Visual Schema Builder change in development syncs the database but does not rewrite this file: regenerate it after each schema change, in the same change. `generate:types` reads `nextly.config.ts` and the Visual Schema Builder's `ui-schema.json`, so the types cover both:
+Generated TypeScript types for your content schema. The output path is configured in `nextly.config.ts` under `typescript.outputFile`. Saving `nextly.config.ts` or a Schema Builder change in development syncs the database but does not rewrite this file: regenerate it after each schema change, in the same change. `generate:types` reads `nextly.config.ts` and the Schema Builder's `ui-schema.json`, so the types cover both:
 
 ```bash
 pnpm types:generate
@@ -188,18 +188,18 @@ export const PostFormSchema = PostsCreateInputSchema.extend({
 });
 ```
 
-### Schema files (Visual Schema Builder)
+### Schema files (Schema Builder)
 
-Collections you create through the Visual Schema Builder are stored in the database, and no TypeScript file of theirs is written into your code; `nextly generate:types` types them from `ui-schema.json` like the code-first ones. In development the admin also writes every change to `ui-schema.json` (the file `db.uiSchemaFile` names), which `nextly migrate:create` reads: commit it with the migration (see [Production migrations](/docs/guides/production-migrations#commit-ui-schemajson)). To move a collection into code, run `nextly db:sync --promote <slug>`. Code-first collections live in `nextly.config.ts` (or wherever you import them from); the two approaches coexist freely.
+Collections you create through the Schema Builder are stored in the database, and no TypeScript file of theirs is written into your code; `nextly generate:types` types them from `ui-schema.json` like the code-first ones. In development the admin also writes every change to `ui-schema.json` (the file `db.uiSchemaFile` names), which `nextly migrate:create` reads: commit it with the migration (see [Production migrations](/docs/guides/production-migrations#commit-ui-schemajson)). To move a collection into code, run `nextly db:sync --promote <slug>`. Code-first collections live in `nextly.config.ts` (or wherever you import them from); the two approaches coexist freely.
 
-## Code-First vs Visual Schema Builder: Where Content Is Defined
+## Code-First vs Schema Builder: Where Content Is Defined
 
 | Approach | Where collections are defined | Schema location |
 | --- | --- | --- |
 | **Code-First** | `nextly.config.ts` (or files you import from it) | Auto-synced on save in development; in production, a migration you create with `nextly migrate:create` and apply with `nextly migrate` |
-| **Visual Schema Builder** | Admin panel at `/admin/builder/collections` | Stored in the database, and written to `ui-schema.json` in development for `migrate:create` |
+| **Schema Builder** | Admin panel at `/admin/builder/collections` | Stored in the database, and written to `ui-schema.json` in development for `migrate:create` |
 
-Both feed the same core runtime for the supported field set: database tables, admin UI, REST endpoints, Direct API access and generated types. One difference remains. A collection made in the Visual Schema Builder cannot carry access functions, field rules or hooks written as functions, because a function cannot be stored in the database (it can carry Nextly's pre-built hooks, such as auto-slug, which run on every write). `nextly generate:types` types both. You can mix them -- define some collections in config and create others through the Visual Schema Builder.
+Both feed the same core runtime for the supported field set: database tables, admin UI, REST endpoints, Direct API access and generated types. One difference remains. A collection made in the Schema Builder cannot carry access functions, field rules or hooks written as functions, because a function cannot be stored in the database (it can carry Nextly's pre-built hooks, such as auto-slug, which run on every write). `nextly generate:types` types both. You can mix them -- define some collections in config and create others through the Schema Builder.
 
 ## Next Steps
 

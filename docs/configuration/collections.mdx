@@ -9,7 +9,7 @@ A collection is a content type that stores multiple entries - blog posts, produc
 
 > **Source of truth:** the `CollectionConfig` interface and `defineCollection()` helper live in `packages/nextly/src/collections/config/define-collection.ts`. Hooks and access-control types are imported from `packages/nextly/src/shared/types/access.ts` and `packages/nextly/src/hooks/types.ts`.
 
-<Tabs items={["Code-first", "Visual Schema Builder"]}>
+<Tabs items={["Code-first", "Schema Builder"]}>
 <Tab value="Code-first">
 
 ## Defining a collection
@@ -84,11 +84,11 @@ export default defineConfig({
 ```
 
 </Tab>
-<Tab value="Visual Schema Builder">
+<Tab value="Schema Builder">
 
-## Creating a collection in the Visual Schema Builder
+## Creating a collection in the Schema Builder
 
-The Nextly admin panel ships with a Visual Schema Builder for creating collections without writing code. (In subsequent prose we'll just call it the Schema Builder.)
+The Nextly admin panel ships with a Schema Builder for creating collections without writing code.
 
 1. Open the admin panel and navigate to **Builder > Collections**.
 2. Click **Create Collection**.
@@ -225,7 +225,7 @@ Unique identifier used as the database table name (with a `dc_` prefix, unless `
 #### The address rule
 
 A collection's, Single's or field group's slug is its address, and one rule judges a new address
-the same way wherever it is set: in `nextly.config.ts`, in the Visual Schema Builder, through the
+the same way wherever it is set: in `nextly.config.ts`, in the Schema Builder, through the
 REST schema endpoints, and by `nextly migrate:check` and `nextly migrate:create`. An address:
 
 - starts with a lowercase letter and holds only lowercase letters, numbers, hyphens and
@@ -783,5 +783,5 @@ hooks: {
 - [Fields](/docs/configuration/fields) - every field type and validation option
 - [Singles](/docs/configuration/singles) - single-document content like site settings
 - [Field Groups](/docs/configuration/field-groups) - reusable field groups for collections and singles
-- [Visual Schema Builder](/docs/schema-builder) - create collections visually with drag-and-drop
+- [Schema Builder](/docs/schema-builder) - create collections visually with drag-and-drop
 - [Direct API](/docs/api-reference/direct-api) - query collections from server-side code
