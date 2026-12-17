@@ -93,8 +93,33 @@ export type MoveEntryToTrashResult =
        * delete to drop once it commits, as it drops the entry's own.
        */
       deletedWithRevalidation?: RevalidationIntent;
+      /**
+       * The entries the delete takes with it, for the delete to take out of
+       * their workflow (`removeTakenReviewStates`) once its own row is gone.
+       */
+      taken: { collection: string; entryId: string }[];
     }
   | { trashed: false };
+
+/**
+ * Takes each entry a delete took with it out of its workflow, as the delete
+ * takes the entry: its review state, kept in the record, is removed on the
+ * delete's transaction, so no stage counts an entry that is gone. Called once
+ * the delete's own row is gone, beside the entry's own cleanup, so a delete
+ * refused after the copy leaves every review state as it was.
+ */
+export async function removeTakenReviewStates(
+  tx: TransactionContext,
+  taken: readonly { collection: string; entryId: string }[]
+): Promise<void> {
+  for (const each of taken) {
+    await removeDeletedDocumentReviewStates(tx, {
+      scopeKind: "collection",
+      scopeSlug: each.collection,
+      entryId: each.entryId,
+    });
+  }
+}
 
 let warnedNoTrash = false;
 
@@ -206,16 +231,6 @@ export async function moveEntryToTrash(
       dialect: db.getCapabilities().dialect,
     }
   );
-  // Each entry deleted with it goes out of its workflow as the entry does:
-  // its review state, kept in the record, is removed on the delete's
-  // transaction, so no stage counts an entry that is gone.
-  for (const member of deletedWith) {
-    await removeDeletedDocumentReviewStates(tx, {
-      scopeKind: "collection",
-      scopeSlug: member.collection,
-      entryId: member.entryId,
-    });
-  }
   // Every other entry whose reference to the entry, or to one deleted with
   // it, the delete clears or removes: its cached reads drop with the
   // delete's, once it commits. Read through the delete's own transaction.
@@ -265,6 +280,10 @@ export async function moveEntryToTrash(
     trashed: true,
     trashId,
     ...(dropped === undefined ? {} : { deletedWithRevalidation: dropped }),
+    taken: deletedWith.map(member => ({
+      collection: member.collection,
+      entryId: member.entryId,
+    })),
   };
 }
 

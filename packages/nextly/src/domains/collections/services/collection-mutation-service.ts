@@ -437,6 +437,7 @@ import {
 } from "../../singles/services/live-shared-single";
 import {
   moveEntryToTrash,
+  removeTakenReviewStates,
   noteTrashedEntryDeletion,
   withdrawTrashCopy,
 } from "../../trash/move-to-trash";
@@ -3025,10 +3026,14 @@ export class CollectionMutationService extends BaseService {
       /** The collection's registry row, whose id the trash record keeps. */
       collection: unknown;
       /**
-       * Handed the cached reads of the entries the delete takes with this one,
-       * for the delete to drop with its own once it commits.
+       * Handed what the delete takes with this one: their cached reads, to drop
+       * with its own once it commits, and the entries, to take out of their
+       * workflow once its own row is gone.
        */
-      takenAlong?: (intent: RevalidationIntent) => void;
+      takenAlong?: (taken: {
+        revalidation: RevalidationIntent | undefined;
+        entries: { collection: string; entryId: string }[];
+      }) => void;
     }
   ): Promise<string | undefined> {
     const registryId =
@@ -3052,9 +3057,10 @@ export class CollectionMutationService extends BaseService {
       this.logger
     );
     if (!moved.trashed) return undefined;
-    if (moved.deletedWithRevalidation !== undefined) {
-      args.takenAlong?.(moved.deletedWithRevalidation);
-    }
+    args.takenAlong?.({
+      revalidation: moved.deletedWithRevalidation,
+      entries: moved.taken,
+    });
     return moved.trashId;
   }
 
@@ -24688,8 +24694,10 @@ export class CollectionMutationService extends BaseService {
       // pre-transaction fetch, so a slug changed by a racing update or a
       // beforeDelete hook still busts the correct tag.
       let deletedSlugForRevalidation: string | undefined;
-      // The cached reads of the entries a relation deletes with this one.
+      // The cached reads of the entries a relation deletes with this one, and
+      // the entries, taken out of their workflow once this row is gone.
       let takenAlongRevalidation: RevalidationIntent | undefined;
+      let takenAlongEntries: { collection: string; entryId: string }[] = [];
       // Every locale's slug for a localized collection, read on the pool BEFORE
       // the transaction opens (like webhookFields above). Reading it inside the
       // transaction would either poison the transaction on error, or, on
@@ -24805,8 +24813,9 @@ export class CollectionMutationService extends BaseService {
             actor: actorForWrite(params.actor, params.user),
             actorName: params.user?.name ?? null,
             collection,
-            takenAlong: intent => {
-              takenAlongRevalidation = intent;
+            takenAlong: taken => {
+              takenAlongRevalidation = taken.revalidation;
+              takenAlongEntries = taken.entries;
             },
           });
 
@@ -24874,6 +24883,7 @@ export class CollectionMutationService extends BaseService {
             scopeSlug: params.collectionName,
             entryId: params.entryId,
           });
+          await removeTakenReviewStates(tx, takenAlongEntries);
           // And the record of where its translated values came from, in every
           // language and part.
           await this.forgetTranslationRecords(
@@ -29890,6 +29900,7 @@ export class CollectionMutationService extends BaseService {
       // below, which then goes on as before. Kept for the catch: a soft
       // failure before the row is removed withdraws the copy.
       let takenAlongRevalidation: RevalidationIntent | undefined;
+      let takenAlongEntries: { collection: string; entryId: string }[] = [];
       const trashed = await this.moveDeletedEntryToTrash(tx, {
         collectionName: params.collectionName,
         tableName,
@@ -29900,8 +29911,9 @@ export class CollectionMutationService extends BaseService {
         actor: actorForWrite(params.actor, params.user),
         actorName: params.user?.name ?? null,
         collection,
-        takenAlong: intent => {
-          takenAlongRevalidation = intent;
+        takenAlong: taken => {
+          takenAlongRevalidation = taken.revalidation;
+          takenAlongEntries = taken.entries;
         },
       });
       trashedCopy = trashed;
@@ -29976,6 +29988,7 @@ export class CollectionMutationService extends BaseService {
         scopeSlug: params.collectionName,
         entryId,
       });
+      await removeTakenReviewStates(tx, takenAlongEntries);
       // Where its translated values came from; see the single-delete path.
       await this.forgetTranslationRecords(tx, params.collectionName, entryId);
 

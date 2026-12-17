@@ -76,6 +76,7 @@ const PLACES = "trashgrp_places";
 const HOME_LINK = "trashgrp_home_link";
 const DESKS = "trashgrp_desks";
 const DRAFTS = "trashgrp_drafts";
+const BLOCKERS = "trashgrp_blockers";
 
 const SILENT = {
   debug: () => {},
@@ -95,7 +96,7 @@ afterEach(async () => {
 function pointsAt(
   name: string,
   target: string,
-  onDelete: "cascade" | "set null",
+  onDelete: "cascade" | "set null" | "restrict",
   more: Record<string, unknown> = {}
 ): Record<string, unknown> {
   return {
@@ -280,6 +281,43 @@ async function hostWithGuide(
     data: { summary: "Hallo", _overwrite: true },
   });
   return { t, host, guide };
+}
+
+/**
+ * A desk, and a draft deleted with it whose collection keeps a workflow, in
+ * review; `states` counts the draft's review-state rows.
+ */
+async function deskWithDraftInReview(
+  t: TestNextly
+): Promise<{ desk: string; states: () => Promise<number> }> {
+  await builderCollection(DESKS, [{ name: "name", type: "text" }]);
+  await builderCollection(
+    DRAFTS,
+    [{ name: "summary", type: "text" }, pointsAt("desk", DESKS, "cascade")],
+    { status: true, versions: true, workflow: "review" }
+  );
+  const desk = await make(t, DESKS, { name: "Front" });
+  const draft = await make(t, DRAFTS, { summary: "Hello", desk });
+  const states = async () =>
+    (
+      await t.adapter.select(REVIEW_STATES_TABLE, {
+        where: { and: [{ column: "entryId", op: "=", value: draft }] },
+      })
+    ).length;
+  if ((await states()) === 0) {
+    await createReviewState(
+      t.adapter as unknown as ReviewStatesDb,
+      {
+        scopeKind: "collection",
+        scopeSlug: DRAFTS,
+        entryId: draft,
+        part: null,
+      },
+      { stage: "inReview", enteredAt: new Date(), definitionHash: "h" },
+      "review"
+    );
+  }
+  return { desk, states };
 }
 
 async function ownerWithFavouritePet(
@@ -658,33 +696,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("takes an entry it deletes out of its workflow, and puts its review state back with it", async () => {
       const t = await boot(dialect);
-      await builderCollection(DESKS, [{ name: "name", type: "text" }]);
-      await builderCollection(
-        DRAFTS,
-        [{ name: "summary", type: "text" }, pointsAt("desk", DESKS, "cascade")],
-        { status: true, versions: true, workflow: "review" }
-      );
-      const desk = await make(t, DESKS, { name: "Front" });
-      const draft = await make(t, DRAFTS, { summary: "Hello", desk });
-      const states = async () =>
-        (
-          await t.adapter.select(REVIEW_STATES_TABLE, {
-            where: { and: [{ column: "entryId", op: "=", value: draft }] },
-          })
-        ).length;
-      if ((await states()) === 0) {
-        await createReviewState(
-          t.adapter as unknown as ReviewStatesDb,
-          {
-            scopeKind: "collection",
-            scopeSlug: DRAFTS,
-            entryId: draft,
-            part: null,
-          },
-          { stage: "inReview", enteredAt: new Date(), definitionHash: "h" },
-          "review"
-        );
-      }
+      const { desk, states } = await deskWithDraftInReview(t);
       expect(await states()).toBe(1);
 
       await t.nextly.delete({ collection: DESKS, id: desk });
@@ -692,6 +704,25 @@ describe.each(getConfiguredTestDialects())(
       expect(await states()).toBe(0);
 
       await t.nextly.trash.restore({ id: desk });
+      expect(await states()).toBe(1);
+    });
+
+    it("leaves the review state of an entry it would take where a bulk delete is refused after the copy", async () => {
+      const t = await boot(dialect);
+      const { desk, states } = await deskWithDraftInReview(t);
+      // An entry that keeps the desk from being deleted, whose key refuses
+      // the delete only once the desk's row is asked to go.
+      await builderCollection(BLOCKERS, [
+        { name: "name", type: "text" },
+        pointsAt("desk", DESKS, "restrict"),
+      ]);
+      await make(t, BLOCKERS, { name: "Keeps it", desk });
+
+      await t.nextly
+        .bulkDelete({ collection: DESKS, ids: [desk] })
+        .catch(() => undefined);
+
+      expect(await read(t, DESKS, desk)).toBeDefined();
       expect(await states()).toBe(1);
     });
 
