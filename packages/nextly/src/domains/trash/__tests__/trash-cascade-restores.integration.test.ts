@@ -58,6 +58,8 @@ const NOTES = "trashgrp_notes";
 const RENAMED = "trashgrp_volumes";
 const OWNERS = "trashgrp_owners";
 const PETS = "trashgrp_pets";
+const HOSTS = "trashgrp_hosts";
+const GUIDES = "trashgrp_guides";
 
 const SILENT = {
   debug: () => {},
@@ -559,6 +561,41 @@ describe.each(getConfiguredTestDialects())(
         }
       }
     );
+
+    it("drops each language's cached reads of an entry a delete takes", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      current = await createTestNextly({
+        dialect,
+        localization: { locales: ["en", "de"], defaultLocale: "en" },
+      });
+      const t = current;
+      await builderCollection(HOSTS, [{ name: "name", type: "text" }]);
+      await builderCollection(GUIDES, [
+        { name: "summary", type: "text" },
+        pointsAt("host", HOSTS, "cascade"),
+      ]);
+      const host = await make(t, HOSTS, { name: "Ada" });
+      const guide = await make(t, GUIDES, { summary: "Hello", host });
+      await t.nextly.update({
+        collection: GUIDES,
+        id: guide,
+        locale: "de",
+        data: { summary: "Hallo", _overwrite: true },
+      });
+      const revalidator = container.get<CacheRevalidator>("cacheRevalidator");
+      const flush = vi.spyOn(revalidator, "flush");
+
+      try {
+        await t.nextly.delete({ collection: HOSTS, id: host });
+        const tags = flush.mock.calls.flatMap(call =>
+          (call[0] as { tags: string[] }[]).flatMap(intent => intent.tags)
+        );
+        expect(tags).toContain(`nextly:${GUIDES}:id:${guide}:en`);
+        expect(tags).toContain(`nextly:${GUIDES}:id:${guide}:de`);
+      } finally {
+        flush.mockRestore();
+      }
+    });
 
     it("invalidates the cached reads of the entries it took, and of what points at them", async () => {
       const t = await boot(dialect);

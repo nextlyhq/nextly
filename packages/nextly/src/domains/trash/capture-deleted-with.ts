@@ -30,6 +30,7 @@ import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import type { DeletedWithMember } from "../../schemas/trash";
 import { cascadingKeys } from "../collections/services/entry-still-referenced";
 import { mergeIntents } from "../data/held-effects/held-writes";
+import { COMPANION_LOCALE_COLUMN } from "../i18n/companion-columns";
 import { querySqlRows } from "../schema/pipeline/classifier/count-helpers";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
 
@@ -205,7 +206,12 @@ export interface DeletedWith {
   revalidation: RevalidationIntent | undefined;
 }
 
-/** The cached reads of `member` a delete of it drops, by its collection's own setting. */
+/**
+ * The cached reads of `member` a delete of it drops, by its collection's own
+ * setting: its id and slug, and each language's, from its rows per language
+ * (a read cached for one language is tagged with it, and a localized slug can
+ * differ by language).
+ */
 function revalidationOf(
   member: DeletedWithMember,
   revalidate: unknown
@@ -214,14 +220,38 @@ function revalidationOf(
     .find(kept => kept.table === member.tableName)
     ?.rows.at(0);
   const slug = own === undefined ? undefined : keptColumn(own, "slug");
-  return buildEntryRevalidationIntent(
-    member.collection,
-    readRevalidateConfig({ revalidate: parsedSetting(revalidate) }),
-    {
-      id: member.entryId,
-      ...(typeof slug === "string" && slug !== "" ? { slug } : {}),
-    }
-  );
+  const languageRows =
+    member.stored.tables.find(
+      kept =>
+        kept.table === `${member.tableName}${STORAGE_FORMAT.companionSuffix}`
+    )?.rows ?? [];
+  const texts = (column: string) => [
+    ...new Set(
+      languageRows
+        .map(row => keptColumn(row, column))
+        .filter(
+          (value): value is string =>
+            typeof value === "string" && value.trim() !== ""
+        )
+    ),
+  ];
+  const config = readRevalidateConfig({
+    revalidate: parsedSetting(revalidate),
+  });
+  const fields = {
+    id: member.entryId,
+    ...(typeof slug === "string" && slug !== "" ? { slug } : {}),
+    localizedSlugs: texts("slug"),
+  };
+  return mergeIntents([
+    buildEntryRevalidationIntent(member.collection, config, fields),
+    ...texts(COMPANION_LOCALE_COLUMN).map(locale =>
+      buildEntryRevalidationIntent(member.collection, config, {
+        ...fields,
+        locale,
+      })
+    ),
+  ]);
 }
 
 /** A stored JSON setting, read whichever way the dialect hands it back. */
