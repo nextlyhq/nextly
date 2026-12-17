@@ -161,6 +161,27 @@ describe("a built command's flags", () => {
     ]);
   });
 
+  it("include --no-wait where a short run can be held for a person's approval on a live site", () => {
+    const SITE_READ = op(["widgets", "peek"], {
+      level: "read",
+      doors: ["site"],
+    });
+    const SITE_CHANGE = op(["widgets", "tidy"], {
+      level: "change",
+      doors: ["local", "site"],
+    });
+    const { program } = built([SITE_PURGE, SITE_CHANGE, SITE_READ, PURGE]);
+    expect(flagsOf(at(program, ["widgets", "erase"]))).toContain("--no-wait");
+    expect(flagsOf(at(program, ["widgets", "tidy"]))).toContain("--no-wait");
+    // A read is never held, and a run only on this machine never reaches the approval page.
+    expect(flagsOf(at(program, ["widgets", "peek"]))).not.toContain(
+      "--no-wait"
+    );
+    expect(flagsOf(at(program, ["widgets", "purge"]))).not.toContain(
+      "--no-wait"
+    );
+  });
+
   it("include --locale where the operation declares content", () => {
     const { program } = built([ENTRIES, LIST]);
     expect(flagsOf(at(program, ["entries", "list"]))).toContain("--locale");

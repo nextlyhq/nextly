@@ -29,6 +29,11 @@ import {
 /** What following a held run needs, each part replaceable in a test. */
 export interface FollowOnSiteDeps {
   readonly fetch: SiteFetch;
+  /**
+   * The caller's token for each read, renewed when due: a request waits up to an hour, longer
+   * than a sign-in's access token lasts. Defaults to the token the run reached the site with.
+   */
+  readonly token?: () => Promise<string>;
   /** Writes one line for the person, on standard error. */
   readonly write: (line: string) => void;
   readonly open?: (address: URL) => Promise<boolean>;
@@ -97,11 +102,15 @@ function endingOf(
       errors: [],
     };
   }
-  write(`Stopped waiting. The request is still open: ${approval.link}`);
-  // Still waiting for a person: the run ends as a held run does.
+  write(
+    followed.state === "approved"
+      ? `Stopped waiting. It was approved and its run goes on: ${approval.link}`
+      : `Stopped waiting. The request is still open: ${approval.link}`
+  );
+  // Not ended: the run ends as a held run does, with the last state read.
   return {
     exitCode: 5,
-    state: "waiting",
+    state: followed.state,
     errors: followed.kind === "lost" ? [followed.error] : [],
   };
 }
@@ -128,7 +137,14 @@ export async function followHeldRun(
     deps.signal ?? interrupt?.signal ?? new AbortController().signal;
   try {
     const followed = await followApproval({
-      read: stop => approvalOnSite(site, approval.id, deps.fetch, stop),
+      read: async stop =>
+        approvalOnSite(
+          site,
+          await (deps.token ?? (() => Promise.resolve(site.token)))(),
+          approval.id,
+          deps.fetch,
+          stop
+        ),
       pause: deps.pause ?? pauseFor,
       signal,
       moved: now => {

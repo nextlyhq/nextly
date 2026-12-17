@@ -53,11 +53,14 @@ function view(state: ApprovalState, extra: Record<string, unknown> = {}) {
 function siteAnswering(answers: readonly unknown[]): {
   fetch: SiteFetch;
   urls: string[];
+  bearers: string[];
 } {
   const urls: string[] = [];
+  const bearers: string[] = [];
   let next = 0;
   const fetch: SiteFetch = (url, init) => {
     urls.push(`${init.method} ${url}`);
+    bearers.push(init.headers.authorization ?? "");
     const answer = answers[Math.min(next, answers.length - 1)];
     next += 1;
     if (answer instanceof Error) return Promise.reject(answer);
@@ -66,7 +69,7 @@ function siteAnswering(answers: readonly unknown[]): {
       json: () => Promise.resolve(answer),
     });
   };
-  return { fetch, urls };
+  return { fetch, urls, bearers };
 }
 
 /** No waiting between reads. */
@@ -122,7 +125,7 @@ describe("following a request", () => {
     );
 
     const followed = await followApproval({
-      read: () => approvalOnSite(site, "req-1", fetch),
+      read: () => approvalOnSite(site, "ncc_token", "req-1", fetch),
       pause: noPause,
       signal: new AbortController().signal,
       moved: now => moved.push(now.state),
@@ -147,7 +150,7 @@ describe("following a request", () => {
     const recovered = siteAnswering([lost, lost, view("refused")]);
     expect(
       await followApproval({
-        read: () => approvalOnSite(site, "req-1", recovered.fetch),
+        read: () => approvalOnSite(site, "ncc_token", "req-1", recovered.fetch),
         pause: noPause,
         signal: new AbortController().signal,
       })
@@ -156,7 +159,7 @@ describe("following a request", () => {
     const gone = siteAnswering([lost]);
     expect(
       await followApproval({
-        read: () => approvalOnSite(site, "req-1", gone.fetch),
+        read: () => approvalOnSite(site, "ncc_token", "req-1", gone.fetch),
         pause: noPause,
         signal: new AbortController().signal,
       })
@@ -185,7 +188,7 @@ describe("following a request", () => {
       signal: stop.signal,
     });
 
-    expect(followed).toEqual({ kind: "stopped" });
+    expect(followed).toEqual({ kind: "stopped", state: "waiting" });
     expect(read).toHaveBeenCalledTimes(1);
   });
 
@@ -200,7 +203,8 @@ describe("following a request", () => {
         init.signal.addEventListener("abort", () => reject(init.signal.reason));
       });
     const following = followApproval({
-      read: signal => approvalOnSite(site, "req-1", hanging, signal),
+      read: signal =>
+        approvalOnSite(site, "ncc_token", "req-1", hanging, signal),
       pause: noPause,
       signal: stop.signal,
     });
@@ -208,7 +212,7 @@ describe("following a request", () => {
     const started = Date.now();
     stop.abort();
 
-    expect(await following).toEqual({ kind: "stopped" });
+    expect(await following).toEqual({ kind: "stopped", state: "waiting" });
     // Ended at once, well inside the read's own time limit.
     expect(Date.now() - started).toBeLessThan(1000);
   });
@@ -232,7 +236,7 @@ describe("following a request", () => {
       signal: stop.signal,
     });
 
-    expect(followed).toEqual({ kind: "stopped" });
+    expect(followed).toEqual({ kind: "stopped", state: "waiting" });
   });
 });
 
@@ -273,12 +277,16 @@ describe("whether a held run is followed here", () => {
 describe("following a held run in a terminal", () => {
   function follow(
     answers: readonly unknown[],
-    options: { link?: string; signal?: AbortSignal } = {}
+    options: {
+      link?: string;
+      signal?: AbortSignal;
+      token?: () => Promise<string>;
+    } = {}
   ) {
     const lines: string[] = [];
     const open = vi.fn(() => Promise.resolve(true));
     const qr = vi.fn(() => Promise.resolve(["▀▄"]));
-    const { fetch } = siteAnswering(answers);
+    const { fetch, bearers } = siteAnswering(answers);
     const run = followHeldRun(
       site,
       { ...HELD, link: options.link ?? LINK },
@@ -290,9 +298,10 @@ describe("following a held run in a terminal", () => {
         qr,
         pause: noPause,
         signal: options.signal ?? new AbortController().signal,
+        ...(options.token === undefined ? {} : { token: options.token }),
       }
     );
-    return { run, lines, open, qr };
+    return { run, lines, open, qr, bearers };
   }
 
   it("prints the plan and request, shows the QR code, opens a person's browser, and ends as the request did", async () => {
@@ -358,5 +367,94 @@ describe("following a held run in a terminal", () => {
       "  posts.publish: done",
       "  posts.delete: failed: The post is locked.",
     ]);
+  });
+
+  it("says what ran stays when a run stopped part-way at a changed target", async () => {
+    const { run, lines } = follow([
+      view("out of date", {
+        errorCode: "OPERATION_STOPPED_AT_CHANGED_TARGET",
+        result: [
+          { operation: "posts.publish", status: "done", exitCode: 0 },
+          {
+            operation: "posts.delete",
+            status: "refused",
+            exitCode: 2,
+            error: {
+              code: "OPERATION_STOPPED_AT_CHANGED_TARGET",
+              message: "The post changed.",
+            },
+          },
+        ],
+      }),
+    ]);
+
+    expect(await run).toMatchObject({ exitCode: 2, state: "out of date" });
+    expect(lines.slice(-3)).toEqual([
+      "Approved, but it stopped where what it would change had changed since it was asked. What ran before that stays:",
+      "  posts.publish: done",
+      "  posts.delete: refused: The post changed.",
+    ]);
+  });
+
+  it("says nothing ran when a run was out of date before its first operation", async () => {
+    const { run, lines } = follow([view("out of date")]);
+
+    expect(await run).toMatchObject({ exitCode: 2, state: "out of date" });
+    expect(lines.at(-1)).toBe(
+      "Approved, but what it would change changed since it was asked, so nothing ran. Run the command again to ask again."
+    );
+  });
+
+  it("keeps an approved request's state when the person stops waiting while its run goes on", async () => {
+    const stop = new AbortController();
+    let reads = 0;
+    // The person stops as the second read begins, once the first said "approved".
+    const token = () => {
+      reads += 1;
+      if (reads === 2) stop.abort();
+      return Promise.resolve("ncc_token");
+    };
+    const { run, lines } = follow([view("approved")], {
+      signal: stop.signal,
+      token,
+    });
+
+    expect(await run).toMatchObject({ exitCode: 5, state: "approved" });
+    expect(lines.slice(-2)).toEqual([
+      "Approved. Running it now.",
+      `Stopped waiting. It was approved and its run goes on: ${LINK}`,
+    ]);
+  });
+
+  it("asks for the caller's token again for each read, so a long wait outlives one token", async () => {
+    let issued = 0;
+    const token = vi.fn(() => Promise.resolve(`token-${++issued}`));
+    const { run, bearers } = follow(
+      [view("waiting"), view("approved"), view("ran")],
+      { token }
+    );
+
+    expect(await run).toMatchObject({ exitCode: 0, state: "ran" });
+    expect(bearers).toEqual([
+      "Bearer token-1",
+      "Bearer token-2",
+      "Bearer token-3",
+    ]);
+  });
+});
+
+describe("reading a request the site describes at length", () => {
+  it("cuts a long summary to show, rather than refusing the request", async () => {
+    const { approvalOnSite } = await import(
+      "../../door-client/approval-on-site"
+    );
+    const long = "Publish ".repeat(200);
+    const { fetch } = siteAnswering([
+      view("waiting", { summary: { title: long } }),
+    ]);
+
+    const read = await approvalOnSite(site, "ncc_token", "req-1", fetch);
+
+    expect(read.summary).toBe(long.slice(0, 500));
   });
 });

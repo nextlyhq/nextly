@@ -46,18 +46,20 @@ import type { Command } from "commander";
 
 import { followsHeldRun, heldLines } from "../../cli/approval-wait";
 import { followHeldRun } from "../../cli/approval-wait/follow-on-site";
-import { withoutControls, type SiteFetch } from "../../cli/commands/login-site";
+import { withoutControls } from "../../cli/commands/login-site";
 import { withBootedPlugins } from "../../cli/commands/plugin-hook-boot";
 import { createContext, type GlobalOptions } from "../../cli/context";
 import { databaseText } from "../../cli/database-target";
 import {
   liveLine,
+  personTokenFor,
   reachSite,
   realSiteDoorDeps,
   runOnSite,
   savedEnvironmentNotice,
   siteRefusalExitCode,
   type ReachedSite,
+  type SiteDoorDeps,
   type SiteReport,
   type SiteRunAnswer,
 } from "../../cli/door-client/site-run";
@@ -760,7 +762,7 @@ async function heldEnding(
   command: Command,
   site: ReachedSite,
   answer: SiteRunAnswer,
-  fetch: SiteFetch
+  deps: SiteDoorDeps
 ): Promise<{
   exitCode: number;
   errors: unknown[];
@@ -780,7 +782,10 @@ async function heldEnding(
     answer.approval,
     answer.plan === undefined ? [] : planLines(answer.plan),
     {
-      fetch,
+      fetch: deps.fetch,
+      // The person's own sign-in for each read, renewed when due, since a request can wait
+      // longer than an access token lasts.
+      token: () => personTokenFor(site.saved, deps),
       // On standard error, so `--json` stays one document, and whatever `--quiet` says: the
       // person waiting needs the page. In no color and with no control character, as everything
       // a site sends is written.
@@ -864,7 +869,7 @@ async function savedSiteOutcome(
       deps.fetch
     );
     if (answer.plan !== undefined) keepPlan(answer.plan);
-    const ending = await heldEnding(command, site, answer, deps.fetch);
+    const ending = await heldEnding(command, site, answer, deps);
     return {
       exitCode: ending.exitCode,
       result: answer.status === "done" ? (answer.result ?? null) : null,

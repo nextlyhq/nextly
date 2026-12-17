@@ -46,7 +46,15 @@ const ApprovalViewSchema = z.object({
   state: z.enum(APPROVAL_STATES),
   link: z.string().max(2048),
   expiresAt: z.string().max(64),
-  summary: z.object({ title: z.string().max(500) }).nullable(),
+  // A long title is cut to show, never a reason to lose the request.
+  summary: z
+    .object({
+      title: z
+        .string()
+        .max(20_000)
+        .transform(text => text.slice(0, 500)),
+    })
+    .nullable(),
   errorCode: z.string().max(100).nullable(),
   result: z.array(ItemResultSchema).max(500).nullable(),
 });
@@ -70,13 +78,14 @@ export interface SiteApproval {
 }
 
 /**
- * Reads the approval request `id` from `site`, as its caller, ended early by `signal`.
+ * Reads the approval request `id` from `site` with the caller's `token`, ended early by `signal`.
  *
  * @throws CliError naming why the site refused the read, or why it failed.
  * @experimental
  */
 export async function approvalOnSite(
-  site: ReachedSite,
+  site: Pick<ReachedSite, "saved">,
+  token: string,
   id: string,
   fetcher: SiteFetch,
   signal?: AbortSignal
@@ -87,7 +96,7 @@ export async function approvalOnSite(
     `/command/approvals/${encodeURIComponent(id)}`,
     {
       method: "GET",
-      bearer: site.token,
+      bearer: token,
       headers: doorHeaders(),
       // A person who stops waiting ends the read in flight too.
       ...(signal === undefined ? {} : { signal }),

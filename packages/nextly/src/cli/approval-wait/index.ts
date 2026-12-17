@@ -117,6 +117,31 @@ export function decidedExitCode(state: ApprovalState): 0 | 1 | 2 {
   return 2;
 }
 
+/** How each operation of a request's run ended, one line each. */
+function itemLines(approval: SiteApproval): string[] {
+  return (approval.result ?? []).map(
+    item =>
+      `  ${item.operation}: ${item.status}${item.error === undefined ? "" : `: ${item.error.message}`}`
+  );
+}
+
+/**
+ * A request that ended out of date: what it would change changed since it was asked. Nothing ran
+ * where it stopped before its first operation; where it stopped part-way, what ran before stays.
+ */
+function outOfDateLines(approval: SiteApproval): string[] {
+  const ran = (approval.result ?? []).some(item => item.status === "done");
+  if (!ran) {
+    return [
+      "Approved, but what it would change changed since it was asked, so nothing ran. Run the command again to ask again.",
+    ];
+  }
+  return [
+    "Approved, but it stopped where what it would change had changed since it was asked. What ran before that stays:",
+    ...itemLines(approval),
+  ];
+}
+
 /**
  * What a followed request's end prints: how it ended, and, for a run that
  * failed, how each operation ended.
@@ -130,15 +155,10 @@ export function decidedLines(approval: SiteApproval): string[] {
     case "failed":
       return [
         `Approved, but its run failed${approval.errorCode === null ? "." : ` (${approval.errorCode}).`}`,
-        ...(approval.result ?? []).map(
-          item =>
-            `  ${item.operation}: ${item.status}${item.error === undefined ? "" : `: ${item.error.message}`}`
-        ),
+        ...itemLines(approval),
       ];
     case "out of date":
-      return [
-        "Approved, but what it would change changed since it was asked, so nothing ran. Run the command again to ask again.",
-      ];
+      return outOfDateLines(approval);
     case "refused":
       return ["Refused on the approval page. Nothing ran."];
     case "withdrawn":
@@ -164,17 +184,25 @@ export interface FollowDeps {
   moved?(approval: SiteApproval): void;
 }
 
-/** How following a request ended. */
+/**
+ * How following a request ended. A stop or a lost request carries the last state read
+ * (`waiting`, or `approved` while its run goes on).
+ */
 export type Followed =
   | { readonly kind: "decided"; readonly approval: SiteApproval }
-  | { readonly kind: "stopped" }
-  | { readonly kind: "lost"; readonly error: unknown };
+  | { readonly kind: "stopped"; readonly state: ApprovalState }
+  | {
+      readonly kind: "lost";
+      readonly state: ApprovalState;
+      readonly error: unknown;
+    };
 
 /** One turn's read: the request, or that following ends (stopped or lost), or that it goes on. */
 type Turn =
   | { readonly kind: "read"; readonly approval: SiteApproval }
   | { readonly kind: "again" }
-  | Exclude<Followed, { kind: "decided" }>;
+  | { readonly kind: "stopped" }
+  | { readonly kind: "lost"; readonly error: unknown };
 
 /**
  * One turn of following: a pause, then a read. A read the person's stop ended, or one that came
@@ -211,7 +239,9 @@ export async function followApproval(deps: FollowDeps): Promise<Followed> {
   let failures = 0;
   for (;;) {
     const read = await turn(deps, failures);
-    if (read.kind === "stopped" || read.kind === "lost") return read;
+    if (read.kind === "stopped" || read.kind === "lost") {
+      return { ...read, state: last };
+    }
     if (read.kind === "again") {
       failures += 1;
       continue;
