@@ -80,6 +80,26 @@ const postKeeperPlugin = definePlugin({
   },
 });
 
+// The stacked case: the permission's own `presets` drop the Author AND the
+// collection's opening excludes it. Either half alone is a removal the keep
+// respects; the two together are the same removal, not a reason to keep.
+const postKeeperClosedPlugin = definePlugin({
+  name: "@acme/post-keeper-closed",
+  version: "1.0.0",
+  nextly: ">=0.0.1",
+  contributes: {
+    permissions: [
+      {
+        action: "use",
+        resource: "posts",
+        label: "Use posts",
+        presets: ["admin", "editor"],
+        keepWhenPresetsDropIt: true,
+      },
+    ],
+  },
+});
+
 /** The slug of every permission the preset role `slug` holds. */
 async function heldSlugs(
   services: ServiceContainer,
@@ -200,6 +220,32 @@ describe("a preset role keeps what it holds of a permission the presets drop", (
 
     expect(await heldSlugs(services, "author")).not.toContain("use-posts");
     // The presets the collection stays open to hold it still.
+    expect(await heldSlugs(services, "editor")).toContain("use-posts");
+  });
+
+  it("does not keep a flagged permission whose presets dropped the role while the collection's opening excludes it too", async () => {
+    const services = await boot({
+      plugins: [postKeeperClosedPlugin],
+      collections: [
+        {
+          slug: "posts",
+          fields: [{ name: "title", type: "text" }],
+          grants: { presets: ["admin", "editor"] },
+        },
+      ],
+    });
+
+    // The state an upgraded install starts from: the Author role holds the
+    // permission an earlier release's presets named, before the declaration
+    // and the closure both stopped naming it.
+    await grantToPreset(services, "author", "use-posts");
+    expect(await heldSlugs(services, "author")).toContain("use-posts");
+
+    await seedPermissionsAndRolePresets();
+
+    // Either half alone is a removal the keep respects; the two together
+    // are the same removal. The presets' drop does not outrun the closure.
+    expect(await heldSlugs(services, "author")).not.toContain("use-posts");
     expect(await heldSlugs(services, "editor")).toContain("use-posts");
   });
 

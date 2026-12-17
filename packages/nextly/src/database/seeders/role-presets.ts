@@ -17,6 +17,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import {
+  collectionOpenedPresets,
   formatPresetReachNotice,
   presetDeclarationsOf,
   presetReachNotice,
@@ -281,16 +282,38 @@ async function resolvePresetGrants(
   const isWorkflow = (p: (typeof permissions)[number]) =>
     attached(p) || isWorkflowSeededRow(p);
 
+  // A flagged permission's resource, matched to collections the way the
+  // reach matches them: in lower case, against the registry's slugs.
+  const collectionByLower = new Map(
+    collectionSlugs.map(slug => [slug.toLowerCase(), slug])
+  );
+  const resourceByKey = new Map(
+    permissions.map(p => [
+      `${p.action.toLowerCase()}:${p.resource.toLowerCase()}`,
+      p.resource.toLowerCase(),
+    ])
+  );
+
   return ROLE_PRESETS.map(preset => {
     const matched = resolvePreset(preset, permissions, reach, isWorkflow);
     // The flagged permissions this preset's own `presets` dropped: the ones
-    // the seeding keeps for whoever holds them. A drop the collection's
-    // opening decides — the declaration still names the role, and the reach
-    // closed it — is the site's word, and none of these.
+    // the seeding keeps for whoever holds them — and only where the reach
+    // still permits the role. A drop the collection's opening decides,
+    // alone or stacked on the presets' drop, is the site's word, and none
+    // of these.
     const keep = new Set(
       [...declarations.kept].filter(key => {
         const named = declarations.permissions.get(key);
-        return named !== undefined && !named.includes(preset.slug);
+        if (named === undefined || named.includes(preset.slug)) return false;
+        const resource = resourceByKey.get(key);
+        const slug =
+          resource === undefined ? undefined : collectionByLower.get(resource);
+        return (
+          slug === undefined ||
+          collectionOpenedPresets(declarations, grandfathered, slug).includes(
+            preset.slug
+          )
+        );
       })
     );
     return {

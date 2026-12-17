@@ -87,6 +87,21 @@ export function permissionKey(action: string, resource: string): string {
 }
 
 /**
+ * The presets a collection is opened to: the configuration's word, else the
+ * grandfather record's, else none. The one read {@link presetReachOf} makes
+ * for a collection's reach, exported for a caller that must ask the same
+ * question of a single collection — the preset seeding's keep, which must
+ * not reopen what a closure closed.
+ */
+export function collectionOpenedPresets(
+  declarations: PresetDeclarations,
+  grandfathered: ReadonlyMap<string, readonly string[]>,
+  slug: string
+): readonly string[] {
+  return declarations.collections.get(slug) ?? grandfathered.get(slug) ?? [];
+}
+
+/**
  * Every opening the configuration states. For a collection, the app's
  * `presetGrants` wins over the collection's own `grants.presets`, so an app
  * can open or close a plugin's collection without editing the plugin.
@@ -187,7 +202,7 @@ export function presetReachOf(inputs: PresetReachInputs): PresetReach {
   // grandfather record's, else none. Read the same way for the collection's
   // own permissions and for a declared one on its resource.
   const openedTo = (slug: string): readonly string[] =>
-    declarations.collections.get(slug) ?? grandfathered.get(slug) ?? [];
+    collectionOpenedPresets(declarations, grandfathered, slug);
   return {
     presetsFor(permission: PresetPermission) {
       if (permission.owner !== null) {
