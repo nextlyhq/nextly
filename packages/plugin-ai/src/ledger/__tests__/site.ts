@@ -211,7 +211,24 @@ export async function startLedgerSite(
 ): Promise<LedgerTestSite> {
   vi.stubEnv("AI_STUB_KEY", "sk-stub-ledger");
   const models = await startLedgerModels({ alt: ANSWER });
-  const backup = await startLedgerModels({ alt: ANSWER });
+  let backup: LedgerModels | undefined;
+  try {
+    backup = await startLedgerModels({ alt: ANSWER });
+    return await startOn(dialect, models, backup);
+  } catch (error) {
+    // A start that failed part-way leaves no server listening behind it.
+    vi.unstubAllEnvs();
+    await Promise.allSettled([models.close(), backup?.close()]);
+    throw error;
+  }
+}
+
+/** The site itself, its model servers already listening. */
+async function startOn(
+  dialect: TestDialect,
+  models: LedgerModels,
+  backup: LedgerModels
+): Promise<LedgerTestSite> {
   let runtime: AIRuntime | undefined;
   const ai = aiPlugin(
     {
@@ -281,141 +298,154 @@ export async function startLedgerSite(
       },
     ],
   });
-  const owner = await site.nextly.users.create({
-    email: "owner@ledger.test",
-    password: "Password123!",
-    data: { name: "Owner", isActive: true },
-  });
-  const ownerId = String((owner.item as { id: string | number }).id);
-  const keyOf = async (userId: string) =>
-    (
-      await site.nextly.apiKeys.create({
-        userId,
-        name: `key-${userId}`,
-        tokenType: "full-access",
-        expiresIn: "unlimited",
-      })
-    ).key;
-  const stranger = await site.nextly.users.create({
-    email: "stranger@ledger.test",
-    password: "Password123!",
-    data: { name: "Stranger", isActive: true },
-  });
-  const post = await site.nextly.create({
-    collection: "posts",
-    data: { title: `The ${PHRASE} post` },
-    overrideAccess: true,
-  });
-  const postId = String((post.item as { id: string | number }).id);
-
-  const ledger = (): LedgerSite => {
-    const reached = runtime === undefined ? undefined : ledgerOf(runtime);
-    if (reached === undefined) throw new Error("the AI plugin never started");
-    return reached;
-  };
-
-  const route: LedgerTestSite["route"] = (method, path, bearer, body) => {
-    const [pathname, query] = path.split("?");
-    const params = [...PREFIX, ...(pathname ?? "").split("/").filter(Boolean)];
-    return createDynamicHandlers()[method](
-      new Request(
-        `http://localhost/api/${params.join("/")}${query === undefined ? "" : `?${query}`}`,
-        {
-          method,
-          headers: {
-            authorization: `Bearer ${bearer}`,
-            ...(body === undefined
-              ? {}
-              : { "content-type": "application/json" }),
-          },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        }
-      ),
-      { params: Promise.resolve({ params }) }
-    );
-  };
-
-  const tested: LedgerTestSite = {
-    site,
-    runtime: () => {
-      if (runtime === undefined) throw new Error("the AI plugin never started");
-      return runtime;
-    },
-    models,
-    backup,
-    ledger,
-    ownerId,
-    ownerKey: await keyOf(ownerId),
-    strangerKey: await keyOf(
-      String((stranger.item as { id: string | number }).id)
-    ),
-    postId,
-    run: (name, options = {}) =>
-      site.nextly.ai
-        .run({
-          user: { id: ownerId },
-          ...(options.agent === undefined ? {} : { agent: options.agent }),
-          ...(options.startedBy === undefined
-            ? {}
-            : { startedBy: options.startedBy }),
-          ...(options.jobId === undefined ? {} : { jobId: options.jobId }),
-          task: { owner: options.owner ?? OWNER, name },
-          input: { hint: `for the ${PHRASE} gallery` },
-          target: { collection: "posts", id: postId },
-        })
-        .then(result => answered(result.output, result.usage), refusal),
-    embed: texts =>
-      site.nextly.ai
-        .embed({ user: { id: ownerId }, texts: [...texts] })
-        .then(result => answered(result.vectors, result.usage), refusal),
-    route,
-    rows: () => ledger().db.select(usageTable).all(),
-    seed: async row =>
+  try {
+    const owner = await site.nextly.users.create({
+      email: "owner@ledger.test",
+      password: "Password123!",
+      data: { name: "Owner", isActive: true },
+    });
+    const ownerId = String((owner.item as { id: string | number }).id);
+    const keyOf = async (userId: string) =>
       (
-        await writeLedgerRow(ledger().db, {
-          at: new Date(),
-          month: new Date().toISOString().slice(0, 7),
-          taskOwner: OWNER,
-          taskName: "describe",
-          taskVersion: 1,
-          provider: "stub",
-          model: "small",
-          role: "fast",
-          tokensIn: 5,
-          tokensOut: 3,
-          personId: ownerId,
-          agentId: null,
-          startedBy: "api",
-          jobId: null,
-          result: "kept",
-          ...row,
+        await site.nextly.apiKeys.create({
+          userId,
+          name: `key-${userId}`,
+          tokenType: "full-access",
+          expiresIn: "unlimited",
         })
-      ).id,
-    clear: async () => {
-      const db = ledger().db;
-      await db.delete(usageTable).where(isNotNull(db.table(usageTable).id));
-      await db
-        .delete(usageMonthlyTable)
-        .where(isNotNull(db.table(usageMonthlyTable).id));
-      await db.delete(spendTable).where(isNotNull(db.table(spendTable).id));
-    },
-    destroy: async () => {
-      vi.unstubAllEnvs();
-      await site.destroy();
-      await models.close();
-      await backup.close();
-    },
-  };
-  const priced = await route("PUT", "prices", tested.ownerKey, PRICE);
-  if (priced.status !== 200) {
-    throw new Error(`pricing the stub model answered ${priced.status}`);
+      ).key;
+    const stranger = await site.nextly.users.create({
+      email: "stranger@ledger.test",
+      password: "Password123!",
+      data: { name: "Stranger", isActive: true },
+    });
+    const post = await site.nextly.create({
+      collection: "posts",
+      data: { title: `The ${PHRASE} post` },
+      overrideAccess: true,
+    });
+    const postId = String((post.item as { id: string | number }).id);
+
+    const ledger = (): LedgerSite => {
+      const reached = runtime === undefined ? undefined : ledgerOf(runtime);
+      if (reached === undefined) throw new Error("the AI plugin never started");
+      return reached;
+    };
+
+    const route: LedgerTestSite["route"] = (method, path, bearer, body) => {
+      const [pathname, query] = path.split("?");
+      const params = [
+        ...PREFIX,
+        ...(pathname ?? "").split("/").filter(Boolean),
+      ];
+      return createDynamicHandlers()[method](
+        new Request(
+          `http://localhost/api/${params.join("/")}${query === undefined ? "" : `?${query}`}`,
+          {
+            method,
+            headers: {
+              authorization: `Bearer ${bearer}`,
+              ...(body === undefined
+                ? {}
+                : { "content-type": "application/json" }),
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          }
+        ),
+        { params: Promise.resolve({ params }) }
+      );
+    };
+
+    const tested: LedgerTestSite = {
+      site,
+      runtime: () => {
+        if (runtime === undefined)
+          throw new Error("the AI plugin never started");
+        return runtime;
+      },
+      models,
+      backup,
+      ledger,
+      ownerId,
+      ownerKey: await keyOf(ownerId),
+      strangerKey: await keyOf(
+        String((stranger.item as { id: string | number }).id)
+      ),
+      postId,
+      run: (name, options = {}) =>
+        site.nextly.ai
+          .run({
+            user: { id: ownerId },
+            ...(options.agent === undefined ? {} : { agent: options.agent }),
+            ...(options.startedBy === undefined
+              ? {}
+              : { startedBy: options.startedBy }),
+            ...(options.jobId === undefined ? {} : { jobId: options.jobId }),
+            task: { owner: options.owner ?? OWNER, name },
+            input: { hint: `for the ${PHRASE} gallery` },
+            target: { collection: "posts", id: postId },
+          })
+          .then(result => answered(result.output, result.usage), refusal),
+      embed: texts =>
+        site.nextly.ai
+          .embed({ user: { id: ownerId }, texts: [...texts] })
+          .then(result => answered(result.vectors, result.usage), refusal),
+      route,
+      rows: () => ledger().db.select(usageTable).all(),
+      seed: async row =>
+        (
+          await writeLedgerRow(ledger().db, {
+            at: new Date(),
+            month: new Date().toISOString().slice(0, 7),
+            taskOwner: OWNER,
+            taskName: "describe",
+            taskVersion: 1,
+            provider: "stub",
+            model: "small",
+            role: "fast",
+            tokensIn: 5,
+            tokensOut: 3,
+            personId: ownerId,
+            agentId: null,
+            startedBy: "api",
+            jobId: null,
+            result: "kept",
+            ...row,
+          })
+        ).id,
+      clear: async () => {
+        const db = ledger().db;
+        await db.delete(usageTable).where(isNotNull(db.table(usageTable).id));
+        await db
+          .delete(usageMonthlyTable)
+          .where(isNotNull(db.table(usageMonthlyTable).id));
+        await db.delete(spendTable).where(isNotNull(db.table(spendTable).id));
+      },
+      // The model servers close whether or not the site's own end fails.
+      destroy: async () => {
+        vi.unstubAllEnvs();
+        try {
+          await site.destroy();
+        } finally {
+          await Promise.allSettled([models.close(), backup.close()]);
+        }
+      },
+    };
+    const priced = await route("PUT", "prices", tested.ownerKey, PRICE);
+    if (priced.status !== 200) {
+      throw new Error(`pricing the stub model answered ${priced.status}`);
+    }
+    // The package makes its runner at the first run, after the start: one run
+    // now hands over the runtime the ledger is reached through. Each suite
+    // empties the ledger before every case, this run's row with it.
+    const warmed = await tested.run("describe");
+    if (warmed.code !== null) {
+      throw new Error(`the first run failed with ${warmed.code}`);
+    }
+    return tested;
+  } catch (error) {
+    // The site goes with a start that failed after it was made.
+    await site.destroy().catch(() => undefined);
+    throw error;
   }
-  // The package makes its runner at the first run, after the start: one run
-  // now hands over the runtime the ledger is reached through. Each suite
-  // empties the ledger before every case, this run's row with it.
-  const warmed = await tested.run("describe");
-  if (warmed.code !== null) {
-    throw new Error(`the first run failed with ${warmed.code}`);
-  }
-  return tested;
 }

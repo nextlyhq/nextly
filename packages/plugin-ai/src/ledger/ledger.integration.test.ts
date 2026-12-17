@@ -88,41 +88,50 @@ describe.each(getConfiguredTestDialects())(
           (await t.run("describe", { startedBy: "bulk", jobId: "job-7" })).code
         ).toBeNull();
 
-        const rows = (await t.rows()).sort((a, b) =>
-          String(a.id) < String(b.id) ? -1 : 1
-        );
+        // Compared as sets of tuples: runs recorded within one millisecond
+        // have ids in no settled order.
+        const sorted = (tuples: unknown[][]) =>
+          tuples
+            .map(tuple => JSON.stringify(tuple))
+            .sort()
+            .map(text => JSON.parse(text) as unknown);
+        const rows = await t.rows();
         expect(
-          rows.map(row => [
-            row.taskName,
-            row.result,
-            wholeNumber(row.tokensIn),
-            wholeNumber(row.tokensOut),
-            row.costMicroUsd === null ? null : wholeNumber(row.costMicroUsd),
-            row.startedBy,
-            row.agentId,
-            row.jobId,
+          sorted(
+            rows.map(row => [
+              row.taskName,
+              row.result,
+              wholeNumber(row.tokensIn),
+              wholeNumber(row.tokensOut),
+              row.costMicroUsd === null ? null : wholeNumber(row.costMicroUsd),
+              row.startedBy,
+              row.agentId,
+              row.jobId,
+            ])
+          )
+        ).toEqual(
+          sorted([
+            ["describe", "kept", 5, 3, ROW_COST, "api", null, null],
+            // The cache answered: no tokens, so no cost.
+            ["remembered", "cached", 0, 0, 0, "api", null, null],
+            // The model answered off the task's shape: it still cost.
+            ["unusable", "failed", 5, 3, ROW_COST, "api", null, null],
+            ["describe", "kept", 5, 3, ROW_COST, "agent", "agent-7", null],
+            ["describe", "kept", 5, 3, ROW_COST, "admin", null, null],
+            ["describe", "kept", 5, 3, ROW_COST, "bulk", null, "job-7"],
           ])
-        ).toEqual([
-          ["describe", "kept", 5, 3, ROW_COST, "api", null, null],
-          // The cache answered: no tokens, so no cost.
-          ["remembered", "cached", 0, 0, 0, "api", null, null],
-          // The model answered off the task's shape: it still cost.
-          ["unusable", "failed", 5, 3, ROW_COST, "api", null, null],
-          ["describe", "kept", 5, 3, ROW_COST, "agent", "agent-7", null],
-          ["describe", "kept", 5, 3, ROW_COST, "admin", null, null],
-          ["describe", "kept", 5, 3, ROW_COST, "bulk", null, "job-7"],
-        ]);
-        const [first] = rows;
-        expect(first).toMatchObject({
-          month: new Date().toISOString().slice(0, 7),
-          taskOwner: OWNER,
-          taskVersion: 1,
-          provider: "stub",
-          model: "small",
-          role: "fast",
-          personId: t.ownerId,
-          jobId: null,
-        });
+        );
+        for (const row of rows) {
+          expect(row).toMatchObject({
+            month: new Date().toISOString().slice(0, 7),
+            taskOwner: OWNER,
+            taskVersion: 1,
+            provider: "stub",
+            model: "small",
+            role: "fast",
+            personId: t.ownerId,
+          });
+        }
       },
       SLOW
     );
