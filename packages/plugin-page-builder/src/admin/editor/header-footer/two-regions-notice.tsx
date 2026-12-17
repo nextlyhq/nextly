@@ -7,8 +7,8 @@
  * a header block of its own too (a Section whose HTML tag is header, or a
  * placed component marked "Use as: Header"), so a visitor sees two. The
  * notice says so, with the ways on: select the page's own
- * header, change the page's choice in Page settings, or dismiss it. The same
- * for footers. It never changes the page or its choice.
+ * header, change the page's choice in Page settings, in the right panel, or
+ * dismiss it. The same for footers. It never changes the page or its choice.
  *
  * A dismissal is the author's own, for this page: kept in their preference
  * store under the page, the set and which blocks were found, so it comes
@@ -18,7 +18,8 @@
  */
 import type { BlockDocument, BlockNode } from "@nextlyhq/blocks-engine";
 import type { PreferenceStore } from "@nextlyhq/builder";
-import type { EditorState } from "@nextlyhq/builder/shell";
+import { useShowInspector, type EditorState } from "@nextlyhq/builder/shell";
+import { useDocumentViewHistory } from "@nextlyhq/plugin-sdk/admin";
 import { TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -29,6 +30,7 @@ import {
   type DoubledRegion,
 } from "../../../doubled-regions";
 import { twoRegionsStoreFor } from "../mount/editor-preference-stores";
+import { focusPagePart } from "../page-settings/page-part-focus";
 
 /** What the notice needs to know of a region the page's set draws. */
 export interface DrawnRegionFacts {
@@ -53,8 +55,11 @@ export interface TwoRegionsNoticesProps {
   readonly store: PreferenceStore | undefined;
   /** Selects one of the page's blocks on the canvas. */
   readonly onSelect: (nodeId: string) => void;
-  /** Opens Page settings at the header & footer choice. */
-  readonly onOpenSettings: () => void;
+  /**
+   * Leaves what is selected, so the right panel is the page's settings: a
+   * block, a header or footer, or a style edited on its own.
+   */
+  readonly onLeaveSelection: () => void;
 }
 
 /** How many dismissals one author keeps, the most recent first. */
@@ -71,7 +76,7 @@ export function useTwoRegionsNotice({
   areaOf,
   currentPage,
   userId,
-  openSettings,
+  leaveSelection,
 }: {
   readonly editor: Pick<EditorState, "document" | "select">;
   /** The page with its conditions applied, while "Preview as visitor" is on. */
@@ -81,16 +86,16 @@ export function useTwoRegionsNotice({
   /** The page being edited, or null for any other document. */
   readonly currentPage: { readonly id: string } | null;
   readonly userId: string | null;
-  /** Opens Page settings, as the region card's link does. */
-  readonly openSettings: () => void;
+  /** Leaves a selected header or footer, and a style edited on its own. */
+  readonly leaveSelection: () => void;
 }): React.JSX.Element | undefined {
   const store = useMemo(() => twoRegionsStoreFor(userId), [userId]);
   const { select } = editor;
   const onSelect = useCallback((nodeId: string) => select(nodeId), [select]);
-  const onOpenSettings = useCallback(() => {
-    openSettings();
-    focusHeaderFooterMenu();
-  }, [openSettings]);
+  const onLeaveSelection = useCallback(() => {
+    select(null);
+    leaveSelection();
+  }, [select, leaveSelection]);
   return useTwoRegionsNotices({
     nodes: pageAsDrawn(editor.document, applied),
     cards: regionCards,
@@ -98,7 +103,7 @@ export function useTwoRegionsNotice({
     pageId: currentPage?.id ?? null,
     store,
     onSelect,
-    onOpenSettings,
+    onLeaveSelection,
   });
 }
 
@@ -133,7 +138,7 @@ function useTwoRegionsNotices({
   pageId,
   store,
   onSelect,
-  onOpenSettings,
+  onLeaveSelection,
 }: TwoRegionsNoticesProps): React.JSX.Element | undefined {
   const [dismissed, setDismissed] = useState<readonly string[]>(() =>
     readDismissed(store)
@@ -170,7 +175,7 @@ function useTwoRegionsNotices({
             const first = region.nodeIds[0];
             if (first !== undefined) onSelect(first);
           }}
-          onOpenSettings={onOpenSettings}
+          onLeaveSelection={onLeaveSelection}
           onDismiss={() => dismiss(key)}
         />
       ))}
@@ -209,17 +214,28 @@ export function twoRegionsWords(area: LayoutArea): string {
 function TwoRegionsNotice({
   region,
   onSelect,
-  onOpenSettings,
+  onLeaveSelection,
   onDismiss,
 }: {
   readonly region: DoubledRegion;
   readonly onSelect: () => void;
-  readonly onOpenSettings: () => void;
+  readonly onLeaveSelection: () => void;
   readonly onDismiss: () => void;
 }): React.JSX.Element {
   const said = twoRegionsWords(region.area);
   const [announced, setAnnounced] = useState("");
   useEffect(() => setAnnounced(said), [said]);
+  const showInspector = useShowInspector();
+  const history = useDocumentViewHistory();
+  // The page's choice is its own row in the right panel's Page settings, so
+  // whatever the panel holds instead gives way to them: what is selected, the
+  // list of saved versions, or the panel being hidden.
+  const changeInPageSettings = (): void => {
+    onLeaveSelection();
+    if (history?.open === true) history.setOpen(false);
+    showInspector?.();
+    focusPagePart(region.area);
+  };
   return (
     <div className="nx-preview-strip" data-two-regions={region.area}>
       <span className="nx-preview-strip__mode">
@@ -240,7 +256,7 @@ function TwoRegionsNotice({
         <button
           type="button"
           className="nx-preview-strip__stop"
-          onClick={onOpenSettings}
+          onClick={changeInPageSettings}
         >
           Change in Page settings
         </button>
@@ -254,36 +270,6 @@ function TwoRegionsNotice({
       </span>
     </div>
   );
-}
-
-/** How many frames the menu is waited for while Page settings opens. */
-const MENU_WAIT_FRAMES = 30;
-
-/**
- * Put focus on the header & footer menu in Page settings once the dialog
- * draws it, so "Change in Page settings" lands on the choice itself. Gives
- * up quietly if it never appears: Page settings is open either way.
- */
-function focusHeaderFooterMenu(frames = MENU_WAIT_FRAMES): void {
-  requestAnimationFrame(() => {
-    const menu = headerFooterMenu();
-    if (menu !== null) menu.focus();
-    else if (frames > 0) focusHeaderFooterMenu(frames - 1);
-  });
-}
-
-/**
- * The page's Header row in the open Page settings, found by its label as the
- * author reads it, "Header", so it is the control that label names: where
- * the page chooses its own header.
- */
-function headerFooterMenu(): HTMLElement | null {
-  const label = Array.from(
-    document.querySelectorAll<HTMLLabelElement>('[role="dialog"] label')
-  ).find(each => each.textContent.trim() === "Header");
-  return label === undefined || label.htmlFor === ""
-    ? null
-    : document.getElementById(label.htmlFor);
 }
 
 /**

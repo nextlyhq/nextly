@@ -18,6 +18,7 @@ import {
 import { block } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { setCssNamesShown } from "./support/css-names";
+import { publishDesignChanges } from "./support/design-changes";
 import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { openSiteSettings } from "./support/settings-doors";
@@ -160,6 +161,8 @@ test.afterEach(async ({ page }) => {
       : null;
   const { prefix, ...rest } = held ?? {};
   await writeTokens(page.request, held === null ? tokens : rest);
+  // The put-back set is the site's published design again, not one waiting.
+  await publishDesignChanges(page.request);
   if (typeof prefix === "string") await setPrefix(page.request, prefix);
 });
 
@@ -168,6 +171,9 @@ test("the prefix changes to --brand- in Settings, and the canvas and the publish
 }) => {
   found = { tokens: await storedTokens(page.request) };
   await writeTokens(page.request, { tokens: [BRAND] });
+  // A write of the site's design waits for Publish, as a Design edit does:
+  // the published page below reads the seeded variable once it is published.
+  await publishDesignChanges(page.request);
   const { id, slug } = await createPage(page.request);
   made = id;
 

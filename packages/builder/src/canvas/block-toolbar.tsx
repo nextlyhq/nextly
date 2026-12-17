@@ -101,6 +101,7 @@ import {
 } from "./format-bar";
 import {
   formatBar,
+  takesTheBar,
   textToolbarPlace,
   type FormatTarget,
 } from "./format-bar-state";
@@ -130,6 +131,7 @@ import {
   type BarPlacement,
 } from "./toolbar-beneath";
 import { EDITING_ATTRIBUTE } from "./use-inline-text";
+import { useServeWordColours } from "./word-colours";
 
 /** A rectangle on screen as the top and bottom a toolbar keeps to. */
 function screenBand(rect: Rect): ToolbarScreen {
@@ -550,14 +552,23 @@ export interface BlockToolbarProps {
    * hidden bar would still be in the tab order.
    */
   hidden?: boolean;
+  /**
+   * Whether the site lets selected words take a color that is not one of its
+   * own: "Custom color…" is then offered under the site's colors, on the canvas
+   * and in the full editor, and a paste keeps such colors. Words that already
+   * have one keep it either way.
+   */
+  customWordColours?: boolean;
 }
 
 export function BlockToolbar({
   editor,
   hidden = false,
+  customWordColours = false,
 }: BlockToolbarProps): React.JSX.Element | null {
   const verbs = useBlockActionsContext();
   const bar = React.useRef<HTMLDivElement | null>(null);
+  useServeWordColours(customWordColours);
 
   /*
    * Alt+F10's way to the bar, put in this editor's slot while it is mounted:
@@ -631,9 +642,9 @@ export function BlockToolbar({
     !hidden && actions.length > 0
   );
   const text = useTextActions(served);
-  // The address field or the "Turn into" choices take the whole bar, as
-  // they took the text buttons' place before: one field to type in.
-  const textField = served !== null && (textState.linking || textState.turning);
+  // The address field, the "Turn into" choices or a colour's choices take the
+  // whole bar, in the text buttons' place: one field to type in.
+  const textField = served !== null && takesTheBar(textState);
   const { lock, lead, stops } = barStopsOf(
     textField ? undefined : barLockOf(editor, selectedId, selectedIds),
     served === null ? buttons.length : textField ? 0 : text.actions.length,
@@ -935,7 +946,7 @@ export function BlockToolbar({
 
   const onKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
-      // The address field and the "Turn into" choices take their own keys.
+      // The address field and the open choices take their own keys.
       if (textField) return;
       // Escape on the text buttons goes back to the words, as it does in
       // every toolbar the builder draws over text. Only from the bar's own

@@ -148,7 +148,9 @@ export interface StyleCompileContext {
    * container's own outer edge; the same value is the container's `gap`, which
    * only a flex or grid container reads. Where a node or a named class makes
    * the container flex or grid, the compiler takes the flow margin off its
-   * children at that breakpoint so the two do not add up.
+   * children at that breakpoint so the two do not add up. Where a style sets a
+   * gap on the container in block flow, that gap replaces this one in the flow
+   * margin (`style/flow-gap`).
    *
    * Emitted after the block-type tier and before the named classes, at the
    * weight a default carries (`0-1-0`): it beats a child's default margin reset

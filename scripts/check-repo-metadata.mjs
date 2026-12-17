@@ -36,13 +36,15 @@ const REPO = "nextly";
  * `namesRetiredCategory` classifier. Listing them here instead would be a second copy of the
  * definition, free to disagree with the first — and it did: the list held only the singular
  * spellings, so `frameworks` and `app-frameworks` passed a check that rejects them as keywords.
+ *
+ * `content-platform` is not on the list: the project's category is "open-source Next.js CMS",
+ * and a topic naming another category would contradict it.
  */
 const REQUIRED_TOPICS = [
   "cms",
   "headless-cms",
   "page-builder",
   "nextjs",
-  "content-platform",
 ];
 
 /** The package whose description the About line must match. The root manifest has none. */

@@ -38,6 +38,7 @@ import {
   type BlockNode,
   type BlockRegistryReader,
   type BoundValue,
+  type NamedQuerySource,
   type PropSchema,
 } from "@nextlyhq/blocks-engine";
 import type { KeptProps, UnbindKeep } from "@nextlyhq/builder/ops";
@@ -45,6 +46,7 @@ import { getCachedNextly } from "@nextlyhq/plugin-sdk";
 
 import type { UnbindAnswer } from "./composition-actions-contract";
 import { publicSourceReader } from "./entry-reads";
+import { currentBindingProblems } from "./fields/binding-judgement";
 
 /** What a visitor sees of one bound prop, as the published page fills it. */
 export interface VisitorView {
@@ -328,6 +330,11 @@ export interface UnbindSource {
   readonly templateTarget?: string;
   /** The site's block registry, whose blocks the page is drawn with. */
   readonly blocks: BlockRegistryReader;
+  /**
+   * The site's named queries, whose declared rows a list's item bindings
+   * read; absent, a field gone from one can't be told.
+   */
+  readonly namedQueries?: NamedQuerySource;
 }
 
 /** Why the visitor's value can't be read here, and what to give instead. */
@@ -468,6 +475,69 @@ async function drawnFor(
   return fetchableUrl(record.url, undefined) !== undefined;
 }
 
+/**
+ * Whether the field `prop` is connected to is gone from its source, by the
+ * judgement the report of missing fields lists it by: the declared fields,
+ * the ones visitors may not read included. `false` where they can't be read.
+ */
+async function fieldIsGone(
+  source: UnbindSource,
+  document: BlockDocument,
+  nodeId: string,
+  prop: string
+): Promise<boolean> {
+  const { declaredFieldShapes } = await import("nextly/runtime");
+  const { found } = await currentBindingProblems(
+    document,
+    source.kind === "single"
+      ? { single: source.collection }
+      : { collection: source.templateTarget ?? source.collection },
+    {
+      shapesOf: declaredFieldShapes,
+      blocks: source.blocks,
+      ...(source.namedQueries === undefined
+        ? {}
+        : { namedQueries: source.namedQueries }),
+    }
+  );
+  return found.some(
+    problem =>
+      problem.nodeId === nodeId &&
+      problem.code === "binding-field-missing" &&
+      problem.path.endsWith(`/bindings/${prop}`)
+  );
+}
+
+/**
+ * What every entry, or every item of the list, shows of a prop whose field is
+ * gone: none has a value for it, so each shows its fallback, or the block's
+ * own value. Filled by the visitor's own pass, over an item with no values.
+ */
+async function goneFieldView(
+  source: UnbindSource,
+  node: BlockNode,
+  prop: string
+): Promise<VisitorView> {
+  const visitor = await visitorRun(source, node, {
+    entry: {
+      collection: source.templateTarget ?? source.collection,
+      ...(source.kind === "single" ? { single: true as const } : {}),
+    },
+  });
+  if (visitor === undefined) return { filled: node.props, bound: undefined };
+  const binding = node.bindings?.[prop];
+  const list =
+    binding !== undefined && "list" in binding ? binding.list : undefined;
+  const scope: BindingScope =
+    binding?.source !== "item"
+      ? { phase: "page" }
+      : list === undefined
+        ? { phase: "item", item: {} }
+        : { phase: "item", lists: new Map([[list, { item: {} }]]) };
+  const result = resolveNodeBindings(node, visitor.run, scope);
+  return { filled: result.props, bound: result.bound?.[prop] };
+}
+
 /** Where a node's bindings read, as {@link readsOf} names it. */
 type NodeReads = Exclude<ReturnType<typeof readsOf>, UnbindNeeds>;
 
@@ -521,7 +591,8 @@ async function visitorRun(
  * What a visitor sees of `prop` on block `nodeId`, read as the published page
  * reads it: through its own binding pipeline, with the public reader. `keep`
  * names the entry, or the list item, a value varies by; a page's own entry is
- * the page itself, and a template's has to be named.
+ * the page itself, and a template's has to be named, unless the field is gone
+ * from its source: then every entry and item shows the same.
  */
 async function visitorViewOf(
   source: UnbindSource,
@@ -533,7 +604,12 @@ async function visitorViewOf(
   const node = findNode(document.nodes, nodeId);
   if (node === undefined) return { needs: `There is no block “${nodeId}”.` };
   const reads = readsOf(source, document, node, prop, keep);
-  if ("needs" in reads) return reads;
+  if ("needs" in reads) {
+    return keep === "visitor" &&
+      (await fieldIsGone(source, document, nodeId, prop))
+      ? goneFieldView(source, node, prop)
+      : reads;
+  }
   const visitor = await visitorRun(source, node, reads);
   // Nothing to read for a visitor: the binding fills nothing on the page.
   if (visitor === undefined) return { filled: node.props, bound: undefined };

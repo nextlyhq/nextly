@@ -236,6 +236,18 @@ body:has(.nx-pb-site-settings[data-state="open"]) [data-sonner-toast] {
   min-width: 0;
 }
 
+/* The fixed start of the address, quieter than the part typed after it. */
+.nx-pb-doc-settings__before {
+  flex-shrink: 1;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--nx-builder-text-muted);
+}
+
 .nx-pb-doc-settings__slug {
   flex: 1;
   min-width: 0;
@@ -254,30 +266,143 @@ body:has(.nx-pb-site-settings[data-state="open"]) [data-sonner-toast] {
   flex-shrink: 0;
 }
 
-/* What a search result would show: the address over the title. */
-.nx-pb-doc-settings__result {
+/* A headed part of the panel, ruled off from the rows above it. */
+.nx-pb-doc-settings__section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
   min-width: 0;
-  padding: 0.5rem 0.625rem;
-  border: 1px solid var(--nx-builder-border);
-  border-radius: calc(var(--radius) - 2px);
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--nx-builder-border);
 }
 
-.nx-pb-doc-settings__result-address,
-.nx-pb-doc-settings__result-title {
+.nx-pb-doc-settings__section-heading {
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.nx-pb-doc-settings__result-address {
-  font-family: var(--font-mono);
-  font-size: 11px;
+/* The whole heading folds the part, so the target is as wide as the row. */
+.nx-pb-doc-settings__fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 1.5rem;
+  border-radius: calc(var(--radius) - 4px);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: var(--text-sm--line-height);
+  text-align: start;
+  color: var(--nx-builder-text);
+}
+
+.nx-pb-doc-settings__fold:focus-visible,
+.nx-pb-doc-settings__way:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+.nx-pb-doc-settings__chevron {
+  flex-shrink: 0;
   color: var(--nx-builder-text-muted);
 }
 
-.nx-pb-doc-settings__result-title {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--nx-info-text);
+.nx-pb-doc-settings__fold[aria-expanded="false"] .nx-pb-doc-settings__chevron {
+  transform: rotate(-90deg);
+}
+
+.nx-pb-doc-settings__line {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text);
+}
+
+/* Where the page's other fields are. */
+.nx-pb-doc-settings__elsewhere {
+  margin: 0;
+  padding: 0.5rem 0.625rem;
+  border: 1px dashed var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  overflow-wrap: anywhere;
+  color: var(--nx-builder-text-muted);
+}
+
+/* Underlined, since it is a way on inside a sentence. */
+.nx-pb-doc-settings__way {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  color: var(--nx-builder-text);
+}
+
+/* ------------------------------------ the "Page settings | Block" choice */
+/* The choice stays in view while what it chooses scrolls under it. */
+.nx-pb-page-or-block {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.nx-pb-page-or-block > .nx-inspector,
+.nx-pb-page-or-block__panel {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.nx-pb-page-or-block__panel[hidden] {
+  display: none;
+}
+
+/*
+ * Two equal halves on one quiet ground, the one shown raised from it: the top
+ * bar's "Page | Details" is the filled pair, and this one is inside its Page.
+ */
+.nx-pb-page-or-block__choice {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  margin: 0.75rem 0.75rem 0;
+  padding: 2px;
+  border-radius: calc(var(--radius) - 2px);
+  background-color: var(--nx-muted);
+}
+
+.nx-pb-page-or-block__option {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 1.75rem;
+  padding-inline: 0.5rem;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius) - 4px);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* Bordered too, so the raised half shows in dark mode and forced colors. */
+.nx-pb-page-or-block__option[aria-pressed="true"] {
+  border-color: var(--nx-builder-border);
+  background-color: var(--nx-background);
+  font-weight: 600;
+  color: var(--nx-builder-text);
+}
+
+.nx-pb-page-or-block__option[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  .nx-pb-page-or-block__option[aria-pressed="false"]:not(
+      [aria-disabled="true"]
+    ):hover {
+    color: var(--nx-builder-text);
+  }
+}
+
+.nx-pb-page-or-block__option:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
 }

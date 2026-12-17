@@ -931,8 +931,8 @@ export class FieldGroupRegistryService extends BaseRegistryService<
    * Delete a Component: its nested instances, its translations, its table and
    * its registry row.
    *
-   * Every way a field group is deleted reaches this method (the Builder, the
-   * schema route and the Direct API), so the check that nothing depends on it
+   * Every way a field group is deleted reaches this method (the Builder and
+   * the schema route), so the check that nothing depends on it
    * lives here. It holds the schema lock from the check to the last drop: a
    * Builder save that places the field group, or a migration that keys its
    * table, cannot land between the two and be dropped with it.
@@ -996,7 +996,7 @@ export class FieldGroupRegistryService extends BaseRegistryService<
 
     // Where a Builder save writer is set up, the delete is written as the field group's migration,
     // inside this same exclusion, so every entry point that deletes one (the Builder, the REST
-    // route, the Direct API) leaves no snapshot still recording its tables. Loaded on demand: the
+    // route) leaves no snapshot still recording its tables. Loaded on demand: the
     // writer reaches much of the schema machinery, and this registry is imported early.
     const { checkEntitySaveHistory, entitySaveDeps, writeEntityDelete } =
       await import("../../schema/builder-save/entity-save");

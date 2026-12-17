@@ -3,8 +3,6 @@ title: How an AI run works
 description: The order every AI task's run follows, what is sent to a model and what never is, time limits and retries, the errors a run can end with, and its tracing.
 ---
 
-# How an AI run works
-
 > **Alpha (`0.x`) — `@experimental`.** A run hands its answer back to the caller. Saving a result as a suggestion or a draft, and streaming a task's text, come in a later version.
 
 Every run of an AI task, whoever starts it (a button in the admin, the command line, an agent or a bulk job), goes through one pipeline in `@nextlyhq/plugin-ai`, in a fixed order:

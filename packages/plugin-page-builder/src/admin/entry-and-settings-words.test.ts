@@ -119,8 +119,9 @@ const DECIDED: readonly { word: string | RegExp; file: string }[] = [
     })
   ),
   {
+    // The right panel's choice and its page settings read it from here.
     word: "Page settings",
-    file: "plugin-page-builder/src/admin/editor/page-settings/document-settings-panel.tsx",
+    file: "builder/src/glossary/editor-words.ts",
   },
   {
     word: /^Page settings · \{…\}$/,

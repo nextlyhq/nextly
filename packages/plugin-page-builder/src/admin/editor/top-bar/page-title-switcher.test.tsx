@@ -228,6 +228,24 @@ describe("the title switcher", () => {
     expect(onAllPages).toHaveBeenCalledTimes(1);
   });
 
+  it("offers no All pages… where the editor draws no panels", async () => {
+    // A page the person may only look at: the control is the test above,
+    // where the same menu offers it.
+    render(
+      <PageTitleSwitcher
+        title="About us"
+        current={page("c", "About us")}
+        userId="u1"
+        unsavedWork={false}
+      />
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "About us: switch page" })
+    );
+    expect(screen.getAllByRole("menuitem").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("menuitem", { name: "All pages…" })).toBeNull();
+  });
+
   it("marks the page on screen, and stays on it when chosen", async () => {
     render(
       <PageTitleSwitcher
