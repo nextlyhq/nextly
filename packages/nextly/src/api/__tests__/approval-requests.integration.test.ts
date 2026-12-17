@@ -1050,6 +1050,11 @@ for (const dialect of getConfiguredTestDialects()) {
       expect((await dataRuns.get(again.runId as string))?.state).toBe(
         "waiting_for_approval"
       );
+      // And its person gets the Inbox item the stop kept from them, once
+      // however often it is asked again.
+      expect(await waitingItems(again.id)).toEqual([{ userId: "ada" }]);
+      await requests.hold({ ...hold, items: hold.items.slice().reverse() });
+      expect(await waitingItems(again.id)).toEqual([{ userId: "ada" }]);
     });
 
     it("ends a long plan's request when its background run is cancelled, keeping what ran", async () => {

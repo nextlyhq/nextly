@@ -219,9 +219,11 @@ export class ApprovalRequests {
     // which frees its key for this one.
     for (let attempt = 0; attempt < 2; attempt++) {
       const standing = await this.waitingFor(dedupeKey);
-      // A long plan's request whose run a stop part-way never attached gets
-      // it now, so it never runs inline.
-      if (standing !== null) return this.withLongRun(standing);
+      // Found waiting, it is finished as a new request is: a long plan whose
+      // run a stop part-way never attached gets it now, so it never runs
+      // inline, and its person gets the Inbox item that stop may have kept
+      // from them (recorded once per request, so never a second).
+      if (standing !== null) return this.afterHold(standing);
       const now = this.now();
       const id = randomUUID();
       const made = await this.repo.insert({
@@ -448,8 +450,6 @@ export class ApprovalRequests {
    *
    * @experimental
    */
-  // Reached through the runner's dependencies (`./approval-run-kind`, `./run-approved`).
-  // fallow-ignore-next-line unused-class-member
   saveResults(
     row: ApprovalRequestRow,
     results: readonly ApprovalItemResult[]
@@ -557,7 +557,7 @@ export class ApprovalRequests {
     return read;
   }
 
-  /** After a request is made: its long plan's run, and its Inbox item. */
+  /** After a request is made, or found waiting: its long plan's run, and its Inbox item. */
   private async afterHold(
     row: ApprovalRequestRow
   ): Promise<ApprovalRequestRow> {
