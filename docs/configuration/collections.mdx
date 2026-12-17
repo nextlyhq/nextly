@@ -771,7 +771,7 @@ hooks: {
 
 - `beforeOperation` - validate the request, short-circuit before reading args (rate-limit metadata, audit logging entry).
 - `beforeValidate` - coerce inputs (trim strings, normalize emails, derive slugs).
-- `beforeChange` - final mutations before the row is persisted (hash passwords, stamp metadata).
+- `beforeChange` - final mutations before the row is persisted (stamp metadata, set derived values). Password fields need no hook: Nextly hashes them itself.
 - `afterChange` - outbound side effects (cache busting, webhooks, queue jobs).
 - `beforeRead` - modify query filters (multi-tenant scoping, soft-delete filtering).
 - `afterRead` - shape the response (compute virtual fields, redact sensitive properties).
