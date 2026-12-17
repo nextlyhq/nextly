@@ -65,9 +65,11 @@ import {
   readForeignKeyTargets,
   readReferencingKeys,
   readUserFunctions,
+  requirePgRelation,
   type HiddenCode,
   type RelationRef,
 } from "../pipeline/live-table-facts";
+import type { PgRelationName } from "../pipeline/pg-visible-relation";
 import {
   MYSQL_LIVE_RUN_LENGTH,
   mysqlLiveRunAt,
@@ -3274,7 +3276,28 @@ interface Reached {
 
 /** A relation's identity, for telling two same-named tables apart. */
 function relationKey(ref: RelationRef): string {
-  return `${ref.schema ?? ""}.${ref.table}`.toLowerCase();
+  return (
+    "regclass" in ref ? ref.regclass : `${ref.schema ?? ""}.${ref.table}`
+  ).toLowerCase();
+}
+
+/**
+ * Where a walk of the keys reaching `root` starts. On PostgreSQL the root as its keys name the
+ * tables they are on (its regclass text), so a key back into the root is known as the root's, and
+ * the root is not counted among the tables reached. Regclass text on MySQL is refused by the read.
+ */
+async function walkStart(
+  db: unknown,
+  dialect: "postgresql" | "mysql",
+  root: PgRelationName
+): Promise<RelationRef> {
+  if (dialect === "postgresql") return requirePgRelation(db, root);
+  return typeof root === "string" ? { table: root } : root;
+}
+
+/** The name `ref` goes by among the tables a walk reaches, lower-cased as they are. */
+function reachedName(ref: RelationRef): string {
+  return ("regclass" in ref ? ref.regclass : ref.table).toLowerCase();
 }
 
 /**
@@ -3289,13 +3312,14 @@ function relationKey(ref: RelationRef): string {
 async function reachedFrom(
   db: unknown,
   dialect: "postgresql" | "mysql",
-  root: string,
+  root: PgRelationName,
   every: boolean
 ): Promise<Reached> {
   const rows = new Set<string>();
   const nulled: NulledColumn[] = [];
-  const queue: RelationRef[] = [{ table: root }];
-  const seen = new Set([relationKey(queue[0])]);
+  const start = await walkStart(db, dialect, root);
+  const queue: RelationRef[] = [start];
+  const seen = new Set([relationKey(start)]);
   for (
     let parent = queue.shift();
     parent !== undefined;
@@ -3321,7 +3345,7 @@ async function reachedFrom(
       }
     }
   }
-  rows.delete(root.toLowerCase());
+  rows.delete(reachedName(start));
   return { rows: [...rows].sort(), nulled };
 }
 
@@ -3569,15 +3593,24 @@ class FactReading {
     }
   }
 
-  /** How a table is named to the catalog: its live spelling, or a PostgreSQL name already qualified (a descendant's). */
-  private live(table: string): string | undefined {
+  /**
+   * How a table is named to the catalog reads: its live spelling, a stored name, or on PostgreSQL a
+   * name already qualified (a descendant's), which is regclass text and is read as written.
+   */
+  private relation(table: string): PgRelationName | undefined {
     // A name two live tables share but for case names neither for certain.
     if (this.twins.has(table)) return undefined;
     const spelled = this.spellings.get(table);
     if (spelled !== undefined) return spelled;
     return this.dialect === "postgresql" && table.includes(".")
-      ? table
+      ? { regclass: table }
       : undefined;
+  }
+
+  /** `relation` as text, for the reads that take a table's name as the catalog lists it. */
+  private live(table: string): string | undefined {
+    const relation = this.relation(table);
+    return typeof relation === "object" ? relation.regclass : relation;
   }
 
   private async readCascade(table: string): Promise<Reached | undefined> {
@@ -3586,7 +3619,7 @@ class FactReading {
     // connection's own setting: a removal that would orphan rows is refused
     // by the unit's `PRAGMA foreign_key_check` instead.
     if (this.dialect === "sqlite") return { rows: [], nulled: [] };
-    const live = this.live(table);
+    const live = this.relation(table);
     const dialect = this.dialect;
     return live === undefined
       ? undefined
@@ -3596,7 +3629,7 @@ class FactReading {
   private async readKeyTargets(
     table: string
   ): Promise<ReadonlyMap<string, readonly string[]> | undefined> {
-    const live = this.live(table);
+    const live = this.relation(table);
     const dialect = this.dialect;
     return live === undefined
       ? undefined
@@ -3606,14 +3639,14 @@ class FactReading {
   private async readTruncate(
     table: string
   ): Promise<readonly string[] | undefined> {
-    const live = this.live(table);
+    const live = this.relation(table);
     if (live === undefined || this.dialect !== "postgresql") return undefined;
     return (await settle(() => reachedFrom(this.db, "postgresql", live, true)))
       ?.rows;
   }
 
   private async readHidden(table: string): Promise<HiddenCode | undefined> {
-    const live = this.live(table);
+    const live = this.relation(table);
     if (live === undefined) return undefined;
     return settle(() => readHiddenCode(this.db, this.dialect, live));
   }
@@ -3622,7 +3655,7 @@ class FactReading {
     table: string
   ): Promise<readonly string[] | undefined> {
     if (this.dialect !== "postgresql") return [];
-    const live = this.live(table);
+    const live = this.relation(table);
     if (live === undefined) return undefined;
     const found = await settle(() => readPgDescendants(this.db, live));
     return found?.map(name => name.toLowerCase());
