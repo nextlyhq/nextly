@@ -739,6 +739,30 @@ function addInItsOwnProcess(
 /** Whether `node_modules` was installed again after a failure: ran, could not be, or was not needed. */
 type PackagesBack = "ran" | "failed" | "not-needed";
 
+/** Every step in the add's order: this process's where it ran one, else the add's. */
+function inStepOrder(
+  ours: PluginAddApplied["steps"],
+  theirs: PluginAddApplied["steps"]
+): PluginAddApplied["steps"] {
+  return PLUGIN_ADD_APPLY_STEPS.flatMap(step => {
+    const here = ours.filter(each => each.step === step);
+    return here.length > 0 ? here : theirs.filter(each => each.step === step);
+  });
+}
+
+/**
+ * Why the update failed: the add's reason where it gave one, with what to do
+ * where `node_modules` could not be installed again; else this process's.
+ */
+function failedReason(
+  ours: string | null,
+  theirs: string | null,
+  packagesBack: PackagesBack
+): string | null {
+  if (theirs === null) return ours;
+  return packagesBack === "failed" ? reinstallFailedReason(theirs) : theirs;
+}
+
 /**
  * What the update did, in the add's steps: the install and a graduation's
  * config move as this process made them, every other step as the add in its
@@ -766,23 +790,11 @@ function mergedApplied(
   const done = outcome.status === "done";
   return {
     ...outcome,
-    steps: PLUGIN_ADD_APPLY_STEPS.flatMap(step =>
-      steps
-        .filter(each => each.step === step)
-        .concat(
-          steps.some(each => each.step === step)
-            ? []
-            : theirs.steps.filter(each => each.step === step)
-        )
-    ),
+    steps: inStepOrder(steps, theirs.steps),
     failedStep: done ? null : (theirs.failedStep ?? outcome.failedStep),
     reason: done
       ? null
-      : theirs.reason === null
-        ? outcome.reason
-        : packagesBack === "failed"
-          ? reinstallFailedReason(theirs.reason)
-          : theirs.reason,
+      : failedReason(outcome.reason, theirs.reason, packagesBack),
     health: theirs.health,
     differences: theirs.differences,
     next: theirs.next,
@@ -986,6 +998,20 @@ async function decided(
 }
 
 /**
+ * How an approved update was approved: at a terminal where a question was
+ * asked (new access always asks, and so does a run without `--yes`), else
+ * as the add words `--yes`.
+ */
+function approvedHow(
+  plan: PluginUpdatePlan,
+  options: ResolvedUpdateOptions
+): ApprovalWay {
+  return plan.update.access.added.length > 0 || options.yes !== true
+    ? "answered at the terminal"
+    : approvalWay(true, canPrompt());
+}
+
+/**
  * Updates one plugin: plans, prints the plan, and, without `--plan` or
  * `--dry-run`, applies it once approved.
  */
@@ -1023,13 +1049,13 @@ async function updateOne(
       exitCode: 0,
     };
   }
-  // Approved at a terminal where a question was asked: new access always
-  // asks, and so does a run without --yes.
-  const how: ApprovalWay =
-    plan.update.access.added.length > 0 || options.yes !== true
-      ? "answered at the terminal"
-      : approvalWay(true, canPrompt());
-  const outcome = await applyUpdate(step.planned, cwd, options, context, how);
+  const outcome = await applyUpdate(
+    step.planned,
+    cwd,
+    options,
+    context,
+    approvedHow(plan, options)
+  );
   if (
     outcome.entry.outcome === "applied" ||
     outcome.entry.outcome === "failed"
@@ -1059,20 +1085,12 @@ async function installedSiteFacts(
   const plugins: Record<string, string> = {};
   const imported = await importedPackages(configFile);
   for (const name of await listedPackages(cwd)) {
-    const installed = await findInstalledPackage(cwd, name);
+    const manifest = (await findInstalledPackage(cwd, name))?.manifest;
+    const version = manifest?.version;
     if (
-      installed !== undefined &&
-      imported !== undefined &&
-      !imported.has(name) &&
-      !declaresPlugin(installed.manifest)
-    ) {
-      continue;
-    }
-    const version = installed?.manifest.version;
-    if (
-      installed !== undefined &&
+      manifest !== undefined &&
       typeof version === "string" &&
-      isNextlyPluginManifest(installed.manifest)
+      countsAsAdded(name, manifest, imported)
     ) {
       plugins[name] = version;
     }
@@ -1083,6 +1101,22 @@ async function installedSiteFacts(
     database: "dialect" in named ? named.dialect : undefined,
     plugins,
   };
+}
+
+/**
+ * Whether an installed package counts as a plugin the site has added: one
+ * that declares itself a plugin, or one that names `nextly` as a peer and
+ * the config imports; any Nextly plugin where the config can't be read.
+ */
+function countsAsAdded(
+  name: string,
+  manifest: PackageManifest,
+  imported: ReadonlySet<string> | undefined
+): boolean {
+  if (!isNextlyPluginManifest(manifest)) return false;
+  return (
+    imported === undefined || imported.has(name) || declaresPlugin(manifest)
+  );
 }
 
 /** Whether a package says it is a plugin: the plugin keyword, or a `nextly` declaration. */

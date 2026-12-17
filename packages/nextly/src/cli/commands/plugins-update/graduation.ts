@@ -92,28 +92,25 @@ function movedClause(
   if (node.specifiers.some(each => each.type === "ImportNamespaceSpecifier")) {
     return undefined;
   }
-  const others = node.specifiers.filter(
-    each => !isPluginBinding(each, move.fromExport)
-  );
-  const plugin = node.specifiers.find(each =>
-    isPluginBinding(each, move.fromExport)
-  );
+  const isPlugin = (each: ProgramImport["specifiers"][number]) =>
+    isPluginBinding(each, move.fromExport);
+  const local = node.specifiers.find(isPlugin)?.local.name;
+  const others = node.specifiers.filter(each => !isPlugin(each));
   const otherDefault = others.find(
     each => each.type === "ImportDefaultSpecifier"
-  );
+  )?.local.name;
   const named = others
     .filter(each => each.type === "ImportSpecifier")
     .map(each => text.slice(each.start ?? 0, each.end ?? 0));
-  const local = plugin?.local.name;
-  const toDefault = move.toExport === "default";
-  if (local !== undefined && toDefault && otherDefault !== undefined) {
-    return undefined;
+  if (local === undefined) return clauseOf(otherDefault, named);
+  if (move.toExport !== "default") {
+    return clauseOf(otherDefault, [`${move.toExport} as ${local}`, ...named]);
   }
-  const defaultName =
-    local !== undefined && toDefault ? local : otherDefault?.local.name;
-  if (local !== undefined && !toDefault) {
-    named.unshift(`${move.toExport} as ${local}`);
-  }
+  return otherDefault === undefined ? clauseOf(local, named) : undefined;
+}
+
+/** An import clause from its default binding and its named ones. */
+function clauseOf(defaultName: string | undefined, named: string[]): string {
   return [
     ...(defaultName === undefined ? [] : [defaultName]),
     ...(named.length === 0 ? [] : [`{ ${named.join(", ")} }`]),
@@ -137,8 +134,9 @@ function importEdits(
     end: node.source.end ?? 0,
     text: to,
   };
-  if (!renamesExport(move)) return [source];
-  const clause = movedClause(node, text, move);
+  const clause = renamesExport(move)
+    ? movedClause(node, text, move)
+    : undefined;
   // A side-effect import (`import "pkg"`) binds nothing: its source alone moves.
   if (clause === undefined || clause === "") return [source];
   return [
