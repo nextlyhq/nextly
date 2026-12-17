@@ -35,6 +35,10 @@ Beside the ledger, the package keeps a running total of each month's spend for t
 
 The totals are worked out from the ledger, so no export, backup or copy to another site carries them. When an import or a restore ends, the package makes them again from this site's ledger.
 
+### In backups
+
+The ledger and its monthly totals are this site's own record, so they go into the site's backups, and a restore brings them back, into an empty database too; the spend totals are then made again from them. An export to another site carries none of it: that site's spend is its own.
+
 ### The usage routes
 
 Both ask for "Manage AI settings", and answer under `/admin/api/plugins/@nextlyhq/plugin-ai`:
@@ -62,7 +66,7 @@ The estimate is the task's tokens at the price of the role's model, and of its f
 
 ### Alerts at 80% and 100%
 
-When a run's row takes a budget across 80% of its limit in a month, and again across 100%, everyone who holds "Manage AI settings" gets an alert in the Inbox's Alerts, once per budget, mark and month: only the run that crossed the mark raises it, so the runs after it write nothing more. The alerts close when the month changes, or when the budget is raised above what is used or removed. Saving the budgets brings this month's alerts in line with the new limits: a budget lowered to a mark already used gets its alert, opened again if it had been closed by an earlier raise, and a mark reached with no alert gets one. A save leaves the alerts of the budgets it doesn't change as they are, read or unread, where they stand in the list.
+When a run's row takes a budget across 80% of its limit in a month, and again across 100%, everyone who holds "Manage AI settings" gets an alert in the Inbox's Alerts, once per budget, mark and month: only the run that crossed the mark raises it, so the runs after it write nothing more. The alerts close when the month changes, or when the budget is raised above what is used or removed. Saving the budgets brings this month's alerts in line with the new limits: a budget lowered to a mark already used gets its alert, opened again if it had been closed by an earlier raise, and a mark reached with no alert gets one. A save leaves the alerts of the budgets it doesn't change as they are, read or unread, where they stand in the list. The nightly job brings this month's alerts in line the same way, so a mark whose alert couldn't be recorded when a run crossed it gets one within a day.
 
 ### Test my key
 
@@ -70,10 +74,10 @@ The task that checks a provider's key (`@nextlyhq/plugin-ai/test`) runs whatever
 
 ### The budget routes
 
-| Route          | Does                                                                                                                                                                    |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /budgets` | the budgets, each as `limitMicroUsd` and `limitUsd`, or `null` for none                                                                                                 |
-| `PUT /budgets` | replaces them, sent as `{ "site": 50, "perPerson": 5, "tasks": [{ "owner": "@acme/seo", "name": "meta-description", "limitUsd": "2.50" }] }`, with `null` for no budget |
+| Route          | Does                                                                                                                                                                                                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /budgets` | the budgets, each as `limitMicroUsd` and `limitUsd`, or `null` for none                                                                                                                                                                                                  |
+| `PUT /budgets` | replaces them, sent as `{ "site": 50, "perPerson": 5, "tasks": [{ "owner": "@acme/seo", "name": "meta-description", "limitUsd": "2.50" }] }`, with `null` for no budget; it also replaces budgets that can't be read (edited by hand), which otherwise stop every AI run |
 
 Dollar amounts may be numbers or decimal text with up to six decimal places. They are stored as whole micro-dollars, never as floating-point numbers.
 
