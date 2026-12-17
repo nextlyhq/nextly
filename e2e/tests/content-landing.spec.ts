@@ -130,9 +130,24 @@ async function nothingInTheMenu(page: Page): Promise<void> {
     menu.singles = [];
     menu.groups = [];
   });
-  await emptyTheAnswer(page, "/admin/api/admin-meta/workspace", meta => {
+  const noPlugins = (meta: Record<string, unknown>): void => {
     meta.plugins = [];
+  };
+  // The page reads it first in the batched startup request, as one part of
+  // several, and on its own only when it reads it again.
+  await emptyTheAnswer(page, "/admin/api/startup", startup => {
+    for (const part of Array.isArray(startup.parts) ? startup.parts : []) {
+      const { path, body } = part as { path?: unknown; body?: unknown };
+      if (path === "/admin-meta/workspace" && isRecord(body)) {
+        noPlugins(isRecord(body.data) ? body.data : body);
+      }
+    }
   });
+  await emptyTheAnswer(page, "/admin/api/admin-meta/workspace", noPlugins);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /** Answer reads of `path` with the real answer, changed by `change`. */
@@ -162,6 +177,8 @@ test("a reader with nothing to open is told so at all three addresses, with no e
   await nothingInTheMenu(page);
   await gotoAdmin(page, "/");
   await waitForShellAnswers(page);
+  // The stub took: the playground's plugin is gone from the rail too.
+  await expect(railLink(page, "Places")).toHaveCount(0);
   // The dashboard owns no panel: its column starts at the rail's edge.
   const atTheRail = await mainColumnBox(page);
   for (const address of OLD_ADDRESSES) {
