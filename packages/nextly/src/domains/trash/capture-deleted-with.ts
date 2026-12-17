@@ -12,7 +12,8 @@
  * Each entry is kept whole, as the trashed entry is (`captureEntry`), in the order found, and its
  * row is locked for update as it is found, so a save of it waits for the delete. A cycle is followed once. A delete that would
  * take more than `MAX_MEMBERS` entries, or reach deeper than `MAX_DEPTH`, is refused before
- * anything is removed, rather than keeping only part of it.
+ * anything is removed, rather than keeping only part of it; so is one whose entries' required
+ * relations name each other, which no restore could put back in any order (`putBackOrder`).
  *
  * @module domains/trash/capture-deleted-with
  */
@@ -36,6 +37,13 @@ import { captureEntry, type CaptureEntryInput } from "./capture-entry";
 import { storedFields } from "./capture-incoming";
 import { keptColumn } from "./kept-values";
 import { holdsPendingEdits } from "./pending-edits";
+import {
+  putBackOrder,
+  requiredFieldsOf,
+  requiredTargets,
+  type PutBackNode,
+} from "./put-back-order";
+import { relationColumnsOf, targetKey } from "./restore-relations";
 
 /** The most entries one delete may take with it into the trash. */
 const MAX_MEMBERS = 500;
@@ -88,6 +96,12 @@ async function collectionsByTable(
 interface Reached {
   tableName: string;
   entryId: string;
+}
+
+/** The entry deleted: its collection, and the entries its required relations name. */
+interface Root extends Reached {
+  slug: string;
+  needs: readonly string[];
 }
 
 /** What the capture reads besides the transaction. */
@@ -173,6 +187,8 @@ interface Walk {
   root: Reached;
   depth: number;
   members: DeletedWithMember[];
+  /** Each member to order for a restore, by its collection's slug. */
+  nodes: PutBackNode<string>[];
   /** The cached reads of each entry kept, to drop once the delete commits. */
   revalidation: (RevalidationIntent | undefined)[];
   seen: Set<string>;
@@ -245,18 +261,19 @@ function reach(walk: Walk, table: string, entryId: string): boolean {
 export async function captureDeletedWith(
   tx: TransactionContext,
   reads: TransactionContext,
-  root: Reached,
+  root: Root,
   context: CaptureContext
 ): Promise<DeletedWith> {
   const walk: Walk = {
     root,
     depth: 1,
     members: [],
+    nodes: [],
     revalidation: [],
     seen: new Set([`${root.tableName}\u0000${root.entryId}`]),
   };
   let collections: Map<string, CollectionAtTable> | undefined;
-  for (let level = [root]; level.length > 0; walk.depth += 1) {
+  for (let level: Reached[] = [root]; level.length > 0; walk.depth += 1) {
     const next: Reached[] = [];
     for (const parent of level) {
       for (const key of await cascadingKeys(
@@ -278,6 +295,17 @@ export async function captureDeletedWith(
     }
     level = next;
   }
+  // A group no order can put back is never deleted: refused here, as the
+  // restore would be, before anything is removed.
+  const placed = putBackOrder([
+    {
+      item: root.slug,
+      key: targetKey(root.slug, root.entryId),
+      needs: root.needs,
+    },
+    ...walk.nodes,
+  ]);
+  if ("cycle" in placed) throw requireEachOther(root, placed.cycle);
   return {
     members: walk.members,
     revalidation: mergeIntents(walk.revalidation),
@@ -311,6 +339,18 @@ async function takeChildren(
     // read is never deleted for good in its place.
     if (member === undefined) throw notReadable(walk.root, at.child.slug);
     walk.members.push(member);
+    walk.nodes.push({
+      item: at.child.slug,
+      key: targetKey(at.child.slug, entryId),
+      needs: requiredTargets(
+        member.stored.tables.find(kept => kept.table === at.key.table),
+        relationColumnsOf(
+          { tableName: at.key.table, fields: at.child.fields },
+          []
+        ),
+        requiredFieldsOf(at.child.fields)
+      ),
+    });
     walk.revalidation.push(revalidationOf(member, at.child.revalidate));
     taken.push({ tableName: at.key.table, entryId });
   }
@@ -326,6 +366,20 @@ function notReadable(root: Reached, collection: string): NextlyError {
       table: root.tableName,
       entryId: root.entryId,
       collection,
+    },
+  });
+}
+
+/** The refusal of a delete whose entries' required relations name each other. */
+function requireEachOther(root: Reached, collections: string[]): NextlyError {
+  const named = [...new Set(collections)].map(slug => `"${slug}"`).join(", ");
+  return NextlyError.conflict({
+    message: `Deleting this entry would also delete entries that each require another of them (in ${named}), and the trash could not put them back, so nothing was deleted. Make one of those relations optional first.`,
+    logContext: {
+      reason: "trash-deleted-with-required-cycle",
+      table: root.tableName,
+      entryId: root.entryId,
+      collections,
     },
   });
 }

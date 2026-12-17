@@ -8,9 +8,10 @@
  *   kept with, so a rename since still finds it;
  * - a relation to any entry of the group is never taken for one to an entry
  *   deleted since, though that entry is not back yet when it is asked;
- * - members go back in an order in which each comes after the members its
- *   required relations name, and a relation that may be empty, to a member not
- *   back yet, is written once every member is back;
+ * - the entry and its members go back in the order {@link putBackOrder}
+ *   answers, each after the entries its required relations name, and a
+ *   relation that may be empty, to an entry not back yet, is written once
+ *   every one is back;
  * - a link from a surviving entry is judged unchanged without the links the
  *   same delete removed.
  *
@@ -24,12 +25,18 @@ import type {
   DeletedWithMember,
   KeptIncoming,
   KeptRow,
+  TrashedEntry,
 } from "../../schemas/trash";
 import { expandComponentFields } from "../webhooks/expand-component-fields";
 import { sensitiveFieldPaths } from "../webhooks/sensitive-fields";
 
-import { keptColumn } from "./kept-values";
 import { putBackLanguageRevisions } from "./language-revisions";
+import {
+  putBackOrder,
+  requiredFieldsOf,
+  requiredTargets,
+  type PutBackNode,
+} from "./put-back-order";
 import { putBackIncoming, putBackLinks } from "./put-back-references";
 import {
   clearGone,
@@ -42,7 +49,6 @@ import {
 import type {
   RestoreCollection,
   RestoreDeps,
-  RestoreField,
   RestoreFieldGroup,
 } from "./restore-types";
 import type { TrashRecord } from "./trash-records";
@@ -59,21 +65,6 @@ export interface RestoreMember {
   columns: RelationColumns;
   /** Its relation fields that must hold a value, whose column takes no empty one. */
   required: ReadonlySet<string>;
-}
-
-/** The names of `fields` that must hold a value. */
-export function requiredFieldsOf(
-  fields: readonly RestoreField[]
-): ReadonlySet<string> {
-  return new Set(
-    fields.flatMap(field =>
-      "required" in field &&
-      field.required === true &&
-      typeof field.name === "string"
-        ? [field.name]
-        : []
-    )
-  );
 }
 
 /**
@@ -173,56 +164,19 @@ export function restoringOf(
   ];
 }
 
-/** The members a required relation of `member`'s own row names, by {@link targetKey}. */
-function requiredTargetsOf(member: RestoreMember): string[] {
-  const own = member.kept.stored.tables.find(
-    kept => kept.table === member.kept.tableName
-  );
-  const targets = member.columns.get(member.kept.tableName);
-  if (own === undefined || targets === undefined) return [];
-  return own.rows.flatMap(row =>
-    [...targets].flatMap(([column, { field, slug }]) => {
-      const id = member.required.has(field)
-        ? idHeld(keptColumn(row, column))
-        : undefined;
-      return id === undefined ? [] : [targetKey(slug, id)];
-    })
-  );
-}
-
-/**
- * `members` in an order to put them back in: each after the members its
- * required relations name, otherwise in the order found. A cycle of required
- * relations cannot have been stored, so it is not met; were it, the rest keep
- * the order found.
- */
-export function inPutBackOrder(
-  members: readonly RestoreMember[]
-): RestoreMember[] {
-  const keyOf = (member: RestoreMember) =>
-    targetKey(member.slug, member.kept.entryId);
-  const inGroup = new Set(members.map(keyOf));
-  const needs = new Map(
-    members.map(member => [
-      member,
-      requiredTargetsOf(member).filter(
-        key => inGroup.has(key) && key !== keyOf(member)
+/** `member` as an entry of the group to order: its key, and what its required relations name. */
+function memberNode(member: RestoreMember): PutBackNode<RestoreMember> {
+  return {
+    item: member,
+    key: targetKey(member.slug, member.kept.entryId),
+    needs: requiredTargets(
+      member.kept.stored.tables.find(
+        kept => kept.table === member.kept.tableName
       ),
-    ])
-  );
-  const placed = new Set<string>();
-  const order: RestoreMember[] = [];
-  let left = [...members];
-  while (left.length > 0) {
-    const next =
-      left.find(member =>
-        (needs.get(member) ?? []).every(key => placed.has(key))
-      ) ?? left[0];
-    order.push(next);
-    placed.add(keyOf(next));
-    left = left.filter(member => member !== next);
-  }
-  return order;
+      member.columns,
+      member.required
+    ),
+  };
 }
 
 /** A relation written once every member is back: the row, its column and the id. */
@@ -359,68 +313,146 @@ export interface MemberPutBackContext {
 }
 
 /**
- * Each member's rows, in put-back order, with each relation to a target gone
- * since emptied, as the entry's own are, and each to an entry of the group not
- * back yet held back; then the relations held back. Answers the fields
- * emptied, by `<collection>.<field>`.
+ * An entry put back by {@link putBackKept}: the deleted entry itself, whose
+ * rows a restore writes as it writes each member's.
  */
-async function putBackMemberRows(
-  tx: TransactionContext,
-  members: readonly RestoreMember[],
-  context: MemberPutBackContext
-): Promise<Set<string>> {
-  const cleared = new Set<string>();
-  for (const member of members) {
-    const { kept, collection, columns } = member;
-    const gone = await goneTargets(
-      tx,
-      kept.stored,
-      columns,
-      context.targetTables,
-      context.restoring
-    );
-    for (const table of kept.stored.tables) {
-      const rows = table.rows.map(row => {
-        const back = context.writer.back(table.table, row, {
-          ...collection,
-          slug: member.slug,
-        });
-        for (const field of clearGone(table.table, back, columns, gone)) {
-          cleared.add(`${member.slug}.${field}`);
-        }
-        context.held.hold(table.table, back, columns, member.required);
-        return back;
-      });
-      await context.writer.put(tx, table.table, rows);
-    }
-    await putBackLanguageRevisions(
-      tx,
-      context.deps.adapter.getCapabilities().dialect,
-      `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`,
-      kept.stored.languageRevisions ?? []
-    );
-    context.held.arrived(member.slug, kept.entryId);
-  }
-  await context.held.write(tx);
-  return cleared;
+export interface EntryPutBack {
+  slug: string;
+  id: string;
+  collection: RestoreCollection;
+  stored: Pick<TrashedEntry, "tables" | "languageRevisions">;
+  columns: RelationColumns;
+  required: ReadonlySet<string>;
+}
+
+/** One step of the put-back, and how a field it empties is named: a member's under its collection. */
+type PutBackStep = EntryPutBack & { label: (field: string) => string };
+
+/** `member` as a step of the put-back. */
+function memberStep(member: RestoreMember): PutBackStep {
+  return {
+    slug: member.slug,
+    id: member.kept.entryId,
+    collection: member.collection,
+    stored: member.kept.stored,
+    columns: member.columns,
+    required: member.required,
+    label: field => `${member.slug}.${field}`,
+  };
 }
 
 /**
- * Each member put back after the entry's own rows, in passes, so nothing is
- * asked of a member not back yet:
- * 1. every member's rows ({@link putBackMemberRows});
+ * `step`'s rows, each as the writer gives it, with each relation to a target
+ * gone since emptied and each to an entry not back yet held back; then each
+ * language's counter, changer and change time, which its rows were put back
+ * without. Adds the fields emptied to `cleared`.
+ */
+async function putBackKept(
+  tx: TransactionContext,
+  step: PutBackStep,
+  context: MemberPutBackContext,
+  cleared: Set<string>
+): Promise<void> {
+  const { stored, collection, columns } = step;
+  const gone = await goneTargets(
+    tx,
+    stored,
+    columns,
+    context.targetTables,
+    context.restoring
+  );
+  for (const table of stored.tables) {
+    const rows = table.rows.map(row => {
+      const back = context.writer.back(table.table, row, {
+        ...collection,
+        slug: step.slug,
+      });
+      for (const field of clearGone(table.table, back, columns, gone)) {
+        cleared.add(step.label(field));
+      }
+      context.held.hold(table.table, back, columns, step.required);
+      return back;
+    });
+    await context.writer.put(tx, table.table, rows);
+  }
+  await putBackLanguageRevisions(
+    tx,
+    context.deps.adapter.getCapabilities().dialect,
+    `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`,
+    stored.languageRevisions ?? []
+  );
+}
+
+/**
+ * The deleted entry and its members, in the order {@link putBackOrder}
+ * answers, each marked back once its rows are; then the relations held back.
+ * Refused, writing nothing the transaction keeps, where required relations of
+ * the group name each other, which no order can put back: the delete refuses
+ * such a group, so only a record kept before it did, or a group whose
+ * collections were made to require each other since, can meet this.
+ */
+async function putBackRows(
+  tx: TransactionContext,
+  members: readonly RestoreMember[],
+  context: MemberPutBackContext,
+  entry: EntryPutBack
+): Promise<{ cleared: Set<string>; ordered: RestoreMember[] }> {
+  const placed = putBackOrder<{ step: PutBackStep; member?: RestoreMember }>([
+    {
+      item: { step: { ...entry, label: field => field } },
+      key: targetKey(entry.slug, entry.id),
+      needs: requiredTargets(
+        entry.stored.tables.find(
+          kept => kept.table === entry.collection.tableName
+        ),
+        entry.columns,
+        entry.required
+      ),
+    },
+    ...members.map(member => ({
+      ...memberNode(member),
+      item: { step: memberStep(member), member },
+    })),
+  ]);
+  if ("cycle" in placed) {
+    throw NextlyError.conflict({
+      message:
+        "This entry and entries deleted with it each require another of them, so no order can put them back.",
+      logContext: {
+        entryId: entry.id,
+        reason: "restore-required-cycle",
+        cycle: placed.cycle.map(({ step }) => step.id),
+      },
+    });
+  }
+  const cleared = new Set<string>();
+  for (const { step } of placed.order) {
+    await putBackKept(tx, step, context, cleared);
+    context.held.arrived(step.slug, step.id);
+  }
+  await context.held.write(tx);
+  return {
+    cleared,
+    ordered: placed.order.flatMap(({ member }) => (member ? [member] : [])),
+  };
+}
+
+/**
+ * The deleted entry and each member put back, in passes, so nothing is asked
+ * of an entry not back yet:
+ * 1. every row, the entry's own and its members' ({@link putBackRows});
  * 2. every member's own many-to-many links;
  * 3. what other entries held pointing at each member, where that still holds.
- * Answers the fields emptied, and how many links or references could not be
- * put back.
+ * Answers the fields emptied, a member's under its collection, and how many
+ * links or references could not be put back.
  */
 export async function putBackMembers(
   tx: TransactionContext,
   members: readonly RestoreMember[],
-  context: MemberPutBackContext
+  context: MemberPutBackContext,
+  entry: EntryPutBack
 ): Promise<MembersPutBack> {
-  const ordered = inPutBackOrder(members);
-  const cleared = await putBackMemberRows(tx, ordered, context);
+  const { cleared, ordered } = await putBackRows(tx, members, context, entry);
   let leftOut = 0;
   for (const { kept } of ordered) {
     for (const links of kept.stored.links) {

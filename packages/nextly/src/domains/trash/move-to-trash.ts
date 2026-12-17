@@ -29,6 +29,8 @@ import {
 import { captureDeletedWith } from "./capture-deleted-with";
 import { captureEntry, type CapturedField } from "./capture-entry";
 import { fieldHasReadRule } from "./field-read-rule";
+import { requiredFieldsOf, requiredTargets } from "./put-back-order";
+import { relationColumnsOf } from "./restore-relations";
 import { trashActorColumns } from "./trash-actor";
 
 /** How long an item stays in the trash before it leaves for good. */
@@ -171,7 +173,21 @@ export async function moveEntryToTrash(
   const { members: deletedWith, revalidation } = await captureDeletedWith(
     tx,
     reads,
-    { tableName: input.tableName, entryId: input.entryId },
+    {
+      tableName: input.tableName,
+      entryId: input.entryId,
+      slug: input.collection,
+      // What the entry's own required relations name, which a restore puts
+      // back before it.
+      needs: requiredTargets(
+        captured.tables.find(kept => kept.table === input.tableName),
+        relationColumnsOf(
+          { tableName: input.tableName, fields: input.fields },
+          []
+        ),
+        requiredFieldsOf(input.fields)
+      ),
+    },
     {
       fieldGroupTables: fieldGroups.map(group => group.tableName),
       fieldGroups,

@@ -56,6 +56,8 @@ const CHAPTERS = "trashgrp_chapters";
 const REVIEWS = "trashgrp_reviews";
 const NOTES = "trashgrp_notes";
 const RENAMED = "trashgrp_volumes";
+const OWNERS = "trashgrp_owners";
+const PETS = "trashgrp_pets";
 
 const SILENT = {
   debug: () => {},
@@ -213,6 +215,40 @@ async function authorWithBook(
   return { author, book };
 }
 
+/**
+ * An owner who must name a favourite pet, and that pet, deleted with its owner. The owner's
+ * relation is required (its column takes no empty value) and deletes the owner with the pet;
+ * the pet's may be empty, so the pet is made first and given its owner after.
+ */
+async function ownerWithFavouritePet(
+  t: TestNextly
+): Promise<{ owner: string; pet: string }> {
+  await builderCollection(OWNERS, [{ name: "name", type: "text" }]);
+  await builderCollection(PETS, [
+    { name: "name", type: "text" },
+    pointsAt("owner", OWNERS, "cascade"),
+  ]);
+  await dispatchCollections(
+    {} as ServiceContainer,
+    "updateCollection",
+    { collectionName: OWNERS },
+    {
+      fields: [
+        { name: "name", type: "text" },
+        pointsAt("favourite", PETS, "cascade", { required: true }),
+      ],
+    }
+  );
+  const pet = await make(t, PETS, { name: "Rex" });
+  const owner = await make(t, OWNERS, { name: "Ada", favourite: pet });
+  await t.nextly.update({
+    collection: PETS,
+    id: pet,
+    data: { owner, _overwrite: true },
+  });
+  return { owner, pet };
+}
+
 describe.each(getConfiguredTestDialects())(
   "a group a cascade took, restored together (%s)",
   dialect => {
@@ -232,7 +268,12 @@ describe.each(getConfiguredTestDialects())(
           await captureDeletedWith(
             tx,
             lockingReads(tx, t.adapter.dialect),
-            { tableName: `dc_${AUTHORS}`, entryId: author },
+            {
+              tableName: `dc_${AUTHORS}`,
+              entryId: author,
+              slug: AUTHORS,
+              needs: [],
+            },
             captureContext(t, tx)
           );
           captured.done();
@@ -278,7 +319,12 @@ describe.each(getConfiguredTestDialects())(
           const { members } = await captureDeletedWith(
             tx,
             lockingReads(tx, t.adapter.dialect),
-            { tableName: `dc_${AUTHORS}`, entryId: author },
+            {
+              tableName: `dc_${AUTHORS}`,
+              entryId: author,
+              slug: AUTHORS,
+              needs: [],
+            },
             captureContext(t, tx)
           );
           return members;
@@ -370,6 +416,48 @@ describe.each(getConfiguredTestDialects())(
       const restored = (await t.nextly.trash.restore({ id: author })).item;
       expect(restored).not.toHaveProperty("notPutBack");
       expect(idOf((await read(t, AUTHORS, author))?.favouriteBook)).toBe(book);
+    });
+
+    it("puts the deleted entry back after an entry it took that its required relation names", async () => {
+      const t = await boot(dialect);
+      const { owner, pet } = await ownerWithFavouritePet(t);
+      await t.nextly.delete({ collection: OWNERS, id: owner });
+      expect(await read(t, PETS, pet)).toBeUndefined();
+
+      const restored = (await t.nextly.trash.restore({ id: owner })).item;
+      expect(restored).not.toHaveProperty("notPutBack");
+      expect(idOf((await read(t, OWNERS, owner))?.favourite)).toBe(pet);
+      expect(idOf((await read(t, PETS, pet))?.owner)).toBe(owner);
+    });
+
+    it("is refused, deleting nothing, where entries it would take each require another of them", async () => {
+      const t = await boot(dialect);
+      const { owner, pet } = await ownerWithFavouritePet(t);
+      // The pet made to require its owner too: no order puts both back.
+      await dispatchCollections(
+        {} as ServiceContainer,
+        "updateCollection",
+        { collectionName: PETS },
+        {
+          fields: [
+            { name: "name", type: "text" },
+            pointsAt("owner", OWNERS, "cascade", { required: true }),
+          ],
+        }
+      );
+
+      const refused = await t.nextly
+        .delete({ collection: OWNERS, id: owner })
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+      expect(NextlyError.is(refused) && refused.statusCode).toBe(409);
+      expect(NextlyError.is(refused) && refused.publicMessage).toContain(
+        "each require another of them"
+      );
+      expect(await read(t, OWNERS, owner)).toBeDefined();
+      expect(await read(t, PETS, pet)).toBeDefined();
     });
 
     it("restores an entry of a collection renamed since the delete", async () => {

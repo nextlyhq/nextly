@@ -57,8 +57,8 @@ import {
 
 import { keptValueAnswerable } from "./field-read-rule";
 import { keptColumn, rowGivenBack } from "./kept-values";
-import { putBackLanguageRevisions } from "./language-revisions";
 import { holdsPendingEdits } from "./pending-edits";
+import { requiredFieldsOf } from "./put-back-order";
 import { idsPresent } from "./put-back-references";
 import {
   danglingJsonReferences,
@@ -72,19 +72,15 @@ import {
   membersOf,
   putBackMembers,
   removedWithIn,
-  requiredFieldsOf,
   restoringOf,
   putBackEntryReferences,
   type RestoreMember,
 } from "./restore-members";
 import {
-  clearGone,
-  goneTargets,
   incomingStillHolding,
   relationColumnsOf,
   targetKey,
   targetSlugsOf,
-  type RelationColumns,
 } from "./restore-relations";
 import type {
   RestoreCollection,
@@ -759,58 +755,6 @@ async function selectTolerantly<T>(
 }
 
 /**
- * Every kept row of the entry put back, each as {@link rowToPutBack} gives
- * it, with each relation to a target gone since emptied, and then each
- * language's counter, changer and change time, which its rows were put back
- * without. Answers the fields emptied, in any row.
- */
-async function putBackEntryRows(
-  tx: TransactionContext,
-  deps: RestoreDeps,
-  record: TrashRecord,
-  collection: RestoreCollection,
-  asked: {
-    columns: RelationColumns;
-    gone: ReadonlySet<string>;
-    /** Holds back, on a row about to be put back, what is written later. */
-    hold?: (table: string, row: Record<string, unknown>) => void;
-  }
-): Promise<{ cleared: Set<string> }> {
-  const companion = `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`;
-  const cleared = new Set<string>();
-  for (const kept of record.stored.tables) {
-    await putBackTable(
-      tx,
-      deps,
-      kept.table,
-      kept.rows.map(row => {
-        const back = rowToPutBack(kept.table, row, {
-          ...collection,
-          slug: record.scopeSlug,
-        });
-        for (const field of clearGone(
-          kept.table,
-          back,
-          asked.columns,
-          asked.gone
-        )) {
-          cleared.add(field);
-        }
-        asked.hold?.(kept.table, back);
-        return back;
-      })
-    );
-  }
-  await putBackLanguageRevisions(
-    tx,
-    deps.adapter.getCapabilities().dialect,
-    companion,
-    record.stored.languageRevisions ?? []
-  );
-  return { cleared };
-}
-
-/**
  * A published row's lifecycle column put back as a draft, where the
  * collection has the lifecycle: without it, the column is the author's own.
  */
@@ -1439,37 +1383,36 @@ export async function restoreTrashedEntry(
         }))
       );
     }
-    // Every relation of every row put back whose target is gone since.
-    const gone = await goneTargets(
-      tx,
-      record.stored,
-      columns,
-      targetTables,
-      restoring
-    );
     // Its relations to entries deleted with it are written once they are back.
     const held = new HeldRelations(restoring);
-    held.arrived(record.scopeSlug, record.itemId);
-    const { cleared } = await putBackEntryRows(tx, deps, record, collection, {
-      columns,
-      gone,
-      hold: (table, row) =>
-        held.hold(table, row, columns, requiredFieldsOf(collection.fields)),
-    });
-    // What the deletion took with it, after the entry, so what points at the
-    // entry has it to point at.
-    const membersPutBack = await putBackMembers(tx, members, {
-      deps,
-      writer: {
-        back: rowToPutBack,
-        put: (on, table, rows) => putBackTable(on, deps, table, rows),
+    // The entry and what the deletion took with it, each after the entries
+    // its required relations name: the entry first where it requires none,
+    // so what points at it has it to point at. A relation to a target gone
+    // since is emptied, in any of their rows.
+    const membersPutBack = await putBackMembers(
+      tx,
+      members,
+      {
+        deps,
+        writer: {
+          back: rowToPutBack,
+          put: (on, table, rows) => putBackTable(on, deps, table, rows),
+        },
+        targetTables,
+        holds: memberHolds,
+        restoring,
+        held,
       },
-      targetTables,
-      holds: memberHolds,
-      restoring,
-      held,
-    });
-    for (const field of membersPutBack.cleared) cleared.add(field);
+      {
+        slug: record.scopeSlug,
+        id: record.itemId,
+        collection,
+        stored: record.stored,
+        columns,
+        required: requiredFieldsOf(collection.fields),
+      }
+    );
+    const { cleared } = membersPutBack;
     // And the references kept in a JSON list whose target is gone since,
     // put back as they were and counted.
     const linksLeftOut =

@@ -1,0 +1,126 @@
+/**
+ * The order a group deleted together is put back in: the deleted entry and the entries a
+ * cascade took, each after the entries its required relations name, otherwise in the order
+ * given; and, where required relations name each other, the entries no order can place.
+ *
+ * What would separate a sound order from a broken one: the given order kept where a required
+ * relation names an entry given later (its insert would fail the relation's foreign key), an
+ * optional relation reordering what needs no reordering, the deleted entry kept first though it
+ * requires a member, and a cycle put back in some order anyway rather than answered.
+ *
+ * @module domains/trash/__tests__/put-back-order.test
+ */
+import { describe, expect, it } from "vitest";
+
+import { keepRow } from "../kept-values";
+import {
+  putBackOrder,
+  requiredTargets,
+  type PutBackNode,
+} from "../put-back-order";
+import { targetKey, type RelationColumns } from "../restore-relations";
+
+const AUTHORS = "authors";
+const REVIEWS = "reviews";
+const CHAPTERS = "chapters";
+
+/** Each collection's relation columns: an author's favourite chapter; a review's chapter; a chapter's next. */
+const COLUMNS: RelationColumns = new Map([
+  [
+    `dc_${AUTHORS}`,
+    new Map([["favourite", { field: "favourite", slug: CHAPTERS }]]),
+  ],
+  [
+    `dc_${REVIEWS}`,
+    new Map([["aboutChapter", { field: "aboutChapter", slug: CHAPTERS }]]),
+  ],
+  [`dc_${CHAPTERS}`, new Map([["next", { field: "next", slug: CHAPTERS }]])],
+]);
+
+/** An entry of `slug` whose own row holds `row`, and whose `required` fields must hold a value. */
+function node(
+  slug: string,
+  id: string,
+  row: Record<string, string>,
+  required: string[] = []
+): PutBackNode<string> {
+  const table = `dc_${slug}`;
+  return {
+    item: id,
+    key: targetKey(slug, id),
+    needs: requiredTargets(
+      { table, rows: [keepRow({ id, ...row })] },
+      COLUMNS,
+      new Set(required)
+    ),
+  };
+}
+
+const order = (nodes: PutBackNode<string>[]) => {
+  const placed = putBackOrder(nodes);
+  return "order" in placed ? placed.order : { cycle: placed.cycle };
+};
+
+describe("putBackOrder", () => {
+  it("puts an entry after one given later that its required relation names", () => {
+    expect(
+      order([
+        node(REVIEWS, "r1", { aboutChapter: "c1" }, ["aboutChapter"]),
+        node(CHAPTERS, "c1", {}),
+      ])
+    ).toEqual(["c1", "r1"]);
+  });
+
+  it("puts the deleted entry after a member its required relation names, and first otherwise", () => {
+    expect(
+      order([
+        node(AUTHORS, "a1", { favourite: "c1" }, ["favourite"]),
+        node(CHAPTERS, "c1", {}),
+      ])
+    ).toEqual(["c1", "a1"]);
+    expect(
+      order([
+        node(AUTHORS, "a1", { favourite: "c1" }),
+        node(CHAPTERS, "c1", {}),
+      ])
+    ).toEqual(["a1", "c1"]);
+  });
+
+  it("keeps the order given where a relation that may be empty names a later entry", () => {
+    expect(
+      order([
+        node(REVIEWS, "r1", { aboutChapter: "c1" }),
+        node(CHAPTERS, "c1", {}),
+      ])
+    ).toEqual(["r1", "c1"]);
+  });
+
+  it("keeps the order given for entries with no relation between them", () => {
+    expect(
+      order([
+        node(CHAPTERS, "c1", {}),
+        node(CHAPTERS, "c2", {}),
+        node(CHAPTERS, "c3", {}),
+      ])
+    ).toEqual(["c1", "c2", "c3"]);
+  });
+
+  it("answers the entries whose required relations name each other, placing none of them", () => {
+    expect(
+      order([
+        node(AUTHORS, "a1", {}),
+        node(CHAPTERS, "c1", { next: "c2" }, ["next"]),
+        node(CHAPTERS, "c2", { next: "c1" }, ["next"]),
+      ])
+    ).toEqual({ cycle: ["c1", "c2"] });
+  });
+
+  it("asks nothing of a required relation to an entry outside the group, or to the entry itself", () => {
+    expect(
+      order([
+        node(REVIEWS, "r1", { aboutChapter: "elsewhere" }, ["aboutChapter"]),
+        node(CHAPTERS, "c1", { next: "c1" }, ["next"]),
+      ])
+    ).toEqual(["r1", "c1"]);
+  });
+});
