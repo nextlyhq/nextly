@@ -9,7 +9,7 @@ A single is a one-off document — content that exists as exactly one instance. 
 
 > **Source of truth:** the `SingleConfig` interface lives in `packages/nextly/src/singles/config/types.ts`. The `defineSingle()` helper is in `packages/nextly/src/singles/config/define-single.ts`.
 
-<Tabs items={["Code-first", "Visual Schema Builder"]}>
+<Tabs items={["Code-first", "Schema Builder"]}>
 <Tab value="Code-first">
 
 ## Defining a single
@@ -81,11 +81,11 @@ export default defineConfig({
 ```
 
 </Tab>
-<Tab value="Visual Schema Builder">
+<Tab value="Schema Builder">
 
-## Creating a single in the Visual Schema Builder
+## Creating a single in the Schema Builder
 
-The Nextly admin panel ships with a Visual Schema Builder for creating singles without writing code. (We'll just call it the Schema Builder below.)
+The Nextly admin panel ships with a Schema Builder for creating singles without writing code.
 
 1. Open the admin panel and navigate to **Builder > Singles**.
 2. Click **Create Single**.
@@ -370,4 +370,4 @@ export default defineSingle({
 - [Collections](/docs/configuration/collections) — content types with multiple entries
 - [Fields](/docs/configuration/fields) — every field type and validation option
 - [Field Groups](/docs/configuration/field-groups) — reusable field groups for collections and singles
-- [Visual Schema Builder](/docs/schema-builder) — create singles visually with drag-and-drop
+- [Schema Builder](/docs/schema-builder) — create singles visually with drag-and-drop
