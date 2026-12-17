@@ -40,6 +40,8 @@ const REQUEST: AIProviderRunRequest = {
   target: null,
   personId: null,
   agent: null,
+  startedBy: "api",
+  jobId: null,
 };
 
 /** The plugin's answer to core's "ai" capability, as core resolves it. */
