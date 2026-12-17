@@ -451,6 +451,38 @@ for (const dialect of getConfiguredTestDialects()) {
         expect(await owners()).toEqual(RECORDED);
       }, 240_000);
 
+      // The history is applied to a new database once the plugin has left the configuration: the
+      // plugin is then named only by what the migration recorded.
+      it("by a migration that creates them, applied once the plugin has left the configuration", async () => {
+        mkdirSync(join(dir, "migrations"));
+        const migrationsDir = { migrationsDir: "./migrations" };
+        loaded.config = {
+          ...withPlugin(),
+          db: { ...withPlugin().db, ...migrationsDir },
+        };
+        setNonInteractive(true);
+        try {
+          await runMigrateCreate("one", { cwd: dir } as never, context());
+          const departed = defineConfig({
+            collections: [NOTES],
+            singles: [APP_SINGLE],
+            fieldGroups: [APP_GROUP],
+          });
+          loaded.config = {
+            ...departed,
+            db: { ...departed.db, ...migrationsDir },
+          };
+          await runMigrate(
+            { cwd: dir, throwOnFailure: true } as never,
+            context()
+          );
+        } finally {
+          setNonInteractive(false);
+        }
+
+        expect(await owners()).toEqual(RECORDED);
+      }, 240_000);
+
       it("by the slug the host renamed each to, and not by the one it vacated", async () => {
         const renamed = {
           ...THE_PLUGIN,
