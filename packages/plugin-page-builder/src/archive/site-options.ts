@@ -52,6 +52,15 @@ const FILL_MARK_OPTIONS: ReadonlySet<string> = new Set([
   "filled-footer",
 ]);
 
+/** The option rows a backup carries but an export does not: the fill marks,
+ * and the choices read the carry granted once. A restored backup lands
+ * without that one, and re-running the carry could grant what an
+ * administrator took away. */
+const BACKUP_ONLY_OPTIONS: ReadonlySet<string> = new Set([
+  ...FILL_MARK_OPTIONS,
+  "choices-read-carried",
+]);
+
 /** What only a backup carries. */
 const BACKUP_ONLY: PluginArchiveRowLabel = {
   label: "runtime",
@@ -92,7 +101,7 @@ export function siteOptionLabel(name: unknown): PluginArchiveRowLabel {
   if (isSiteCss(name) || name === CUSTOM_WORD_COLOURS_OPTION) {
     return "settings";
   }
-  if (name === STARTER_OPTION || FILL_MARK_OPTIONS.has(name)) {
+  if (name === STARTER_OPTION || BACKUP_ONLY_OPTIONS.has(name)) {
     return BACKUP_ONLY;
   }
   return "runtime";

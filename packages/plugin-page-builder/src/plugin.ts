@@ -30,8 +30,10 @@ import {
   registerDeclaredBlocks,
   runningBlocks,
 } from "./blocks/registration-service";
+import { carryChoicesReadAtStart } from "./choices-read-carry";
 import { clientRoles } from "./client-roles";
 import { collectionReach } from "./collection-reach";
+import { COMPONENTS_SLUG } from "./collections/components";
 import { ensureCompositionGraphRow } from "./composition-graph-lock";
 import {
   SITE_CSS_SERVICE,
@@ -459,6 +461,15 @@ export const pageBuilder = (
       await startAddressClaims(state);
       const setup = state.defaultLayoutSetup;
       if (setup !== null) void seedDefaultLayoutAtStart(setup);
+      // The components' read, carried once to the roles that held the
+      // retired layouts read. Deliberately not awaited: the carry catches
+      // every failure itself (`choices-read-carry`).
+      void carryChoicesReadAtStart({
+        components: ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
+        db: ctx.db,
+        dialect: ctx.dialect,
+        warn: (message, meta) => ctx.logger.warn(message, meta),
+      });
     },
     // Moves with every migration of the plugin's own tables below.
     schemaVersion: pageBuilderSchemaPlugin.schemaVersion,
