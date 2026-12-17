@@ -5,8 +5,8 @@
  * What only a server shows: that a used component is refused from every
  * route (the plugin's, core's REST and core's Direct API), naming where it is
  * used, with no page changed; that a page holding it only in unpublished
- * changes, or that chose it as its own header, uses it; that a Layout or the
- * site's default header stops it; that a component nothing uses is checked
+ * changes, or that chose it as its own header, uses it; that the site's
+ * default header stops it; that a component nothing uses is checked
  * under the fence and deleted; that nobody else can carry a delete on, and
  * nobody without the right can start one; that an unpublish of a used one is
  * refused, the index's "none" confirmed by reading every document; and that a
@@ -47,7 +47,7 @@ import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
+import { PATTERNS_SLUG } from "../collections/patterns";
 import { asDocument } from "../component-store-source";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import {
@@ -106,10 +106,10 @@ interface Switches {
     release: Promise<void>;
   };
   /**
-   * Run once, on the next read of a Layout: the final walk reads the Layouts
-   * after it has read every document, and before the run is done.
+   * Run once, on the next read of a pattern: the check's walk lists the
+   * patterns after it has judged the notes, and before the run is done.
    */
-  onLayoutRead?: () => Promise<void>;
+  onPatternRead?: () => Promise<void>;
   /**
    * The ids a site's `beforeDelete` hook on components was run for: a hook
    * with a side effect, which a check of whether a delete is allowed must
@@ -118,25 +118,6 @@ interface Switches {
   deleteHookRanFor?: string[];
   /** Run once, on the next read of a component that a read hook sees. */
   onComponentRead?: () => Promise<void>;
-  /**
-   * Hold the next Layout write with this title after the page builder's own
-   * checks before the write: a Layout save that has passed them.
-   */
-  holdLayoutBeforeWrite?: {
-    title: string;
-    reached: () => void;
-    release: Promise<void>;
-  };
-  /**
-   * Hold the next Layout write with this title inside its transaction, after
-   * the page builder's own handlers there: a Layout save that has judged its
-   * components and not committed yet.
-   */
-  holdLayoutInTransaction?: {
-    title: string;
-    reached: () => void;
-    release: Promise<void>;
-  };
 }
 
 /** A plugin whose hooks time an author's save against the delete. */
@@ -166,27 +147,10 @@ function harness(switches: Switches): PluginDefinition {
         switches.onComponentRead = undefined;
         await run();
       });
-      // Registered after the page builder's, so each runs after its checks.
-      ctx.hooks.on("beforeChange", LAYOUTS_SLUG, async context => {
-        const hold = switches.holdLayoutBeforeWrite;
-        const title = (context as { data?: { title?: unknown } }).data?.title;
-        if (hold === undefined || title !== hold.title) return;
-        switches.holdLayoutBeforeWrite = undefined;
-        hold.reached();
-        await hold.release;
-      });
-      ctx.hooks.onInTransaction(LAYOUTS_SLUG, async write => {
-        const hold = switches.holdLayoutInTransaction;
-        const title = (write.data as { title?: unknown } | undefined)?.title;
-        if (hold === undefined || title !== hold.title) return;
-        switches.holdLayoutInTransaction = undefined;
-        hold.reached();
-        await hold.release;
-      });
-      ctx.hooks.on("afterRead", LAYOUTS_SLUG, async () => {
-        const run = switches.onLayoutRead;
+      ctx.hooks.on("afterRead", PATTERNS_SLUG, async () => {
+        const run = switches.onPatternRead;
         if (run === undefined) return;
-        switches.onLayoutRead = undefined;
+        switches.onPatternRead = undefined;
         await run();
       });
     },
@@ -727,38 +691,6 @@ describe.each(getConfiguredTestDialects())(
       return pageId;
     }
 
-    /** A Layout naming the component in its header, as the system saves it. */
-    const headerLayout = (t: TestNextly, title: string, componentId: string) =>
-      t.nextly.create({
-        collection: LAYOUTS_SLUG,
-        data: {
-          title,
-          slug: title.toLowerCase().replace(/[^a-z]+/g, "-"),
-          areas: [{ area: "header", component: componentId }],
-          status: "published",
-        },
-        overrideAccess: true,
-      });
-
-    /** The Layouts whose stored areas name the component. */
-    async function layoutsNaming(t: TestNextly, componentId: string) {
-      const found = await t.nextly.find({
-        collection: LAYOUTS_SLUG,
-        status: "all",
-        depth: 0,
-        overrideAccess: true,
-      });
-      return (found.items as { title?: unknown; areas?: unknown }[])
-        .filter(
-          row =>
-            Array.isArray(row.areas) &&
-            row.areas.some(
-              (area: { component?: unknown }) => area.component === componentId
-            )
-        )
-        .map(row => row.title);
-    }
-
     /** A save of a note held after its validation, released by hand. */
     function holdNoteSave(switches: Switches, title: string) {
       let reached!: () => void;
@@ -920,32 +852,11 @@ describe.each(getConfiguredTestDialects())(
       expect(done.item.status, JSON.stringify(done.body)).toBe("done");
     });
 
-    it("refuses while a Layout uses it, changing nothing", async () => {
-      const { t, cookie } = await boot();
-      const cardId = await card(t);
-      await headerLayout(t, "Marketing", cardId);
-
-      const plan = await dryRun(cookie, cardId);
-      const started = await call(cookie, cardId, "POST", {});
-
-      expect(plan.item.status).toBe("refused");
-      expect(plan.item.layouts?.named).toEqual([
-        expect.objectContaining({ title: "Marketing" }),
-      ]);
-      expect(started.item.status, JSON.stringify(started.body)).toBe("refused");
-      expect(await exists(t, cardId)).toBe(true);
-      // The fence came down again.
-      await expect(addsACopy(t, cardId)).resolves.toEqual(expect.any(String));
-    });
-
     it("refuses while the site uses it as its default header", async () => {
       const { t, cookie } = await boot();
       const cardId = await card(t);
       const spare = await card(t, "Spare");
-      const slugs = {
-        layouts: LAYOUTS_SLUG,
-        settings: PAGE_BUILDER_SETTINGS_SLUG,
-      };
+      const slugs = { settings: PAGE_BUILDER_SETTINGS_SLUG };
       await writeSitePartDefault(
         t.nextly,
         slugs,
@@ -1146,11 +1057,20 @@ describe.each(getConfiguredTestDialects())(
       const { t, cookie } = await boot(switches);
       const cardId = await card(t);
       const id = await note(t, "Plain", [heading("p", "Plain")]);
-      // A Layout not using the card, so the check's read of the Layouts reads
-      // a row and the read hook runs.
+      // A pattern, which the walk lists after it has judged the notes, so the
+      // read hook below runs once the note was judged.
       await t.nextly.create({
-        collection: LAYOUTS_SLUG,
-        data: { title: "Plain", slug: "plain", areas: [], status: "published" },
+        collection: PATTERNS_SLUG,
+        data: {
+          title: "Plain",
+          slug: "plain",
+          content: {
+            formatVersion: DOCUMENT_FORMAT_VERSION,
+            kind: "pattern",
+            nodes: [],
+          },
+          status: "published",
+        },
         overrideAccess: true,
       });
       const held = holdNoteSave(switches, "Edited");
@@ -1166,9 +1086,9 @@ describe.each(getConfiguredTestDialects())(
         overrideAccess: true,
       });
       await held.atHold;
-      // Once the check has read every document, the save lands: only the
-      // fence in its own transaction can tell the run.
-      switches.onLayoutRead = async () => {
+      // Once the check has judged the note, the save lands: only the fence in
+      // its own transaction can tell the run.
+      switches.onPatternRead = async () => {
         held.release();
         await save;
       };
@@ -1233,60 +1153,6 @@ describe.each(getConfiguredTestDialects())(
         status: "none",
         plan: { complete: true, next: null },
       });
-    });
-
-    it("refuses a Layout save adding the component while its delete runs, and the delete still finishes", async () => {
-      const { t, cookie } = await boot();
-      const cardId = await card(t);
-      await manyNotes(t);
-      expect((await call(cookie, cardId, "POST", {})).item.status).toBe(
-        "preflight"
-      );
-
-      const refused = await headerLayout(t, "Late", cardId).then(
-        () => undefined,
-        (error: unknown) => error
-      );
-      const done = await deleteToTheEnd(cookie, cardId);
-
-      expect(refused).toMatchObject({ code: "VALIDATION_ERROR" });
-      expect(String((refused as Error).message)).not.toBe("");
-      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
-      expect(await exists(t, cardId)).toBe(false);
-      expect(await layoutsNaming(t, cardId)).toEqual([]);
-    });
-
-    it("refuses a Layout save held past its checks that lands after the delete", async () => {
-      const switches: Switches = {};
-      const { t, cookie } = await boot(switches);
-      const cardId = await card(t);
-      let reached!: () => void;
-      const atHold = new Promise<void>(resolve => {
-        reached = resolve;
-      });
-      let release!: () => void;
-      switches.holdLayoutBeforeWrite = {
-        title: "Held",
-        reached,
-        release: new Promise<void>(resolve => {
-          release = resolve;
-        }),
-      };
-      // Checked before the delete starts, against a component that exists.
-      const save = headerLayout(t, "Held", cardId).then(
-        () => undefined,
-        (error: unknown) => error
-      );
-      await atHold;
-
-      const done = await deleteToTheEnd(cookie, cardId);
-      release();
-      const refused = await save;
-
-      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
-      expect(refused).toMatchObject({ code: "VALIDATION_ERROR" });
-      expect(await exists(t, cardId)).toBe(false);
-      expect(await layoutsNaming(t, cardId)).toEqual([]);
     });
 
     it("keeps the tombstone when a stale step of the same person is refused after the delete", async () => {
@@ -1497,98 +1363,6 @@ describe.each(getConfiguredTestDialects())(
       expect(await exists(t, cardId)).toBe(true);
       expect((await call(cookie, cardId, "GET")).item.status).toBe("idle");
     });
-
-    /** The phase of the component's delete run, or null when none is open. */
-    async function runPhase(t: TestNextly, componentId: string) {
-      const rows = await t.adapter.select<{ phase: string }>(RUNS, {
-        where: {
-          and: [{ column: "componentId", op: "=", value: componentId }],
-        },
-      });
-      return rows[0]?.phase ?? null;
-    }
-
-    // SQLite admits one writer at a time, so a Layout write open in its
-    // transaction holds every other write back and this order cannot arise.
-    it.skipIf(dialect === "sqlite")(
-      "waits for a Layout save open in its transaction before deleting, then keeps the component that Layout names",
-      async () => {
-        const switches: Switches = {};
-        const { t, cookie } = await boot(switches);
-        const cardId = await card(t);
-        // A Layout not using the card, so every scan of the Layouts reads a
-        // row and the read hook runs.
-        await t.nextly.create({
-          collection: LAYOUTS_SLUG,
-          data: {
-            title: "Plain",
-            slug: "plain",
-            areas: [],
-            status: "published",
-          },
-          overrideAccess: true,
-        });
-        let reached!: () => void;
-        const atHold = new Promise<void>(resolve => {
-          reached = resolve;
-        });
-        let release!: () => void;
-        switches.holdLayoutInTransaction = {
-          title: "Racing",
-          reached,
-          release: new Promise<void>(resolve => {
-            release = resolve;
-          }),
-        };
-        // The Layout save judges the card inside its transaction before the
-        // delete opens its run, and stays open.
-        const save = headerLayout(t, "Racing", cardId);
-        await atHold;
-        // Released at the component delete's own check of the Layouts, once
-        // its run is at `deleting`: a delete not ordered after the save would
-        // have read the Layouts already and go on to delete the card.
-        // Released after a while otherwise, which is where a delete that
-        // waits for the save stands.
-        const atLastCheck = async (): Promise<void> => {
-          if ((await runPhase(t, cardId)) !== "deleting") {
-            switches.onLayoutRead = atLastCheck;
-            return;
-          }
-          release();
-          await save;
-        };
-        switches.onLayoutRead = atLastCheck;
-        const timer = setTimeout(() => release(), 2000);
-
-        // Stepped by hand: the step that reaches the component's own delete
-        // answers that delete's refusal.
-        let answered: Answer | undefined;
-        try {
-          for (let step = 0; step < 8; step += 1) {
-            answered = await call(cookie, cardId, "POST", {});
-            if (
-              answered.status !== 200 ||
-              answered.item.status !== "preflight"
-            ) {
-              break;
-            }
-          }
-        } finally {
-          clearTimeout(timer);
-        }
-        await save;
-
-        expect(answered?.status, JSON.stringify(answered?.body)).toBe(409);
-        const refusal = answered?.body as
-          | { error?: { message?: string } }
-          | undefined;
-        expect(refusal?.error?.message).toContain(
-          'the header & footer "Racing" uses it'
-        );
-        expect(await exists(t, cardId)).toBe(true);
-        expect(await layoutsNaming(t, cardId)).toEqual(["Racing"]);
-      }
-    );
 
     /** One POST to another of the plugin's component routes. */
     async function postTo(

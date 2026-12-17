@@ -2,10 +2,10 @@
  * The readiness question asked before a publish, and the offer's write, through
  * the real routes, as two authors.
  *
- * One author may publish pages and only read components and Layouts; the other
- * may publish all three. The first is told what the page needs and that they
- * cannot publish it, and accepting the offer anyway publishes nothing of it;
- * the page still publishes. The second publishes everything the page needs,
+ * One author may publish pages and only read components; the other may
+ * publish both. The first is told what the page needs and that they cannot
+ * publish it, and accepting the offer anyway publishes nothing of it; the
+ * page still publishes. The second publishes everything the page needs,
  * deepest first, and the next question finds nothing left.
  */
 import {
@@ -22,11 +22,8 @@ import { createDynamicHandlers } from "nextly/runtime";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
-import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { BLOCKS_TYPE } from "../fields/blocks-type";
-import { writeLayoutSettings } from "../default-layout/store";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import {
@@ -162,20 +159,16 @@ describe.each(getConfiguredTestDialects())(
   (dialect: TestDialect) => {
     let t: TestNextly;
     let direct: Direct;
-    /** Publishes pages; only reads components and Layouts. */
+    /** Publishes pages; only reads components. */
     let pageAuthor = "";
-    /** Publishes pages, components and Layouts. */
+    /** Publishes pages and components. */
     let siteEditor = "";
-    /** Publishes pages and reads Layouts; may not read components at all. */
+    /** Publishes pages; may not read components at all. */
     let blindAuthor = "";
-    /** Publishes pages and Layouts; may not read components at all. */
-    let layoutAuthor = "";
-    /** Reads components and Layouts; may not read pages. */
+    /** Reads components; may not read pages. */
     let outsider = "";
     let card = "";
     let badge = "";
-    let header = "";
-    let landing = "";
     let page = "";
 
     async function statusOf(collection: string, id: string) {
@@ -191,7 +184,6 @@ describe.each(getConfiguredTestDialects())(
     async function readiness(key: string): Promise<PublishReadinessResponse> {
       const res = await route(PUBLISH_READINESS_ROUTE_PATH, key, {
         documents: [pageDocument([card])],
-        layout: landing,
       });
       expect(res.status, await res.clone().text()).toBe(200);
       return (await res.json()) as PublishReadinessResponse;
@@ -252,18 +244,9 @@ describe.each(getConfiguredTestDialects())(
       const pageGrants = ["create", "read", "update", "publish"].map(
         action => `${action}-${PAGES_SLUG}`
       );
-      const reads = [COMPONENTS_SLUG, LAYOUTS_SLUG].map(slug => `read-${slug}`);
+      const reads = [`read-${COMPONENTS_SLUG}`];
       pageAuthor = await keyHolding("page-author", [...pageGrants, ...reads]);
-      blindAuthor = await keyHolding("blind-author", [
-        ...pageGrants,
-        `read-${LAYOUTS_SLUG}`,
-      ]);
-      layoutAuthor = await keyHolding("layout-author", [
-        ...pageGrants,
-        `read-${LAYOUTS_SLUG}`,
-        `update-${LAYOUTS_SLUG}`,
-        `publish-${LAYOUTS_SLUG}`,
-      ]);
+      blindAuthor = await keyHolding("blind-author", [...pageGrants]);
       outsider = await keyHolding("outsider", reads);
       siteEditor = await keyHolding("site-editor", [
         ...pageGrants,
@@ -273,8 +256,6 @@ describe.each(getConfiguredTestDialects())(
         `update-${COMPONENTS_SLUG}`,
         `publish-${COMPONENTS_SLUG}`,
         `unpublish-${COMPONENTS_SLUG}`,
-        `update-${LAYOUTS_SLUG}`,
-        `publish-${LAYOUTS_SLUG}`,
       ]);
 
       const make = async (collection: string, data: Record<string, unknown>) =>
@@ -297,21 +278,10 @@ describe.each(getConfiguredTestDialects())(
         slug: "pricing-card",
         content: componentDocument("card", [badge]),
       });
-      header = await make(COMPONENTS_SLUG, {
-        title: "Site header",
-        slug: "site-header",
-        content: componentDocument("header"),
-      });
-      landing = await make(LAYOUTS_SLUG, {
-        title: "Landing",
-        slug: "landing",
-        areas: [{ area: "header", component: header }],
-      });
       page = await make(PAGES_SLUG, {
         title: "Pricing",
         slug: "pricing",
         content: pageDocument([card]),
-        layout: landing,
       });
     }, 180_000);
 
@@ -332,13 +302,6 @@ describe.each(getConfiguredTestDialects())(
             title: "Pricing card",
             mayPublish: false,
           },
-          {
-            kind: "component",
-            id: header,
-            title: "Site header",
-            mayPublish: false,
-          },
-          { kind: "layout", id: landing, title: "Landing", mayPublish: false },
         ],
         missing: 0,
       });
@@ -352,10 +315,8 @@ describe.each(getConfiguredTestDialects())(
       expect(answer.dependencies).toEqual([
         { kind: "component", id: "hidden-1", title: null, mayPublish: false },
         { kind: "component", id: "hidden-2", title: null, mayPublish: false },
-        { kind: "component", id: "hidden-3", title: null, mayPublish: false },
-        { kind: "layout", id: landing, title: "Landing", mayPublish: false },
       ]);
-      const ids = new Set([badge, card, header]);
+      const ids = new Set([badge, card]);
       expect(answer.dependencies.some(entry => ids.has(entry.id))).toBe(false);
     });
 
@@ -367,7 +328,6 @@ describe.each(getConfiguredTestDialects())(
         fields: [],
         sharedFields: ["content"],
         locales: [],
-        layout: null,
       });
     }
 
@@ -432,7 +392,6 @@ describe.each(getConfiguredTestDialects())(
         fields: [],
         sharedFields: ["sections.0.body", "sections.1.body"],
         locales: [],
-        layout: null,
       });
       expect(res.status, await res.clone().text()).toBe(200);
       expect((await res.json()) as PublishReadinessResponse).toEqual({
@@ -443,28 +402,6 @@ describe.each(getConfiguredTestDialects())(
             title: "Row banner",
             mayPublish: true,
           },
-        ],
-        missing: 0,
-      });
-    });
-
-    it("answers for the Layout alone, where the shared fields carry no blocks field", async () => {
-      const res = await route(PUBLISH_READINESS_ROUTE_PATH, pageAuthor, {
-        stored: { collection: PAGES_SLUG, id: page },
-        fields: [],
-        locales: [],
-        layout: landing,
-      });
-      expect(res.status, await res.clone().text()).toBe(200);
-      expect((await res.json()) as PublishReadinessResponse).toEqual({
-        dependencies: [
-          {
-            kind: "component",
-            id: header,
-            title: "Site header",
-            mayPublish: false,
-          },
-          { kind: "layout", id: landing, title: "Landing", mayPublish: false },
         ],
         missing: 0,
       });
@@ -482,10 +419,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("publishes none of it for that author, and still publishes their page", async () => {
       const res = await route(PUBLISH_DEPENDENCIES_ROUTE_PATH, pageAuthor, {
-        dependencies: [
-          { kind: "component", id: card },
-          { kind: "layout", id: landing },
-        ],
+        dependencies: [{ kind: "component", id: card }],
       });
       expect(res.status, await res.clone().text()).toBe(200);
       const { item } = (await res.json()) as {
@@ -498,42 +432,12 @@ describe.each(getConfiguredTestDialects())(
           id: card,
           reason: "You don't have permission to publish it.",
         },
-        {
-          kind: "layout",
-          id: landing,
-          reason: "You don't have permission to publish it.",
-        },
       ]);
       expect(await statusOf(COMPONENTS_SLUG, card)).toBe("draft");
-      expect(await statusOf(LAYOUTS_SLUG, landing)).toBe("draft");
 
       const published = await setStatus(PAGES_SLUG, page, pageAuthor);
       expect(published.status, await published.clone().text()).toBe(200);
       expect(await statusOf(PAGES_SLUG, page)).toBe("published");
-    });
-
-    it("publishes a Layout for an author who may publish it but read no component", async () => {
-      // A Layout of its own, so the cases that publish `landing` are not
-      // reordered by this one.
-      const plain = idOf(
-        await direct.create({
-          collection: LAYOUTS_SLUG,
-          data: { title: "Plain", slug: "plain", areas: [], status: "draft" },
-          overrideAccess: true,
-        })
-      );
-      const res = await route(PUBLISH_DEPENDENCIES_ROUTE_PATH, layoutAuthor, {
-        dependencies: [{ kind: "layout", id: plain }],
-      });
-      expect(res.status, await res.clone().text()).toBe(200);
-      const { item } = (await res.json()) as {
-        item: PublishDependenciesResult;
-      };
-      expect(item).toEqual({
-        published: [{ kind: "layout", id: plain }],
-        refused: [],
-      });
-      expect(await statusOf(LAYOUTS_SLUG, plain)).toBe("published");
     });
 
     it("offers everything to an author who may publish it, and publishes it as them", async () => {
@@ -548,10 +452,9 @@ describe.each(getConfiguredTestDialects())(
         item: PublishDependenciesResult;
       };
       expect(item.refused).toEqual([]);
-      for (const id of [badge, card, header]) {
+      for (const id of [badge, card]) {
         expect(await statusOf(COMPONENTS_SLUG, id)).toBe("published");
       }
-      expect(await statusOf(LAYOUTS_SLUG, landing)).toBe("published");
 
       // Nothing is left to offer.
       expect(await readiness(siteEditor)).toEqual({
@@ -585,7 +488,6 @@ describe.each(getConfiguredTestDialects())(
 
       const res = await route(PUBLISH_READINESS_ROUTE_PATH, siteEditor, {
         documents: [pageDocument([promo])],
-        layout: null,
       });
       expect(
         ((await res.json()) as PublishReadinessResponse).dependencies
@@ -614,7 +516,6 @@ describe.each(getConfiguredTestDialects())(
           ...Array.from({ length: 8 }, () => pageDocument([])),
           pageDocument([footnote]),
         ],
-        layout: null,
       });
       expect(res.status, await res.clone().text()).toBe(200);
       expect(
@@ -634,57 +535,8 @@ describe.each(getConfiguredTestDialects())(
       // largest size allowed, in empty ones, and one more.
       const res = await route(PUBLISH_READINESS_ROUTE_PATH, siteEditor, {
         documents: Array.from({ length: 8 * 5000 + 1 }, () => ({})),
-        layout: null,
       });
       expect(res.status).toBe(400);
-    });
-
-    it("names the header of the site's default Layout for a page that names none", async () => {
-      // A page with no Layout of its own, still drawing its header and
-      // footer, is drawn inside the site's default: that default's header
-      // component is one it needs, and the default itself is not offered.
-      const crest = idOf(
-        await direct.create({
-          collection: COMPONENTS_SLUG,
-          data: {
-            title: "Crest",
-            slug: "crest",
-            content: componentDocument("crest"),
-            status: "draft",
-          },
-          overrideAccess: true,
-        })
-      );
-      const site = idOf(
-        await direct.create({
-          collection: LAYOUTS_SLUG,
-          data: {
-            title: "Site",
-            slug: "site",
-            areas: [{ area: "header", component: crest }],
-            status: "published",
-          },
-          overrideAccess: true,
-        })
-      );
-      // A fixture: the settings set whatever they hold.
-      await writeLayoutSettings(
-        t.nextly as unknown as Parameters<typeof writeLayoutSettings>[0],
-        { layouts: LAYOUTS_SLUG, settings: PAGE_BUILDER_SETTINGS_SLUG },
-        "overwrite",
-        { defaultLayout: site }
-      );
-      const res = await route(PUBLISH_READINESS_ROUTE_PATH, siteEditor, {
-        documents: [pageDocument([])],
-        layout: null,
-        siteDefault: true,
-      });
-      expect(res.status, await res.clone().text()).toBe(200);
-      expect(
-        ((await res.json()) as PublishReadinessResponse).dependencies
-      ).toEqual([
-        { kind: "component", id: crest, title: "Crest", mayPublish: true },
-      ]);
     });
 
     it("refuses a body it does not accept, naming nothing", async () => {

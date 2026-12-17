@@ -2,9 +2,9 @@
  * A caller who may update the page builder's documents but not publish them
  * saves drafts and is refused every way of putting one live.
  *
- * Pages, components and Layouts each have their own publish grant, separate
- * from update, so a site can let an author prepare a page that someone else
- * puts live. That separation is only real if no write path publishes on the
+ * Pages and components each have their own publish grant, separate from
+ * update, so a site can let an author prepare a page that someone else puts
+ * live. That separation is only real if no write path publishes on the
  * update grant alone: a status-only body, a status sent beside content, a
  * create, either bulk update, or one of this plugin's own routes, which write
  * on the caller's behalf. Each is asked here with a role-based API key, the
@@ -25,7 +25,6 @@ import { createDynamicHandlers } from "nextly/runtime";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import {
@@ -79,7 +78,7 @@ interface ApiKeys {
 const ORIGIN = "http://localhost";
 
 /** The documents an author prepares and someone with publish puts live. */
-const HOSTS = [PAGES_SLUG, COMPONENTS_SLUG, LAYOUTS_SLUG] as const;
+const HOSTS = [PAGES_SLUG, COMPONENTS_SLUG] as const;
 type Host = (typeof HOSTS)[number];
 
 /** Every grant an author needs to prepare those documents and save patterns. */

@@ -81,10 +81,8 @@ const WRITES_EVERYTHING = [
   ...READS_EVERYTHING,
   "create-components",
   "create-patterns",
-  "create-layouts",
   "publish-components",
   "publish-patterns",
-  "publish-layouts",
   "update-site-style",
   ...PAGE_EDITOR_PERMISSIONS,
   "create-media",
@@ -304,7 +302,7 @@ describe.each(getConfiguredTestDialects())(
 
     /** A source site's item, exported, the source then shut down. */
     async function exported(
-      kind: "patterns" | "components" | "layouts",
+      kind: "patterns" | "components",
       pick: (site: SourceSite) => string
     ): Promise<{ file: TransferFile; site: SourceSite }> {
       const t = await boot();
@@ -701,7 +699,6 @@ describe.each(getConfiguredTestDialects())(
         for (const kind of [
           "components",
           "patterns",
-          "layouts",
           "pages",
         ] as const) {
           const now = new Map(

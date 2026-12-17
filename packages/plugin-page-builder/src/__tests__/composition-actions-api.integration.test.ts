@@ -31,7 +31,6 @@ import { defineCollection, text } from "nextly/config";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import {
   definitionActionPath,
@@ -40,11 +39,7 @@ import {
   type PageActionRequest,
   type PageActionResult,
 } from "../composition-actions-contract";
-import {
-  asOverwrite,
-  documentVersionOf,
-  withVersionFrom,
-} from "../document-version";
+import { documentVersionOf, withVersionFrom } from "../document-version";
 import { BLOCKS_TYPE } from "../fields/blocksField";
 import { pageBuilder } from "../plugin";
 import type { SavePatternDryRunResponse } from "../library-contract";
@@ -66,7 +61,6 @@ const AUTHOR = [
   "read-components",
   "update-components",
   "publish-components",
-  "read-layouts",
 ];
 
 function heading(id: string, text: string): BlockNode {
@@ -505,59 +499,6 @@ describe.each(getConfiguredTestDialects())(
 
       expect((await act(editor.cookie, request)).status).toBe(403);
       expect((await act(publisher.cookie, request)).status).toBe(200);
-    });
-
-    it("turns the Layout back on when one is chosen without the switch", async () => {
-      const t = await boot();
-      const { page } = await site(t);
-      // A fixture: the switch set whatever the page holds.
-      await t.nextly.update({
-        collection: "pages",
-        id: page,
-        data: asOverwrite({ noHeaderFooter: true }),
-        overrideAccess: true,
-      });
-      const { cookie } = await holding(t, AUTHOR);
-
-      await act(cookie, {
-        page: { collection: "pages", id: page },
-        action: { kind: "set-layout", layout: null },
-      });
-
-      expect((await stored(t, "pages", page)).noHeaderFooter).toBe(false);
-    });
-
-    it("chooses a page's Layout, and the site default again", async () => {
-      const t = await boot();
-      const { page, card } = await site(t);
-      const layout = await created(t, LAYOUTS_SLUG, {
-        title: "Landing",
-        slug: unique("landing"),
-        status: "published",
-        areas: [{ area: "header", component: card }],
-      });
-      const { cookie } = await holding(t, AUTHOR);
-      const at = { collection: "pages", id: page };
-
-      const dry = await act(cookie, {
-        page: at,
-        action: { kind: "set-layout", layout },
-        dryRun: true,
-      });
-      expect((dry.body.item as PageActionResult).layout).toEqual({
-        layout,
-        noHeaderFooter: false,
-      });
-      expect((await stored(t, "pages", page)).layout ?? null).toBeNull();
-
-      await act(cookie, { page: at, action: { kind: "set-layout", layout } });
-      expect(String((await stored(t, "pages", page)).layout)).toBe(layout);
-
-      await act(cookie, {
-        page: at,
-        action: { kind: "set-layout", layout: null },
-      });
-      expect((await stored(t, "pages", page)).layout ?? null).toBeNull();
     });
 
     it("says who made the change, a person or an API key, and records the person's", async () => {

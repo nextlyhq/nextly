@@ -42,7 +42,6 @@ import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { FORM_SERVICE } from "../forms/providers";
 import { FORM_RECEIVER_PATH } from "../forms/route";
@@ -266,19 +265,6 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
         })
       );
-      const layoutId = idOf(
-        await t.nextly.create({
-          collection: LAYOUTS_SLUG,
-          data: {
-            // Not "main": a fresh site's own seed takes that slug at boot.
-            title: "Site main",
-            slug: "site-main",
-            areas: [{ area: "header", component: componentId }],
-            status: "published",
-          },
-          overrideAccess: true,
-        })
-      );
       const templateId = idOf(
         await t.nextly.create({
           collection: TEMPLATES_SLUG,
@@ -314,7 +300,6 @@ describe.each(getConfiguredTestDialects())(
         [`page:${pageId}`, "on-page", "page-form"],
         [`template:${templateId}`, "in-template", "template-form"],
         [`component:${componentId}`, "in-component", "component-form"],
-        [`layout:${layoutId}:header`, "in-component", "component-form"],
       ];
       for (const [document, node, ref] of cases) {
         const response = await send({

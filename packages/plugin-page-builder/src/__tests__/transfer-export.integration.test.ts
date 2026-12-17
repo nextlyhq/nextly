@@ -142,9 +142,10 @@ describe.each(getConfiguredTestDialects())(
       const site = await sourceSite(t);
       const { cookie } = await holding(t, READS_EVERYTHING);
 
-      // The sets were dropped: their export route is gone.
+      // The sets were dropped: their export route is gone, and the built-in
+      // router answers its invalid-route 400 for the removed path.
       const set = await post(cookie, ["transfer", "layouts", "any", "export"]);
-      expect(set.status).toBe(404);
+      expect(set.status).toBe(400);
 
       const answer = await post(cookie, [
         "transfer",

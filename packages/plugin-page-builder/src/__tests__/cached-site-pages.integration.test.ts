@@ -4,10 +4,11 @@
  *
  * The route is the one the page-builder docs show for the site:
  * `createPublicContentPage` over `pageBuilderContent()`, drawing each page
- * inside its Layout with the site style. Every cached read its render makes
- * goes through nextly's own `cachedFind`, into the cached-read function an
- * app registers under Cache Components; the one registered here records the
- * tags it is handed and then reads. Under Next.js a read nested in a page's
+ * with its header and footer and the site style. Every cached read its
+ * render makes goes through nextly's own `cachedFind`, into the cached-read
+ * function an app registers under Cache Components; the one registered here
+ * records the tags it is handed and then reads. Under Next.js a read nested
+ * in a page's
  * render puts its tags on that page's cache entry, so the tags recorded during
  * the render are what the page is cached under.
  *
@@ -46,8 +47,6 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { LAYOUTS_SLUG } from "../collections/layouts";
-import { REMOVE_LAYOUT_REFUSAL } from "../layout-removal/words";
 import { pageBuilderContent } from "../page-content";
 import { pageBuilderLayouts } from "../page-layouts";
 import { pageBuilder } from "../plugin";
@@ -85,7 +84,6 @@ describe.each(getConfiguredTestDialects())(
     let pageId = "";
     let headerId = "";
     let partId = "";
-    let layoutId = "";
     /** The tags the page is cached under, from its last render. */
     let pageTags = new Set<string>();
 
@@ -181,24 +179,10 @@ describe.each(getConfiguredTestDialects())(
         plugins: [pageBuilder()],
         seedPublic: true,
       });
-      // A header component in the site's default Layout, a component the page
-      // places, and the page.
+      // A header component the page chooses, a component the page places,
+      // and the page.
       headerId = await component("cached-header", "Header one");
       partId = await component("cached-part", "Part one");
-      layoutId = idOf(
-        await t.nextly.create({
-          collection: LAYOUTS_SLUG,
-          data: {
-            // Named apart from the starter set a new site is seeded with,
-            // which takes "main".
-            title: "Cached main",
-            slug: "cached-main",
-            areas: [{ area: "header", component: headerId }],
-            status: "published",
-          },
-          overrideAccess: true,
-        })
-      );
       pageId = idOf(
         await t.nextly.create({
           collection: "pages",
@@ -206,9 +190,8 @@ describe.each(getConfiguredTestDialects())(
             title: "Cached",
             slug: SLUG,
             content: pageDocument("Page one"),
-            // Its own Layout rather than the site's default, which cannot be
-            // unpublished while it is the default.
-            layout: layoutId,
+            // Its own header, rather than the site's default.
+            header: headerId,
             status: "published",
           },
           overrideAccess: true,
@@ -275,18 +258,11 @@ describe.each(getConfiguredTestDialects())(
       expect(await render()).toContain("Page two");
     });
 
-    it("a publish of its header reaches it; its Layout is not unpublished by a status write", async () => {
+    it("a publish of its header reaches it", async () => {
       await render();
       expect(
         await reaches(() => publishComponent(headerId, "Header two"))
       ).toBe(true);
-      expect(await render()).toContain("Header two");
-      // A Layout in use is taken down only through Remove Layout, which moves
-      // its pages first, so the cached page is never left drawn inside a
-      // Layout that is no longer published.
-      await expect(setStatus(LAYOUTS_SLUG, layoutId, "draft")).rejects.toThrow(
-        REMOVE_LAYOUT_REFUSAL
-      );
       expect(await render()).toContain("Header two");
     });
 

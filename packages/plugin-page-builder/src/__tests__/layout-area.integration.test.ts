@@ -23,7 +23,6 @@ import {
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import {
   readLayoutSettings,
@@ -60,12 +59,6 @@ interface Direct {
     data: Record<string, unknown>;
     overrideAccess: true;
   }): Promise<{ item: { id: string | number } }>;
-  findByID(args: {
-    collection: string;
-    id: string;
-    depth?: number;
-    overrideAccess: true;
-  }): Promise<Record<string, unknown> | null>;
 }
 
 interface ApiKeys {
@@ -112,7 +105,6 @@ const idOf = (created: { item: { id: string | number } }) =>
   String(created.item.id);
 
 const SLUGS = {
-  layouts: LAYOUTS_SLUG,
   settings: PAGE_BUILDER_SETTINGS_SLUG,
 } as const;
 
@@ -216,22 +208,13 @@ describe.each(getConfiguredTestDialects())(
       await component("anywhere", null, "published");
       await component("plain-f", "footer", "published");
 
-      // The seeded default set's own starter header and footer: the boot
-      // has finished its seed (`testing-after-start-seed`).
-      const { seededLayout } = await readLayoutSettings(settingsApi(), SLUGS);
-      const seed =
-        seededLayout === null
-          ? undefined
-          : await direct.findByID({
-              collection: LAYOUTS_SLUG,
-              id: seededLayout,
-              depth: 0,
-              overrideAccess: true,
-            });
-      const rows = (
-        typeof seed?.areas === "string" ? JSON.parse(seed.areas) : seed?.areas
-      ) as { component: unknown }[] | undefined;
-      for (const row of rows ?? []) seedStarters.add(String(row.component));
+      // The seed's own starter header and footer, chosen straight as the
+      // site's defaults: the boot has finished its seed
+      // (`testing-after-start-seed`).
+      const { parts } = await readLayoutSettings(settingsApi(), SLUGS);
+      for (const id of [parts.defaultHeader, parts.defaultFooter]) {
+        if (typeof id === "string") seedStarters.add(id);
+      }
     }, 180_000);
 
     afterAll(async () => {

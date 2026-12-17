@@ -1,16 +1,18 @@
 /**
  * The first header or footer an author publishes takes the starter's place
- * in the site default, once, against a real instance on every configured
- * dialect.
+ * in the site's default for that part, once, against a real instance on
+ * every configured dialect.
  *
  * What separates a correct release from a plausible broken one:
  * - a first published header (and footer) replaces the untouched starter in
- *   Main, published, and the starter stays in Components, published;
- * - it fills an empty area too, and a component made published first and
- *   marked "Use as: Header" later counts as its first publish as a header;
+ *   the site's defaults, and the starter stays in Components, published;
+ * - it fills a part the site has no default for too, and a component made
+ *   published first and marked "Use as: Header" later counts as its first
+ *   publish as a header;
  * - a second header published later, a draft, a starter the author edited,
- *   an authored default and a site drawing its own header change nothing;
- * - two publishes racing for one area fill it exactly once, and a header's
+ *   a default already chosen and a site drawing its own header change
+ *   nothing;
+ * - two publishes racing for one part fill it exactly once, and a header's
  *   fill and a footer's racing each keep the other's;
  * - the publisher is told once.
  *
@@ -22,6 +24,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import type { StoredSiteParts } from "@nextlyhq/blocks-engine";
 import { definePlugin, type PluginDefinition } from "@nextlyhq/plugin-sdk";
 import type { PluginDatabase } from "@nextlyhq/plugin-sdk/schema";
 import {
@@ -33,25 +36,21 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { deleteUnplacedComponent } from "../component-delete/system-delete";
 import { fenceStore } from "../host-rewrite/fence";
-import { layoutRemovalStore } from "../layout-removal/store";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
 import { ensureDefaultLayout } from "./ensure-default";
 import { fillMarkStore, type FillMarkStore } from "./fill-mark";
 import { fillDefaultOnFirstPublish } from "./first-fill";
-import { OWN_SET_COMPONENT_CONTEXT_KEY } from "./first-fill-hook";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./settings-single";
 import { starterRecordStore, type StarterRecord } from "./starter-record";
 import type { StarterParts } from "./starter-seed";
 import { readLayoutSettings, writeLayoutSettings } from "./store";
 
 const SLUGS = {
-  layouts: LAYOUTS_SLUG,
   settings: PAGE_BUILDER_SETTINGS_SLUG,
 } as const;
 
@@ -159,7 +158,6 @@ describe.each(getConfiguredTestDialects())(
         nextly: current.nextly,
         slugs: SLUGS,
         pagesSlug: PAGES_SLUG,
-        removals: layoutRemovalStore(db(), dialectOf()),
         warn: () => {},
         ...(mode === "code" ? {} : { starter: starterParts() }),
       });
@@ -177,31 +175,9 @@ describe.each(getConfiguredTestDialects())(
       return found.items as Row[];
     }
 
-    /** A set's areas, as `{ area: componentId }`. */
-    function areasOf(set: Row): Record<string, string> {
-      const areas = (set.areas ?? []) as { area: string; component: unknown }[];
-      return Object.fromEntries(
-        areas.map(({ area, component }) => [
-          area,
-          typeof component === "object" && component !== null
-            ? String((component as { id: unknown }).id)
-            : String(component),
-        ])
-      );
-    }
-
-    /** A set, as its live row is stored. */
-    async function set(t: TestNextly, id: string): Promise<Row> {
-      const found = (await all(t, LAYOUTS_SLUG)).find(row => row.id === id);
-      if (found === undefined) throw new Error(`no set ${id}`);
-      return found;
-    }
-
-    /** Main, the seeded default. */
-    async function main(t: TestNextly): Promise<Row> {
-      const { seededLayout } = await readLayoutSettings(t.nextly, SLUGS);
-      if (seededLayout === null) throw new Error("no seed");
-      return set(t, seededLayout);
+    /** The site's default header and footer, as the settings store them. */
+    async function defaults(t: TestNextly): Promise<StoredSiteParts> {
+      return (await readLayoutSettings(t.nextly, SLUGS)).parts;
     }
 
     /** Create a component, as the Direct API does for any caller. */
@@ -239,31 +215,31 @@ describe.each(getConfiguredTestDialects())(
       });
     }
 
-    it("puts the first published header and footer in Main, once, and keeps the starter published", async () => {
+    it("puts the first published header and footer in the site's defaults, once, and keeps the starter published", async () => {
       const t = await boot();
       const record = await starter();
-      const mainId = String((await main(t)).id);
 
       const header = await component(t, "Acme header", {
         area: "header",
         status: "published",
       });
-      expect(areasOf(await main(t))).toEqual({
-        header,
-        footer: record.footer.id,
+      expect(await defaults(t)).toEqual({
+        defaultHeader: header,
+        noDefaultHeader: false,
+        defaultFooter: record.footer.id,
+        noDefaultFooter: false,
       });
-      expect((await main(t)).status).toBe("published");
 
       const footer = await component(t, "Acme footer", {
         area: "footer",
         status: "published",
       });
-      expect(areasOf(await main(t))).toEqual({ header, footer });
-
-      // The default is still Main: the fill writes its areas, never which
-      // set is the default.
-      const settings = await readLayoutSettings(t.nextly, SLUGS);
-      expect(settings.defaultLayout).toBe(mainId);
+      expect(await defaults(t)).toEqual({
+        defaultHeader: header,
+        noDefaultHeader: false,
+        defaultFooter: footer,
+        noDefaultFooter: false,
+      });
 
       // The starter stays in Components, published, so it can be chosen again.
       const components = new Map(
@@ -281,43 +257,16 @@ describe.each(getConfiguredTestDialects())(
         area: "footer",
         status: "published",
       });
-      expect(areasOf(await main(t))).toEqual({ header, footer });
+      expect(await defaults(t)).toEqual({
+        defaultHeader: header,
+        noDefaultHeader: false,
+        defaultFooter: footer,
+        noDefaultFooter: false,
+      });
       expect(await marks().read()).toEqual({
         header: { component: header, tell: AUTHOR.id },
         footer: { component: footer, tell: AUTHOR.id },
       });
-    });
-
-    it("fills nothing for a header made for a set of its own, and still fills for the next first header", async () => {
-      const t = await boot();
-      const record = await starter();
-      const before = areasOf(await main(t));
-      expect(before.header).toBe(record.header.id);
-
-      // Published by a person, as a set's own "Create a header" makes it.
-      await t.nextly.create({
-        collection: COMPONENTS_SLUG,
-        data: {
-          title: "Landing header",
-          slug: "landing-header",
-          content: documentOf("landing-header-node", "Landing header"),
-          area: "header",
-          status: "published",
-        },
-        overrideAccess: true,
-        user: AUTHOR,
-        context: { [OWN_SET_COMPONENT_CONTEXT_KEY]: true },
-      });
-      expect(areasOf(await main(t))).toEqual(before);
-      expect((await marks().read()).header).toBeUndefined();
-
-      // The hook still runs for an ordinary first header, so the case above
-      // reached it and was told apart, not missed.
-      const header = await component(t, "Acme header", {
-        area: "header",
-        status: "published",
-      });
-      expect(areasOf(await main(t)).header).toBe(header);
     });
 
     it("waits for a draft header's publish, and counts a component marked as the header after it was published", async () => {
@@ -328,40 +277,39 @@ describe.each(getConfiguredTestDialects())(
         area: "header",
         status: "draft",
       });
-      expect(areasOf(await main(t)).header).toBe(record.header.id);
+      expect((await defaults(t)).defaultHeader).toBe(record.header.id);
       await publish(t, draft);
-      expect(areasOf(await main(t)).header).toBe(draft);
+      expect((await defaults(t)).defaultHeader).toBe(draft);
 
       // Made from a selection: created published, with no use yet.
       const made = await component(t, "Made footer", { status: "published" });
-      expect(areasOf(await main(t)).footer).toBe(record.footer.id);
+      expect((await defaults(t)).defaultFooter).toBe(record.footer.id);
       await publish(t, made, { area: "footer" });
-      expect(areasOf(await main(t)).footer).toBe(made);
+      expect((await defaults(t)).defaultFooter).toBe(made);
     });
 
-    it("fills an empty area of Main", async () => {
+    it("fills a part the site has no default for", async () => {
       const t = await boot();
       const record = await starter();
-      const seed = await main(t);
-      await t.nextly.update({
-        collection: LAYOUTS_SLUG,
-        id: String(seed.id),
-        data: {
-          areas: [{ area: "footer", component: record.footer.id }],
-          status: "published",
-          _overwrite: true,
-        },
-        overrideAccess: true,
-      });
-      expect(areasOf(await main(t))).toEqual({ footer: record.footer.id });
+      // The site's header is not chosen: the part is open, its footer the
+      // starter still.
+      await writeLayoutSettings(
+        t.nextly,
+        SLUGS,
+        await readLayoutSettings(t.nextly, SLUGS),
+        { defaultHeader: null, noDefaultHeader: false }
+      );
+      expect((await defaults(t)).defaultHeader).toBeNull();
 
       const header = await component(t, "Acme header", {
         area: "header",
         status: "published",
       });
-      expect(areasOf(await main(t))).toEqual({
-        footer: record.footer.id,
-        header,
+      expect(await defaults(t)).toEqual({
+        defaultHeader: header,
+        noDefaultHeader: false,
+        defaultFooter: record.footer.id,
+        noDefaultFooter: false,
       });
     });
 
@@ -376,8 +324,8 @@ describe.each(getConfiguredTestDialects())(
         area: "header",
         status: "published",
       });
-      expect(areasOf(await main(t)).header).toBe(record.header.id);
-      // The area was not filled, so nothing is marked.
+      expect((await defaults(t)).defaultHeader).toBe(record.header.id);
+      // The part was not filled, so nothing is marked.
       expect((await marks().read()).header).toBeUndefined();
 
       // A footer still fills: the edit was the header's.
@@ -385,18 +333,21 @@ describe.each(getConfiguredTestDialects())(
         area: "footer",
         status: "published",
       });
-      expect(areasOf(await main(t)).footer).toBe(footer);
+      expect((await defaults(t)).defaultFooter).toBe(footer);
     });
 
-    it("never touches a default the author chose, nor Main while it is not the default", async () => {
+    it("never touches a default that is already chosen, None among them", async () => {
       const t = await boot();
-      const record = await starter();
+      // A header of the site's own, chosen as its default while the footer
+      // is None. Created by a script: nobody published it, so it filled
+      // nothing.
       const own = await t.nextly.create({
-        collection: LAYOUTS_SLUG,
+        collection: COMPONENTS_SLUG,
         data: {
-          title: "Own",
-          slug: "own",
-          areas: [{ area: "header", component: record.header.id }],
+          title: "Own header",
+          slug: "own-header",
+          content: documentOf("own-header-node", "Own header"),
+          area: "header",
           status: "published",
         },
         overrideAccess: true,
@@ -406,9 +357,14 @@ describe.each(getConfiguredTestDialects())(
         t.nextly,
         SLUGS,
         await readLayoutSettings(t.nextly, SLUGS),
-        { defaultLayout: ownId }
+        {
+          defaultHeader: ownId,
+          noDefaultHeader: false,
+          // Both of the footer's fields, as one choice: None.
+          defaultFooter: null,
+          noDefaultFooter: true,
+        }
       );
-      const mainBefore = areasOf(await main(t));
 
       await component(t, "Acme footer", {
         area: "footer",
@@ -418,20 +374,22 @@ describe.each(getConfiguredTestDialects())(
         area: "header",
         status: "published",
       });
-      expect(areasOf(await set(t, ownId))).toEqual({
-        header: record.header.id,
+      expect(await defaults(t)).toEqual({
+        defaultHeader: ownId,
+        noDefaultHeader: false,
+        defaultFooter: null,
+        noDefaultFooter: true,
       });
-      expect(areasOf(await main(t))).toEqual(mainBefore);
       expect(await marks().read()).toEqual({});
     });
 
-    it("lets exactly one of two racing first headers fill Main", async () => {
+    it("lets exactly one of two racing first headers fill the site's header", async () => {
       const t = await boot();
       const [a, b] = await Promise.all([
         component(t, "Header A", { area: "header", status: "published" }),
         component(t, "Header B", { area: "header", status: "published" }),
       ]);
-      const filled = areasOf(await main(t)).header;
+      const filled = (await defaults(t)).defaultHeader;
       expect([a, b]).toContain(filled);
       expect(await marks().read()).toEqual({
         header: { component: filled, tell: AUTHOR.id },
@@ -473,20 +431,27 @@ describe.each(getConfiguredTestDialects())(
       ]);
       expect(filled.filter(Boolean)).toHaveLength(1);
       const winner = filled[0] ? a : b;
-      expect(areasOf(await main(t))).toEqual({
-        header: winner,
-        footer: record.footer.id,
+      expect(await defaults(t)).toEqual({
+        defaultHeader: winner,
+        noDefaultHeader: false,
+        defaultFooter: record.footer.id,
+        noDefaultFooter: false,
       });
       expect((await marks().read()).header?.component).toBe(winner);
     });
 
-    it("keeps both when a first header and a first footer fill Main at once", async () => {
+    it("keeps both when a first header and a first footer fill the site's defaults at once", async () => {
       const t = await boot();
       const [header, footer] = await Promise.all([
         component(t, "Acme header", { area: "header", status: "published" }),
         component(t, "Acme footer", { area: "footer", status: "published" }),
       ]);
-      expect(areasOf(await main(t))).toEqual({ header, footer });
+      expect(await defaults(t)).toEqual({
+        defaultHeader: header,
+        noDefaultHeader: false,
+        defaultFooter: footer,
+        noDefaultFooter: false,
+      });
     });
 
     it("fills nothing for a publish nobody made, and tells the person who published, once", async () => {
@@ -504,14 +469,14 @@ describe.each(getConfiguredTestDialects())(
         },
         overrideAccess: true,
       });
-      expect(areasOf(await main(t)).header).toBe(record.header.id);
+      expect((await defaults(t)).defaultHeader).toBe(record.header.id);
       expect(await marks().read()).toEqual({});
 
       const footer = await component(t, "Acme footer", {
         area: "footer",
         status: "published",
       });
-      expect(areasOf(await main(t)).footer).toBe(footer);
+      expect((await defaults(t)).defaultFooter).toBe(footer);
       expect(await marks().take("author-2")).toEqual([]);
       // Two asks at once, as two tabs might: one of them is told.
       const [first, second] = await Promise.all([
@@ -530,7 +495,12 @@ describe.each(getConfiguredTestDialects())(
         area: "header",
         status: "published",
       });
-      expect(areasOf(await main(t))).toEqual({});
+      expect(await defaults(t)).toEqual({
+        defaultHeader: null,
+        noDefaultHeader: false,
+        defaultFooter: null,
+        noDefaultFooter: false,
+      });
       expect(await marks().read()).toEqual({});
     });
   }
