@@ -24,6 +24,7 @@ import {
 } from "@playwright/test";
 
 import {
+  boxOf,
   clearSelection,
   clickBlock,
   pressSave,
@@ -185,9 +186,20 @@ async function openText(page: Page, id: string): Promise<Locator> {
   return selectText(page);
 }
 
-/** Selects the Text on the canvas and shows its width's sections. */
-async function selectText(page: Page): Promise<Locator> {
-  await clickBlock(page, TEXT);
+/**
+ * Selects the Text on the canvas and shows its width's sections. Pressed at
+ * its start where it is wider than the canvas, since its end is out of view.
+ */
+async function selectText(
+  page: Page,
+  press: "start" | "end" = "end"
+): Promise<Locator> {
+  if (press === "end") {
+    await clickBlock(page, TEXT);
+  } else {
+    const { x, y, height } = await boxOf(page, TEXT);
+    await page.mouse.click(x + 40, y + height / 2);
+  }
   await expect.poll(() => selection(page)).toEqual([TEXT]);
   const inspector = page.getByTestId("inspector");
   await inspector.getByRole("tab", { name: /^Style/ }).click();
@@ -368,7 +380,7 @@ test("Reading width picked in Width on a phone fits it, though a desktop holds t
     .getByRole("radio", { name: /^Mobile/ })
     .click();
   await clearSelection(page);
-  await selectText(page);
+  await selectText(page, "start");
   await pickReadingWidth(page, place.locator('[data-property="width"]'));
   await pressSave(page);
   await expect
