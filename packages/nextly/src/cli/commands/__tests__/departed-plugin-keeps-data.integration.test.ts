@@ -702,6 +702,76 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(users?.columns.map(column => column.name)).toContain("dpk_note");
     }, 300_000);
 
+    // A partial unique index keeps its predicate through the same upgrade: built over every row,
+    // it would refuse the two rows that share the excluded value. MySQL has no partial indexes.
+    it.runIf(dialect !== "mysql")(
+      "nextly migrate's core upgrade keeps a partial unique index the plugin added to a core table as partial",
+      async () => {
+        mkdirSync(join(dir, "migrations"));
+        loaded.config = onMigrations(withoutPlugin());
+        await migrateCreate("app");
+        await migrate();
+        await adapter.executeQuery(
+          `ALTER TABLE users ADD COLUMN dpk_note VARCHAR(255)`
+        );
+        const at =
+          dialect === "sqlite" ? "1767225600" : "'2026-01-01 00:00:00'";
+        const no = dialect === "postgresql" ? "false" : "0";
+        for (const id of ["dpk-a", "dpk-b"]) {
+          await adapter.executeQuery(
+            `INSERT INTO users (id, email, is_active, failed_login_attempts, created_at, updated_at, dpk_note) ` +
+              `VALUES ('${id}', '${id}@example.com', ${no}, 0, ${at}, ${at}, 'shared')`
+          );
+        }
+        await adapter.executeQuery(
+          `CREATE UNIQUE INDEX dpk_note_uniq ON users (dpk_note) WHERE dpk_note <> 'shared'`
+        );
+        await adapter.executeQuery(`DROP INDEX users_created_at_idx`);
+        const owned = (
+          elementKind: "column" | "index",
+          elementName: string
+        ) => ({
+          tableName: "users",
+          elementKind,
+          elementName,
+          ownerKind: "plugin" as const,
+          ownerId: PLUGIN,
+          migratedBy: "app" as const,
+          ownerVersion: null,
+          schemaVersion: null,
+          state: "active" as const,
+        });
+        await new SchemaOwnersRepository(adapter.getDrizzle(), dialect).upsert([
+          owned("column", "dpk_note"),
+          owned("index", "dpk_note_uniq"),
+        ]);
+
+        await command(() =>
+          runMigrate(
+            { cwd: dir, throwOnFailure: true, acceptDataLoss: true } as never,
+            context()
+          )
+        );
+
+        const [users] = (
+          await introspectLiveSnapshot(adapter.getDrizzle(), dialect, ["users"])
+        ).tables;
+        const indexes = new Map(
+          (users?.indexes ?? []).map(index => [index.name, index])
+        );
+        expect(indexes.has("users_created_at_idx")).toBe(true);
+        const kept = indexes.get("dpk_note_uniq");
+        expect(kept?.unique).toBe(true);
+        expect(kept?.where).toBeDefined();
+        expect(
+          await adapter.executeQuery(
+            `SELECT id FROM users WHERE dpk_note = 'shared' ORDER BY id`
+          )
+        ).toEqual([{ id: "dpk-a" }, { id: "dpk-b" }]);
+      },
+      300_000
+    );
+
     it("a development start's push, the plugin gone: kept, and no state recorded", async () => {
       await start([asWritten()]);
       await writeData();

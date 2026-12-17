@@ -365,10 +365,13 @@ record, `migrate:create` and `migrate:check` read the plugin from the database `
 reaches, read-only. With no database reachable, `migrate:check` reports the plugin's entities
 as removals waiting for a migration, so run it where the database can be read.
 
-What an app migration wrote for the plugin, on its own collections or on Nextly's tables (for
-example a column or index added through a schema hook), is not kept yet. `nextly migrate`
-refuses with changes no migration records rather than dropping it, and only
-`migrate:create --accept-data-loss`, which names the loss, writes its removal.
+A kept entity is rebuilt from its recorded settings, not from its table, so some of what the
+plugin gave it is not carried yet: a field of the plugin's own field type (its storage reads as
+text once the plugin is gone), a column or index added through a schema hook, and anything else
+an app migration wrote for the plugin, on its own collections or on Nextly's tables.
+`migrate:check` reports these as changes, and `nextly migrate` refuses with changes no
+migration records rather than dropping them. Only `migrate:create` writes a change to them,
+and only with `--accept-data-loss`, which names the loss, where the change drops data.
 
 On a site that keeps migration files, `nextly migrate` records such a plugin as **removed from
 code, data kept**. Added back, it is treated as after `plugins uninstall --keep-data`: it is

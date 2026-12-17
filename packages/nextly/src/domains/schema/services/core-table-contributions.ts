@@ -43,6 +43,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 
 import { loadedDialect } from "../../../database/dialect-tables";
+import { NextlyError } from "../../../errors/nextly-error";
 import type { ExtensionColumn } from "../extension/types";
 import type { TableSpec } from "../pipeline/diff/types";
 
@@ -191,6 +192,26 @@ export function coreTableWithLiveContributions(
 ): unknown {
   const factories = extendableCoreTableFactories(dialect)[name];
   if (factories === undefined) return undefined;
+  // MySQL has no partial indexes. Built without its predicate, a live partial index would be
+  // enforced over every row, and a unique one would refuse rows the table holds, so it is
+  // refused here, before anything is planned, rather than widened.
+  if (dialect === "mysql") {
+    const partial = (live.indexes ?? []).find(
+      index => index.where !== undefined
+    );
+    if (partial !== undefined) {
+      throw NextlyError.validation({
+        errors: [
+          {
+            path: `${name}.indexes.${partial.name}`,
+            code: "PARTIAL_INDEX_UNSUPPORTED",
+            message: `The index "${partial.name}" on "${name}" is partial, and MySQL has no partial indexes, so it cannot be carried. Nothing was changed.`,
+          },
+        ],
+        logContext: { table: name, index: partial.name },
+      });
+    }
+  }
   const liveColumns = new Set(live.columns.map(column => column.name));
 
   const columns = factories.columns();
@@ -212,11 +233,7 @@ export function coreTableWithLiveContributions(
       );
     return [
       ...factories.extraConfig(table as never),
-      ...(live.indexes ?? []).map(index =>
-        indexBuilder(dialect, index.name, index.unique).on(
-          ...(index.columns.map(byName) as [never, ...never[]])
-        )
-      ),
+      ...(live.indexes ?? []).map(index => liveIndex(dialect, index, byName)),
       ...(live.checks ?? []).map(entry =>
         checkBuilder(dialect, entry.name, entry.sql)
       ),
@@ -231,6 +248,37 @@ export function coreTableWithLiveContributions(
     case "sqlite":
       return sqliteTable(name, columns as never, extraConfig as never);
   }
+}
+
+/**
+ * One live index as the dialect's index builder declares it: its columns, or its expression where
+ * it is an expression index, and its predicate where it is partial (PostgreSQL and SQLite; MySQL
+ * has none, refused above). Without them the push would plan the index wider than the database
+ * holds it.
+ */
+function liveIndex(
+  dialect: SupportedDialect,
+  index: NonNullable<TableSpec["indexes"]>[number],
+  byName: (column: string) => unknown
+): unknown {
+  const keys =
+    index.expression !== undefined
+      ? [sql.raw(index.expression)]
+      : index.columns.map(byName);
+  const built = indexBuilder(dialect, index.name, index.unique).on(
+    ...(keys as [never, ...never[]])
+  ) as { where?: (predicate: unknown) => unknown };
+  if (index.where === undefined) return built;
+  if (built.where === undefined) {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "partial index without a predicate builder",
+        dialect,
+        index: index.name,
+      },
+    });
+  }
+  return built.where(sql.raw(index.where));
 }
 
 function indexBuilder(
