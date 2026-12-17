@@ -73,6 +73,7 @@ const OWNERS = "trashgrp_owners";
 const PETS = "trashgrp_pets";
 const HOSTS = "trashgrp_hosts";
 const GUIDES = "trashgrp_guides";
+const MEMOS = "trashgrp_memos";
 const PLACES = "trashgrp_places";
 const HOME_LINK = "trashgrp_home_link";
 const DESKS = "trashgrp_desks";
@@ -872,6 +873,33 @@ describe.each(getConfiguredTestDialects())(
         }
       }
     );
+
+    it("drops each language's cached reads of a surviving entry whose relation a delete empties", async () => {
+      const { t, host, guide } = await hostWithGuide(dialect);
+      await builderCollection(MEMOS, [
+        { name: "note", type: "text" },
+        pointsAt("guide", GUIDES, "set null"),
+      ]);
+      const memo = await make(t, MEMOS, { note: "See it", guide });
+      await t.nextly.update({
+        collection: MEMOS,
+        id: memo,
+        locale: "de",
+        data: { note: "Siehe", _overwrite: true },
+      });
+      const revalidator = container.get<CacheRevalidator>("cacheRevalidator");
+      const flush = vi.spyOn(revalidator, "flush");
+
+      try {
+        await t.nextly.delete({ collection: HOSTS, id: host });
+        const tags = flush.mock.calls.flatMap(call =>
+          (call[0] as { tags: string[] }[]).flatMap(intent => intent.tags)
+        );
+        expect(tags).toContain(`nextly:${MEMOS}:id:${memo}:de`);
+      } finally {
+        flush.mockRestore();
+      }
+    });
 
     it("drops each language's cached reads of an entry a restore puts back", async () => {
       const { t, host, guide } = await hostWithGuide(dialect);

@@ -530,6 +530,14 @@ async function invalidateTouchedSources(
                 entity.slug
               )
             )?.revalidate,
+      languageTableOf: async entity => {
+        if (entity.kind !== "collection") return undefined;
+        const record = await getService(
+          "collectionRegistryService"
+        ).getCollectionBySlug(entity.slug);
+        const table = `${collectionTableName(record ?? {}, entity.slug)}${STORAGE_FORMAT.companionSuffix}`;
+        return (await adapter().tableExists(table)) ? table : undefined;
+      },
     });
     if (intents.length === 0) return;
     await getService("collectionsHandler")

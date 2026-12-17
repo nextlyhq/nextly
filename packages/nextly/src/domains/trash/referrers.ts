@@ -18,7 +18,12 @@ import {
   readRevalidateConfig,
 } from "../../revalidation/intent-builders";
 import type { RevalidationIntent } from "../../revalidation/types";
+import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import type { IncomingSource, KeptIncoming } from "../../schemas/trash";
+import {
+  COMPANION_LOCALE_COLUMN,
+  COMPANION_PARENT_COLUMN,
+} from "../i18n/companion-columns";
 
 /** What the answer reads rows through: the delete's transaction, or the pool. */
 export type RowReader = Pick<TransactionContext, "select">;
@@ -42,6 +47,38 @@ export interface ReferrerLookup {
   slugOf(source: IncomingSource): Promise<string>;
   /** The entity's `revalidate` setting, as its registry row keeps it. */
   revalidateOf(entity: Entity): Promise<unknown>;
+  /**
+   * A collection's table of rows per language, where it has one: asked
+   * before it is read, since a read of a missing table would abort the
+   * delete's transaction on PostgreSQL.
+   */
+  languageTableOf(entity: Entity): Promise<string | undefined>;
+}
+
+/** The languages each of `ids` has rows in, in `table` (a collection's rows per language). */
+async function languagesOf(
+  reader: RowReader,
+  table: string | undefined,
+  ids: readonly string[]
+): Promise<Map<string, string[]>> {
+  const byId = new Map<string, string[]>();
+  if (table === undefined || ids.length === 0) return byId;
+  const rows = await reader.select<{ _parent?: unknown; _locale?: unknown }>(
+    table,
+    {
+      columns: [COMPANION_PARENT_COLUMN, COMPANION_LOCALE_COLUMN],
+      where: {
+        and: [{ column: COMPANION_PARENT_COLUMN, op: "IN", value: [...ids] }],
+      },
+    }
+  );
+  for (const row of rows) {
+    if (typeof row._parent !== "string" || typeof row._locale !== "string") {
+      continue;
+    }
+    byId.set(row._parent, [...(byId.get(row._parent) ?? []), row._locale]);
+  }
+  return byId;
 }
 
 /** The parent row of each field-group row named, by its table and id. */
@@ -138,9 +175,43 @@ async function referrersOf(
 }
 
 /**
+ * The cached reads of one referrer, as its own write would drop them: a
+ * Single as a whole, a collection's entries each by id and in each language
+ * it has (a read cached for one language is tagged with it).
+ */
+async function intentsOfReferrer(
+  reader: RowReader,
+  referrer: Referrer,
+  lookup: ReferrerLookup
+): Promise<RevalidationIntent[]> {
+  const config = readRevalidateConfig({
+    revalidate: await lookup.revalidateOf(referrer),
+  });
+  if (referrer.kind === "single") {
+    const intent = buildSingleRevalidationIntent(referrer.slug, config);
+    return intent === undefined ? [] : [intent];
+  }
+  const ids = [...new Set(referrer.ids)];
+  const languages = await languagesOf(
+    reader,
+    await lookup.languageTableOf(referrer),
+    ids
+  );
+  return ids.flatMap(id =>
+    [undefined, ...new Set(languages.get(id))].flatMap(locale => {
+      const intent = buildEntryRevalidationIntent(referrer.slug, config, {
+        id,
+        ...(locale === undefined ? {} : { locale }),
+      });
+      return intent === undefined ? [] : [intent];
+    })
+  );
+}
+
+/**
  * The cached reads of the entities holding the references `incoming` kept,
- * as each one's own write would drop them: a Single as a whole, a
- * collection's entries each by id. None where one opted out of revalidation.
+ * as each one's own write would drop them. None where one opted out of
+ * revalidation.
  */
 export async function referrerIntents(
   reader: RowReader,
@@ -149,20 +220,7 @@ export async function referrerIntents(
 ): Promise<RevalidationIntent[]> {
   const intents: RevalidationIntent[] = [];
   for (const referrer of await referrersOf(reader, incoming, lookup)) {
-    const config = readRevalidateConfig({
-      revalidate: await lookup.revalidateOf(referrer),
-    });
-    if (referrer.kind === "single") {
-      const intent = buildSingleRevalidationIntent(referrer.slug, config);
-      if (intent !== undefined) intents.push(intent);
-      continue;
-    }
-    for (const id of new Set(referrer.ids)) {
-      const intent = buildEntryRevalidationIntent(referrer.slug, config, {
-        id,
-      });
-      if (intent !== undefined) intents.push(intent);
-    }
+    intents.push(...(await intentsOfReferrer(reader, referrer, lookup)));
   }
   return intents;
 }
@@ -182,7 +240,8 @@ function parsedSetting(value: unknown): unknown {
  * nothing is asked of the pool while it holds its locks.
  */
 export async function registryLookup(
-  reader: RowReader
+  reader: RowReader,
+  tableExists: (table: string) => Promise<boolean>
 ): Promise<ReferrerLookup> {
   const read = (table: string) =>
     reader.select<{ slug: string; tableName: string; revalidate: unknown }>(
@@ -210,6 +269,12 @@ export async function registryLookup(
   return {
     owners: () => Promise.resolve(owners),
     slugOf: source => Promise.resolve(source.slug),
+    languageTableOf: async entity => {
+      const own = collections.find(row => row.slug === entity.slug)?.tableName;
+      if (entity.kind !== "collection" || own === undefined) return undefined;
+      const table = `${own}${STORAGE_FORMAT.companionSuffix}`;
+      return (await tableExists(table)) ? table : undefined;
+    },
     revalidateOf: entity =>
       Promise.resolve(
         parsedSetting(settings.get(`${entity.kind}:${entity.slug}`))

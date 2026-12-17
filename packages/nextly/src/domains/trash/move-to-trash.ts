@@ -240,7 +240,7 @@ export async function moveEntryToTrash(
       ...(captured.incoming ?? []),
       ...deletedWith.flatMap(member => member.stored.incoming ?? []),
     ],
-    await registryLookup(tx)
+    await registryLookup(tx, table => db.tableExistsThrough(tx, table))
   );
   const dropped = mergeIntents([revalidation, ...referrers]);
   const trashedAt = input.now ?? new Date();
