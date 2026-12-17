@@ -33,7 +33,6 @@ import { sensitiveFieldPaths } from "../webhooks/sensitive-fields";
 import { putBackLanguageRevisions } from "./language-revisions";
 import {
   putBackOrder,
-  requiredFieldsOf,
   requiredTargets,
   type PutBackNode,
 } from "./put-back-order";
@@ -68,8 +67,6 @@ export interface RestoreMember {
   sensitive: ReadonlySet<string>;
   /** Its relation columns, by table, as its collection has them now. */
   columns: RelationColumns;
-  /** Its relation fields that must hold a value, whose column takes no empty one. */
-  required: ReadonlySet<string>;
   /** Its relations kept as a JSON list of ids, by table, as its collection has them now. */
   jsonColumns: JsonRelationColumns;
 }
@@ -115,7 +112,6 @@ export async function membersOf(
       collection,
       sensitive: new Set(sensitiveFieldPaths(fields)),
       columns: relationColumnsOf(collection, groups),
-      required: requiredFieldsOf(collection.fields),
       jsonColumns: jsonRelationColumnsOf(
         collection,
         groups,
@@ -185,8 +181,7 @@ function memberNode(member: RestoreMember): PutBackNode<RestoreMember> {
       member.kept.stored.tables.find(
         kept => kept.table === member.kept.tableName
       ),
-      member.columns,
-      member.required
+      member.columns
     ),
   };
 }
@@ -224,16 +219,15 @@ export class HeldRelations {
   hold(
     table: string,
     row: Record<string, unknown>,
-    columns: RelationColumns,
-    required: ReadonlySet<string>
+    columns: RelationColumns
   ): void {
     const targets = columns.get(table);
     const rowId = row.id;
     if (targets === undefined) return;
     if (typeof rowId !== "string" && typeof rowId !== "number") return;
-    for (const [column, { field, slug }] of targets) {
+    for (const [column, { slug, required }] of targets) {
       const id = idHeld(row[column]);
-      if (id === undefined || required.has(field)) continue;
+      if (id === undefined || required) continue;
       if (!this.notBack.has(targetKey(slug, id))) continue;
       this.held.push({ table, rowId, column, value: id });
       row[column] = null;
@@ -337,7 +331,6 @@ export interface EntryPutBack {
     "tables" | "languageRevisions" | "links" | "incoming"
   >;
   columns: RelationColumns;
-  required: ReadonlySet<string>;
   jsonColumns: JsonRelationColumns;
   /** Whether each reference to it that another entry held still holds; undefined puts none back. */
   holds: ((kept: KeptIncoming) => boolean) | undefined;
@@ -363,7 +356,6 @@ function memberStep(
     collection: member.collection,
     stored: member.kept.stored,
     columns: member.columns,
-    required: member.required,
     jsonColumns: member.jsonColumns,
     holds: context.holds.get(targetKey(member.slug, member.kept.entryId)),
     ownTable: member.kept.tableName,
@@ -400,7 +392,7 @@ async function putBackKept(
       for (const field of clearGone(table.table, back, columns, gone)) {
         cleared.add(step.label(field));
       }
-      context.held.hold(table.table, back, columns, step.required);
+      context.held.hold(table.table, back, columns);
       return back;
     });
     await context.writer.put(tx, table.table, rows);
@@ -441,8 +433,7 @@ async function putBackRows(
         entry.stored.tables.find(
           kept => kept.table === entry.collection.tableName
         ),
-        entry.columns,
-        entry.required
+        entry.columns
       ),
     },
     ...members.map(member => ({

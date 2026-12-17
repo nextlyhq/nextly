@@ -58,7 +58,6 @@ import {
 import { keptValueAnswerable } from "./field-read-rule";
 import { keptColumn, rowGivenBack } from "./kept-values";
 import { holdsPendingEdits } from "./pending-edits";
-import { requiredFieldsOf } from "./put-back-order";
 import { idsPresent } from "./put-back-references";
 import {
   jsonRelationColumnsOf,
@@ -1407,7 +1406,6 @@ export async function restoreTrashedEntry(
         collection,
         stored: record.stored,
         columns,
-        required: requiredFieldsOf(collection.fields),
         jsonColumns,
         holds,
       }

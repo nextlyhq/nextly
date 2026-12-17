@@ -15,28 +15,38 @@ import { describe, expect, it } from "vitest";
 import { keepRow } from "../kept-values";
 import {
   putBackOrder,
-  requiredFieldsOf,
   requiredTargets,
   type PutBackNode,
 } from "../put-back-order";
-import { targetKey, type RelationColumns } from "../restore-relations";
+import {
+  requiredFieldsOf,
+  targetKey,
+  type RelationColumns,
+} from "../restore-relations";
 
 const AUTHORS = "authors";
 const REVIEWS = "reviews";
 const CHAPTERS = "chapters";
 
-/** Each collection's relation columns: an author's favourite chapter; a review's chapter; a chapter's next. */
-const COLUMNS: RelationColumns = new Map([
-  [
-    `dc_${AUTHORS}`,
-    new Map([["favourite", { field: "favourite", slug: CHAPTERS }]]),
-  ],
-  [
-    `dc_${REVIEWS}`,
-    new Map([["aboutChapter", { field: "aboutChapter", slug: CHAPTERS }]]),
-  ],
-  [`dc_${CHAPTERS}`, new Map([["next", { field: "next", slug: CHAPTERS }]])],
-]);
+/** Each collection's relation field and its target: an author's favourite chapter; a review's chapter; a chapter's next. */
+const RELATIONS: Record<string, [string, string]> = {
+  [AUTHORS]: ["favourite", CHAPTERS],
+  [REVIEWS]: ["aboutChapter", CHAPTERS],
+  [CHAPTERS]: ["next", CHAPTERS],
+};
+
+/** `slug`'s relation column, required where `required` names it. */
+function columnsOf(slug: string, required: string[]): RelationColumns {
+  const [field, target] = RELATIONS[slug];
+  return new Map([
+    [
+      `dc_${slug}`,
+      new Map([
+        [field, { field, slug: target, required: required.includes(field) }],
+      ]),
+    ],
+  ]);
+}
 
 /** An entry of `slug` whose own row holds `row`, and whose `required` fields must hold a value. */
 function node(
@@ -51,8 +61,7 @@ function node(
     key: targetKey(slug, id),
     needs: requiredTargets(
       { table, rows: [keepRow({ id, ...row })] },
-      COLUMNS,
-      new Set(required)
+      columnsOf(slug, required)
     ),
   };
 }

@@ -40,7 +40,6 @@ import { keptColumn } from "./kept-values";
 import { holdsPendingEdits } from "./pending-edits";
 import {
   putBackOrder,
-  requiredFieldsOf,
   requiredTargets,
   type PutBackNode,
 } from "./put-back-order";
@@ -377,8 +376,7 @@ async function takeChildren(
         relationColumnsOf(
           { tableName: at.key.table, fields: at.child.fields },
           []
-        ),
-        requiredFieldsOf(at.child.fields)
+        )
       ),
     });
     walk.revalidation.push(revalidationOf(member, at.child.revalidate));

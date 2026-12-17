@@ -12,7 +12,6 @@
  * @module domains/trash/put-back-order
  */
 import type { KeptRow } from "../../schemas/trash";
-import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
 
 import { keptColumn } from "./kept-values";
 import { idHeld, targetKey, type RelationColumns } from "./restore-relations";
@@ -28,40 +27,19 @@ export interface PutBackNode<T> {
 export type PutBackOrder<T> = { order: T[] } | { cycle: T[] };
 
 /**
- * The names of the fields on an entry's own row that must hold a value: read
- * through the same walk its columns are built from (`fieldsStoredOnRow`), so
- * a required field inside a group with no name, stored on the row, counts as
- * its relation column does.
- */
-export function requiredFieldsOf(
-  fields: readonly { name?: unknown; required?: unknown }[]
-): ReadonlySet<string> {
-  return new Set(
-    fieldsStoredOnRow(fields).flatMap(field =>
-      field.required === true && typeof field.name === "string"
-        ? [field.name]
-        : []
-    )
-  );
-}
-
-/**
  * The entries the required relations of an entry's own row name, by
- * {@link targetKey}: `rows` are its own table's rows, `columns` its relation
- * columns by table, `required` its fields that must hold a value.
+ * {@link targetKey}: `own` is its own table's rows, `columns` its relation
+ * columns by table, each saying whether it is required.
  */
 export function requiredTargets(
   own: { table: string; rows: readonly KeptRow[] } | undefined,
-  columns: RelationColumns,
-  required: ReadonlySet<string>
+  columns: RelationColumns
 ): string[] {
   const targets = own === undefined ? undefined : columns.get(own.table);
   if (own === undefined || targets === undefined) return [];
   return own.rows.flatMap(row =>
-    [...targets].flatMap(([column, { field, slug }]) => {
-      const id = required.has(field)
-        ? idHeld(keptColumn(row, column))
-        : undefined;
+    [...targets].flatMap(([column, { slug, required }]) => {
+      const id = required ? idHeld(keptColumn(row, column)) : undefined;
       return id === undefined ? [] : [targetKey(slug, id)];
     })
   );

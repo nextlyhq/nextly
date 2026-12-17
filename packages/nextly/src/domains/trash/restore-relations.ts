@@ -31,10 +31,32 @@ import { singleRelationTarget } from "./capture-incoming";
 import { keptColumn } from "./kept-values";
 import { idsPresent, relationTargetsOf } from "./put-back-references";
 
-/** A relation column of a kept row: the field it stores, and its target. */
+/**
+ * A relation column of a kept row: the field it stores, its target, and
+ * whether the field must hold a value (its column then takes no empty one, so
+ * a restore never holds it back to write later).
+ */
 interface RelationColumn {
   field: string;
   slug: string;
+  required: boolean;
+}
+
+/**
+ * The names of the fields on a row that must hold a value: read through the
+ * same walk the row's columns are built from (`fieldsStoredOnRow`), so a
+ * required field inside a group with no name, stored on the row, counts.
+ */
+export function requiredFieldsOf(
+  fields: readonly { name?: unknown; required?: unknown }[]
+): ReadonlySet<string> {
+  return new Set(
+    fieldsStoredOnRow(fields).flatMap(field =>
+      field.required === true && typeof field.name === "string"
+        ? [field.name]
+        : []
+    )
+  );
 }
 
 /**
@@ -56,15 +78,21 @@ export function relationColumnsOf(
   }[]
 ): RelationColumns {
   const columns: RelationColumns = new Map();
+  // Each table's own fields say which of its relations are required: a field
+  // group's table by the group's definition, not the collection's.
   const add = (table: string, fields: readonly CapturedField[]) => {
     const targets = relationTargetsOf(fields);
     if (targets.size === 0) return;
+    const required = requiredFieldsOf(fields);
     // The entity's own row keys a field by its name; its rows per language
     // by the companion column the name is stored in (`mainPage` in
     // `main_page`), so each table gets the keys its rows hold.
     const keyed = (key: (field: string) => string) =>
       new Map(
-        [...targets].map(([field, slug]) => [key(field), { field, slug }])
+        [...targets].map(([field, slug]) => [
+          key(field),
+          { field, slug, required: required.has(field) },
+        ])
       );
     columns.set(
       table,

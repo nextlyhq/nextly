@@ -30,6 +30,13 @@ import {
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import {
+  defineCollection,
+  defineFieldGroup,
+  fieldGroup,
+  relationship,
+  text,
+} from "../../../config";
 import { lockingReads } from "../../../database/locking-reads";
 import { container } from "../../../di/container";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
@@ -60,6 +67,8 @@ const OWNERS = "trashgrp_owners";
 const PETS = "trashgrp_pets";
 const HOSTS = "trashgrp_hosts";
 const GUIDES = "trashgrp_guides";
+const PLACES = "trashgrp_places";
+const HOME_LINK = "trashgrp_home_link";
 
 const SILENT = {
   debug: () => {},
@@ -541,6 +550,50 @@ describe.each(getConfiguredTestDialects())(
 
       const restored = (await t.nextly.trash.restore({ id: author })).item;
       expect(restored).toMatchObject({ notPutBack: { links: 1 } });
+    });
+
+    it("restores an entry whose field group must name the entry itself", async () => {
+      // A field group's required relation, read from the group's own
+      // definition: its column takes no empty value, so it is never held back.
+      current = await createTestNextly({
+        dialect,
+        fieldGroups: [
+          defineFieldGroup({
+            slug: HOME_LINK,
+            fields: [
+              relationship({
+                name: "home",
+                relationTo: PLACES,
+                required: true,
+              }),
+            ],
+          }),
+        ],
+        collections: [
+          defineCollection({
+            slug: PLACES,
+            fields: [
+              text({ name: "name" }),
+              fieldGroup({ name: "link", component: HOME_LINK }),
+            ],
+          }),
+        ],
+      });
+      const t = current;
+      const place = await make(t, PLACES, { name: "Home" });
+      await t.nextly.update({
+        collection: PLACES,
+        id: place,
+        data: { link: { home: place }, _overwrite: true },
+      });
+      await t.nextly.delete({ collection: PLACES, id: place });
+
+      const restored = (await t.nextly.trash.restore({ id: place })).item;
+      expect(restored).not.toHaveProperty("notPutBack");
+      const link = (await read(t, PLACES, place))?.link as
+        | Record<string, unknown>
+        | undefined;
+      expect(idOf(link?.home)).toBe(place);
     });
 
     it("restores an entry of a collection renamed since the delete", async () => {

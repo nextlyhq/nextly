@@ -30,7 +30,7 @@ import { captureDeletedWith } from "./capture-deleted-with";
 import { captureEntry, type CapturedField } from "./capture-entry";
 import { fieldHasReadRule } from "./field-read-rule";
 import { keptColumn } from "./kept-values";
-import { requiredFieldsOf, requiredTargets } from "./put-back-order";
+import { requiredTargets } from "./put-back-order";
 import { idHeld, relationColumnsOf } from "./restore-relations";
 import { trashActorColumns } from "./trash-actor";
 
@@ -192,8 +192,7 @@ export async function moveEntryToTrash(
         relationColumnsOf(
           { tableName: input.tableName, fields: input.fields },
           []
-        ),
-        requiredFieldsOf(input.fields)
+        )
       ),
     },
     {
