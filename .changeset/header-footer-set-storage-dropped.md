@@ -31,7 +31,7 @@
 
 The old header & footer set storage is dropped (experimental). The page builder no longer declares the `layouts` collection, a page's `layout` field and `noHeaderFooter` switch, or the settings' `defaultLayout`, `seededLayout` and `defaultLayoutChangedBy`, so the next `nextly migrate:create` writes the drop of the `dc_layouts` and `dc_layouts_locales` tables and of those columns, and `nextly migrate` asks you to confirm it.
 
-**Before you upgrade:** run 0.0.2-alpha.91 or later first and start the site once, so its sets are carried over to each page's own header and footer. A site that upgrades straight from 0.0.2-alpha.90 or older loses its old headers and footers when the drop runs, and must rebuild them as components and choose them in Settings or on each page.
+**Before you upgrade:** start the site once on 0.0.2-alpha.91 or 0.0.2-alpha.92 first, so its sets are carried over to each page's own header and footer. A site that upgrades straight from 0.0.2-alpha.90 or older loses its old headers and footers when the drop runs, and must rebuild them as components and choose them in Settings or on each page.
 
 The carry-over and its notice are removed with the storage. A fresh site still starts with a starter header and footer, now chosen straight as the site's default header and footer.
 
