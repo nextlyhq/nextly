@@ -193,6 +193,10 @@ const TEMPLATE_PICKS_KEPT =
 const HELD_WRITES_KEPT =
   "While a data run writes entries it sends no webhook, in-process event or cache expiry per entry: each write leaves a row here instead, and when the run ends one event and one cache expiry are sent and its rows removed. The table is new, so nothing an installation held lives in it, and it stays empty until a run writes.";
 
+/** Why the runs held for a person's approval get a table. */
+const APPROVAL_REQUESTS_KEPT =
+  "A run held for a person's approval on the approval page is recorded as a request, one row per request, with what it would run until it ends and what it ended with. The table is new, so nothing an installation held lives in it, and it stays empty until a run is held.";
+
 /**
  * Why the webhooks table gains its failure-run and switch-off columns: how
  * many deliveries in a row failed for good and since when, and when and why
@@ -1632,6 +1636,10 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_held_writes",
     reason: HELD_WRITES_KEPT,
+  },
+  {
+    operation: "create table nextly_approval_requests",
+    reason: APPROVAL_REQUESTS_KEPT,
   },
   {
     operation: "add column dc_templates.alternate_of: text null",

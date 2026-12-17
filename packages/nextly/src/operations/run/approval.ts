@@ -27,6 +27,7 @@ import {
 import type {
   Door,
   OperationEffects,
+  OperationPlanSummary,
   OperationTrigger,
   RiskLevel,
 } from "../definition";
@@ -59,6 +60,19 @@ export interface ApprovalQuestion {
    * good, where it says), or null for a read that has no plan.
    */
   readonly plan: PolicyPlan | null;
+  /**
+   * What a run held for a person's approval keeps of its plan, so the
+   * approval request can hold exactly what was asked and run it bound to
+   * that plan: its fingerprint, its steps and its summary. Null for a read
+   * that has no plan.
+   */
+  readonly heldPlan: {
+    /** The plan's id, read with its fingerprint so the two never come apart. */
+    readonly id: string;
+    readonly fingerprint: string;
+    readonly steps: readonly string[];
+    readonly summary: OperationPlanSummary | null;
+  } | null;
   /**
    * Whether only the plan is asked for, not the run: a dry run, or a bound
    * run whose plan changed. The rules answer as for the run itself, and must

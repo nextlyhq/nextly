@@ -21,6 +21,7 @@ import { NextlyError } from "../errors/nextly-error";
 
 import { drizzleTableToTableSpec } from "./_internal/drizzle-to-tablespec";
 import { apiKeyTables } from "./api-keys";
+import { approvalRequestsTables } from "./approval-requests";
 import { auditTables } from "./audit";
 import { authTokenTables } from "./auth-tokens";
 import { cacheTagExpiriesTables } from "./cache-tag-expiries";
@@ -236,6 +237,11 @@ export function getCoreSchema(
     // as its neighbours: a table outside this set is never created on a real
     // installation.
     ...Object.values(heldWritesTables(dialect)),
+    // `nextly_approval_requests` — the runs held for a person's approval on
+    // the approval page, and what each ended with. Declared here for the
+    // same reason as its neighbours: a table outside this set is never
+    // created on a real installation.
+    ...Object.values(approvalRequestsTables(dialect)),
     // `nextly_spent_challenges` — the two-factor challenges already answered,
     // so an answer is accepted once on every instance. Declared here for the
     // same reason as its neighbours: a table outside this set is never created
