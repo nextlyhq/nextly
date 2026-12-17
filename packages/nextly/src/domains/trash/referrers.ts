@@ -25,6 +25,8 @@ import {
   COMPANION_PARENT_COLUMN,
 } from "../i18n/companion-columns";
 
+import { idChunks } from "./id-chunks";
+
 /** What the answer reads rows through: the delete's transaction, or the pool. */
 export type RowReader = Pick<TransactionContext, "select">;
 
@@ -63,15 +65,19 @@ async function languagesOf(
 ): Promise<Map<string, string[]>> {
   const byId = new Map<string, string[]>();
   if (table === undefined || ids.length === 0) return byId;
-  const rows = await reader.select<{ _parent?: unknown; _locale?: unknown }>(
-    table,
-    {
-      columns: [COMPANION_PARENT_COLUMN, COMPANION_LOCALE_COLUMN],
-      where: {
-        and: [{ column: COMPANION_PARENT_COLUMN, op: "IN", value: [...ids] }],
-      },
-    }
-  );
+  // In bounded statements: an entry can be referred to by many more
+  // entries than a delete takes with it.
+  const rows: { _parent?: unknown; _locale?: unknown }[] = [];
+  for (const part of idChunks(ids)) {
+    rows.push(
+      ...(await reader.select<{ _parent?: unknown; _locale?: unknown }>(table, {
+        columns: [COMPANION_PARENT_COLUMN, COMPANION_LOCALE_COLUMN],
+        where: {
+          and: [{ column: COMPANION_PARENT_COLUMN, op: "IN", value: part }],
+        },
+      }))
+    );
+  }
   for (const row of rows) {
     if (typeof row._parent !== "string" || typeof row._locale !== "string") {
       continue;
@@ -89,13 +95,18 @@ async function parentsOf(
   const parents: { table: string; id: string }[] = [];
   for (const { table, ids } of rows) {
     if (ids.length === 0) continue;
-    const found = await reader.select<{
-      _parent_table?: unknown;
-      _parent_id?: unknown;
-    }>(table, {
-      columns: ["_parent_table", "_parent_id"],
-      where: { and: [{ column: "id", op: "IN", value: ids }] },
-    });
+    const found: { _parent_table?: unknown; _parent_id?: unknown }[] = [];
+    for (const part of idChunks(ids)) {
+      found.push(
+        ...(await reader.select<{
+          _parent_table?: unknown;
+          _parent_id?: unknown;
+        }>(table, {
+          columns: ["_parent_table", "_parent_id"],
+          where: { and: [{ column: "id", op: "IN", value: part }] },
+        }))
+      );
+    }
     for (const row of found) {
       parents.push({
         table: typeof row._parent_table === "string" ? row._parent_table : "",

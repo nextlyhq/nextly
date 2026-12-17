@@ -27,6 +27,7 @@ import {
   singleRelationTarget,
   tolerantly,
 } from "./capture-incoming";
+import { ID_CHUNK } from "./id-chunks";
 import type { IdFold } from "./restore-relations";
 
 /** What putting references back needs of the database. */
@@ -34,9 +35,6 @@ export type ReferencesDb = Pick<
   DrizzleAdapter,
   "tableExistsThrough" | "getCapabilities"
 >;
-
-/** Ids asked about in one statement. */
-const ID_CHUNK = 200;
 
 /** The ids of `table` among `ids` that are there now. */
 export async function idsPresent(
