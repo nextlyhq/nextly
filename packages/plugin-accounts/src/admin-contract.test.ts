@@ -39,6 +39,11 @@ describe("what the server and the admin screens agree on", () => {
     expect(admin?.menu).toEqual([
       expect.objectContaining({
         to: adminPageHref("list"),
+        // An address card, apart from the Users icon staff accounts wear in
+        // Settings. The admin's icon test holds `Contact` in the icon set the
+        // admin can draw (first-party-plugin-icons.test.ts): a name missing
+        // there quietly draws a generic glyph instead.
+        icon: "Contact",
         requiredPermission: "read-accounts",
       }),
     ]);

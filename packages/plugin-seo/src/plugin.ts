@@ -1495,7 +1495,10 @@ export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
       settingsPage: SETTINGS_PAGE_HREF,
       // Setup lives on the Overview, whose checklist reports how far along it is.
       setup: { page: OVERVIEW_PAGE_HREF, progress: SETUP_PROGRESS_ROUTE_PATH },
-      appearance: { icon: "Search", label: "SEO", tint: "blue" },
+      // A globe: how the site appears on the web. Not `Search`, which the
+      // rail's Search button wears, and which made SEO read as a second way
+      // into search.
+      appearance: { icon: "Globe", label: "SEO", tint: "blue" },
       description:
         "Add an SEO meta field group to your collections, with title, description and social preview fields",
     },

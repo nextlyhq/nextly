@@ -205,3 +205,13 @@ describe("the plugin says what an agent may change", () => {
     }
   );
 });
+
+describe("the plugin's face in the admin", () => {
+  it("declares its own icon, so the admin draws it rather than a generic package", () => {
+    // Without a declared icon the plugins list and the plugin's page fall back
+    // to a generic glyph. `Bot` is the glyph the admin already draws for an
+    // agent; the admin's icon test holds it in the icon set the admin can draw
+    // (first-party-plugin-icons.test.ts).
+    expect(mcpPlugin().admin?.appearance?.icon).toBe("Bot");
+  });
+});
