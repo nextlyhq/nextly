@@ -360,6 +360,16 @@ jobs:
       # suite, on databases of their own: they need nothing but the packages
       # the suite's build made, and take about a minute and ten seconds
       # together (the gate about ten).
+      # Measurement only, never merged: this shard's coverage of the two mutation services.
+      - name: Upload mutation-service coverage (postgres)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-coverage-postgres-${{ matrix.shard }}
+          path: packages/nextly/coverage-integration/coverage-final.json
+          retention-days: 1
+          if-no-files-found: warn
+
       - name: Fixture plugin and upgrade gate (postgres)
         if: matrix.shard == 1
         run: |
@@ -564,6 +574,16 @@ jobs:
       # "too many connections" in whichever suite ran out. The service is this
       # job's own, so its Max_used_connections is this shard's peak. A peak that
       # cannot be read fails too, so the check never passes by saying nothing.
+      # Measurement only, never merged: this shard's coverage of the two mutation services.
+      - name: Upload mutation-service coverage (mysql)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-coverage-mysql-${{ matrix.shard }}
+          path: packages/nextly/coverage-integration/coverage-final.json
+          retention-days: 1
+          if-no-files-found: warn
+
       - name: Check the MySQL connection peak
         if: success() || failure()
         run: |
@@ -759,6 +779,16 @@ jobs:
       # suite, on databases of their own: they need nothing but the packages
       # the suite's build made, and take about a minute and ten seconds
       # together (the gate about ten).
+      # Measurement only, never merged: this shard's coverage of the two mutation services.
+      - name: Upload mutation-service coverage (sqlite)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-coverage-sqlite-${{ matrix.shard }}
+          path: packages/nextly/coverage-integration/coverage-final.json
+          retention-days: 1
+          if-no-files-found: warn
+
       - name: Fixture plugin and upgrade gate (sqlite)
         if: matrix.shard == 1
         run: |

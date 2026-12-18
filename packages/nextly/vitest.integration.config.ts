@@ -65,6 +65,18 @@ export default defineConfig({
     // PostgreSQL or MySQL database the global setup made for its pool id), so
     // files run in parallel across workers and still one at a time within each.
     fileParallelism: workers > 1,
+    // Measurement only, never merged: which lines and branches of the two mutation services the
+    // integration suites reach, per dialect, written as JSON for the run's artifacts.
+    coverage: {
+      enabled: true,
+      provider: "v8",
+      include: [
+        "src/domains/collections/services/collection-mutation-service.ts",
+        "src/domains/singles/services/single-mutation-service.ts",
+      ],
+      reporter: ["json"],
+      reportsDirectory: "coverage-integration",
+    },
     // Every file in a first group, and those that take a server-wide lock in
     // a second that starts once the first has finished.
     projects: integrationProjects({
