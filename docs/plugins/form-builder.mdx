@@ -961,6 +961,8 @@ Setting a provider's `secretKey` also declares its verification host in the plug
 
 Render the provider's widget with that site key, and send its token inside `data` under `field`: `g-recaptcha-response` for reCAPTCHA or `cf-turnstile-response` for Turnstile, the names each provider's widget writes by default. It is never stored with the submission.
 
+Load the provider's script when the visitor first uses the form rather than with the page, as the plugin's own page script does: Google's reCAPTCHA script is a few hundred kilobytes, and most visitors to a page never touch its form. Start loading it on the form's first `focusin`, `pointerdown`, `keydown` or `submit` (a send can come first, from a script or a button outside the form), and hold a send made before the token is ready until it is, once, however many times it is pressed meanwhile. reCAPTCHA v3 scores what it sees after it loads, so loading it later gives it a little less to judge by; Turnstile is not affected.
+
 **What happens to a submission:**
 
 - **Token passes:** accepted as usual.
@@ -1050,7 +1052,10 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   whose condition does not hold, as it does for every submission.
 - A form with a **bot check** loads one small script of this plugin's own on pages that
   draw it, which renders the Turnstile or reCAPTCHA widget, and holds a send until its
-  token is made. A token is used by one send: once a send goes, the script clears it and
+  token is made. Cloudflare's or Google's own script, the heavy part, loads only once a
+  visitor first uses such a form: focus moving into it, a press or a key inside it, or its
+  send. A page whose forms nobody touches never loads it, and a Turnstile widget appears
+  in the form at that moment. A token is used by one send: once a send goes, the script clears it and
   asks for a new one, so a send refused and answered on the page goes again with a fresh
   token. Without JavaScript no token is sent, and the submission is kept as spam, as at the
   JSON address.

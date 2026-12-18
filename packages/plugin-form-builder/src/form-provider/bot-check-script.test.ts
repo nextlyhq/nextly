@@ -32,6 +32,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
+/** A visitor's first use of `form`: focus moving into it. */
+function firstUse(form: HTMLFormElement): void {
+  form.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+}
+
 /** Run the module's body in this document. */
 function run(): void {
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
@@ -173,6 +178,8 @@ describe("a token spent by a send", () => {
       reset,
     };
     run();
+    // The visitor starts filling the form in, which loads the widget.
+    firstUse(form);
     document.head.querySelector("script")?.dispatchEvent(new Event("load"));
     await after();
     solved?.("token-1");
@@ -266,6 +273,7 @@ describe("a Turnstile token that expires", () => {
       },
     };
     run();
+    firstUse(form);
     document.head.querySelector("script")?.dispatchEvent(new Event("load"));
     await new Promise(resolve => setTimeout(resolve, 0));
     options.callback?.("token-1");
@@ -311,6 +319,114 @@ describe("a form with a field named submit", () => {
       send.mockRestore();
       delete (window as unknown as Record<string, unknown>).turnstile;
     }
+  });
+});
+
+describe("the provider's script", () => {
+  /** The provider scripts the page has asked for. */
+  const loaded = () =>
+    [...document.head.querySelectorAll("script")].map(tag => tag.src);
+
+  it("is not loaded with the page, only once a visitor first uses the form", () => {
+    document.body.innerHTML = `<form><input name="email"><input type="hidden" name="cf-turnstile-response" value="" data-forms-bot-check="turnstile" data-forms-site-key="site-1"></form>`;
+    run();
+    expect(loaded()).toEqual([]);
+
+    (
+      document.querySelector('input[name="email"]') as HTMLInputElement
+    ).dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(loaded()).toEqual([
+      "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
+    ]);
+  });
+
+  it("is loaded by a press, a key or a send as much as by focus", () => {
+    for (const first of [
+      new PointerEvent("pointerdown", { bubbles: true }),
+      new KeyboardEvent("keydown", { bubbles: true }),
+      new Event("submit", { bubbles: true, cancelable: true }),
+    ]) {
+      document.head.innerHTML = "";
+      document.body.innerHTML = `<form><input name="email"><input type="hidden" name="g-recaptcha-response" value="" data-forms-bot-check="recaptcha" data-forms-site-key="site-1"></form>`;
+      run();
+      expect(loaded()).toEqual([]);
+      const target =
+        first.type === "submit"
+          ? (document.querySelector("form") as HTMLFormElement)
+          : (document.querySelector('input[name="email"]') as HTMLInputElement);
+      target.dispatchEvent(first);
+      expect(loaded()).toEqual([
+        "https://www.google.com/recaptcha/api.js?render=site-1",
+      ]);
+      for (const observer of observers.splice(0)) observer.disconnect();
+    }
+  });
+
+  it("is loaded once however many times and forms are used, and not for another form's use", () => {
+    document.body.innerHTML = `<form id="a"><input name="email"><input type="hidden" name="cf-turnstile-response" value="" data-forms-bot-check="turnstile" data-forms-site-key="site-1"></form><form id="b"><input name="email"><input type="hidden" name="cf-turnstile-response" value="" data-forms-bot-check="turnstile" data-forms-site-key="site-1"></form><form id="c"><input name="q"></form>`;
+    (window as unknown as Record<string, unknown>).turnstile = {
+      render: () => "widget",
+    };
+    run();
+    const focus = (selector: string) =>
+      (document.querySelector(selector) as HTMLInputElement).dispatchEvent(
+        new FocusEvent("focusin", { bubbles: true })
+      );
+    // A form with no check, such as a search box, loads nothing.
+    focus("#c input");
+    expect(loaded()).toHaveLength(0);
+    focus("#a input");
+    focus("#a input");
+    focus("#b input");
+    expect(loaded()).toHaveLength(1);
+  });
+
+  it("draws each form's widget once that form is used, not before", async () => {
+    document.body.innerHTML = `<form id="a"><input name="email"><input type="hidden" name="cf-turnstile-response" value="" data-forms-bot-check="turnstile" data-forms-site-key="site-1"></form><form id="b"><input name="email"><input type="hidden" name="cf-turnstile-response" value="" data-forms-bot-check="turnstile" data-forms-site-key="site-1"></form>`;
+    const render = vi.fn(() => "widget");
+    (window as unknown as Record<string, unknown>).turnstile = { render };
+    run();
+    (document.querySelector("#a input") as HTMLInputElement).dispatchEvent(
+      new FocusEvent("focusin", { bubbles: true })
+    );
+    document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(render.mock.calls[0]?.[0]).toBe(
+      document.querySelector("#a input[type=hidden]")?.nextElementSibling
+    );
+
+    // Used again once its widget is drawn: no second widget in its box.
+    (document.querySelector("#a input") as HTMLInputElement).dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true })
+    );
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(render).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a reCAPTCHA form once when it is sent twice while Google's script loads", async () => {
+    document.body.innerHTML = `<form><input type="hidden" name="g-recaptcha-response" value="" data-forms-bot-check="recaptcha" data-forms-site-key="site-1"></form>`;
+    const form = document.querySelector("form") as HTMLFormElement;
+    const send = vi
+      .spyOn(HTMLFormElement.prototype, "requestSubmit")
+      .mockImplementation(() => undefined);
+    const execute = vi.fn(async () => "token-1");
+    run();
+    // A double press on a slow connection: both held, one token asked for.
+    for (const _ of [1, 2]) {
+      const press = new Event("submit", { cancelable: true });
+      form.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+    }
+    (window as unknown as Record<string, unknown>).grecaptcha = {
+      ready: (callback: () => void) => callback(),
+      execute,
+    };
+    document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });
 
