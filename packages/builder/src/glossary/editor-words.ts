@@ -825,6 +825,20 @@ export const STARTER_VALUE_WORDS = {
 } as const;
 
 /**
+ * The import preview's dark values: the Dark row of a colour the file changes
+ * while stating no dark value for it, and the offer, unticked until the
+ * author ticks it, to drop those dark values with the import.
+ */
+export const DARK_VALUE_WORDS = {
+  kept: "kept (the file has none)",
+  heading: "Dark values",
+  removeOnImport:
+    "Remove this site's dark values from the colors this file changes",
+  removeOnImportNote: (names: readonly string[]): string =>
+    `The file has no dark values, so ${names.join(", ")} would keep this site's. Without one, dark mode uses the light value.`,
+} as const;
+
+/**
  * A text size, line height or other text setting a block takes from the
  * text around it (`inherit`), said in words, with the size it comes to
  * where the canvas has measured it: "Same as the text around it · 16 px".
