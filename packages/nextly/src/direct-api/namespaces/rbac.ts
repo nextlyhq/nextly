@@ -502,6 +502,7 @@ export function createAccessNamespace(ctx: NextlyContext): AccessNamespace {
           permissions: resolved.grants.map(grant => grant.slug),
           roles: resolved.roles,
           expiresAt: meta?.expiresAt ?? null,
+          forAgent: auth.forAgent,
           // Made with the key's id, so the scope records the key it came
           // from, as a REST request's does: a call naming a key beside it,
           // as an AI run does by `apiKeyId`, is held to this key.

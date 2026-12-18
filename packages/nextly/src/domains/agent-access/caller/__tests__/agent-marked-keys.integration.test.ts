@@ -627,9 +627,37 @@ for (const dialect of getConfiguredTestDialects()) {
         t.nextly.access.checkApiKey({ rawKey }).then(answer => answer.valid);
 
       expect(await check(marked.key)).toBe(true);
+      // A valid answer says whether the key is an agent's, so server code
+      // that authenticates through it can tell.
+      expect(
+        await t.nextly.access.checkApiKey({ rawKey: marked.key })
+      ).toMatchObject({ valid: true, forAgent: true });
+      expect(
+        await t.nextly.access.checkApiKey({ rawKey: plain.key })
+      ).toMatchObject({ valid: true, forAgent: false });
       await storeLevel("off");
       expect(await check(marked.key)).toBe(false);
       expect(await check(plain.key)).toBe(true);
+    });
+
+    it("answers a marked key's standing, which a run re-checks before each step, as refused once AI access is Off, and an unmarked key's as active", async () => {
+      const marked = await makeKey("run agent key", { forAgent: true });
+      const plain = await makeKey("run app key");
+      const standing = async (id: string) =>
+        (await t.getService("apiKeyService").keyStandingById(id)).verdict;
+
+      expect(await standing(marked.doc.id)).toBe("active");
+      await storeLevel("off");
+      expect(await standing(marked.doc.id)).toBe("ai-access-off");
+      expect(await standing(plain.doc.id)).toBe("active");
+
+      // Held at Off by the lock over a stored Full, the same; and active
+      // again once the lock is gone.
+      await storeLevel("full");
+      recordAILock({ environment: { NEXTLY_AI: "off" } });
+      expect(await standing(marked.doc.id)).toBe("ai-access-off");
+      recordAILock({ environment: {} });
+      expect(await standing(marked.doc.id)).toBe("active");
     });
 
     // Last: it takes the mark's column away, as a database `nextly migrate`

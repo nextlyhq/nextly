@@ -107,6 +107,7 @@ import type { Logger } from "../../../services/shared";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
 import { readUnderRowLock } from "../../../shared/lib/row-lock";
 import { serializeOnSqlite } from "../../../shared/lib/run-adapter-transaction";
+import { agentKeyRefusalNow } from "../../agent-access/caller/agent-key-access";
 import {
   buildAuditLogWriter,
   rowLockServer,
@@ -161,7 +162,14 @@ export type ApiKeyRefusalCause =
  * can tell whether anything it carries has changed since.
  */
 export type ApiKeyStanding =
-  | { verdict: ApiKeyRefusalCause }
+  | {
+      /**
+       * Refused for a cause authentication refuses a raw key for, or, for a
+       * key an admin marked as an agent's, `ai-access-off`: AI access is Off
+       * (set so, or held there by the AI lock), which shuts every agent out.
+       */
+      verdict: ApiKeyRefusalCause | "ai-access-off";
+    }
   | {
       verdict: "active";
       /** The key's creator, whose authority it acts with. */
@@ -1678,6 +1686,16 @@ export class ApiKeyService extends BaseService {
     const judged = await this.judgedKey(eq(this.apiKeysTable.id, keyId));
     if (judged.verdict !== "active") return { verdict: judged.verdict };
     const { row } = judged;
+    // A marked key is refused while AI access is Off, as REST authentication
+    // refuses it then, so a run it started stops at its next check rather
+    // than going on after AI was turned off. Read only for a marked key; a
+    // setting that can't be read throws, and the run is refused.
+    if (
+      Boolean(row.forAgent) &&
+      (await agentKeyRefusalNow(getService("metaService"))) !== null
+    ) {
+      return { verdict: "ai-access-off" };
+    }
     const tokenType = row.tokenType as ApiKeyTokenType;
     const roleId = row.roleId ?? null;
     const [grants, roles] = await Promise.all([
