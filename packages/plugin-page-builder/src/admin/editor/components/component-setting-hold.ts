@@ -47,7 +47,7 @@ import {
   writePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
 import { toast } from "@nextlyhq/ui";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   definitionActionPath,
@@ -549,6 +549,31 @@ async function writeHeld(
 const REFUSED_TOAST_MS = 15_000;
 
 /**
+ * Waits, right after an edit made here, until the editor has drawn it.
+ *
+ * Everything that stores the document reads the one last drawn, and React
+ * draws an edit made outside an event a task after it, as in a Save that
+ * first puts back the last visit's changes. A store let on at once would take
+ * the document from before the edit. Answered when the editor goes away too,
+ * so a store is never left waiting.
+ */
+function useEditDrawn(document: BlockDocument): () => Promise<void> {
+  const waiting = useRef<(() => void)[]>([]);
+  const release = useCallback(() => {
+    for (const drawn of waiting.current.splice(0)) drawn();
+  }, []);
+  useEffect(release, [document, release]);
+  useEffect(() => release, [release]);
+  return useCallback(
+    () =>
+      new Promise<void>(resolve => {
+        waiting.current.push(resolve);
+      }),
+    []
+  );
+}
+
+/**
  * The two writes of the held settings asked outside the page's own Save: the
  * one before a store of a copy of the document, and the one before leaving
  * for the form. What each answers is said where the hold hands them out.
@@ -558,7 +583,8 @@ function useHeldWrites(
     readonly current: Parameters<typeof takeOffUnmadeUses>[0];
   },
   written: ReadonlySet<string>,
-  drain: () => ReturnType<typeof writeEachLive>
+  drain: () => ReturnType<typeof writeEachLive>,
+  editDrawn: () => Promise<void>
 ): {
   readonly writeHeldSettings: () => true | Promise<boolean>;
   readonly writeHeldBeforeLeaving: () => true | Promise<boolean>;
@@ -583,11 +609,11 @@ function useHeldWrites(
 
   const writeHeldBeforeLeaving = useCallback((): true | Promise<boolean> => {
     // The form saves the page with nothing left to take these off. Answered
-    // later where some were, so the leave commits the page without them.
-    const takenOff = takeOffUnmadeUses(now.current, written, "goes on");
-    const closes = writeLive();
-    return takenOff ? Promise.resolve(closes) : closes;
-  }, [now, written, writeLive]);
+    // once the page is drawn without them, which is what the leave commits.
+    return takeOffUnmadeUses(now.current, written, "goes on")
+      ? editDrawn().then(writeLive)
+      : writeLive();
+  }, [now, written, writeLive, editDrawn]);
   return { writeHeldSettings, writeHeldBeforeLeaving };
 }
 
@@ -722,17 +748,21 @@ export function useComponentSettingHold(
     return started;
   }, [drop]);
 
+  const editDrawn = useEditDrawn(editor.document);
   const { writeHeldSettings, writeHeldBeforeLeaving } = useHeldWrites(
     now,
     kept.current.written,
-    drain
+    drain,
+    editDrawn
   );
 
   useBeforeDocumentAction(async (action, store) => {
     // A binding or a value of a setting its component doesn't have, which no
     // hold here will make, as a page recovered after a reload holds, goes
-    // first.
-    takeOffUnmadeUses(now.current, kept.current.written, "goes on");
+    // first, and the page is drawn without it before the editor commits it.
+    if (takeOffUnmadeUses(now.current, kept.current.written, "goes on")) {
+      await editDrawn();
+    }
     const { editor: shown, held: holds } = now.current;
     if (liveSettingHolds(shown.document, holds).length === 0) return;
     // A tracked write that failed refuses the Save anyway; the component is
