@@ -372,6 +372,23 @@ export function refKey(collection: string, id: string): string {
 }
 
 /**
+ * Whether a link has no words to be drawn with, so the page leaves it out
+ * of the menu: no label of its own, and no picked page's title to stand in,
+ * as the Menu block draws it. `picked` is the picked page as read: `null`
+ * for one that is gone, `undefined` while unread. A picked page not read yet
+ * may have a title, so nothing is said of it. The one answer the Links row
+ * and the page check both give, so the two never disagree.
+ */
+export function drawsNoWords(
+  link: MenuLink,
+  picked: { readonly title: string } | null | undefined
+): boolean {
+  if (link.label !== "") return false;
+  if (link.entryId !== undefined && picked === undefined) return false;
+  return (picked?.title.trim() ?? "") === "";
+}
+
+/**
  * "Add its sub-pages", once: the pages under the link's page's address
  * become ordinary sub-links of it, each a picked page with no label of its
  * own, so each follows its page's title. It copies the pages in; a page

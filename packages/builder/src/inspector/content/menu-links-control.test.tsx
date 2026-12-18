@@ -300,6 +300,55 @@ describe("the rows", () => {
     ).toBeNull();
   });
 
+  it("says a link with no words is left out of the menu, and Write a label opens its row", async () => {
+    const { findSitePages } = sitePages(SITE);
+    render(
+      <Host
+        initial={[
+          { id: "typed", href: "/contact" },
+          page("about"),
+          { id: "labelled", href: "/faq", label: "FAQ" },
+        ]}
+        services={{ findSitePages }}
+      />
+    );
+    // The page's title stands in for an empty label: nothing to say there.
+    await screen.findByRole("button", { name: "Move About" });
+    expect(
+      row("About").querySelector(":scope > .nx-menu-links__standing")
+    ).toBeNull();
+    expect(
+      row("FAQ").querySelector(":scope > .nx-menu-links__standing")
+    ).toBeNull();
+    // A typed link with no label has nothing to be drawn with.
+    const typed = row("/contact");
+    expect(
+      within(typed).getByText(/No label · left out of the menu on the site/)
+    ).toBeTruthy();
+    fireEvent.click(
+      within(typed).getByRole("button", { name: "Write a label" })
+    );
+    const label = (await within(typed).findByLabelText(
+      "Label"
+    )) as HTMLInputElement;
+    // Its note says what an empty label does here: no page title stands in.
+    expect(
+      within(typed).getByText(
+        "Left empty, the link is left out of the menu on the site."
+      )
+    ).toBeTruthy();
+    expect(label.placeholder).toBe("");
+  });
+
+  it("says nothing of a picked page's label until the page is read", async () => {
+    const findSitePages = vi.fn(
+      () => new Promise<{ pages: SitePage[] }>(() => undefined)
+    );
+    render(<Host initial={[page("about")]} services={{ findSitePages }} />);
+    await waitFor(() => expect(findSitePages).toHaveBeenCalled());
+    expect(screen.queryByText(/No label/)).toBeNull();
+  });
+
   it("says nothing of where pages stand when they couldn't be read", async () => {
     const findSitePages = vi.fn(async () => {
       throw new Error("down");
