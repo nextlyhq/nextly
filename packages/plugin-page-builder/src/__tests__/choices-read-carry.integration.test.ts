@@ -58,9 +58,21 @@ import { pageBuilder } from "../plugin";
 import { siteOptions } from "../schema/tables";
 import { readSiteOption } from "../site-option-read";
 import { person } from "./transfer-harness";
+import { permissions as mysqlPermissions } from "../../../nextly/src/schemas/rbac/mysql";
+import { permissions as postgresPermissions } from "../../../nextly/src/schemas/rbac/postgres";
 import { permissions as sqlitePermissions } from "../../../nextly/src/schemas/rbac/sqlite";
 
 const ORIGIN = "http://localhost";
+
+/** The permissions table of the dialect the probe booted, so the fixture
+ * writes through the active dialect's own encoders. */
+function permissionsTableFor(dialect: TestDialect): unknown {
+  return dialect === "postgresql"
+    ? postgresPermissions
+    : dialect === "mysql"
+      ? mysqlPermissions
+      : sqlitePermissions;
+}
 
 /** What a probe plugin reaches: the page builder's own tables. */
 interface Probe {
@@ -274,7 +286,8 @@ describe.each(getConfiguredTestDialects())(
     }
 
     /** A permission row as an upgrade leaves a retired one: owned by the
-     * package that declared it and marked orphaned, off the catalogue. */
+     * package that declared it and marked orphaned, off the catalogue.
+     * Written through the active dialect's own table. */
     async function seedOrphanedRead(row: {
       id: string;
       slug: string;
@@ -290,7 +303,7 @@ describe.each(getConfiguredTestDialects())(
             };
           };
         }
-      ).raw.insert(sqlitePermissions).values({
+      ).raw.insert(permissionsTableFor(probe.dialect!)).values({
         action: "read",
         orphanedAt: new Date(),
         ...row,
