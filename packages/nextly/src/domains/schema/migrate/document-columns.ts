@@ -131,21 +131,33 @@ async function addColumn(
 }
 
 /**
+ * The tables the step gives the per-document columns, read only: every content table the
+ * registries name, each with its translation table, or with `tables` only those entities'. With
+ * `migrateStepColumnDescriptors`, what each of them must hold, as the step and every comparison of
+ * these columns read it.
+ */
+export async function documentColumnTables(
+  args: Omit<DocumentColumnsArgs, "logger">
+): Promise<string[]> {
+  const only =
+    args.tables &&
+    new Set(args.tables.flatMap(table => [table, `${table}_locales`]));
+  return (await contentTables(args.db, args.dialect)).filter(
+    table => only === undefined || only.has(table)
+  );
+}
+
+/**
  * Each per-document column a content table that is there lacks, read only:
- * what {@link addDocumentColumns} adds, and what `migrate:status --schema`
- * names as missing. The registries say which tables are content tables, and
- * the descriptors which columns they need.
+ * what {@link addDocumentColumns} adds. The registries say which tables are
+ * content tables (`documentColumnTables`), and the descriptors which columns
+ * they need.
  */
 export async function missingDocumentColumns(
   args: Omit<DocumentColumnsArgs, "logger">
 ): Promise<{ table: string; column: ColumnDescriptor }[]> {
   const { db, dialect } = args;
-  const only =
-    args.tables &&
-    new Set(args.tables.flatMap(table => [table, `${table}_locales`]));
-  const tables = (await contentTables(db, dialect)).filter(
-    table => only === undefined || only.has(table)
-  );
+  const tables = await documentColumnTables(args);
   if (tables.length === 0) return [];
   // The same descriptors `CREATE TABLE` is written from, so an added column
   // and a created one cannot differ in type, default or nullability.

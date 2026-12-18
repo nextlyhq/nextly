@@ -39,10 +39,13 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
+import { getTableName, isTable } from "drizzle-orm";
 
 import type { SanitizedNextlyConfig } from "../../collections/config/define-config";
+import { getDialectTablesForPush } from "../../database/index";
 import { declaredFieldGroupStorage } from "../../domains/field-groups/services/field-group-stored-tables";
 import { resolveRegistryNameFromCatalog } from "../../domains/field-groups/storage/resolve-storage-names";
+import { configuredPluginNames } from "../../domains/schema/extension/active-schema";
 import type { ExtensionSchema } from "../../domains/schema/extension/build-extension-schema";
 import {
   coreContributions,
@@ -51,7 +54,7 @@ import {
 import { compileExtensionSchema } from "../../domains/schema/extension/publish";
 import { planCoreReconcile } from "../../domains/schema/migrate/core-reconcile";
 import { describeDeletion } from "../../domains/schema/migrate/data-loss-consent";
-import { missingDocumentColumns } from "../../domains/schema/migrate/document-columns";
+import { documentColumnTables } from "../../domains/schema/migrate/document-columns";
 import { toDriftItem } from "../../domains/schema/migrate/drift-reconcile";
 import {
   isNewDatabaseHistoryUnreadable,
@@ -69,6 +72,7 @@ import {
 import { readKeptPluginElements } from "../../domains/schema/ownership/recorded-plugins";
 import { readingOthersElements } from "../../domains/schema/ownership/removed-elements";
 import { planPending } from "../../domains/schema/pending/plan-pending";
+import { systemColumnSpec } from "../../domains/schema/pipeline/diff/build-from-fields";
 import { diffSnapshots } from "../../domains/schema/pipeline/diff/diff";
 import {
   isManagedIndexName,
@@ -78,10 +82,12 @@ import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/intro
 import type {
   ColumnSpec,
   ContributedElements,
+  IndexSpec,
   NextlySchemaSnapshot,
   Operation,
   TableSpec,
 } from "../../domains/schema/pipeline/diff/types";
+import { migrateStepColumnDescriptors } from "../../domains/schema/services/field-column-descriptor";
 import { NextlyError } from "../../errors/nextly-error";
 import {
   findCoreSchemaDrift,
@@ -89,6 +95,10 @@ import {
 } from "../../init/core-schema-drift";
 import { isNextlyOwnedDocumentColumn } from "../../lib/system-columns";
 import type { DeferredExtend } from "../../plugins/schema/apply-contributions";
+import {
+  declaredUniquesOf,
+  type DeclaredUniques,
+} from "../../schemas/_internal/drizzle-to-tablespec";
 import { getCoreSchema, getCoreTableNames } from "../../schemas/core-schema";
 
 /** One difference between a declared table and the database's. */
@@ -259,7 +269,7 @@ function tableOf(op: Operation): string {
 function undeclaredUniqueIndexes(
   declared: NextlySchemaSnapshot,
   live: ReadonlyMap<string, TableSpec>
-): Operation[] {
+): Extract<Operation, { type: "add_index" }>[] {
   return declared.tables.flatMap(table => {
     const liveTable = live.get(table.name);
     if (liveTable?.indexes === undefined || table.indexes === undefined) {
@@ -284,59 +294,123 @@ function undeclaredUniqueIndexes(
 /**
  * The per-document columns `nextly migrate` adds itself (`_revision`, `_changed_*`), which the diff
  * leaves out on every table because no migration file carries them (`isNextlyOwnedDocumentColumn`),
- * compared from the sources that step reads, as operations read declared to live:
+ * compared whole (type, default, nullability) by the same diff with them kept
+ * (`DiffOptions.documentColumns`), as operations read declared to live:
  *
- * - each one a content table lacks, from the registries and the step's own column descriptors
- *   (`missingDocumentColumns`, what `addDocumentColumns` would add). Asked only where the database
- *   holds the registries: without them every core table is missing, which the core plan names;
- * - on a table compiled from the extension schema, which the step never touches, each one the
- *   database holds and the declaration does not, and each one declared and missing.
+ * - on each content table among `compared`, against the step's own descriptors
+ *   (`migrateStepColumnDescriptors`, as `systemColumnSpec` states them), over the tables the step
+ *   covers (`documentColumnTables`, which `addDocumentColumns` reads too). A translations table is
+ *   not among `compared`, as nowhere else here. Asked only where the database holds the
+ *   registries: without them every core table is missing, which the core plan names;
+ * - on each table compiled from the extension schema, which the step never touches, against its
+ *   own declaration.
  */
 async function documentColumnDifferences(args: {
   db: unknown;
   dialect: SupportedDialect;
-  live: NextlySchemaSnapshot;
+  live: ReadonlyMap<string, TableSpec>;
+  /** The declared tables this comparison reads, Nextly's own aside. */
+  compared: ReadonlySet<string>;
   compiled: readonly TableSpec[];
 }): Promise<Operation[]> {
   const { live } = args;
-  const liveByName = new Map(live.tables.map(table => [table.name, table]));
-  const registries = ["dynamic_collections", "dynamic_singles"];
-  const missing = registries.every(name => liveByName.has(name))
-    ? await missingDocumentColumns({ db: args.db, dialect: args.dialect })
-    : [];
   const owned = (columns: readonly ColumnSpec[]) =>
     columns.filter(column => isNextlyOwnedDocumentColumn(column.name));
-  return [
-    ...missing.map(({ table, column }) => ({
-      type: "drop_column" as const,
-      tableName: table,
-      columnName: column.name,
-      columnType: column.dialectType,
+  const descriptors = migrateStepColumnDescriptors(args.dialect).map(
+    systemColumnSpec
+  );
+  const contentTables = ["dynamic_collections", "dynamic_singles"].every(name =>
+    live.has(name)
+  )
+    ? (
+        await documentColumnTables({ db: args.db, dialect: args.dialect })
+      ).filter(table => args.compared.has(table))
+    : [];
+  const declared: TableSpec[] = [
+    ...contentTables.map(name => ({ name, columns: descriptors })),
+    ...args.compiled.map(table => ({
+      name: table.name,
+      columns: owned(table.columns),
     })),
-    ...args.compiled.flatMap(table => {
-      const liveTable = liveByName.get(table.name);
-      if (liveTable === undefined) return [];
-      const declaredNames = new Set(table.columns.map(column => column.name));
-      const liveNames = new Set(liveTable.columns.map(column => column.name));
-      return [
-        ...owned(liveTable.columns)
-          .filter(column => !declaredNames.has(column.name))
-          .map(column => ({
-            type: "add_column" as const,
-            tableName: table.name,
-            column,
-          })),
-        ...owned(table.columns)
-          .filter(column => !liveNames.has(column.name))
-          .map(column => ({
-            type: "drop_column" as const,
-            tableName: table.name,
-            columnName: column.name,
-            columnType: column.type,
-          })),
-      ];
-    }),
   ];
+  const standing: TableSpec[] = declared.flatMap(table => {
+    const liveTable = live.get(table.name);
+    return liveTable === undefined
+      ? []
+      : [{ name: table.name, columns: owned(liveTable.columns) }];
+  });
+  const sides = {
+    live: { tables: standing },
+    declared: {
+      tables: declared.filter(table => live.has(table.name)),
+    },
+  };
+  return buildInverseOperations(
+    diffSnapshots(sides.live, sides.declared, { documentColumns: true }),
+    sides.live
+  ).reverse();
+}
+
+/**
+ * Whether a unique index on one of Nextly's own tables enforces something its Drizzle declaration
+ * says, which the core snapshot cannot carry (`declaredUniquesOf`): an index or unique constraint
+ * of that name, or, for an index with no predicate or expression, a unique constraint over the
+ * same columns in the same order.
+ */
+function declaredOnCore(
+  index: IndexSpec,
+  uniques: DeclaredUniques | undefined
+): boolean {
+  if (uniques === undefined) return true;
+  if (uniques.names.has(index.name)) return true;
+  if ((index.where ?? "") !== "" || (index.expression ?? "") !== "") {
+    return false;
+  }
+  return uniques.columnLists.some(
+    columns =>
+      columns.length === index.columns.length &&
+      columns.every((column, at) => column === index.columns[at])
+  );
+}
+
+/**
+ * Where a declared table's primary key differs from the database's: which columns it holds, as
+ * each column's `primaryKey` says, which the diff does not compare. Only on a table whose
+ * declaration names its primary key, and never on Nextly's own, which the core plan judges.
+ */
+function primaryKeyDifferences(
+  declared: readonly TableSpec[],
+  live: ReadonlyMap<string, TableSpec>
+): SchemaDifference[] {
+  const keyOf = (table: TableSpec) =>
+    table.columns
+      .filter(column => column.primaryKey === true)
+      .map(column => column.name);
+  return declared.flatMap(table => {
+    const liveTable = live.get(table.name);
+    const declaredKey = keyOf(table);
+    if (liveTable === undefined || declaredKey.length === 0) return [];
+    const liveKey = keyOf(liveTable);
+    if (
+      liveKey.length === declaredKey.length &&
+      liveKey.every(column => declaredKey.includes(column))
+    ) {
+      return [];
+    }
+    return [
+      liveKey.length === 0
+        ? {
+            kind: "-" as const,
+            table: table.name,
+            detail: `primary key (${declaredKey.join(", ")}) on '${table.name}' absent from DB`,
+          }
+        : {
+            kind: "?" as const,
+            table: table.name,
+            detail: `primary key on '${table.name}' is (${liveKey.join(", ")}) in DB, not (${declaredKey.join(", ")})`,
+          },
+    ];
+  });
 }
 
 /** Whether an operation is about one of a table's contributed elements (`names`). */
@@ -542,6 +616,9 @@ export async function compareWithDeclaredSchema(
     db,
     dialect,
     schema: parts.extensions ?? null,
+    // The plugins the configuration lists, as `nextly migrate` reads them, so the comparison keeps
+    // what a run keeps.
+    configuredPlugins: configuredPluginNames(args.config.plugins ?? []),
     managedTables: names,
     live,
     record: false,
@@ -565,13 +642,14 @@ export async function compareWithDeclaredSchema(
   // is declared, as `toDriftItem` words drift.
   // On Nextly's own tables the diff judges only what the app and the plugins contributed, which
   // rides the app's migrations; the rest of each is the core reconcile's (`coreDifferences`).
+  const othersNames = new Set(others.map(table => table.name));
   const tableDifferences = [
     ...buildInverseOperations(diffSnapshots(live, compared), live).reverse(),
-    ...undeclaredUniqueIndexes(compared, liveByName),
     ...(await documentColumnDifferences({
       db,
       dialect,
-      live,
+      live: liveByName,
+      compared: othersNames,
       compiled: compared.tables.filter(table => compiled.has(table.name)),
     })),
   ].filter(op => {
@@ -580,6 +658,18 @@ export async function compareWithDeclaredSchema(
     const contributed = core.contributed.get(table);
     return contributed !== undefined && isContributed(op, contributed);
   });
+  // A unique index nobody declared is a difference on every table, Nextly's own included, where
+  // the core push neither plans its drop nor reports it: unless its Drizzle declaration says it
+  // (`declaredOnCore`), which the core snapshot cannot.
+  const coreUniques = coreDeclaredUniques(dialect, fieldGroupRegistryTable);
+  const uniqueDifferences = undeclaredUniqueIndexes(
+    compared,
+    liveByName
+  ).filter(
+    op =>
+      !coreNames.has(op.tableName) ||
+      !declaredOnCore(op.index, coreUniques.get(op.tableName))
+  );
   return {
     tables: declaredTables.length,
     differences: [
@@ -596,10 +686,34 @@ export async function compareWithDeclaredSchema(
         },
         live,
       })),
-      ...tableDifferences.map(op => ({
+      ...[...tableDifferences, ...uniqueDifferences].map(op => ({
         ...toDriftItem(op),
         table: tableOf(op),
       })),
+      ...primaryKeyDifferences(
+        compared.tables.filter(table => othersNames.has(table.name)),
+        liveByName
+      ),
     ],
   };
+}
+
+/**
+ * What each of Nextly's own tables declares unique beyond its snapshot (`declaredUniquesOf`), by
+ * table, from the bundle the core push creates the tables from, under the field-group registry
+ * name the database holds.
+ */
+function coreDeclaredUniques(
+  dialect: SupportedDialect,
+  fieldGroupRegistryTable: string
+): Map<string, DeclaredUniques> {
+  const uniques = new Map<string, DeclaredUniques>();
+  for (const table of Object.values(
+    getDialectTablesForPush(dialect, { fieldGroupRegistryTable })
+  )) {
+    if (!isTable(table)) continue;
+    const declared = declaredUniquesOf(table, dialect);
+    if (declared !== undefined) uniques.set(getTableName(table), declared);
+  }
+  return uniques;
 }

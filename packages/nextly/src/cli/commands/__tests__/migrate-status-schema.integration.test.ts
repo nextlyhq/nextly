@@ -98,6 +98,7 @@ const PLUGIN = "@test/mss-plugin";
 const PREFIX = "mss";
 const LISTS = `${PREFIX}__lists`;
 const ITEMS = `${PREFIX}__items`;
+const COUNTERS = `${PREFIX}__counters`;
 const INDEX = "idx_mss_items_label";
 const FOREIGN_KEY = "fk_mss_items_list";
 
@@ -431,6 +432,37 @@ describe.each(getConfiguredTestDialects())(
       } finally {
         await adapter.disconnect();
       }
+    }
+
+    /** Drops the serial table's primary key, however this dialect keeps it. */
+    async function dropCountersPrimaryKey(): Promise<void> {
+      if (dialect === "sqlite") {
+        await rebuildSqliteTable(COUNTERS, create =>
+          create.replace(/\s+PRIMARY KEY(\s+AUTOINCREMENT)?/i, "")
+        );
+        return;
+      }
+      const adapter = await open();
+      let found: string | undefined;
+      try {
+        found = (
+          await adapter.executeQuery<{ found: string }>(
+            dialect === "postgresql"
+              ? `SELECT conname AS found FROM pg_constraint WHERE conrelid = '${COUNTERS}'::regclass AND contype = 'p'`
+              : `SELECT COLUMN_TYPE AS found FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${COUNTERS}' AND COLUMN_NAME = 'id'`
+          )
+        )[0]?.found;
+      } finally {
+        await adapter.disconnect();
+      }
+      if (found === undefined)
+        throw new Error(`${COUNTERS} has no key to drop`);
+      await run(
+        dialect === "postgresql"
+          ? `ALTER TABLE ${q(COUNTERS)} DROP CONSTRAINT ${q(found)}`
+          : // MySQL keeps AUTO_INCREMENT on a key column only, so the column loses it first.
+            `ALTER TABLE ${q(COUNTERS)} MODIFY ${q("id")} ${found} NOT NULL, DROP PRIMARY KEY`
+      );
     }
 
     /** Drops the unique constraint on `email_templates.slug`, however this dialect keeps it. */
@@ -790,6 +822,102 @@ describe.each(getConfiguredTestDialects())(
           detail: "table 'dc_mss_kept' absent from DB",
         },
       ]);
+    }, 240_000);
+
+    it("a collection's _revision whose default changed, then was removed: exit 2 naming its default each time", async () => {
+      if (dialect === "sqlite") {
+        await rebuildSqliteTable("dc_mss_posts", create =>
+          create.replace(/(["`]_revision["`][^,]*?DEFAULT\s*\(?)1/i, "$14")
+        );
+      } else {
+        await run(
+          `ALTER TABLE ${q("dc_mss_posts")} ALTER COLUMN ${q("_revision")} SET DEFAULT 4`
+        );
+      }
+
+      const changed = await status({ json: true });
+
+      expect(changed.code, changed.said).toBe(2);
+      expect(changed.differences).toEqual([
+        {
+          kind: "?",
+          table: "dc_mss_posts",
+          detail: expect.stringMatching(
+            /^dc_mss_posts\._revision defaults to \W*4\W* in DB, not \W*1\W*$/
+          ),
+        },
+      ]);
+
+      if (dialect === "sqlite") {
+        await rebuildSqliteTable("dc_mss_posts", create =>
+          create.replace(/(["`]_revision["`][^,]*?)\s*DEFAULT\s*\(?4\)?/i, "$1")
+        );
+      } else {
+        await run(
+          `ALTER TABLE ${q("dc_mss_posts")} ALTER COLUMN ${q("_revision")} DROP DEFAULT`
+        );
+      }
+
+      const removed = await status({ json: true });
+
+      expect(removed.code, removed.said).toBe(2);
+      expect(removed.differences).toEqual([
+        {
+          kind: "?",
+          table: "dc_mss_posts",
+          detail: expect.stringMatching(
+            /^dc_mss_posts\._revision defaults to nothing in DB, not \W*1\W*$/
+          ),
+        },
+      ]);
+    }, 240_000);
+
+    it("a translations table without _revision: not compared, exit 0", async () => {
+      // The step gives a registered entity's translations table the per-document columns too, but
+      // this command compares no translations table.
+      await run(
+        `CREATE TABLE ${q("dc_mss_posts_locales")} (${q("id")} VARCHAR(36) PRIMARY KEY)`
+      );
+
+      const checked = await status({ json: true });
+
+      expect(checked.code, checked.said).toBe(0);
+      expect(checked.differences).toEqual([]);
+    }, 240_000);
+
+    it("a unique index nobody declared on one of Nextly's own tables: exit 2 naming it", async () => {
+      // MySQL indexes a TEXT column by a prefix only.
+      await run(
+        `CREATE UNIQUE INDEX ${q("manual_subject_unique")} ON ${q("email_templates")} (${q("subject")}${dialect === "mysql" ? "(100)" : ""})`
+      );
+
+      const checked = await status({ json: true });
+
+      expect(checked.code, checked.said).toBe(2);
+      expect(checked.differences).toEqual([
+        {
+          kind: "+",
+          table: "email_templates",
+          detail:
+            "index 'manual_subject_unique' on 'email_templates' present in DB",
+        },
+      ]);
+    }, 240_000);
+
+    it("a primary key dropped from the plugin's serial table: exit 2 naming it", async () => {
+      await dropCountersPrimaryKey();
+
+      const checked = await status({ json: true });
+
+      expect(checked.code, checked.said).toBe(2);
+      expect(checked.differences).toContainEqual({
+        kind: "-",
+        table: COUNTERS,
+        detail: `primary key (id) on '${COUNTERS}' absent from DB`,
+      });
+      for (const each of checked.differences ?? []) {
+        expect(each.table, JSON.stringify(each)).toBe(COUNTERS);
+      }
     }, 240_000);
 
     it("an index dropped from the plugin's table: exit 2 naming it", async () => {

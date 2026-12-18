@@ -49,6 +49,7 @@ import {
   type ColumnOrigin,
   kindAndSizes,
   systemColumnsForFields,
+  type SystemColumnDescriptor,
   relationHoldsReferenceList,
   relationshipStoresJson,
   relationStorageShape,
@@ -599,9 +600,7 @@ export function buildDesiredTableFromFields(
  * to the application, and a relation's column carries its markers (`referenceMarkerOn`).
  */
 /** A system column's descriptor as the diff reads it. */
-function systemColumnSpec(
-  reserved: ReturnType<typeof systemColumnsForFields>[number]
-): ColumnSpec {
+export function systemColumnSpec(reserved: SystemColumnDescriptor): ColumnSpec {
   return {
     name: reserved.name,
     type: reserved.dialectType,
