@@ -17,7 +17,10 @@
  * @module operations/run/activity
  * @experimental
  */
-import type { AttributionDoor } from "../../domains/audit/attribution";
+import type {
+  ActorAttribution,
+  AttributionDoor,
+} from "../../domains/audit/attribution";
 import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
 import type { Door, RiskLevel, RunPerson } from "../definition";
 
@@ -105,6 +108,12 @@ export interface OperationRunCredential {
   readonly id: string;
   /** The agent that made the call, and its session. */
   readonly agent?: { readonly name: string; readonly sessionId?: string };
+  /**
+   * The approval the call runs under: present only for the server's run of a
+   * request its person approved on the approval page, so the row says which
+   * request, who approved it and where.
+   */
+  readonly approval?: ActorAttribution["approval"];
 }
 
 /**
@@ -161,6 +170,9 @@ async function recordOperationRun(
               ...(credential.agent === undefined
                 ? {}
                 : { agent: credential.agent }),
+              ...(credential.approval === undefined
+                ? {}
+                : { approval: credential.approval }),
             }),
       },
     },

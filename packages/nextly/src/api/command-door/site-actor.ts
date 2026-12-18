@@ -142,12 +142,13 @@ async function personOf(
   return { id: userId, name };
 }
 
-/** The run path's caller for `acting`, asked of the site's access decision. */
-function runCallerOf(
-  adapter: Pick<DrizzleAdapter, "getDrizzle">,
-  acting: Acting,
-  person: RunPerson
-): RunCaller {
+/**
+ * Whether the user `acting` names holds a stored permission, asked of the
+ * site's one access decision: a key on its own scope, a person by their roles.
+ */
+function holdsAs(
+  acting: Pick<Acting, "userId" | "roles" | "scope">
+): (permission: string) => Promise<boolean> {
   const reader = readAccessCaller({
     user: {
       id: acting.userId,
@@ -155,11 +156,34 @@ function runCallerOf(
     },
     ...(acting.scope === undefined ? {} : { authenticatedScope: acting.scope }),
   });
+  return permission =>
+    holdsPermissionAnswer(permission, reader, getRBACService());
+}
+
+/**
+ * Whether the person `userId` holds a stored permission now: the question a
+ * run of their command-line sign-in or agent pass asks (`holds` on its
+ * caller), for a page that must ask it before the run, such as the approval
+ * page before an approval.
+ *
+ * @experimental
+ */
+export function personHolds(
+  userId: string
+): (permission: string) => Promise<boolean> {
+  return holdsAs({ userId });
+}
+
+/** The run path's caller for `acting`, asked of the site's access decision. */
+function runCallerOf(
+  adapter: Pick<DrizzleAdapter, "getDrizzle">,
+  acting: Acting,
+  person: RunPerson
+): RunCaller {
   return {
     kind: "person",
     person,
-    holds: permission =>
-      holdsPermissionAnswer(permission, reader, getRBACService()),
+    holds: holdsAs(acting),
     // A key holds super-admin authority only where authentication found
     // it; a person, by their roles.
     isSuperAdmin: () =>
@@ -193,14 +217,19 @@ function siteFor(acting: Acting): SiteHandles {
 }
 
 /**
- * Who callers run as on the site whose database is `adapter`.
+ * Who callers run as on the site whose database is `adapter`. `approval`,
+ * given only for the server's run of an approved request, is named on each
+ * run's Activity row beside the credential.
  *
  * @experimental
  */
 export function siteActorFor(
   adapter: Pick<DrizzleAdapter, "select" | "getDrizzle">
-): (caller: CommandDoorCaller) => Promise<CommandDoorActor> {
-  return async caller => {
+): (
+  caller: CommandDoorCaller,
+  approval?: OperationRunCredential["approval"]
+) => Promise<CommandDoorActor> {
+  return async (caller, approval) => {
     const acting = actingOf(caller);
     const maker = await personOf(adapter, acting.userId);
     // A key's refusal names the key, which holds its own grants, not its
@@ -213,7 +242,11 @@ export function siteActorFor(
       credential: acting.kind,
       caller: runCallerOf(adapter, acting, person),
       site: siteFor(acting),
-      activity: siteActivityLogFor(acting.credential),
+      activity: siteActivityLogFor(
+        approval === undefined
+          ? acting.credential
+          : { ...acting.credential, approval }
+      ),
     };
   };
 }

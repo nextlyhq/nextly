@@ -29,8 +29,8 @@ export function railItemOf(section: string): string {
 /**
  * The section selecting the Content item opens.
  *
- * Selecting it opens the panel (and, where the item is a link, the Content
- * overview with it). Already in a content section the reader can see, it
+ * Selecting it opens the panel (and, where the item is a link, where a click
+ * on Content lands). Already in a content section the reader can see, it
  * stays there; otherwise it opens the first kind the reader may read, so a
  * reader of Singles alone is never shown a section they cannot open.
  */
@@ -69,56 +69,4 @@ export function panelSectionIds(
   return railIds.flatMap(id =>
     id === CONTENT_RAIL_ID ? CONTENT_SECTIONS.filter(s => available[s]) : [id]
   );
-}
-
-/** What the Content panel shows for one search. */
-interface ContentPanelView {
-  /** Whether each kind's heading shows. */
-  shows: Readonly<Record<ContentSection, boolean>>;
-  /** Whether the search found nothing under any heading that shows. */
-  nothingMatches: boolean;
-}
-
-/**
- * Decides what the Content panel shows, from what each kind holds.
- *
- * A pure function so the panel only draws: every choice it makes about which
- * headings show and what the search says lives here.
- */
-export function contentPanelView({
-  search,
-  available,
-  totals,
-  matches,
-  complete,
-}: {
-  search: string;
-  /** Whether the reader may read anything of each kind. */
-  available: Readonly<Record<ContentSection, boolean>>;
-  /** How many of each kind the panel lists before any search. */
-  totals: Readonly<Record<ContentSection, number>>;
-  /** How many of each kind match the search. */
-  matches: Readonly<Record<ContentSection, number>>;
-  /** Whether each kind's list has fully arrived. */
-  complete: Readonly<Record<ContentSection, boolean>>;
-}): ContentPanelView {
-  // A kind the reader may not read has no heading; nor does one that turned
-  // out to list nothing. Until its list arrives it keeps its heading, so the
-  // panel doesn't draw one in later.
-  const shows = {
-    collections:
-      available.collections &&
-      (!complete.collections || totals.collections > 0),
-    singles: available.singles && (!complete.singles || totals.singles > 0),
-  };
-  return {
-    shows,
-    // A list still arriving has not found nothing yet: the match may be on a
-    // page still on its way.
-    nothingMatches:
-      search !== "" &&
-      CONTENT_SECTIONS.every(
-        kind => !shows[kind] || (complete[kind] && matches[kind] === 0)
-      ),
-  };
 }

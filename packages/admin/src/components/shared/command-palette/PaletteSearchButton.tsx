@@ -31,6 +31,11 @@ const appleSnapshot = () => detectApplePlatform();
 // A server render can't know the platform; the first client render corrects it.
 const appleOnServer = () => true;
 
+/** Whether the page runs on an Apple machine, for every place that asks. */
+export function useApplePlatform(): boolean {
+  return useSyncExternalStore(subscribeNever, appleSnapshot, appleOnServer);
+}
+
 /**
  * The rail's Search entry, drawn as every rail entry is. Focus returns to it
  * when the palette closes, named outright rather than read from what had
@@ -39,11 +44,7 @@ const appleOnServer = () => true;
 export function RailSearchButton(): JSX.Element {
   // The entry gives its select no element, so a layout-free wrapper finds it.
   const wrapper = useRef<HTMLSpanElement>(null);
-  const apple = useSyncExternalStore(
-    subscribeNever,
-    appleSnapshot,
-    appleOnServer
-  );
+  const apple = useApplePlatform();
   return (
     <span ref={wrapper} className="contents">
       <RailEntry

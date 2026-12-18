@@ -77,7 +77,38 @@ vi.mock("@admin/components/ui/link", () => ({
     </a>
   ),
 }));
-vi.mock("../SubSidebarPanel", () => ({ SubSidebarPanel: () => null }));
+// What the panel is handed, kept for the cases that read it.
+const panel = vi.hoisted(() => ({ contentTitleHref: undefined as unknown }));
+vi.mock("../SubSidebarPanel", () => ({
+  SubSidebarPanel: (props: { contentTitleHref?: string }) => {
+    panel.contentTitleHref = props.contentTitleHref;
+    return null;
+  },
+}));
+// Where a click on Content lands is its own question (`useContentLanding.test`),
+// answered by Content's own page. The rail must never ask it: watched here.
+const landing = vi.hoisted(() => ({
+  asked: vi.fn(() => ({ status: "pending" as const })),
+}));
+vi.mock("@admin/hooks/useContentLanding", () => ({
+  useContentLanding: landing.asked,
+}));
+/** What the sidebar hands the menu it keeps on the device for the next fresh tab. */
+const kept = vi.hoisted(() => ({
+  hrefOf: undefined as undefined | ((item: { id: string }) => string),
+  items: [] as Array<{ id: string }>,
+}));
+vi.mock("../lib/remembered-menu", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/remembered-menu")>()),
+  KeepSidebarMenu: (props: {
+    hrefOf: (item: { id: string }) => string;
+    items: Array<{ id: string }>;
+  }) => {
+    kept.hrefOf = props.hrefOf;
+    kept.items = props.items;
+    return null;
+  },
+}));
 // The rail's foot (Inbox and account menu) has its own tests; these read the
 // rail's entries.
 vi.mock("../RailAccount", () => ({ RailAccount: () => null }));
@@ -178,6 +209,7 @@ const railLabels = () =>
 
 afterEach(() => {
   vi.clearAllMocks();
+  landing.asked.mockClear();
   lists.general = [{ name: "posts", admin: {} }];
   lists.contentMenu = [{ name: "posts", admin: {} }];
   lists.generalSingles = [];
@@ -495,5 +527,47 @@ describe("DualSidebar's rail under the keyboard", () => {
       // among them, where it would leave focus with nothing drawn at all.
       expect(control.classList.contains("outline-none")).toBe(false);
     }
+  });
+});
+
+describe("the rail's Content entry and where Content lands", () => {
+  it("links to Content's own address and asks none of the landing's reads, on the dashboard as on every page", () => {
+    // The rail is on every page: asking where Content lands would start the
+    // lists, every Single's address, the preferences and the review scope on
+    // each of them, for one link. Content's own page decides, and forwards.
+    // Fails against the rail asking `useContentLanding`.
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    render(<DualSidebar />);
+    expect(landing.asked).not.toHaveBeenCalled();
+    const entry = document.querySelector('aside nav a[aria-label="Content"]');
+    expect(entry?.getAttribute("href")).toBe("/admin/content");
+    // The menu kept for the next fresh tab names the same address.
+    const content = kept.items.find(item => item.id === "content");
+    expect(content).toBeDefined();
+    expect(kept.hrefOf?.(content as { id: string })).toBe("/admin/content");
+  });
+
+  it("titles the panel with Content naming the Single the page is open on as the one being left", () => {
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    // In one of the Single's own views, as the panel's link opens a Homepage.
+    routedPath = "/admin/singles/homepage/builder";
+    const { unmount } = render(<DualSidebar />);
+    // Fails against the bare address: Content opens the person's last list,
+    // which may be this same Single, and the title would go nowhere.
+    expect(panel.contentTitleHref).toBe("/admin/content?leaving=homepage");
+    unmount();
+
+    // The control: on a list, Content's own address.
+    routedPath = "/admin/collections/posts";
+    render(<DualSidebar />);
+    expect(panel.contentTitleHref).toBe("/admin/content");
   });
 });

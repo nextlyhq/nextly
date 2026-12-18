@@ -60,8 +60,9 @@ describe("the AI package's migration, by nextly migrate", () => {
         ["migrate"],
         { cwd: scratch, env: environment, timeout: 120_000 }
       );
-      // One module for the first tables, one for the keys table.
-      expect(stdout).toContain("Plugin migrations: 2 applied");
+      // One module for the first tables, one for the keys table, one for
+      // the spend counters.
+      expect(stdout).toContain("Plugin migrations: 3 applied");
 
       // Read the file the command wrote, through an adapter of this test's own.
       const adapter = createSqliteAdapter({ url: database });
